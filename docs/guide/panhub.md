@@ -29,8 +29,8 @@ pancode hub search [query] [--kind <kind>] [--json]
 pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source core|package|user|project|compat] [--all] [--json]
 pancode hub register <path> [--user|--project] [--force] [--json]
 pancode hub inspect <path|kind:name|name> [--user|--project] [--json]
-pancode hub install <path|kind:name|name> [--user|--project] [--force] [--with-requirements] [--dry-run] [--json]
-pancode hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--json]
+pancode hub install <path|kind:name|name> [--user|--project] [--force] [--dry-run] [--json]
+pancode hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--no-prepare] [--json]
 pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 pancode hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]
 pancode hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]
@@ -79,17 +79,37 @@ extension:wtfp                  0.9.0    available  bundled  panstudio verified 
 
 An existing local directory wins over an indexed name with the same spelling. A source that is neither fails with ``<source> is not a hub pack or a local pack directory; find the name with `pancode hub search` ``. Pack names share one namespace per scope, and a replacement cannot change a pack's kind. A GitHub URL that no index row names cannot be installed: use `hub import` for a reviewed import, or add a pinned row to your own index.
 
-`--with-requirements` adds missing dependencies to the plan and installs them in dependency order. Each pack is atomic, so a later failure does not undo a dependency already installed.
+A pack that requires other packs (`extensions["dev.pancode"].requires`, see [Package dependencies](authoring-plugins.md#package-dependencies)) brings them along. `install` and `new` plan every required pack the target scope lacks as an earlier step, in dependency order and in the same scope, so a project install carries its requirements in `.pancode/` and a user install never leans on a project copy. Each required pack goes through the same index row, pin, version, revocation and digest checks as the pack you named. A required pack that no index holds, a cycle, or a pin or manifest mismatch refuses the whole plan before anything is written, and the refusal names the reference, for example `hub_requirement_missing: plugin:absent, which plugin:x requires, is in no hub index`. A required pack that is installed in that scope but disabled or broken refuses the plan with `hub_requirement_inactive: <refs>; enable or repair those packs in <scope> scope first`. The plan and the report name why each extra pack comes along: the CLI line ends with `; required by plugin:x`, and the TUI review and the desktop app's plan show `Required by`. The install record in `state.json` keeps `requiredBy`, which stays outside the workspace-trust identity, and the project trust card and `pancode config trust plugins` list such a pack as `data-analytics (required by plugin:analytics-classroom)`. Each pack is atomic, so a later failure does not undo a requirement already installed. `disable` and `remove` of a required pack are refused while an enabled pack needs it, as in [Lifecycle](#lifecycle).
 
 ### Start a project from a plugin
 
 ```bash
-pancode hub new plugin:analytics-classroom my-course
-cd my-course
+pancode hub new plugin:data-analytics my-analysis
+cd my-analysis
 pancode
 ```
 
 A plugin may carry a project folder, such as a course kit or a starter project, that it declares in its manifest (see [the PanCode namespace](authoring-plugins.md#the-pancode-namespace)). `hub new` copies that folder into a new or empty directory, checks the copy against the sha256 the manifest pins, and then installs the plugin into that directory at project scope, approving the plugin state it wrote. When the manifest's `project.pancode` names a folder inside the project folder, `hub new` also copies the `settings.yaml` and `safety.yaml` it finds there, and no other file, into the new project's `.pancode/`, refusing to overwrite one that exists. It prints `created <dir> from the <folder> folder of <ref>`, followed by `with the pack's .pancode/settings.yaml and .pancode/safety.yaml` when it wrote them (`--json` lists them as `settings`). Like any project configuration PanCode did not write itself, those files take effect only after you review them once with `/trust` on the first start. `hub new` refuses a directory that holds anything, a pack that is not a plugin, a plugin without a project folder (install it with `hub install <ref> --project` instead), a folder that does not match its pin, and `--user`. When the install fails, the copy is removed again. The installed plugin copy never holds the project folder, and the plugin's content digest leaves that folder out, so editing a project file such as a data file never marks the plugin `damaged`. Source: `copyHubProject` in [hub.ts](../../src/domains/hub/hub.ts).
+
+The packs the plugin requires are installed into the new project too. As its last phase, when the new project holds a `uv.lock` or declares stdio MCP servers launched through `uvx` or `uv tool run`, `hub new` runs [`pancode prepare`](#prepare-a-project-for-offline-use) in it, so the project starts later without a network. The catalog packs that same `hub new` installed count as your choice there, so their MCP servers are fetched before the first `/trust`. A failed prepare keeps the created folder, adds `run pancode prepare while online` to the next step and exits 1; `--json` carries the result as `prepare`. `--no-prepare` skips the phase, which is how `scripts/build-classroom-zip.mjs` keeps a ZIP free of `.venv` and `.pancode/offline-ready.json`.
+
+### Prepare a project for offline use
+
+```bash
+pancode prepare [--json]
+```
+
+`pancode prepare` readies the project of the working directory (its workspace root) while you are online, so a session there can start Python and its MCP servers later with no network, as in a classroom or on a train. It reports each step as it runs:
+
+1. With `.python-version`, it provisions that Python (`uv python install`).
+2. With `uv.lock`, it syncs the locked packages into `.venv` (`uv sync --frozen`).
+3. It fetches each stdio MCP server that a session would start and that launches through `uvx` or `uv tool run` (`uv tool run --from <spec> ... python -c pass`), filling uv's cache without installing anything on your `PATH`.
+4. It proves the result with the network denied: project Python through `uv run --offline` and each fetched server through a real MCP start, with `UV_OFFLINE=1` and `UV_PYTHON_DOWNLOADS=never`, inside PanCode's OS sandbox with the network denied when the sandbox can isolate the network, and with those variables alone otherwise (as on Windows). Each step reports ready or failed with its reason.
+5. It records what it proved in `.pancode/offline-ready.json`, which the generated `.pancode/.gitignore` keeps out of Git.
+
+Standalone, prepare handles exactly the servers a session would start: trusted user and project servers and the servers of loadable plugins. Every other declared server, such as one from a project plugin this workspace has not trusted yet, is listed as skipped with the command that trusts it, never run, and the command exits 1. When `uv` is missing it prints the install command for your platform (`curl -LsSf https://astral.sh/uv/install.sh | sh`, or the PowerShell line on Windows) and installs nothing. With neither a `uv.lock` nor such a server it prints `nothing to prepare` and exits 0.
+
+Once a project is prepared, PanCode starts each recorded server with `UV_OFFLINE=1` while its spec and uv's cache directory still match the record (unless you set `UV_OFFLINE` yourself), and the workspace facts tell the model to run Python with `uv run --offline` while the lock file, `.python-version` and `.venv` still match. A changed spec or lock file drops back to online behaviour until the next prepare. [`pancode doctor`](doctor.md#core-install-rows) shows an `offline readiness` row. Source: [offline-readiness.ts](../../src/core/offline-readiness.ts) and `src/domains/prepare/`.
 
 ### Install an extension
 
@@ -285,7 +305,7 @@ The bundled index carries four science plugins, published by `pancode` at tier `
 ```bash
 pancode hub install plugin:hpc --project
 pancode hub install plugin:science-data --project
-pancode hub install plugin:literature --project --with-requirements
+pancode hub install plugin:literature --project
 pancode hub install plugin:cite-nexus --project
 pancode hub install plugin:life-science --project
 pancode mcp list
@@ -306,17 +326,26 @@ Run `/reload hub` in a running session afterwards.
 
 **Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from cite-nexus-mcp==0.2.5`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
 
-## Course packs
+## Data analytics packs
 
-`plugin:analytics-classroom`, published by `pancode` at tier `core`, is a business-analytics course kit for students who do not program. Its project folder, `classroom/`, is what [`pancode hub new`](#start-a-project-from-a-plugin) copies into a new course folder:
+`plugin:data-analytics`, published by `pancode` at tier `core`, is the general pack for tabular data analysis in Python. Its text is English only and it holds no dataset. It ships:
+
+- Twelve skills: `grain-check` (what one row is, before counting or joining; `grain_report.py`), `pandas-descriptive` (filters, groupby, pivots, validated joins, ratios of sums), `chart-check` (print the table behind a figure, an honest chart type, labelled units, figures under `out/`), `tableau-reconcile` (reproduce a Tableau view in pandas and read Tableau exports with `read_tableau_export.py`, whose repeatable `--total-label` names renamed grand-total rows to drop), `tableau-calcs` (LOD expressions and table calculations in pandas), `ml-baseline` (regression and classification with a train/test split, a baseline, pipelines and leakage checks), `customer-clustering` (k-means with scaling, elbow and silhouette checks and seed stability), `project-notebook` (a notebook that reruns top to bottom, with a prompt appendix), `time-series-forecast` (smoothing, seasonal decomposition, an ETS forecast with intervals checked on a holdout), `cohort-retention`, `pareto-rfm` and `sql-excel` (when to use SQL, a workbook or pandas).
+- Two MCP servers started through `uvx` in the project root: `duckdb` (`mcp-server-motherduck`, an in-memory database for SQL over CSV and Parquet files) and `excel` (`excel-mcp-server`, confined to the project root with `--allow-dir ${WORKSPACE_ROOT}`). Both carry `toolActionClasses`, so their read tools run without a question and the others go through the usual approval; as a `core` pack whose files match its pin, its servers are trusted on install.
+- Three agents under `native/agents/`: `data-analyst` plans and runs a reproducible analysis through `uv run` and names anything it did not check; `chart-reviewer` and `data-quality` are read-only reviewers of a saved figure against its table and of grain, nulls, duplicates, dates and join keys. They appear in `pancode agents` and dispatch while the pack is installed.
+- A starter project, `starter/`, that [`pancode hub new plugin:data-analytics <dir>`](#start-a-project-from-a-plugin) copies: a pinned [uv](https://docs.astral.sh/uv/) project (`pyproject.toml`, `uv.lock`, `.python-version`) with pandas, scikit-learn, statsmodels, matplotlib, openpyxl and Jupyter, a `PANCODE.md` with the working rule prompt, code, result, check, interpret, an empty `data/` with a README, and `templates/settings.yaml` and `templates/safety.yaml`, which `hub new` writes to `.pancode/` for your `/trust` review: a session cost cap, the `data-analysis` working-set profile, and `data/` read-only.
+
+`grain_report.py` and the run record step of `ml-baseline` also write [board facts](analytics.md#board-facts) for the Data and Experiment views.
+
+`plugin:analytics-classroom` is a business-analytics course kit built on that pack for students who do not program. It requires `plugin:data-analytics`, so installing the kit or running `hub new` with it installs the general pack beside it in the same scope, and it adds its Greek trigger phrases to the general pack's skills through [`skillTriggers`](authoring-plugins.md#added-skill-triggers). Its project folder, `classroom/`, is what `hub new` copies into a new course folder:
 
 - `data/`: an original, fictional retail dataset with the column names and grain of Tableau's Superstore sample (order lines with Greek cities and amounts in EUR, a Returns table and regional managers), so the same CSV files load in Tableau and in pandas. `tools/make_data.py` regenerates them with the Python standard library and a fixed seed, byte for byte on every system, and `--check` compares them with the shipped files.
-- A pinned [uv](https://docs.astral.sh/uv/) Python project (`pyproject.toml`, `uv.lock`, `.python-version`) with pandas, scikit-learn, statsmodels, matplotlib and Jupyter; uv provisions Python itself.
+- A pinned uv Python project with the same pins as the starter project; uv provisions Python itself.
 - `labs/<lab>/`: Greek student labs, each a `STUDENT.el.md` and a starter `lab.ipynb`, with Greek instructor notes and solution notebooks under `instructor/`: a first prompt and the habit of checking a result against Tableau, descriptive analysis with pandas, regression and classification with scikit-learn against a baseline, customer clustering with a project notebook template, and time series (smoothing, seasonality, a forecast with intervals and a holdout, cohorts, Pareto and RFM).
-- `controls/<lab>.json` and `tools/check.py`: `uv run python tools/check.py <lab>` recomputes every reference number of a lab from `data/` and prints OK or DIFF for each, so a student checks a notebook's numbers, and the instructor checks the Tableau ones, against the same values.
-- `guide/`: Greek setup guides for Windows, macOS and Linux, provider, VS Code, FAQ and troubleshooting pages; `PANCODE.md`, the project handbook; and `templates/settings.yaml` and `templates/safety.yaml`, which the manifest names as its `project.pancode` folder so `hub new` writes them to `.pancode/`: project settings that keep workers off (`fleet.permissions.mode: deny`), cap the session cost and make `data/`, `controls/` and `tools/` read-only.
+- `controls/<lab>.json` and `tools/check.py`: `uv run python tools/check.py <lab>` recomputes every reference number of a lab from `data/` and prints OK or DIFF for each, so a student checks a notebook's numbers, and the instructor checks the Tableau ones, against the same values. `--json` prints the same result as a [`pancode.board.view/v1`](../architecture/board-views.md) document: without a lab, a course overview whose rows open one lab's checks.
+- `guide/`: Greek setup guides for Windows, macOS and Linux, provider, VS Code, FAQ and troubleshooting pages; `PANCODE.md`, the project handbook; and `templates/settings.yaml` and `templates/safety.yaml`, which the manifest names as its `project.pancode` folder so `hub new` writes them to `.pancode/`: project settings that reply in Greek (`chat.replyLanguage: el`), keep workers off (`fleet.permissions.mode: deny`) and cap the session cost, and a policy that makes `data/`, `controls/` and `tools/` read-only.
 
-The plugin itself ships skills for the lab work (`pandas-descriptive`, `chart-check`, `grain-check`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm` and `sql-excel`), each with Greek and English triggers, and two MCP servers started through `uvx` in the project root: `duckdb` (`mcp-server-motherduck`, an in-memory database for SQL over the CSV files) and `excel` (`excel-mcp-server`, confined to the project root with `--allow-dir ${WORKSPACE_ROOT}`). Both carry `toolActionClasses`, so their read tools run without a question and the others go through the usual approval; as a `core` pack whose files match its pin, its servers are trusted on install. `node scripts/build-classroom-zip.mjs --out <file>.zip` builds a deterministic ZIP of the course folder through `pancode hub new`, so the plugin is already installed at project scope and the two settings files are in `.pancode/`; the first start in it asks once, through `/trust`, for the project's configuration.
+`node scripts/build-classroom-zip.mjs --out <file>.zip` builds a deterministic ZIP of the course folder through `pancode hub new --no-prepare`, so both plugins are already installed at project scope and the two settings files are in `.pancode/`; the first start in it asks once, through `/trust`, for the project's configuration, and `pancode prepare` readies it for offline use. The [analytics guide](analytics.md) walks through both packs from a first project to an offline classroom.
 
 ## Community packs
 

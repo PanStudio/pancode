@@ -42,6 +42,7 @@ closes its docks and leaves utility panes open:
   Interoperability](interop.md).
 - **The workers dock.** `Alt+W` opens or shows the workers dashboard in a dock to the right of the session and leaves the keyboard in PanCode. The dashboard lists a card for every live run and for the newest 24 finished runs. When the session pane is too narrow for the dock, or the pane host refuses the split, `Alt+W` opens the Fleet Runs board instead and says why. The dashboard, its keys and the per-run
   takeover are documented with the fleet in [Fleet Dispatch](fleet-dispatch.md). This page covers the utility panes and the dock contract below.
+- **The board dock.** `Alt+K` or `/board` opens the board to the right of the session: the analysis views that show what a turn produced and what a project's checks say, cycled with `Tab` inside the pane. It shares the right-hand column with the workers dock. See [The board dock](#the-board-dock).
 - **Extension panes.** An installed extension can run its own program in a pane in the `extension` dock slot below the session. The [music pack](../../hub/packs/extensions/music/README.md) uses it for focus radio.
 - **Status and toasts.** In guest mode PanCode reports session state on the hosting pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A finished dispatch can raise a herdr toast per `interface.panes.notifications`, and a failed run also leaves a transcript notice.
 
@@ -295,7 +296,7 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
   panes included, then stops the host, so nothing outlives the session and the next launch
   starts from a single session pane. The host never restores an earlier layout.
 - `/quit` as a guest in your own herdr (`pancode --with-panes`) closes the docks PanCode
-  manages, hidden ones included: the files pane, the workers dock and an extension pane. It
+  manages, hidden ones included: the files pane, the workers dock, the board and an extension pane. It
   preserves a shell or logs pane you opened. Utility panes there have their own lifetime and
   are not reclaimed by the next session, so `/quit` prints what it left, one line after the
   terminal is restored:
@@ -306,19 +307,51 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 
   Nothing is printed when only docks were open.
 
+## The board dock
+
+The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. A pack declares a view in its manifest as a command whose output is a [`pancode.board.view/v1`](../architecture/board-views.md) document, such as a course overview printed by `tools/check.py --json` ([Board views](authoring-plugins.md#board-views)). The board runs a pack's view only for a loadable, non-foreign plugin copy. PanCode also records the figures, datasets and queries each turn produced ([Board facts](analytics.md#board-facts)).
+
+| Surface | What it does |
+| --- | --- |
+| `/board` | Show the board, or park it when it is visible. |
+| `/board <view>` | Show the board on that view, by its id: `plugin:<name>/<id>` for a pack view. An unknown id lists the ids there are. |
+| `/board hide` | Park the board; its views keep their place. |
+| `/board close` | Close the board and end its pane. |
+| `Alt+K` | The same single tap as `/board` (`pancode.board.toggle`; `Ctrl+G` then `k` on terminals without Alt). Two taps within 400 ms close the board. |
+| `interface.panes.layout: board` | Open the board at boot. |
+
+The board and the workers dock share the right-hand column. Showing one parks the other first, with its process still running, so `Alt+W` and `Alt+K` swap them. Opening or showing the board leaves the keyboard in PanCode; click the pane, or use herdr's focus keys, to use its own keys:
+
+| Key in the board pane | What it does |
+| --- | --- |
+| `Tab`, `]` / `Shift+Tab`, `[` | Next or previous view |
+| `1` to `9` | Jump to that view |
+| `Up`, `Down` (`k`, `j`) | Move between rows that open; scroll when the view has none |
+| `PgUp`, `PgDn` (`Ctrl+U`, `Ctrl+D`), `Home`, `End` (`g`, `G`) | Scroll |
+| `Enter`, `Right` (`l`) | Open the row under the cursor one level down, such as one lab of a course overview |
+| `Left`, `Backspace` (`h`) | Back up one level |
+| `r` | Run the view again |
+| `q` | Park the board and return the keyboard to PanCode |
+| `Alt+K` | The board key, as from PanCode |
+
+The pane only draws. PanCode runs the views and writes each document under the state directory (`board-selection.json` and `board/<session>/`, see [Artifact placement](../architecture/artifact-placement.md)), and the pane validates every file again before drawing it. A view loads when the pane first shows it and again on `r`. After a turn in which the main agent ran a tool that can change files (anything but the read, search and interact tools), the shown view runs again if it declares `refresh: turn`, and the other such views are marked stale and load when you turn to them. A new or resumed session, and `/reload hub`, refresh the list of views. A view that fails, such as a command that exits 1, shows one failed row with the reason instead of its content. The pane reads at 40 columns: a status row moves its detail to the next line, and the footer drops key words before keys.
+
+Without a pane host, `/board` and `Alt+K` answer `the board dock is inactive: ...` with the reason (in an editor terminal, the editor's name and the override) and point to `/view board`, which lists the same views and previews each one with the same layout. In this build `/view board` shows a view's top level; opening rows one level down works in the dock.
+
 ## Dock geometry
 
-The workers dock (right of the session), the files pane (below) and the extension pane (below) are docks. Each has a fixed side, a default share of the session pane's width or height, and a floor in cells:
+The workers dock and the board (right of the session, sharing that column), the files pane (below) and the extension pane (below) are docks. Each has a fixed side, a default share of the session pane's width or height, and a floor in cells:
 
 | Dock | Side | Default share | Floor | Session pane needs at least |
 | --- | --- | --- | --- | --- |
 | workers | right | `0.34` | 40 columns | 80 columns |
+| board | right | `0.34` | 40 columns | 80 columns |
 | files | below | `0.3` | 12 rows | 24 rows |
 | extension | below | `0.3` | 12 rows | 24 rows |
 
 The workers floor lets the dock open in an 80-column terminal. An extension pane may ask for its own share and a higher floor of up to 24 rows when it opens. A share is capped at half the axis, and the floor wins over a smaller share. A dock whose floor exceeds half of the session pane's axis is refused with `the <slot> dock needs <n> columns and at most half of <m> is available; enlarge the anchor pane before trying again` (`rows` for a dock below). Showing a hidden dock plans the same way, with the share the dock held when it was hidden, and a refusal leaves it hidden.
 
-A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open or show the files pane (`/files`, `Alt+E`, `/files open`, `/panes open files`, the model's `panes` open of `files`, and the files pane that `interface.panes.layout: cockpit` opens at boot) and repeating `/panes open logs` or `shell`. Opening or showing the workers dock with `Alt+W` and opening or showing an extension pane leave the keyboard in PanCode.
+A divider you drag in herdr becomes the dock's new target share, and a dock you close stays closed. Opening or showing a dock never steals focus by itself. The explicit actions that move the keyboard into a pane are the ones that open or show the files pane (`/files`, `Alt+E`, `/files open`, `/panes open files`, the model's `panes` open of `files`, and the files pane that `interface.panes.layout: cockpit` opens at boot) and repeating `/panes open logs` or `shell`. Opening or showing the workers dock with `Alt+W`, the board with `Alt+K` or `/board`, and an extension pane leave the keyboard in PanCode.
 
 ## Settings
 
@@ -329,13 +362,16 @@ A divider you drag in herdr becomes the dock's new target share, and a dock you 
 | `interface.panes.files.profile` | `managed` | `managed` runs the engine on PanCode's generated, themed profile; `user` runs it on the operator's own configuration, in which case picks use the one-shot chooser. |
 | `interface.panes.files.followCwd` | `true` | Reopening an open or hidden pane pushes the conversation's working directory into it when that directory changed since Yazi last learned it. Showing a hidden pane otherwise leaves Yazi where it was. |
 | `interface.panes.files.ratio` | `0.3` | Share of the terminal height the files dock takes, `0.05` through `0.5`, floored at 12 rows. Also the share a files dock prepared hidden at boot starts with. |
-| `interface.panes.layout` | `off` | `workers` opens the workers dock at boot; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the files pane, visible. Both close on `/quit`. Takes effect at the next start. Independent of the hidden-at-boot preparation of the files dock. |
+| `interface.panes.layout` | `off` | `workers` opens the workers dock at boot; `board` opens the board; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the files pane, visible. Both close on `/quit`. Takes effect at the next start. Independent of the hidden-at-boot preparation of the files dock. |
 | `interface.panes.notifications` | `failures` | Which finished runs raise a herdr toast: `failures` (failed and timed-out runs), `all` or `off`. A failure also leaves a transcript notice unless this is `off`. |
 | `interface.panes.workers.ratio` | `0.34` | Share of the terminal width the workers dock takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
+| `interface.panes.board.ratio` | `0.34` | Share of the terminal width the board takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
+| `interface.panes.inEditorTerminal` | `false` | `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals. Takes effect at the next start. |
+| `interface.keybindings."pancode.board.toggle"` | `alt+k` | Rebind the board key. The leader entry `Ctrl+G` then `k` is fixed. |
 | `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the logs pane, the workers dashboard and `fleet view` follow, and its structural projection to the run's telemetry journal. `/panes` prints it as `journal`. |
 | `interface.keybindings."pancode.files.toggle"` | `alt+e` | Rebind the files key. The leader entry `Ctrl+G` then `e` is fixed. |
 
-Every `interface.panes.*` key except `layout` applies without a restart. In `/settings`, the files keys are under Workspace, group Files pane,
+Every `interface.panes.*` key except `layout` and `inEditorTerminal` applies without a restart. In `/settings`, the files keys are under Workspace, group Files pane,
 and the other pane keys are in the same area, group Panes (`/settings workspace`). The keys are also in the
 [Configuration Reference](configuration-reference.md).
 
