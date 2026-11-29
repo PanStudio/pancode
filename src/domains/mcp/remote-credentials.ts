@@ -19,6 +19,8 @@ const MCP_HEADER_VALUE_BYTES = 8192;
 /** The part of the credential store the MCP header credentials use. */
 export interface McpHeaderCredentialStore {
 	get(ref: string): string | undefined;
+	/** When the stored value was last set: names which value is held without carrying it. */
+	stamp(ref: string): string | undefined;
 	set(ref: string, value: string): void;
 	remove(ref: string): void;
 	refs(): string[];
@@ -29,6 +31,10 @@ export function openMcpHeaderCredentialStore(storage: AuthStorage = openAuthStor
 		get: (ref) => {
 			const credential = storage.get(ref);
 			return credential?.type === "api_key" ? credential.key : undefined;
+		},
+		stamp: (ref) => {
+			const credential = storage.get(ref);
+			return credential?.type === "api_key" ? credential.updatedAt : undefined;
 		},
 		set: (ref, value) => {
 			storage.set(ref, { type: "api_key", key: value, updatedAt: new Date().toISOString() });
@@ -120,9 +126,11 @@ export function resolveMcpHeaders(
  * listing may be private to the credentials that fetched it (MCP 2026-07-28
  * server/utilities/caching, `cacheScope`), so its catalog also binds the header
  * values in use: another credential, or none, reads no catalog and the next
- * live listing replaces it. A signed-in server's binds its OAuth grant, which
- * a refresh keeps and another sign-in replaces. A stdio server's catalog, and
- * an anonymous remote one's, binds its declaration only.
+ * live listing replaces it. The binding names each stored value by its ref and
+ * the time it was set, never by the value: the digest is written to the cache,
+ * where a hash of a short secret could be guessed offline. A signed-in server's
+ * binds its OAuth grant, which a refresh keeps and another sign-in replaces. A
+ * stdio server's catalog, and an anonymous remote one's, binds its declaration only.
  */
 export function mcpCatalogDigest(
 	server: {
@@ -143,8 +151,12 @@ export function mcpCatalogDigest(
 		);
 		return binding === null ? server.digest : sha256Hex(JSON.stringify([server.digest, binding]));
 	}
-	const resolved = resolveMcpHeaders({ id: server.id, url: server.url, headers: server.headers }, store());
-	const values =
-		"headers" in resolved ? Object.entries(resolved.headers).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : null;
-	return sha256Hex(JSON.stringify([server.digest, values]));
+	const credentials = store();
+	const bindings = mcpHeaderBindings({ url: server.url, headers: server.headers }, credentials);
+	const stamps = bindings.map((binding) => {
+		const ref = mcpHeaderCredentialRef(binding.key, binding.origin);
+		const stamp = binding.stored ? credentials.stamp(ref) : undefined;
+		return stamp === undefined ? null : [binding.header, ref, stamp];
+	});
+	return sha256Hex(JSON.stringify([server.digest, stamps.includes(null) ? null : stamps]));
 }
