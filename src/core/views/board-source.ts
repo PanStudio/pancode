@@ -24,12 +24,15 @@ export interface BoardViewSource {
 // biome-ignore lint/suspicious/noControlCharactersInRegex: A reason quotes stderr, which may carry terminal controls.
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/gu;
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Workspace names and queries may carry terminal controls.
+const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/gu;
+
 /**
  * `text` with tab, CR and LF as one space and every other control character as U+FFFD. A view built from workspace
  * names, data and queries shows an odd one in its row instead of failing the whole document's validation.
  */
 export function plainBoardText(text: string): string {
-	return text.replace(/[\t\r\n]+/gu, " ").replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/gu, "\uFFFD");
+	return text.replace(/[\t\r\n]+/gu, " ").replace(CONTROL_CHARACTER, "\uFFFD");
 }
 
 /**
