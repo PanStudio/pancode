@@ -82,8 +82,8 @@ problem.
 | `credentials.yaml` | Credentials managed by `pancode auth`, mode `0600` |
 | `profile.yaml` | Operator profile, overridden field by field by the project `.pancode/profile.yaml` |
 | `agents/`, `skills/`, `prompts/`, `playbooks/`, `extensions/`, `runtimes/` | User-tier resources of each kind |
-| `plugins/` | PanHub plugin pack state (`state.json`) and one directory per installed pack |
-| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user PanHub catalog, the user skill index that overrides the shipped one in `hub/packs/skills/`, and declined skill promotions |
+| `plugins/` | Hub plugin pack state (`state.json`) and one directory per installed pack |
+| `hub.yaml`, `skill-marketplace.json`, `skill-promotion-declines.json` | The user hub catalog, the user skill index that overrides the shipped one in `hub/packs/skills/`, and declined skill promotions |
 | `mcp.yaml`, `mcp-trust.json` | User MCP servers and the trust records for project-declared servers |
 | `hooks.yaml` | User middleware hooks, trusted as the operator's own and loaded ahead of project hooks |
 | `PANCODE.md` | User handbook, loaded ahead of project handbooks in every session; `interop adopt` writes marked sections into it |
@@ -135,8 +135,8 @@ problem.
 | `snapshots/<sessionId>/` | Workspace snapshots of one session: `log.json`, the private staging `index`, and `objects/` when the repository's own object store cannot be written; snapshot commits are kept under `refs/pancode/snapshots/<session>/<n>` in the repository. A session id that cannot name a ref uses `snapshots/invalid/` ([store.ts](../../src/domains/workspace-snapshots/store.ts)) |
 | `extensions/` | Extension runtime state: `<id>/store.json` and `<id>/files/` (the extension's own store), `<id>/sessions/<sessionId>.json` (its per-session state), `.pinned/<sha256(sessionId)>.json` (pinned context blocks) and `.dock/` (dock frames and taps). Deleting a session removes its per-session files ([runtime-state.ts](../../src/domains/extensions/runtime-state.ts), [session-state.ts](../../src/domains/extensions/session-state.ts)) |
 | `extension-workspaces/`, `extension-dev-roots.json` | Extension working directories and registered dev roots |
-| `hub-receipts.json` | PanHub lifecycle receipts: one per install, update, enable, disable, remove, register, import and share import, with the pack's kind, id, version, content and envelope digests, scope, source and actor; the newest 512 are kept and a file over 1 MiB is refused ([hub-receipts.ts](../../src/core/hub-receipts.ts)) |
-| `hub-trust.json`, `hub-index/` | The verified PanHub remote index: `hub-trust.json` records the kept index and certificate sequences, signing key, commit, expiry, index digest and the index's revocations; `hub-index/` holds the kept `signing.json`, `index.envelope.json` and `index.yaml`, and `last-refusal.json` for the most recent refused refresh. A refused refresh never changes the kept files ([hub-trust.ts](../../src/domains/hub/hub-trust.ts)) |
+| `hub-receipts.json` | Hub lifecycle receipts: one per install, update, enable, disable, remove, register, import and archive import, with the pack's kind, id, version, content and envelope digests, scope, source and actor; the newest 512 are kept and a file over 1 MiB is refused ([hub-receipts.ts](../../src/core/hub-receipts.ts)) |
+| `hub-trust.json`, `hub-index/` | The verified hub remote index: `hub-trust.json` records the kept index and certificate sequences, signing key, commit, expiry, index digest and the index's revocations; `hub-index/` holds the kept `signing.json`, `index.envelope.json` and `index.yaml`, and `last-refusal.json` for the most recent refused refresh. A refused refresh never changes the kept files ([hub-trust.ts](../../src/domains/hub/hub-trust.ts)) |
 | `settings-shortcuts.json`, `recent-models.json`, `harness-profile.json`, `interop.json`, `endpoint-slots.json`, `tool-choice-routes.json`, `quota-cache.json`, `quota-pool.key` | Small per-machine stores; `quota-cache.json` holds each account's last quota reading and the failed reads and rate-limit holds every process honors, scoped by a one-way fingerprint of the credential and written under `quota-cache.json.lock` ([shared-state.ts](../../src/domains/quota/shared-state.ts)); `quota-pool.key` (mode 0600) is the random per-install key that turns a provider's billing identity into a reading's pool pseudonym ([pool-reading.ts](../../src/domains/quota/pool-reading.ts)) |
 | `lmstudio-ownership/`, `residency-locks/`, `git-hooks/v12/`, `git-hooks/v12-shim/`, `git/no-hooks/`, `watch-selection`, `watch-dock-taps` | Runtime ownership markers, locks, the managed Git hooks and git shim, the empty hooks directory PanCode's own Git runs use after hook drift, and the request and tap files shared with the workers dashboard |
 
@@ -169,7 +169,7 @@ persisted. Route history is a fold over `run.settled` records in the run journal
 | `codewiki-digests/<hash>.json` | Per-file content digests for the code index fingerprint, one file per workspace keyed by a hash of its path, reused while a file's size, times and inode are unchanged so an unchanged tree is checked without reading files ([fingerprint.ts](../../src/domains/context/fingerprint.ts)). Deleting it only makes the next check read every file. |
 | `data-readers/<package>@<version>/` | The HDF5, NetCDF and Parquet readers of the `data` tool, fetched as pinned npm tarballs on first use, with the same 10-minute retry window after a failure ([assets.ts](../../packages/scidata/src/assets.ts)) |
 | `store/<key>/<tag>/<blob>` | The copies `store get` hands back ([paths/index.ts](../../packages/store/src/paths/index.ts)) |
-| `store/index/<key>.db` | The PanStore listing and lineage index of one project (`node:sqlite`). It is only a cache: a scope whose stat fingerprint changed is rescanned, nothing that writes or checks a grant reads it, and the store works with it deleted ([index-db](../../packages/store/src/index-db/index.ts)) |
+| `store/index/<key>.db` | The store's listing and lineage index of one project (`node:sqlite`). It is only a cache: a scope whose stat fingerprint changed is rescanned, nothing that writes or checks a grant reads it, and the store works with it deleted ([index-db](../../packages/store/src/index-db/index.ts)) |
 | `sandbox-cache/` | The persistent cache of contained commands: the sandbox points `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR` and `PLAYWRIGHT_BROWSERS_PATH` here, so a contained command does not write the operator's `~/.cache` or `~/.npm`; pruned to `safety.sandboxCacheMaxGiB`, least recently used tool directory first ([sandbox-cache.ts](../../src/core/sandbox/sandbox-cache.ts)) |
 | `sandbox-cache-leases/` | One lock per process that ran a contained command (`<host>-<pid>.lock`, held until it exits), the pruner's lock and its daily stamp; the pruner removes nothing from `sandbox-cache/` while a lease is live |
 | `sandbox-npmrc` | The empty npm user config contained commands read when the operator's `~/.npmrc` is masked |
@@ -198,7 +198,7 @@ counts. `verifiers.yaml` stays with the working directory because its commands r
 | `rules/` | Path-scoped project rules |
 | `profile.yaml` | Project operator profile |
 | `agents/`, `skills/`, `prompts/`, `playbooks/`, `extensions/`, `plugins/` | Project-tier resources; `playbooks/commands.yaml` holds the playbook command registry |
-| `hub.yaml` | Project PanHub catalog |
+| `hub.yaml` | Project hub catalog |
 | `hooks.yaml`, `hooks.local.yaml` | Project hooks and their local counterpart |
 | `mcp.yaml` | Project MCP servers, which need an explicit trust record |
 | `verifiers.yaml`, `validation.yaml` | Declared project checks and the validation contract |
