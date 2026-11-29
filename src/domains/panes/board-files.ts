@@ -74,7 +74,7 @@ export function boardViewFileName(viewId: string): string {
 	return `${sha256Hex(viewId).slice(0, 24)}.json`;
 }
 
-export function isBoardViewId(value: string): boolean {
+function isBoardViewId(value: string): boolean {
 	return VIEW_ID.test(value);
 }
 

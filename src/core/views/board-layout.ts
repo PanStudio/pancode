@@ -80,7 +80,7 @@ function cellText(cell: BoardTableCell): string {
 }
 
 /** "updated 14:05" today, with the date otherwise; local time, as the TUI's clocks read. */
-export function boardUpdatedWords(iso: string, now: Date = new Date()): string {
+function boardUpdatedWords(iso: string, now: Date = new Date()): string {
 	const at = new Date(iso);
 	const two = (value: number): string => String(value).padStart(2, "0");
 	const clock = `${two(at.getHours())}:${two(at.getMinutes())}`;
