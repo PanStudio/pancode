@@ -143,6 +143,13 @@ export async function recoverySteps(run: SmokeRun) {
 			const hubBox = page.getByRole("searchbox", { name: "Search skills", exact: true });
 			await hubBox.waitFor();
 			assert.ok((await hubBox.getAttribute("placeholder"))?.trim(), "the hub search has no placeholder");
+			// A hub opened straight from its URL lays its tabs out on one row; wrapped, the row grew above the box as
+			// the collection counts landed, and a box measured before that moved without a key.
+			const tabRows = await page
+				.getByRole("tablist", { name: "Hub collections", exact: true })
+				.getByRole("tab")
+				.evaluateAll((tabs) => new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top))).size);
+			assert.equal(tabRows, 1, "the hub collection tabs wrap onto more than one row");
 			// Focus first: at 200% the box starts below the fold, and the press would scroll it into view.
 			await hubBox.focus();
 			const before = await hubBox.boundingBox();
