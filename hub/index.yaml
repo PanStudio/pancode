@@ -10,10 +10,10 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: a69fe28fc745a8e474ea952169cc13f7fa3fd189d775e772933d35ae52b1db91
+    sha256: a9498bde99ee0c57ca743fef89f9cd06e9660911ae8544d67b777e5ab38710de
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 12b9ff2ff1fa4add24b89ca838e5c7998bf4b83cce2d6d7b41ed8d8c1c0be1ff
+    mcpDigest: c98eb463c24da2013579b35ec69019f608a70b36e5e0ed8440e90c4a5033fe78
     provides:
       - kind: skill
         name: chart-check
@@ -47,10 +47,10 @@ entries:
           split, a baseline the model must beat (mean predictor, majority…"
       - kind: skill
         name: pandas-descriptive
-        description: "Descriptive analysis of the classroom orders data with pandas for
-          a student who does not program: load and type the CSV, filters,
-          groupby, pivot tables, joins with returns and managers, percent of
-          total, running totals, aggregate margins and order-value…"
+        description: "Descriptive analysis of the course's orders data with pandas for a
+          student who does not program: load and type the CSV, filters, groupby,
+          pivot tables, joins with returns and managers, percent of total,
+          running totals, aggregate margins and order-value…"
       - kind: skill
         name: pareto-rfm
         description: Computes Profit and Sales Pareto (80/20) concentration curves and
@@ -78,9 +78,9 @@ entries:
       - kind: skill
         name: tableau-reconcile
         description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
-          the classroom's data/orders.csv, returns.csv and managers.csv, reads
+          the course's data/orders.csv, returns.csv and managers.csv, reads
           Tableau's CSV and Excel exports (UTF-16, tabs, euro signs, decimal
-          commas, Grand Total rows, wide crosstabs), and…
+          commas, Grand Total rows, wide crosstabs), and explains…
       - kind: skill
         name: time-series-forecast
         description: Builds a completed monthly series from transaction CSVs, checks
