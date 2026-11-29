@@ -212,9 +212,9 @@ const lmstudioRuntime: RuntimeDescriptor = {
 		return probeFromCatalog(catalog, connection).models ?? [];
 	},
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const canonicalTarget = connection.runtime === "lmstudio" ? connection : { ...connection, runtime: "lmstudio" };
+		const canonicalConnection = connection.runtime === "lmstudio" ? connection : { ...connection, runtime: "lmstudio" };
 		const model = synthLocalModel({
-			connection: canonicalTarget,
+			connection: canonicalConnection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -234,7 +234,7 @@ const lmstudioRuntime: RuntimeDescriptor = {
 		if (metadata) {
 			metadata.chatTemplateKwargsUnsupported = true;
 			if (connection.defaultModel) metadata.lmstudioDefaultModel = connection.defaultModel;
-			const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalTarget, wireModelId));
+			const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalConnection, wireModelId));
 			if (options) metadata.lmstudioReasoningOptions = options;
 		}
 		return model;

@@ -749,7 +749,7 @@ function inputsFor(
 	busy: BusyInterval | undefined,
 ): CallEconomyInputs {
 	const { connection, funding } = resolved;
-	const poolKey = funding.status === "unknown" ? `target:${route.connectionId}` : `pool:${funding.poolId}`;
+	const poolKey = funding.status === "unknown" ? `connection:${route.connectionId}` : `pool:${funding.poolId}`;
 	return {
 		funding,
 		runtime: { id: route.runtimeId, tier: getRuntimeRegistry().get(route.runtimeId)?.tier },

@@ -86,7 +86,7 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 	if (name === "main") {
 		const { connection, model } = settings.chat;
 		if (!connection) return { kind: "unavailable", name, problem: "no chat route is configured" };
-		return { kind: "engine", name, engine: { kind: "llm", connection: connection, ...(model ? { model } : {}) } };
+		return { kind: "engine", name, engine: { kind: "llm", connection, ...(model ? { model } : {}) } };
 	}
 	if (name === "memory") {
 		const { connection, model } = settings.context.memory;
@@ -97,7 +97,7 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 				problem: "context.memory names no connection and model, and memory never falls back to the chat route",
 			};
 		}
-		return { kind: "engine", name, engine: { kind: "llm", connection: connection, model } };
+		return { kind: "engine", name, engine: { kind: "llm", connection, model } };
 	}
 	const connection = settings.connections.find((entry) => entry.id === name);
 	if (connection === undefined) {

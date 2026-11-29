@@ -47,7 +47,7 @@ export interface CliRuntimeRecipe {
 export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescriptor {
 	const probe =
 		recipe.probe ??
-		(async (_target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> => {
+		(async (_connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> => {
 			const cwd = process.cwd();
 			const result = await runCommandVector(recipe.binaryName, ["--version"], {
 				cwd,

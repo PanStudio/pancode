@@ -36,7 +36,7 @@ interface AnthropicModelsPage {
 
 /** #416: discovery uses the same refreshed target token as inference, never API-key auth. */
 async function listAnthropicMaxModels(
-	_target: ConnectionDescriptor,
+	_connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 	fetch: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<ProbeResult> {
