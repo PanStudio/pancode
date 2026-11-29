@@ -3,6 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { layoutBoardView } from "../../src/core/views/board-layout.js";
+import { resolveBoardViewId } from "../../src/core/views/board-source.js";
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, validateBoardView } from "../../src/core/views/board-view.js";
 
 const valid = {
@@ -101,5 +102,20 @@ describe("board view document", () => {
 			reason({ ...valid, sections: [{ kind: "table", columns: ["n"], rows }] }),
 			`document.sections[0].rows holds more than ${BOARD_VIEW_LIMITS.tableRows} entries`,
 		);
+	});
+
+	it("resolves /board view names by exact id, unambiguous short id or title, and rejects ambiguous names", () => {
+		const views = [
+			{ id: "data", title: "Data" },
+			{ id: "plugin:analytics-classroom/lab", title: "Lab" },
+			{ id: "plugin:a/summary", title: "Summary" },
+			{ id: "plugin:b/summary", title: "Summary" },
+		];
+		strictEqual(resolveBoardViewId(views, "plugin:analytics-classroom/lab"), "plugin:analytics-classroom/lab");
+		strictEqual(resolveBoardViewId(views, "lab"), "plugin:analytics-classroom/lab");
+		strictEqual(resolveBoardViewId(views, "Lab"), "plugin:analytics-classroom/lab");
+		strictEqual(resolveBoardViewId(views, "Data"), "data");
+		strictEqual(resolveBoardViewId(views, "summary"), null);
+		strictEqual(resolveBoardViewId(views, "plugin:a/summary"), "plugin:a/summary");
 	});
 });
