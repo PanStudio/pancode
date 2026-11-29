@@ -24,7 +24,7 @@ const states = new WeakMap<TSchema, CheckState>();
  * `Value.Check` for schemas a journal reader applies to every line. Interpreted, the checks were 1.2 s of main-thread
  * time in a session's first seconds on a home with 69 run scopes, because every fold walks the envelope and payload
  * schema once per record. A schema that keeps being checked is compiled once and then gives the same verdicts about
- * fifteen times faster. Always-checked shapes (envelope, segment header, context) pass `compileAfter = 1` to compile
+ * fifteen times faster. Always-checked shapes (envelope, segment header) pass `compileAfter = 1` to compile
  * once on first use and skip the interpreted warmup altogether.
  */
 export function checkRecordSchema<T extends TSchema>(
