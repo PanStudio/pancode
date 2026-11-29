@@ -56,7 +56,7 @@ Tests live in `tests/contracts/` (behavior contracts), `tests/extended/` (slower
    ```text
    fix(session): preserve branch selection on resume
    docs: clarify worker permission scope
-   feat(cli): add target inspection option
+   feat(cli): add connection inspection option
    ```
 4. Before requesting review, run `pnpm run typecheck`, `pnpm run lint`, focused `pnpm run test:file` runs for the behavior you changed, and `pnpm run test`. `pnpm run ci` is the whole gate CI runs and takes several minutes; it is not a routine check.
 
@@ -72,7 +72,7 @@ Contributions are accepted under the [Contributor License Agreement](CLA.md): yo
 | `pnpm run test:file -- <files>` | Run focused test files under the isolated state harness. |
 | `pnpm run check` | Fast loop (a few seconds): `typecheck` and Biome errors at once. Run `lint` as well before you report. |
 | `pnpm run typecheck` | Check TypeScript across source, tests and scripts with `tsrs --fast`, falling back to `tsc` where tsrs cannot run. See [Typechecking](#typechecking). |
-| `pnpm run typecheck:tsc` / `pnpm run typecheck:compare` | Check with TypeScript's own `tsc`, or run both and fail if their diagnostics differ. Use them when `typecheck` reports something surprising or stays silent about an error you expect. |
+| `pnpm run typecheck:compare` | Check with TypeScript's own `tsc` and with tsrs, and fail if their diagnostics differ. Use it, or `PANCODE_TYPECHECK=tsc pnpm run typecheck` for `tsc` alone, when `typecheck` reports something surprising or stays silent about an error you expect. |
 | `pnpm run lint` | Check formatting and Biome rules (any warning fails), source boundaries, license headers, catalog pins and repository hygiene. |
 | `pnpm run check:gui` | Check GUI browser and server TypeScript, lint rules and client bundle budgets. |
 | `pnpm run build` | Build `dist/` without emptying it, so a running PanCode from this tree keeps working; chunks no live process needs are pruned afterwards. |
@@ -127,7 +127,7 @@ conversation, and lifecycle logs. Validate first-run changes with isolated
 
 ## Architecture boundaries
 
-The lint suite enforces the boundary rules `rule1` to `rule17` in `tests/boundaries/check-boundaries.ts`. The main invariants:
+The lint suite enforces the boundary rules `rule1` to `rule25` in `tests/boundaries/check-boundaries.ts`. The main invariants:
 1. Only `src/engine/**` may import `@earendil-works/pi-*` packages (including type imports).
 2. Worker imports from domains are type-only except for declared provider rehydration seams.
 3. Domains communicate exclusively via contracts and events; do not cross-import another domain's `extension.ts`.
@@ -137,9 +137,9 @@ The lint suite enforces the boundary rules `rule1` to `rule17` in `tests/boundar
 
 See [architecture invariants](docs/architecture/architecture.md#boundary-invariants) for details. Keep CLI subcommands dynamically imported to preserve fast `--help` and startup.
 
-## PanHub packs and skills
+## Hub packs and skills
 
-`hub/packs/` holds six pack kinds: plugin, extension, skill, agent, prompt and playbook (see the [PanHub guide](hub/README.md)).
+`hub/packs/` holds six pack kinds: plugin, extension, skill, agent, prompt and playbook (see the [hub guide](hub/README.md)).
 
 ```bash
 pancode hub validate <pack-path> --json
@@ -147,11 +147,10 @@ pancode hub register <pack-path> --project
 pancode hub install <kind>:<name> --project
 ```
 
-After changing a bundled pack or a curated skill, refresh and check the pins:
+After changing a bundled pack or a curated skill, refresh and check the pins. `hub:pin` also refreshes the curated-skill registry; `hub:skill:pin` and `hub:skill:check` touch only that registry.
 
 ```bash
 pnpm run hub:pin && pnpm run hub:check
-pnpm run skills:pin && pnpm run skills:check
 ```
 
 ## Developing with agents

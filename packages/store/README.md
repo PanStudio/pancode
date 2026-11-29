@@ -1,6 +1,6 @@
-# PanStore
+# @pancode/store
 
-PanStore, the project store, usable as a library without the harness.
+The project store, usable as a library without the harness.
 It is part of PanCode, systems software for coding agents.
 This workspace package, `@pancode/store`, is private: PanCode bundles it at build time and never publishes it on its
 own, so the imports below work inside this checkout. Its commands run as `pancode store`, which ships with the
@@ -13,7 +13,7 @@ npm install -g @panstudio/pancode
 pancode store tags
 ```
 
-The guide is [PanStore](https://pancode.dev/docs/guide/panstore.html); the source is
+The guide is [The store](https://pancode.dev/docs/guide/panstore.html); the source is
 [packages/store](https://github.com/PanStudio/pancode/tree/main/packages/store).
 
 ## Entry points
@@ -69,7 +69,7 @@ their state (`live`, `dead`, `remote`, `unreadable`); `locks break <id>` removes
 
 ## Limits
 
-- PanStore is exercised on Linux only until its conformance suite runs on the macOS and Windows runners.
+- The store is exercised on Linux only until its conformance suite runs on the macOS and Windows runners.
 - A local root on a network file system reports `sharedFs: unverified` and the backend reports `multiNode: false`;
   for several hosts writing one folder use `createSharedStoreBackend`, whose locks are leases that expire 60 s after
   their last renewal.
@@ -77,4 +77,4 @@ their state (`live`, `dead`, `remote`, `unreadable`); `locks break <id>` removes
 - `createS3StoreBackend` keeps a store in one S3-compatible bucket; a blob is one PUT of at most 5 GiB, and `adopt`
   needs local roots.
 
-The full list is in [PanStore limits](https://pancode.dev/docs/guide/panstore.html#limits).
+The full list is in [Store limits](https://pancode.dev/docs/guide/panstore.html#limits).
