@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { endianness, homedir, machine, tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +20,9 @@ const PROBE_TIMEOUT_MS = 5000;
 
 let cached: SandboxAvailability | null = null;
 let cachedNetIsolation: string | null | undefined;
+/** A full pass {@link prewarmSandboxAvailability} found, for the first host read to take; never read as `cached`. */
+let prewarmed: SandboxAvailability | null = null;
+let prewarming: Promise<void> | null = null;
 
 function executable(candidate: string): boolean {
 	try {
@@ -154,25 +157,29 @@ function fullBackend(backend: SandboxBackend, executable: string): SandboxAvaila
  * kernel accepts it; else why not. The program travels on stdin, so the probe
  * writes no file.
  */
-function seccompFailure(bwrap: string): { failure: string | null; timedOut: boolean } {
+function seccompProbe(bwrap: string): { invocation: SandboxInvocation; program: Buffer } | null {
 	const program = sandboxFilterProgram({ unixSockets: true });
-	if (program === null || !SECCOMP_COVERED_MACHINES.has(machine())) {
+	if (program === null || !SECCOMP_COVERED_MACHINES.has(machine())) return null;
+	const invocation = buildBwrapInvocation(
+		{
+			command: { argv: ["/bin/true"] },
+			cwd: "/",
+			writableRoots: [],
+			network: true,
+			maskedPaths: [],
+			seccompFilter: SECCOMP_FILTER_STDIN,
+		},
+		bwrap,
+	);
+	return { invocation, program };
+}
+
+function seccompFailure(bwrap: string): { failure: string | null; timedOut: boolean } {
+	const seccomp = seccompProbe(bwrap);
+	if (seccomp === null) {
 		return { failure: `no seccomp filter for ${machine()} (${endianness()})`, timedOut: false };
 	}
-	const { failure, timedOut } = probe(
-		buildBwrapInvocation(
-			{
-				command: { argv: ["/bin/true"] },
-				cwd: "/",
-				writableRoots: [],
-				network: true,
-				maskedPaths: [],
-				seccompFilter: SECCOMP_FILTER_STDIN,
-			},
-			bwrap,
-		),
-		program,
-	);
+	const { failure, timedOut } = probe(seccomp.invocation, seccomp.program);
 	return {
 		failure:
 			failure === null
@@ -314,9 +321,63 @@ export function sandboxAvailability(
 	if (platform !== process.platform || env !== process.env || osrelease !== undefined)
 		return detect(platform, env, osrelease).availability;
 	if (cached !== null) return cached;
+	const early = prewarmed;
+	prewarmed = null;
+	// The prewarm probed the binary the trusted lookup took then; it answers only while the lookup still takes it.
+	if (early !== null) {
+		const found = findBwrap(env);
+		if ("path" in found && found.path === early.executable) {
+			cached = early;
+			return early;
+		}
+	}
 	const detected = detect(platform, env);
 	if (!detected.timedOut) cached = detected.availability;
 	return detected.availability;
+}
+
+/** Whether one probe passes, run off the event loop; a failure or a timeout is left for the synchronous probe. */
+function passesAsync(invocation: SandboxInvocation, input?: Buffer): Promise<boolean> {
+	return new Promise((resolve) => {
+		try {
+			const child = spawn(invocation.file, invocation.args, {
+				stdio: [input === undefined ? "ignore" : "pipe", "ignore", "ignore"],
+				timeout: PROBE_TIMEOUT_MS,
+			});
+			child.once("error", () => resolve(false));
+			child.once("exit", (code, signal) => resolve(code === 0 && signal === null));
+			if (input !== undefined) {
+				child.stdin?.once("error", () => {
+					// A probe that exits before reading its filter fails by its exit status.
+				});
+				child.stdin?.end(input);
+			}
+		} catch {
+			resolve(false);
+		}
+	});
+}
+
+/**
+ * Run the host's bwrap probes off the event loop ahead of their first reader, so a headless run's first prompt
+ * does not wait on two synchronous launches. Only a full pass is kept, the answer {@link detect} gives when both
+ * probes pass; the first host read takes it if the trusted lookup still finds the same binary. Anything else
+ * leaves that read to probe as before, so every other verdict and reason is unchanged. Linux only.
+ */
+export function prewarmSandboxAvailability(): Promise<void> {
+	if (prewarming !== null) return prewarming;
+	if (process.platform !== "linux" || cached !== null || wslKind() === "wsl1") return Promise.resolve();
+	const found = findBwrap(process.env);
+	const seccomp = "path" in found ? seccompProbe(found.path) : null;
+	if (!("path" in found) || seccomp === null) return Promise.resolve();
+	const bwrap = found.path;
+	prewarming = Promise.all([
+		passesAsync(bwrapProbe(bwrap, true)),
+		passesAsync(seccomp.invocation, seccomp.program),
+	]).then(([base, filter]) => {
+		if (base && filter && cached === null) prewarmed = fullBackend("bwrap", bwrap);
+	});
+	return prewarming;
 }
 
 /**

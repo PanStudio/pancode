@@ -12,6 +12,7 @@ import { formatBootTrace } from "../../core/boot-trace.js";
 import { type PancodeSettings, readSettings } from "../../core/config.js";
 import { setAutonomousCommitProcess } from "../../core/git-commit-attribution.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
+import { prewarmSandboxAvailability } from "../../core/sandbox/availability.js";
 import { StartupTimer } from "../../core/startup-timer.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
@@ -733,6 +734,8 @@ async function runBootRuntime(
 	cells.getCurrentSettings = settings.getCurrentSettings;
 	cells.effectiveSettingsForDispatch = settings.getCurrentSettings;
 	void startLoginEnvCapture(); // after getCurrentSettings: building the capture's env reads unattendedYolo
+	// A run's first prompt reads the sandbox probe right after boot; its two bwrap launches run beside the boot work.
+	if (options.headless) void prewarmSandboxAvailability();
 	settings.startSessionSettings((hook) => termination.onDrain(hook));
 
 	const systemOneBoot = buildBootSystemOne({
