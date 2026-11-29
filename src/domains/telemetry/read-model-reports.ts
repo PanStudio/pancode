@@ -13,6 +13,7 @@ import {
 	analyze,
 	analyzeLineage,
 	analyzeRun,
+	attemptsForTurnIds,
 	latestContext,
 	latestLifecycleRecord,
 	unreadableAncestors,
@@ -379,6 +380,19 @@ export function matches(attempt: Attempt, filter: CallFilter): boolean {
 }
 
 /**
+ * The session's own attempts matching `filter`, in `byStart` order: reads `analysis.byTurn` when `filter.turnIds` is
+ * set so turn-scoped callers skip scanning the rest of the session or lineage. Callers must treat the returned array
+ * as read-only.
+ */
+export function sessionAttemptsMatching(analysis: Analysis, filter: CallFilter): readonly Attempt[] {
+	if (filter.turnIds === undefined) return analysis.attempts.filter((attempt) => matches(attempt, filter));
+	const indexed = attemptsForTurnIds(analysis, filter.turnIds);
+	if (!filter.roles && !filter.dispositions && !filter.from && !filter.to) return indexed;
+	const { turnIds: _turnIds, ...rest } = filter;
+	return indexed.filter((attempt) => matches(attempt, rest));
+}
+
+/**
  * The referenced runs' attempts a filter naming the `worker` role reaches: every call a dispatched run made counts as
  * the worker's, whatever role its own journal gave it, so the role filter reads the run rather than the attempt.
  */
@@ -397,7 +411,7 @@ export function runAttemptsMatching(analysis: Analysis, filter: CallFilter): Arr
  */
 export function callRecords(source: SessionSource, filter: CallFilter = {}): TelemetryRecord[] {
 	const analysis = analyze(source);
-	const ids = new Set(analysis.attempts.flatMap((attempt) => (matches(attempt, filter) ? attempt.recordIds : [])));
+	const ids = new Set(sessionAttemptsMatching(analysis, filter).flatMap((attempt) => attempt.recordIds));
 	const own = source.journal.records.filter((record) => ids.has(record.id));
 	const byRun = new Map<Run, Set<string>>();
 	for (const { run, attempt } of runAttemptsMatching(analysis, filter)) {
@@ -422,9 +436,10 @@ export function callsReport(
 	const view: View = { session: source };
 	const analysis = scope === "lineage" ? analyzeLineage(source) : analyze(source);
 	const run = filter.runId === undefined ? undefined : analysis.runs.get(filter.runId);
-	const attempts = (filter.runId === undefined ? analysis.attempts : (run?.attempts ?? [])).filter((attempt) =>
-		matches(attempt, filter),
-	);
+	const attempts =
+		filter.runId === undefined
+			? sessionAttemptsMatching(analysis, filter)
+			: (run?.attempts.filter((attempt) => matches(attempt, filter)) ?? []);
 	const shown = filter.limit === undefined ? attempts : attempts.slice(-filter.limit);
 	return {
 		...header(options),
