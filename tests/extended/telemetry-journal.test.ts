@@ -72,6 +72,7 @@ import {
 import { ledgerCallFailureCounts, ledgerUsageCalls } from "../../src/domains/session/usage.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import {
+	type CallJournalRead,
 	callJournalHeader,
 	openCallJournal,
 	openCallJournalHealth,
@@ -837,6 +838,82 @@ test("a line this process wrote reads back unvalidated only while its bytes are 
 		deepStrictEqual(edited.rows[index], { kind: "skipped", reason: "invalid-record" });
 	} finally {
 		await journal.close();
+		await rm(sessionDirectory, { recursive: true, force: true });
+	}
+});
+
+test("a line a reader accepted reads back unvalidated only while its bytes are unchanged, and a rejected one never does", async () => {
+	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+	try {
+		telemetryHub().emit("session.opened", {}, context);
+		await journal.flush();
+		const lines = (await readFile(join(sessionDirectory, "journal.jsonl"))).toString("utf8").split("\n").slice(0, -1);
+		const index = lines.findIndex((line) => line.includes('"k":"session.opened"'));
+		ok(index > 0);
+		// A text this process never wrote: still valid, so a reader validates and accepts it.
+		const frame = (json: string) => `${json}\t#${crc32(Buffer.from(json, "utf8"))}`;
+		const json = (lines[index] as string).slice(0, -10).replace('"k":"session.opened"', '"k":"session.opened" ');
+		const valid = [...lines];
+		valid[index] = frame(json);
+		const invalid = [...lines];
+		invalid[index] = frame(json.replace('"v":1', '"v":0'));
+		for (let read = 0; read < 2; read += 1) {
+			strictEqual(scanTelemetrySegment(Buffer.from(`${valid.join("\n")}\n`, "utf8")).rows[index]?.kind, "record");
+			deepStrictEqual(scanTelemetrySegment(Buffer.from(`${invalid.join("\n")}\n`, "utf8")).rows[index], {
+				kind: "skipped",
+				reason: "invalid-record",
+			});
+		}
+	} finally {
+		await journal.close();
+		await rm(sessionDirectory, { recursive: true, force: true });
+	}
+});
+
+test("a filtered sync read equals a cold read after appends and after an earlier line is rewritten at the same size", async () => {
+	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const live = join(sessionDirectory, "journal.jsonl");
+	const wanted = (read: CallJournalRead) =>
+		read.records.filter(({ record }) => record.k === "session.resumed").map(({ record }) => record);
+	const same = async (label: string) => {
+		const filtered = readCallJournalSync(sessionDirectory, ["session.resumed"]);
+		const cold = await readCallJournal(sessionDirectory, ["session.resumed"]);
+		deepStrictEqual(wanted(filtered), wanted(cold), label);
+		deepStrictEqual([filtered.damaged, filtered.modes, filtered.writer], [cold.damaged, cold.modes, cold.writer]);
+		return wanted(filtered);
+	};
+	try {
+		const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+		try {
+			telemetryHub().emit("session.opened", {}, context);
+			telemetryHub().emit("session.resumed", { via: "resume" }, context);
+			await journal.flush();
+			readCallJournalSync(sessionDirectory);
+			telemetryHub().emit("session.resumed", { via: "resume" }, context);
+			await journal.flush();
+			strictEqual((await same("after an append to a folded journal")).length, 2);
+		} finally {
+			await journal.close();
+		}
+		// A fold of the whole file, then an earlier record's id rewritten in place: same size, valid checksum, and the
+		// file's last bytes unchanged, so only reading the earlier bytes again can see it.
+		readCallJournalSync(sessionDirectory);
+		const before = await readFile(live);
+		const lines = before.toString("utf8").split("\n");
+		const index = lines.findIndex((line) => line.includes('"k":"session.resumed"'));
+		const line = lines[index] as string;
+		const json = line.slice(0, line.lastIndexOf("\t#"));
+		const at = json.indexOf('"id":"rec_') + 10;
+		const edited = `${json.slice(0, at)}${json[at] === "0" ? "1" : "0"}${json.slice(at + 1)}`;
+		lines[index] = `${edited}\t#${crc32(Buffer.from(edited, "utf8"))}`;
+		const after = Buffer.from(lines.join("\n"), "utf8");
+		strictEqual(after.length, before.length);
+		ok(after.subarray(-64).equals(before.subarray(-64)), "the file's last 64 bytes are unchanged");
+		await writeFile(live, after);
+		const rewritten = await same("after an earlier line is rewritten at the same size");
+		strictEqual(rewritten[0]?.id, JSON.parse(edited).id);
+	} finally {
 		await rm(sessionDirectory, { recursive: true, force: true });
 	}
 });
