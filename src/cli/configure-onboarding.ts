@@ -14,8 +14,8 @@
  * it once answered, and leaves one row on the rail saying what was chosen, so
  * the screen is the answers so far plus the question at hand. Escape moves the
  * cursor back one step and rewinds the rail to that step's row, which is what
- * keeps target edits in a draft until Save. Browser sign-in stores credentials
- * when it succeeds; optional peer review has its own save after target setup.
+ * keeps connection edits in a draft until Save. Browser sign-in stores credentials
+ * when it succeeds; optional peer review has its own save after connection setup.
  *
  * Steps that do not apply are stepped over in whichever direction the cursor is
  * moving, so a runtime with no URL and no credential is three questions and a
@@ -138,9 +138,9 @@ function applyAnswers(
 	}
 	assertOrchestratorReplacementEligible(settings, descriptor);
 	applyConnection(settings, descriptor);
-	// The first target is the one everything points at. A second target is a
+	// The first connection is the one everything points at. A second connection is a
 	// choice, and that is what the settings menu is for; asking a new user
-	// which of their one target should answer chat is not a question.
+	// which of their one connection should answer chat is not a question.
 	if (answers.mode === "first" && chatEligible) setOrchestratorPointer(settings, descriptor, answers.model ?? null);
 	if (answers.mode === "first") setWorkerDefaultPointer(settings, descriptor, answers.model ?? null);
 	if (answers.mode === "first" && answers.thinking !== undefined) {
@@ -440,7 +440,7 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		const appConnection = resolveAuthConnection(descriptor, runtime);
 		if (appKey && appConnection.connectionEnvVar) {
 			const auth = openAuthStorage();
-			// The copy is the variable's own entry, never the runtime's slot that other targets and `auth login` share.
+			// The copy is the variable's own entry, never the runtime's slot that other connections and `auth login` share.
 			auth.storeEnvKeyCopy(appConnection, appKey);
 			if (
 				wizard.host

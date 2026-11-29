@@ -27,7 +27,7 @@ import { entryBelongsToPath } from "./active-path.js";
 
 /**
  * Single-point fork-from-parent-turn orchestration. Closes the caller's
- * prior state writer, starts a fresh session inheriting cwd/model/target
+ * prior state writer, starts a fresh session inheriting cwd/model/connection
  * from the parent meta, then stamps parent pointers atomically via
  * enrichForkMeta. Returns the new SessionManagerState so the caller can
  * install it as current.

@@ -121,7 +121,7 @@ export interface AskUserResult {
 	 */
 	unavailable?: true;
 	/**
-	 * Nobody answered within `safety.unattendedAfterSeconds` and nobody touched
+	 * Nobody answered within `safety.unattendedAfterMs` and nobody touched
 	 * the round (#421). `answers` holds only what was committed before then; the
 	 * ask_user tool chooses for every question left.
 	 */

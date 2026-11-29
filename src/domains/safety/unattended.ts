@@ -3,7 +3,7 @@
 /**
  * Unattended resolution of attended waits (#407, #419, #421). An operator who
  * starts a long job and walks away used to come back to a session parked on an
- * approval card or an ask_user question. After `safety.unattendedAfterSeconds`
+ * approval card or an ask_user question. After `safety.unattendedAfterMs`
  * with no keystroke, at any autonomy level, PanCode answers the wait itself and the turn continues: a
  * parked call is denied, never approved, and an unanswered question takes its
  * recommended option unless that option leaves the workspace. Every such answer is recorded so the operator can see

@@ -182,10 +182,26 @@ describe("Pi provider metadata across PanCode persistence", () => {
 		);
 	});
 
-	it("discovers Qwen Individual credentials through the same environment convention as Pi", () => {
-		const env = { QWEN_TOKEN_PLAN_API_KEY: "fixture-key" };
-		deepStrictEqual(findEngineEnvKeys("qwen-token-plan-individual", env), ["QWEN_TOKEN_PLAN_API_KEY"]);
-		strictEqual(getEngineEnvApiKey("qwen-token-plan-individual", env), "fixture-key");
+	it("discovers Qwen Token Plan credentials through the same per-plan and region conventions as Pi 1.7.0", () => {
+		const cases = [
+			["qwen-token-plan", "QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],
+			["qwen-token-plan-cn", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"],
+			["qwen-token-plan-individual", "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],
+			["qwen-token-plan-individual-cn", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"],
+		] as const;
+		for (const [provider, planVar, regionVar] of cases) {
+			const sharedOnly = { [regionVar]: "shared-key" };
+			deepStrictEqual(findEngineEnvKeys(provider, sharedOnly), [regionVar]);
+			strictEqual(getEngineEnvApiKey(provider, sharedOnly), "shared-key");
+
+			const planOnly = { [planVar]: "plan-key" };
+			deepStrictEqual(findEngineEnvKeys(provider, planOnly), [planVar]);
+			strictEqual(getEngineEnvApiKey(provider, planOnly), "plan-key");
+
+			const both = { [planVar]: "plan-key", [regionVar]: "shared-key" };
+			deepStrictEqual(findEngineEnvKeys(provider, both), [planVar, regionVar]);
+			strictEqual(getEngineEnvApiKey(provider, both), "plan-key");
+		}
 	});
 });
 

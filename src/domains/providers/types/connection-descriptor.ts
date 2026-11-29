@@ -63,9 +63,9 @@ export interface LmStudioRequestSettings {
 }
 
 export interface LmStudioConnectionSettings {
-	/** Load profile for every model PanCode loads through this target. */
+	/** Load profile for every model PanCode loads through this connection. */
 	load?: LmStudioLoadSettings;
-	/** Per-model load overrides, keyed by the model id PanCode selects on this target. */
+	/** Per-model load overrides, keyed by the model id PanCode selects on this connection. */
 	models?: Record<string, { load?: LmStudioLoadSettings }>;
 	request?: LmStudioRequestSettings;
 }
@@ -99,8 +99,8 @@ export interface OllamaConnectionSettings {
 }
 
 /**
- * Persisted target specification from settings.yaml (`targets:`). It binds a
- * user-facing target id to a RuntimeDescriptor id, target URL/auth metadata,
+ * Persisted connection specification from settings.yaml (`connections:`). It binds a
+ * user-facing connection id to a RuntimeDescriptor id, connection URL/auth metadata,
  * model defaults, and capability overrides. Runtime resolution combines this
  * spec with the registry/catalog to produce a ResolvedRuntimeConnection.
  */
@@ -130,7 +130,7 @@ export interface ConnectionDescriptor {
 	 */
 	trustedUnmediated?: boolean;
 	/**
-	 * Copilot SDK context tier for a copilot-sdk target. Opt-in: absent means `default`; `long_context` asks the
+	 * Copilot SDK context tier for a copilot-sdk connection. Opt-in: absent means `default`; `long_context` asks the
 	 * runtime for the model's long-context prompt budget and its long-context prices.
 	 */
 	contextTier?: CopilotContextTier;
@@ -138,7 +138,7 @@ export interface ConnectionDescriptor {
 
 export type CopilotContextTier = "default" | "long_context";
 
-/** The tier a target's Copilot sessions run on: `long_context` only when a copilot-sdk target opts in. */
+/** The tier a connection's Copilot sessions run on: `long_context` only when a copilot-sdk connection opts in. */
 export function copilotContextTierOf(
 	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): CopilotContextTier {

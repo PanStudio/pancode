@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Retry and failover route planning: the target a request resolves to, the move around a cooling target at
+ * Retry and failover route planning: the connection a request resolves to, the move around a cooling connection at
  * admission, the first eligible alternate route, and the route an unmet-obligation or context-overflow retry
  * may take. Lifted from createDispatchBundle; the bundle passes its contracts, breaker and route readers.
  */
@@ -42,7 +42,7 @@ export interface RetryRouteScope {
 	CONTEXT_OVERFLOW_RETRY: string;
 }
 
-/** The target identity a request resolves to, without composing a worker. */
+/** The connection identity a request resolves to, without composing a worker. */
 function resolveConnectionIdentity(
 	{ agents, providers }: Pick<RetryRouteScope, "agents" | "providers">,
 	req: DispatchRequest,
@@ -139,13 +139,13 @@ export function routeAroundCoolingConnection(
 }
 
 /**
- * First configured route on another target that can serve a retry: it
- * resolves to that target, carries every required capability, and its
+ * First configured route on another connection that can serve a retry: it
+ * resolves to that connection, carries every required capability, and its
  * breaker is neither open nor probing. With minContextWindow the route may
- * also be another model on the failed target, and its effective context
+ * also be another model on the failed connection, and its effective context
  * window must be strictly larger than minContextWindow. allowed narrows the
  * routes further, as an approved envelope does. otherModel instead admits
- * any target, failed one included, whose route resolves to another model.
+ * any connection, failed one included, whose route resolves to another model.
  */
 export function eligibleAlternateRoute(
 	{
@@ -200,7 +200,7 @@ export function eligibleAlternateRoute(
 			if (otherModel && identity.wireModelId === run.wireModelId) {
 				return { candidate, unavailable: "route resolved to the failed model" };
 			}
-			// Admission refuses a target that is down or unusable, so choosing one spent the retry on a refusal
+			// Admission refuses a connection that is down or unusable, so choosing one spent the retry on a refusal
 			// while a healthy alternate sat later in the configured order.
 			const usability = connectionUsabilityProblem(
 				providers.list().find((entry) => entry.connection.id === identity.connectionId),
@@ -239,9 +239,9 @@ export function eligibleAlternateRoute(
  * Admission seals failover none on every request, so only `routeFree`,
  * recorded before admission stamped the tuple, lets that default move the
  * one retry to the first eligible route with a different wire model on any
- * target. A model the caller named is a pin too, though only a target or
+ * connection. A model the caller named is a pin too, though only a connection or
  * node pin turns the request's failover to none; a route the domain moved
- * around a cooling target is not. An approved plan moves only inside its
+ * around a cooling connection is not. An approved plan moves only inside its
  * envelope, in envelope order.
  */
 export function planObligationRetry(

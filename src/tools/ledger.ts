@@ -326,7 +326,7 @@ export function createLedgerTool(deps: LedgerToolDeps): ToolSpec {
 			const draft = draftFromArgs(args);
 			if ("error" in draft) return { kind: "error", message: draft.error };
 			// The port refuses with a typed token. Running the kernel validator
-			// here is what turns an "invalid-body" token into the specific bound
+			// here is what turns an "invalid" token into the specific bound
 			// the model overran, which is the only version it can act on.
 			const proposal = parseLedgerProposal({ ...scope, ...draft });
 			if (!proposal.ok) return { kind: "error", message: `ledger: ${proposal.reason}` };

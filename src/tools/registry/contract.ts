@@ -415,7 +415,7 @@ export interface ToolInvokeOptions {
 	decisionPresentation?: DecisionPresentation;
 	/**
 	 * Set by the ask_user tool alone: the surface may close a round nobody
-	 * answers within `safety.unattendedAfterSeconds` and report it as
+	 * answers within `safety.unattendedAfterMs` and report it as
 	 * `timedOut`, and the tool chooses for the operator (#421). A harness card
 	 * or a settings confirmation never carries it, so those still wait.
 	 */
@@ -813,7 +813,7 @@ export interface ParkCancelOptions {
 	/** Someone answered the ask and refused the call. Absent means the ask was cancelled unanswered. */
 	denied?: boolean;
 	/**
-	 * With `denied`: nobody answered within `safety.unattendedAfterSeconds`, so
+	 * With `denied`: nobody answered within `safety.unattendedAfterMs`, so
 	 * PanCode refused the call itself (#421). Like a headless refusal, nobody
 	 * could approve an identical call later in the turn, so the registry
 	 * remembers it and refuses the repeat without parking it again.

@@ -65,9 +65,9 @@ export interface RetryDecision {
 }
 
 /**
- * Target failures worth another attempt. A bare 500 and a refused, reset, or
+ * Connection failures worth another attempt. A bare 500 and a refused, reset, or
  * failed connection mean the endpoint could not answer this time, not that the
- * worker runtime is broken, so they fail over to another target. "Request timed
+ * worker runtime is broken, so they fail over to another connection. "Request timed
  * out." and "Connection error." are the OpenAI SDK's own wording for the same.
  */
 const TRANSIENT_CONNECTION_TEXT =
@@ -209,7 +209,7 @@ export function classifyFailure(
 	// Ruling 5: an unmet obligation is the model's, even under a deterministic code such as a builder's obligation_unmet.
 	if (evidence.obligationUnmet !== undefined) return "model-quality";
 	if (isDeterministicOutcomeCode(code)) return "deterministic-task";
-	// The peer refused this seat's sign-in, as a 401/403 does: another target may serve, this one will not (C-16).
+	// The peer refused this seat's sign-in, as a 401/403 does: another connection may serve, this one will not (C-16).
 	// Google wants the peer's account verified (403 VALIDATION_REQUIRED): this seat serves nothing until the operator does.
 	if (code === "acp_auth_required" || code === "acp_account_verification_required") return "connection-auth";
 	// #425: an unrepaired result can be retried, but its shape says nothing about endpoint health.
@@ -221,7 +221,7 @@ export function classifyFailure(
 	if (WORKER_SPEC_VERSION_SKEW.test(resultText(result, providerError))) return "node-version";
 	// A typed control-channel failure is node evidence on its own. It is checked
 	// before the diagnostic text so a stderr tail that happens to mention a
-	// target error cannot reclassify a channel that demonstrably failed.
+	// connection error cannot reclassify a channel that demonstrably failed.
 	// A lost hook answer is not one: the worker decides the call by the hook's
 	// own policy and the run goes on, so the run's end classifies by its own evidence.
 	if (result?.channelFailure !== undefined && result.channelFailure !== "hook_result") return "node-channel";
@@ -240,18 +240,18 @@ export function classifyFailure(
 	}
 	const diagnostic = resultText(result, providerError);
 	// Copilot refused on policy, quota, rate limit or authorization. That is the seat's answer, not endpoint
-	// health: it is surfaced as is and never retried on this or another account or target.
+	// health: it is surfaced as is and never retried on this or another account or connection.
 	if (isCopilotRefusal(diagnostic)) return "policy";
 	// The provider's content filter answered, so the endpoint is up and the
-	// worker runtime did nothing wrong. Charging it to the target breaker let
+	// worker runtime did nothing wrong. Charging it to the connection breaker let
 	// three filtered scouts in a row park a healthy Mercury endpoint for every
 	// other run. The filter is stochastic: over 28 scout attempts on this
 	// repository it stopped 13, and a same-route retry recovered half of the
 	// filtered assignments.
 	if (outcome === "failed" && isProviderContentFilter(diagnostic)) return "provider-refusal";
 	// A response schema the server will not compile into a grammar is a verdict
-	// on the request PanCode sent, not on the target. Retrying the identical bytes
-	// earns the identical 400, and letting it reach the target breaker parks a
+	// on the request PanCode sent, not on the connection. Retrying the identical bytes
+	// earns the identical 400, and letting it reach the connection breaker parks a
 	// healthy endpoint for every other run in the window. Deterministic ends the
 	// attempt here and leaves the caller free to redispatch without the schema.
 	if (isResponseSchemaRejection(diagnostic)) return "deterministic-task";
@@ -263,7 +263,7 @@ export function classifyFailure(
 	if (WORKERSPEC_REJECTION.test(diagnostic)) return "deterministic-task";
 	// The worker's machine lacks an optional runtime SDK component. Every attempt
 	// on that machine earns the same refusal until someone installs it, so a
-	// retry only repeats the error and charging the target breaker blames an
+	// retry only repeats the error and charging the connection breaker blames an
 	// endpoint PanCode never reached.
 	if (MISSING_RUNTIME_COMPONENT.test(diagnostic)) return "deterministic-task";
 	// A Copilot worker that is not signed in earns the same refusal on every
@@ -284,8 +284,8 @@ export function classifyFailure(
 	// Without it a 408 whose body lacks timeout wording fell to worker-runtime.
 	if (/^acp peer reported http 408:/.test(diagnostic)) return "connection-transient";
 	// A provider that reports the prompt no longer fits the model's context
-	// window has judged the request, not the target. The identical input earns
-	// the identical overflow on every retry, and charging it to the target
+	// window has judged the request, not the connection. The identical input earns
+	// the identical overflow on every retry, and charging it to the connection
 	// breaker would park a healthy endpoint for runs whose prompts do fit. The
 	// engine's detector carries pi-ai's per-provider patterns, including the
 	// llama.cpp and Ollama "exceeds the available context size" wording.
@@ -293,16 +293,16 @@ export function classifyFailure(
 	// The server rejected the request itself. Resending the identical bytes earns
 	// the identical answer: a coder worker sent one 400 three times in 0.6 s while
 	// the main agent sent it once. 408 and 429 stay retryable, and 401/403 keep
-	// their target failover below.
+	// their connection failover below.
 	const httpStatus = workerProviderHttpStatus(result);
 	if (httpStatus !== null && httpStatus >= 400 && httpStatus < 500 && ![401, 403, 408, 429].includes(httpStatus)) {
 		return "deterministic-task";
 	}
 	// A typed 408 says the endpoint gave up waiting on this request, the same
-	// verdict a 5xx carries. Typed 5xx reach target-transient only because the
+	// verdict a 5xx carries. Typed 5xx reach connection-transient only because the
 	// marker line matches TRANSIENT_CONNECTION_TEXT; 408 has no such wording, so it
 	// fell to worker-runtime and retried on another runtime against the same
-	// slow target.
+	// slow connection.
 	if (httpStatus === 408) return "connection-transient";
 	// The typed status decides before any text: it is what the provider answered.
 	if (httpStatus === 401 || httpStatus === 403) return "connection-auth";

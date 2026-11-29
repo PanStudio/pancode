@@ -145,7 +145,7 @@ export function workerAuthorityWords(
 
 /**
  * What an unanswered ask does when its window ends. The terminal denies a main call and the turn continues
- * (`safety.unattendedAfterSeconds`); the GUI's own budget stops the turn (`PERMISSION_TIMERS` in its ACP server); a
+ * (`safety.unattendedAfterMs`); the GUI's own budget stops the turn (`PERMISSION_TIMERS` in its ACP server); a
  * worker ask applies the worker's fallback on either surface.
  */
 type UnansweredOutcome = "deny-continue" | "stop-turn" | "worker-deny" | "worker-fail";

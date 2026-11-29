@@ -26,13 +26,13 @@ import { MAX_CHOICE_OPTIONS } from "./questions.js";
 import type { EngineCapabilities, Question } from "./types.js";
 
 export { PROFILE_IDS };
-/** Selectable on a typed-wire engine. `llm-structured` is what any chat target declares and is not chosen by hand. */
+/** Selectable on a typed-wire engine. `llm-structured` is what any chat connection declares and is not chosen by hand. */
 export type ProfileId = (typeof PROFILE_IDS)[number] | "llm-structured";
 
-/** What a family declares; `engineCapabilities` adds the window of the target it runs on. */
+/** What a family declares; `engineCapabilities` adds the window of the connection it runs on. */
 export interface CapabilityProfile extends Omit<EngineCapabilities, "windowTokens"> {
 	readonly id: ProfileId;
-	/** Declared ceiling of one request's window; the target's own window applies under it. */
+	/** Declared ceiling of one request's window; the connection's own window applies under it. */
 	readonly windowCeiling: number | null;
 	/** A model tokenizer that replaces the byte proof once it is cached. Absent means the byte proof is all there is. */
 	readonly tokenizer?: {
@@ -67,12 +67,12 @@ const LEGACY = {
  * Laya's checkpoints read 512 (English) and 1024 (multilingual) tokens and keep
  * the head of anything longer silently. `laya` is the English checkpoint and
  * the ceiling when nobody says which is served; only `laya-multilingual` may
- * read 1024. The target's `contextWindow` (480 by default on the `systemone`
+ * read 1024. The connection's `contextWindow` (480 by default on the `systemone`
  * runtime) still governs under either ceiling.
  *
  * Julia-1 declares 2 to 20 options, 48 tokens per option, a 512-token question
  * head and an 8192-token window per question row; its published accuracy used
- * 1024, which is the operator's to set on the target. Every question is one row
+ * 1024, which is the operator's to set on the connection. Every question is one row
  * carrying the whole state, and the model reads options as a softmax.
  *
  * GLiNER2.5 classification reads a label set as an exclusive softmax or as
@@ -201,15 +201,15 @@ export function profileFor(id: ProfileId | undefined): CapabilityProfile {
 	return PROFILES[id ?? "generic"];
 }
 
-/** What an engine on this profile declares, on a target of this window. */
+/** What an engine on this profile declares, on a connection of this window. */
 export function engineCapabilities(profile: CapabilityProfile, declaredWindow: unknown): EngineCapabilities {
 	const { id: _id, windowCeiling: _ceiling, tokenizer: _tokenizer, ...declared } = profile;
 	return { ...declared, windowTokens: engineWindow(profile, declaredWindow) };
 }
 
 /**
- * The window one request may fill: what the target declares, bounded by the
- * profile's ceiling. Neither raises the other, and a target that declares no
+ * The window one request may fill: what the connection declares, bounded by the
+ * profile's ceiling. Neither raises the other, and a connection that declares no
  * usable window takes the ceiling. Null means no bound is known.
  */
 export function engineWindow(profile: Pick<CapabilityProfile, "windowCeiling">, declared: unknown): number | null {

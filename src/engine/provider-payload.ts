@@ -58,7 +58,7 @@ const NAMED_CHOICE = {
 	// takes the named function choice over the full list declared in
 	// additional_tools; a pinned round after an unpinned one changes tool_choice,
 	// so Pi sends it whole rather than as a delta. A rejection before output
-	// retries the round once with auto, remembered per target and model, and the
+	// retries the round once with auto, remembered per connection and model, and the
 	// round keeps the full tool list either way, so the cached prefix survives.
 	"openai-codex-responses": (name: string, rejected: boolean): CodexChoice =>
 		rejected ? "auto" : { type: "function", name },
@@ -316,7 +316,7 @@ function toolsRemovedRound(
  * new tool block (dynamo measured about 0.9 s against 0.15 s warm). The
  * narrowed "required" request rides along as the
  * fallback for a server that rejects the object form (llama.cpp, LM Studio);
- * that rejection, or a reply that ignores the choice, is remembered per target,
+ * that rejection, or a reply that ignores the choice, is remembered per connection,
  * endpoint and model in the state root, and later pinned rounds there, in
  * this process or a later one, narrow from the start.
  */
@@ -376,7 +376,7 @@ function applyToolRound(
 }
 
 // A rejected required/named choice says nothing about none. Keep those
-// capabilities separate within each target and model so text locks survive (#426).
+// capabilities separate within each connection and model so text locks survive (#426).
 const rejectedChoices = new Map<string, string>();
 
 function choiceKey(model: EngineModel, connectionId: string, kind: "forced" | "named" | "none"): string {
@@ -385,7 +385,7 @@ function choiceKey(model: EngineModel, connectionId: string, kind: "forced" | "n
 
 /**
  * Completions endpoints that refused or ignored the named tool choice, kept in the state root so a later process
- * on the same target, endpoint and model sends the narrowed request at once instead of paying the refused round
+ * on the same connection, endpoint and model sends the narrowed request at once instead of paying the refused round
  * again (dynamo: LM Studio behind LiteLLM). Pi declares no tool_choice capability for completions, so the first
  * refusal is the only source. Best effort: an unreadable or unwritable file costs that one round again. A mark
  * expires after a week, so a backend swapped behind the same endpoint is asked again.

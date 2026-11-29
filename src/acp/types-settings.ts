@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Safe settings and targets: the `_pancode/settings` read and patch shapes,
- * the target list and probe result, and the model-to-target setting paths.
+ * Safe settings and connections: the `_pancode/settings` read and patch shapes,
+ * the connection list and probe result, and the model-to-connection setting paths.
  */
 
 import type { Static } from "typebox";
@@ -81,7 +81,7 @@ export const AcpConnection = Type.Object(
 		runtime: Type.String({ maxLength: 64 }),
 		/** Default, declared and discovered model ids, deduplicated, at most {@link ACP_CONNECTION_MODEL_LIMIT}. */
 		models: Type.Array(Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), { maxItems: ACP_CONNECTION_MODEL_LIMIT }),
-		/** True when the target knows more model ids than `models` carries. */
+		/** True when the connection knows more model ids than `models` carries. */
 		modelsTruncated: Type.Optional(Type.Boolean()),
 		thinkingLevels: Type.Optional(
 			Type.Record(
@@ -90,7 +90,7 @@ export const AcpConnection = Type.Object(
 			),
 		),
 		isOrchestrator: Type.Boolean(),
-		/** The endpoint with credentials, query and fragment removed; null when the target has none. */
+		/** The endpoint with credentials, query and fragment removed; null when the connection has none. */
 		url: Type.Optional(Type.Union([Type.String({ maxLength: 2048 }), Type.Null()])),
 		defaultModel: Type.Optional(Type.Union([Type.String({ maxLength: ACP_MAX_MODEL_ID_BYTES }), Type.Null()])),
 		available: Type.Optional(Type.Boolean()),
@@ -126,7 +126,7 @@ export const AcpConnectionProbe = Type.Object(
 			Type.Literal("probe-failed"),
 			Type.Literal("component-missing"),
 		]),
-		/** With `component-missing`: the `pancode programs install` id the target's runtime needs. */
+		/** With `component-missing`: the `pancode programs install` id the connection's runtime needs. */
 		component: Type.Optional(AcpRuntimeComponent),
 	},
 	closed,

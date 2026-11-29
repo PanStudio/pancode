@@ -105,7 +105,7 @@ export interface OverlayPermissionLifecycleDeps {
 	onOperatorParked?(): void;
 	/**
 	 * How long a main-agent card waits for the operator before PanCode denies the
-	 * call and the turn continues (`safety.unattendedAfterSeconds`, #421). Read
+	 * call and the turn continues (`safety.unattendedAfterMs`, #421). Read
 	 * once per request when it parks; 0 or absent waits forever. Worker
 	 * escalations keep their own `fleet.permissions.escalate.timeoutMs`.
 	 */

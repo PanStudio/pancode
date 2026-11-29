@@ -15,7 +15,7 @@ function signedInVia(authType: string | undefined): string {
 	return authType ? `the runtime's ${authType} login` : "a login the runtime reads without the keychain";
 }
 
-/** `active`: chat, memory or the fleet routes to a copilot-sdk target, so a missing login is an error, not a warning. */
+/** `active`: chat, memory or the fleet routes to a copilot-sdk connection, so a missing login is an error, not a warning. */
 export function copilotSignInFinding(check: CopilotSignInCheck, active = true): DoctorFinding {
 	switch (check.kind) {
 		case "signed-in":
@@ -48,7 +48,7 @@ export interface CopilotSignInReport {
 }
 
 /**
- * The sign-in check and its row when a copilot-sdk target is configured and the SDK component is installed: which
+ * The sign-in check and its row when a copilot-sdk connection is configured and the SDK component is installed: which
  * login the runtime sees with the keychain closed (as headless runs and workers start it), and, from a terminal,
  * whether a `copilot login` lives only in the keychain. Doctor runs it before the connection sweep, so a Copilot
  * connection row can agree with it. Each check starts a short-lived runtime; no token is read.

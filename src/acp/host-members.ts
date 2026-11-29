@@ -327,7 +327,7 @@ function readResult(value: unknown, wire: WireQuestion[], original: AskUserQuest
 }
 
 /**
- * `unattendedWindowMs` is the operator's `safety.unattendedAfterSeconds` in ms (0 for none). An ask_user round
+ * `unattendedWindowMs` is the operator's `safety.unattendedAfterMs` (0 for none). An ask_user round
  * (`unattendedFallback`) waits the smaller of it and the client's request timeout, and a round nobody answered
  * comes back `timedOut`, so the tool takes the recommended option as the terminal does, instead of ending the turn.
  */

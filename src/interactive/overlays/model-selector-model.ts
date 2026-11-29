@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The model picker's rows: one row per target and model built from the providers' live status, the summary over
+ * The model picker's rows: one row per connection and model built from the providers' live status, the summary over
  * them, the residency words, and the search that ranks them. The table and detail modules draw these rows; the
  * overlay in `model-selector.ts` owns the keyboard, the refreshes and the frame.
  */
@@ -86,7 +86,7 @@ export interface ModelRow {
 	apiFamily: string;
 	bucket: ModelBucket;
 	source: ModelSource;
-	/** Present when the target's list is not the provider's live answer: what it is instead, and why. */
+	/** Present when the connection's list is not the provider's live answer: what it is instead, and why. */
 	sourceNote?: string;
 	loadState?: string;
 	loadStateDetail?: string;
@@ -97,7 +97,7 @@ export interface ModelRow {
 	reason: string;
 	healthToken: PancodeToken;
 	healthText: string;
-	/** When the target's health was last checked, as the provider recorded it; null before any check. */
+	/** When the connection's health was last checked, as the provider recorded it; null before any check. */
 	healthCheckedAt?: string | null;
 	caps: CapabilityFlags;
 	capabilityDecisions?: RuntimeCapabilityDecision;
@@ -182,7 +182,7 @@ export const RESIDENCY_TONES: Record<ModelResidencyWord, PancodeToken> = {
 	unknown: "unknownValue",
 };
 
-/** Enumerate target wire model ids with live discovery taking precedence when available. */
+/** Enumerate connection wire model ids with live discovery taking precedence when available. */
 export function modelsForConnection(status: ConnectionStatus): string[] {
 	return modelIdsForStatus(status);
 }
@@ -332,10 +332,10 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, connections: number, active
 }
 
 /**
- * Build the target-first model picker. Each configured target renders one
- * row per candidate wire model (see `modelsForConnection`). Targets without
+ * Build the connection-first model picker. Each configured connection renders one
+ * row per candidate wire model (see `modelsForConnection`). Connections without
  * a resolvable wire model still render a single "no-model" row so users can
- * see the target exists and why it is not selectable. Scope stars come from
+ * see the connection exists and why it is not selectable. Scope stars come from
  * `settings.chat.modelPicker.cycleSet`: both plain `connectionId` and `connectionId/wireModelId` refs
  * match so a user can pin either granularity.
  */
@@ -534,9 +534,9 @@ export function getDistinctModelName(id: string, name?: string): string | undefi
 }
 
 /**
- * Keep the target-qualified ref ahead of the bare model id. This mirrors
+ * Keep the connection-qualified ref ahead of the bare model id. This mirrors
  * pi-coding-agent's provider-first model-selector search text, so an exact
- * target/model query ranks ahead of a proxy target carrying that ref as its
+ * connection/model query ranks ahead of a proxy connection carrying that ref as its
  * model id. PanCode's runtime and availability facts remain searchable after the
  * ranking prefix.
  */
