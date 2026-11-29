@@ -93,7 +93,8 @@ export function boardArtifactProvider(deps: {
 		category: "board",
 		async list(): Promise<ViewArtifact[]> {
 			const now = Date.now();
-			return deps.sources().map((source) => boardArtifact(source, deps, now));
+			// One millisecond apart, newest first: the list sorts by time, and this keeps the board's own view order.
+			return deps.sources().map((source, index) => boardArtifact(source, deps, now - index));
 		},
 	};
 }

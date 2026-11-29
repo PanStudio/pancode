@@ -3,12 +3,11 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../core/project-root.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
 import { executedFiles } from "../safety/index.js";
-import { factsDirectory } from "./fact-files.js";
+import { ensureFactsIgnore, factsDirectory } from "./fact-files.js";
 import { profileDataset } from "./profile.js";
 import {
 	type ChangedFile,
@@ -57,6 +56,8 @@ interface TurnFacts {
 	runs: ToolRun[];
 	/** Paths write and edit changed; datasets among them count as written. */
 	written: string[];
+	/** Dataset paths MCP calls named, touched when the pass finds the file. */
+	named: Array<{ path: string; kind: DatasetTouch }>;
 	touches: Map<string, Set<DatasetTouch>>;
 	queries: Map<string, BoardQuery>;
 	lastQuery?: BoardQuery;
@@ -102,6 +103,26 @@ function hasExtension(path: string, extensions: ReadonlySet<string>): boolean {
 }
 
 /**
+ * The datasets an MCP call named (an Excel server's `read_range` or `write_range` workbook): the host files its
+ * server's declared path arguments resolve to, with their declared access. A server that declares none is read by
+ * its string arguments that end in a dataset extension, and only on a read-class call: a call that may write leaves
+ * what it wrote to the workspace walk, which sees the change itself.
+ */
+function mcpDatasetFiles(input: MiddlewareHookInput, root: string): Array<{ path: string; kind: DatasetTouch }> {
+	const declared = input.metadata?.hostFiles;
+	if (typeof declared === "string") {
+		const files = JSON.parse(declared) as Array<{ access: "read" | "write"; path: string }>;
+		return files
+			.filter((file) => hasExtension(file.path, DATASET_EXTENSIONS))
+			.map((file) => ({ path: file.path, kind: file.access === "read" ? "read" : "written" }));
+	}
+	if (input.metadata?.actionClass !== "read") return [];
+	return Object.values(input.toolArgs ?? {})
+		.filter((value): value is string => typeof value === "string" && hasExtension(value, DATASET_EXTENSIONS))
+		.map((value) => ({ path: resolve(root, value), kind: "read" }));
+}
+
+/**
  * The collector behind the board's Chart and Data views. It watches a main session's tool calls (files read and
  * written, commands and the scripts or notebooks they run, DuckDB queries) and, when a turn ends, starts one pass
  * the turn never waits for: a bounded walk for the images, notebooks and datasets written since the turn started,
@@ -130,6 +151,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			acted: false,
 			runs: [],
 			written: [],
+			named: [],
 			touches: new Map(),
 			queries: new Map(),
 		};
@@ -199,6 +221,8 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 				touch(turn, file, "queried");
 				turn.queries.set(file, query);
 			}
+		} else if (isMcpToolName(name) && ok) {
+			for (const file of mcpDatasetFiles(input, root)) turn.named.push(file);
 		}
 	};
 
@@ -232,9 +256,8 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		const file = storeFile(turn.sessionId);
 		if (file === null) return;
 		const root = resolve(deps.cwd());
-		// Analysis code creates .pancode/facts/ itself; PanCode's generated-entries ignore file keeps it out of Git.
-		const factsDir = factsDirectory(root);
-		if (await exists(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
+		// Analysis code creates .pancode-board/facts/ itself; the folder's own .gitignore keeps it out of Git.
+		ensureFactsIgnore(factsDirectory(root));
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
 		const notebooks = new Map<string, NotebookCells | null>();
 		const notebookCells = async (path: string): Promise<NotebookCells | null> => {
@@ -317,6 +340,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			} else if (hasExtension(changed.path, DATASET_EXTENSIONS)) touch(turn, changed.path, "written");
 		}
 		await touchRunDatasets(turn, notebooks, root);
+		for (const named of turn.named) if (await exists(named.path)) touch(turn, named.path, named.kind);
 		const datasets: BoardDataset[] = [];
 		for (const [index, [path, kinds]] of [...turn.touches].entries()) {
 			const outcome = index < PROFILES_PER_TURN ? await profileDataset(path) : null;

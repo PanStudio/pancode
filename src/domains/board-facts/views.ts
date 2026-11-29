@@ -3,6 +3,7 @@
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { wallClockLocal } from "../../core/format-time.js";
+import { sha256Hex } from "../../core/hash.js";
 import { type BoardViewSource, boardFailureDocument } from "../../core/views/board-source.js";
 import {
 	BOARD_VIEW_LIMITS,
@@ -60,7 +61,7 @@ function ignoredNote(facts: BoardFactsRead): BoardSection[] {
 	return [
 		{
 			kind: "text",
-			text: `${files} in .pancode/facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
+			text: `${files} in .pancode-board/facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
 		},
 	];
 }
@@ -93,22 +94,34 @@ function figureSection(figure: BoardFigure, now: number): BoardSection {
 	};
 }
 
-/** Every figure the session produced, newest first, the newest drawn; `f<n>` opens figure n. */
+/**
+ * The drill-down word for one item, from what the item is rather than where it sits: the lists are newest first, so a
+ * position would point a drilled-in pane at a different item once a turn adds one.
+ */
+function itemWord(prefix: "f" | "d" | "e", identity: string): string {
+	return `${prefix}${sha256Hex(identity).slice(0, 10)}`;
+}
+
+const figureWord = (figure: BoardFigure): string =>
+	itemWord("f", `${figure.path}\u0000${figure.cell?.number ?? ""}\u0000${figure.cell?.output ?? ""}`);
+const datasetWord = (dataset: BoardDataset): string => itemWord("d", dataset.path);
+const runWord = (fact: BoardFact): string => itemWord("e", fact.id);
+
+/** Every figure the session produced, newest first, the newest drawn; a figure's word opens it. */
 function chartView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { store, cwd, now } = input;
 	const present = (figure: BoardFigure) => existsSync(resolve(cwd, figure.path));
-	const pick = arg === undefined ? null : /^f(\d+)$/u.exec(arg);
-	if (pick !== null) {
-		const figure = store.figures[Number(pick[1])];
+	if (arg !== undefined) {
+		const figure = store.figures.find((entry) => figureWord(entry) === arg);
 		if (figure === undefined) return boardFailureDocument("Chart", `no figure ${arg} in this session`);
 		return document("Chart", figureLabel(figure), [figureSection(figure, now)], now);
 	}
 	const newest = store.figures[0];
-	const rows: BoardStatusRow[] = store.figures.map((figure, index) => ({
+	const rows: BoardStatusRow[] = store.figures.map((figure) => ({
 		label: clip(figureLabel(figure), BOARD_VIEW_LIMITS.labelChars),
 		state: present(figure) ? "ok" : "skipped",
 		detail: present(figure) ? figureDetail(figure, now) : `${figureDetail(figure, now)} · file removed`,
-		open: `f${index}`,
+		open: figureWord(figure),
 	}));
 	const subtitle =
 		store.figures.length === 1 ? "1 figure this session" : `${store.figures.length} figures this session, newest first`;
@@ -199,18 +212,17 @@ function datasetDrill(dataset: BoardDataset, fact: BoardFact | undefined, input:
 	);
 }
 
-/** Every dataset the session touched, then frames only the analysis code reported; `d<n>` opens dataset n. */
+/** Every dataset the session touched, then frames only the analysis code reported; a dataset's word opens it. */
 function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { store, facts, cwd, now } = input;
 	const datasetFacts = facts.facts.filter((fact) => fact.kind === "dataset");
-	const pick = arg === undefined ? null : /^d(\d+)$/u.exec(arg);
-	if (pick !== null) {
-		const dataset = store.datasets[Number(pick[1])];
+	if (arg !== undefined) {
+		const dataset = store.datasets.find((entry) => datasetWord(entry) === arg);
 		if (dataset === undefined) return boardFailureDocument("Data", `no dataset ${arg} in this session`);
 		return datasetDrill(dataset, datasetFactFor(datasetFacts, cwd, dataset.path), input);
 	}
 	const matched = new Set<BoardFact>();
-	const rows: BoardStatusRow[] = store.datasets.map((dataset, index) => {
+	const rows: BoardStatusRow[] = store.datasets.map((dataset) => {
 		const fact = datasetFactFor(datasetFacts, cwd, dataset.path);
 		if (fact !== undefined) matched.add(fact);
 		const broken = fact?.kind === "dataset" && fact.dataset.grain?.holds === false;
@@ -218,7 +230,7 @@ function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 			label: clip(dataset.path, BOARD_VIEW_LIMITS.labelChars),
 			state: broken ? "fail" : dataset.profile === undefined ? "pending" : "ok",
 			detail: datasetDetail(dataset, fact, cwd, now),
-			open: `d${index}`,
+			open: datasetWord(dataset),
 		};
 	});
 	const frames: BoardStatusRow[] = datasetFacts
@@ -332,7 +344,7 @@ function runDrill(
 /**
  * Model runs in this project, newest first, one openable row each so the view reads at 40 columns: ★ marks the best
  * run per target and metric, a run that does not beat its baseline or carries leakage flags reads as failed, and
- * `e<n>` opens run n with its features, split and flags.
+ * A run's word opens it with its features, split and flags.
  */
 function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { facts, now } = input;
@@ -340,13 +352,12 @@ function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument
 		fact.kind === "experiment" ? [{ fact, experiment: fact.experiment }] : [],
 	);
 	const best = bestRuns(runs);
-	const pick = arg === undefined ? null : /^e(\d+)$/u.exec(arg);
-	if (pick !== null) {
-		const run = runs[Number(pick[1])];
+	if (arg !== undefined) {
+		const run = runs.find((entry) => runWord(entry.fact) === arg);
 		if (run === undefined) return boardFailureDocument("Experiment", `no model run ${arg} in this project`);
 		return runDrill(run.fact, run.experiment, best.has(run.fact), input);
 	}
-	const rows: BoardStatusRow[] = runs.slice(0, BOARD_VIEW_LIMITS.statusRows).map(({ fact, experiment }, index) => {
+	const rows: BoardStatusRow[] = runs.slice(0, BOARD_VIEW_LIMITS.statusRows).map(({ fact, experiment }) => {
 		const verdict = beatsBaseline(experiment);
 		const flags = [
 			...(experiment.leakage.length > 0 ? [`leakage flagged (${experiment.leakage.length})`] : []),
@@ -361,7 +372,7 @@ function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument
 				),
 				DETAIL_MAX,
 			),
-			open: `e${index}`,
+			open: runWord(fact),
 		};
 	});
 	const sections: BoardSection[] = [

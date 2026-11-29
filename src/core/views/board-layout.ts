@@ -24,8 +24,11 @@ export interface BoardRow {
 	spans: BoardSpan[];
 	/** Set on the first row of a status or table row that drills down; the cursor stops only on these. */
 	open?: string;
-	/** Set on the first of an image section's two text rows, so a surface that draws pictures can put one there. */
-	image?: { path: string; output?: BoardImageOutput };
+	/**
+	 * Set on the first row of an image section's caption, so a surface that draws pictures can put one there;
+	 * `captionRows` is how many rows, this one included, the caption takes and a drawn picture replaces.
+	 */
+	image?: { path: string; output?: BoardImageOutput; captionRows: number };
 }
 
 export interface BoardGlyphs {
@@ -103,25 +106,27 @@ function statusRows(section: Extract<BoardSection, { kind: "status" }>, options:
 	const { width, measure, glyphs } = options;
 	const rows: BoardRow[] = [];
 	for (const row of section.rows) {
-		const glyph = glyphs[row.state];
-		const lead = `${glyph} `;
-		const opens = row.open === undefined ? "" : ` ${glyphs.opens}`;
-		const labelRoom = Math.max(1, width - measure.cells(lead) - measure.cells(opens));
-		const label = measure.fit(row.label, labelRoom);
-		const first: BoardSpan[] = [span(lead, STATE_ROLE[row.state]), span(label, "body")];
-		if (opens.length > 0) first.push(span(opens, "commandHint"));
-		const used = measure.cells(lead) + measure.cells(label) + measure.cells(opens);
-		const detail = row.detail ?? "";
-		if (detail.length > 0 && used + 2 + measure.cells(detail) <= width) {
-			first.push(span(`  ${detail}`, "annotation"));
-			rows.push({ spans: first, ...(row.open !== undefined ? { open: row.open } : {}) });
-			continue;
-		}
-		rows.push({ spans: first, ...(row.open !== undefined ? { open: row.open } : {}) });
-		if (detail.length === 0) continue;
+		const lead = `${glyphs[row.state]} `;
 		const indent = " ".repeat(Math.min(measure.cells(lead), Math.max(0, width - 1)));
-		for (const line of measure.wrap(detail, Math.max(1, width - indent.length)))
-			rows.push({ spans: [span(indent, "annotation"), span(line, "annotation")] });
+		const opens = row.open === undefined ? "" : ` ${glyphs.opens}`;
+		// A label wraps rather than being cut: at 40 columns a check's name is the part the reader needs.
+		const labels = measure.wrap(row.label, Math.max(1, width - measure.cells(lead) - measure.cells(opens)));
+		const detail = row.detail ?? "";
+		labels.forEach((line, index) => {
+			const last = index === labels.length - 1;
+			const spans: BoardSpan[] = [
+				index === 0 ? span(lead, STATE_ROLE[row.state]) : span(indent, "body"),
+				span(line, "body"),
+			];
+			if (last && opens.length > 0) spans.push(span(opens, "commandHint"));
+			const used = spans.reduce((sum, part) => sum + measure.cells(part.text), 0);
+			const inline = last && detail.length > 0 && used + 2 + measure.cells(detail) <= width;
+			if (inline) spans.push(span(`  ${detail}`, "annotation"));
+			rows.push({ spans, ...(index === 0 && row.open !== undefined ? { open: row.open } : {}) });
+			if (last && detail.length > 0 && !inline)
+				for (const text of measure.wrap(detail, Math.max(1, width - indent.length)))
+					rows.push({ spans: [span(indent, "annotation"), span(text, "annotation")] });
+		});
 	}
 	return rows;
 }
@@ -211,8 +216,30 @@ function tableRows(section: Extract<BoardSection, { kind: "table" }>, options: B
 	return rows;
 }
 
+/** An image section's caption, wrapped; its first row carries the picture's address for a surface that draws one. */
+function captionRows(
+	section: Extract<BoardSection, { kind: "image" }>,
+	width: number,
+	options: BoardLayoutOptions,
+): BoardRow[] {
+	const { measure, glyphs } = options;
+	const lines = measure.wrap(section.alt, Math.max(1, width - 2));
+	return lines.map((line, index) => ({
+		spans: [span(index === 0 ? `${glyphs.image} ` : "  ", "artifactAction"), span(line, "body")],
+		...(index === 0
+			? {
+					image: {
+						path: section.path,
+						...(section.output !== undefined ? { output: section.output } : {}),
+						captionRows: lines.length,
+					},
+				}
+			: {}),
+	}));
+}
+
 function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardRow[] {
-	const { width, measure, glyphs } = options;
+	const { width, measure } = options;
 	switch (section.kind) {
 		case "status":
 			return statusRows(section, options);
@@ -222,24 +249,15 @@ function sectionRows(section: BoardSection, options: BoardLayoutOptions): BoardR
 			return tableRows(section, options);
 		case "image":
 			return [
-				{
-					spans: [span(`${glyphs.image} `, "artifactAction"), span(measure.fit(section.alt, width - 2), "body")],
-					image: { path: section.path, ...(section.output !== undefined ? { output: section.output } : {}) },
-				},
-				{
-					spans: [
-						span("  ", "workspacePath"),
-						span(
-							measure.fit(
-								section.output === undefined
-									? section.path
-									: `${section.path} cell ${section.output.cell} output ${section.output.index}`,
-								Math.max(1, width - 2),
-							),
-							"workspacePath",
-						),
-					],
-				},
+				...captionRows(section, width, options),
+				...measure
+					.wrap(
+						section.output === undefined
+							? section.path
+							: `${section.path} cell ${section.output.cell} output ${section.output.index}`,
+						Math.max(1, width - 2),
+					)
+					.map((line) => ({ spans: [span("  ", "workspacePath"), span(line, "workspacePath")] })),
 			];
 		case "text":
 			return section.text
@@ -254,14 +272,15 @@ export function layoutBoardView(document: BoardViewDocument, options: BoardLayou
 	const width = Math.max(1, options.width);
 	const sized = { ...options, width };
 	const { measure } = options;
-	const rows: BoardRow[] = [{ spans: [span(measure.fit(document.title, width), "heading")] }];
+	const rows: BoardRow[] = measure.wrap(document.title, width).map((line) => ({ spans: [span(line, "heading")] }));
 	if (document.subtitle !== undefined)
 		for (const line of measure.wrap(document.subtitle, width)) rows.push({ spans: [span(line, "secondaryDescription")] });
 	if (document.updatedAt !== undefined)
 		rows.push({ spans: [span(measure.fit(boardUpdatedWords(document.updatedAt, options.now), width), "metadata")] });
 	for (const section of document.sections) {
 		rows.push({ spans: [] });
-		if (section.title !== undefined) rows.push({ spans: [span(measure.fit(section.title, width), "sectionHeading")] });
+		if (section.title !== undefined)
+			for (const line of measure.wrap(section.title, width)) rows.push({ spans: [span(line, "sectionHeading")] });
 		rows.push(...sectionRows(section, sized));
 	}
 	return rows;

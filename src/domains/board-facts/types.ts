@@ -85,7 +85,7 @@ export interface ExperimentFact {
 	leakage: string[];
 }
 
-/** One validated `pancode.board.fact/v1` record, as analysis code wrote it under `.pancode/facts/`. */
+/** One validated `pancode.board.fact/v1` record, as analysis code wrote it under `.pancode-board/facts/`. */
 export type BoardFact = {
 	id: string;
 	at: string;

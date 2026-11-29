@@ -312,7 +312,7 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. Three views are PanCode's own: Data (the datasets the session read, wrote or queried, with their shape and grain), Chart (the figures its turns produced) and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. A pack declares a view in its manifest as a command whose output is a [`pancode.board.view/v1`](../architecture/board-views.md) document, such as a course overview printed by `tools/check.py --json` ([Board views](authoring-plugins.md#board-views)). The board runs a pack's view only for a loadable, non-foreign plugin copy. | Surface | What it does |
 | --- | --- |
 | `/board` | Show the board, or park it when it is visible. |
-| `/board <view>` | Show the board on that view, by its id: `data`, `chart`, `experiment`, or `plugin:<name>/<id>` for a pack view. An unknown id lists the ids there are. |
+| `/board <view>` | Show the board on that view: its full id (`data`, `chart`, `experiment`, or `plugin:<name>/<id>` for a pack view), or, when only one view matches, the part after the last `/` or the title in any case, such as `/board lab`. An unknown or ambiguous name lists the ids there are. |
 | `/board hide` | Park the board; its views keep their place. |
 | `/board close` | Close the board and end its pane. |
 | `Alt+K` | The same single tap as `/board` (`pancode.board.toggle`; `Ctrl+G` then `k` on terminals without Alt). Two taps within 400 ms close the board. |
