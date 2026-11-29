@@ -10,7 +10,7 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 0d297289260ca0e1936596cc24942333309ef6ed19c617aaf911de265a90e890
+    sha256: cdb54fc5b1b62db769a874a9d94613065d6f2585fb27e0610d5f2f446fdf473d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -21,17 +21,35 @@ entries:
           question and the grain, label it with units, save it under out/, and
           check it against the totals, the Tableau view and two…"
       - kind: skill
+        name: customer-clustering
+        description: "Segments customers with k-means for a non-programmer: one row per
+          customer built from order lines (Recency, Frequency as distinct
+          orders, Monetary), scaling, choosing k with the elbow and silhouette,
+          a stability check across random seeds, cluster profiles…"
+      - kind: skill
         name: grain-check
         description: "Establishes what one row of a table is (order line, order,
           customer, product, month) before anything is counted, summed, averaged
           or joined, and catches the classic grain errors: counting lines as
           orders, adding distinct counts across groups, averaging…"
       - kind: skill
+        name: ml-baseline
+        description: "Guides a non-programmer through a first supervised model on
+          tabular business data: regression (predict Profit in EUR) or
+          classification (will this order line lose money), a fixed train/test
+          split, a baseline the model must beat (mean predictor, majority…"
+      - kind: skill
         name: pandas-descriptive
         description: "Descriptive analysis of the classroom orders data with pandas for
           a student who does not program: load and type the CSV, filters,
           groupby, pivot tables, joins with returns and managers, percent of
           total, running totals, aggregate margins and order-value…"
+      - kind: skill
+        name: project-notebook
+        description: "Helps a business student build the course project notebook
+          (deliverable B): one question, the data and its grain, the method, the
+          result, an independent check, the interpretation and its limits, plus
+          the prompt appendix (which prompts were used, what the…"
       - kind: skill
         name: tableau-reconcile
         description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
