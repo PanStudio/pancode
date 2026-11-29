@@ -49,7 +49,7 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 ## Gotchas
 - Export hygiene: an `export function` in product source whose name occurs in only one `.ts` file across `src/`, `tests/` and `apps/` fails lint; a `.tsx` use does not count. Remove the keyword, then run `pnpm exec biome check --write <file>`.
 - Parallel changes collide in `src/session-control/slash-commands.ts`, `src/interactive/interactive-application.ts`, `src/interactive/overlay-lifecycle.ts`, `src/core/defaults.ts`, `src/core/settings-validate.ts` and `src/entry/orchestrator.ts`. Add one hunk, leave neighbours as they are, and never add a required field to a shared entry type inside a feature commit.
-- `pnpm run build` empties `dist/` first, so every process started from that tree fails on the next module it has not loaded. Never build the tree another session runs from.
+- `pnpm run build` keeps the chunks a live process still loads and prunes the rest, but `pnpm run build:release` (`build.ts --clean`) empties `dist/` first, so every process started from that tree fails on the next module it has not loaded. Never run a clean build in a tree another session runs from.
 - "Gateway" is the `gateway` tool (`src/tools/gateway/`), which also reaches MCP servers; a connection that routes models upstream (LiteLLM, OpenRouter) is a model router (`modelRouter`, `src/domains/providers/model-routed-provider.ts`). "Fleet" is a multi-worker run; a saved multi-step workflow is a playbook.
 - Feature behavior such as a startup notice or an environment read goes in the module that owns it (terminal behavior under `src/interactive/`), never in the composition root.
 - Module stems must differ by more than case.
