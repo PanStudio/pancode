@@ -379,3 +379,36 @@ it("shutdown waits for a research trace still preparing its writer", async () =>
 		env.restore();
 	}
 });
+
+it("shutdown seals the live session and process journals together without losing records", async () => {
+	const env = await isolatePancodeEnv("pancode-parallel-seal-");
+	const bus = createTelemetryHub();
+	const { contract, extension } = createTelemetryBundle({
+		bus,
+		getContract: () => undefined,
+	} as unknown as DomainContext);
+	const session = { id: "parallel-seal-session", cwdHash: "parallel-repo" };
+	try {
+		await extension.start();
+		bus.emit("session.created", { sessionId: session.id, cwdHash: session.cwdHash, at: Date.now() });
+		observationEvent("lesson-judgment", { count: 1 });
+		await contract.flush();
+		await extension.stop?.();
+
+		const sessionDir = telemetrySessionDirectory(pancodeStateDir(), session.id);
+		const processDir = telemetryProcessDirectory(pancodeStateDir(), telemetryProcessId());
+		const sessionRecords = (await readCallJournal(sessionDir)).records.map(({ record }) => record);
+		const processRecords = (await readCallJournal(processDir)).records.map(({ record }) => record);
+		ok(sessionRecords.some((record) => record.k === "session.closed" && record.data.reason === "shutdown"));
+		ok(sessionRecords.some((record) => record.k === "session.sealed"));
+		ok(existsSync(join(sessionDir, "sealed.json")));
+		ok(existsSync(join(sessionDir, "bundle.json")));
+		ok(processRecords.some((record) => record.k === "process.exited"));
+		ok(processRecords.some((record) => record.k === "process.sealed"));
+		ok(existsSync(join(processDir, "sealed.json")));
+		ok(existsSync(join(processDir, "bundle.json")));
+	} finally {
+		await extension.stop?.();
+		env.restore();
+	}
+});
