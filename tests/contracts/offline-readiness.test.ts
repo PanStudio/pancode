@@ -94,6 +94,11 @@ describe("parseUvToolCommand", () => {
 
 		strictEqual(parseUvToolCommand("node", ["server.mjs"]), null);
 		strictEqual(parseUvToolCommand("uv", ["run", "python", "app.py"]), null);
+		// A value flag's value is never the package to fetch.
+		strictEqual(
+			parseUvToolCommand("uvx", ["--keyring-provider", "subprocess", "-P", "numpy", "excel-mcp-server==2.3.7"])?.spec,
+			"excel-mcp-server==2.3.7",
+		);
 	});
 });
 
