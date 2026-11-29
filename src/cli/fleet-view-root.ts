@@ -101,12 +101,11 @@ export function loadFleetRunViewModel(
 		// step (a gate baseline, a write-boundary rollback), and then the run's own
 		// "succeeded" is not the step's outcome.
 		const runOutcome = envelope?.outcome ?? null;
-		const outcome =
-			result.succeeded
-				? (runOutcome ?? "succeeded")
-				: runOutcome === null || runOutcome === "succeeded"
-					? "failed"
-					: runOutcome;
+		const outcome = result.succeeded
+			? (runOutcome ?? "succeeded")
+			: runOutcome === null || runOutcome === "succeeded"
+				? "failed"
+				: runOutcome;
 		const detail = result.boundaryViolated === true ? WRITE_BOUNDARY_VIOLATION_REASON : result.failureReason;
 		const task = typeof envelope?.task === "string" ? fleetNodeTaskBrief(envelope.task).trim() : "";
 		return {
