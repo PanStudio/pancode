@@ -7,16 +7,6 @@
 	"description": "The PanCode hub: curated skills for planning, research, git and scientific software work, plus domain plugins.",
 	"plugins": [
 		{
-			"name": "analytics-classroom",
-			"source": "./hub/packs/plugins/analytics-classroom",
-			"description": "Business analytics course kit: an original Superstore-shaped retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned uv Python project, Greek labs for pandas analysis, scikit-learn regression, classification and clustering, and time series forecasting, with skills that check every number against Tableau and the data's grain.",
-			"version": "0.4.0",
-			"license": "LicenseRef-PanCode-1.0",
-			"author": {
-				"name": "PanCode"
-			}
-		},
-		{
 			"name": "architecture",
 			"source": "./hub/packs/skills/planning/architecture",
 			"description": "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec.",
@@ -87,6 +77,16 @@
 			"version": "0.2.4",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
+			"name": "data-analytics",
+			"source": "./hub/packs/plugins/data-analytics",
+			"description": "General data analytics pack: 12 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a pinned uv starter project.",
+			"version": "0.1.0",
+			"license": "LicenseRef-PanCode-1.0",
+			"author": {
+				"name": "PanCode"
+			}
 		},
 		{
 			"name": "design-council",

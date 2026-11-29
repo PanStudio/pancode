@@ -1,0 +1,35 @@
+{
+	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"name": "data-analytics",
+	"version": "0.1.0",
+	"description": "General data analytics pack: 12 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a pinned uv starter project.",
+	"license": "LicenseRef-PanCode-1.0",
+	"author": { "name": "PanCode" },
+	"repository": "https://github.com/PanStudio/pancode",
+	"extensions": {
+		"dev.pancode": {
+			"manifestVersion": 1,
+			"resources": {
+				"skills": "skills",
+				"agents": "native/agents"
+			},
+			"project": {
+				"path": "starter",
+				"sha256": "8b62acd1372e427c988cfa9c12036e67d5a7838f98d4c5bfd25357942a7b833e",
+				"pancode": "templates"
+			}
+		}
+	},
+	"keywords": [
+		"analytics",
+		"data-analysis",
+		"pandas",
+		"scikit-learn",
+		"statsmodels",
+		"time-series",
+		"tableau",
+		"duckdb",
+		"excel",
+		"notebooks"
+	]
+}

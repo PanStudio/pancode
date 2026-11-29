@@ -1,0 +1,12 @@
+{
+	"mcpServers": {
+		"duckdb": {
+			"command": "uvx",
+			"args": ["mcp-server-motherduck==1.1.1", "--db-path", ":memory:", "--read-write"]
+		},
+		"excel": {
+			"command": "uvx",
+			"args": ["excel-mcp-server==2.3.7", "stdio", "--allow-dir", "."]
+		}
+	}
+}

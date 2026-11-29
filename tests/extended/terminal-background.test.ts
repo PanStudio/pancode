@@ -3,16 +3,27 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
+import { deflateSync } from "node:zlib";
 import {
 	backgroundFromColorFgBg,
 	backgroundFromOsc11,
+	da1SupportsSixel,
 	probeTerminalBackground,
 	reportTerminalColors,
+	reportTerminalSixel,
 	terminalBackground,
+	terminalSupportsSixel,
 } from "../../src/core/terminal-background.js";
 import { STRUCTURAL_ROLES, TEXT_ROLES } from "../../src/core/theme-roles.js";
 import type { PancodeToken, Rgb, ThemeBackground } from "../../src/core/theme-token-hex.js";
 import { contrastRatio, paletteProjection, tokenHex } from "../../src/core/theme-token-hex.js";
+import { getCapabilities, setCapabilities, stripTerminalSequences } from "../../src/engine/tui.js";
+import { applyTerminalImagePolicy } from "../../src/interactive/interactive-shell.js";
+import {
+	inlineImageRows,
+	renderToolResultImages,
+	VSCODE_IMAGES_OFF_HINT,
+} from "../../src/interactive/renderers/tool-images.js";
 import { type ColorDepth, createPancodeTheme, type SemanticRole } from "../../src/interactive/theme/tokens.js";
 
 const ESC = String.fromCharCode(27);
@@ -201,5 +212,149 @@ test("the contrast matrix holds every role on the default and owned backgrounds 
 			const ratio = contrastRatio(xterm(paletteProjection(color, "light")[1]), hex(ground));
 			ok(ratio >= 4.5, `light indexed ${color} on ${ground}: ${ratio.toFixed(2)}`);
 		}
+	}
+});
+
+class ReplyTty extends FakeTty {
+	constructor(private readonly replyText: string) {
+		super();
+	}
+	override write(text: string): boolean {
+		this.written.push(text);
+		queueMicrotask(() => this.emit("data", Buffer.from(this.replyText)));
+		return true;
+	}
+}
+
+function minimalPng(width: number, height: number): Buffer {
+	const crc32 = (buf: Buffer): number => {
+		let c = 0xffffffff;
+		for (const byte of buf) {
+			c ^= byte;
+			for (let bit = 0; bit < 8; bit += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+		}
+		return (c ^ 0xffffffff) >>> 0;
+	};
+	const chunk = (type: string, data: Buffer): Buffer => {
+		const len = Buffer.alloc(4);
+		len.writeUInt32BE(data.length, 0);
+		const tag = Buffer.from(type, "ascii");
+		const crc = Buffer.alloc(4);
+		crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0);
+		return Buffer.concat([len, tag, data, crc]);
+	};
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(width, 0);
+	ihdr.writeUInt32BE(height, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 2;
+	const raw = Buffer.alloc((width * 3 + 1) * height, 0);
+	return Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+		chunk("IHDR", ihdr),
+		chunk("IDAT", deflateSync(raw)),
+		chunk("IEND", Buffer.alloc(0)),
+	]);
+}
+
+test("DA1 probe records sixel parameter 4 for VS Code image detection, including with PANCODE_THEME forced", async () => {
+	strictEqual(da1SupportsSixel(`${ESC}[?62;4;9;22c`), true);
+	strictEqual(da1SupportsSixel(`${ESC}[?1;2c`), false);
+	strictEqual(da1SupportsSixel("plain text"), null);
+
+	reportTerminalSixel(null);
+	const ttyOn = new ReplyTty(`${ESC}]11;rgb:1e1e/1e1e/1e1e${BEL}${ESC}[?62;4;9;22c`);
+	await probeTerminalBackground({
+		stdin: ttyOn as unknown as NodeJS.ReadStream,
+		stdout: ttyOn as unknown as NodeJS.WriteStream,
+		env: { TERM_PROGRAM: "vscode" },
+	});
+	strictEqual(terminalSupportsSixel(), true);
+
+	reportTerminalSixel(null);
+	const ttyForced = new ReplyTty(`${ESC}[?62;4;9;22c`);
+	await probeTerminalBackground({
+		stdin: ttyForced as unknown as NodeJS.ReadStream,
+		stdout: ttyForced as unknown as NodeJS.WriteStream,
+		env: { TERM_PROGRAM: "vscode", PANCODE_THEME: "dark" },
+	});
+	strictEqual(ttyForced.written[0], `${ESC}[c`, "forced theme in VS Code probes DA1 without OSC 11");
+	strictEqual(terminalSupportsSixel(), true);
+
+	reportTerminalSixel(null);
+	const ttyOff = new ReplyTty(`${ESC}]11;rgb:1e1e/1e1e/1e1e${BEL}${ESC}[?1;2c`);
+	await probeTerminalBackground({
+		stdin: ttyOff as unknown as NodeJS.ReadStream,
+		stdout: ttyOff as unknown as NodeJS.WriteStream,
+		env: { TERM_PROGRAM: "vscode" },
+	});
+	strictEqual(terminalSupportsSixel(), false);
+});
+
+test("VS Code emits iTerm2 OSC 1337 when enableImages is detected and a one-line hint when it is off", () => {
+	const previousCaps = getCapabilities();
+	const png = minimalPng(640, 480);
+	const base64 = png.toString("base64");
+	const result = {
+		content: [
+			{ type: "text", text: "Image: chart.png" },
+			{ type: "image", mimeType: "image/png", data: base64 },
+		],
+	};
+	const vscodeEnv = { TERM_PROGRAM: "vscode" };
+	try {
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		applyTerminalImagePolicy(vscodeEnv, true);
+		strictEqual(getCapabilities().images, "iterm2");
+
+		const cardOn = renderToolResultImages(result, 100, { env: vscodeEnv });
+		const lastCard = cardOn.at(-1) ?? "";
+		ok(cardOn.length > 1, "reserves multiple image rows");
+		ok(
+			lastCard.includes(`${ESC}[${cardOn.length - 1}A${ESC}]1337;File=inline=1;size=${png.length};width=`),
+			"tool card writes cursor-up and iTerm2 OSC 1337 header",
+		);
+		ok(lastCard.endsWith(`:${base64}${BEL}`), "tool card ends with base64 payload and BEL");
+
+		const viewOn = inlineImageRows({ mimeType: "image/png", data: base64, key: "vsc-chart-on" }, 80, vscodeEnv);
+		const lastView = viewOn.at(-1) ?? "";
+		ok(
+			lastView.startsWith(`${ESC}[${viewOn.length - 1}A${ESC}]1337;File=inline=1;size=${png.length};width=`),
+			"/view writes cursor-up and iTerm2 OSC 1337 header",
+		);
+		ok(lastView.endsWith(`:${base64}${BEL}`), "/view ends with base64 payload and BEL");
+
+		// With enableImages off (DA1 lacks param 4), capabilities stay null and a single hint line renders.
+		setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		applyTerminalImagePolicy(vscodeEnv, false);
+		strictEqual(getCapabilities().images, null);
+
+		const cardOff = renderToolResultImages(result, 100, { env: vscodeEnv });
+		strictEqual(cardOff.length, 1);
+		ok(stripTerminalSequences(cardOff[0] ?? "").includes(VSCODE_IMAGES_OFF_HINT), cardOff[0]);
+		strictEqual(
+			renderToolResultImages({ content: [{ type: "text", text: "plain" }] }, 100, { env: vscodeEnv }).length,
+			0,
+			"non-image results show no VS Code image hint",
+		);
+		strictEqual(
+			renderToolResultImages(result, 100, { env: { TERM: "xterm-256color" } }).length,
+			0,
+			"outside VS Code shows no VS Code image hint",
+		);
+		const viewOff = inlineImageRows({ mimeType: "image/png", data: base64, key: "vsc-chart-off" }, 80, vscodeEnv);
+		strictEqual(viewOff.length, 1);
+		ok(stripTerminalSequences(viewOff[0] ?? "").includes(VSCODE_IMAGES_OFF_HINT), viewOff[0]);
+
+		// Explicit PI_IMAGE_PROTOCOL=none disables both promotion and hint.
+		applyTerminalImagePolicy({ TERM_PROGRAM: "vscode", PI_IMAGE_PROTOCOL: "none" }, true);
+		strictEqual(getCapabilities().images, null);
+		strictEqual(
+			renderToolResultImages(result, 100, { env: { TERM_PROGRAM: "vscode", PI_IMAGE_PROTOCOL: "none" } }).length,
+			0,
+		);
+	} finally {
+		setCapabilities(previousCaps);
+		reportTerminalSixel(null);
 	}
 });

@@ -5,88 +5,18 @@ entries:
     name: analytics-classroom
     description: "Business analytics course kit: an original Superstore-shaped
       retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned
-      uv Python project, Greek labs for pandas analysis, scikit-learn
-      regression, classification and clustering, and time series forecasting,
-      with skills that check every number against Tableau and the data's grain."
+      uv Python project, reference controls and checker (tools/check.py), Greek
+      labs for pandas analysis, scikit-learn regression, classification and
+      clustering, time series forecasting, and instructor notes. Requires
+      plugin:data-analytics for the 12 analytics skills, agents and DuckDB/Excel
+      MCP servers."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 2abd073d325c7c54407a08714b90e719104d1c9627c263ba73e3bebacd17496d
+    sha256: 4ac27d028fb040df51bde804acba2e146900b1800a3b6056ea3facfe9b5b45a7
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 990c84db71a8d838027fe49946566093f0664170675b95434e3d6dfa874ceffa
-    provides:
-      - kind: skill
-        name: chart-check
-        description: "Make and verify a chart for a student who does not program: print
-          the table behind the chart first, pick the chart that fits the
-          question and the grain, label it with units, save it under out/, and
-          check it against the totals, the Tableau view and two…"
-      - kind: skill
-        name: cohort-retention
-        description: Builds New vs Returning customer counts and acquisition cohort
-          retention tables from transaction CSVs, enforcing distinct-customer
-          grain, Table-Across denominators, and left-censoring checks. Not for
-          customer value concentration or RFM segments; use…
-      - kind: skill
-        name: customer-clustering
-        description: "Segments customers with k-means for a non-programmer: one row per
-          customer built from order lines (Recency, Frequency as distinct
-          orders, Monetary), scaling, choosing k with the elbow and silhouette,
-          a stability check across random seeds, cluster profiles…"
-      - kind: skill
-        name: grain-check
-        description: "Establishes what one row of a table is (order line, order,
-          customer, product, month) before anything is counted, summed, averaged
-          or joined, and catches the classic grain errors: counting lines as
-          orders, adding distinct counts across groups, averaging…"
-      - kind: skill
-        name: ml-baseline
-        description: "Guides a non-programmer through a first supervised model on
-          tabular business data: regression (predict Profit in EUR) or
-          classification (will this order line lose money), a fixed train/test
-          split, a baseline the model must beat (mean predictor, majority…"
-      - kind: skill
-        name: pandas-descriptive
-        description: "Descriptive analysis of the course's orders data with pandas for a
-          student who does not program: load and type the CSV, filters, groupby,
-          pivot tables, joins with returns and managers, percent of total,
-          running totals, aggregate margins and order-value…"
-      - kind: skill
-        name: pareto-rfm
-        description: Computes Profit and Sales Pareto (80/20) concentration curves and
-          Recency-Frequency-Monetary (RFM) customer segments from transaction
-          CSVs, guarding distinct-order Frequency and negative-profit Pareto
-          overshoot. Not for cohort retention tables; use…
-      - kind: skill
-        name: project-notebook
-        description: "Helps a business student build the course project notebook
-          (deliverable B): one question, the data and its grain, the method, the
-          result, an independent check, the interpretation and its limits, plus
-          the prompt appendix (which prompts were used, what the…"
-      - kind: skill
-        name: sql-excel
-        description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP
-          tools instead of pandas: ad-hoc SQL queries over local CSVs without
-          writing a script, or reading and writing formatted .xlsx workbooks
-          with formulas, charts, or PivotTables. Not for…"
-      - kind: skill
-        name: tableau-calcs
-        description: Translates Tableau FIXED/INCLUDE/EXCLUDE LOD expressions, Running
-          Totals, Percent of Total, Moving Average, YoY Growth, LOOKUP/FIRST,
-          and Table Across vs Table Down calculations into exact pandas code and
-          reconciles the result. Not for raw export grain…
-      - kind: skill
-        name: tableau-reconcile
-        description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
-          the course's data/orders.csv, returns.csv and managers.csv, reads
-          Tableau's CSV and Excel exports (UTF-16, tabs, euro signs, decimal
-          commas, Grand Total rows, wide crosstabs), and explains…
-      - kind: skill
-        name: time-series-forecast
-        description: Builds a completed monthly series from transaction CSVs, checks
-          moving-average smoothing and seasonal decomposition, and evaluates
-          Holt-Winters / ETS with 95% prediction intervals on a chronological
-          holdout against a seasonal-naive baseline and a linear…
+    requires:
+      - plugin:data-analytics
   - kind: skill
     publisher: pancode
     name: architecture
@@ -400,6 +330,108 @@ entries:
           tickets, globus and scheduler tokens, ssh agents, netrc) before a tool
           needs one, after an auth error, when a new secret is supplied, or when
           one may have leaked. Not for provider connection…
+  - kind: plugin
+    publisher: pancode
+    name: data-analytics
+    description: "General data analytics pack: 12 skills for pandas, charts, data
+      grain, Tableau reconciliation and calculations, supervised ML baselines,
+      customer clustering, reproducible notebooks, time-series forecasting,
+      cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers,
+      with three analytics agents and a pinned uv starter project."
+    version: 0.1.0
+    sourceUrl: packs/plugins/data-analytics
+    sha256: 6db6beaacaf1ac19c1f344a505170615ccb3856e18e3ac0d550103ab0698f199
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    mcpDigest: 830ac8b736c6d3b9be3426ce671f41a6646317cfd8de8a947e98e8b5f33036d4
+    provides:
+      - kind: agent
+        name: chart-reviewer
+        description: Read-only visual and numerical reviewer of a saved chart against
+          the data table and code behind it. Checks axes, units, baseline,
+          sorting, labels and plotted values; never edits files.
+      - kind: agent
+        name: data-analyst
+        description: Plans and runs reproducible tabular data analyses under prompt ->
+          code -> result -> check -> interpret, using uv run and verifying every
+          number against independent checks.
+      - kind: agent
+        name: data-quality
+        description: Read-only data-quality auditor that checks table grain, key
+          uniqueness, duplicates, missing values, date completeness, ratio traps
+          and join fan-out risks before analysis. Never edits files.
+      - kind: skill
+        name: chart-check
+        description: "Make and verify a matplotlib chart on tabular data: print the
+          table behind the chart first, pick the chart type that fits the
+          question and grain, label axes with units, save under out/, and check
+          totals, extremes and any external BI view before…"
+      - kind: skill
+        name: cohort-retention
+        description: Builds New vs Returning customer counts and acquisition cohort
+          retention tables from transaction CSVs, enforcing distinct-customer
+          grain, Table-Across denominators, and left-censoring checks. Not for
+          customer value concentration or RFM segments; use…
+      - kind: skill
+        name: customer-clustering
+        description: "Segments customers with k-means on tabular transaction data:
+          builds one row per customer (Recency, Frequency as distinct orders,
+          Monetary), scales features, chooses k with elbow and silhouette
+          checks, tests seed stability with adjusted Rand index, and…"
+      - kind: skill
+        name: grain-check
+        description: "Establishes what one row of a table represents (order line, order,
+          customer, product, month) before counting, summing, averaging or
+          joining, and catches grain errors: counting lines as orders, adding
+          distinct counts across groups, averaging ratios…"
+      - kind: skill
+        name: ml-baseline
+        description: "Guides a first supervised tabular model with scikit-learn:
+          regression or classification, fixed train/test split, leakage audit,
+          honest baselines (DummyRegressor, DummyClassifier, simple business
+          rule), MAE/accuracy/precision/recall/confusion matrix…"
+      - kind: skill
+        name: pandas-descriptive
+        description: "Descriptive analysis of tabular datasets with pandas: load with
+          explicit dtypes and date parsing, filter with row counts, groupby,
+          pivot tables, validated joins, percent of total, running totals,
+          aggregate margins and per-entity distributions. Not for…"
+      - kind: skill
+        name: pareto-rfm
+        description: Computes Profit and Sales Pareto (80/20) concentration curves and
+          Recency-Frequency-Monetary (RFM) customer segments from transaction
+          CSVs, guarding distinct-order Frequency and negative-profit Pareto
+          overshoot. Not for cohort retention tables; use…
+      - kind: skill
+        name: project-notebook
+        description: "Structures a decision-oriented, top-to-bottom re-runnable analysis
+          notebook: question, data and grain, method, result, independent check,
+          interpretation, limitations and an audit/prompt appendix built from
+          pancode session prompts or /export --prompts.…"
+      - kind: skill
+        name: sql-excel
+        description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP
+          tools instead of pandas: ad-hoc SQL queries over local CSV/Parquet
+          files without writing a script, or reading and writing formatted .xlsx
+          workbooks with formulas, charts, or PivotTables. Not…"
+      - kind: skill
+        name: tableau-calcs
+        description: Translates Tableau FIXED/INCLUDE/EXCLUDE LOD expressions, Running
+          Totals, Percent of Total, Moving Average, YoY Growth, LOOKUP/FIRST,
+          and Table Across vs Table Down calculations into exact pandas code and
+          reconciles the result. Not for raw export grain…
+      - kind: skill
+        name: tableau-reconcile
+        description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
+          local tabular files, reads Tableau CSV and Excel exports (UTF-16,
+          tabs, currency signs, decimal commas, Grand Total rows, wide
+          crosstabs), and explains every difference by grain, filter…
+      - kind: skill
+        name: time-series-forecast
+        description: Builds a completed monthly series from transaction CSVs, checks
+          moving-average smoothing and seasonal decomposition, and evaluates
+          Holt-Winters / ETS with 95% prediction intervals on a chronological
+          holdout against a seasonal-naive baseline and a linear…
   - kind: skill
     publisher: pancode
     name: design-council
