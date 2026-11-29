@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { programVersionDir, statOrNull, vendoredBinaryCandidates } from "./paths.js";
 import { currentProgramPlatform, findPinnedProgram, findPinnedProgramByBinary, PINNED_PROGRAMS } from "./registry.js";
@@ -35,9 +36,31 @@ function envLookup(env: NodeJS.ProcessEnv, key: string): string | undefined {
 	return match === undefined ? undefined : env[match];
 }
 
-/** Microsoft Store App Execution Aliases under Microsoft\WindowsApps are 0-byte or EACCES reparse stubs. */
-export function isWindowsAppsStubPath(filePath: string): boolean {
+const WIN32_PYTHON_STORE_STUB = /^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/iu;
+
+function isInWindowsApps(filePath: string): boolean {
 	return filePath.replaceAll("/", "\\").toLowerCase().includes("\\microsoft\\windowsapps\\");
+}
+
+/**
+ * Windows ships Microsoft Store redirect stubs for python/python3 under Microsoft\WindowsApps. Real Store
+ * App Execution Aliases (pwsh.exe, winget.exe, wt.exe) live in the same folder and stay resolvable.
+ */
+export function isWindowsAppsPythonStub(filePath: string): boolean {
+	if (!isInWindowsApps(filePath)) return false;
+	const normalized = filePath.replaceAll("/", "\\");
+	const base = normalized.slice(normalized.lastIndexOf("\\") + 1);
+	return WIN32_PYTHON_STORE_STUB.test(base);
+}
+
+/** Non-Python App Execution Aliases under Microsoft\WindowsApps fail statSync with EACCES yet lstat as reparse links and spawn. */
+export function isWindowsAppExecAlias(filePath: string): boolean {
+	if (!isInWindowsApps(filePath) || isWindowsAppsPythonStub(filePath)) return false;
+	try {
+		return lstatSync(filePath).isSymbolicLink();
+	} catch {
+		return false;
+	}
 }
 
 /** Windows executable filenames for `name`, honoring PATHEXT order without matching extensionless POSIX shims. */
@@ -65,9 +88,10 @@ export function findExecutableOnPath(name: string, host?: PathLookupHost): strin
 		if (!dir) continue;
 		for (const candidate of candidates) {
 			const full = join(dir, candidate);
-			if (platform === "win32" && isWindowsAppsStubPath(full)) continue;
+			if (platform === "win32" && isWindowsAppsPythonStub(full)) continue;
 			const stat = statOrNull(full);
 			if (stat?.isFile() && (platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) return full;
+			if (platform === "win32" && stat === null && isWindowsAppExecAlias(full)) return full;
 		}
 	}
 	return null;
