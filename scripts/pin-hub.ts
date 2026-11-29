@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 import { keepFrontmatterCacheInMemory } from "../src/domains/agents/index.js";
 import { validateHubPack } from "../src/domains/hub/hub-validation.js";
+import { parseSkillTriggerTarget } from "../src/domains/plugins/hub-types.js";
 import { projectFolderDigest } from "../src/domains/plugins/integrity.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
@@ -209,6 +210,22 @@ for (const templatePath of templateTargets) {
 		validationErrors.push(`${path.relative(root, templatePath)}: ${msgs.join("; ")}`);
 	}
 }
+
+// A pack may add trigger phrases only to a skill the pinned pack it requires actually ships.
+const shippedSkills = new Map(
+	validatedPackages.map(({ result }) => [
+		`${result.manifest?.pancode.kind ?? "plugin"}:${result.manifest?.name}`,
+		new Set(result.validation.resources.filter((item) => item.kind === "skill").map((item) => item.name)),
+	]),
+);
+for (const { directory, result } of validatedPackages)
+	for (const key of Object.keys(result.manifest?.pancode.skillTriggers ?? {})) {
+		const target = parseSkillTriggerTarget(key);
+		if (target && !shippedSkills.get(target.pack)?.has(target.skill))
+			validationErrors.push(
+				`${path.relative(root, directory)}: skillTriggers names ${key}, but ${target.pack} under hub/packs ships no skill ${target.skill}`,
+			);
+	}
 
 if (validationErrors.length > 0) {
 	for (const err of validationErrors) process.stderr.write(`hub validation error: ${err}\n`);

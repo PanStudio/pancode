@@ -30,7 +30,9 @@ import {
 	resolveHubRequirements,
 } from "../../src/domains/hub/hub.js";
 import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/hub-actions.js";
+import { loadSkills, skillTriggerPhrases } from "../../src/domains/hub/skills/loader.js";
 import { discoverMarketplaceSkills } from "../../src/domains/hub/skills/marketplace.js";
+import { skillWorthOffering } from "../../src/domains/middleware/capability-gate.js";
 import {
 	type PluginCatalogEntry,
 	parsePluginGithubSource,
@@ -538,6 +540,52 @@ describe("plugin hub lifecycle", () => {
 			self.diagnostics.map((item) => item.message).join("; "),
 			/extensions\["dev\.pancode"\]\.requires\[1\]: skill:self names this pack itself/,
 		);
+	});
+
+	it("adds a requiring pack's trigger phrases to a required skill only while that pack loads", () => {
+		const base = bundle("base");
+		mkdirSync(path.join(base, "skills", "summary-stats"), { recursive: true });
+		writeFileSync(
+			path.join(base, "skills", "summary-stats", "SKILL.md"),
+			"---\nname: summary-stats\ndescription: Summarize a table with descriptive statistics.\ntriggers:\n  - descriptive statistics\n---\nBody.\n",
+		);
+		const kitSource = bundle("kit");
+		const pancode = (extra: Record<string, unknown>) =>
+			writeFileSync(
+				path.join(kitSource, "plugin.json"),
+				JSON.stringify({
+					...JSON.parse(readFileSync(path.join(base, "plugin.json"), "utf8")),
+					name: "kit",
+					extensions: { "dev.pancode": { manifestVersion: 1, requires: ["plugin:base"], ...extra } },
+				}),
+			);
+		pancode({ skillTriggers: { "plugin:other/summary-stats": ["περιγραφική ανάλυση"] } });
+		match(
+			readPluginManifest(kitSource)
+				.diagnostics.map((item) => item.message)
+				.join("; "),
+			/skillTriggers\["plugin:other\/summary-stats"\]: plugin:other is not in requires/,
+		);
+		pancode({ skillTriggers: { "plugin:base/summary-stats": ["περιγραφική ανάλυση"] } });
+		catalog([entry(base), entry(kitSource, { requires: ["plugin:base"] })]);
+		equal(applyHubAction(planHubAction({ operation: "install", ref: "plugin:kit", cwd: root })).committed, 2);
+
+		const loaded = () => loadSkills({ cwd: root }).items.find((skill) => skill.name === "summary-stats");
+		const skill = loaded();
+		deepStrictEqual(skill?.addedTriggers, [{ phrase: "περιγραφική ανάλυση", from: "plugin:kit" }]);
+		deepStrictEqual(skill?.metadata.triggers, ["descriptive statistics"]);
+		equal(skill?.description, "Summarize a table with descriptive statistics.");
+		const offered = (candidate: NonNullable<typeof skill>) =>
+			skillWorthOffering(
+				{ id: candidate.name, description: candidate.description, triggers: skillTriggerPhrases(candidate), score: 1 },
+				"κανε περιγραφικη αναλυση στο αρχειο",
+			);
+		ok(skill && offered(skill), "a tonos-less Greek request reaches the added trigger");
+
+		equal(applyHubAction(planHubAction({ operation: "disable", ref: "plugin:kit", cwd: root })).committed, 1);
+		const without = loaded();
+		equal(without?.addedTriggers, undefined);
+		ok(without && !offered(without), "a disabled pack adds nothing");
 	});
 
 	it("removes a plugin independently of legacy pins and reports retained edited files", async () => {
