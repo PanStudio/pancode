@@ -99,14 +99,16 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 	let lastTurn = 0;
 	let queue: Promise<void> = Promise.resolve();
 
-	const startTurn = (input: MiddlewareHookInput, userTurnId: string | undefined): TurnFacts => {
-		const sessionId = input.sessionId;
+	const turnCount = (sessionId: string | undefined): number => {
 		const file = sessionId === undefined ? null : storeFile(sessionId);
-		const turns = file === null ? 0 : readBoardFactsStore(file).turns;
-		lastTurn = Math.max(lastTurn, turns) + 1;
+		return file === null ? 0 : readBoardFactsStore(file).turns;
+	};
+
+	const startTurn = (input: MiddlewareHookInput, userTurnId: string | undefined): TurnFacts => {
+		lastTurn = Math.max(lastTurn, turnCount(input.sessionId)) + 1;
 		return {
 			userTurnId,
-			sessionId,
+			sessionId: input.sessionId,
 			startMs: now(),
 			turn: lastTurn,
 			acted: false,
@@ -117,9 +119,20 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		};
 	};
 
+	/**
+	 * The turn a hook belongs to, by the user turn id every hook carries in `metadata.userTurnId`. A session the TUI
+	 * creates with its first message is adopted by the turn already running, so the turn keeps its start.
+	 */
 	const turnFor = (input: MiddlewareHookInput): TurnFacts => {
-		const userTurnId = typeof input.metadata?.userTurnId === "string" ? input.metadata.userTurnId : input.turnId;
-		if (current === null || current.sessionId !== input.sessionId) current = startTurn(input, userTurnId);
+		const userTurnId = typeof input.metadata?.userTurnId === "string" ? input.metadata.userTurnId : undefined;
+		if (current !== null && current.sessionId === undefined && input.sessionId !== undefined) {
+			current.sessionId = input.sessionId;
+			const stored = turnCount(input.sessionId);
+			if (stored >= current.turn) current.turn = lastTurn = stored + 1;
+		}
+		const sameTurn = userTurnId === undefined || current?.userTurnId === undefined || current.userTurnId === userTurnId;
+		if (current === null || current.sessionId !== input.sessionId || !sameTurn) current = startTurn(input, userTurnId);
+		else if (current.userTurnId === undefined && userTurnId !== undefined) current.userTurnId = userTurnId;
 		return current;
 	};
 
@@ -145,7 +158,12 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		)
 			turn.acted = true;
 		const path = typeof args.path === "string" ? resolve(root, args.path) : null;
-		if (name === ToolNames.Read && ok && path !== null && hasExtension(path, DATASET_EXTENSIONS))
+		if (
+			(name === ToolNames.Read || name === ToolNames.Data) &&
+			ok &&
+			path !== null &&
+			hasExtension(path, DATASET_EXTENSIONS)
+		)
 			touch(turn, path, "read");
 		else if ((name === ToolNames.Write || name === ToolNames.Edit) && ok && path !== null) turn.written.push(path);
 		else if (name === ToolNames.Bash && typeof args.command === "string") {
@@ -275,8 +293,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
 			if (input.hook === "turn_start") {
 				// A continuation of the same user turn keeps collecting into it.
-				if (current === null || current.userTurnId !== input.turnId || current.sessionId !== input.sessionId)
-					current = startTurn(input, input.turnId);
+				turnFor(input);
 				return NO_EFFECTS;
 			}
 			if (input.hook === "after_tool") {
