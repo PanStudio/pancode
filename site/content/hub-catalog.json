@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "cf10bc016525ec8f12ba0711c6d7fcc12016f9c89aa33a494d76a8961e46d06a",
-		"rows": 49,
+		"sha256": "196a8219f7c3180de9acf6ce06ea821fecd459f9fcfb2a935899094d225dc456",
+		"rows": 50,
 		"revoked": 0
 	},
 	"rows": [
@@ -103,14 +103,17 @@
 			"name": "analytics-classroom",
 			"publisher": "pancode",
 			"version": "0.4.0",
-			"description": "Business analytics course kit: an original Superstore-shaped retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned uv Python project, Greek labs for pandas analysis, scikit-learn regression, classification and clustering, and time series forecasting, with skills that check every number against Tableau and the data's grain.",
+			"description": "Business analytics course kit: an original Superstore-shaped retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned uv Python project, reference controls and checker (tools/check.py), Greek labs for pandas analysis, scikit-learn regression, classification and clustering, time series forecasting, and instructor notes. Requires plugin:data-analytics for the 12 analytics skills, agents and DuckDB/Excel MCP servers.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/plugins/analytics-classroom"
 			},
-			"sha256": "2abd073d325c7c54407a08714b90e719104d1c9627c263ba73e3bebacd17496d",
+			"requires": [
+				"plugin:data-analytics"
+			],
+			"sha256": "4ac27d028fb040df51bde804acba2e146900b1800a3b6056ea3facfe9b5b45a7",
 			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{
@@ -146,6 +149,21 @@
 			},
 			"sha256": "7678668fa62b76d364b04826f304eb0a542efb463e89cdd4beca523189e501f2",
 			"install": "pancode hub install plugin:cite-nexus"
+		},
+		{
+			"kind": "plugin",
+			"name": "data-analytics",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "General data analytics pack: 12 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a pinned uv starter project.",
+			"category": null,
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/plugins/data-analytics"
+			},
+			"sha256": "6db6beaacaf1ac19c1f344a505170615ccb3856e18e3ac0d550103ab0698f199",
+			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
 			"kind": "plugin",

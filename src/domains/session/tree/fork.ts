@@ -9,6 +9,7 @@ import {
 	type SessionTreeNode,
 	sessionPaths,
 } from "../../../engine/session.js";
+import { inheritBoardFacts } from "../../board-facts/index.js";
 import { seedForkCallJournal } from "../../telemetry/call-journal.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import { HANDOFF_RECOVERY_REQUEST_CUSTOM_TYPE } from "../continuity/operator-request.js";
@@ -340,5 +341,6 @@ function startForkChild(
 		parentTurnAt,
 	});
 	inheritPinnedContext(pancodeStateDir(), parentMeta.id, next.meta.id);
+	inheritBoardFacts(parentMeta.id, next.meta.id);
 	return next;
 }

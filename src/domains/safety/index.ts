@@ -8,6 +8,7 @@ export type {
 	FinishContractInput,
 	FinishContractReason,
 } from "./finish-contract.js";
+export { executedFiles } from "./finish-executed-files.js";
 export type {
 	FlowDestination,
 	FlowRestriction,

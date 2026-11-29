@@ -1,0 +1,18 @@
+[project]
+name = "data-analytics"
+version = "0.1.0"
+description = "Reproducible data analytics project with PanCode: pandas, scikit-learn, statsmodels, matplotlib, openpyxl and Jupyter pinned with uv."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ipykernel>=6.29",
+    "jupyter>=1.1",
+    "matplotlib>=3.9",
+    "numpy>=2.1",
+    "openpyxl>=3.1",
+    "pandas>=2.2",
+    "scikit-learn>=1.5",
+    "statsmodels>=0.14.4",
+]
+
+[tool.uv]
+package = false

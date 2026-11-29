@@ -10,15 +10,16 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
+import { detectEditorTerminal } from "../../core/editor-terminal.js";
 import {
 	displayImageMimeType,
 	type ToolResultImage,
 	toolResultImages,
 	toolResultShotPaths,
 } from "../../core/tool-result-images.js";
-import { getCapabilities, Image } from "../../engine/tui.js";
+import { getCapabilities, Image, truncateToWidth } from "../../engine/tui.js";
 import { cardRail } from "../card.js";
-import { pancodeTheme } from "../theme/index.js";
+import { GLYPH, pancodeTheme } from "../theme/index.js";
 
 /** Images drawn under one card; the rest stay listed by path in the result text. */
 const MAX_CARD_IMAGES = 4;
@@ -28,6 +29,32 @@ const MAX_IMAGE_COLUMNS = 100;
 /** A screenshot file read for display is skipped above this size. */
 const MAX_SHOT_FILE_BYTES = 8 * 1024 * 1024;
 const CACHE_LIMIT = 32;
+
+/** Shown on one line when an image would draw inside VS Code, but `terminal.integrated.enableImages` is off. */
+export const VSCODE_IMAGES_OFF_HINT = "Images off in VS Code; enable terminal.integrated.enableImages (WebGL)";
+
+function vscodeImagesOff(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+	if (detectEditorTerminal(env)?.id !== "vscode") return false;
+	const override = env.PI_IMAGE_PROTOCOL?.trim().toLowerCase();
+	return override !== "none" && override !== "0";
+}
+
+function hasCardImages(result: unknown): boolean {
+	if (toolResultImages(result).length > 0) return true;
+	for (const path of toolResultShotPaths(result)) {
+		try {
+			const stat = statSync(path);
+			if (stat.isFile() && stat.size > 0 && stat.size <= MAX_SHOT_FILE_BYTES) return true;
+		} catch {
+			// Missing or unreadable screenshot file is skipped.
+		}
+	}
+	return false;
+}
+
+function vscodeHintRow(width: number): string {
+	return pancodeTheme().fg("annotation", truncateToWidth(VSCODE_IMAGES_OFF_HINT, Math.max(4, width), GLYPH.ellipsis));
+}
 
 interface CardImage extends ToolResultImage {
 	key: string;
@@ -97,23 +124,37 @@ function cardImages(result: unknown): CardImage[] {
 }
 
 /**
- * Rows drawing one image at most `width` columns wide, or none when the terminal draws no images. The `/view`
- * overlay uses it for a screenshot artifact.
+ * Rows drawing one image at most `width` columns wide, or none when the terminal draws no images (except one
+ * hint line in VS Code when `terminal.integrated.enableImages` is off). The `/view` overlay uses it for a
+ * screenshot artifact.
  */
 export function inlineImageRows(
 	image: ToolResultImage & { key: string; filename?: string },
 	width: number,
+	env: Readonly<Record<string, string | undefined>> = process.env,
 ): readonly string[] {
-	if (getCapabilities().images === null) return [];
+	if (getCapabilities().images === null) {
+		return vscodeImagesOff(env) ? [vscodeHintRow(width)] : [];
+	}
 	return cached(image).render(Math.max(4, Math.min(MAX_IMAGE_COLUMNS, width)));
 }
 
 /**
  * Rows drawing a settled result's images inside the card rail, or none when the terminal draws no images, the
- * result has none, or the card is being written out as text (`unbounded`, the export and inspection path).
+ * result has none, or the card is being written out as text (`unbounded`, the export and inspection path). In
+ * VS Code with images off, a result carrying images renders one hint line naming `terminal.integrated.enableImages`.
  */
-export function renderToolResultImages(result: unknown, width: number, opts: { unbounded?: boolean } = {}): string[] {
-	if (opts.unbounded === true || getCapabilities().images === null) return [];
+export function renderToolResultImages(
+	result: unknown,
+	width: number,
+	opts: { unbounded?: boolean; env?: Readonly<Record<string, string | undefined>> } = {},
+): string[] {
+	if (opts.unbounded === true) return [];
+	if (getCapabilities().images === null) {
+		if (!vscodeImagesOff(opts.env) || !hasCardImages(result)) return [];
+		const rail = cardRail(false);
+		return [`${rail}${vscodeHintRow(Math.min(MAX_IMAGE_COLUMNS, width - 4))}`];
+	}
 	const images = cardImages(result);
 	if (images.length === 0) return [];
 	const rail = cardRail(false);

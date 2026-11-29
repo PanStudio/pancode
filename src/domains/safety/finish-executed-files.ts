@@ -188,7 +188,7 @@ function packageScriptManifest(words: ReadonlyArray<string>, from: number, direc
 }
 
 /** The files a shell command executes by name, resolved against its cwd and any literal `cd` before them. */
-function executedFiles(command: string, cwd: unknown, root: string): string[] {
+export function executedFiles(command: string, cwd: unknown, root: string): string[] {
 	let directory = resolve(root, typeof cwd === "string" ? cwd : ".");
 	const files: string[] = [];
 	for (const segment of splitSegments(scanShellLike(command))) {
