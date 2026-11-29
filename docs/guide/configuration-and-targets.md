@@ -538,7 +538,7 @@ for the Sophia and Metis URLs and model IDs.
 
 ## Context-window provenance
 
-PanCode keeps the window a route serves apart from the maximum a model declares. The serving window bounds a session. A profile's `claims.modelMaxContext` and a row in Pi's model catalog are model maxima, and neither becomes an inference server's serving window. When a resident model's serving window differs from the connection's model maximum, `pancode connections` names both, as in `ctx <serving> (serving; model max <maximum>)`.
+PanCode keeps the window a route serves apart from the maximum a model declares. The serving window bounds a session. A profile's `claims.modelMaxContext` and a row in Pi's model catalog are model maxima, and neither becomes an inference server's serving window. On an OpenAI-compatible listing (`openai-compat`, vLLM, SGLang, Lemonade and llama.cpp), PanCode reads the serving window from `context_window` (`contextWindow`), `n_ctx`, vLLM and SGLang's `max_model_len`, or a bare `context_length` (`contextLength`), and then llama.cpp's `meta.n_ctx` (`meta.contextWindow`); `max_context_length` (`maxContextLength`) and `max_context_window` remain the model maximum only. When a resident model's serving window differs from the connection's model maximum, `pancode connections` names both, as in `ctx <serving> (serving; model max <maximum>)`.
 
 `connections --json` reports `contextWindowProvenance` for the window of the connection's default model, as defined in [`contract.ts`](../../src/domains/providers/contract.ts):
 

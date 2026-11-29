@@ -78,6 +78,12 @@ advertises neither attended opt-in keeps the unattended behavior, where
 ([attended clients](../architecture/acp.md#attended-clients)).
 
 A frontend can pick the model through the standard `model` config option.
+When a passive probe or model listing finishes after the session opens and
+changes the resolved thinking levels or adds served model choices, `pancode acp`
+sends one `config_option_update` so the client's options and `set_config_option`
+match the served models. In `_pancode/connections/list`, `contextWindow` carries
+the connection's serving window, or `null` when no probe, catalog, knowledge base
+or setting reported one; the runtime's placeholder window is never sent.
 Session openers, forks and handoffs also return the choices in
 `_meta["pancode/models"]` (`currentModelId`, `availableModels`) once a model is
 selected, and `_pancode/session/set_model` selects one while the session is

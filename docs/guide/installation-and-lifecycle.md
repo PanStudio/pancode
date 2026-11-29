@@ -370,7 +370,7 @@ install it states the outcome in two lines. The first is
 on macOS `desktop app installed; it starts at login; open it with: pancode gui`,
 or, when the report shows the Windows shortcut installed under WSL,
 `desktop app installed; open PanCode from the Windows Start Menu or your app menu, or run: pancode gui`.
-The second is `the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <target>`.
+The second is `the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`.
 The `origin` in the report from `gui background install` names the port the app
 actually listens on, which is `7373` while another program holds `4343`.
 
