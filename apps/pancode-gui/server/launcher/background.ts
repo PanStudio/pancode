@@ -368,6 +368,7 @@ export async function inspectBackground(directory: string, launch: LaunchPaths, 
 				!fix && needsRepair
 					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : state.outdated ? "service definition is from an earlier version" : "service or launchers need repair"}; run \`pancode doctor --fix\``
 					: `${fix && needsRepair ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`,
+			...(fix && needsRepair ? { repaired: true } : {}),
 		},
 	];
 }

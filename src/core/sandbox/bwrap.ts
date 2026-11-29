@@ -144,13 +144,21 @@ export function buildBwrapInvocation(
 	for (const entry of uniquePaths(spec.writableRoots)) args.push("--bind-try", entry, entry);
 	for (const entry of uniquePaths(spec.readOnlyPaths)) if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
 	for (const entry of uniquePaths(spec.gitWritablePaths)) args.push("--bind-try", entry, entry);
+	const vanishableSpans: string[] = [];
 	for (const mask of spec.maskedPaths.filter(maskKept)) {
+		const vanishable = mask.createIfAbsent !== true && (mask.reveal ?? []).length === 0;
+		// Positional index in `[bwrapPath, ...args]` after `filter` and `opt` are shifted off.
+		const start = args.length + 2;
 		if (mask.kind === "directory") {
 			args.push("--tmpfs", bindPath(mask.path));
 			for (const entry of mask.reveal ?? [])
 				args.push(entry.writable ? "--bind-try" : "--ro-bind-try", entry.source, bindPath(entry.target));
 			if (mask.readOnly === true) args.push("--remount-ro", bindPath(mask.path));
-		} else args.push("--ro-bind-try", "/dev/null", bindPath(mask.path));
+			if (vanishable) vanishableSpans.push(`${start}:${mask.readOnly === true ? 4 : 2}`);
+		} else {
+			args.push("--ro-bind-try", "/dev/null", bindPath(mask.path));
+			if (vanishable) vanishableSpans.push(`${start}:3`);
+		}
 	}
 	for (const dir of hidden) args.push("--remount-ro", dir);
 	// Last, so no mount shadows it: only the verified helper file, read-only, at a path every launch has.
@@ -158,9 +166,9 @@ export function buildBwrapInvocation(
 	for (const [key, value] of Object.entries(spec.setEnv ?? {})) args.push("--setenv", key, value);
 	for (const key of spec.unsetEnv ?? []) args.push("--unsetenv", key);
 	if (spec.seccompFilter !== undefined) args.push("--seccomp", String(SECCOMP_FILTER_FD));
-	// Masks are mounts onto a host path, and a host program that renames a new file over that path while bwrap sets
-	// up (Copilot CLI and Claude Code rewrite their configs so) makes bwrap abort the launch. A stdin filter is read
-	// once, so that launch, used only to probe, keeps the single attempt.
+	// Masks are mounts onto a host path, and a host program that removes or renames a file or directory while bwrap
+	// sets up (or between a cached scan and launch) makes bwrap abort the launch. A stdin filter is read once, so that
+	// launch, used only to probe, keeps the single attempt.
 	const retry = spec.maskedPaths.length > 0 && spec.seccompFilter !== SECCOMP_FILTER_STDIN;
 	if (retry) args.push("--json-status-fd", String(STATUS_FD));
 	args.push("--chdir", spec.cwd, "--");
@@ -189,6 +197,7 @@ export function buildBwrapInvocation(
 			retry ? retryingLaunch(source) : `filter=$1; shift; exec "$@"${source}`,
 			"pancode-sandbox",
 			spec.seccompFilter ?? "",
+			...(retry ? [vanishableSpans.join(" ")] : []),
 			bwrapPath,
 			...args,
 		],
@@ -196,26 +205,76 @@ export function buildBwrapInvocation(
 }
 
 /**
- * The launcher script for a launch with masks. The first attempt runs bwrap
- * exec'd in a command substitution, so it is always the shell's direct child
- * whatever /bin/sh is, and the payload's process groups sit one level below
- * the launcher, where signal.ts looks for them. The substitution reads bwrap's
- * status records and bwrap's own stderr; the command's stderr goes straight to
- * the caller (STDERR_HANDOFF). bwrap writes an `exit-code` record whenever the
- * command ran, whatever its exit. Only an exit 1 without one whose message is a
- * mask mount failing runs the same launch again, once, in the shell's own
- * place, and the first attempt's message is dropped; any other outcome passes
- * bwrap's stderr on and exits with bwrap's code, which is the command's.
+ * The launcher script for a launch with masks. Before exec'ing bwrap, it drops
+ * any vanishable mask (one that hides an existing host path rather than
+ * `createIfAbsent`) whose target vanished on the host, using an O(N) fast check
+ * that skips rebuilding `"$@"` when all targets still exist. The first attempt
+ * runs bwrap exec'd in a command substitution, so it is always the shell's
+ * direct child whatever /bin/sh is, and the payload's process groups sit one
+ * level below the launcher, where signal.ts looks for them. The substitution
+ * reads bwrap's status records and bwrap's own stderr; the command's stderr goes
+ * straight to the caller (STDERR_HANDOFF). bwrap writes an `exit-code` record
+ * whenever the command ran, whatever its exit. Only an exit 1 without one whose
+ * message is a mask-mount race re-checks targets and runs the launch again,
+ * once, in the shell's own place, dropping the first attempt's message; any
+ * other outcome passes bwrap's stderr on and exits with bwrap's code.
  */
 function retryingLaunch(source: string): string {
 	return [
-		"filter=$1; shift",
+		"filter=$1; opt=$2; shift 2",
+		"next_span() {",
+		'	if [ -z "$pending" ]; then tp=""; return; fi',
+		`	tp=\${pending%%:*}; rest=\${pending#*:}; tl=\${rest%% *}`,
+		`	case $rest in *" "*) pending=\${rest#* } ;; *) pending="" ;; esac`,
+		"}",
+		"run_bwrap() {",
+		"	mode=$1; shift",
+		'	if [ -n "$opt" ]; then',
+		"		missing=0; i=0; pending=$opt; next_span",
+		"		target=$((tp + tl - 1))",
+		'		for a in "$@"; do',
+		"			i=$((i + 1))",
+		'			if [ "$i" -eq "$target" ]; then',
+		'				if [ ! -e "$a" ] && [ ! -L "$a" ]; then missing=1; break; fi',
+		"				next_span",
+		'				if [ -n "$tp" ]; then target=$((tp + tl - 1)); else break; fi',
+		"			fi",
+		"		done",
+		'		if [ "$missing" -eq 1 ]; then',
+		"			n=$#; i=1; pending=$opt; next_span",
+		'			while [ "$i" -le "$n" ]; do',
+		"				a=$1; shift",
+		'				if [ -n "$tp" ] && [ "$i" -eq "$tp" ]; then',
+		'					if [ "$tl" -eq 3 ]; then',
+		"						b=$1; c=$2; shift 2; i=$((i + 2))",
+		'						if [ -e "$c" ] || [ -L "$c" ]; then set -- "$@" "$a" "$b" "$c"; fi',
+		'					elif [ "$tl" -eq 2 ]; then',
+		"						b=$1; shift 1; i=$((i + 1))",
+		'						if [ -e "$b" ] || [ -L "$b" ]; then set -- "$@" "$a" "$b"; fi',
+		'					elif [ "$tl" -eq 4 ]; then',
+		"						b=$1; c=$2; d=$3; shift 3; i=$((i + 3))",
+		'						if [ -e "$d" ] || [ -L "$d" ]; then set -- "$@" "$a" "$b" "$c" "$d"; fi',
+		"					fi",
+		"					next_span",
+		"				else",
+		'					set -- "$@" "$a"',
+		"				fi",
+		"				i=$((i + 1))",
+		"			done",
+		"		fi",
+		"	fi",
+		'	if [ "$mode" = first ]; then',
+		`		exec "$@" ${STATUS_FD}>&1 2>&1 1>&${STDOUT_FD} ${STDOUT_FD}>&-${source}`,
+		"	else",
+		`		exec "$@" ${STATUS_FD}>/dev/null ${STDOUT_FD}>&-${source}`,
+		"	fi",
+		"}",
 		`exec ${STDOUT_FD}>&1 ${STDERR_FD}>&2`,
-		`out=$(exec "$@" ${STATUS_FD}>&1 2>&1 1>&${STDOUT_FD} ${STDOUT_FD}>&-${source})`,
+		'out=$(run_bwrap first "$@")',
 		"code=$?",
 		`case $out in *'"exit-code"'*) ;; *)`,
-		`	[ "$code" -eq 1 ] && case $out in *"Can't bind mount /oldroot/dev/null on "*|*"Can't mount tmpfs on "*)`,
-		`		exec "$@" ${STATUS_FD}>/dev/null ${STDOUT_FD}>&-${source} ;;`,
+		`	[ "$code" -eq 1 ] && case $out in *"Can't bind mount /oldroot/dev/null on "*|*"Can't mount tmpfs on "*|*"Can't remount readonly on "*|*"Can't create file at "*|*"Can't mkdir "*)`,
+		'		run_bwrap retry "$@" ;;',
 		"	esac ;;",
 		"esac",
 		`printf '%s\\n' "$out" | while IFS= read -r line; do case $line in ''|'{ "'*) ;; *) printf '%s\\n' "$line" ;; esac; done >&2`,

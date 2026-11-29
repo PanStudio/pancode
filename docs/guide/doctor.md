@@ -10,8 +10,8 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 | --- | --- |
 | `pancode doctor` | Standard checks; text output prints `chat`, `PanCode version` and every `warn`/`error` row, then one count line (``N rows need attention, M checks passed, K notes; `pancode doctor --verbose` prints every row``). On an unconfigured home a line above it reads ``chat is not set up: run `pancode configure` ``. |
 | `pancode doctor --verbose` | Every row in text output. |
-| `pancode doctor --json` | Emits `{ ok, fix, deep, findings: [{ ok, name, level, detail }] }` on stdout (every row). |
-| `pancode doctor --fix` | Repairs missing dirs, templates, `settings.yaml`/`credentials.yaml` mode (`0600` POSIX), state/data root mode (`0700` when ownership verifies), YAML 1.1 `on`/`off` booleans (preserving comments unless aliases/anchors prevent it), fleet preflight cache, stale task worktree claims, plugin and extension install records this build does not accept, stale Yazi profile, GUI background service/launchers, and missing source checkout build outputs. Wrong model IDs change only after confirmation: a terminal asks, and `--fix --yes` (or `-y`) applies them without asking; without a terminal and without `--yes` they are reported and skipped. It never removes or renames settings keys. |
+| `pancode doctor --json` | Emits `{ ok, fix, deep, findings: [{ ok, name, level, detail, repaired? }] }` on stdout (every row; `repaired: true` marks rows `--fix` changed). |
+| `pancode doctor --fix` | Repairs missing dirs, templates, `settings.yaml`/`credentials.yaml` mode (`0600` POSIX), state/data root mode (`0700` when ownership verifies), YAML 1.1 `on`/`off` booleans (preserving comments unless aliases/anchors prevent it), fleet preflight cache, stale task worktree claims, plugin and extension install records this build does not accept, stale Yazi profile, GUI background service/launchers, and missing source checkout build outputs. Wrong model IDs change only after confirmation: a terminal asks, and `--fix --yes` (or `-y`) applies them without asking; without a terminal and without `--yes` they are reported and skipped. It never removes or renames settings keys. Default text output shows every repaired row (marked `FIX`) alongside attention rows, and prints an outcome line naming how many items were repaired (or that `--fix` made no changes and its local-state scope) and noting that remaining rows need the operator command named on each row. |
 | `pancode doctor --deep [--tools-timeout <s>]` | Adds live streamed tool-call probes (`tools <connection>`, default `120`s timeout) and validation contract dry run (`validator <n>`). Composes with `--json` and `--fix`. |
 | `/doctor [--deep]` | In-session summary notice (e.g. `doctor: 58 checks, 0 error(s), 3 warning(s)`) with worst-row level; read-only (never repairs). |
 
@@ -21,7 +21,7 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 
 | `level` | Badge | Meaning | Exit code |
 | --- | --- | --- | --- |
-| `ok` | `OK` | Healthy. | `0` |
+| `ok` | `OK` (`FIX` when repaired by `--fix`) | Healthy. | `0` |
 | `info` | `INFO` | Informational (e.g., absent optional tool). | `0` |
 | `warn` | `WARN` | Degraded or advisory; PanCode still runs. | `0` |
 | `error` | `!!` | Broken requirement (`ok: false`). | `1` |
@@ -105,7 +105,7 @@ In a Git repo ([doctor-task-worktrees.ts](../../src/cli/doctor-task-worktrees.ts
 ## Shell sandbox rows
 
 `shell sandbox` summarizes host containment ([main-session.ts](../../src/core/sandbox/main-session.ts)):
-- Contained (`safety.sandbox` != `off` and backend available): `OK` (or `WARN` if secret discovery hit its limit, sockets fell back to masks, or unconfined yolo refused): `default-autonomy shell commands run in the <backend> sandbox; writable roots: ...`, masked secret count (when the search stopped, the warning names each capped root, the limit of 2,000 directories or 100,000 names per root, and the fix: start PanCode in the project's own directory or move bulk data out of the workspace, or remove stale trees from the scratch root or keep secret files out of it; past 512 masks it says that is the most one launch masks), Unix socket enforcement (`seccomp`/`Seatbelt`/allow/masked), plus yolo line.
+- Contained (`safety.sandbox` != `off` and backend available): `OK` (or `INFO` when secret discovery capped only inside a scratch root, or `WARN` if secret discovery hit its limit in the workspace or at 512 masks, sockets fell back to masks, or unconfined yolo refused): `default-autonomy shell commands run in the <backend> sandbox; writable roots: ...`, masked secret count (when the search stopped, the clause names each capped root, the limit of 2,000 directories or 100,000 names per root, and the fix: start PanCode in the project's own directory or move bulk data out of the workspace, or remove stale trees from the scratch root or keep secret files out of it; past 512 masks it says that is the most one launch masks), Unix socket enforcement (`seccomp`/`Seatbelt`/allow/masked), plus yolo line.
 - Uncontained (`safety.sandbox: off` or no backend): `WARN`: `<reason>; <yoloState>; default-autonomy shell commands run uncontained and keep the approval rails`.
 - Yolo state texts: `yolo runs contained in the same sandbox`, `contained yolo runs commands as default does and refuses what would ask`, `unconfined yolo commands run sandboxed too (safety.sandbox is required)`, `unconfined yolo refuses commands: safety.sandbox is required and no sandbox is available (...)`, `unconfined yolo runs unsandboxed`.
 - `safety.scratchRoots`: one `WARN` row per invalid/excluded configured scratch root.

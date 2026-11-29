@@ -39,6 +39,8 @@ export async function runDoctorFleetChecks(
 	);
 	// Each probe saw only earlier records, so two entries for one machine checked together both passed.
 	rejectSameMachineNodes(records);
+	const eligibleBefore =
+		options.fix === true ? new Map(nodes.map((node) => [node.id, fleetPreflightVerdict(node, projectRoot).ok])) : null;
 	// Placement admits a node only from a stored record. Plain doctor observes;
 	// --fix is the run that may write state, so it is the one that records.
 	let recorded = options.fix === true;
@@ -52,6 +54,7 @@ export async function runDoctorFleetChecks(
 	return records.map((record, index) => {
 		const node = nodes[index];
 		const eligible = node !== undefined && fleetPreflightVerdict(node, projectRoot).ok;
+		const repaired = recorded && record.ok && eligible && eligibleBefore?.get(record.nodeId) !== true;
 		const connections = record.connections
 			.map(
 				(fact) =>
@@ -76,6 +79,7 @@ export async function runDoctorFleetChecks(
 			detail: record.ok
 				? `checks passed; ${eligible ? "eligible from recorded preflight" : `not admitted, run fleet nodes test ${record.nodeId} --record`}${recorded ? " (recorded)" : ""}: ${record.host}, pancode ${record.remoteVersion}, project=${record.project?.kind ?? "not verified"}, ${sandbox}; ${connections}${record.note ? `; note: ${record.note}` : ""}`
 				: `needs attention: ${record.detail ?? "preflight failed"}`,
+			...(repaired ? { repaired: true } : {}),
 		};
 	});
 }

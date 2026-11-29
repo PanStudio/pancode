@@ -142,6 +142,7 @@ export async function sandboxCacheFinding(options: SandboxCacheFindingOptions = 
 	const name = "sandbox cache";
 	let bytes: number;
 	let outcome = "";
+	let repaired = false;
 	try {
 		if (options.fix === true && capBytes > 0) {
 			const result = await pruneSandboxCache({ capBytes, cacheDir });
@@ -149,6 +150,7 @@ export async function sandboxCacheFinding(options: SandboxCacheFindingOptions = 
 			// A live lease stops the prune before it walks the tree; doctor runs on demand, so it measures for the row.
 			bytes = result.afterBytes ?? (await measureSandboxCache(cacheDir))?.bytes ?? 0;
 			outcome = pruneOutcome(result);
+			repaired = result.removed.length > 0;
 		} else {
 			const measured = await measureSandboxCache(cacheDir);
 			if (measured === null) return { ok: true, name, detail: `${cacheDir} not created yet` };
@@ -164,12 +166,13 @@ export async function sandboxCacheFinding(options: SandboxCacheFindingOptions = 
 	if (capBytes === 0)
 		return { ok: true, name, detail: `${formatBytes(bytes)} at ${cacheDir}; no cap (safety.sandboxCacheMaxGiB is 0)` };
 	const size = `${formatBytes(bytes)} of the ${capGiB} GiB cap at ${cacheDir}`;
-	if (bytes <= capBytes) return { ok: true, name, detail: `${size}${outcome}` };
+	if (bytes <= capBytes) return { ok: true, name, detail: `${size}${outcome}`, ...(repaired ? { repaired: true } : {}) };
 	return {
 		ok: true,
 		level: "warn",
 		name,
 		detail: `${size}, over the cap${outcome || "; doctor --fix removes the least recently used tool directories until it fits, and startup does once a day"}`,
+		...(repaired ? { repaired: true } : {}),
 	};
 }
 

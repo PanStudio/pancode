@@ -47,7 +47,7 @@ export function privateRootFinding(
 	notOwned: string | null,
 ): DoctorFinding | null {
 	if (process.platform === "win32") return null;
-	if (tightened.includes(name)) return { ok: true, name: `${name} mode`, detail: "tightened to 700" };
+	if (tightened.includes(name)) return { ok: true, name: `${name} mode`, detail: "tightened to 700", repaired: true };
 	let mode: number;
 	try {
 		const stat = statSync(path);
@@ -318,7 +318,7 @@ export function memoryStoreFindings(
 	if (memory !== null) {
 		findings.push({
 			ok: true,
-			...(fixed ? {} : { level: "warn" as const }),
+			...(fixed ? { repaired: true } : { level: "warn" as const }),
 			name: "memory store",
 			detail: `${fixed ? "rewrote" : "would rewrite"} ${memory.path} keeping ${memory.kept} records and dropping ${memory.dropped} this build cannot read${fixed ? "" : " (run `pancode doctor --fix`)"}`,
 		});

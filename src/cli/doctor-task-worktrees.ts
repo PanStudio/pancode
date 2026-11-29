@@ -103,7 +103,12 @@ export function taskWorktreeFindings(workspaceRoot: string, options: TaskWorktre
 			const name = `task worktree ${entry.runId}`;
 			if (entry.stale) {
 				if (options.fix === true && clearStaleTaskClaim(root, entry)) {
-					return { ok: true, name, detail: `removed the stale claim; ${entry.branch} and its worktree were already gone` };
+					return {
+						ok: true,
+						name,
+						detail: `removed the stale claim; ${entry.branch} and its worktree were already gone`,
+						repaired: true,
+					};
 				}
 				return {
 					ok: true,

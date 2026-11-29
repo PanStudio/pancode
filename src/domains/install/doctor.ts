@@ -47,6 +47,8 @@ export interface DoctorFinding {
 	name: string;
 	detail: string;
 	level?: DoctorLevel;
+	/** True when `doctor --fix` changed state for this row in this run. */
+	repaired?: boolean;
 }
 
 export interface DoctorOptions {
@@ -240,24 +242,39 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	let repairFailure: string | null = null;
 	let settingsRepair: SettingsRepairResult | null = null;
 	let settingsTightenedFrom: number | null = null;
+	let credentialsTightenedFrom: number | null = null;
 	let credentialsAclRemoved: string[] = [];
 	const rootsTightened: string[] = [];
+	const rootsRestored = new Set<string>();
+	let initReport: ReturnType<typeof initializePancodeHome> | null = null;
+	const preFixRoots = options.fix ? resolvePancodeDirs() : null;
+	const dirsBefore = preFixRoots
+		? {
+				config: existsSync(preFixRoots.config),
+				data: existsSync(preFixRoots.data),
+				state: existsSync(preFixRoots.state),
+				cache: existsSync(preFixRoots.cache),
+			}
+		: null;
+	const stateBefore = options.fix ? readStateInfoResult().info : null;
 	let memoryRepair: MemoryStoreRepair | null = null;
 	if (options.fix) {
 		// A repair that throws used to take the whole report with it, so the one
 		// command that explains the damage printed nothing. Record it and carry on;
 		// the rows below are what say which root is wrong.
 		try {
-			const roots = resolvePancodeDirs();
+			const roots = preFixRoots ?? resolvePancodeDirs();
 			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
 				for (const path of Object.values(roots)) {
 					if (!existsSync(path)) continue;
 					const stat = statSync(path);
-					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o700) !== 0o700)
+					if (stat.isDirectory() && stat.uid === process.getuid?.() && (stat.mode & 0o700) !== 0o700) {
 						chmodSync(path, (stat.mode & 0o777) | 0o700);
+						rootsRestored.add(path);
+					}
 				}
 			}
-			initializePancodeHome();
+			initReport = initializePancodeHome();
 			// After init, so a root it just stamped as PanCode's passes the same test reset uses.
 			if (process.platform !== "win32" && pancodeDirLayoutProblems(roots).length === 0) {
 				for (const role of PRIVATE_ROOT_ROLES) {
@@ -274,7 +291,15 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			settingsTightenedFrom = tightenToOwnerOnly(join(resolvePancodeDirs().config, "settings.yaml"));
 			const credentialsPath = join(resolvePancodeDirs().config, "credentials.yaml");
 			if (existsSync(credentialsPath)) {
-				chmodSync(credentialsPath, 0o600);
+				if (process.platform !== "win32") {
+					const beforeMode = statSync(credentialsPath).mode & 0o777;
+					if (beforeMode !== 0o600) {
+						chmodSync(credentialsPath, 0o600);
+						credentialsTightenedFrom = beforeMode;
+					}
+				} else {
+					chmodSync(credentialsPath, 0o600);
+				}
 				// Who held an ACE before the repair, so the row can say what it removed.
 				const before = process.platform === "win32" ? readWindowsAcl(credentialsPath) : null;
 				// The directory first, so a later write's temp file starts owner-only too.
@@ -345,10 +370,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 		});
 		return findings;
 	}
-	findings.push(directoryFinding("config dir", config));
-	findings.push(directoryFinding("data dir", dirs.data));
-	findings.push(directoryFinding("state dir", dirs.state));
-	findings.push(directoryFinding("cache dir", dirs.cache));
+	const withDirRepaired = (role: "config" | "data" | "state" | "cache", finding: DoctorFinding): DoctorFinding =>
+		options.fix === true && ((dirsBefore !== null && !dirsBefore[role] && finding.ok) || rootsRestored.has(dirs[role]))
+			? { ...finding, repaired: true }
+			: finding;
+	findings.push(withDirRepaired("config", directoryFinding("config dir", config)));
+	findings.push(withDirRepaired("data", directoryFinding("data dir", dirs.data)));
+	findings.push(withDirRepaired("state", directoryFinding("state dir", dirs.state)));
+	findings.push(withDirRepaired("cache", directoryFinding("cache dir", dirs.cache)));
 	for (const role of PRIVATE_ROOT_ROLES) {
 		const notOwned =
 			pancodeDirLayoutProblems(dirs).length > 0
@@ -373,7 +402,12 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	} else {
 		const validation = validateSettingsFile();
 		if (validation.issues.length === 0) {
-			findings.push({ ok: true, name: "settings.yaml", detail: settings });
+			findings.push({
+				ok: true,
+				name: "settings.yaml",
+				detail: initReport?.touchedSettings ? `${settings} (created)` : settings,
+				...(initReport?.touchedSettings ? { repaired: true } : {}),
+			});
 		} else {
 			findings.push({ ok: false, name: "settings.yaml", detail: formatSettingsIssues(validation.issues) });
 		}
@@ -383,6 +417,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				ok: true,
 				name: "settings.yaml mode",
 				detail: `tightened ${settingsTightenedFrom.toString(8)} -> 600`,
+				repaired: true,
 			});
 		} else if (settingsMode !== null && isWiderThanOwnerOnly(settingsMode)) {
 			findings.push({
@@ -411,6 +446,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				detail: foldDetail(
 					`rewrote ${settingsRepair.rewritten.map((entry) => `${entry.path}: ${entry.from} -> "${entry.to}"`).join(", ")}`,
 				),
+				repaired: true,
 			});
 		}
 		if (settingsRepair !== null && settingsRepair.skipped.length > 0) {
@@ -441,22 +477,24 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 				// Windows reports every writable file as 666 and chmod cannot narrow
 				// it, so the mode says nothing there; the file's ACL is what decides
 				// which other accounts can read or replace the key.
-				findings.push(
+				const winFinding =
 					damage === null
 						? windowsCredentialsFinding(creds, readWindowsAcl(creds), currentWindowsAccount(), credentialsAclRemoved)
-						: { ok: false, name: "credentials", detail: damage },
-				);
+						: { ok: false, name: "credentials", detail: damage };
+				findings.push(credentialsAclRemoved.length > 0 ? { ...winFinding, repaired: true } : winFinding);
 			} else {
 				const mode = statSync(creds).mode & 0o777;
+				const modeText =
+					credentialsTightenedFrom !== null && mode === 0o600
+						? `tightened ${credentialsTightenedFrom.toString(8)} -> 600`
+						: isWiderThanOwnerOnly(mode)
+							? `${mode.toString(8)} (run \`pancode doctor --fix\` to set 600)`
+							: mode.toString(8);
 				findings.push({
 					ok: mode === 0o600 && damage === null,
 					name: "credentials",
-					detail:
-						damage === null
-							? isWiderThanOwnerOnly(mode)
-								? `${mode.toString(8)} (run \`pancode doctor --fix\` to set 600)`
-								: mode.toString(8)
-							: `${mode.toString(8)}; ${damage}`,
+					detail: damage === null ? modeText : `${modeText}; ${damage}`,
+					...(credentialsTightenedFrom !== null ? { repaired: true } : {}),
 				});
 			}
 		} catch (err) {
@@ -491,6 +529,13 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 			].filter((stamp): stamp is string => stamp !== null)
 		: [];
 	const stateStamp = stateStamps.join(", ");
+	const stateRepaired =
+		options.fix === true &&
+		state !== null &&
+		(stateBefore === null ||
+			stateBefore.version !== state.version ||
+			stateBefore.upgradedAt !== state.upgradedAt ||
+			stateBefore.repairedAt !== state.repairedAt);
 	findings.push({
 		ok: stateCurrent,
 		name: "state metadata",
@@ -508,12 +553,17 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 					: // Every other failing row names the command that repairs it. This one
 						// said only "missing", and `pancode doctor --fix` does write it.
 						"missing (run `pancode doctor --fix`)",
+		...(stateRepaired ? { repaired: true } : {}),
 	});
 
 	findings.push(...memoryStoreFindings(options.fix === true, dirs.data, memoryRepair));
 
 	const sessionStore = sessionStoreFinding(dirs.state, state !== null);
-	if (sessionStore !== null) findings.push(sessionStore);
+	if (sessionStore !== null) {
+		const sessionStoreRepaired =
+			options.fix === true && sessionStore.ok && initReport?.createdPaths.includes(join(dirs.state, "sessions")) === true;
+		findings.push(sessionStoreRepaired ? { ...sessionStore, repaired: true } : sessionStore);
+	}
 	const cacheTelemetry = latestSessionCacheFinding(dirs.state);
 	if (cacheTelemetry !== null) findings.push(cacheTelemetry);
 	findings.push(telemetryModeFinding(dirs.state, process.cwd()));
@@ -537,7 +587,8 @@ export function foldDetail(detail: string): string {
 export function formatDoctorReport(findings: DoctorFinding[]): string {
 	const lines = findings.map(withDoctorCommand).map((f) => {
 		const level = f.level ?? (f.ok ? "ok" : "error");
-		const badge = level === "ok" ? "OK" : level === "info" ? "INFO" : level === "warn" ? "WARN" : "!! ";
+		const badge =
+			level === "ok" ? (f.repaired ? "FIX" : "OK") : level === "info" ? "INFO" : level === "warn" ? "WARN" : "!! ";
 		return `${badge.padEnd(4)} ${f.name.padEnd(22)} ${foldDetail(f.detail)}`;
 	});
 	return lines.join("\n");

@@ -93,13 +93,16 @@ export function protectedStartupPath(
 }
 
 export interface StartupPathProtection {
-	/** Startup paths that exist, bound read-only; under seatbelt the absent ones too, which it refuses to create. */
+	/** Startup paths that exist with content or as non-directories, bound read-only; under seatbelt absent ones too. */
 	readOnlyPaths: string[];
 	/**
-	 * Bubblewrap only: each absent startup path as an empty read-only tmpfs. Its mount point is an empty directory,
-	 * which git does not list, so a command's `git add -A` stages nothing; {@link holdStartupMountPoints} removes it.
+	 * Bubblewrap only: each absent startup path (or existing empty directory) as an empty read-only tmpfs. Its mount
+	 * point is an empty directory, which git does not list, so a command's `git add -A` stages nothing;
+	 * {@link holdStartupMountPoints} removes only paths in `mountPoints`.
 	 */
 	masks: SandboxMaskedPath[];
+	/** Bubblewrap only: mount points that were absent (or already held) when planned, owned for cleanup on exit. */
+	mountPoints: string[];
 }
 
 /** Mount points of absent startup paths that a launch in this process may still hold. */
@@ -116,6 +119,15 @@ function isDirectory(entry: string): boolean {
 function present(entry: string): boolean {
 	try {
 		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
+	} catch {
+		return false;
+	}
+}
+
+function isEmptyDirectory(entry: string): boolean {
+	try {
+		const stat = lstatSync(entry, { throwIfNoEntry: false });
+		return stat?.isDirectory() === true && readdirSync(entry).length === 0;
 	} catch {
 		return false;
 	}
@@ -138,18 +150,33 @@ export function startupPathProtection(
 	}
 	const readOnlyPaths: string[] = [];
 	const masks: SandboxMaskedPath[] = [];
+	const mountPoints: string[] = [];
 	for (const root of new Set(roots)) {
 		if (!isDirectory(root)) continue;
 		const names =
 			root === home || root === realHome ? [...PROTECTED_STARTUP_NAMES, ...PROTECTED_HOME_NAMES] : PROTECTED_STARTUP_NAMES;
 		for (const name of names) {
 			const entry = path.join(root, name);
+			if (backend !== "bwrap") {
+				readOnlyPaths.push(entry);
+				continue;
+			}
 			// A mount point another launch here planted is still absent as far as the operator knows.
-			if ((present(entry) && !held.has(entry)) || backend !== "bwrap") readOnlyPaths.push(entry);
-			else masks.push({ path: entry, kind: "directory", readOnly: true });
+			if (!present(entry) || held.has(entry)) {
+				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
+				mountPoints.push(entry);
+			} else if (isEmptyDirectory(entry)) {
+				// Another PanCode process's temporary mount point or an empty operator directory:
+				// a read-only tmpfs exposes the same empty read-only directory and keeps protection
+				// even if another process removes its mount point before bwrap runs. Never added to
+				// mountPoints, so an operator's own empty directory is never removed on exit.
+				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
+			} else {
+				readOnlyPaths.push(entry);
+			}
 		}
 	}
-	return { readOnlyPaths, masks };
+	return { readOnlyPaths, masks, mountPoints };
 }
 
 /** Decodes the octal escapes mountinfo writes for space, tab, newline and backslash. */
@@ -203,8 +230,7 @@ function mountedElsewhere(paths: ReadonlyArray<string>): Set<string> {
  * mount point stays while another launch in this process or a sandbox elsewhere still mounts it, and when it is no
  * longer an empty directory (the operator made one there meanwhile).
  */
-export function holdStartupMountPoints(masks: ReadonlyArray<SandboxMaskedPath>): () => void {
-	const points = masks.filter((mask) => mask.readOnly === true).map((mask) => mask.path);
+export function holdStartupMountPoints(points: ReadonlyArray<string>): () => void {
 	for (const point of points) held.set(point, (held.get(point) ?? 0) + 1);
 	let released = false;
 	return () => {
