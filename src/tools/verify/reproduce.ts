@@ -449,7 +449,7 @@ export interface ReproduceConditions {
 	trackedTreeClean: boolean | null;
 	/**
 	 * Untracked files git does not ignore in the operator's checkout. A worktree run never sees them, and the commit
-	 * does not name them. Absent outside a repository and on reports made before it was recorded.
+	 * does not name them. Absent outside a repository and when git status could not be read.
 	 */
 	untracked?: number;
 	seed: ReproduceSeed | null;

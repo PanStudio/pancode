@@ -145,25 +145,20 @@ export function emitResidencyMutation(mutation: Omit<ResidencyMutationPayload, "
 // each one serves (chat, memory, worker, connection default). The provider is
 // installed by the composition root: the orchestrator entry derives it from the
 // live effective settings, and the worker entry from the protectedModels list
-// carried on its WorkerSpec, so every process protects the same set. A bare
-// string is accepted for an id whose role the caller does not know.
-type ProtectedModelEntry = string | ProtectedModelRef;
+// carried on its WorkerSpec, so every process protects the same set.
+let protectedModelsProvider: (() => ReadonlyArray<ProtectedModelRef>) | null = null;
 
-let protectedModelsProvider: (() => ReadonlyArray<ProtectedModelEntry>) | null = null;
-
-export function setProtectedModelsProvider(provider: (() => ReadonlyArray<ProtectedModelEntry>) | null): void {
+export function setProtectedModelsProvider(provider: (() => ReadonlyArray<ProtectedModelRef>) | null): void {
 	protectedModelsProvider = provider;
 }
 
-/** Configured model ids mapped to the role that references them, when known. */
-function configProtectedRoles(): ReadonlyMap<string, ResidencyRole | undefined> {
-	const roles = new Map<string, ResidencyRole | undefined>();
+/** Configured model ids mapped to the role that references them. */
+function configProtectedRoles(): ReadonlyMap<string, ResidencyRole> {
+	const roles = new Map<string, ResidencyRole>();
 	try {
 		for (const entry of protectedModelsProvider?.() ?? []) {
-			const modelId = (typeof entry === "string" ? entry : entry.modelId).trim();
-			if (modelId.length === 0) continue;
-			const role = typeof entry === "string" ? undefined : entry.role;
-			if (!roles.has(modelId) || roles.get(modelId) === undefined) roles.set(modelId, role);
+			const modelId = entry.modelId.trim();
+			if (modelId.length > 0 && !roles.has(modelId)) roles.set(modelId, entry.role);
 		}
 	} catch {
 		return new Map();

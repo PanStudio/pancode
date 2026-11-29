@@ -224,7 +224,7 @@ function runStatus(deps: MonitorToolDeps, runId: string, ownership: DispatchOwne
 			`council: role=${run.gate?.role === "synthesis" ? "synthesis" : "member"} group=${run.council?.group ?? run.gate?.group ?? "unknown"}${run.council?.label ? ` label=${run.council.label}` : ""}`,
 		);
 	}
-	// The ledger row is run history: an envelope recorded before fleet M12 renders as it was recorded.
+	// The ledger row is run history: its envelope renders as it was recorded.
 	const budget = cloneRunToolBudgetEnvelope(run.budget);
 	if (budget !== undefined) {
 		lines.push(

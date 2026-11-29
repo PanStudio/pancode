@@ -65,11 +65,11 @@ export interface JobSpec {
 	readonly count: number | null;
 	readonly deadlineAt: number | null;
 	readonly timeoutMs: number;
-	/** The creator named no timeout. Absent on an explicit bound, which then also bounds a follow-up, and on older records (#445). */
+	/** The creator named no timeout. Absent on an explicit bound, which then also bounds a follow-up (#445). */
 	readonly timeoutDefaulted?: true;
 	readonly until: JobPredicate | null;
 	readonly onMatch: JobMatchAction;
-	/** Ends only on a matched until, stop or cancel; count and deadline are null. Absent on bounded and older records (#450). */
+	/** Ends only on a matched until, stop or cancel; count and deadline are null. Absent on bounded records (#450). */
 	readonly untilStopped?: true;
 	readonly constraints: TurnConstraints | null;
 	readonly originTurnId: string | null;
@@ -168,9 +168,9 @@ export interface JobRecord {
 	/** Bounded terminal history; starts/settled are lifetime counters. */
 	history: JobOccurrence[];
 	delivery: JobDelivery | null;
-	/** Continuations this job spent against the cap at yolo; a tool budget crossing spends none (#445). Absent on older records and on a job it never hit. */
+	/** Continuations this job spent against the cap at yolo; a tool budget crossing spends none (#445). Absent on a job it never hit. */
 	clockResumes?: number;
-	/** Command polls failed in a row. Absent on older records and on main jobs (#445). */
+	/** Command polls failed in a row. Absent on main jobs and before the first failed poll (#445). */
 	failedPolls?: number;
 	/** The one wake for failing polls was queued (#445). */
 	pollFailureWoken?: true;

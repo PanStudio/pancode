@@ -19,7 +19,7 @@ import type { ResultContract, ResultContractValidation } from "./result-contract
  */
 /**
  * One code-step check. `ran` is false when the check never started (a refusal, a spawn failure, a runner that needs
- * provisioning), so a reader can tell an executed failure from a gap; reports sealed before it existed omit it.
+ * provisioning), so a reader can tell an executed failure from a gap; a worker that does not say omits it.
  */
 export interface CodeReportCheck {
 	name: string;

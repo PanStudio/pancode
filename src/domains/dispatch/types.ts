@@ -52,7 +52,7 @@ export type RunStatus = "queued" | "running" | "completed" | "failed" | "interru
  * one outcome, resolved at the single finalization point in extension.ts via
  * resolveRunOutcome(). No call site assigns an outcome literal directly.
  * Retry policy and audit semantics branch on the outcome, not on RunStatus,
- * which is kept for backward compatibility with pre-existing ledgers.
+ * which tracks where the run is in its lifecycle.
  */
 export type { DispatchRequestOrigin, RunOutcome, RunOutcomeCode };
 
@@ -786,11 +786,8 @@ export interface RunResultSafetySummary {
 		executeAutonomy?: "yolo";
 		/** The operator's trustedUnmediated opt-in let an unmediated runtime take write-capable work. */
 		trustedUnmediated?: true;
-		/**
-		 * The permit's hard ceiling. Absent on receipts sealed before it was
-		 * recorded, so those still digest exactly as they did.
-		 */
-		ceiling?: {
+		/** The permit's hard ceiling. */
+		ceiling: {
 			tools: ReadonlyArray<string>;
 			readOnly: boolean;
 			writeRoots: ReadonlyArray<string>;
@@ -931,7 +928,7 @@ export interface RunHostVerificationCheck {
 	 * exit code is 0 but it judged nothing. `shutdown` is a `run --verify` check a deadline or signal stopped before it
 	 * finished, whose result was discarded. `no-tests` is a pytest or unittest run that exited 5 because it collected
 	 * no test (CLI-P51): it judged nothing, so like `nothing-changed` it is sealed with exit code 0 and its output tail
-	 * keeps the runner's own exit. Absent when it started, and on receipts sealed before the field existed.
+	 * keeps the runner's own exit. Absent when it started.
 	 */
 	notRun?: HostCheckNotRunReason;
 	outputTail: string;
@@ -945,7 +942,7 @@ export interface RunHostVerificationCheck {
 	 * run, else the source checkout. `fingerprint` digests HEAD plus the
 	 * working-tree content the check saw; `untracked` counts the untracked files
 	 * git does not ignore there, which HEAD does not name. Absent outside a Git
-	 * checkout and on receipts sealed before it existed (F6).
+	 * checkout (F6).
 	 */
 	tree?: { root: string; head: string; fingerprint: string; untracked?: number };
 }
@@ -1148,8 +1145,8 @@ export interface RunResult {
 	 * The failover mode that governed this run's retries, which is a different
 	 * question from the `routingIntent.failover` the request asked for: that
 	 * axis has two values and defaults to `none`, while this one answers
-	 * `automatic` for an unpinned request. Optional, so a receipt
-	 * sealed before the field existed digests exactly as it did.
+	 * `automatic` for an unpinned request. Absent on the headless main-agent
+	 * and council synthesis receipts, which run no retry ladder.
 	 */
 	effectiveFailover?: DispatchFailoverMode;
 	/** Required routing-quality facts known at receipt finalization. */
@@ -1165,8 +1162,7 @@ export interface RunResult {
 	 * `write` at admission, the class default autonomy runs without asking.
 	 * A run that called no tool is not a no-op. Headless main-agent receipts
 	 * always carry it; `pancode run --fail-on-noop` turns a true value into
-	 * a failed run. Absent on worker receipts and on receipts written before
-	 * the field existed.
+	 * a failed run. Absent on worker receipts.
 	 */
 	noop?: boolean;
 	/**
@@ -1190,7 +1186,7 @@ export interface RunResult {
 	 * Calls the check classifier could not read (neither check, inspection nor mutation) that ran after the run's
 	 * oldest check outcome still standing, and any that ran and failed with or without one (x8-2). They neither settled
 	 * nor cleared it, so `verification` stands as observed;
-	 * this only discloses them. Absent when none ran, and on receipts written before the field existed.
+	 * this only discloses them. Absent when none ran.
 	 */
 	unclassifiedAfterLastCheck?: RunResultUnclassifiedCommands;
 	/** Read-only recipe admitted against a mutating task; absent when the pairing was sound. */

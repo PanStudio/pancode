@@ -620,7 +620,7 @@ function rendersCustomEntry(entry: CustomEntry): boolean {
 	if (entry.customType === "retryStatus") return true;
 	if (entry.customType === SKILL_SURFACE_ENTRY) return isSkillSurfaceChange(entry.data) && entry.data.state !== "loaded";
 	if (entry.customType === OPERATOR_COMMAND_ENTRY) return operatorCommandText(entry.data) !== null;
-	if (entry.customType === "finishContractAdvisory" || entry.customType === "middlewareReminder") return true;
+	if (entry.customType === "middlewareReminder") return true;
 	if (entry.customType === HANDOFF_SEED_CUSTOM_TYPE || entry.customType === HANDOFF_NOTE_CUSTOM_TYPE) return true;
 	return entry.display === true;
 }
@@ -660,9 +660,7 @@ function renderCustomEntry(
 	if (entry.customType === HANDOFF_NOTE_CUSTOM_TYPE && isHandoffNoteData(entry.data)) {
 		return renderNoticeRow(`[handoff] handed off to session ${entry.data.toSessionId}`, "info", width);
 	}
-	// "finishContractAdvisory" is the pre-middleware name for the same entry
-	// shape; older session ledgers still carry it.
-	if (entry.customType === "finishContractAdvisory" || entry.customType === "middlewareReminder") {
+	if (entry.customType === "middlewareReminder") {
 		return renderReminderMessageEntry(entry, width, unbounded);
 	}
 	if (entry.display !== true) return [];
@@ -680,13 +678,7 @@ function operatorCommandText(data: unknown): string | null {
 function renderReminderMessageEntry(entry: CustomEntry, width: number, full: boolean): string[] {
 	const data = payloadObject(entry.data);
 	const message = typeof data?.message === "string" && data.message.length > 0 ? data.message : "middleware reminder";
-	// A reminder is an advisory. Entries written before the source was stored
-	// have none, and a memory note among them still carries its `Memory:` prefix.
-	const source: NoticeSource = isNoticeSource(data?.source)
-		? data.source
-		: message.startsWith("Memory:")
-			? "memory"
-			: "reminder";
+	const source: NoticeSource = isNoticeSource(data?.source) ? data.source : "reminder";
 	return renderTranscriptNotice(message, reminderMark(data?.severity), width, source, full);
 }
 

@@ -26,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJsonObjectFile } from "../../core/json-file.js";
-import { type OwnerIdentity, ownerIdentity, type RecordedOwner } from "../../core/process-identity.js";
+import { type OwnerIdentity, ownerIdentity } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type {
 	DispatchStartedPayload,
@@ -77,16 +77,16 @@ function writeRecord(stateDir: string, runId: string, relative: string, value: u
 	}
 }
 
-function recordedOwner(value: unknown): RecordedOwner | null {
+function recordedOwner(value: unknown): OwnerIdentity | null {
 	if (typeof value !== "object" || value === null) return null;
 	const owner = value as Record<string, unknown>;
-	if (!Number.isSafeInteger(owner.pid) || (owner.pid as number) <= 0) return null;
+	if (typeof owner.host !== "string" || !Number.isSafeInteger(owner.pid) || (owner.pid as number) <= 0) return null;
 	return {
-		host: typeof owner.host === "string" ? owner.host : null,
+		host: owner.host,
 		pid: owner.pid as number,
 		birthToken: typeof owner.birthToken === "string" ? owner.birthToken : null,
-		...(typeof owner.pidNs === "string" ? { pidNs: owner.pidNs } : {}),
-		...(typeof owner.bootId === "string" ? { bootId: owner.bootId } : {}),
+		pidNs: typeof owner.pidNs === "string" ? owner.pidNs : null,
+		bootId: typeof owner.bootId === "string" ? owner.bootId : null,
 	};
 }
 
@@ -97,7 +97,7 @@ function recordedOwner(value: unknown): RecordedOwner | null {
 export interface RunOwnerRecord {
 	v: typeof RECORD_VERSION;
 	runId: string;
-	owner: RecordedOwner;
+	owner: OwnerIdentity;
 	/** The owning process's working directory. */
 	cwd: string;
 	/** The project the owner works in; a viewer shows only the runs of its own project, from any of its subdirectories. */
@@ -164,7 +164,7 @@ export interface GrantRecordBinding {
 
 export interface GrantRequestRecord extends GrantRecordBinding {
 	v: typeof RECORD_VERSION;
-	owner: RecordedOwner;
+	owner: OwnerIdentity;
 	createdAt: string;
 	state: "pending" | "resolved";
 	request: PermissionRequestedPayload;
@@ -176,7 +176,7 @@ export interface GrantRequestRecord extends GrantRecordBinding {
 export interface GrantAnswerRecord extends GrantRecordBinding {
 	v: typeof RECORD_VERSION;
 	decision: "approve" | "deny";
-	answeredBy: RecordedOwner;
+	answeredBy: OwnerIdentity;
 	at: string;
 }
 
@@ -313,7 +313,7 @@ export function writeGrantAnswerRecord(
 export function takeGrantAnswer(
 	stateDir: string,
 	record: GrantRecordBinding,
-): { decision: "approve" | "deny"; answeredBy: RecordedOwner } | null {
+): { decision: "approve" | "deny"; answeredBy: OwnerIdentity } | null {
 	const path = grantPath(stateDir, record.runId, record.requestId, true);
 	const taken = `${path.slice(0, -".json".length)}.${process.pid}.take`;
 	try {
