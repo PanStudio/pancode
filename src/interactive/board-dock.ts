@@ -327,6 +327,8 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			rerun((source) => source.refresh === "turn");
 		},
 		factsStored(): void {
+			// The dock can open before the session's first message creates the session; the core views read it now.
+			if (!disposed && record() !== null) sources = deps.sources();
 			rerun((source) => source.origin === "core");
 		},
 		reloadViews(): void {
