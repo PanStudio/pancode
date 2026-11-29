@@ -30,14 +30,15 @@ import {
 	wmctrlAppWindow,
 } from "./launcher/window-focus.js";
 import {
-	browserEnvOpener,
 	createStdioTransport,
+	isSshSession,
 	makeDirectory,
 	processAlive,
 	processBirthToken,
 	processIsZombie,
 	resolvePackageRoot,
 	resolvePancodeDirs,
+	urlOpener,
 } from "./pancode/http-shims.js";
 import { AppProblem } from "./services/problem.js";
 import { type SshEndpoint, sshCommandArgs, sshForwardArgs } from "./ssh-model.js";
@@ -195,29 +196,22 @@ export function browserCommand(
 		parsed.password
 	)
 		throw new Error("The browser can only open PanCode's loopback HTTP URL.");
-	// The operator's BROWSER wins over the desktop opener, as in the CLI and TUI; it may be the browser itself.
-	const chosen = browserEnvOpener(url, env);
-	if (chosen) return { file: chosen[0], argv: chosen[1], detached: true };
-	if (platform === "linux") return { file: "xdg-open", argv: [url] };
-	if (platform === "darwin") return { file: "open", argv: [url] };
-	if (platform === "win32") {
-		// Never cmd.exe or `start`, which interpret shell metacharacters even with shell:false. The
-		// system rundll32 is named by absolute path so a PATH entry cannot stand in for it, and
-		// FileProtocolHandler hands the one URL argument to the registered browser. Not yet accepted
-		// on a Windows desktop, which is why a bare launch still prints the link instead.
-		const root = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
-		if (!win32.isAbsolute(root)) throw new Error("SystemRoot is not an absolute Windows path.");
-		return { file: win32.join(root, "System32", "rundll32.exe"), argv: ["url.dll,FileProtocolHandler", url] };
-	}
-	throw new Error(
-		"Automatic browser opening is supported on Linux, macOS and Windows. Open the printed URL in your browser.",
-	);
+	// The same choice as the CLI and TUI: the operator's BROWSER (released, as it may be the browser itself),
+	// else the platform opener. Windows opens through the system rundll32 by absolute path, never cmd.exe.
+	const opener = urlOpener(url, env, platform);
+	if (opener?.fromBrowserEnv) return { file: opener.command, argv: opener.args, detached: true };
+	if (platform !== "linux" && platform !== "darwin" && platform !== "win32")
+		throw new Error(
+			"Automatic browser opening is supported on Linux, macOS and Windows. Open the printed URL in your browser.",
+		);
+	if (!opener) throw new Error("SystemRoot is not an absolute Windows path. Open the printed URL in your browser.");
+	// wslview starts from / so a deep Linux directory cannot break Windows interop, as in core.
+	return opener.command === "wslview"
+		? { file: opener.command, argv: opener.args, cwd: "/" }
+		: { file: opener.command, argv: opener.args };
 }
 
-/** True when the process is running inside an SSH session, where opening a local browser would fail or target the wrong machine. */
-export function isSshSession(env: NodeJS.ProcessEnv = process.env): boolean {
-	return Boolean(env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT);
-}
+export { isSshSession };
 
 /**
  * Whether a bare launch should open the desktop app or browser without being asked. Only a person at a
@@ -383,8 +377,8 @@ export async function focusAppWindow(
 
 /**
  * Opens the PanCode desktop app. On native Windows and WSL that is the installed PanCode PWA or a standalone
- * Chrome or Edge app window; everywhere else, and when no such browser is installed, it uses the OS opener.
- * A set BROWSER replaces both, so BROWSER=true opens nothing.
+ * Chrome or Edge app window; everywhere else, and when no such browser is installed, it opens a browser tab
+ * through `openBrowser`, where a set BROWSER replaces the OS opener (BROWSER=true then opens no tab).
  *
  * Each launch delivers a fresh local link, so a window left on a retired port or token can reconnect.
  */
@@ -394,10 +388,6 @@ export async function openApp(
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
 ): Promise<"focused" | "opened"> {
-	if (browserEnvOpener(url, env)) {
-		await openBrowser(url, env);
-		return "opened";
-	}
 	if (isWsl(env)) {
 		const { openManagedWindowsApp } = await import("./launcher/windows.js");
 		const managed = await openManagedWindowsApp(url, directory, reuse);
@@ -437,7 +427,12 @@ export async function openBrowser(url: string, env: NodeJS.ProcessEnv = process.
 		child.unref();
 		return;
 	}
-	const child = spawn(command.file, command.argv, { env, shell: false, stdio: "ignore" });
+	const child = spawn(command.file, command.argv, {
+		...("cwd" in command ? { cwd: command.cwd } : {}),
+		env,
+		shell: false,
+		stdio: "ignore",
+	});
 	await new Promise<void>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			child.kill("SIGKILL");

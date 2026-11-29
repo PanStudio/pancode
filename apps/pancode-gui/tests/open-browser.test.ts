@@ -37,6 +37,16 @@ test("browser opener accepts only the loopback app and treats URL as one literal
 	assert.equal(browserCommand("http://127.0.0.1:4321/", "win32", {}).file, "C:\\Windows\\System32\\rundll32.exe");
 	assert.throws(() => browserCommand("http://127.0.0.1:4321/", "win32", { SystemRoot: "relative\\dir" }), /SystemRoot/);
 	assert.throws(() => browserCommand("http://127.0.0.1:4321/", "freebsd", {}), /printed URL/);
+	// The platform choice is core's: a WSL console opens through wslview from /, a WSL desktop through xdg-open.
+	assert.deepEqual(browserCommand("http://127.0.0.1:4321/", "linux", { WSL_DISTRO_NAME: "Ubuntu" }), {
+		file: "wslview",
+		argv: ["http://127.0.0.1:4321/"],
+		cwd: "/",
+	});
+	assert.equal(
+		browserCommand("http://127.0.0.1:4321/", "linux", { WSL_DISTRO_NAME: "U", DISPLAY: ":0" }).file,
+		"xdg-open",
+	);
 	const dir = await mkdtemp(join(tmpdir(), "pancode-web-browser-command-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const opener = join(dir, "xdg-open"),
