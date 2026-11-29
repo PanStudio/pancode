@@ -29,7 +29,7 @@
 
 ### Skills, hub and MCP
 
-- Skill triggers and marketplace offers match regardless of accents and of a Greek final sigma, so `παλινδρόμηση` and `παλινδρομηση` match the same trigger.
+- Skill triggers and marketplace offers match regardless of accents and of a Greek final sigma, so `παλινδρόμηση` and `παλινδρομηση` match the same trigger. Greek articles, prepositions and other function words no longer count as trigger terms, so `σύγκριση με το baseline` no longer offers a skill whose trigger is `σύγκριση με tableau`.
 - A plugin may declare a project folder (`extensions["dev.pancode"].project`, a path and its sha256), such as a course kit or a starter project. `pancode hub new <ref> <dir>` copies it into a new or empty directory, checks it against the pin and installs the plugin there at project scope. When the manifest's `project.pancode` names a folder in it, `hub new` also writes that folder's `settings.yaml` and `safety.yaml` to the new project's `.pancode/`, where they wait for your `/trust` review. The installed copy and the plugin's content digest leave that folder out, so editing a project file never marks the plugin damaged.
 - A catalog install records its catalog reference, not the directory it resolved to, so a project's plugin state holds no path of the machine that installed it.
 - `${WORKSPACE_ROOT}`, the session's project root, expands in a plugin `mcp.json` server's `args`, `env` values and `cwd`, beside `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. The marketplace `.mcp.json` writes it as `.`.
