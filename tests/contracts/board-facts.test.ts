@@ -79,7 +79,10 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const store = join(root, "store.json");
 	const workspace = join(root, "project");
 	mkdirSync(workspace);
-	writeFileSync(join(workspace, "plot.py"), 'import pandas as pd\npd.read_csv("orders.csv")\n');
+	writeFileSync(
+		join(workspace, "plot.py"),
+		'import pandas as pd\npd.read_csv("orders.csv").plot().figure.savefig("figure.png")\n',
+	);
 	writeFileSync(join(workspace, "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
 	// A fixed clock and set file times decide which command a write belongs to, never the time a test happens to take.
 	const base = Date.now();
@@ -99,8 +102,6 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	registration.evaluate({ hook: "turn_start", metadata: { userTurnId: "u1" } });
 	writeFileSync(join(workspace, "figure.png"), "png");
 	utimesSync(join(workspace, "figure.png"), at(100), at(100));
-	clock = base + 200;
-	tool("bash", { command: "uv run python plot.py" });
 	const notebook = {
 		cells: [
 			{ cell_type: "markdown", source: "# Lab" },
@@ -117,8 +118,10 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	};
 	writeFileSync(join(workspace, "lab.ipynb"), JSON.stringify(notebook));
 	utimesSync(join(workspace, "lab.ipynb"), at(5000), at(5000));
+	// One parallel batch: both commands return together, the notebook's first, so only what each ran tells them apart.
 	clock = base + 6000;
 	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
+	tool("bash", { command: "uv run python plot.py" });
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
 	registration.evaluate({
 		hook: "turn_start",
@@ -135,6 +138,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
 	strictEqual(byPath.get("figure.png")?.madeBy, "plot.py");
 	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
+	strictEqual(byPath.get("lab.ipynb")?.madeBy, "lab.ipynb");
 	const orders = facts.datasets.find((dataset) => dataset.path === "orders.csv");
 	ok(orders?.touches.includes("read"));
 	deepStrictEqual(orders?.profile?.columns, [
