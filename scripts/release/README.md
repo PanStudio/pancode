@@ -17,7 +17,7 @@ A bundle is the Node.js pinned in `scripts/release/node-runtime.json`, npm, and 
 
 The package carries two prebuilt native binaries, so neither a checkout nor a release build needs a C compiler: the Windows launchers in `assets/windows-launcher/` and the Linux egress setup helpers in `assets/egress-setup/linux-x64/` and `linux-arm64/`, which every bundle carries. The x64 helper serves the `linux-x64`, `linux-x64-glibc-217` and `linux-x64-musl` targets, and the arm64 helper serves `linux-arm64` and `linux-arm64-musl`; it is static and links no C library. Each is pinned by SHA-256 in its directory's `pins.json` and rebuilds byte for byte with the zig pinned in `scripts/pinned-zig.mjs` (`node scripts/build-egress-setup.mjs --check` and `node scripts/build-windows-launcher.mjs --check`, which the `build` job runs, with the zig archive cached in `$TMPDIR/pancode-zig-cache` and checked against its pin on every use). `build.mjs` stops when a committed helper is not its pinned bytes or not executable, and records both pins in `release.json` as `egressSetup`. `check-release.mjs` requires both helpers to be `-rwxr-xr-x` in the tarball. `SHA256SUMS` covers the tarball and bundles that carry them.
 
-A version with no suffix (`0.9.0`) is stable: npm `latest`, a GitHub release marked Latest, `main`, the website and both channel files. A version ending in `-rc.N` is a pre-release: npm `beta`, a GitHub pre-release and `channel/beta` only. Any other version, such as `0.9.1-dev`, is a development version: it is built and tested on every push and never published.
+A version with no suffix (`0.9.0`) is stable: npm `latest` and `beta`, a GitHub release marked Latest, `main`, the website and both channel files. A version ending in `-rc.N` is a pre-release: npm `beta`, a GitHub pre-release and `channel/beta` only. Any other version, such as `0.9.1-dev`, is a development version: it is built and tested on every push and never published.
 
 ## The pipeline
 
@@ -113,11 +113,11 @@ Configured once on `PanStudio/pancode`, a repository of the GitHub organization 
 npm trust github @panstudio/pancode --file ci.yml --repo PanStudio/pancode --env release --allow-publish
 ```
 
-Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
+On the trusted publisher's settings on npmjs.com, tick Allow npm dist-tag, for which `npm trust github` has no flag: a stable release moves npm `beta` to its version with `npm dist-tag`, which needs that permission and npm 11.21.0 or later. Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; `publish` authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.
 
 **The `release` environment** has the owner as required reviewer and admits a Tag rule `v*` and a Branch rule `v[0-9][0-9][0-9]`, so only a version branch reaches the approval. It holds the variable `RELEASE_APP_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. On the GitHub Free and Team plans, GitHub enforces required reviewers only for a public repository. Leave Prevent self-review unchecked, because the owner also dispatches releases.
 
-**The GitHub App `pancode-release`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
+**The GitHub App `pancode-agent`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. Its bot is also the identity PanCode's commit attribution names, and `publish` commits to `gh-pages` as that bot. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
 
 **Rulesets.** `main` cannot be deleted or force-pushed by anyone. Changes reach `main` by pull request with `ci (22)` and `ci (24)`, and the App bypasses that to promote a release whose run passed them. Only the App creates `v*` tags. Nobody updates or deletes a `v*` tag.
 
@@ -137,11 +137,11 @@ repository. Set it up before the repository is made public:
 1. Publish the text of `CLA.md` as a public gist owned by `akougkas`.
 2. Sign in at cla-assistant.io as `akougkas` and link `PanStudio/pancode` to that
    gist.
-3. Allowlist the release GitHub App, so its pull requests and pushes need no
-   signature.
+3. Allowlist the `pancode-agent` GitHub App, so its pull requests and pushes
+   need no signature.
 4. Add `license/cla` as a required status check in the ruleset that protects
-   the version branches and `main`, with the owner and the release App on its
-   bypass list.
+   the version branches and `main`, with the owner and the `pancode-agent` App
+   on its bypass list.
 5. Open a test pull request from a second GitHub account and confirm the status
    goes from pending to success once that account signs.
 

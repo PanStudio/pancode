@@ -8,10 +8,10 @@
 		"palette": "#000000:#ff6b60:#61e165:#f2b106:#1994f4:#c3affe:#06b28c:#d6d2c7:#837f76:#ff6b60:#61e165:#f2b106:#4aa8ff:#c3affe:#07e4b4:#f1eee6"
 	},
 	"copilot": {
-		"target": "copilot",
+		"connection": "copilot",
 		"runtime": "copilot-sdk",
 		"model": "gpt-6-luna",
-		"source": "GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk)"
+		"source": "GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk)"
 	},
 	"scenarios": [
 		{
@@ -71,7 +71,7 @@
 			],
 			"capture": {
 				"label": "Doctor",
-				"alt": "Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.0-dev: a WARN row says chat cannot run yet because no model target is configured and names pancode configure, an OK row shows the version, and a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install. The second report ends with 2 rows need attention, 42 checks passed, 13 notes, and points to pancode doctor --verbose for every row.",
+				"alt": "Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.0-dev: a WARN row says chat cannot run yet because no model connection is configured and names pancode configure, an OK row shows the version, and a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install. The second report ends with 2 rows need attention, 42 checks passed, 13 notes, and points to pancode doctor --verbose for every row.",
 				"caption": "Doctor on a fresh install lists only the rows that need attention, each with the command that clears it."
 			},
 			"cols": 120
@@ -142,7 +142,7 @@
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model target configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build step and npm test runs node --test calibration.test.mjs, suggests npm test as the check, and notes without running it that kelvinToCelsius rejects 0 K while the absolute-zero test expects a value.",
+				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build step and npm test runs node --test calibration.test.mjs, suggests npm test as the check, and notes without running it that kelvinToCelsius rejects 0 K while the absolute-zero test expects a value.",
 				"caption": "First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read."
 			},
 			"env": {
@@ -738,7 +738,7 @@
 			],
 			"capture": {
 				"label": "Let it work",
-				"alt": "Terminal recording on gpt-6-luna: pancode doctor reports chat on target copilot with the endpoint reachable, warnings about directory and settings.yaml permissions, missing state metadata and the herdr pane host not being installed, and 5 rows need attention, 46 checks passed, 14 notes. On the scratch branch, Panos then searches package.json, runs rm -rf dist, checks build and test (both exit 0) and reports that it deleted dist/, ran npm run build to regenerate it, and all 7 tests passed; /rewind lists snapshot #1 from the bash delete as same as now, and its preview says the workspace already matches the snapshot, so nothing would change.",
+				"alt": "Terminal recording on gpt-6-luna: pancode doctor reports chat on connection copilot with the endpoint reachable, warnings about directory and settings.yaml permissions, missing state metadata and the herdr pane host not being installed, and 5 rows need attention, 46 checks passed, 14 notes. On the scratch branch, Panos then searches package.json, runs rm -rf dist, checks build and test (both exit 0) and reports that it deleted dist/, ran npm run build to regenerate it, and all 7 tests passed; /rewind lists snapshot #1 from the bash delete as same as now, and its preview says the workspace already matches the snapshot, so nothing would change.",
 				"caption": "Doctor's report, a rebuild on a scratch branch, and /rewind's preview, closed with Esc so nothing is restored."
 			}
 		},
@@ -804,8 +804,8 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Ready",
-					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.0-dev, health ready with the copilot target healthy, sandbox auto edits, awareness not indexed yet, and a tip that /model switches the chat model; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 272k, and copilot · gpt-6-luna.",
-					"caption": "The terminal at start, with the version, the target's health, the project, its Git branch, and the selected model."
+					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.0-dev, health ready with the copilot connection healthy, sandbox auto edits, awareness not indexed yet, and a tip that /model switches the chat model; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 272k, and copilot · gpt-6-luna.",
+					"caption": "The terminal at start, with the version, the connection's health, the project, its Git branch, and the selected model."
 				}
 			},
 			"settings": ["interface: { mode: fullscreen, demo: true, outputDetail: detailed }"]
@@ -1195,7 +1195,7 @@
 				},
 				"tui-context": {
 					"label": "/context",
-					"alt": "Terminal /context panel after one turn: 12.9k / 272k tokens in use (4.7%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 226k of headroom.",
+					"alt": "Terminal /context panel after one turn: 12.3k / 272k tokens in use (4.5%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 227k of headroom.",
 					"caption": "/context: the window size, the tokens in use, and what fills them."
 				},
 				"tui-settings-models": {
@@ -1390,7 +1390,7 @@
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves target copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.",
+					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.",
 					"caption": "Accepting the offer tests the recommended model and saves it as the default for chat and workers."
 				}
 			}
@@ -1557,6 +1557,7 @@
 			"title": "Terminal command-line stills",
 			"live": false,
 			"stillsOnly": true,
+			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"peers": ["claude", "codex", "opencode", "copilot"],
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1772,7 +1773,7 @@
 				},
 				"cli-playbook-graph": {
 					"label": "Graph",
-					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, and scope, then the suite and review loops.",
+					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.",
 					"caption": "validate runs the preflight and graph prints the compiled waves and loops, both without side effects."
 				},
 				"cli-hub-dry-run": {
@@ -1801,7 +1802,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk); the session had no other model.",
+			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -1899,7 +1900,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk); the session had no other model.",
+			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -1997,7 +1998,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "One target is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
+			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -2029,8 +2030,8 @@
 			},
 			"capture": {
 				"label": "Switch models",
-				"alt": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
-				"caption": "One subscription, many models: /model lists what the connected target offers and switches the session without leaving the conversation."
+				"alt": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot connection, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+				"caption": "One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation."
 			},
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -2073,7 +2074,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2107,7 +2108,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2141,7 +2142,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2187,7 +2188,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "One target is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
+			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -2219,8 +2220,8 @@
 			},
 			"capture": {
 				"label": "Switch models",
-				"alt": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
-				"caption": "One subscription, many models: /model lists what the connected target offers and switches the session without leaving the conversation."
+				"alt": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot connection, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+				"caption": "One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation."
 			},
 			"profile": "configured",
 			"repo": "bookshelf-api",
@@ -2263,7 +2264,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2297,7 +2298,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2331,7 +2332,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2583,22 +2584,22 @@
 			"shots": {
 				"cli-report-preview": {
 					"label": "Report preview",
-					"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.1 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
+					"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.2 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
 					"caption": "The exact text a report would carry, with the machine's names masked, before anything leaves. No model."
 				},
 				"cli-diffusion-mercury": {
 					"label": "Mercury connection",
-					"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a configured list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
+					"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a cached list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
 					"caption": "Adding Mercury as a connection. No Inception key was available here, so the refining answer itself is not shown."
 				},
 				"cli-local-runtimes": {
 					"label": "Local runtimes",
-					"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many targets use it. No local model server ran for this capture, so none is connected.",
+					"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
 					"caption": "The local server runtimes PanCode can connect to. No local model ran for this capture."
 				},
 				"cli-flow-trust": {
 					"label": "Approve the policy",
-					"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp target at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
+					"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp connection at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
 					"caption": "Review the information-flow policy, then approve exactly those bytes. No model."
 				},
 				"cli-lab-import": {
@@ -3061,7 +3062,7 @@
 			"shots": {
 				"cli-recorded-run": {
 					"label": "Recorded run",
-					"alt": "Terminal: a headless read-only run of the coder agent with --record prints a dispatch-scope notice that worker asks are denied without a safety judge, answers that temperature.mjs holds the Kelvin conversion and calibration.test.mjs covers absolute zero, then prints its result line with the run id, exit 0, target copilot, model gpt-6-luna and token count, and the path of the recording manifest; evidence list then shows the run as succeeded and assessed. No semantic index is shown: it needs a local embedding model, which was not available for this capture.",
+					"alt": "Terminal: a headless read-only run of the coder agent with --record prints a dispatch-scope notice that worker asks are denied without a safety judge, answers that temperature.mjs holds the Kelvin conversion and calibration.test.mjs covers absolute zero, then prints its result line with the run id, exit 0, connection copilot, model gpt-6-luna and token count, and the path of the recording manifest; evidence list then shows the run as succeeded and assessed. No semantic index is shown: it needs a local embedding model, which was not available for this capture.",
 					"caption": "A worker run recorded with --record, and its evidence. The semantic index needs a local embedding model and is not shown."
 				},
 				"cli-arena": {

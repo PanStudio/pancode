@@ -1,5 +1,5 @@
 Terminal command-line stills
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.2. Each section is the terminal screen at that moment.
 
 == cli-extension-validate
 
@@ -9,7 +9,7 @@ Next: pancode extensions validate /home/researcher/projects/calibration-lab/.pan
 Then: pancode extensions test /home/researcher/projects/calibration-lab/.pancode/dev/extensions/lint-status
 ~/projects/calibration-lab $ pancode extensions validate .pancode/dev/extensions/lint-status
 Valid: /home/researcher/projects/calibration-lab/.pancode/dev/extensions/lint-status
-warning: extension_license_missing: declare license: <SPDX expression>; a PanHub row without a licence fails review (/home/researcher/projects/calibration-lab/.pancode/dev/extensions/lint-status/pancode-extension.yaml)
+warning: extension_license_missing: declare license: <SPDX expression>; a hub row without a licence fails review (/home/researcher/projects/calibration-lab/.pancode/dev/extensions/lint-status/pancode-extension.yaml)
 Capability envelope (operator consent):
 {
   "commands": [
@@ -45,7 +45,7 @@ SHA-256: e1c73d4d0ee21b99cdc317ddf04705b1f5c949fae749e9e57c052f5fe9dd8bf5
 Registration check: passed
 Registration check executes the package's startup code in a private copy under its declared Node permissions, inside the OS sandbox when one is available (network blocked unless declared). Permissions are a seat belt, not a boundary against hostile code. No activation or handler invocation occurs.
 ~/projects/calibration-lab $ pancode extensions test .pancode/dev/extensions/lint-status
-✔ lint-status status behavior (24.03098ms)
+✔ lint-status status behavior (16.688901ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -53,56 +53,56 @@ Registration check executes the package's startup code in a private copy under i
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 225.03312
+ℹ duration_ms 158.266437
 ~/projects/calibration-lab $
 
 == cli-playbook-graph
 
 ~/projects/calibration-lab $ pancode playbook validate sdlc --var task="Add empty-input handling to the parser"
-parse: parsed playbook version 3
+parse: parsed playbook, no write boundaries
 graph: validated 8 declared steps
 commands: validated 6 code steps
 agents: resolved 4 agents
-plan: compiled 14 plan steps with hash bd1368c9d8aadf713ceb8ae4eb5832cd00a9d2dafafd55a2d53bf660e8c6eaa5
+plan: compiled 14 plan steps with hash 72e8b710eb66d61bda13337d3fb7080fd75638db3aa969442b5472792fa22c47
 ~/projects/calibration-lab $ pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 wave 1
-  plan kind=agent agent=architect scope=workspace writes=[]
+  plan kind=agent agent=architect route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 2
   commit-plan kind=code command=commit scope=workspace writes=[]
 wave 3
-  build kind=agent agent=coder scope=workspace writes=[]
+  build kind=agent agent=coder route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 4
   suite.check.1 kind=code command=test scope=workspace writes=[]
 wave 5
-  suite.repair.1 kind=agent agent=coder scope=workspace writes=[]
+  suite.repair.1 kind=agent agent=coder route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 6
   suite.check.2 kind=code command=test scope=workspace writes=[]
 wave 7
-  suite.repair.2 kind=agent agent=coder scope=workspace writes=[]
+  suite.repair.2 kind=agent agent=coder route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 8
   suite.check.3 kind=code command=test scope=workspace writes=[]
 wave 9
-  review.check.1 kind=agent agent=verifier scope=readonly writes=[]
+  review.check.1 kind=agent agent=reviewer route=copilot model=gpt-6-luna scope=readonly writes=[]
 wave 10
-  review.repair.1 kind=agent agent=coder scope=workspace writes=[]
+  review.repair.1 kind=agent agent=coder route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 11
-  review.check.2 kind=agent agent=verifier scope=readonly writes=[]
+  review.check.2 kind=agent agent=reviewer route=copilot model=gpt-6-luna scope=readonly writes=[]
 wave 12
   commit-code kind=code command=commit scope=workspace writes=[]
 wave 13
-  document kind=agent agent=documenter scope=workspace writes=[]
+  document kind=agent agent=documenter route=copilot model=gpt-6-luna scope=workspace writes=[]
 wave 14
   commit-docs kind=code command=commit scope=workspace writes=[]
 loop suite
   check suite.check.1 kind=code scope=workspace writes=[]
   check suite.check.2 kind=code scope=workspace writes=[]
   check suite.check.3 kind=code scope=workspace writes=[]
-  repair suite.repair.1 kind=agent scope=workspace writes=[]
-  repair suite.repair.2 kind=agent scope=workspace writes=[]
-loop review
-  check review.check.1 kind=agent scope=readonly writes=[]
-  check review.check.2 kind=agent scope=readonly writes=[]
-  repair review.repair.1 kind=agent scope=workspace writes=[]
+  repair suite.repair.1 kind=agent route=copilot model=gpt-6-luna scope=workspace writes=[]
+  repair suite.repair.2 kind=agent route=copilot model=gpt-6-luna scope=workspace writes=[]
+loop review +instructions
+  check review.check.1 kind=agent route=copilot model=gpt-6-luna scope=readonly writes=[]
+  check review.check.2 kind=agent route=copilot model=gpt-6-luna scope=readonly writes=[]
+  repair review.repair.1 kind=agent route=copilot model=gpt-6-luna scope=workspace writes=[]
 ~/projects/calibration-lab $
 
 == cli-hub-dry-run
@@ -114,8 +114,8 @@ planned install skill:tdd (project)
   "ok": true,
   "plan": {
     "version": 1,
-    "id": "88599a53af875462",
-    "createdAt": "2026-11-26T20:04:55.117Z",
+    "id": "1228dd8eb7151192",
+    "createdAt": "2026-11-29T15:04:05.041Z",
     "cwd": "/home/researcher/projects/calibration-lab",
     "request": {
       "operation": "install",
@@ -189,7 +189,7 @@ planned install skill:tdd (project)
     "diagnostics": []
   },
   "apply": {
-    "planId": "88599a53af875462",
+    "planId": "1228dd8eb7151192",
     "dryRun": true,
     "outcomes": [
       {
@@ -231,27 +231,26 @@ planned install skill:tdd (project)
 == cli-interop-inspect
 
 ~/projects/calibration-lab $ pancode interop inspect
-Claude Code: present; version 2.1.332; ACP not configured; adapter unknown; headless claude-code (binary installed, target needed); pane CLI installed
+Claude Code: present; version 2.1.332; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
-  headless: unavailable; No target uses the claude-code runtime. Next: Configure a target with runtime claude-code
+  headless: unavailable; No connection uses the claude-code runtime. Next: Configure a connection with runtime claude-code
   pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
   Inventory known: none found
-Codex: present; version 0.163.0; ACP not configured; adapter unknown; headless codex-cli (binary installed, target needed); pane CLI installed
+Codex: present; version 0.163.0; ACP not configured; adapter unknown; headless codex-cli (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
-  headless: unavailable; No target uses the codex-cli runtime. Next: Configure a target with runtime codex-cli
+  headless: unavailable; No connection uses the codex-cli runtime. Next: Configure a connection with runtime codex-cli
   pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
   Inventory known: none found
-OpenCode: present; version 1.18.32; ACP not configured; adapter present; headless opencode-cli (binary installed, target needed); pane CLI installed
+OpenCode: present; version 1.18.32; ACP not configured; adapter present; headless opencode-cli (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
-  headless: unavailable; No target uses the opencode-cli runtime. Next: Configure a target with runtime opencode-cli
+  headless: unavailable; No connection uses the opencode-cli runtime. Next: Configure a connection with runtime opencode-cli
   pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
   Inventory known: none found
-GitHub Copilot: present; version unknown; ACP not configured; adapter present; headless unsupported; pane unsupported
+GitHub Copilot: present; version 1.0.117; ACP not configured; adapter present; headless unsupported; pane unsupported
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   Inventory known: none found
-Antigravity CLI: absent; version unknown; ACP not configured; adapter absent; headless antigravity-code (install CLI, target needed); pane unavailable
+Antigravity CLI: absent; version unknown; ACP not configured; adapter absent; headless unsupported; pane unavailable
   acp: unavailable; agy CLI is missing. Next: Install Antigravity CLI
-  headless: unavailable; agy CLI is missing. Next: Install Antigravity CLI
   pane: unavailable; agy CLI is missing. Next: Install Antigravity CLI
   Inventory known: none found
 ~/projects/calibration-lab $
@@ -264,7 +263,7 @@ stored results:run-042.csv (42 B) from /home/researcher/projects/calibration-lab
 ref       results:run-042.csv
 path      /home/researcher/.cache/pancode/store/7e80b71a546b499d/results/run-042.csv
 bytes     42
-modified  2026-11-26 20:05:04Z
+modified  2026-11-29 15:04:13Z
 drift     none
 sha256    e04f3f7a5c4bc0bfc01b7b59ed571a18e0a0bdb0b4c958c96662fb4d71a556a5
 generated no producing run on record

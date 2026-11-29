@@ -753,8 +753,8 @@ export async function runUpgradeCommand(
 		opts.channel = installation.installer.channel as Channel;
 
 	const updateCommand = installationCommand(installation, "upgrade", opts.channel);
-	// npm and Bun carry a beta dist-tag only while a pre-release is current, so a hand-run registry command on the
-	// beta channel names the version that channel resolves to, the newer of the beta and latest tags.
+	// A hand-run registry command on the beta channel names the exact version that channel resolves to, the newer
+	// of the beta and latest tags.
 	const handRunCommand = async (resolved: string | null): Promise<string> => {
 		if (opts.channel !== "beta" || !["npm", "pnpm", "bun"].includes(installation.kind)) return updateCommand;
 		const lookup = resolved === null ? await deps.lookUpAvailableVersion("beta", installation.kind) : null;

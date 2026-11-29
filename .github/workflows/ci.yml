@@ -345,7 +345,7 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/assets/*
-      # The rulesets let only the pancode-release App create v* tags and fast-forward main, and its gh-pages
+      # The rulesets let only the pancode-agent App create v* tags and fast-forward main, and its gh-pages
       # push triggers the Pages build; GITHUB_TOKEN can do none of the three.
       - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         id: app
@@ -356,6 +356,9 @@ jobs:
           repositories: pancode
           permission-contents: write
           permission-workflows: write
+      # Trusted publishing authenticates `npm dist-tag`, which moves beta on a stable release, from npm 11.21.0 on.
+      - name: Use npm 11.21.2
+        run: npm install --global npm@11.21.2
       # npm authenticates this job through trusted publishing; no npm token exists anywhere.
       - name: Publish to npm, GitHub, main and the website
         env:
