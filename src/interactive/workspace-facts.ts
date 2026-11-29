@@ -61,8 +61,10 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 	let bootWorkspace = emptyWorkspaceSnapshot(deps.cwd);
 	let liveWorkspaceSnapshot = deps.getSessionWorkspace() ?? bootWorkspace;
 	let lastWorkspaceProbeAt = 0;
-	// Single-flight: a probe slower than the five-second ticker must not stack.
-	let inFlight: Promise<void> | null = null;
+	// Single-flight per directory: a probe slower than the five-second ticker must not stack,
+	// and a probe started for an earlier directory must not swallow or overwrite a new one.
+	let activeProbeId = 0;
+	let inFlight: { id: number; cwd: string; promise: Promise<void> } | null = null;
 
 	/** True when the workspace facts the footer shows changed. */
 	const applyGitStatus = (base: WorkspaceSnapshot, git: GitStatusProbeResult): boolean => {
@@ -89,23 +91,28 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 	const refreshLiveWorkspaceGit = (force = false): Promise<void> => {
 		const base = deps.getSessionWorkspace() ?? bootWorkspace;
 		if (!force && now() - lastWorkspaceProbeAt < 5_000) return Promise.resolve();
-		if (inFlight) return inFlight;
+		if (inFlight && inFlight.cwd === base.cwd) return inFlight.promise;
 		lastWorkspaceProbeAt = now();
+		const probedCwd = base.cwd;
+		const probeId = ++activeProbeId;
 		// Every refresh asks Git, a session that recorded no repository included: that record can be a probe that lost
 		// its answer, or a resumed session from before `git init`, and either would hold `no Git branch` for good.
-		inFlight = gitProbe(base.cwd)
+		const promise = gitProbe(probedCwd)
 			.then((git) => {
+				const current = deps.getSessionWorkspace() ?? bootWorkspace;
+				if (probeId !== activeProbeId || current.cwd !== probedCwd) return;
 				// The poll already composes the footer each tick; a second compose and frame is owed only to a change.
-				if (applyGitStatus(deps.getSessionWorkspace() ?? bootWorkspace, git)) deps.onRefreshed?.();
+				if (applyGitStatus(current, git)) deps.onRefreshed?.();
 			})
 			.catch(() => {
 				// A failed probe leaves the last known branch on screen and retries on
 				// the next tick; the footer is not worth surfacing a git error for.
 			})
 			.finally(() => {
-				inFlight = null;
+				if (inFlight?.id === probeId) inFlight = null;
 			});
-		return inFlight;
+		inFlight = { id: probeId, cwd: probedCwd, promise };
+		return promise;
 	};
 
 	// The probe's Git child starts in a loop turn of its own, not the one building the application.
