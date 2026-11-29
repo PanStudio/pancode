@@ -3,6 +3,7 @@
 
 import { isHostPolicyMessage } from "../../core/host-policy-message.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
+import { batchOutgrowsRoom } from "../../domains/context/fold/pressure.js";
 import {
 	estimateAgentContextBreakdown,
 	estimateAgentMessageTokens,
@@ -72,6 +73,39 @@ function resultCut(
 	const last = first + newlines(text, lineHeadEnd, tailNewline + 1) - 1;
 	if (last < first || last > span.end) return plain;
 	return { headEnd: lineHeadEnd, tailStart: tailNewline + 1, lines: { first, last } };
+}
+
+/** Indices of the latest tool batch: the tool results after the last assistant message. */
+function latestBatch(messages: ReadonlyArray<AgentMessage>): number[] {
+	const batch: number[] = [];
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const message = messages[index];
+		if (message?.role === "assistant") break;
+		if (message?.role === "toolResult") batch.push(index);
+	}
+	return batch;
+}
+
+function textChars(message: AgentMessage): number {
+	return message.role === "toolResult"
+		? message.content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0)
+		: 0;
+}
+
+/**
+ * The size every result of a batch above it is cut to so the batch sheds `reduction` characters plus each cut's note
+ * slack, from the shown sizes largest first. The cuts share the loss: the fewest largest results come down to one
+ * level, so four large reads each keep a head and a tail rather than three keeping the floor. With one result cut the
+ * level is that result less the reduction and slack, the cut a single pass always made.
+ */
+function cutLevel(sizes: ReadonlyArray<number>, reduction: number): number {
+	let sum = 0;
+	for (let count = 1; count <= sizes.length; count += 1) {
+		sum += sizes[count - 1] ?? 0;
+		const level = Math.floor((sum - reduction) / count) - BOUNDED_RESULT_SLACK_CHARS;
+		if (count === sizes.length || level >= (sizes[count] ?? 0)) return Math.max(BOUNDED_RESULT_MIN_CHARS, level);
+	}
+	return BOUNDED_RESULT_MIN_CHARS;
 }
 
 export function createTurnContextFit(
@@ -289,6 +323,22 @@ export function createTurnContextFit(
 		return `[PanCode] This turn stopped: after compaction about ${over.tokens} input tokens plus ${over.reserve} reserved for the reply do not fit the ${over.window}-token window. ${over.largest} The session stays usable; send a smaller request.`;
 	};
 
+	/**
+	 * The latest tool batch, priced at Pi's 3.5 characters a token, is larger than all the room the window leaves past
+	 * the fixed request and the reply's reserve at the A4 count: no summary of the history before it spares it a cut.
+	 */
+	const latestBatchOutgrowsRoom = (agentRuntime: AgentRuntime): boolean => {
+		const messages = agentRuntime.agent.state.messages;
+		const chars = latestBatch(messages).reduce((sum, index) => sum + textChars(messages[index] as AgentMessage), 0);
+		const tokens = overflowFitTokens(agentRuntime);
+		return batchOutgrowsRoom({
+			window: liveContextEstimate(agentRuntime).contextWindow,
+			reserve: resolveFitOutputReserve(agentRuntime, tokens),
+			fixedTokens: fixedRequestTokens(agentRuntime),
+			batchTokens: Math.ceil(chars / 3.5),
+		});
+	};
+
 	/** The read range the ledger recorded for call `toolCallId`'s result; a replayed tool result carries no details. */
 	const recordedLineSpan = (toolCallId: string): { start: number; end: number } | null => {
 		const entries = shared.deps.session?.readEntries() ?? [];
@@ -309,17 +359,8 @@ export function createTurnContextFit(
 	 */
 	const boundBatchToFit = (agentRuntime: AgentRuntime): BoundBatchOutcome => {
 		const before = agentRuntime.agent.state.messages;
-		const batch: number[] = [];
-		for (let index = before.length - 1; index >= 0; index -= 1) {
-			const message = before[index];
-			if (message?.role === "assistant") break;
-			if (message?.role === "toolResult") batch.push(index);
-		}
+		const batch = latestBatch(before);
 		if (batch.length === 0) return { kind: "none" };
-		const textChars = (message: AgentMessage): number =>
-			message.role === "toolResult"
-				? message.content.reduce((sum, block) => sum + (block.type === "text" ? block.text.length : 0), 0)
-				: 0;
 		const excessTokens = (): number => {
 			const window = liveContextEstimate(agentRuntime).contextWindow;
 			if (!(window > 0)) return 0;
@@ -341,56 +382,62 @@ export function createTurnContextFit(
 		>();
 		const shown = (index: number): number =>
 			cuts.get(index)?.kept ?? textChars(agentRuntime.agent.state.messages[index] as AgentMessage);
-		// Each pass cuts the largest result still above the floor from its full text, priced at Pi's 3.5 characters a token
-		// plus slack for the note, until the request fits or every result of the batch is at the floor. Every pass shows
-		// one result less, so the loop ends.
+		// Each pass prices the overflow at Pi's 3.5 characters a token, levels the largest results still above the floor
+		// down to one size from their full texts (cutLevel), and measures again, until the request fits or every result of
+		// the batch is at the floor. A pass that shows no result less ends the loop.
 		for (;;) {
 			const excess = excessTokens();
 			if (excess <= 0) break;
-			const messages = agentRuntime.agent.state.messages;
-			const index = batch.filter((i) => shown(i) > BOUNDED_RESULT_MIN_CHARS).sort((a, b) => shown(b) - shown(a))[0];
-			const message = index === undefined ? undefined : messages[index];
-			if (index === undefined || message?.role !== "toolResult") break;
-			const blocks = message.content;
-			let entry = cuts.get(index);
-			if (entry === undefined) {
-				const largest = blocks.reduce<number>(
-					(best, block, i) =>
-						block.type === "text" && (best < 0 || block.text.length > (blocks[best] as { text: string }).text.length)
-							? i
-							: best,
-					-1,
-				);
-				const block = blocks[largest];
-				if (block?.type !== "text") break;
-				const target = toolCallPathTarget(messages, message.toolCallId);
-				const chars = block.text.length;
-				entry = {
-					tool: `${message.toolName}${target}`,
-					block: largest,
-					text: block.text,
-					chars,
-					kept: chars,
-					span: recordedLineSpan(message.toolCallId),
+			const open = batch.filter((i) => shown(i) > BOUNDED_RESULT_MIN_CHARS).sort((a, b) => shown(b) - shown(a));
+			const level = cutLevel(open.map(shown), Math.ceil(excess * 3.5));
+			let changed = false;
+			for (const index of open) {
+				if (shown(index) <= level) break;
+				const messages = agentRuntime.agent.state.messages;
+				const message = messages[index];
+				if (message?.role !== "toolResult") continue;
+				const blocks = message.content;
+				let entry = cuts.get(index);
+				if (entry === undefined) {
+					const largest = blocks.reduce<number>(
+						(best, block, i) =>
+							block.type === "text" && (best < 0 || block.text.length > (blocks[best] as { text: string }).text.length)
+								? i
+								: best,
+						-1,
+					);
+					const block = blocks[largest];
+					if (block?.type !== "text") continue;
+					const target = toolCallPathTarget(messages, message.toolCallId);
+					const chars = block.text.length;
+					entry = {
+						tool: `${message.toolName}${target}`,
+						block: largest,
+						text: block.text,
+						chars,
+						kept: chars,
+						span: recordedLineSpan(message.toolCallId),
+					};
+				}
+				if (level >= entry.kept) continue;
+				const { tool, text: full, chars, span, block } = entry;
+				const { headEnd, tailStart, lines } = resultCut(full, level, span);
+				const kept = headEnd + chars - tailStart;
+				const note =
+					lines === null
+						? `\n\n[PanCode cut this ${tool} result from ${chars} to ${kept} characters, keeping its start and end, so the request fits the ${window}-token context window. Nothing was refused: ask for the part you need in narrower ranges (an offset and limit, or filtered output) in your next calls instead of repeating this call. Any counts or next offset below describe the result before this cut.]\n\n`
+						: `\n[PanCode cut lines ${lines.first}-${lines.last} out of this ${tool} result, keeping ${kept} of its ${chars} characters from its start and end, so the request fits the ${window}-token context window. Nothing was refused: read lines ${lines.first}-${lines.last} in your next calls with offset=${lines.first} and a smaller limit instead of repeating this call. Any line counts or next offset below describe the read before this cut.]\n\n`;
+				const text = `${full.slice(0, headEnd)}${note}${full.slice(tailStart)}`;
+				const next = [...messages];
+				next[index] = {
+					...message,
+					content: blocks.map((item, i) => (i === block && item.type === "text" ? { ...item, text } : item)),
 				};
+				agentRuntime.agent.state.messages = next;
+				cuts.set(index, { ...entry, kept });
+				changed = true;
 			}
-			const keep = Math.max(BOUNDED_RESULT_MIN_CHARS, entry.kept - Math.ceil(excess * 3.5) - BOUNDED_RESULT_SLACK_CHARS);
-			if (keep >= entry.kept) break;
-			const { tool, text: full, chars, span } = entry;
-			const { headEnd, tailStart, lines } = resultCut(full, keep, span);
-			const kept = headEnd + chars - tailStart;
-			const note =
-				lines === null
-					? `\n\n[PanCode cut this ${tool} result from ${chars} to ${kept} characters, keeping its start and end, so the request fits the ${window}-token context window. Nothing was refused: ask for the part you need in narrower ranges (an offset and limit, or filtered output) in your next calls instead of repeating this call. Any counts or next offset below describe the result before this cut.]\n\n`
-					: `\n[PanCode cut lines ${lines.first}-${lines.last} out of this ${tool} result, keeping ${kept} of its ${chars} characters from its start and end, so the request fits the ${window}-token context window. Nothing was refused: read lines ${lines.first}-${lines.last} in your next calls with offset=${lines.first} and a smaller limit instead of repeating this call. Any line counts or next offset below describe the read before this cut.]\n\n`;
-			const text = `${full.slice(0, headEnd)}${note}${full.slice(tailStart)}`;
-			const next = [...messages];
-			next[index] = {
-				...message,
-				content: blocks.map((item, i) => (i === entry.block && item.type === "text" ? { ...item, text } : item)),
-			};
-			agentRuntime.agent.state.messages = next;
-			cuts.set(index, { ...entry, kept });
+			if (!changed) break;
 		}
 		const cut = [...cuts.values()];
 		if (cut.length === 0) return { kind: "none" };
@@ -407,7 +454,7 @@ export function createTurnContextFit(
 		}
 		for (const entry of cut) {
 			shared.deps.emitNotice(
-				`[PanCode] The ${entry.tool} result (${entry.chars} characters) did not fit the ${window}-token window after compaction; the model sees ${entry.kept} of them, from its start and end, and was told to read narrower ranges. The session keeps the full result.`,
+				`[PanCode] The ${entry.tool} result (${entry.chars} characters) did not fit the ${window}-token window; the model sees ${entry.kept} of them, from its start and end, and was told to read narrower ranges. The session keeps the full result.`,
 				"warning",
 			);
 		}
@@ -421,6 +468,7 @@ export function createTurnContextFit(
 		pinOverflowFit,
 		overflowOversize,
 		overflowStop,
+		latestBatchOutgrowsRoom,
 		boundBatchToFit,
 	};
 }

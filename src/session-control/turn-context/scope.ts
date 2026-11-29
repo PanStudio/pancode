@@ -53,6 +53,7 @@ export interface TurnContextScope {
 	readonly runAutoCompact: TurnContext["runAutoCompact"];
 	readonly anchoredInputTokens: (agentRuntime: AgentRuntime, history?: MessageListDigests) => number | null;
 	readonly overflowStop: (agentRuntime: AgentRuntime) => string | null;
+	readonly latestBatchOutgrowsRoom: (agentRuntime: AgentRuntime) => boolean;
 	readonly boundBatchToFit: (agentRuntime: AgentRuntime) => BoundBatchOutcome;
 	readonly liveStreamingOutputTokens: () => number;
 	readonly routeSuperseded: (connectionId: string | null | undefined, modelId: string | null | undefined) => boolean;

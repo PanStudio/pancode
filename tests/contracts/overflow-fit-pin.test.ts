@@ -13,6 +13,7 @@ import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../../src/core/xdg.js";
 import type { BudgetInspection } from "../../src/domains/context/budget/inspection.js";
+import { batchOutgrowsRoom } from "../../src/domains/context/fold/pressure.js";
 import {
 	EMPTY_CAPABILITIES,
 	type ProvidersContract,
@@ -31,6 +32,7 @@ import type { Model } from "../../src/engine/types.js";
 import { createProductionAutoCompact } from "../../src/entry/orchestrator.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { replayCurrentSession } from "../../src/session-control/session-restore.js";
+import { setCutFirstWindowForTesting } from "../../src/session-control/turn-context/auto-compact.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
@@ -92,11 +94,18 @@ function transport(
 		recalls = 0,
 		charsPerToken = 3.3,
 		parallel = false,
-	}: { recalls?: number; charsPerToken?: number; parallel?: boolean } = {},
+		rounds,
+	}: {
+		recalls?: number;
+		charsPerToken?: number;
+		parallel?: boolean;
+		rounds?: ReadonlyArray<ReadonlyArray<string>>;
+	} = {},
 ) {
 	const requests: WireRequest[] = [];
 	const called: string[] = [];
 	let reads = 0;
+	let step = 0;
 	let recalled = false;
 	const fetch: typeof globalThis.fetch = async (_url, init) => {
 		const raw = String(init?.body);
@@ -110,7 +119,7 @@ function transport(
 			model: model.id,
 			choices: [{ index: 0, delta, finish_reason }],
 		});
-		const round = parallel && reads === 0 ? paths : paths.slice(reads, reads + 1);
+		const round = rounds ? (rounds[step++] ?? []) : parallel && reads === 0 ? paths : paths.slice(reads, reads + 1);
 		const next = round[0];
 		// drv-f1r: after the reads, one batch recalls r1..rN, as Haiku did on the reruns.
 		const batch = next === undefined && recalls > 0 && !recalled;
@@ -1193,4 +1202,114 @@ it("drv-r4a: on copilot-sdk evicted reads leave the provider's held input, and t
 	} finally {
 		await live.close();
 	}
+});
+
+/**
+ * ctx-gym r2/r3: after two station reads, one batch of four log reads of about 50 KB that no window up to 64k holds
+ * past its fixed request and reply. Each read's kept characters come back by path, from the cut note the model saw.
+ */
+const LOG_BATCH = ["logs/incident-1.log", "logs/incident-2.log", "logs/incident-3.log", "logs/incident-4.log"];
+const LOG_FILES: Record<string, string> = {
+	"notes/station-1.md": FILES["notes/station-1.md"] as string,
+	"notes/station-2.md": FILES["notes/station-2.md"] as string,
+	...Object.fromEntries(LOG_BATCH.map((path, index) => [path, body(`Incident ${index + 1} log`, 51_558 - index * 97)])),
+};
+async function logBatchReplay(window: number, cutFirstBelow: number | null) {
+	setCutFirstWindowForTesting(cutFirstBelow);
+	const wire = transport([], { rounds: [["notes/station-1.md"], ["notes/station-2.md"], LOG_BATCH] });
+	const live = harness(wire, LOG_FILES, { window, protectLastSteps: 1 });
+	try {
+		await live.loop.submit(
+			`Read notes/station-1.md, then notes/station-2.md, then the four incident logs at once, then say done.\n\n${"Read guidance for the incident fixture. ".repeat(300)}`,
+		);
+		await live.loop.whenSettled();
+		const last = wire.requests.at(-1);
+		const kept = Object.fromEntries(
+			LOG_BATCH.map((path) => {
+				const told = new RegExp(`out of this read ${path.replace(/\./g, "\\.")} result, keeping (\\d+) of its `, "u").exec(
+					last?.body ?? "",
+				);
+				return [path, told ? Number(told[1]) : (LOG_FILES[path] as string).length];
+			}),
+		);
+		const lineNamed = LOG_BATCH.filter((path) =>
+			new RegExp(`\\[PanCode cut lines \\d+-\\d+ out of this read ${path.replace(/\./g, "\\.")} result`, "u").test(
+				last?.body ?? "",
+			),
+		);
+		return {
+			summaries: live.summaries(),
+			batchCut: live.folds.flatMap((fold) =>
+				fold.stages.flatMap(({ stage, outcome, reason }) => (stage === "batch_cut" ? [{ stage, outcome, reason }] : [])),
+			),
+			kept,
+			lineNamed,
+			requests: wire.requests,
+			settled: await live.settledTurns(),
+		};
+	} finally {
+		setCutFirstWindowForTesting(null);
+		await live.close();
+	}
+}
+const keptLine = (kept: Record<string, number>) =>
+	LOG_BATCH.map((path) => `${path.slice(5, 15)} ${kept[path]}`).join(", ");
+
+it("o7 overflow shrink at 32768: a batch no summary makes room for is cut first, leveled, with no summary", {
+	timeout: 60_000,
+}, async (t) => {
+	const cut = await logBatchReplay(WINDOW, null);
+	const summary = await logBatchReplay(WINDOW, 0);
+	t.diagnostic(`cut first: ${keptLine(cut.kept)}; ${cut.summaries} summaries`);
+	t.diagnostic(`summary then cut: ${keptLine(summary.kept)}; ${summary.summaries} summaries`);
+	strictEqual(cut.summaries, 0, "no summary is paid for");
+	deepStrictEqual(cut.batchCut, [{ stage: "batch_cut", outcome: "committed", reason: "fit" }]);
+	deepStrictEqual(cut.lineNamed, LOG_BATCH, "every log read is cut on line ends and told which lines");
+	const sizes = Object.values(cut.kept);
+	ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
+	strictEqual(cut.requests.length, 4, "the request after the batch reaches the model");
+	for (const request of cut.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
+	strictEqual(cut.settled.at(-1)?.stopReason, "stop");
+	ok(summary.summaries >= 1, "with the gate shut the summary runs first, as before");
+	deepStrictEqual(summary.batchCut, []);
+	strictEqual(summary.settled.at(-1)?.stopReason, "stop");
+});
+
+it("o7 overflow shrink at 64000: above the gate the summary still runs first; cut first is one gate away", {
+	timeout: 60_000,
+}, async (t) => {
+	const today = await logBatchReplay(64_000, null);
+	const opened = await logBatchReplay(64_000, Number.POSITIVE_INFINITY);
+	t.diagnostic(`summary then cut: ${keptLine(today.kept)}; ${today.summaries} summaries`);
+	t.diagnostic(`cut first: ${keptLine(opened.kept)}; ${opened.summaries} summaries`);
+	ok(today.summaries >= 1, "the summary runs first above 52428");
+	deepStrictEqual(today.batchCut, [], "no cut-first fold above the gate");
+	strictEqual(today.settled.at(-1)?.stopReason, "stop");
+	strictEqual(opened.summaries, 0);
+	deepStrictEqual(opened.batchCut, [{ stage: "batch_cut", outcome: "committed", reason: "fit" }]);
+	strictEqual(opened.settled.at(-1)?.stopReason, "stop");
+});
+
+it("o7 overflow shrink: a batch an empty history would hold keeps the summary first", { timeout: 30_000 }, async () => {
+	// drv-cf3a's shape: a 40 KB manual fits the window once the reads before it are summarized.
+	const wire = transport(READS);
+	const live = harness(wire);
+	try {
+		await live.loop.submit(A1_ASK);
+		await live.loop.whenSettled();
+		assertSummaryFit(live, wire);
+		deepStrictEqual(
+			live.folds.flatMap((fold) => fold.stages.filter(({ stage }) => stage === "batch_cut")),
+			[],
+		);
+	} finally {
+		await live.close();
+	}
+});
+
+it("batchOutgrowsRoom: the batch alone against the room past the fixed request and reserve", () => {
+	const room = { window: 32_768, reserve: 8_192, fixedTokens: 4_000 };
+	strictEqual(batchOutgrowsRoom({ ...room, batchTokens: 20_576 }), false, "exactly the room");
+	strictEqual(batchOutgrowsRoom({ ...room, batchTokens: 20_577 }), true);
+	strictEqual(batchOutgrowsRoom({ ...room, window: 0, batchTokens: 90_000 }), false, "no known window, no claim");
 });

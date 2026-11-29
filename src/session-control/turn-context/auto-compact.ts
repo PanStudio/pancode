@@ -41,6 +41,17 @@ import { sha256Json, type TurnContextScope } from "./scope.js";
 
 const AUTO_COMPACT_FAILURE_LIMIT = 3;
 
+/**
+ * Below this window an overflow cuts a tool batch no summary can make room for before paying for one. Larger windows
+ * keep summary then cut until the maintainer decides; extending it to every window is this line set to infinity.
+ */
+let cutFirstBelowWindow = SMALL_WINDOW_TOKENS;
+
+/** Moves the cut-first window gate; null restores it. */
+export function setCutFirstWindowForTesting(tokens: number | null): void {
+	cutFirstBelowWindow = tokens ?? SMALL_WINDOW_TOKENS;
+}
+
 /** A summary that came back empty, by its empty reason: the `context.fold` stage reason and the card's conclusion. */
 const EMPTY_SUMMARY = {
 	"repeat-no-gain": ["repeat_no_gain", "same history as the last summary without gain; no call made"],
@@ -465,6 +476,29 @@ export function createTurnContextAutoCompact(
 				else if (stage.committed) compaction.compactionConclusion = "superseded tool results evicted";
 				if (stage.fit) return true;
 				evictionSkipNotice = stage.skipNotice;
+			}
+		}
+
+		// One batch larger than all the room the window leaves: a summary of the history before it cannot spare it the cut.
+		// Summarizing first would leave the cut batch more room, but loses older detail to a paid, lossy summary; cut first,
+		// the cut lines stay readable from the ledger by offset and limit, and a later overflow the history causes still
+		// summarizes. Larger windows than the gate keep today's order, summary then the guard's cut.
+		if (
+			requiredFit &&
+			pendingUserText === undefined &&
+			effectiveWindow < cutFirstBelowWindow &&
+			shared.latestBatchOutgrowsRoom(agentRuntime)
+		) {
+			const cutBefore = liveContextEstimate(agentRuntime).tokens;
+			if (shared.boundBatchToFit(agentRuntime).kind === "fit") {
+				const cutAfter = liveContextEstimate(agentRuntime).tokens;
+				decision.stage({ stage: "batch_cut", outcome: "committed", reason: "fit" });
+				decision.measure(cutAfter);
+				compaction.compactionConclusion = "latest tool results cut to fit the window; no summary needed";
+				compaction.compactionTokens = { before: cutBefore, after: cutAfter, basis: "runtime-estimate" };
+				shared.pinOverflowFit(agentRuntime);
+				shared.refreshLiveBudget();
+				return true;
 			}
 		}
 
