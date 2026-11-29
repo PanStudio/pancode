@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -17,6 +19,7 @@ import {
 	readLedgerSource,
 } from "../../src/domains/agentives/index.js";
 import { AdmissionCanceledError } from "../../src/domains/dispatch/admission-error.js";
+import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle.js";
 import {
 	capacityLeaseUsage,
 	readCapacityStateUnsafe,
@@ -29,6 +32,7 @@ import { LEASE_HEARTBEAT_MS } from "../../src/domains/dispatch/lease-clock.js";
 import { getDispatchReservation } from "../../src/domains/dispatch/reservation-store.js";
 import type { SpawnedWorker, SpawnedWorkerResult, WorkerSpec } from "../../src/domains/dispatch/worker-spawn.js";
 import { readVerifiedRun } from "../../src/domains/telemetry/index.js";
+import { createTaskWorktree } from "../../src/tools/task-worktree.js";
 import { makeDispatchBundle, observedCheckEvents, observedReadEvents } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import type { IsolatedPancodeEnv } from "../harness/scratch-env.js";
@@ -143,6 +147,7 @@ describe("dispatch member controls", () => {
 		maxRetries = 0,
 		onSpawn?: (worker: ReturnType<typeof controlledWorker>, count: number, spec: WorkerSpec) => void,
 		tune?: (settings: typeof DEFAULT_SETTINGS) => void,
+		extraOptions?: Partial<DispatchBundleOptions>,
 	) {
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.fleet.retry.maxRetries = maxRetries;
@@ -155,6 +160,7 @@ describe("dispatch member controls", () => {
 			...(typeof concurrency === "number" ? { scheduling: { maxWorkers: () => concurrency } } : {}),
 		});
 		const bundle = makeDispatchBundle(ctx, {
+			...extraOptions,
 			spawnWorker: (spec) => {
 				const worker = controlledWorker();
 				workers.push(worker);
@@ -677,6 +683,84 @@ describe("dispatch member controls", () => {
 			strictEqual(capacityLeaseUsage().global, 1);
 			strictEqual(f.workers.length, 1, "the canceled member never launched");
 		} finally {
+			await f.stop();
+		}
+	});
+
+	it("withheld merge card keeps a fleet member's lease while a sibling fleet member is queued for capacity", async () => {
+		const repo = join(scratch.dir, "merge-card-repo");
+		mkdirSync(repo, { recursive: true });
+		writeFileSync(join(repo, "a.test.ts"), 'test("keeps behavior", () => {});\n');
+		const git = (...args: string[]) => {
+			execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+		};
+		git("init", "-q", "-b", "main");
+		git("config", "user.email", "t@local");
+		git("config", "user.name", "t");
+		git("add", ".");
+		git("commit", "-q", "-m", "init");
+		const worktree = createTaskWorktree(repo, "member-withheld");
+		const cardOpened = deferred<void>();
+		const cardAnswer = deferred<void>();
+		const f = await fixture(
+			0,
+			undefined,
+			(settings) => {
+				settings.fleet.concurrency = 1;
+			},
+			{
+				operatorAsk: {
+					available: () => true,
+					ask: async () => {
+						cardOpened.resolve();
+						await cardAnswer.promise;
+						return { answers: [{ question: "q", answer: "Keep branch", options: ["Keep branch"] }] };
+					},
+				},
+			},
+		);
+		try {
+			const first = await f.contract.dispatch({
+				agentId: "coder",
+				executionRole: "builder",
+				task: "Update a.test.ts.",
+				cwd: repo,
+				requestOrigin: "internal",
+				taskWorktree: worktree,
+				worktree: true,
+				apply: "merge",
+				resultContractOverride: { kind: "provenance-report" },
+				lineage,
+			});
+			writeFileSync(join(worktree.path, "a.test.ts"), "// updated\n");
+			// Queue a sibling fleet member behind the only slot before first finishes into a withheld merge card.
+			let siblingAdmitted = false;
+			const secondPromise = f.contract.dispatch({ ...f.request, cwd: repo, lineage }).then((handle) => {
+				siblingAdmitted = true;
+				return handle;
+			});
+			void secondPromise.catch(() => {});
+			await setImmediate();
+			f.workers[0]?.finish();
+			await cardOpened.promise;
+			await new Promise((resolve) => setTimeout(resolve, 40));
+			strictEqual(
+				siblingAdmitted,
+				false,
+				"the queued fleet sibling must not be admitted while the withheld merge card is open",
+			);
+			deepStrictEqual(
+				storedLeases().map((lease) => lease.assignmentId),
+				[first.runId],
+			);
+			cardAnswer.resolve();
+			await first.finalPromise;
+			const second = await secondPromise;
+			strictEqual(siblingAdmitted, true);
+			f.workers[1]?.finish();
+			await second.finalPromise;
+		} finally {
+			cardAnswer.resolve();
 			await f.stop();
 		}
 	});

@@ -85,6 +85,8 @@ export interface CapacityAdmissionController {
 	releaseAssignmentAsync(assignmentId: string): Promise<boolean>;
 	/** Requests this process admitted for a plan and has not settled yet. */
 	activePlanCount(planId: string): number;
+	/** Requests currently waiting in this process's admission queue (including fleet members). */
+	queuedCount(): number;
 	/**
 	 * The loss detail once a renewal found this lease gone from the shared store
 	 * and the owner was told, null otherwise. A run that starts after that
@@ -871,6 +873,9 @@ export function createCapacityAdmissionController(options: {
 
 		activePlanCount(planId) {
 			return queue.activePlanCount(planId);
+		},
+		queuedCount() {
+			return queue.size();
 		},
 		lostLeaseDetail(leaseId) {
 			return lostNotified.get(leaseId) ?? null;
