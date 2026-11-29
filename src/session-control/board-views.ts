@@ -6,6 +6,7 @@
  * facts builders) come first, then each loadable plugin's views in declaration order.
  */
 
+import { GLYPH } from "../core/glyphs.js";
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { boardFactViews } from "../domains/board-facts/index.js";
@@ -38,9 +39,51 @@ export function toolMayChangeFiles(tool: string): boolean {
 /** Rows `/view` keeps for search and copy; the preview draws through `render` at its own width. */
 const PLAIN_WIDTH = 100;
 
+/** One board view, or one of its rows one level down, as a `/view` artifact. */
+function boardArtifact(
+	source: BoardViewSource,
+	deps: { render: (document: BoardViewDocument, width: number) => string[] },
+	timestamp: number,
+	open?: { word: string; label: string; parentId: string },
+): ViewArtifact {
+	const id = open === undefined ? `board:${source.id}` : `${open.parentId}>${open.word}`;
+	return {
+		id,
+		category: "board",
+		title: open === undefined ? source.title : `${source.title} ${GLYPH.crumb} ${open.label}`,
+		timestamp,
+		description: source.origin === "core" ? "board view" : `board view from ${source.origin}`,
+		searchText: [source.id, source.origin, ...(open === undefined ? [] : [open.word])],
+		load: async () => {
+			const document = await source.load(open?.word);
+			const rows = document.sections.flatMap((section): Array<{ word: string; label: string }> => {
+				if (section.kind === "status")
+					return section.rows.flatMap((row) => (row.open === undefined ? [] : [{ word: row.open, label: row.label }]));
+				if (section.kind === "table")
+					return section.rows.flatMap((row, index) => {
+						const word = section.open?.[index] ?? null;
+						return word === null ? [] : [{ word, label: String(row[0] ?? word) }];
+					});
+				return [];
+			});
+			// One child per word: two rows opening the same level are one destination.
+			const children = rows
+				.filter((row, index) => row.word !== open?.word && rows.findIndex((other) => other.word === row.word) === index)
+				.map((row) => boardArtifact(source, deps, timestamp, { ...row, parentId: id }));
+			return {
+				lines: deps.render(document, PLAIN_WIDTH),
+				format: "text",
+				render: (width: number) => deps.render(document, width),
+				children,
+			};
+		},
+	};
+}
+
 /**
  * Board views as `/view` artifacts: listing names the views and runs nothing; opening one loads its document, the
- * same load the dock runs. The surface supplies the renderer, so the layout and its colors are that surface's.
+ * same load the dock runs, and lists its drill-down rows under it. The surface supplies the renderer, so the layout
+ * and its colors are that surface's.
  */
 export function boardArtifactProvider(deps: {
 	sources: () => ReadonlyArray<BoardViewSource>;
@@ -50,22 +93,7 @@ export function boardArtifactProvider(deps: {
 		category: "board",
 		async list(): Promise<ViewArtifact[]> {
 			const now = Date.now();
-			return deps.sources().map((source) => ({
-				id: `board:${source.id}`,
-				category: "board",
-				title: source.title,
-				timestamp: now,
-				description: source.origin === "core" ? "board view" : `board view from ${source.origin}`,
-				searchText: [source.id, source.origin],
-				load: async () => {
-					const document = await source.load();
-					return {
-						lines: deps.render(document, PLAIN_WIDTH),
-						format: "text",
-						render: (width: number) => deps.render(document, width),
-					};
-				},
-			}));
+			return deps.sources().map((source) => boardArtifact(source, deps, now));
 		},
 	};
 }
