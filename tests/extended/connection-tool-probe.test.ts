@@ -173,10 +173,10 @@ describe("live tool-call probe", () => {
 });
 
 describe("targets --probe --tools", () => {
-	async function runTargets(
+	async function runConnections(
 		url: string,
 		args: string[],
-		target: Record<string, unknown> = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL },
+		connection: Record<string, unknown> = { id: "compat", runtime: "openai-compat", url, defaultModel: MODEL },
 	): Promise<string> {
 		const root = mkdtempSync(join(tmpdir(), "pancode-tool-probe-"));
 		cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
@@ -193,7 +193,7 @@ describe("targets --probe --tools", () => {
 			PANCODE_REQUIRE_HOME_PREFIX: "1",
 		};
 		mkdirSync(join(root, "config"), { recursive: true });
-		writeFileSync(join(root, "config", "settings.yaml"), JSON.stringify({ connections: [target] }));
+		writeFileSync(join(root, "config", "settings.yaml"), JSON.stringify({ connections: [connection] }));
 		const { stdout } = await execFileAsync(process.execPath, [CLI, "connections", ...args], {
 			cwd: ROOT,
 			env,
@@ -213,7 +213,7 @@ describe("targets --probe --tools", () => {
 	it("plain --probe sends no generation beyond the reasoning probe", async () => {
 		const server = await fixture();
 
-		const out = JSON.parse(await runTargets(server.url, ["--probe", "--json"])) as {
+		const out = JSON.parse(await runConnections(server.url, ["--probe", "--json"])) as {
 			connections: Array<Record<string, unknown>>;
 		};
 
@@ -228,7 +228,7 @@ describe("targets --probe --tools", () => {
 	it("records a verified tool probe in --json and the table", async () => {
 		const server = await fixture();
 
-		const out = JSON.parse(await runTargets(server.url, ["--probe", "--tools", "--json"])) as {
+		const out = JSON.parse(await runConnections(server.url, ["--probe", "--tools", "--json"])) as {
 			connections: Array<{ toolProbe?: Record<string, unknown>; capabilities: { tools: boolean } }>;
 		};
 
@@ -239,7 +239,7 @@ describe("targets --probe --tools", () => {
 		strictEqual(out.connections[0]?.capabilities.tools, true);
 		strictEqual(server.requests.filter((request) => Array.isArray(request.tools)).length, 1);
 
-		const table = await runTargets(server.url, ["--probe", "--tools"]);
+		const table = await runConnections(server.url, ["--probe", "--tools"]);
 		match(table, /tools verified \(mock-model, \d+ms\)/);
 	});
 
@@ -321,7 +321,7 @@ describe("targets --probe --tools", () => {
 		const ollama = await ollamaServer();
 
 		const out = JSON.parse(
-			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
+			await runConnections(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
 		) as ToolProbeJson;
 
 		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
@@ -333,7 +333,7 @@ describe("targets --probe --tools", () => {
 		const ollama = await ollamaServer({ resident: true });
 
 		const out = JSON.parse(
-			await runTargets(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
+			await runConnections(ollama.url, ["--probe", "--tools", "--json"], ollama.connection),
 		) as ToolProbeJson;
 
 		strictEqual(out.connections[0]?.toolProbe?.status, "verified");
@@ -347,8 +347,8 @@ describe("targets --probe --tools", () => {
 		const bounded = await ollamaServer({ chatDelayMs: 5_500 });
 
 		const [passed, timedOut] = await Promise.all([
-			runTargets(slow.url, ["--probe", "--tools", "--json"], slow.connection),
-			runTargets(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.connection),
+			runConnections(slow.url, ["--probe", "--tools", "--json"], slow.connection),
+			runConnections(bounded.url, ["--probe", "--tools", "--tools-timeout", "1", "--json"], bounded.connection),
 		]).then((outputs) => outputs.map((output) => (JSON.parse(output) as ToolProbeJson).connections[0]?.toolProbe));
 
 		strictEqual(passed?.error, undefined);

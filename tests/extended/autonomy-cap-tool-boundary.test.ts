@@ -144,7 +144,7 @@ function fixture(
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => session.readEntries(),
 		toolRegistry: registry,

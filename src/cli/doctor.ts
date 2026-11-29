@@ -505,10 +505,10 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	}
 	const connectionId = settings.chat.connection ?? "";
 	const model = settings.chat.model?.trim();
-	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", target: connectionId }).sentence}`);
+	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", connection: connectionId }).sentence}`);
 	const route = `connection '${connectionId}', model '${model}'`;
 	if (verdict.kind === "missing-credential") {
-		const missing = firstMissing(settings) ?? { kind: "credential", target: connectionId, provider: verdict.store };
+		const missing = firstMissing(settings) ?? { kind: "credential", connection: connectionId, provider: verdict.store };
 		// A key variable a project target names is fixed in the shell or in that project file, never by configure.
 		const connectionsOrigin = settingsSourceFor(layered.sources, "connections");
 		const projectFile =
@@ -532,7 +532,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 		.find((detail) => detail != null && !/\b40[13]\b|auth|credential|key/iu.test(detail));
 	if (url !== undefined && unanswered != null) {
 		return broken(
-			`${route}; ${describeMissing({ kind: "unreachable", target: connectionId, url, detail: unanswered }).sentence}`,
+			`${route}; ${describeMissing({ kind: "unreachable", connection: connectionId, url, detail: unanswered }).sentence}`,
 		);
 	}
 	if (failing.length > 0) {

@@ -591,7 +591,7 @@ export interface WorkerCard {
 	state: CardState;
 	startedAtMs: number;
 	endedAtMs: number | null;
-	target: string;
+	connection: string;
 	model: string;
 	/** Who asked for the run, for the identity cell. */
 	origin: RunOrigin;
@@ -775,7 +775,7 @@ function buildCard(source: BoardSource, run: RunEnvelope, nowMs: number): Worker
 		state,
 		startedAtMs: Number.isFinite(startedAtMs) ? startedAtMs : nowMs,
 		endedAtMs: endedAtMs !== null && Number.isFinite(endedAtMs) ? endedAtMs : null,
-		target: run.connectionId,
+		connection: run.connectionId,
 		model: run.wireModelId,
 		origin: runOrigin(run),
 		helper: run.agentAudience === "shadow" || run.agentAudience === "internal",

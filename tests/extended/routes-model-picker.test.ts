@@ -91,7 +91,7 @@ test("model picker shows display name beside id only when it adds words the id l
 		{
 			...selectableModelRow(),
 			value: "openrouter/minimax/minimax-m3",
-			target: "openrouter",
+			connection: "openrouter",
 			model: "minimax/minimax-m3",
 			displayName: "MiniMax M3 [parasail]",
 			active: true,
@@ -99,14 +99,14 @@ test("model picker shows display name beside id only when it adds words the id l
 		{
 			...selectableModelRow(),
 			value: "mistral/mistral-small-2603",
-			target: "mistral",
+			connection: "mistral",
 			model: "mistral-small-2603",
 			displayName: "Mistral Small 4",
 		},
 		{
 			...selectableModelRow(),
 			value: "bedrock/eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
-			target: "bedrock",
+			connection: "bedrock",
 			model: "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
 			displayName: "Claude Sonnet 4.5 (EU)",
 		},

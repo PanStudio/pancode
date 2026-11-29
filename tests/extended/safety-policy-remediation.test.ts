@@ -175,7 +175,7 @@ test("S1-06 usage report reads journaled approvals and emits measured rate", asy
 	const { createTelemetryHub } = await import("../../src/core/telemetry/hub.js");
 	const { createSessionBundle } = await import("../../src/domains/session/extension.js");
 	const { contract: session } = createSessionBundle({ bus: createTelemetryHub(), getContract: () => undefined });
-	const meta = session.create({ cwd: root, target: "chat", model: "chat-model" });
+	const meta = session.create({ cwd: root, connection: "chat", model: "chat-model" });
 	session.append({
 		parentId: null,
 		kind: "assistant",

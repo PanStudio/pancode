@@ -23,7 +23,7 @@ import type { CompactionRouteView } from "../turn-context.js";
 import type { TurnContextScope } from "./scope.js";
 
 export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "state" | "summaryRouteMemo">) {
-	const resolveTargetWithoutRuntime = (): ResolvedRuntimeConnection | null => {
+	const resolveConnectionWithoutRuntime = (): ResolvedRuntimeConnection | null => {
 		const settings = shared.deps.getSettings();
 		const connectionId = settings.chat?.connection?.trim();
 		const wireModelId = settings.chat?.model?.trim();
@@ -49,7 +49,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		contextWindowSource: ContextWindowSource | null;
 		contextWindowSlots: ContextWindowDetails["contextWindowSlots"];
 	} => {
-		const details = resolveTargetWithoutRuntime()?.contextWindowDetails;
+		const details = resolveConnectionWithoutRuntime()?.contextWindowDetails;
 		if (details) {
 			return {
 				contextWindow: details.effectiveContextWindow,
@@ -67,10 +67,10 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 	 */
 	const routeSuperseded = (connectionId: string | null | undefined, modelId: string | null | undefined): boolean => {
 		const route = shared.deps.getSettings().chat;
-		const target = route?.connection?.trim();
+		const connection = route?.connection?.trim();
 		const model = route?.model?.trim();
-		if (!target || !model || shared.state.streaming || shared.deps.isTurnActive?.() === true) return false;
-		return connectionId !== target || modelId !== model;
+		if (!connection || !model || shared.state.streaming || shared.deps.isTurnActive?.() === true) return false;
+		return connectionId !== connection || modelId !== model;
 	};
 
 	/**
@@ -156,7 +156,7 @@ export function createTurnContextRoute(shared: Pick<TurnContextScope, "deps" | "
 		window: number,
 		settings: Readonly<PancodeSettings>,
 	): ReturnType<typeof routeCompaction> | null => {
-		const resolved = resolveTargetWithoutRuntime();
+		const resolved = resolveConnectionWithoutRuntime();
 		if (!resolved) return null;
 		let synthesized: ReturnType<typeof synthesizeConnectionModel>;
 		try {

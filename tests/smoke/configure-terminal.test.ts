@@ -155,8 +155,8 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 			strictEqual(saved.connections[0]?.runtime, "ollama");
 			strictEqual(saved.chat.model, "solo");
 			deepStrictEqual(
-				{ target: saved.fleet.default.connection, model: saved.fleet.default.model },
-				{ target: saved.chat.connection, model: "solo" },
+				{ connection: saved.fleet.default.connection, model: saved.fleet.default.model },
+				{ connection: saved.chat.connection, model: "solo" },
 			);
 			strictEqual(saved.fleet.concurrency, "auto");
 			strictEqual(saved.safety.autonomy, "default");
@@ -452,10 +452,10 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 		const file = seed(home, url);
 		const before = parse(readFileSync(file, "utf8")) as PancodeSettings;
-		const existingTarget = before.connections[0];
-		ok(existingTarget);
+		const existingConnection = before.connections[0];
+		ok(existingConnection);
 		// This target used to be named second. Reusing that name must not overwrite its key.
-		existingTarget.auth = { apiKeyRef: "connection:second", headers: { "X-Custom": "keep-me" } };
+		existingConnection.auth = { apiKeyRef: "connection:second", headers: { "X-Custom": "keep-me" } };
 		writeFileSync(file, stringify(before));
 		const credentialsFile = join(home.dir, "config/credentials.yaml");
 		const originalCredentials = stringify({
@@ -547,7 +547,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 			strictEqual(saved.connections[0]?.modelRouter, true);
 			deepStrictEqual(saved.connections[0]?.capabilities, before.connections[0]?.capabilities);
 			strictEqual(saved.connections[0]?.defaultModel, "beta");
-			deepStrictEqual(saved.connections[0]?.auth, existingTarget.auth);
+			deepStrictEqual(saved.connections[0]?.auth, existingConnection.auth);
 			const { entries: credentials } = parse(readFileSync(credentialsFile, "utf8")) as {
 				entries: Record<string, { key: string }>;
 			};

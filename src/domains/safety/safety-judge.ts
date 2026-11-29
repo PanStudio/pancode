@@ -142,7 +142,7 @@ const ALLOW_RULES: ReadonlyArray<readonly [string, string]> = [
 /** What the judge reads from settings, with its route resolved against the session's chat route. */
 export interface SafetyJudgeConfig {
 	enabled: boolean;
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	environment: ReadonlyArray<string>;
 	allow: ReadonlyArray<string>;
@@ -172,12 +172,12 @@ export function resolveSafetyJudgeConfig(
 	workspace: string = process.cwd(),
 ): SafetyJudgeConfig {
 	const judge = settings.safety.judge;
-	const target = judge.connection?.trim() || null;
+	const connection = judge.connection?.trim() || null;
 	const model = judge.model?.trim() || null;
 	return {
 		enabled: judge.enabled,
-		target: target ?? settings.chat.connection,
-		model: model ?? (target === null ? settings.chat.model : null),
+		connection: connection ?? settings.chat.connection,
+		model: model ?? (connection === null ? settings.chat.model : null),
 		environment: cleanLines(judge.environment),
 		allow: cleanLines(judge.allow),
 		deny: cleanLines(judge.deny),
@@ -437,7 +437,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 			const actionClass = subject.decision.classification.actionClass;
 			const askRule = askRuleId(subject.decision);
 			const described = judgeToolDescription(subject);
-			const route = { target: config.target ?? undefined, model: config.model ?? undefined };
+			const route = { connection: config.connection ?? undefined, model: config.model ?? undefined };
 			const base = {
 				sessionId: current.session,
 				...(subject.turnId !== undefined ? { turnId: subject.turnId } : {}),
@@ -447,7 +447,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				...(subject.worker !== undefined ? { workerRunId: subject.worker.runId } : {}),
 				...(askRule !== undefined ? { askRule } : {}),
 				...(described !== undefined ? { toolDescriptionChars: Array.from(described).length } : {}),
-				...(route.target !== undefined ? { target: route.target } : {}),
+				...(route.connection !== undefined ? { connection: route.connection } : {}),
 				...(route.model !== undefined ? { model: route.model } : {}),
 			};
 			const build = judgeBuild(config);
@@ -465,7 +465,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				record({ ...base, ...prompted, verdict: "none", latencyMs, noVerdict: cause });
 				return { kind: "park", cause, gateReason: noVerdictReason(cause, detail), build, latencyMs };
 			};
-			const connectionId = config.target;
+			const connectionId = config.connection;
 			if (connectionId === null) return noVerdict("no-route", "no judge connection and no chat route");
 			const consult = async (): Promise<SafetyJudgeOutcome> => {
 				const call: ClassifierCall = {
@@ -655,7 +655,7 @@ function safeRead<T>(read: () => T, fallback: T): T {
 }
 
 function judgeBuild(config: SafetyJudgeConfig): string {
-	return `safety judge ${config.target ?? "unrouted"}/${config.model ?? "default model"}`;
+	return `safety judge ${config.connection ?? "unrouted"}/${config.model ?? "default model"}`;
 }
 
 function escalationReason(state: { consecutive: number; total: number }): string {

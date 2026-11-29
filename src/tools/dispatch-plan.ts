@@ -230,14 +230,14 @@ export interface ResolvedDispatchPlanArtifact {
  */
 export function withCompeteCandidateRoute(
 	request: DispatchRequest,
-	routes: ReadonlyArray<{ target?: string; model?: string }> | undefined,
+	routes: ReadonlyArray<{ connection?: string; model?: string }> | undefined,
 	index: number,
 ): DispatchRequest {
 	const route = routes?.[index - 1];
 	if (route === undefined) return request;
 	return {
 		...request,
-		...(route.target !== undefined ? { connection: route.target } : {}),
+		...(route.connection !== undefined ? { connection: route.connection } : {}),
 		...(route.model !== undefined ? { model: route.model } : {}),
 	};
 }
@@ -412,7 +412,7 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 	const sharedAgent = str(args.agent) ?? "coder";
 	const sharedModel = str(args.model);
 	const sharedNode = str(args.node);
-	const sharedTarget = str(args.connection);
+	const sharedConnection = str(args.connection);
 	return tasks.map((item) => {
 		const record = isRecord(item) ? item : {};
 		const view: DispatchPlanTaskView = {
@@ -442,8 +442,8 @@ function taskViews(args: Record<string, unknown>): DispatchPlanTaskView[] {
 		if (model !== undefined) view.model = model;
 		const node = str(record.node) ?? sharedNode;
 		if (node !== undefined) view.node = node;
-		const target = str(record.connection) ?? sharedTarget;
-		if (target !== undefined) view.connection = target;
+		const connection = str(record.connection) ?? sharedConnection;
+		if (connection !== undefined) view.connection = connection;
 		const failover = failoverModeOf(record.failover) ?? failoverModeOf(args.failover);
 		if (failover !== undefined) view.failover = failover;
 		const rawCandidates = "allowedCandidates" in record ? record.allowedCandidates : args.allowedCandidates;
@@ -521,7 +521,7 @@ function renderPlanText(
 	}
 	for (const [index, task] of tasks.entries()) {
 		const model = task.model !== undefined ? ` model=${safeField(task.model)}` : "";
-		const target = task.connection !== undefined ? ` connection=${safeField(task.connection)}` : "";
+		const connection = task.connection !== undefined ? ` connection=${safeField(task.connection)}` : "";
 		const node = ` node=${safeField(task.node ?? "local")}${
 			task.nodeKind !== undefined ? ` kind=${task.nodeKind}` : ""
 		}${task.nodeHost !== undefined ? ` host=${safeField(task.nodeHost)}` : ""}`;
@@ -534,7 +534,7 @@ function renderPlanText(
 				? ""
 				: ` posture=${routing.posture} maxCostUsd=${routing.maxCostUsd ?? "none"} deadlineMs=${routing.deadlineMs ?? "none"} minimumQuality=${routing.minimumQuality ?? "none"} locality=${routing.locality}`;
 		lines.push(
-			`  ${index + 1}.${role} agent=${safeField(task.agent)}${target}${model}${node}${failover}${routingText} task_bytes=${Buffer.byteLength(task.task, "utf8")} task_sha256=${sha256Hex(task.task)} task_preview=${JSON.stringify(safeField(task.task, false, true))}`,
+			`  ${index + 1}.${role} agent=${safeField(task.agent)}${connection}${model}${node}${failover}${routingText} task_bytes=${Buffer.byteLength(task.task, "utf8")} task_sha256=${sha256Hex(task.task)} task_preview=${JSON.stringify(safeField(task.task, false, true))}`,
 		);
 		if (task.council !== undefined) {
 			lines.push(

@@ -1226,7 +1226,7 @@ test("economics fold once: unknown history survives, cuts reconcile, a run's agg
 	covered.additive.marginalCharge = { currency: "USD", amount: zero };
 	euro.additive.marginalCharge = { currency: "USD", amount: zero };
 	euro.additive.energy.cost = { currency: "EUR", amount: { kind: "estimated", value: 0.1, method: "power-time" } };
-	const cut = { role: "worker", model: "fixture/alpha", target: "fixture" };
+	const cut = { role: "worker", model: "fixture/alpha", connection: "fixture" };
 	const attempt = (attemptId: string) => ({ kind: "attempt" as const, attemptId, callId: `call_${attemptId}` });
 	const folded = foldEconomy([
 		{ ref: attempt("a"), at: "2026-10-05T10:00:00.000Z", settled: false, economics: callEconomicsOf(null), cut },

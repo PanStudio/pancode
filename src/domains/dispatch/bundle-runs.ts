@@ -165,7 +165,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			runJournal: RunTelemetryJournal | undefined;
 			terminal: ResolvedTerminalReason | undefined;
 			timing: RunPhaseMarks;
-			targetOutcomeRecorded?: boolean;
+			connectionOutcomeRecorded?: boolean;
 			terminalEventEmitted?: boolean;
 			assignmentCompleted?: boolean;
 		},
@@ -192,7 +192,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			await flushRunFeed(envelope.id);
 			// Finalization failed before the assignment settled; its slot must not stay held (#428).
 			if (!state.assignmentCompleted) rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
-			if (!state.targetOutcomeRecorded) {
+			if (!state.connectionOutcomeRecorded) {
 				recordConnectionOutcome(
 					envelope.id,
 					run.connectionId,

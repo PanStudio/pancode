@@ -56,9 +56,9 @@ export async function attachClientMcpServers(
 }
 
 export function routingSnapshot(options: PancodeAcpServerOptions): AcpRoutingSnapshot {
-	const route = options.routing?.() ?? { target: null, model: null };
+	const route = options.routing?.() ?? { connection: null, model: null };
 	return {
-		target: safeConfiguredIdentifier(route.target, ACP_MAX_CONNECTION_ID_BYTES),
+		connection: safeConfiguredIdentifier(route.connection, ACP_MAX_CONNECTION_ID_BYTES),
 		model: safeConfiguredIdentifier(route.model, ACP_MAX_MODEL_ID_BYTES),
 	};
 }
@@ -81,8 +81,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			const sessionCwd = scope.guards.canonicalSessionCwd(request.cwd);
 			const clientMcpServers = parseClientMcpServers(request.mcpServers, true);
 			const route = routingSnapshot(options);
-			const createInput: { cwd: string; target?: string; model?: string } = { cwd: sessionCwd };
-			if (route.target !== null) createInput.target = route.target;
+			const createInput: { cwd: string; connection?: string; model?: string } = { cwd: sessionCwd };
+			if (route.connection !== null) createInput.connection = route.connection;
 			if (route.model !== null) createInput.model = route.model;
 			await attachClientMcpServers(options, clientMcpServers, ceiling);
 			let meta: SessionMeta | undefined;
@@ -99,14 +99,14 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			}
 			options.chat.resetForSession?.(null);
 			const autonomy = options.autonomy?.() ?? DEFAULT_AUTONOMY_LEVEL;
-			const boundTarget = safeConfiguredIdentifier(meta?.connection ?? route.target, ACP_MAX_CONNECTION_ID_BYTES);
+			const boundConnection = safeConfiguredIdentifier(meta?.connection ?? route.connection, ACP_MAX_CONNECTION_ID_BYTES);
 			const boundModel = safeConfiguredIdentifier(meta?.model ?? route.model, ACP_MAX_MODEL_ID_BYTES);
 			const session: AcpServerSession = {
 				id,
 				cwd: sessionCwd,
 				autonomy,
 				autonomySource: "settings",
-				target: boundTarget,
+				connection: boundConnection,
 				model: boundModel,
 				thinkingLevel: options.settings?.read().thinkingLevel ?? "off",
 				createdAt: meta?.createdAt ?? new Date().toISOString(),
@@ -120,7 +120,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			const ceilingEcho = scope.guards.applySessionCeiling(session);
 			scope.commands.announceCommands(id);
 			scope.telemetry.bind(false);
-			await scope.config.listTargetModels(session.target);
+			await scope.config.listConnectionModels(session.connection);
 			scope.config.refreshThinkingOption(session);
 			const opened = {
 				sessionId: id,
@@ -361,7 +361,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				cwd: scope.canonicalCwd,
 				autonomy,
 				autonomySource: "settings",
-				target: safeConfiguredIdentifier(recordedRoute.target, ACP_MAX_CONNECTION_ID_BYTES),
+				connection: safeConfiguredIdentifier(recordedRoute.connection, ACP_MAX_CONNECTION_ID_BYTES),
 				model: safeConfiguredIdentifier(recordedRoute.model, ACP_MAX_MODEL_ID_BYTES),
 				thinkingLevel: options.settings?.read().thinkingLevel ?? "off",
 				createdAt: stored.createdAt,

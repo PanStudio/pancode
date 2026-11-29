@@ -120,7 +120,7 @@ async function interopInspectSnapshot(now: () => number = Date.now): Promise<Int
 		const decisionStale = decision !== null && record.decidedFingerprint !== record.fingerprint;
 		const modes = peerModeCapabilities(kind, record, {
 			configuredAcp: isConfigured,
-			configuredTargets: settings.connections,
+			configuredConnections: settings.connections,
 			paneAvailable: null,
 		});
 		const adoption = adoptionStates(kind.id, record.inventory);

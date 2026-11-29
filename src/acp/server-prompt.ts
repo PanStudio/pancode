@@ -53,7 +53,7 @@ function promptResponse(
 			[ACP_USAGE_META_KEY]: fullUsage ? usage : compactUsage(usage),
 			[ACP_TURN_META_KEY]: {
 				...(active.model ? { model: active.model } : {}),
-				...(active.target ? { connection: active.target } : {}),
+				...(active.connection ? { connection: active.connection } : {}),
 				...(active.ttftMs !== undefined ? { ttftMs: active.ttftMs } : {}),
 				// A rate over less than RATE_MIN_WINDOW_MS of generation measured the delivery, not the model, so it is left out.
 				...(active.generationMs !== undefined && active.generationMs >= RATE_MIN_WINDOW_MS && active.timedOutputTokens
@@ -105,7 +105,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 			throw new AcpRequestError(-32602, "this agent does not accept image blocks", { code: "invalid_params" });
 		// Check the same credential authority as the runtime, without resolving or
 		// echoing a secret. Desktop services do not inherit a terminal's API keys.
-		const connectionId = routingSnapshot(options).target;
+		const connectionId = routingSnapshot(options).connection;
 		const connection = connectionId ? options.providers?.getConnection(connectionId) : undefined;
 		const runtime = connection ? options.providers?.getRuntime(connection.runtime) : undefined;
 		if (

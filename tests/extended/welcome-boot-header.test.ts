@@ -101,7 +101,7 @@ function workspace(over: Record<string, unknown> = {}): unknown {
 interface BannerOptions {
 	preload?: string;
 	statuses?: unknown[];
-	target?: string | undefined;
+	connection?: string | undefined;
 	model?: string | undefined;
 	workspace?: unknown;
 	pancodeMd?: "ok" | "stale" | "none" | "malformed";
@@ -124,7 +124,7 @@ function banner(options: BannerOptions = {}) {
 			({
 				interface: { ...DEFAULT_SETTINGS.interface, outputDetail: "detailed" },
 				chat: {
-					connection: "target" in options ? options.target : "dynamo",
+					connection: "connection" in options ? options.connection : "dynamo",
 					model: "model" in options ? options.model : "qwen3.8-27b",
 					thinkingLevel: "off",
 				},
@@ -242,7 +242,7 @@ test("a target with no model and no default is unset, not ready", () => {
 });
 
 test("no target and no model names the route, not the context", () => {
-	const lines = rows(banner({ statuses: [], target: undefined, model: undefined, pancodeMd: "none" }), 80);
+	const lines = rows(banner({ statuses: [], connection: undefined, model: undefined, pancodeMd: "none" }), 80);
 	ok(actionLine(lines).includes("/config connects a model"), actionLine(lines));
 	ok(!actionLine(lines).includes("/context init"), "route faults outrank context guidance");
 });
@@ -371,7 +371,7 @@ test("escape sequences in untrusted target and project preload are neutralized t
 const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 	["ready", {}],
 	["unprobed", { statuses: [status({ health: health("unknown") })] }],
-	["unset", { statuses: [], target: undefined, model: undefined }],
+	["unset", { statuses: [], connection: undefined, model: undefined }],
 	[
 		"down",
 		{ statuses: [status({ available: false, reason: "x", health: health("down", "ECONNREFUSED 127.0.0.1:1234") })] },
@@ -391,7 +391,7 @@ const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 					},
 				}),
 			],
-			target: "hpc-gateway-北京-cluster",
+			connection: "hpc-gateway-北京-cluster",
 			model: "deepseek-ai/DeepSeek-Coder-V2.5-Instruct-0724-fp8-长上下文",
 			workspace: workspace({
 				cwd: "/tmp/研究/実験-データ/very-long-project-directory-name-for-overflow",
@@ -405,7 +405,7 @@ const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 			statuses: [
 				status({ connection: { id: "lab-🧪", defaultModel: "modél-👩‍🔬-v2", runtime: "lmstudio", wireModels: [] } }),
 			],
-			target: "lab-🧪",
+			connection: "lab-🧪",
 			model: "modél-👩‍🔬-v2",
 			workspace: workspace({ cwd: "/tmp/projécts/🧬-genome-🔬-pipeline", branch: "main-🚀" }),
 		},

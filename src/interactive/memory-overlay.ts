@@ -379,7 +379,7 @@ export class MemoryOverlayView implements Component, GrowableBody {
 					`Last decision: ${status.lastDecision ?? "none"}`,
 					...(status.route
 						? [
-								`Route: ${status.route.target ?? "unset"}/${status.route.model ?? "unset"}`,
+								`Route: ${status.route.connection ?? "unset"}/${status.route.model ?? "unset"}`,
 								`Route source: ${status.route.source}`,
 							]
 						: []),

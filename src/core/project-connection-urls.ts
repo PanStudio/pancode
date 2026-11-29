@@ -119,13 +119,13 @@ export function markProjectConnection(
 }
 
 /** Mark entries of a snapshot as the user's own, so a copy that lost its origin is never confused with them. */
-export function markUserConnections(targets: ReadonlyArray<object>): void {
-	for (const target of targets) markUser(target);
+export function markUserConnections(connections: ReadonlyArray<object>): void {
+	for (const connection of connections) markUser(connection);
 }
 
 // Hidden from equality and serialization, so settings compare and save as before; spread copies drop it and fail closed.
-function markUser(target: object): void {
-	Object.defineProperty(target, PROJECT_CONNECTION_ORIGIN, {
+function markUser(connection: object): void {
+	Object.defineProperty(connection, PROJECT_CONNECTION_ORIGIN, {
 		value: USER_CONNECTION,
 		configurable: true,
 		writable: true,
@@ -133,18 +133,19 @@ function markUser(target: object): void {
 }
 
 /** The origin `markProjectConnection` gave this entry, else null. */
-export function projectConnectionOrigin(target: object): ProjectConnectionOrigin | null {
-	const origin = (target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN];
+export function projectConnectionOrigin(connection: object): ProjectConnectionOrigin | null {
+	const origin = (connection as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN];
 	return typeof origin === "object" && origin !== null ? (origin as ProjectConnectionOrigin) : null;
 }
 
 /** Copy the layer origins of `from`'s targets onto a structured clone of them, matched by position and id. */
 export function keepConnectionOrigins(from: ReadonlyArray<{ id: string }>, to: ReadonlyArray<{ id: string }>): void {
-	for (const [index, target] of to.entries()) {
+	for (const [index, connection] of to.entries()) {
 		const source = from[index];
-		const origin = source?.id === target.id ? (source as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] : undefined;
-		if (origin === USER_CONNECTION) markUser(target);
-		else if (origin !== undefined) (target as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
+		const origin =
+			source?.id === connection.id ? (source as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] : undefined;
+		if (origin === USER_CONNECTION) markUser(connection);
+		else if (origin !== undefined) (connection as Record<symbol, unknown>)[PROJECT_CONNECTION_ORIGIN] = origin;
 	}
 }
 

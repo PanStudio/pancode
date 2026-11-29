@@ -72,8 +72,8 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			const workerRuntime = parsed.flags.get("--runtime");
 			if (typeof workerRuntime === "string") options.workerRuntime = workerRuntime;
 
-			const target = parsed.flags.get("--connection");
-			if (typeof target === "string") options.target = target;
+			const connection = parsed.flags.get("--connection");
+			if (typeof connection === "string") options.connection = connection;
 			if (parsed.flags.has("--worktree")) options.worktree = true;
 			if (parsed.flags.has("--read-only")) options.readOnly = true;
 
@@ -152,7 +152,7 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 							...(ctx.getAgentRoleFacts ? { getAgentRoleFacts: ctx.getAgentRoleFacts } : {}),
 							io: ctx.io,
 							notice: ctx.notice,
-							runtimeForTarget: (id) => ctx.providers.getConnection(id)?.runtime ?? null,
+							runtimeForConnection: (id) => ctx.providers.getConnection(id)?.runtime ?? null,
 							bus: ctx.bus,
 							...(ctx.submitOperatorNote ? { submitOperatorNote: ctx.submitOperatorNote } : {}),
 							...standingLimits(ctx),

@@ -10,7 +10,7 @@ import { THINKING_LEVELS } from "./types/capability-flags.js";
 
 export interface ResolveModelOptions {
 	use?: "chat";
-	preferTarget?: string;
+	preferConnection?: string;
 }
 
 export interface ResolvedModelRef {
@@ -75,7 +75,7 @@ function globToRegExp(glob: string): RegExp {
 }
 
 interface CandidateRef {
-	target: string;
+	connection: string;
 	model: string;
 	full: string;
 	chatEligible: boolean;
@@ -96,7 +96,7 @@ function collectCandidates(providers: ProvidersContract): CandidateRef[] {
 				| { releaseDate?: string; release_date?: string }
 				| undefined;
 			out.push({
-				target: status.connection.id,
+				connection: status.connection.id,
 				model,
 				full: key,
 				dateMs: modelDateMs(candidate.createdAt) ?? modelDateMs(catalog?.releaseDate ?? catalog?.release_date),
@@ -119,7 +119,7 @@ function matchCandidates(base: string, candidates: CandidateRef[], exact = true)
 	const slash = base.indexOf("/");
 	if (slash !== -1) {
 		const target = lower.slice(0, slash);
-		const scoped = candidates.filter((candidate) => candidate.target.toLowerCase() === target);
+		const scoped = candidates.filter((candidate) => candidate.connection.toLowerCase() === target);
 		if (scoped.length > 0) {
 			candidates = scoped;
 			base = base.slice(slash + 1);
@@ -145,10 +145,10 @@ function buildResult(
 	options: ResolveModelOptions,
 	familyPattern = false,
 ): ResolveModelResult {
-	if (options.preferTarget !== undefined) {
+	if (options.preferConnection !== undefined) {
 		candidates = [
-			...candidates.filter((candidate) => candidate.target === options.preferTarget),
-			...candidates.filter((candidate) => candidate.target !== options.preferTarget),
+			...candidates.filter((candidate) => candidate.connection === options.preferConnection),
+			...candidates.filter((candidate) => candidate.connection !== options.preferConnection),
 		];
 	}
 	const first = candidates[0];
@@ -156,18 +156,18 @@ function buildResult(
 		return { ref: null, error: `no models match pattern "${pattern}"` };
 	}
 	// Preserve the active target and unrelated-family ordering when ranking dates (#416).
-	const preferred = first.target === options.preferTarget ? options.preferTarget : undefined;
+	const preferred = first.connection === options.preferConnection ? options.preferConnection : undefined;
 	const family =
 		modelFamilyForId(first.model) ??
 		(familyPattern
 			? (candidates
-					.filter((candidate) => preferred === undefined || candidate.target === preferred)
+					.filter((candidate) => preferred === undefined || candidate.connection === preferred)
 					.map((candidate) => modelFamilyForId(candidate.model))
 					.find((candidate) => candidate !== null) ?? null)
 			: null);
 	const familyMatches = candidates.filter(
 		(candidate) =>
-			(preferred === undefined || candidate.target === preferred) &&
+			(preferred === undefined || candidate.connection === preferred) &&
 			family !== null &&
 			modelFamilyForId(candidate.model) === family,
 	);
@@ -176,7 +176,7 @@ function buildResult(
 		first,
 	);
 	const newest = familyMatches.length > 1 && chosen.dateMs !== null;
-	const ref: ResolvedModelRef = { connection: chosen.target, model: chosen.model };
+	const ref: ResolvedModelRef = { connection: chosen.connection, model: chosen.model };
 	if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
 	const result: ResolveModelResult = { ref };
 	if (candidates.length > 1) {
@@ -237,11 +237,11 @@ export function resolveModelReference(
 		? matchCandidates(base, eligible, false)
 		: allMatches.filter((candidate) => options.use !== "chat" || candidate.chatEligible);
 	if (options.use === "chat" && matches.length === 0) {
-		const targets = [...new Set(allMatches.map((candidate) => candidate.target))];
-		if (targets.length > 0) {
+		const connections = [...new Set(allMatches.map((candidate) => candidate.connection))];
+		if (connections.length > 0) {
 			return {
 				ref: null,
-				error: `pattern "${base}" matched ${targets.length === 1 ? "connection" : "connections"} ${targets.join(", ")}, but ${targets.length === 1 ? "it is" : "they are"} not chat-eligible; chat needs a loaded HTTP runtime with chat enabled`,
+				error: `pattern "${base}" matched ${connections.length === 1 ? "connection" : "connections"} ${connections.join(", ")}, but ${connections.length === 1 ? "it is" : "they are"} not chat-eligible; chat needs a loaded HTTP runtime with chat enabled`,
 			};
 		}
 	}

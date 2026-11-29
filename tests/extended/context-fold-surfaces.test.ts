@@ -27,9 +27,9 @@ import {
 } from "../harness/openai-compat-fixture.js";
 
 function mockChat(settings: SettingsDocument): Section {
-	const target = (settings.connections as Section[]).find((entry) => entry.id === "mock-chat");
-	if (!target) throw new Error("no mock-chat target seeded");
-	return target;
+	const connection = (settings.connections as Section[]).find((entry) => entry.id === "mock-chat");
+	if (!connection) throw new Error("no mock-chat target seeded");
+	return connection;
 }
 
 /**

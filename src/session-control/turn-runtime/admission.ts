@@ -217,7 +217,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		if (observationTracing())
 			traceObservation("actor-input", {
 				sessionId: deps.sessionId?.() ?? null,
-				target: scope.localRuntime.connectionId,
+				connection: scope.localRuntime.connectionId,
 				model: scope.localRuntime.wireModelId,
 				window: view.effectiveWindow,
 				inputTokens: input,

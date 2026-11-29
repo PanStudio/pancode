@@ -136,7 +136,7 @@ export function createPromptsBundle(
 			playbooks: [],
 			mcpServers: [],
 			peers: [],
-			peerTargets: [],
+			peerConnections: [],
 		};
 		try {
 			const skills = resourcesDomain()?.skills(cwd).items ?? [];
@@ -180,7 +180,7 @@ export function createPromptsBundle(
 				record,
 				configuredAcp: configured.has(record.kind),
 			}));
-			snapshot.peerTargets = (config()?.get().connections ?? []).map(({ id, runtime }) => ({ id, runtime }));
+			snapshot.peerConnections = (config()?.get().connections ?? []).map(({ id, runtime }) => ({ id, runtime }));
 		} catch {
 			// An unreadable report lists no peers; /interop shows the agents and why.
 		}
@@ -702,7 +702,7 @@ interface CatalogSnapshot {
 	playbooks: CatalogEntry[];
 	mcpServers: string[];
 	peers: Array<{ record: InteropAgentRecord; configuredAcp: boolean }>;
-	peerTargets: Array<{ id: string; runtime: string }>;
+	peerConnections: Array<{ id: string; runtime: string }>;
 }
 
 /**
@@ -719,14 +719,15 @@ function readyPeerLines(catalogs: CatalogSnapshot, inputs: SessionPromptInputs):
 		if (!kind || !(PANE_PEER_IDS as ReadonlyArray<string>).includes(kind.id)) return [];
 		const modes = peerModeCapabilities(kind, record, {
 			configuredAcp,
-			configuredTargets: catalogs.peerTargets,
+			configuredConnections: catalogs.peerConnections,
 			paneAvailable: names.has("panes"),
 		});
 		if (!modes.some((mode) => mode.mode === "pane" && mode.status === "ready")) return [];
-		const target = modes.find((mode) => mode.mode === "headless" && mode.status !== "unavailable")?.connectionIds?.[0];
+		const connection = modes.find((mode) => mode.mode === "headless" && mode.status !== "unavailable")
+			?.connectionIds?.[0];
 		const reach = [
 			`panes(action="handoff", peer="${kind.id}")`,
-			...(target !== undefined && names.has("dispatch") ? [`dispatch with connection="${target}"`] : []),
+			...(connection !== undefined && names.has("dispatch") ? [`dispatch with connection="${connection}"`] : []),
 		];
 		return [`- ${kind.id}: ${reach.join(", or ")}`];
 	});

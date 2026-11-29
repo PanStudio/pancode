@@ -590,7 +590,7 @@ describe("skill tool surface lifetime", () => {
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers: context.getContract("providers") as ProvidersContract,
-			knownTargets: () => new Set([connection.id]),
+			knownConnections: () => new Set([connection.id]),
 			session,
 			readSessionEntries: entries,
 			toolRegistry: registry,

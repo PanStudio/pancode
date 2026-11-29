@@ -90,7 +90,7 @@ for (const api of ["openai-completions", "ollama-native"]) {
 			const loop = createChatLoop({
 				getSettings: () => settings,
 				providers,
-				knownTargets: () => new Set(["local"]),
+				knownConnections: () => new Set(["local"]),
 				createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 					const handle = createEngineAgent(options);
 					handle.agent.prompt = async (text: unknown) => {

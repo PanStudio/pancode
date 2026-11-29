@@ -31,7 +31,14 @@ import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const CONFIG: SafetyJudgeConfig = { enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] };
+const CONFIG: SafetyJudgeConfig = {
+	enabled: true,
+	connection: "local",
+	model: "m",
+	environment: [],
+	allow: [],
+	deny: [],
+};
 const UNRECOGNIZED = "./scripts/sync-assets --all";
 
 function answer(verdict: "allow" | "block", rule: string, reason: string): string {

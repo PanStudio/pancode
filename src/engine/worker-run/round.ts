@@ -94,7 +94,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 			offer.kind === "not-offered"
 				? {
 						code: "model_unavailable",
-						target: input.connection.id,
+						connection: input.connection.id,
 						requested: input.wireModelId,
 						available: offer.available,
 					}

@@ -21,14 +21,14 @@ export function resumedSessionRoute(
 	meta: { connection: string | null; model: string | null },
 	entries: ReadonlyArray<SessionEntry>,
 ): ResumedRoute {
-	let target = meta.connection ?? null;
+	let connection = meta.connection ?? null;
 	let model = meta.model ?? null;
 	let thinkingLevel: ThinkingLevel | undefined;
 	let thinkingSelection: ThinkingLevel | undefined;
 	for (const entry of entries) {
 		if (entry.kind === "modelChange") {
 			if (entry.connection.length === 0 || entry.modelId.length === 0) continue;
-			target = entry.connection;
+			connection = entry.connection;
 			model = entry.modelId;
 			continue;
 		}
@@ -39,10 +39,10 @@ export function resumedSessionRoute(
 			thinkingSelection = THINKING_LEVELS.find((candidate) => candidate === entry.requestedThinkingLevel);
 		}
 	}
-	if (thinkingLevel === undefined) return { target, model };
+	if (thinkingLevel === undefined) return { connection, model };
 	return thinkingSelection === undefined
-		? { target, model, thinkingLevel }
-		: { target, model, thinkingLevel, thinkingSelection };
+		? { connection, model, thinkingLevel }
+		: { connection, model, thinkingLevel, thinkingSelection };
 }
 
 /** What restoring a resumed session's route reads and writes; the composition root supplies each. */
@@ -101,7 +101,7 @@ export function restoreResumedSessionRoute(
 			effective.connection &&
 			effective.model &&
 			runtimeId &&
-			(effective.connection !== recorded.target || effective.model !== recorded.model)
+			(effective.connection !== recorded.connection || effective.model !== recorded.model)
 		) {
 			session.appendEntry({
 				kind: "modelChange",

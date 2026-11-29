@@ -49,7 +49,7 @@ export function launchSessionId(session: SessionContract | undefined, settings: 
 	const { connection, model } = settings.chat;
 	return session.create({
 		cwd: process.cwd(),
-		...(connection ? { target: connection } : {}),
+		...(connection ? { connection: connection } : {}),
 		...(model ? { model } : {}),
 	}).id;
 }

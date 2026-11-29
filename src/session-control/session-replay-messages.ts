@@ -54,7 +54,7 @@ const MAX_REPLAY_TEXT_CHARS = 20_000;
  */
 export interface RehydrateChatPanelOptions {
 	/** The target the session opened on, until the ledger records a route change. */
-	routeTarget?: string;
+	routeConnection?: string;
 	/** Unprojected ledger for verifying historical skill receipts after eviction projection. */
 	skillContextEntries?: ReadonlyArray<SessionEntry>;
 	/**

@@ -53,7 +53,7 @@ export interface EconomyContribution {
 	settled: boolean;
 	/** The seat's debit its runtime reported (`call.settled` `billing.nanoAiu`); a known one wins over the estimate. */
 	reportedNanoAiu?: Fact<number>;
-	cut: { role: string; model: string; target: string };
+	cut: { role: string; model: string; connection: string };
 }
 
 export interface EconomyFoldOptions {
@@ -301,7 +301,7 @@ export function foldEconomy(
 		total,
 		fees,
 		cash: { currencies, unknownCount, display: renderCash(currencies, unknownCount) },
-		groups: { role: cut("role"), model: cut("model"), connection: cut("target"), pool },
+		groups: { role: cut("role"), model: cut("model"), connection: cut("connection"), pool },
 		references: [...references.values()].sort((a, b) => a.referenceRowId.localeCompare(b.referenceRowId)),
 		sources: {
 			attempts: contributions.filter(({ ref }) => ref.kind === "attempt").length,

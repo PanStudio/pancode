@@ -406,7 +406,7 @@ function attemptLines(entry: WorkerEntryState, width: number): string[] {
 		index === 0
 			? []
 			: railLines(
-					`${ATTEMPT}failed over ${GLYPH.next} attempt ${index + 1} on ${attempt.targetLabel}${attempt.moveReason ? `: ${sanitizeCallTargetText(attempt.moveReason)}` : ""}`,
+					`${ATTEMPT}failed over ${GLYPH.next} attempt ${index + 1} on ${attempt.connectionLabel}${attempt.moveReason ? `: ${sanitizeCallTargetText(attempt.moveReason)}` : ""}`,
 					"warning",
 					width,
 				),

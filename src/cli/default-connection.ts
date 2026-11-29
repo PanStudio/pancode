@@ -92,14 +92,14 @@ export function classifyDefaultConnection(
 	const first = status.missing[0];
 	switch (first?.kind) {
 		case "runtime":
-			return { kind: "ineligible-runtime", connectionId: first.target, runtime: first.runtime };
+			return { kind: "ineligible-runtime", connectionId: first.connection, runtime: first.runtime };
 		case "model":
-			return { kind: "no-model", connectionId: first.target };
+			return { kind: "no-model", connectionId: first.connection };
 		default:
 			return {
 				kind: "missing-credential",
-				connectionId: status.route.target,
-				store: facts.connection?.credential?.provider ?? status.route.target,
+				connectionId: status.route.connection,
+				store: facts.connection?.credential?.provider ?? status.route.connection,
 			};
 	}
 }
@@ -123,9 +123,9 @@ export function describeVerdict(verdict: DefaultConnectionVerdict): string {
 		case "no-connection":
 			return "No model connection is configured.";
 		case "ineligible-runtime":
-			return describeMissing({ kind: "runtime", target: verdict.connectionId, runtime: verdict.runtime }).sentence;
+			return describeMissing({ kind: "runtime", connection: verdict.connectionId, runtime: verdict.runtime }).sentence;
 		case "no-model":
-			return describeMissing({ kind: "model", target: verdict.connectionId }).sentence;
+			return describeMissing({ kind: "model", connection: verdict.connectionId }).sentence;
 		default:
 			return "No usable default connection is configured.";
 	}
@@ -147,7 +147,7 @@ export function describeKeptChatRoute(
 	const model = settings.chat.model ?? connection?.defaultModel;
 	const missing = firstMissing(settings) ?? {
 		kind: "credential",
-		target: verdict.connectionId,
+		connection: verdict.connectionId,
 		provider: verdict.store,
 	};
 	return `Chat: ${verdict.connectionId}${model ? ` / ${model}` : ""} is unavailable. ${describeMissing(missing).sentence} Your saved chat route is kept.`;

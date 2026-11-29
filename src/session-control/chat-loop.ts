@@ -718,7 +718,7 @@ export interface CreateChatLoopDeps {
 	 * `settings.chat.target` surfaces a configuration error before
 	 * the agent is constructed.
 	 */
-	knownTargets: () => ReadonlySet<string>;
+	knownConnections: () => ReadonlySet<string>;
 	session?: SessionContract;
 	/**
 	 * Prompt compiler. When wired, the session system prompt is compiled once
@@ -944,7 +944,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 			const settings = deps.getSettings();
 			deps.session.create({
 				cwd: process.cwd(),
-				...(settings.chat.connection ? { target: settings.chat.connection } : {}),
+				...(settings.chat.connection ? { connection: settings.chat.connection } : {}),
 				...(settings.chat.model ? { model: settings.chat.model } : {}),
 			});
 		},

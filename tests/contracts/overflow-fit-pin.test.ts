@@ -292,7 +292,7 @@ function harness(
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => (session.current() ? session.readEntries() : []),
 		toolRegistry: registry,

@@ -595,10 +595,10 @@ describe("live budget adapter", () => {
 	});
 
 	it("drops the anchor when the target or the message projection changes", () => {
-		for (const change of ["target", "projection"] as const) {
+		for (const change of ["connection", "projection"] as const) {
 			const f = reconciledFixture();
 			strictEqual(f.context.refreshLiveBudget().inputSource, "anchored-plus-estimated-tail");
-			if (change === "target") f.runtime.connectionId = "mini";
+			if (change === "connection") f.runtime.connectionId = "mini";
 			if (change === "projection") f.runtime.agent.state.messages = [assistant("replayed")];
 			const view = f.context.refreshLiveBudget();
 			strictEqual(view.anchoredInputTokens, null, `${change} must invalidate the anchor`);

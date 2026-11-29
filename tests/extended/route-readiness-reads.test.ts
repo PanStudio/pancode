@@ -424,7 +424,7 @@ describe("contracts/route readiness reads", () => {
 					economics: run,
 					settled: true,
 					...(reportedNanoAiu ? { reportedNanoAiu } : {}),
-					cut: { role: "worker", model: "m", target: "t" },
+					cut: { role: "worker", model: "m", connection: "t" },
 				},
 			]).total;
 			return { accepted, marginalCharge, seatCredits };

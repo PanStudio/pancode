@@ -1111,7 +1111,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 		cwd,
 		autonomy: () => "default",
 		providers: providers.contract,
-		routing: () => ({ target: connection.id, model: "fake-model" }),
+		routing: () => ({ connection: connection.id, model: "fake-model" }),
 		setSessionRouting: (patch) => routed.push(patch),
 		chat: {
 			submit: async () => {},
@@ -2656,7 +2656,7 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: providers.contract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
 				state: options?.initialState as { messages: unknown[] },

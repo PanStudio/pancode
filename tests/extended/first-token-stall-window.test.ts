@@ -172,7 +172,7 @@ function fixture(mode: Mode, firstTokenDelayMs = 0, budget?: BudgetFixture, tier
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		bus: context.bus,
 		...(scheduling ? { scheduling } : {}),
 		...(budget?.headless ? { headless: true } : {}),

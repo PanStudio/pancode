@@ -104,7 +104,7 @@ export function safeSettingsProjection(snapshot: AcpSafeSettingsSnapshot): AcpSa
 	return {
 		settings: {
 			chat: {
-				connection: safeConfiguredIdentifier(snapshot.target, ACP_MAX_CONNECTION_ID_BYTES),
+				connection: safeConfiguredIdentifier(snapshot.connection, ACP_MAX_CONNECTION_ID_BYTES),
 				model: safeConfiguredIdentifier(snapshot.model, ACP_MAX_MODEL_ID_BYTES),
 				thinkingLevel,
 			},
@@ -142,7 +142,7 @@ export function modelSelectionErrorText(value: string, maxBytes: number): string
 }
 
 export function modelNotDeclared(
-	target: string | null,
+	connection: string | null,
 	model: string | undefined,
 	models: readonly string[],
 ): AcpRequestError {
@@ -153,7 +153,7 @@ export function modelNotDeclared(
 			code: "invalid_params",
 			modelSelection: {
 				code: "model_not_declared",
-				connectionId: target === null ? null : modelSelectionErrorText(target, ACP_MAX_CONNECTION_ID_BYTES),
+				connectionId: connection === null ? null : modelSelectionErrorText(connection, ACP_MAX_CONNECTION_ID_BYTES),
 				requestedModel: model === undefined ? null : modelSelectionErrorText(model, ACP_MAX_MODEL_ID_BYTES),
 				availableModels: models
 					.slice(0, ACP_CONNECTION_MODEL_LIMIT)
@@ -260,9 +260,9 @@ export const sessionThinking = (
 	model = session.model,
 	level = session.thinkingLevel,
 ) => {
-	if (!options.providers || !session.target || !model) return null;
+	if (!options.providers || !session.connection || !model) return null;
 	const resolved = resolveRuntimeConnection(options.providers, {
-		connectionId: session.target,
+		connectionId: session.connection,
 		wireModelId: model,
 		requestedThinkingLevel: level,
 		use: "orchestrator",
@@ -275,7 +275,7 @@ const sessionModelChoices = (
 	session: AcpServerSession,
 	current: string,
 ): string[] => {
-	const status = options.providers?.list().find((item) => item.connection.id === session.target);
+	const status = options.providers?.list().find((item) => item.connection.id === session.connection);
 	const models = status === undefined ? [] : safeConnectionModels(status);
 	if (!models.includes(current)) models.unshift(current);
 	return models.slice(0, ACP_CONNECTION_MODEL_LIMIT);
@@ -309,7 +309,7 @@ export const configOptions = (
 			// choosing a target as the model.
 			category: "_connection",
 			type: "select",
-			currentValue: session.target,
+			currentValue: session.connection,
 			options: options.providers
 				.list()
 				.filter((status) => status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime))
@@ -318,7 +318,7 @@ export const configOptions = (
 	}
 	if (session.model !== null) {
 		const models = sessionModelChoices(options, session, session.model);
-		const fallback = session.target === null ? undefined : listingFallbacks.get(session.target);
+		const fallback = session.connection === null ? undefined : listingFallbacks.get(session.connection);
 		optionsList.push({
 			id: "model",
 			name: "Model",

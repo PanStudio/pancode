@@ -351,7 +351,7 @@ function fixture(
 		...(refuseHandoffSkill ? { refuseHandoffSkill } : {}),
 		...(labelReferencedPaths ? { labelReferencedPaths } : {}),
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		...(initialMode === "tool" || initialMode === "guard" ? { toolRegistry: registry } : {}),
 		bus: context.bus,
@@ -848,7 +848,7 @@ it("a text-only route uses the vision sidecar while keeping the original image i
 		analyze: async (_images, question) => {
 			asked.push(question);
 			return {
-				target: "mini-vision",
+				connection: "mini-vision",
 				model: "MiniCPM-V-4.6",
 				images: [{ index: 1, description: "A white pixel" }],
 				answer: "white",
@@ -884,7 +884,7 @@ it("an image-only submission asks the sidecar for a description", { timeout: 15_
 		analyze: async (_images, prompt) => {
 			question = prompt;
 			return {
-				target: "mini-vision",
+				connection: "mini-vision",
 				model: "MiniCPM-V-4.6",
 				images: [{ index: 1, description: "a pixel" }],
 				answer: "a pixel",

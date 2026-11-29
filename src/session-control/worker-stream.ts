@@ -54,7 +54,7 @@ export { boundSettledText } from "../domains/telemetry/worker-progress.js";
 
 export interface WorkerAttempt {
 	runId: string;
-	targetLabel: string;
+	connectionLabel: string;
 	/** Why the attempt left the route before it, including the alternates it skipped. */
 	moveReason?: string;
 	outcome?: string;
@@ -386,7 +386,7 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 				delete existing.result;
 				existing.attempts.push({
 					runId,
-					targetLabel: workerConnectionLabel(runtime),
+					connectionLabel: workerConnectionLabel(runtime),
 					...(payload.routeMove !== undefined ? { moveReason: payload.routeMove.reason } : {}),
 				});
 				assignmentByRun.set(runId, assignmentId);
@@ -417,7 +417,7 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 				...(payload.budget === undefined
 					? {}
 					: { toolCallLimit: payload.budget.effective.ceiling ?? payload.budget.effective.toolCalls }),
-				attempts: [{ runId, targetLabel: workerConnectionLabel(runtime) }],
+				attempts: [{ runId, connectionLabel: workerConnectionLabel(runtime) }],
 				pending: true,
 				...(payload.council !== undefined ? { council: { ...payload.council } } : {}),
 				...(payload.parentToolCallId !== undefined ? { parentToolCallId: payload.parentToolCallId } : {}),

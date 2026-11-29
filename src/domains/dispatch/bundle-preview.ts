@@ -313,7 +313,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 			connections.workerDefault,
 			connections.workerProfiles,
 			connections.agentBindings,
-			connections.targetOrder,
+			connections.connectionOrder,
 			providers,
 		);
 		assertWorkerContextRequest(req, connection.runtime.kind === "http");

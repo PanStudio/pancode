@@ -703,7 +703,7 @@ describe("ask_user tool", () => {
 			getSettings: () => settings,
 			getAutonomy: () => "default",
 			providers: context.getContract("providers") as ProvidersContract,
-			knownTargets: () => new Set([connection.id]),
+			knownConnections: () => new Set([connection.id]),
 			session,
 			bus: context.bus,
 			readSessionEntries: () => entries,

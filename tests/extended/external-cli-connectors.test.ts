@@ -110,7 +110,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		} as InteropAgentRecord;
 		const modes = peerModeCapabilities(kind, record, {
 			configuredAcp: true,
-			configuredTargets: [{ id: "codex-peer", runtime: "codex-cli" }],
+			configuredConnections: [{ id: "codex-peer", runtime: "codex-cli" }],
 			paneAvailable: false,
 		});
 		equal(modes.find((mode) => mode.mode === "acp")?.status, "unavailable");
@@ -120,7 +120,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 			{ ...record, adapter: "unknown" },
 			{
 				configuredAcp: true,
-				configuredTargets: [],
+				configuredConnections: [],
 				paneAvailable: null,
 			},
 		);
@@ -134,7 +134,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const agyModes = peerModeCapabilities(
 			agyKind,
 			{ ...record, kind: "antigravity", binary: "/usr/bin/agy" },
-			{ configuredAcp: true, configuredTargets: [], paneAvailable: true },
+			{ configuredAcp: true, configuredConnections: [], paneAvailable: true },
 		);
 		equal(agyModes.find((mode) => mode.mode === "pane")?.status, "ready");
 		equal(agyModes.find((mode) => mode.mode === "pane")?.command, "/panes peer antigravity <brief>");
@@ -143,7 +143,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const copilotModes = peerModeCapabilities(
 			copilotKind,
 			{ ...record, kind: "copilot", binary: "/usr/bin/copilot" },
-			{ configuredAcp: false, configuredTargets: [], paneAvailable: true },
+			{ configuredAcp: false, configuredConnections: [], paneAvailable: true },
 		);
 		equal(
 			copilotModes.find((mode) => mode.mode === "pane"),
@@ -152,7 +152,7 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 		const parsed = parseSlashCommand("/run --connection codex-peer --worktree coder Fix parser");
 		equal(parsed.kind, "run");
 		if (parsed.kind === "run") {
-			equal(parsed.options.target, "codex-peer");
+			equal(parsed.options.connection, "codex-peer");
 			equal(parsed.options.worktree, true);
 		}
 	});
@@ -174,11 +174,11 @@ describe("PanCode external CLI connectors", { skip: process.platform === "win32"
 						};
 					},
 				},
-				runtimeForTarget: () => "codex-cli",
+				runtimeForConnection: () => "codex-cli",
 				notice: (_level: string, message: string) => notices.push(message),
 				io: {},
 			} as unknown as Parameters<typeof handleRun>[2],
-			{ target: "codex-peer", worktree: true },
+			{ connection: "codex-peer", worktree: true },
 		);
 		const captured = requested as Record<string, unknown> | null;
 		ok(captured);

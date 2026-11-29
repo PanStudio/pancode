@@ -137,7 +137,7 @@ describe("production compaction controls", () => {
 			discoveredModelsSource: "probe",
 			probeCapabilities: null,
 		}));
-		const authTargets: string[] = [];
+		const authConnections: string[] = [];
 		const auth = { available: true };
 		const response: {
 			fail: boolean;
@@ -159,13 +159,13 @@ describe("production compaction controls", () => {
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => null,
 			auth: {
-				resolveForConnection: async (target: { id: string }) => {
-					authTargets.push(target.id);
-					return { available: auth.available, apiKey: `${target.id}-key` };
+				resolveForConnection: async (connection: { id: string }) => {
+					authConnections.push(connection.id);
+					return { available: auth.available, apiKey: `${connection.id}-key` };
 				},
 			},
 		} as unknown as ProvidersContract;
-		const state = startSession({ cwd: scratch.dir, target: settings.chat.connection, model: settings.chat.model });
+		const state = startSession({ cwd: scratch.dir, connection: settings.chat.connection, model: settings.chat.model });
 		let leaf: string | null = null;
 		function addHistory(label = "history") {
 			for (let i = 0; i < 6; i++)
@@ -271,7 +271,7 @@ describe("production compaction controls", () => {
 			providers,
 			statuses,
 			runtime,
-			authTargets,
+			authConnections,
 			calls,
 			state,
 			addHistory,
@@ -317,7 +317,7 @@ describe("production compaction controls", () => {
 			bus,
 			getSettings: () => f.settings,
 			providers: f.providers,
-			knownTargets: () => new Set(["chat-target", "summary-target"]),
+			knownConnections: () => new Set(["chat-target", "summary-target"]),
 			session: f.session,
 			readSessionEntries: f.entries,
 			autoCompact: f.run,
@@ -533,7 +533,7 @@ describe("production compaction controls", () => {
 		const loop = createChatLoop({
 			getSettings: () => f.settings,
 			providers: f.providers,
-			knownTargets: () => new Set(["chat-target", "summary-target"]),
+			knownConnections: () => new Set(["chat-target", "summary-target"]),
 			session: f.session,
 			readSessionEntries: f.entries,
 			autoCompact: f.run,
@@ -598,7 +598,7 @@ describe("production compaction controls", () => {
 				bus,
 				getSettings: () => f.settings,
 				providers: f.providers,
-				knownTargets: () => new Set(["chat-target", "summary-target"]),
+				knownConnections: () => new Set(["chat-target", "summary-target"]),
 				session: f.session,
 				readSessionEntries: f.entries,
 				autoCompact: f.run,
@@ -2203,7 +2203,7 @@ describe("production compaction controls", () => {
 		strictEqual(f.calls[0]?.baseUrl, "https://summary.invalid/v1");
 		strictEqual(f.calls[0]?.apiKey, "summary-target-key");
 		deepStrictEqual(f.calls[0]?.headers, { "x-route": "summary" });
-		deepStrictEqual(f.authTargets, ["summary-target"]);
+		deepStrictEqual(f.authConnections, ["summary-target"]);
 		const connection = f.statuses[1]?.connection;
 		ok(connection);
 		const key = canonicalEndpointKey(connection);
@@ -2285,7 +2285,7 @@ describe("production compaction controls", () => {
 				return true;
 			});
 			strictEqual(f.calls.length, 0);
-			strictEqual(f.authTargets.length, 0);
+			strictEqual(f.authConnections.length, 0);
 		});
 	}
 	for (const invalid of ["unavailable", "external", "worker-only", "no-chat", "auth"] as const) {
@@ -2344,7 +2344,7 @@ describe("production compaction controls", () => {
 				return true;
 			});
 			strictEqual(f.calls.length, 0);
-			strictEqual(f.authTargets.length, 0);
+			strictEqual(f.authConnections.length, 0);
 		});
 	}
 	it("names the configured prompt path without terminal controls or directional formatting", async () => {
@@ -2356,7 +2356,7 @@ describe("production compaction controls", () => {
 			return true;
 		});
 		strictEqual(f.calls.length, 0);
-		strictEqual(f.authTargets.length, 0);
+		strictEqual(f.authConnections.length, 0);
 	});
 	it("bounds the displayed path when a configured filename is oversized", async () => {
 		const f = fixture();
@@ -2380,7 +2380,7 @@ describe("production compaction controls", () => {
 		await f.run();
 		strictEqual(f.calls[0]?.systemPrompt, text);
 		strictEqual(f.calls[0]?.apiKey, "pancode-local-target");
-		strictEqual(f.authTargets.length, 0);
+		strictEqual(f.authConnections.length, 0);
 	});
 	it("releases endpoint capacity on a stream error and persists no checkpoint", async () => {
 		const f = fixture();

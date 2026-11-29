@@ -33,7 +33,7 @@ it("lets the main agent ask an explicit image question through the configured si
 				strictEqual(images.length, 1);
 				strictEqual(images[0]?.mimeType, "image/png");
 				return {
-					target: "mini-vision",
+					connection: "mini-vision",
 					model: "MiniCPM-V-4.6",
 					images: [{ index: 1, description: "One pixel" }],
 					answer: "A pixel",
@@ -75,7 +75,7 @@ it("advertises the explicit image question behind gateway only when a sidecar is
 			configured: () => true,
 			label: () => "MiniCPM-V-4.6",
 			analyze: async () => ({
-				target: "mini-vision",
+				connection: "mini-vision",
 				model: "MiniCPM-V-4.6",
 				images: [{ index: 1, description: "pixel" }],
 				answer: "pixel",

@@ -145,7 +145,7 @@ it("a recorded faux session splits each turn's input by source, summing to the c
 				ruleIds: [],
 			}),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		createAgent: (options) => createEngineAgent(options),
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
 		prompts: {

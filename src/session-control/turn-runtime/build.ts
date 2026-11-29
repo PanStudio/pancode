@@ -29,14 +29,14 @@ import { createStallWatchdog } from "./watchdog.js";
 export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean }): AgentRuntime | null {
 	const { deps, state, persistence } = rt;
 
-	const connection = rt.readTarget();
+	const connection = rt.readConnection();
 	if (!connection) return null;
-	const targetSettings = JSON.stringify(connection.connection);
-	const sameTargetSettings = rt.runtimeTargetSettings === targetSettings;
+	const connectionSettings = JSON.stringify(connection.connection);
+	const sameConnectionSettings = rt.runtimeConnectionSettings === connectionSettings;
 	// Preflight and the wire budget share the session's effective settings,
 	// including overrides that never reach the saved providers snapshot.
 	setGlobalDefaultMaxOutputTokens(deps.getSettings().chat.maxOutputTokens);
-	if (!deps.knownTargets().has(connection.connection.id)) {
+	if (!deps.knownConnections().has(connection.connection.id)) {
 		throw new TurnAdmissionError(
 			`[PanCode] orchestrator connection=${connection.connection.id} unknown. Run \`pancode connections\` to see configured connections.`,
 			"connection-unknown",
@@ -51,7 +51,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		state.runtime &&
 		state.runtime.connectionId === connection.connection.id &&
 		state.runtime.runtimeId === connection.runtime.id &&
-		sameTargetSettings &&
+		sameConnectionSettings &&
 		state.runtime.wireModelId === connection.wireModelId
 	) {
 		// Same target+runtime+model. Settings may still have moved
@@ -88,7 +88,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		state.runtime &&
 		state.runtime.connectionId === connection.connection.id &&
 		state.runtime.runtimeId === connection.runtime.id &&
-		sameTargetSettings &&
+		sameConnectionSettings &&
 		state.runtime.wireModelId !== connection.wireModelId
 	) {
 		const nextModel = rt.synthesizeModel(connection);
@@ -123,7 +123,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		initialThinkingLevel,
 		tools,
 		priorMessages,
-		targetSettings,
+		connectionSettings,
 		hadPriorRuntime,
 		options,
 	});
@@ -136,14 +136,14 @@ interface AgentBuildInputs {
 	readonly initialThinkingLevel: ChatLoopConnection["runtimeResolution"]["effectiveThinkingLevel"];
 	readonly tools: ReturnType<typeof resolveAgentTools>;
 	readonly priorMessages: AgentMessage[];
-	readonly targetSettings: string;
+	readonly connectionSettings: string;
 	readonly hadPriorRuntime: boolean;
 	readonly options: { silent?: boolean } | undefined;
 }
 
 function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): AgentRuntime | null {
 	const { deps, state, persistence } = rt;
-	const { connection, model, initialThinkingLevel, tools, priorMessages, targetSettings, hadPriorRuntime, options } =
+	const { connection, model, initialThinkingLevel, tools, priorMessages, connectionSettings, hadPriorRuntime, options } =
 		inputs;
 
 	const gatewaySessionId = connection.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
@@ -272,7 +272,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	});
 
 	state.runtime = localRuntime;
-	rt.runtimeTargetSettings = targetSettings;
+	rt.runtimeConnectionSettings = connectionSettings;
 	// Append a modelChange marker only when this rebuild replaces a prior
 	// runtime, which is the cross-target swap case (mid-session change of
 	// target or runtime id). On the initial build, the session header's

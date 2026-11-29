@@ -109,7 +109,7 @@ export interface NativeAttemptState {
 	identity: ReturnType<typeof detectRunIdentity>;
 	resolveFinal: (receipt: RunResult) => void;
 	rejectFinal: (error: unknown) => void;
-	targetOutcomeRecorded?: boolean;
+	connectionOutcomeRecorded?: boolean;
 	terminalEventEmitted?: boolean;
 	assignmentCompleted?: boolean;
 }

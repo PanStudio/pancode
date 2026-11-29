@@ -27,7 +27,14 @@ import type {
 } from "../../src/domains/system-one/types.js";
 import { createJudgeScreen, onJudgeDestination } from "../../src/entry/safety-judge-host.js";
 
-const CONFIG: SafetyJudgeConfig = { enabled: true, target: "judge", model: "m", environment: [], allow: [], deny: [] };
+const CONFIG: SafetyJudgeConfig = {
+	enabled: true,
+	connection: "judge",
+	model: "m",
+	environment: [],
+	allow: [],
+	deny: [],
+};
 
 const SUBJECT: SafetyJudgeSubject = {
 	tool: "bash",

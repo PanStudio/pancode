@@ -197,7 +197,7 @@ export interface RouteInfo {
 	readonly name: string;
 	readonly kind?: EngineKind;
 	readonly profile?: ProfileId;
-	readonly target?: string;
+	readonly connection?: string;
 	readonly model?: string | null;
 	/** What one request to this route may fill, for a caller that must fit an ask before making it. */
 	readonly windowTokens?: number | null;

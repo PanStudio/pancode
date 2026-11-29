@@ -31,7 +31,7 @@ import {
 	REPORT_TRIGGERS,
 } from "./vocabulary.js";
 
-export type IdentityKind = "user" | "host" | "project" | "branch" | "remote" | "target";
+export type IdentityKind = "user" | "host" | "project" | "branch" | "remote" | "connection";
 export type MaskKind = "secret" | "path" | "url" | "email" | "ip" | IdentityKind;
 
 /** What this machine knows about itself and would not want in a public issue. */
@@ -42,7 +42,7 @@ export interface LocalIdentity {
 	paths: string[];
 	/** Full git remote URLs. */
 	remotes: string[];
-	/** Whole-word names: user, host, project, branch, remote owner and repository, target id. */
+	/** Whole-word names: user, host, project, branch, remote owner and repository, connection id. */
 	names: Array<{ value: string; kind: IdentityKind }>;
 }
 
@@ -71,7 +71,7 @@ const PLACEHOLDER: Readonly<Record<Exclude<MaskKind, "secret">, string>> = {
 	project: "<project>",
 	branch: "<branch>",
 	remote: "<remote>",
-	target: "<target>",
+	connection: "<connection>",
 };
 
 const PUBLIC_GIT_HOSTS: ReadonlySet<string> = new Set(["github.com", "gitlab.com", "bitbucket.org", "codeberg.org"]);
@@ -456,9 +456,10 @@ export async function localIdentity(
 	add("project", basename(workspace));
 
 	for (const connection of settings.connections ?? []) {
-		add("target", connection.id);
-		const targetHost = connection.url ? hostOf(connection.url) : null;
-		if (targetHost && !/^[\d.]+$/u.test(targetHost) && !targetHost.startsWith("[")) add("host", targetHost);
+		add("connection", connection.id);
+		const connectionHost = connection.url ? hostOf(connection.url) : null;
+		if (connectionHost && !/^[\d.]+$/u.test(connectionHost) && !connectionHost.startsWith("["))
+			add("host", connectionHost);
 	}
 	let packageRoot: string | null = null;
 	try {

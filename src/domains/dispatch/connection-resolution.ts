@@ -65,7 +65,7 @@ export interface ResolvedConnection {
 }
 
 interface WorkerConnectionConfig {
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
 }
@@ -78,7 +78,7 @@ interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
 	workerProfiles: WorkerProfileMap;
 	agentBindings: WorkerAgentBindingMap;
-	targetOrder: string[];
+	connectionOrder: string[];
 }
 
 interface ConnectionResolutionSuccess {
@@ -97,12 +97,12 @@ type ConnectionResolutionAttempt = ConnectionResolutionSuccess | ConnectionResol
 interface RouteSelection {
 	label: string;
 	connectionId: string | null;
-	selectedWorkerTarget: WorkerConnectionConfig | null;
+	selectedWorkerConnection: WorkerConnectionConfig | null;
 	problem: string | null;
 }
 
 interface BestAvailableWorker {
-	workerTarget: WorkerConnectionConfig;
+	workerConnection: WorkerConnectionConfig;
 	status: ConnectionStatus;
 	order: number;
 	healthRank: number;
@@ -224,7 +224,7 @@ export function explicitToolCapability(
 export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
 	const workerDefault = settings?.fleet?.default
 		? {
-				target: settings.fleet.default.connection ?? null,
+				connection: settings.fleet.default.connection ?? null,
 				model: settings.fleet.default.model ?? null,
 				thinkingLevel: (settings.fleet.default.thinkingLevel ?? "off") as ThinkingLevel,
 			}
@@ -232,7 +232,7 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 	const workerProfiles: WorkerProfileMap = {};
 	for (const [name, profile] of Object.entries(settings?.fleet?.profiles ?? {})) {
 		workerProfiles[name] = {
-			target: profile.connection ?? null,
+			connection: profile.connection ?? null,
 			model: profile.model ?? null,
 			thinkingLevel: (profile.thinkingLevel ?? "off") as ThinkingLevel,
 		};
@@ -243,8 +243,8 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 		const profile = profileName.trim();
 		if (id.length > 0 && profile.length > 0) agentBindings[id] = profile;
 	}
-	const targetOrder = settings?.connections?.map((connection) => connection.id) ?? [];
-	return { workerDefault, workerProfiles, agentBindings, targetOrder };
+	const connectionOrder = settings?.connections?.map((connection) => connection.id) ?? [];
+	return { workerDefault, workerProfiles, agentBindings, connectionOrder };
 }
 
 function pickCapabilityMatchedWorker(
@@ -256,16 +256,19 @@ function pickCapabilityMatchedWorker(
 ): WorkerConnectionConfig | null {
 	if ((!required || required.length === 0) && !runtimeId) return null;
 	if (
-		workerDefault?.target &&
-		(!runtimeId || runtimeIdForConnection(providers, workerDefault.target) === runtimeId) &&
-		supportsRequiredCapabilities(capabilityInfoForModel(providers, workerDefault.target, workerDefault.model), required)
+		workerDefault?.connection &&
+		(!runtimeId || runtimeIdForConnection(providers, workerDefault.connection) === runtimeId) &&
+		supportsRequiredCapabilities(
+			capabilityInfoForModel(providers, workerDefault.connection, workerDefault.model),
+			required,
+		)
 	) {
 		return workerDefault;
 	}
 	for (const profile of Object.values(workerProfiles)) {
-		if (!profile.target) continue;
-		if (runtimeId && runtimeIdForConnection(providers, profile.target) !== runtimeId) continue;
-		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, profile.target, profile.model), required)) {
+		if (!profile.connection) continue;
+		if (runtimeId && runtimeIdForConnection(providers, profile.connection) !== runtimeId) continue;
+		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, profile.connection, profile.model), required)) {
 			return profile;
 		}
 	}
@@ -309,13 +312,13 @@ export function requiredCapabilityFailureDetail(
 
 function pickBestAvailableWorker(
 	providers: ProvidersContract,
-	targetOrder: ReadonlyArray<string>,
+	connectionOrder: ReadonlyArray<string>,
 	required: ReadonlyArray<string> | undefined,
 	runtimeId: string | undefined,
 	selectedModel: string | null,
 	selectedThinkingLevel: ThinkingLevel,
 ): BestAvailableWorker | null {
-	const orderById = new Map(targetOrder.map((id, index) => [id, index]));
+	const orderById = new Map(connectionOrder.map((id, index) => [id, index]));
 	const statuses = providers.list();
 	const candidates: BestAvailableWorker[] = [];
 	for (const [index, status] of statuses.entries()) {
@@ -329,13 +332,13 @@ function pickBestAvailableWorker(
 		if (capabilities?.chat !== true) continue;
 		if (!supportsRequiredCapabilities(capabilities, required)) continue;
 		candidates.push({
-			workerTarget: {
-				target: status.connection.id,
+			workerConnection: {
+				connection: status.connection.id,
 				model: wireModelId,
 				thinkingLevel: selectedThinkingLevel,
 			},
 			status,
-			order: orderById.get(status.connection.id) ?? targetOrder.length + index,
+			order: orderById.get(status.connection.id) ?? connectionOrder.length + index,
 			healthRank: healthRankForBestAvailable(status),
 		});
 	}
@@ -352,7 +355,7 @@ function resolveSelectedDispatchConnection(
 	req: DispatchRequest,
 	_recipe: AgentRecipe,
 	workerDefault: WorkerConnectionConfig | null,
-	selectedWorkerTarget: WorkerConnectionConfig | null,
+	selectedWorkerConnection: WorkerConnectionConfig | null,
 	providers: ProvidersContract,
 	connectionId: string,
 	routeWarning?: string,
@@ -389,9 +392,9 @@ function resolveSelectedDispatchConnection(
 			message: `dispatch: connection '${connectionId}' unavailable: ${statusProblem}`,
 		};
 	}
-	const matchingDefault = workerDefault?.target === connectionId ? workerDefault : null;
-	const fallbackWorkerTarget = selectedWorkerTarget ?? matchingDefault;
-	const requestedWireModelId = req.model ?? fallbackWorkerTarget?.model ?? connection.defaultModel;
+	const matchingDefault = workerDefault?.connection === connectionId ? workerDefault : null;
+	const fallbackWorkerConnection = selectedWorkerConnection ?? matchingDefault;
+	const requestedWireModelId = req.model ?? fallbackWorkerConnection?.model ?? connection.defaultModel;
 	if (!requestedWireModelId) {
 		return {
 			ok: false,
@@ -400,7 +403,7 @@ function resolveSelectedDispatchConnection(
 		};
 	}
 	const wireModelId = status ? canonicalizeWireModelId(status, requestedWireModelId) : requestedWireModelId;
-	const thinkingLevel = (req.thinkingLevel ?? fallbackWorkerTarget?.thinkingLevel ?? "off") as ThinkingLevel;
+	const thinkingLevel = (req.thinkingLevel ?? fallbackWorkerConnection?.thinkingLevel ?? "off") as ThinkingLevel;
 	const resolved = resolveRuntimeConnection(providers, {
 		connectionId,
 		wireModelId,
@@ -426,7 +429,7 @@ function resolveSelectedDispatchConnection(
 			message: `dispatch: admission denied: ${capabilityFailure}`,
 		};
 	}
-	const resolvedTarget: ResolvedConnection = {
+	const resolvedConnection: ResolvedConnection = {
 		connection,
 		runtime,
 		wireModelId,
@@ -437,10 +440,10 @@ function resolveSelectedDispatchConnection(
 		runtimeResolution: resolved.connection,
 		effectivePricing: resolveEffectivePricing(connection, runtime, wireModelId),
 	};
-	if (routeWarning) resolvedTarget.routeWarning = routeWarning;
+	if (routeWarning) resolvedConnection.routeWarning = routeWarning;
 	const resolutionWarnings = runtimeResolutionWarnings(resolved.diagnostics);
-	if (resolutionWarnings.length > 0) resolvedTarget.resolutionWarnings = resolutionWarnings;
-	return { ok: true, connection: resolvedTarget };
+	if (resolutionWarnings.length > 0) resolvedConnection.resolutionWarnings = resolutionWarnings;
+	return { ok: true, connection: resolvedConnection };
 }
 
 function profileRouteSelection(agentId: string, profileName: string, workerProfiles: WorkerProfileMap): RouteSelection {
@@ -449,22 +452,22 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 		return {
 			label: `agent ${agentId} profile ${profileName}`,
 			connectionId: null,
-			selectedWorkerTarget: null,
+			selectedWorkerConnection: null,
 			problem: `fleet profile '${profileName}' not configured`,
 		};
 	}
-	if (!profile.target) {
+	if (!profile.connection) {
 		return {
 			label: `agent ${agentId} profile ${profileName}`,
 			connectionId: null,
-			selectedWorkerTarget: profile,
+			selectedWorkerConnection: profile,
 			problem: `fleet profile '${profileName}' has no connection`,
 		};
 	}
 	return {
 		label: `agent ${agentId} profile ${profileName}`,
-		connectionId: profile.target,
-		selectedWorkerTarget: profile,
+		connectionId: profile.connection,
+		selectedWorkerConnection: profile,
 		problem: null,
 	};
 }
@@ -475,18 +478,18 @@ export function resolveDispatchConnection(
 	workerDefault: WorkerConnectionConfig | null,
 	workerProfiles: WorkerProfileMap,
 	agentBindings: WorkerAgentBindingMap,
-	targetOrder: ReadonlyArray<string>,
+	connectionOrder: ReadonlyArray<string>,
 	providers: ProvidersContract,
 ): ResolvedConnection {
-	const explicitTarget = req.connection ?? null;
-	if (explicitTarget) {
+	const explicitConnection = req.connection ?? null;
+	if (explicitConnection) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by
 		// target and model) keeps that profile's thinking level; another route takes only the fleet default's (pc-rc2).
 		const profileName = req.workerProfile ?? agentBindings[req.agentId];
 		const profile = profileName === undefined ? undefined : workerProfiles[profileName];
 		const routeProfile =
 			profile !== undefined &&
-			profile.target === explicitTarget &&
+			profile.connection === explicitConnection &&
 			(req.model === undefined || profile.model === null || profile.model === req.model)
 				? profile
 				: null;
@@ -496,7 +499,7 @@ export function resolveDispatchConnection(
 			workerDefault,
 			routeProfile,
 			providers,
-			explicitTarget,
+			explicitConnection,
 		);
 		if (attempt.ok) return { ...attempt.connection, routeSource: "connection named in the call" };
 		throw new Error(attempt.message);
@@ -531,11 +534,11 @@ export function resolveDispatchConnection(
 			workerProfiles,
 			providers,
 		);
-		if (capabilityMatchedWorker?.target) {
+		if (capabilityMatchedWorker?.connection) {
 			selection = {
-				label: `capability/runtime matched connection ${capabilityMatchedWorker.target}`,
-				connectionId: capabilityMatchedWorker.target,
-				selectedWorkerTarget: capabilityMatchedWorker,
+				label: `capability/runtime matched connection ${capabilityMatchedWorker.connection}`,
+				connectionId: capabilityMatchedWorker.connection,
+				selectedWorkerConnection: capabilityMatchedWorker,
 				problem: null,
 			};
 			source = "fleet connection matching the required capabilities";
@@ -545,9 +548,9 @@ export function resolveDispatchConnection(
 	if (!selection) {
 		selection = {
 			label: "fleet default",
-			connectionId: workerDefault?.target ?? null,
-			selectedWorkerTarget: workerDefault,
-			problem: workerDefault?.target ? null : "not configured",
+			connectionId: workerDefault?.connection ?? null,
+			selectedWorkerConnection: workerDefault,
+			problem: workerDefault?.connection ? null : "not configured",
 		};
 	}
 
@@ -567,7 +570,7 @@ export function resolveDispatchConnection(
 			req,
 			recipe,
 			workerDefault,
-			selection.selectedWorkerTarget,
+			selection.selectedWorkerConnection,
 			providers,
 			selection.connectionId,
 		);
@@ -575,11 +578,11 @@ export function resolveDispatchConnection(
 		selection = { ...selection, problem: attempt.reason };
 	}
 
-	const selectedModel = req.model ?? selection.selectedWorkerTarget?.model ?? null;
-	const selectedThinkingLevel = (selection.selectedWorkerTarget?.thinkingLevel ?? "off") as ThinkingLevel;
+	const selectedModel = req.model ?? selection.selectedWorkerConnection?.model ?? null;
+	const selectedThinkingLevel = (selection.selectedWorkerConnection?.thinkingLevel ?? "off") as ThinkingLevel;
 	const fallback = pickBestAvailableWorker(
 		providers,
-		targetOrder,
+		connectionOrder,
 		req.requiredCapabilities,
 		req.workerRuntime,
 		selectedModel,
@@ -592,7 +595,7 @@ export function resolveDispatchConnection(
 			req,
 			recipe,
 			workerDefault,
-			fallback.workerTarget,
+			fallback.workerConnection,
 			providers,
 			fallback.status.connection.id,
 			warning,

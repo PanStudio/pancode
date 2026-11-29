@@ -310,7 +310,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 		delete catalogFields.thinkingLevelMap;
 	}
 	const pricing = input.connection.pricing === "free" ? FREE_RATES : input.connection.pricing;
-	const targetHeaders = input.connection.auth?.headers;
+	const connectionHeaders = input.connection.auth?.headers;
 	const model: Model<Api> & {
 		pancode?: { cache?: NonNullable<ConnectionDescriptor["cache"]>; mainThreadCacheRetention?: "long" };
 	} = {
@@ -352,7 +352,7 @@ export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput)
 					},
 				}),
 	};
-	const headers = { ...(input.defaultHeaders ?? {}), ...(builtin?.headers ?? {}), ...(targetHeaders ?? {}) };
+	const headers = { ...(input.defaultHeaders ?? {}), ...(builtin?.headers ?? {}), ...(connectionHeaders ?? {}) };
 	if (Object.keys(headers).length > 0) {
 		model.headers = headers;
 	}

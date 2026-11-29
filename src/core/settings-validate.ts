@@ -541,13 +541,13 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						}
 						issues.unknownKeys(memberPath, rawMember, ["label", "connection", "model", "thinkingLevel", "color", "agent"]);
 						const label = expectString(issues, `${memberPath}.label`, rawMember.label);
-						const target = expectString(issues, `${memberPath}.connection`, rawMember.connection);
+						const connection = expectString(issues, `${memberPath}.connection`, rawMember.connection);
 						if (label !== undefined && !COUNCIL_MEMBER_LABEL_PATTERN.test(label))
 							issues.add(`${memberPath}.label`, "expected [a-z][a-z0-9_-]{0,31}");
 						if (label !== undefined && labels.has(label)) issues.add(`${memberPath}.label`, "duplicate label");
 						if (label !== undefined) labels.add(label);
-						if (target !== undefined && !settings.connections.some((entry) => entry.id === target))
-							issues.add(`${memberPath}.connection`, `unknown connection '${target}'`);
+						if (connection !== undefined && !settings.connections.some((entry) => entry.id === connection))
+							issues.add(`${memberPath}.connection`, `unknown connection '${connection}'`);
 						const model =
 							rawMember.model === undefined ? undefined : expectString(issues, `${memberPath}.model`, rawMember.model);
 						const thinkingLevel =
@@ -562,10 +562,10 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 						const agent =
 							rawMember.agent === undefined ? undefined : expectString(issues, `${memberPath}.agent`, rawMember.agent);
 						if (agent === "auto") issues.add(`${memberPath}.agent`, "'auto' is not a council member agent");
-						if (label === undefined || target === undefined) continue;
+						if (label === undefined || connection === undefined) continue;
 						members.push({
 							label,
-							connection: target,
+							connection: connection,
 							...(model ? { model } : {}),
 							...(thinkingLevel ? { thinkingLevel } : {}),
 							...(color ? { color } : {}),

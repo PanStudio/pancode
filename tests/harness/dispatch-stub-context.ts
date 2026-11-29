@@ -58,8 +58,8 @@ export function dispatchStubContext(options: DispatchStubOptions = {}): DomainCo
 		defaultCapabilities: { ...EMPTY_CAPABILITIES, chat: true, tools: true },
 		synthesizeModel: () => ({ id: connection.defaultModel, provider: connection.runtime }) as never,
 	};
-	const statuses: ConnectionStatus[] = settings.connections.map((configuredTarget) => ({
-		connection: configuredTarget,
+	const statuses: ConnectionStatus[] = settings.connections.map((configuredConnection) => ({
+		connection: configuredConnection,
 		runtime,
 		available: true,
 		reason: "test",

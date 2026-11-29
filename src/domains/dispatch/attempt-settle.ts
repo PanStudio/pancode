@@ -45,7 +45,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 					runJournal: attempt.runJournal,
 					terminal: attempt.resolvedTerminal,
 					timing,
-					...(attempt.targetOutcomeRecorded ? { targetOutcomeRecorded: true } : {}),
+					...(attempt.connectionOutcomeRecorded ? { connectionOutcomeRecorded: true } : {}),
 					...(attempt.terminalEventEmitted ? { terminalEventEmitted: true } : {}),
 					...(attempt.assignmentCompleted ? { assignmentCompleted: true } : {}),
 				},

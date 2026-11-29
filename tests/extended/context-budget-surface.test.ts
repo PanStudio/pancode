@@ -452,7 +452,7 @@ describe("native budget inspection through the registered context tool", () => {
 		const chat = createChatLoop({
 			getSettings: () => f.settings,
 			providers: f.providers,
-			knownTargets: () => new Set(["fixture"]),
+			knownConnections: () => new Set(["fixture"]),
 			toolRegistry: registry,
 			createAgent: (options) => {
 				engines++;

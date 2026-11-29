@@ -65,7 +65,7 @@ async function peer(options: { wired?: boolean; stdio?: boolean; mcp?: McpCapabi
 		cwd,
 		...(options.mcp !== undefined ? { mcpCapabilities: options.mcp } : {}),
 		autonomy: () => "default",
-		routing: () => ({ target: null, model: null }),
+		routing: () => ({ connection: null, model: null }),
 		labelOperatorCommand: () => null,
 		...(wired
 			? {

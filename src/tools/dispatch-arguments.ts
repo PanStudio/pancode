@@ -249,8 +249,8 @@ function dispatchRequestFromArgs(
 		}
 		if (briefing.length > 0) request.briefing = briefing;
 	}
-	const target = stringArg(args, "connection");
-	if (target) request.connection = target;
+	const connection = stringArg(args, "connection");
+	if (connection) request.connection = connection;
 	const model = stringArg(args, "model");
 	if (model) request.model = model;
 	const continueRun = stringArg(args, "continue_run");
@@ -258,12 +258,12 @@ function dispatchRequestFromArgs(
 	const node = stringArg(args, "node");
 	if (node) request.node = node;
 	// Admission stamps the resolved tuple later, so this is the one place an unpinned request is visible.
-	if (!target && !model && !node) request.routeFree = true;
+	if (!connection && !model && !node) request.routeFree = true;
 	if (args.failover !== undefined || args.allowed_candidates !== undefined || args.allowedCandidates !== undefined) {
 		return { ok: false, message: "use routing.failover; model-authored candidate envelopes are not accepted" };
 	}
 	const routing = parseRoutingIntent(args.routing, {
-		...(target ? { connection: target } : {}),
+		...(connection ? { connection: connection } : {}),
 		...(model ? { model } : {}),
 		...(node ? { node } : {}),
 	});

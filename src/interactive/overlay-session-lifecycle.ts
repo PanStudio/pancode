@@ -106,14 +106,14 @@ export interface OverlaySessionLifecycle {
  * as two providers, one under the target id and one under the runtime name.
  */
 function sessionUsageDefaults(session: SessionContract): {
-	target?: string | null;
+	connection?: string | null;
 	model?: string | null;
 	sessionId?: string | null;
 	journalStateDir?: string;
 } {
 	const meta = session.current();
 	return {
-		target: meta?.connection ?? null,
+		connection: meta?.connection ?? null,
 		model: meta?.model ?? null,
 		sessionId: meta?.id ?? null,
 		...(meta ? { journalStateDir: pancodeStateDir() } : {}),

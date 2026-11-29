@@ -764,7 +764,7 @@ function replayEntries(
 	turns: ReadonlyArray<SessionEntry>,
 	options: RehydrateChatPanelOptions,
 ): void {
-	chatPanel.replayRoute?.(options.routeTarget ?? null);
+	chatPanel.replayRoute?.(options.routeConnection ?? null);
 	const pendingToolIds: string[] = [];
 	// The calls of replies the output limit cut off; their rows read as not run, as they did live (bt-39 a).
 	const cutOffToolIds = new Set<string>();

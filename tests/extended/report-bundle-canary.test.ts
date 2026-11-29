@@ -67,8 +67,8 @@ const HOST = "zqxhost";
 const PROJECT = "zqxproj";
 const OWNER = "zqxowner";
 const BRANCH = "zqxbranch";
-const TARGET = "zqxtarget";
-const CANARY_NAMES = [USER, HOST, PROJECT, OWNER, BRANCH, TARGET];
+const CONNECTION = "zqxconnection";
+const CANARY_NAMES = [USER, HOST, PROJECT, OWNER, BRANCH, CONNECTION];
 const IDENTITY: LocalIdentity = {
 	packageRoot: null,
 	paths: [`/home/${USER}`, `/home/${USER}/${PROJECT}`],
@@ -79,7 +79,7 @@ const IDENTITY: LocalIdentity = {
 		{ value: PROJECT, kind: "project" },
 		{ value: OWNER, kind: "remote" },
 		{ value: BRANCH, kind: "branch" },
-		{ value: TARGET, kind: "target" },
+		{ value: CONNECTION, kind: "connection" },
 	],
 };
 
@@ -92,7 +92,8 @@ const anonymize: Anonymize = (kind, value) =>
  * shapes a log line or an error carries them. Numbered, so a survivor names the field it was planted in.
  */
 let planted = 0;
-const prose = () => `${USER}@${HOST}:/home/${USER}/${PROJECT} on ${BRANCH} via ${TARGET} for ${OWNER} #${++planted}`;
+const prose = () =>
+	`${USER}@${HOST}:/home/${USER}/${PROJECT} on ${BRANCH} via ${CONNECTION} for ${OWNER} #${++planted}`;
 
 type Schema = Readonly<Record<string, unknown>>;
 const asSchema = (value: unknown): Schema =>
@@ -214,10 +215,10 @@ test("a projected record still matches its event's schema under every report pro
 			}
 	}
 	deepStrictEqual(broken, []);
-	const hit = (path: string): CanaryHit => ({ member: "report.json", kind: "target", event: null, path });
+	const hit = (path: string): CanaryHit => ({ member: "report.json", kind: "connection", event: null, path });
 	match(
 		canaryRefusal([hit("environment.model")], undefined, { modelsKept: true }),
-		/a model id contains this machine's target name, in report\.json\.environment\.model; build it again with --anonymize-models/u,
+		/a model id contains this machine's connection name, in report\.json\.environment\.model; build it again with --anonymize-models/u,
 	);
 	match(canaryRefusal([hit("environment.model")]), /This is a PanCode bug/u);
 	match(
@@ -257,14 +258,16 @@ test("no canary survives projection of a structural object under any profile (R-
 						pattern: `^${USER}$`,
 						examples: [prose()],
 					},
-					[BRANCH]: { type: TARGET, const: OWNER },
+					[BRANCH]: { type: CONNECTION, const: OWNER },
 				},
 				required: [`/home/${USER}/${PROJECT}`, BRANCH],
 			},
 		}),
 		config: () => ({
-			defaultTarget: TARGET,
-			targets: [{ id: TARGET, url: `http://${HOST}.lab:8000/v1`, lmstudio: { models: { [`${USER}-finetune`]: {} } } }],
+			defaultConnection: CONNECTION,
+			connections: [
+				{ id: CONNECTION, url: `http://${HOST}.lab:8000/v1`, lmstudio: { models: { [`${USER}-finetune`]: {} } } },
+			],
 			workspace: `/home/${USER}/${PROJECT}`,
 			[`${OWNER}-custom`]: prose(),
 		}),
@@ -373,9 +376,9 @@ test("a target or project named with product vocabulary is not a leak; a private
 		paths: ["/srv/work/project"],
 		remotes: [],
 		names: [
-			{ value: "copilot", kind: "target" },
+			{ value: "copilot", kind: "connection" },
 			{ value: "project", kind: "project" },
-			{ value: "lab-gpu", kind: "target" },
+			{ value: "lab-gpu", kind: "connection" },
 			{ value: "akougkas-notes", kind: "user" },
 		],
 	};
@@ -389,7 +392,7 @@ test("a target or project named with product vocabulary is not a leak; a private
 	try {
 		deepStrictEqual(
 			scan({
-				target: "copilot",
+				connection: "copilot",
 				fragment: "model.copilot-claude",
 				billing: { provider: "github-copilot" },
 				section: "project",
@@ -399,8 +402,8 @@ test("a target or project named with product vocabulary is not a leak; a private
 			[],
 		);
 		deepStrictEqual(
-			scan({ target: "lab-gpu", cwd: "/srv/work/project/src", user: "akougkas-notes", id: "inst_5f2c9a7e41b3d6f0" }),
-			["target", "cwd", "user", "id"],
+			scan({ connection: "lab-gpu", cwd: "/srv/work/project/src", user: "akougkas-notes", id: "inst_5f2c9a7e41b3d6f0" }),
+			["connection", "cwd", "user", "id"],
 		);
 	} finally {
 		rmSync(stateDir, { recursive: true, force: true });

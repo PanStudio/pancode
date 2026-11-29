@@ -236,7 +236,7 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		},
 		openModel: deps.openModel,
 		providers: deps.providers,
-		getChatTarget: () => deps.getSettings?.().chat.connection,
+		getChatConnection: () => deps.getSettings?.().chat.connection,
 		getChatModel: () => deps.getSettings?.().chat.model,
 		getFleetAgentProfiles: () => deps.getSettings?.().fleet.agentProfiles ?? {},
 		getAutonomy: () => deps.getSettings?.().safety.autonomy ?? "default",

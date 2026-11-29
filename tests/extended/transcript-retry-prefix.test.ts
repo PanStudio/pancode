@@ -350,7 +350,7 @@ test("a calibrated route's silent request is cut at the adaptive limit and leave
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		toolRegistry: registry,
 		middlewareToolChoice: toolChoice,
 		bus: context.bus,

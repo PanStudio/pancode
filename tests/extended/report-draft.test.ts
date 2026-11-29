@@ -166,12 +166,12 @@ test("the rendered block parses back to the draft's facts", () => {
 });
 
 test("a target named with product vocabulary is not masked in report text; a private target name is", () => {
-	const withTargets: LocalIdentity = {
+	const withConnections: LocalIdentity = {
 		...identity,
-		names: [...identity.names, { kind: "target", value: "copilot" }, { kind: "target", value: "lab-gpu" }],
+		names: [...identity.names, { kind: "connection", value: "copilot" }, { kind: "connection", value: "lab-gpu" }],
 	};
-	const { text } = scrubText("the copilot-sdk runtime on copilot failed, then lab-gpu did", withTargets);
-	strictEqual(text, "the copilot-sdk runtime on copilot failed, then <target> did");
+	const { text } = scrubText("the copilot-sdk runtime on copilot failed, then lab-gpu did", withConnections);
+	strictEqual(text, "the copilot-sdk runtime on copilot failed, then <connection> did");
 });
 
 test("a turn that ended normally names no stage", () => {

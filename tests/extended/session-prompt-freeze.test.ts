@@ -230,7 +230,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		// A posture update is committed against the persisted user turn, so that path needs a session.
 		const state =
 			options.resume?.state ??
-			(options.autonomy ? startSession({ cwd: process.cwd(), target: connection.id, model: "chat" }) : undefined);
+			(options.autonomy ? startSession({ cwd: process.cwd(), connection: connection.id, model: "chat" }) : undefined);
 		let leaf: string | null = options.resume?.leaf ?? null;
 		const session = state
 			? ({
@@ -254,7 +254,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				registerHook: () => {},
 				runHook: () => ({ effects: [], ruleIds: [] }),
 			} as unknown as MiddlewareContract,
-			knownTargets: () => new Set([connection.id]),
+			knownConnections: () => new Set([connection.id]),
 			createAgent: (options) => createEngineAgent(options),
 			prompts,
 			getMemorySection: () => memory.section,

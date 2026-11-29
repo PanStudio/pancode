@@ -35,7 +35,7 @@ export async function seedHistory(home: string, project: string, now = Date.now(
 				createdAt: at,
 				endedAt: row.ended ? at : null,
 				model: row.model,
-				target: row.model ? "fixture" : null,
+				connection: row.model ? "fixture" : null,
 				pancodeVersion: "0",
 				piMonoVersion: "0",
 				platform: "linux",

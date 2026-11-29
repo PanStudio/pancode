@@ -496,7 +496,7 @@ test("an escape the operator's words name still goes to the approval card unjudg
 	const session = (attends: boolean) => {
 		let consulted = 0;
 		const judge = createSafetyJudge({
-			config: () => ({ enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] }),
+			config: () => ({ enabled: true, connection: "local", model: "m", environment: [], allow: [], deny: [] }),
 			complete: async () => {
 				consulted += 1;
 				return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "Named." }) };
@@ -642,7 +642,7 @@ test("the judge reads the session's workspace and scratch roots by path, and a d
 	}
 	const prompts: Array<{ system: string; user: string }> = [];
 	const judge = createSafetyJudge({
-		config: () => ({ ...resolveSafetyJudgeConfig(DEFAULT_SETTINGS, cwd), target: "local" }),
+		config: () => ({ ...resolveSafetyJudgeConfig(DEFAULT_SETTINGS, cwd), connection: "local" }),
 		complete: async ({ system, user }) => {
 			prompts.push({ system, user });
 			return { text: JSON.stringify({ verdict: "allow", rule: "scratch", reason: "inside a scratch root" }) };
@@ -967,7 +967,7 @@ test("typed writes and edits to protected startup paths require operator approva
 	// Headless main session (no park listener) denies without consulting the judge; contained yolo also denies.
 	let judgedCalls = 0;
 	const judge = createSafetyJudge({
-		config: () => ({ enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] }),
+		config: () => ({ enabled: true, connection: "local", model: "m", environment: [], allow: [], deny: [] }),
 		complete: async () => {
 			judgedCalls += 1;
 			return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "ok" }) };

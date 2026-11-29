@@ -6,7 +6,7 @@ import { connectionCredentialKey, connectionRequiresAuth, envKeyCopyRef, type Ru
 /** What removing a target does to the credential it read. */
 export type ConnectionCredentialPlan =
 	| { action: "remove"; key: string }
-	| { action: "keep"; key: string; owner: { runtime: string } | { targets: ReadonlyArray<string> } };
+	| { action: "keep"; key: string; owner: { runtime: string } | { connections: ReadonlyArray<string> } };
 
 function credentialKeyOf(
 	connection: ConnectionDescriptor,
@@ -26,10 +26,10 @@ function ownKeyPlan(
 	if (key === null) return null;
 	const runtime = runtimes.find((entry) => (entry.oauthProviderId ?? entry.id) === key || entry.id === key);
 	if (runtime) return { action: "keep", key, owner: { runtime: runtime.id } };
-	const targets = remaining
+	const connections = remaining
 		.filter((connection) => connection.id !== removed.id && credentialKeyOf(connection, runtimes) === key)
 		.map((connection) => connection.id);
-	if (targets.length > 0) return { action: "keep", key, owner: { targets } };
+	if (connections.length > 0) return { action: "keep", key, owner: { connections } };
 	return { action: "remove", key };
 }
 
@@ -45,10 +45,10 @@ function envCopyPlan(
 	const variable = keyVariableOf(removed);
 	if (variable === null) return null;
 	const key = envKeyCopyRef(variable);
-	const targets = remaining
+	const connections = remaining
 		.filter((connection) => connection.id !== removed.id && keyVariableOf(connection) === variable)
 		.map((connection) => connection.id);
-	if (targets.length > 0) return { action: "keep", key, owner: { targets } };
+	if (connections.length > 0) return { action: "keep", key, owner: { connections } };
 	return { action: "remove", key };
 }
 
@@ -93,7 +93,7 @@ function applyOne(plan: ConnectionCredentialPlan, store: ConnectionCredentialSto
 		const owner =
 			"runtime" in plan.owner
 				? `it is the ${plan.owner.runtime} runtime's own key`
-				: `${plan.owner.targets.join(", ")} still ${plan.owner.targets.length === 1 ? "uses" : "use"} it`;
+				: `${plan.owner.connections.join(", ")} still ${plan.owner.connections.length === 1 ? "uses" : "use"} it`;
 		return `kept the stored key ${plan.key}: ${owner}`;
 	}
 	store.remove(plan.key);

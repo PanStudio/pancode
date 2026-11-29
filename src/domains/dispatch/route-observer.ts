@@ -112,7 +112,7 @@ function attemptEconomics(entry: RouteHistoryEntry): Omit<RouteAttemptEvidence, 
 			economics: runEconomicsOf(entry.facts),
 			settled: true,
 			...(entry.reportedNanoAiu ? { reportedNanoAiu: entry.reportedNanoAiu } : {}),
-			cut: { role: entry.route.executionRole, model: entry.route.modelId, target: entry.route.connectionId },
+			cut: { role: entry.route.executionRole, model: entry.route.modelId, connection: entry.route.connectionId },
 		},
 	]).total;
 	const folded = { marginalCharge, seatCredits };

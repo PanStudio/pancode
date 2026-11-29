@@ -62,7 +62,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				sessionUpdate: "config_option_update",
 				configOptions: configOptions(options, scope.listingFallbacks, session),
 			},
-			_meta: { [ACP_SESSION_META_KEY]: { connection: session.target, model: session.model } },
+			_meta: { [ACP_SESSION_META_KEY]: { connection: session.connection, model: session.model } },
 		});
 	};
 	/**
@@ -70,7 +70,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	 * capabilities, as `run` does, so the model choices and their thinking levels are the account's. The wait is the
 	 * provider probe's own timeout; a late listing still updates the session's options when it lands.
 	 */
-	const listTargetModels = async (connectionId: string | null): Promise<void> => {
+	const listConnectionModels = async (connectionId: string | null): Promise<void> => {
 		const providers = options.providers;
 		if (providers === undefined || connectionId === null) return;
 		const status = providers.list().find((item) => item.connection.id === connectionId);
@@ -101,7 +101,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		void probe.then((late) => {
 			if (late !== null) return;
 			scope.listingFallbacks.delete(connectionId);
-			for (const session of scope.sessions.values()) if (session.target === connectionId) notifyConfigOptions(session);
+			for (const session of scope.sessions.values()) if (session.connection === connectionId) notifyConfigOptions(session);
 		});
 	};
 	/**
@@ -110,14 +110,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	 */
 	const refreshThinkingOption = (session: AcpServerSession): void => {
 		const providers = options.providers;
-		const connectionId = session.target;
+		const connectionId = session.connection;
 		const runtime = providers?.list().find((item) => item.connection.id === connectionId)?.runtime;
 		if (!providers || connectionId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
 		const before = JSON.stringify(sessionThinking(options, session));
 		void providers.probeConnection(connectionId).then(
 			() => {
-				if (scope.sessions.get(session.id) !== session || session.target !== connectionId) return;
+				if (scope.sessions.get(session.id) !== session || session.connection !== connectionId) return;
 				if (JSON.stringify(sessionThinking(options, session)) !== before) notifyConfigOptions(session);
 			},
 			() => {},
@@ -182,7 +182,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 									isRecord(option) && typeof option.value === "string" ? [option.value] : [],
 								)
 							: [];
-					if (!models.includes(value)) throw modelNotDeclared(session.target, value, models);
+					if (!models.includes(value)) throw modelNotDeclared(session.connection, value, models);
 					if (session.model !== value) {
 						if (!options.setSessionRouting)
 							throw new AcpRequestError(-32601, "model selection is unavailable", { code: "method_not_found" });
@@ -194,8 +194,8 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				}
 				if (!options.setSessionRouting || !options.providers)
 					throw new AcpRequestError(-32601, "model selection is unavailable", { code: "method_not_found" });
-				const connection = request.configId === "connection" ? value : session.target;
-				if (request.configId === "connection" && connection !== session.target) await listTargetModels(connection);
+				const connection = request.configId === "connection" ? value : session.connection;
+				if (request.configId === "connection" && connection !== session.connection) await listConnectionModels(connection);
 				const status = options.providers.list().find((item) => item.connection.id === connection);
 				if (!connection || !status)
 					throw new AcpRequestError(-32602, "connection is not available", { code: "invalid_params" });
@@ -210,7 +210,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						: session.model && models.includes(session.model)
 							? session.model
 							: defaultModel;
-				if (!model || (!models.includes(model) && !(connection === session.target && model === session.model)))
+				if (!model || (!models.includes(model) && !(connection === session.connection && model === session.model)))
 					throw modelNotDeclared(connection, model, models);
 				try {
 					const selected = selectModel(
@@ -218,7 +218,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						{ connection, model, thinkingLevel: session.thinkingLevel },
 						(selected) => options.setSessionRouting?.(selected, scope.handshake.clientSurface),
 					);
-					session.target = selected.connection;
+					session.connection = selected.connection;
 					session.model = selected.model;
 					// The session keeps the level asked for; each model resolves what it does with it, shown as currentValue.
 				} catch (error) {
@@ -252,7 +252,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 					if (!options.setSessionRouting)
 						throw new AcpRequestError(-32601, "thinking selection is unavailable", { code: "method_not_found" });
 					const thinkingLevel =
-						thinking?.effectiveLevel ?? clampThinkingLevel(options.providers, session.target, session.model, requested);
+						thinking?.effectiveLevel ?? clampThinkingLevel(options.providers, session.connection, session.model, requested);
 					options.setSessionRouting({ thinkingLevel }, scope.handshake.clientSurface);
 					session.thinkingLevel = requested;
 					notifyConfigOptions(session);
@@ -306,14 +306,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						patch[key] = null;
 						break;
 					}
-					const target = requireBoundedClientString(value, key, ACP_MAX_CONNECTION_ID_BYTES);
-					if (options.providers?.getConnection(target) === null || options.providers === undefined) {
+					const connection = requireBoundedClientString(value, key, ACP_MAX_CONNECTION_ID_BYTES);
+					if (options.providers?.getConnection(connection) === null || options.providers === undefined) {
 						throw new AcpRequestError(-32602, "connection is not configured", {
 							code: "invalid_params",
 							reason: "connection-unknown",
 						});
 					}
-					patch[key] = target;
+					patch[key] = connection;
 					break;
 				}
 				case "chat.model":
@@ -335,9 +335,9 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			}
 		}
 		const current = options.settings.read();
-		const nextTarget = patch["chat.connection"] === undefined ? current.target : patch["chat.connection"];
+		const nextConnection = patch["chat.connection"] === undefined ? current.connection : patch["chat.connection"];
 		const nextModel = patch["chat.model"] === undefined ? current.model : patch["chat.model"];
-		if (nextTarget === null && nextModel !== null) {
+		if (nextConnection === null && nextModel !== null) {
 			throw new AcpRequestError(-32602, "model requires a configured connection", { code: "invalid_params" });
 		}
 		try {
@@ -349,7 +349,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 					patch["chat.model"] !== undefined ||
 					patch["chat.thinkingLevel"] !== undefined)
 			) {
-				session.target = committed.target;
+				session.connection = committed.connection;
 				session.model = committed.model;
 				session.thinkingLevel = committed.thinkingLevel;
 				notifyConfigOptions(session);
@@ -366,7 +366,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		if (options.providers === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
-		const targets: AcpSafeConnectionProjection[] = [];
+		const connections: AcpSafeConnectionProjection[] = [];
 		let budgetExhausted = false;
 		// Budget incrementally from the exact JSON representation. Re-serializing
 		// the growing full result for every one of up to 4,096 model ids turns a
@@ -377,13 +377,13 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			if (projected === null) continue;
 			const bounded: AcpSafeConnectionProjection = { ...projected, models: [] };
 			let boundedBytes = utf8Bytes(JSON.stringify(bounded));
-			const targetSeparatorBytes = targets.length > 0 ? 1 : 0;
-			if (budgetBytes + targetSeparatorBytes + boundedBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
+			const connectionSeparatorBytes = connections.length > 0 ? 1 : 0;
+			if (budgetBytes + connectionSeparatorBytes + boundedBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
 				budgetExhausted = true;
 				break;
 			}
-			targets.push(bounded);
-			budgetBytes += targetSeparatorBytes + boundedBytes;
+			connections.push(bounded);
+			budgetBytes += connectionSeparatorBytes + boundedBytes;
 			for (const model of projected.models) {
 				const candidateModels = [...bounded.models, model];
 				const resolved = resolveRuntimeConnection(options.providers, {
@@ -409,10 +409,10 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				boundedBytes = candidateBytes;
 			}
 			if (budgetExhausted) break;
-			if (targets.length === ACP_MAX_CONNECTIONS) break;
+			if (connections.length === ACP_MAX_CONNECTIONS) break;
 		}
 		return {
-			connections: targets,
+			connections: connections,
 			...(budgetExhausted ? { _meta: { [ACP_TRUNCATED_META_KEY]: true } } : {}),
 		};
 	});
@@ -434,7 +434,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			// records no health, so a cached answer read as unreachable on a working target.
 			const status = await options.providers.probeConnection(connectionId, { reasoning: false, fresh: true });
 			if (status === null) return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
-			for (const session of scope.sessions.values()) if (session.target === connectionId) notifyConfigOptions(session);
+			for (const session of scope.sessions.values()) if (session.connection === connectionId) notifyConfigOptions(session);
 			const reason = safeProbeReason(options.providers, status);
 			const latencyMs =
 				typeof status.health.latencyMs === "number" &&
@@ -448,7 +448,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
 		}
 	});
-	return { listTargetModels, refreshThinkingOption };
+	return { listConnectionModels, refreshThinkingOption };
 }
 
 export type AcpServerConfig = ReturnType<typeof createAcpServerConfig>;

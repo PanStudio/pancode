@@ -24,31 +24,31 @@ import { keepConnectionOrigins } from "./project-connection-urls.js";
 type SessionThinkingLevel = PancodeSettings["chat"]["thinkingLevel"];
 
 interface SessionRoutingConnection {
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	thinkingLevel: SessionThinkingLevel;
 }
 
 export interface SessionRoutingState {
 	orchestrator: SessionRoutingConnection;
-	background: Pick<SessionRoutingConnection, "target" | "model">;
+	background: Pick<SessionRoutingConnection, "connection" | "model">;
 	workersDefault: SessionRoutingConnection;
 	scope: string[];
 }
 
 export interface EffectiveMemoryRoute {
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	source: "dedicated" | "chat";
 }
 
 /** Keep an unset memory route live-bound to chat rather than pinning its boot-time model. */
 export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): EffectiveMemoryRoute {
-	const target = settings.context.memory.connection?.trim() || null;
+	const connection = settings.context.memory.connection?.trim() || null;
 	const model = settings.context.memory.model?.trim() || null;
-	return target === null && model === null
-		? { target: settings.chat.connection, model: settings.chat.model, source: "chat" }
-		: { target, model, source: "dedicated" };
+	return connection === null && model === null
+		? { connection: settings.chat.connection, model: settings.chat.model, source: "chat" }
+		: { connection, model, source: "dedicated" };
 }
 
 /**
@@ -58,7 +58,7 @@ export function resolveMemoryRoute(settings: Readonly<PancodeSettings>): Effecti
  */
 export interface RoutingPatch {
 	orchestrator?: Partial<SessionRoutingConnection>;
-	background?: Partial<Pick<SessionRoutingConnection, "target" | "model">>;
+	background?: Partial<Pick<SessionRoutingConnection, "connection" | "model">>;
 	workersDefault?: Partial<SessionRoutingConnection>;
 	scope?: string[];
 }
@@ -69,7 +69,7 @@ function connectionFrom(source: {
 	thinkingLevel: SessionThinkingLevel;
 }): SessionRoutingConnection {
 	return {
-		target: source.connection ?? null,
+		connection: source.connection ?? null,
 		model: source.model ?? null,
 		thinkingLevel: source.thinkingLevel ?? "off",
 	};
@@ -78,7 +78,7 @@ function connectionFrom(source: {
 export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRoutingState {
 	return {
 		orchestrator: connectionFrom(saved.chat),
-		background: { target: saved.context.memory.connection, model: saved.context.memory.model },
+		background: { connection: saved.context.memory.connection, model: saved.context.memory.model },
 		workersDefault: connectionFrom(saved.fleet.default),
 		scope: [...saved.chat.modelPicker.cycleSet],
 	};
@@ -92,12 +92,12 @@ export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRou
 export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: SessionRoutingState): PancodeSettings {
 	const view = structuredClone(saved) as PancodeSettings;
 	keepConnectionOrigins(saved.connections, view.connections);
-	view.chat.connection = routing.orchestrator.target;
+	view.chat.connection = routing.orchestrator.connection;
 	view.chat.model = routing.orchestrator.model;
 	view.chat.thinkingLevel = routing.orchestrator.thinkingLevel;
-	view.context.memory.connection = routing.background.target;
+	view.context.memory.connection = routing.background.connection;
 	view.context.memory.model = routing.background.model;
-	view.fleet.default.connection = routing.workersDefault.target;
+	view.fleet.default.connection = routing.workersDefault.connection;
 	view.fleet.default.model = routing.workersDefault.model;
 	view.fleet.default.thinkingLevel = routing.workersDefault.thinkingLevel;
 	view.chat.modelPicker.cycleSet = [...routing.scope];
@@ -166,7 +166,7 @@ export function createRoutingGestures(deps: RoutingGestureDeps): RoutingGestures
 		cycleScopedModel(direction): boolean {
 			const next = deps.nextScopedConnection(direction);
 			if (!next) return false;
-			deps.apply({ orchestrator: { target: next.connection, model: next.model } }, "session");
+			deps.apply({ orchestrator: { connection: next.connection, model: next.model } }, "session");
 			return true;
 		},
 	};
@@ -174,7 +174,7 @@ export function createRoutingGestures(deps: RoutingGestureDeps): RoutingGestures
 
 /** The route a session last recorded running on; see domains/session/resumed-route.ts. */
 export interface ResumedRoute {
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	/** Present when the session recorded its initial thinking level or a change. */
 	thinkingLevel?: SessionThinkingLevel;
@@ -206,13 +206,14 @@ export function planResumedRouting(
 ): ResumedRoutingPlan {
 	const orchestrator: Partial<SessionRoutingConnection> = {};
 	let notice: string | null = null;
-	if (pinned.route !== true && route.target !== null && route.model !== null) {
-		const current = { target: settings.chat.connection ?? null, model: settings.chat.model ?? null };
-		if (!settings.connections.some((entry) => entry.id === route.target)) {
-			const kept = current.target === null ? "the current route" : `${current.target}/${current.model ?? "(no model)"}`;
-			notice = `resumed session ran on ${route.target}/${route.model}, which is no longer configured; continuing on ${kept}.`;
-		} else if (route.target !== current.target || route.model !== current.model) {
-			orchestrator.target = route.target;
+	if (pinned.route !== true && route.connection !== null && route.model !== null) {
+		const current = { connection: settings.chat.connection ?? null, model: settings.chat.model ?? null };
+		if (!settings.connections.some((entry) => entry.id === route.connection)) {
+			const kept =
+				current.connection === null ? "the current route" : `${current.connection}/${current.model ?? "(no model)"}`;
+			notice = `resumed session ran on ${route.connection}/${route.model}, which is no longer configured; continuing on ${kept}.`;
+		} else if (route.connection !== current.connection || route.model !== current.model) {
+			orchestrator.connection = route.connection;
 			orchestrator.model = route.model;
 		}
 	}
@@ -323,19 +324,19 @@ export function mergeRoutingPatchIntoSettings(settings: PancodeSettings, patch: 
 export function routingPatchForId(path: string, settings: Readonly<PancodeSettings>): RoutingPatch | null {
 	switch (path) {
 		case "chat.connection":
-			return { orchestrator: { target: settings.chat.connection, model: settings.chat.model } };
+			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.model":
-			return { orchestrator: { target: settings.chat.connection, model: settings.chat.model } };
+			return { orchestrator: { connection: settings.chat.connection, model: settings.chat.model } };
 		case "chat.thinkingLevel":
 			return { orchestrator: { thinkingLevel: settings.chat.thinkingLevel } };
 		case "context.memory.connection":
-			return { background: { target: settings.context.memory.connection, model: settings.context.memory.model } };
+			return { background: { connection: settings.context.memory.connection, model: settings.context.memory.model } };
 		case "context.memory.model":
-			return { background: { target: settings.context.memory.connection, model: settings.context.memory.model } };
+			return { background: { connection: settings.context.memory.connection, model: settings.context.memory.model } };
 		case "fleet.default.connection":
-			return { workersDefault: { target: settings.fleet.default.connection, model: settings.fleet.default.model } };
+			return { workersDefault: { connection: settings.fleet.default.connection, model: settings.fleet.default.model } };
 		case "fleet.default.model":
-			return { workersDefault: { target: settings.fleet.default.connection, model: settings.fleet.default.model } };
+			return { workersDefault: { connection: settings.fleet.default.connection, model: settings.fleet.default.model } };
 		case "fleet.default.thinkingLevel":
 			return { workersDefault: { thinkingLevel: settings.fleet.default.thinkingLevel } };
 		case "chat.modelPicker.cycleSet":
@@ -350,7 +351,7 @@ function diffConnection(
 	next: { connection: string | null; model: string | null; thinkingLevel: SessionThinkingLevel },
 ): Partial<SessionRoutingConnection> | null {
 	const out: Partial<SessionRoutingConnection> = {};
-	if ((prev.connection ?? null) !== (next.connection ?? null)) out.target = next.connection ?? null;
+	if ((prev.connection ?? null) !== (next.connection ?? null)) out.connection = next.connection ?? null;
 	if ((prev.model ?? null) !== (next.model ?? null)) out.model = next.model ?? null;
 	if ((prev.thinkingLevel ?? "off") !== (next.thinkingLevel ?? "off")) out.thinkingLevel = next.thinkingLevel ?? "off";
 	return Object.keys(out).length > 0 ? out : null;
@@ -475,14 +476,14 @@ export function routingChangeNotices(
 			text: `settings.yaml changed (${diverged.join(", ")}). This session keeps its routing; new sessions use the saved defaults.${hint}`,
 		});
 	}
-	const activeTarget = effective.chat.connection;
-	const targetsTouched = changedPaths.some((path) => path === "connections" || path.startsWith("connections."));
-	if (activeTarget && targetsTouched && !saved.connections.some((entry) => entry.id === activeTarget)) {
+	const activeConnection = effective.chat.connection;
+	const connectionsTouched = changedPaths.some((path) => path === "connections" || path.startsWith("connections."));
+	if (activeConnection && connectionsTouched && !saved.connections.some((entry) => entry.id === activeConnection)) {
 		const hint = options?.commandHints ? " (/model)" : "";
 		notices.push({
 			kind: "active-connection-removed",
 			level: "warning",
-			text: `active connection '${activeTarget}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
+			text: `active connection '${activeConnection}' was removed from settings.yaml; chat turns will fail until you pick a new connection${hint}.`,
 		});
 	}
 	return notices;

@@ -57,7 +57,7 @@ test("/btw answers while a turn is streaming and leaves the turn's history alone
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			const state = options?.initialState as { messages: AgentMessage[] };
 			live = state.messages;

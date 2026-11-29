@@ -260,7 +260,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 			providers,
 			middleware,
 			...(bus ? { bus } : {}),
-			knownTargets: () => new Set([connection.id]),
+			knownConnections: () => new Set([connection.id]),
 			createAgent: (options) => createEngineAgent(options),
 			prompts: {
 				inputEpoch: () => 0,

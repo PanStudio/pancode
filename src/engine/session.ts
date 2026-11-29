@@ -606,12 +606,7 @@ function withBuild(build: BuildStamp | undefined): { build?: BuildStamp } {
 	return build ? { build } : {};
 }
 
-function buildMeta(input: {
-	cwd: string;
-	model?: string | null;
-	connection?: string | null;
-	target?: string | null;
-}): PancodeSessionMeta {
+function buildMeta(input: { cwd: string; model?: string | null; connection?: string | null }): PancodeSessionMeta {
 	const resolvedCwd = resolve(input.cwd);
 	return {
 		id: newTurnId(),
@@ -620,7 +615,7 @@ function buildMeta(input: {
 		createdAt: new Date().toISOString(),
 		endedAt: null,
 		model: input.model ?? null,
-		connection: input.connection ?? input.target ?? null,
+		connection: input.connection ?? null,
 		pancodeVersion: readPancodeVersion(),
 		...withBuild(readBuildStamp()),
 		piMonoVersion: readPiMonoVersion(),
@@ -1100,7 +1095,6 @@ export function createSession(input: {
 	cwd: string;
 	model?: string | null;
 	connection?: string | null;
-	target?: string | null;
 	initialEntries?: ReadonlyArray<unknown>;
 	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;

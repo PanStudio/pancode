@@ -305,7 +305,7 @@ export function startBootChat(input: BootChatInput) {
 			replace: (state) => protectedArtifactsGuard.replaceState(state),
 			markDegraded: (reason) => protectedArtifactsGuard.markDegraded(reason),
 		},
-		knownTargets: () => new Set(providers.list().map((entry) => entry.connection.id)),
+		knownConnections: () => new Set(providers.list().map((entry) => entry.connection.id)),
 		telemetry,
 		...(sessionScheduling ? { scheduling: sessionScheduling } : {}),
 		bus,

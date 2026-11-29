@@ -37,7 +37,7 @@ import {
 	createFleetPlacementResolver,
 } from "../../src/domains/dispatch/placement.js";
 import type { FleetRunRecord } from "../../src/domains/dispatch/state.js";
-import { resolveSshTargetLifecycle, type WorkerTransport } from "../../src/domains/dispatch/transport.js";
+import { resolveSshConnectionLifecycle, type WorkerTransport } from "../../src/domains/dispatch/transport.js";
 import { createFleetRegistry } from "../../src/domains/scheduling/cluster.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { formatBudgetLine } from "../../src/interactive/overlays/fleet-run-approval.js";
@@ -101,11 +101,11 @@ describe("fleet lifecycle boundary", () => {
 	});
 
 	it("projects SSH residency into target lifecycle without weakening target opt-outs", () => {
-		strictEqual(resolveSshTargetLifecycle(undefined, undefined), "user-managed");
-		strictEqual(resolveSshTargetLifecycle("observe", "pancode-managed"), "user-managed");
-		strictEqual(resolveSshTargetLifecycle("manage", undefined), "pancode-managed");
-		strictEqual(resolveSshTargetLifecycle("manage", "pancode-managed"), "pancode-managed");
-		strictEqual(resolveSshTargetLifecycle("manage", "user-managed"), "user-managed");
+		strictEqual(resolveSshConnectionLifecycle(undefined, undefined), "user-managed");
+		strictEqual(resolveSshConnectionLifecycle("observe", "pancode-managed"), "user-managed");
+		strictEqual(resolveSshConnectionLifecycle("manage", undefined), "pancode-managed");
+		strictEqual(resolveSshConnectionLifecycle("manage", "pancode-managed"), "pancode-managed");
+		strictEqual(resolveSshConnectionLifecycle("manage", "user-managed"), "user-managed");
 	});
 
 	it("keeps unpinned work local and honors standing/session pins with failover exclusions", () => {
@@ -628,7 +628,7 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 
 		const currentRecord = {
 			...record,
-			targets: [
+			connections: [
 				{
 					nodeId: node.id,
 					connectionId: "local-lm",
@@ -643,10 +643,14 @@ printf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 
 				},
 			],
 		};
+		// A version 5 store is discarded even when its records already carry `connections`.
+		writeFileSync(storeFile, JSON.stringify({ version: 5, records: [currentRecord] }), "utf8");
+		deepStrictEqual(readFleetPreflightRecords(), []);
+
 		recordFleetPreflight([currentRecord]);
 		const stored = JSON.parse(readFileSync(storeFile, "utf8")) as { version: number };
-		strictEqual(stored.version, 5);
-		strictEqual(readFleetPreflightRecords()[0]?.targets[0]?.connectionId, "local-lm");
+		strictEqual(stored.version, 6);
+		strictEqual(readFleetPreflightRecords()[0]?.connections[0]?.connectionId, "local-lm");
 		deepStrictEqual(fleetPreflightVerdict(node, scratch), { ok: true, reason: null });
 	});
 

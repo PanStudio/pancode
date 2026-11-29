@@ -41,7 +41,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const announcedResolutionWarnings = new Set<string>();
 
-	const readTarget = (route?: { connection: string; model: string }): ChatLoopConnection | null => {
+	const readConnection = (route?: { connection: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
 		const connectionId = (route?.connection ?? settings.chat.connection)?.trim();
 		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
@@ -110,9 +110,9 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const TARGET_PROBE_TTL_MS = 30_000;
 
-	let lastTargetProbe: { key: string; at: number } | null = null;
+	let lastConnectionProbe: { key: string; at: number } | null = null;
 
-	const targetProbesInFlight = new Map<string, Promise<void>>();
+	const connectionProbesInFlight = new Map<string, Promise<void>>();
 	const ensureLiveCapabilitiesForSelectedModel = async (options?: { silent?: boolean }): Promise<void> => {
 		if (rt.disposed) return;
 		const settings = deps.getSettings();
@@ -124,14 +124,14 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		const runtimeDesc = deps.providers.getRuntime(connection.runtime);
 		if (!runtimeDesc || (runtimeDesc.tier === "cloud" && typeof runtimeDesc.probeServingWindows !== "function")) return;
 		const key = JSON.stringify([connectionId, wireModelId, connection]);
-		const inFlight = targetProbesInFlight.get(key);
+		const inFlight = connectionProbesInFlight.get(key);
 		if (inFlight) {
 			await inFlight;
 			return;
 		}
 		const now = Date.now();
-		if (lastTargetProbe?.key === key && now - lastTargetProbe.at < TARGET_PROBE_TTL_MS) return;
-		lastTargetProbe = { key, at: now };
+		if (lastConnectionProbe?.key === key && now - lastConnectionProbe.at < TARGET_PROBE_TTL_MS) return;
+		lastConnectionProbe = { key, at: now };
 		const probe = (async (): Promise<void> => {
 			let status: Awaited<ReturnType<ProvidersContract["probeConnection"]>> = null;
 			try {
@@ -157,11 +157,11 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			}
 			context.refreshLiveBudget();
 		})();
-		targetProbesInFlight.set(key, probe);
+		connectionProbesInFlight.set(key, probe);
 		try {
 			await probe;
 		} finally {
-			if (targetProbesInFlight.get(key) === probe) targetProbesInFlight.delete(key);
+			if (connectionProbesInFlight.get(key) === probe) connectionProbesInFlight.delete(key);
 		}
 	};
 
@@ -198,7 +198,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			settledModelOffers.add(key);
 			return null;
 		}
-		return { code: "model_unavailable", target: connectionId, requested: modelId, available: offer.available };
+		return { code: "model_unavailable", connection: connectionId, requested: modelId, available: offer.available };
 	};
 
 	/** One notice per target+model+state, so a repeated probe stays quiet. */
@@ -285,7 +285,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	};
 
 	const previewRoute: TurnRuntime["previewRoute"] = (route) => {
-		const connection = readTarget(route);
+		const connection = readConnection(route);
 		return connection ? { connection, model: synthesizeModel(connection) } : null;
 	};
 
@@ -311,14 +311,14 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		runtime.runtimeResolution = connection.runtimeResolution;
 		delete runtime.lastAuthResolution;
 		delete runtime.lastProviderStatus;
-		rt.runtimeTargetSettings = JSON.stringify(connection.connection);
+		rt.runtimeConnectionSettings = JSON.stringify(connection.connection);
 		emitThinkingClampNotice(connection.runtimeResolution);
 		persistence.appendModelChangeEntry(connection);
 		ensureReasoningProbe(connection);
 	};
 
 	return {
-		readTarget,
+		readConnection,
 		ensureLiveCapabilitiesForSelectedModel,
 		modelOfferRefusal,
 		synthesizeModel,

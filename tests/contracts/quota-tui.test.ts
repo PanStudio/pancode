@@ -401,7 +401,7 @@ test("usage overlay shows account details and live session totals, scrolls, resi
 });
 
 test("footer producer follows selected runtime changes instead of picking the busiest account", () => {
-	let target = "claude";
+	let connection = "claude";
 	const criticalAccounts = (): UsageSnapshot[] =>
 		accounts().map((account) =>
 			account.providerId === "claude-code"
@@ -427,7 +427,7 @@ test("footer producer follows selected runtime changes instead of picking the bu
 			],
 			knowledgeBase: null,
 		} as never,
-		getSettings: () => ({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: target, model: null } }),
+		getSettings: () => ({ ...DEFAULT_SETTINGS, chat: { ...DEFAULT_SETTINGS.chat, connection: connection, model: null } }),
 		getQuotaSnapshots: () => quotaRows(criticalAccounts()),
 		getTerminalColumns: () => 160,
 		getTerminalRows: () => 48,
@@ -436,7 +436,7 @@ test("footer producer follows selected runtime changes instead of picking the bu
 	try {
 		match(plain(footer.view.render(160)), /weekly 96% used/);
 		doesNotMatch(plain(footer.view.render(160)), /Codex|Copilot/);
-		target = "local";
+		connection = "local";
 		footer.refresh();
 		doesNotMatch(plain(footer.view.render(160)), /weekly|Claude|Codex|Copilot/);
 	} finally {

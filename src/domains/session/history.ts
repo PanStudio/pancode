@@ -439,7 +439,7 @@ interface ScanResult {
 	flowRestricted: boolean;
 	memoryOff: boolean;
 	/** The newest recorded `modelChange` route; null fields when the session never switched. */
-	route: { target: string | null; model: string | null };
+	route: { connection: string | null; model: string | null };
 }
 
 function hasAssistantContent(payload: unknown): boolean {
@@ -460,7 +460,7 @@ function scanCurrentJsonl(currentPath: string): ScanResult {
 		labels: new Map(),
 		flowRestricted: false,
 		memoryOff: false,
-		route: { target: null, model: null },
+		route: { connection: null, model: null },
 	};
 	if (!existsSync(currentPath)) return result;
 	const records = readSessionFileEntries(currentPath).filter((entry) => !isSessionHeader(entry));
@@ -516,8 +516,8 @@ function scanCurrentJsonl(currentPath: string): ScanResult {
 function enrichMetaForListing(meta: SessionMeta, currentPath: string): void {
 	const scan = scanCurrentJsonl(currentPath);
 	meta.hasModelTurn = scan.hasModelTurn;
-	if (scan.route.target !== null && scan.route.model !== null) {
-		meta.currentConnection = scan.route.target;
+	if (scan.route.connection !== null && scan.route.model !== null) {
+		meta.currentConnection = scan.route.connection;
 		meta.currentModel = scan.route.model;
 	}
 	if (scan.name) meta.name = scan.name;

@@ -262,7 +262,7 @@ async function runWikiCommand(args: string[]): Promise<number> {
 	let replan = false;
 	let status = false;
 	let depth: WikiDepth = "auto";
-	let target: string | undefined;
+	let connection: string | undefined;
 	let model: string | undefined;
 	let thinkingLevel: WikiCliThinking | undefined;
 	let onlyPages: string[] | undefined;
@@ -296,7 +296,7 @@ async function runWikiCommand(args: string[]): Promise<number> {
 					process.stderr.write(`pancode context wiki: ${arg} requires a value\n`);
 					return 2;
 				}
-				if (arg === "--connection") target = value;
+				if (arg === "--connection") connection = value;
 				else model = value;
 				continue;
 			}
@@ -341,7 +341,7 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		const context = await import("../domains/context/index.js");
 		const { modelWikiGenerate, resolveDocumenterModelId } = await import("./wiki-generate.js");
 		const route = {
-			...(target !== undefined ? { target } : {}),
+			...(connection !== undefined ? { connection } : {}),
 			...(model !== undefined ? { model } : {}),
 			...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
 		};

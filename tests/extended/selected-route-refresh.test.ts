@@ -71,7 +71,7 @@ it("compiles a resumed session's next request after the probe restores its windo
 		getSettings: () => settings,
 		bus: createTelemetryHub(),
 		providers,
-		knownTargets: () => new Set(["route"]),
+		knownConnections: () => new Set(["route"]),
 		createAgent: (options) => {
 			const handle = createEngineAgent(options);
 			handle.agent.prompt = async () => {};
@@ -185,7 +185,7 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		getSettings: () => settings,
 		bus,
 		providers,
-		knownTargets: () => new Set(["route"]),
+		knownConnections: () => new Set(["route"]),
 		createAgent: (options) => {
 			const handle = createEngineAgent(options);
 			handle.agent.prompt = async () => {};

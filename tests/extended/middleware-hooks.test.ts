@@ -525,7 +525,7 @@ describe("middleware hook boundary", () => {
 			const loop: ReturnType<typeof createChatLoop> = createChatLoop({
 				getSettings: () => settings,
 				providers: stubContext.getContract("providers") as ProvidersContract,
-				knownTargets: () => new Set([connection.id]),
+				knownConnections: () => new Set([connection.id]),
 				session: {
 					current: () => ({ id: loopSession, cwd: scratchEnv.dir, cwdHash: "md12-repo" }),
 					tree: () => ({ leafId: leaf }),

@@ -364,8 +364,8 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (!deps.session) return;
 			if (!deps.session.current()) {
 				const settings = deps.getSettings();
-				const input: { cwd: string; target?: string; model?: string } = { cwd: process.cwd() };
-				if (settings.chat.connection) input.target = settings.chat.connection;
+				const input: { cwd: string; connection?: string; model?: string } = { cwd: process.cwd() };
+				if (settings.chat.connection) input.connection = settings.chat.connection;
 				if (settings.chat.model) input.model = settings.chat.model;
 				deps.session.create(input);
 			}
@@ -507,7 +507,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			if (!deps.session.current()) {
 				deps.session.create({
 					cwd: process.cwd(),
-					target: agentRuntime.connectionId,
+					connection: agentRuntime.connectionId,
 					model: agentRuntime.wireModelId,
 				});
 			}

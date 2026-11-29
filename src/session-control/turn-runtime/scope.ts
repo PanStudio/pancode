@@ -57,7 +57,7 @@ export interface TurnRuntimeScope {
 	coldAtProbe: { connectionId: string; modelId: string; state: "absent" | "loading" } | null;
 	// A target id/model names the selection, not its current URL, auth, pricing
 	// or cache policy. Keep the constructed descriptor identity across calls.
-	runtimeTargetSettings: string | null;
+	runtimeConnectionSettings: string | null;
 	readonly toolOutcomes: Map<string, SettledToolOutcome>;
 	readonly cutOffToolCalls: Set<string>;
 	readonly protocolRetryCalls: Set<string>;
@@ -76,7 +76,7 @@ export interface TurnRuntimeScope {
 	callWait: () => RunningCallWait;
 	readonly cleanupSessionResources: TurnRuntime["cleanupSessionResources"];
 	readonly ensureRuntime: TurnRuntime["ensureRuntime"];
-	readonly readTarget: (route?: { connection: string; model: string }) => ChatLoopConnection | null;
+	readonly readConnection: (route?: { connection: string; model: string }) => ChatLoopConnection | null;
 	readonly modelOfferRefusal: (
 		connectionId: string,
 		modelId: string,

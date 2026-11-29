@@ -35,23 +35,23 @@ function checkPath(connectionId: string, cacheDir: string): string {
 
 /** Best effort: a failed write leaves the target unchecked, which is what it was. */
 export function recordConnectionCheck(
-	target: Identity,
+	connection: Identity,
 	model: string,
 	latencyMs: number,
 	options: { cacheDir?: string; nowMs?: number } = {},
 ): boolean {
 	const record: ConnectionCheckRecord = {
 		version: 1,
-		connectionId: target.id,
-		runtimeId: target.runtime,
-		url: target.url ?? null,
+		connectionId: connection.id,
+		runtimeId: connection.runtime,
+		url: connection.url ?? null,
 		model,
 		answeredAt: new Date(options.nowMs ?? Date.now()).toISOString(),
 		latencyMs: Math.max(0, Math.round(latencyMs)),
 	};
 	try {
 		safeResourceWrite(
-			checkPath(target.id, options.cacheDir ?? pancodeCacheDir()),
+			checkPath(connection.id, options.cacheDir ?? pancodeCacheDir()),
 			`${JSON.stringify(record, null, 2)}\n`,
 			{
 				encoding: "utf8",
@@ -65,15 +65,16 @@ export function recordConnectionCheck(
 
 /** A fresh record for exactly this target identity, or null. */
 export function readConnectionCheck(
-	target: Identity,
+	connection: Identity,
 	options: { cacheDir?: string; nowMs?: number } = {},
 ): ConnectionCheckRecord | null {
-	const path = checkPath(target.id, options.cacheDir ?? pancodeCachePath());
+	const path = checkPath(connection.id, options.cacheDir ?? pancodeCachePath());
 	if (!existsSync(path)) return null;
 	try {
 		const value = JSON.parse(readFileSync(path, "utf8")) as Partial<ConnectionCheckRecord>;
-		if (value.version !== 1 || value.connectionId !== target.id || value.runtimeId !== target.runtime) return null;
-		if ((value.url ?? null) !== (target.url ?? null)) return null;
+		if (value.version !== 1 || value.connectionId !== connection.id || value.runtimeId !== connection.runtime)
+			return null;
+		if ((value.url ?? null) !== (connection.url ?? null)) return null;
 		if (typeof value.model !== "string" || typeof value.answeredAt !== "string") return null;
 		const at = Date.parse(value.answeredAt);
 		const now = options.nowMs ?? Date.now();

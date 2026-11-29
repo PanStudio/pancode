@@ -234,7 +234,7 @@ it("uses the manager bridge with preview-before-save, exact profile pins and pro
 	settings.connections = [{ id: "embedding", runtime: "litellm", url: "http://fixture.invalid" }];
 	const semantic = {
 		enabled: false,
-		target: null as string | null,
+		connection: null as string | null,
 		model: null as string | null,
 		assetIdentity: null as string | null,
 		projectorIdentity: null as string | null,

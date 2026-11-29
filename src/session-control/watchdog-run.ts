@@ -26,7 +26,7 @@ interface WatchdogRunDeps {
 	bus?: TelemetryHub;
 	getAgentRoleFacts?: AgentRoleFactsResolver;
 	/** `watchdog.target` when the operator set one; the session's active target otherwise. */
-	target?: string | undefined;
+	connection?: string | undefined;
 	/** One transcript line for the operator. Absent means the finding has nowhere to go and the run is skipped. */
 	emitNotice?: (text: string) => void;
 }
@@ -50,7 +50,7 @@ export async function runWatchdogReview(trigger: WatchdogTrigger, deps: Watchdog
 		// Narrowed below whatever the session holds. A reviewer that could write
 		// would be a second builder nobody admitted.
 		readOnly: true,
-		...(deps.target ? { connection: deps.target } : {}),
+		...(deps.connection ? { connection: deps.connection } : {}),
 	};
 	const progressBus = deps.dispatch.ownsProgressBus?.(deps.bus) === true ? undefined : deps.bus;
 	try {

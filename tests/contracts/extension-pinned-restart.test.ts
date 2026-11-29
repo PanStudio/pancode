@@ -58,7 +58,7 @@ async function firstRequestAfterResume(bridge: ReturnType<typeof processFor>, se
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		pinnedContext: () => bridge.pinned(),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {

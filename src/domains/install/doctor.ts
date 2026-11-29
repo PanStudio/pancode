@@ -1019,7 +1019,7 @@ export async function runDoctorFleetChecks(
 	return records.map((record, index) => {
 		const node = nodes[index];
 		const eligible = node !== undefined && fleetPreflightVerdict(node, projectRoot).ok;
-		const targets = record.targets
+		const connections = record.connections
 			.map(
 				(fact) =>
 					`${fact.connectionId}: network=${fact.reachable}, listingAccess=${fact.authentication ?? "unknown"}, model=${fact.modelAvailable}, runtime=${fact.runtimeCompatible}`,
@@ -1041,7 +1041,7 @@ export async function runDoctorFleetChecks(
 			level: record.ok && !unsandboxedRefused ? ("ok" as const) : ("warn" as const),
 			name: `fleet node ${record.nodeId}`,
 			detail: record.ok
-				? `checks passed; ${eligible ? "eligible from recorded preflight" : `not admitted, run fleet nodes test ${record.nodeId} --record`}${recorded ? " (recorded)" : ""}: ${record.host}, pancode ${record.remoteVersion}, project=${record.project?.kind ?? "not verified"}, ${sandbox}; ${targets}${record.note ? `; note: ${record.note}` : ""}`
+				? `checks passed; ${eligible ? "eligible from recorded preflight" : `not admitted, run fleet nodes test ${record.nodeId} --record`}${recorded ? " (recorded)" : ""}: ${record.host}, pancode ${record.remoteVersion}, project=${record.project?.kind ?? "not verified"}, ${sandbox}; ${connections}${record.note ? `; note: ${record.note}` : ""}`
 				: `needs attention: ${record.detail ?? "preflight failed"}`,
 		};
 	});
@@ -1257,10 +1257,10 @@ async function probeAdvertisedModels(
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
 	const passiveProbe = runtime.probe;
-	const passiveTarget = { ...connection };
+	const passiveConnection = { ...connection };
 	// llama.cpp router /props?model=<id> can load an unloaded model. Metadata
 	// checks must not select weights or displace an already resident model.
-	if (runtime.id.startsWith("llamacpp")) delete passiveTarget.defaultModel;
+	if (runtime.id.startsWith("llamacpp")) delete passiveConnection.defaultModel;
 	if (runtime.kind !== "http" || typeof passiveProbe !== "function") return null;
 	let probe: ProbeResult;
 	try {
@@ -1269,7 +1269,7 @@ async function probeAdvertisedModels(
 		try {
 			probe = await Promise.race([
 				(async () =>
-					passiveProbe.call(runtime, passiveTarget, await doctorProbeContext(connection, runtime, controller.signal)))(),
+					passiveProbe.call(runtime, passiveConnection, await doctorProbeContext(connection, runtime, controller.signal)))(),
 				new Promise<ProbeResult>((resolve) => {
 					timer = setTimeout(() => {
 						controller.abort();
@@ -1353,12 +1353,12 @@ export async function runDoctorModelChecks(
 	const proposals: Array<{ row: DoctorFinding; repair: SettingsScalarRepair }> = [];
 	let settings: ReturnType<typeof readSettings>;
 	let sources: Record<string, SettingsOrigin>;
-	let replacedTargets: DoctorFinding[];
+	let replacedConnections: DoctorFinding[];
 	try {
 		// The targets a session in this directory runs, a trusted project's included; an untrusted one adds none.
 		const layered = readLayeredSettings(process.cwd());
 		({ settings, sources } = layered);
-		replacedTargets = layered.issues
+		replacedConnections = layered.issues
 			.filter((issue) => issue.path === "connections" && issue.message === PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS)
 			.map((issue) => ({
 				ok: true,
@@ -1369,7 +1369,7 @@ export async function runDoctorModelChecks(
 	} catch {
 		return [];
 	}
-	if (settings.connections.length === 0) return replacedTargets;
+	if (settings.connections.length === 0) return replacedConnections;
 	// Every runtime descriptor and the model catalog sit behind these two
 	// imports. They are loaded here, not at module load, so a doctor run on a
 	// home with no targets (the `--fix` seed every CLI test starts from) pays
@@ -1441,7 +1441,7 @@ export async function runDoctorModelChecks(
 				} else if (
 					requiredCredential &&
 					!status.available &&
-					authConnection.targetEnvVar === undefined &&
+					authConnection.connectionEnvVar === undefined &&
 					authConnection.credentialRefusal === undefined
 				) {
 					// The chat row names the same command; without it this row fell back to `pancode configure`.
@@ -1599,7 +1599,7 @@ export async function runDoctorModelChecks(
 			return [connectionFinding, row, ...cache];
 		}),
 	);
-	const findings = [...replacedTargets, ...results.flat()];
+	const findings = [...replacedConnections, ...results.flat()];
 	const applied = new Set<SettingsScalarRepair>();
 	// Prompts and locked writes are serialized even though passive catalog reads run concurrently.
 	for (const { row, repair } of proposals) {

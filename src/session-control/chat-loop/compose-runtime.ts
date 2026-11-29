@@ -68,7 +68,7 @@ export function createChatLoopTurnRuntime(
 		gatewayCapabilityNames: () => deps.toolRegistry?.listGateway().map((spec) => spec.name) ?? [],
 		getSettings: deps.getSettings,
 		providers: deps.providers,
-		knownTargets: deps.knownTargets,
+		knownConnections: deps.knownConnections,
 		telemetry: deps.telemetry,
 		scheduling: deps.scheduling,
 		headless: deps.headless,

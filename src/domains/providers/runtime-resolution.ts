@@ -957,7 +957,7 @@ export function resolveContextWindowDetails(
 
 	// One-run CLI override (pancode run --max-context-tokens), delivered over the
 	// run-overrides transport; see core/run-overrides.ts.
-	const targetContextWindow = effective;
+	const connectionContextWindow = effective;
 	const overrideMaxContextTokens = runOverrides().maxContextTokens;
 	if (overrideMaxContextTokens !== undefined && (effective === 0 || overrideMaxContextTokens < effective)) {
 		effective = overrideMaxContextTokens;
@@ -991,7 +991,7 @@ export function resolveContextWindowDetails(
 		servingLimit,
 		probedContextWindow,
 		loadedContextWindow: loadedWindow ?? null,
-		desiredContextWindow: targetContextWindow,
+		desiredContextWindow: connectionContextWindow,
 		effectiveContextWindow: effective,
 		contextWindowSource: source,
 		contextWindowSlots,

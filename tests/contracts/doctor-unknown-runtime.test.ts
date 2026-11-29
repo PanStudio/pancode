@@ -62,8 +62,8 @@ test("run --agent with an API key refuses a target on an unregistered runtime", 
 	});
 	process.chdir(cwd);
 	try {
-		const run = (target: string) =>
-			runPancodeRun(["--agent", "coder", "--read-only", "--connection", target, "audit"], {
+		const run = (connection: string) =>
+			runPancodeRun(["--agent", "coder", "--read-only", "--connection", connection, "audit"], {
 				apiKey: "fixture-key",
 				noContextFiles: true,
 			});

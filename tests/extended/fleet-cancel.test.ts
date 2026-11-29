@@ -655,7 +655,7 @@ describe("fleet cancel requests", () => {
 		const settings = { chat: { connection: "openai-codex", model: "gpt-6-luna" } } as PancodeSettings;
 		strictEqual(launchSessionId(session, settings), "session-opened");
 		strictEqual(launchSessionId(session, settings), "session-opened");
-		deepStrictEqual(opened, [{ cwd: process.cwd(), target: "openai-codex", model: "gpt-6-luna" }]);
+		deepStrictEqual(opened, [{ cwd: process.cwd(), connection: "openai-codex", model: "gpt-6-luna" }]);
 		strictEqual(launchSessionId(undefined, settings), null);
 	});
 

@@ -94,7 +94,7 @@ interface AcpReplayTurn {
 	stopReason?: string;
 	/** The newest recorded assistant model and the route the ledger had when it ran. */
 	model?: string;
-	target?: string;
+	connection?: string;
 	/** An assistant message of this turn sent text, so the next one opens on a blank line as live does. */
 	sentAssistantText?: boolean;
 	/** The ledger's time for the request that opened the turn, and for the turn's newest entry. */
@@ -205,11 +205,11 @@ export function prepareAcpReplay(
 	leafTurnId: string | null,
 	sessionId: string,
 	cwd: string,
-	createdTarget: string | null = null,
+	createdConnection: string | null = null,
 ): PreparedAcpReplay {
 	const branch = filterEntriesToActivePath(entries, leafTurnId ?? undefined);
 	// The header names the target the session was created on; each `modelChange` on the branch moves it.
-	let routeTarget = createdTarget;
+	let routeConnection = createdConnection;
 	const turns: AcpReplayTurn[] = [];
 	const ids = createActivePromptState();
 	let current: AcpReplayTurn | null = null;
@@ -256,7 +256,7 @@ export function prepareAcpReplay(
 			continue;
 		}
 		if (entry.kind === "modelChange") {
-			if (typeof entry.connection === "string" && entry.connection.length > 0) routeTarget = entry.connection;
+			if (typeof entry.connection === "string" && entry.connection.length > 0) routeConnection = entry.connection;
 			continue;
 		}
 		if (entry.kind === "bashExecution") {
@@ -347,8 +347,8 @@ export function prepareAcpReplay(
 				payloadRecord(payload?.failureRoute)?.connectionId,
 				ACP_MAX_CONNECTION_ID_BYTES,
 			);
-			const target = failedOn ?? safeStoredIdentifier(routeTarget, ACP_MAX_CONNECTION_ID_BYTES);
-			if (target) current.target = target;
+			const connection = failedOn ?? safeStoredIdentifier(routeConnection, ACP_MAX_CONNECTION_ID_BYTES);
+			if (connection) current.connection = connection;
 			const blocks = replayTextBlocks(entry);
 			// Stored text ends where the live stream did, and a message that stopped short can end inside a URL (#446).
 			const completed = messageStopCompleted(payload?.stopReason);
@@ -420,7 +420,7 @@ export function prepareAcpReplay(
 	const params = turns.flatMap((turn, index) => {
 		const route = {
 			...(turn.model !== undefined ? { model: turn.model } : {}),
-			...(turn.target !== undefined ? { connection: turn.target } : {}),
+			...(turn.connection !== undefined ? { connection: turn.connection } : {}),
 		};
 		return turn.frames.map((frame) => ({
 			sessionId,
@@ -432,7 +432,7 @@ export function prepareAcpReplay(
 					...(turn.startedAt !== undefined ? { startedAt: turn.startedAt } : {}),
 					...(turn.startedAt !== undefined && turn.finishedAt !== undefined ? { finishedAt: turn.finishedAt } : {}),
 				},
-				...(turn.model !== undefined || turn.target !== undefined ? { [ACP_TURN_META_KEY]: route } : {}),
+				...(turn.model !== undefined || turn.connection !== undefined ? { [ACP_TURN_META_KEY]: route } : {}),
 				...frame.meta,
 			},
 		}));
@@ -476,7 +476,7 @@ export function sessionResultMeta(
 ): AcpSessionResultMeta {
 	return {
 		sessionId: session.id,
-		connection: session.target,
+		connection: session.connection,
 		model: session.model,
 		autonomy: session.autonomy,
 		createdAt: safeIso(session.createdAt),

@@ -120,7 +120,7 @@ async function retryFleet(
 				remoteVersion: null,
 				detail: null,
 				checks: { reachable: true, pancodePresent: true, versionMatch: true, pathParity: true, stateDirWritable: true },
-				targets: connectionIds.map((connectionId) => ({
+				connections: connectionIds.map((connectionId) => ({
 					nodeId: "local",
 					connectionId,
 					reachable: "true" as const,

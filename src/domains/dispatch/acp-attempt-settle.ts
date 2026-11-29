@@ -479,7 +479,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			}
 			rt.runs.active.delete(envelope.id);
 			recordConnectionOutcome(envelope.id, connectionId, runtimeId, wireModelId, status, receipt.exitCode, failureClass);
-			delegation.targetOutcomeRecorded = true;
+			delegation.connectionOutcomeRecorded = true;
 			rt.runs.accumulateFinalizedTotals(receipt);
 			// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.
 			rt.runs.journalBridge?.closeFeed(finalOutcome, receipt.outcomeDetail, {
@@ -509,7 +509,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					runJournal,
 					terminal: delegation.resolvedTerminal,
 					timing,
-					...(delegation.targetOutcomeRecorded ? { targetOutcomeRecorded: true } : {}),
+					...(delegation.connectionOutcomeRecorded ? { connectionOutcomeRecorded: true } : {}),
 					...(delegation.terminalEventEmitted ? { terminalEventEmitted: true } : {}),
 					...(delegation.assignmentCompleted ? { assignmentCompleted: true } : {}),
 				},

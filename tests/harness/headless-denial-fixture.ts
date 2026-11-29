@@ -86,7 +86,7 @@ export async function runtimeFixture(cwd: string) {
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set(["fixture"]),
+		knownConnections: () => new Set(["fixture"]),
 		toolRegistry: registry,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			const state = options?.initialState;

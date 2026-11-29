@@ -51,7 +51,7 @@ const EXPECTED_COST_USD = (40 * PRICING.input + 5 * PRICING.output + 60 * PRICIN
 const COST_TOLERANCE_USD = 1e-12;
 const SCHEMA_REJECTION = { error: { message: "response_format json_schema is not supported by this server" } };
 
-function paidTarget(runtime: string, url?: string): ConnectionDescriptor {
+function paidConnection(runtime: string, url?: string): ConnectionDescriptor {
 	return { id: "paid", runtime, ...(url !== undefined ? { url } : {}), defaultModel: "m", pricing: PRICING };
 }
 
@@ -170,7 +170,7 @@ const urgent = { urgent: yesNo("Urgent?", "it is", "it is not") };
 
 describe("System One paid requests: admission and accounting", () => {
 	it("journals measured zero, missing usage, duplicate callbacks and admission cancellation separately", async () => {
-		const { admit, calls } = ledger(paidTarget("llamacpp"));
+		const { admit, calls } = ledger(paidConnection("llamacpp"));
 		const signal = new AbortController().signal;
 		const zero = await admit({ connectionId: "paid", model: "m", signal });
 		zero({ input: 0, output: 0, providerReported: true }, { callOutcome: "success" });
@@ -193,7 +193,7 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("admits each HTTP request, the schema retry included, and charges the usage of a decision that failed", async () => {
-		const connection = paidTarget("llamacpp", "http://accounting.test");
+		const connection = paidConnection("llamacpp", "http://accounting.test");
 		const { admit, charges: journaled, admitted, calls } = ledger(connection);
 		const slotsHeld: number[] = [];
 		const bodies = fakeFetch(async (body) => {
@@ -235,7 +235,7 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("journals a typed-wire round trip as a system-one call carrying the wire's usage, cache read a known zero (bt-33, bt-42)", async () => {
-		const connection = paidTarget("typesafe-jev", "http://jev.test/v1");
+		const connection = paidConnection("typesafe-jev", "http://jev.test/v1");
 		const { admit, charges: journaled, admitted, calls } = ledger(connection);
 		fakeFetch(async () =>
 			json(200, {
@@ -270,7 +270,7 @@ describe("System One paid requests: admission and accounting", () => {
 	});
 
 	it("admits each one-shot attempt, the schema retry included, and charges the answer's usage", async () => {
-		const connection = paidTarget("llamacpp", "http://one-shot.test");
+		const connection = paidConnection("llamacpp", "http://one-shot.test");
 		const { admit, charges: journaled, admitted } = ledger(connection);
 		const bodies = fakeFetch(async (body) =>
 			body.response_format !== undefined

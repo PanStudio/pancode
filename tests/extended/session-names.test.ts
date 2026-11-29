@@ -48,7 +48,7 @@ test("saved names survive reopen and a child rename preserves the parent's trans
 		await session.close();
 		env.restore();
 	});
-	const original = session.create({ cwd: env.dir, target: "gateway", model: "solver" });
+	const original = session.create({ cwd: env.dir, connection: "gateway", model: "solver" });
 	const user = session.append({ parentId: null, kind: "user", payload: { text: "Fix checkpoint output" } });
 	const assistant = session.append({ parentId: user.id, kind: "assistant", payload: { text: "Investigating" } });
 	const conversation = session.readEntries().filter((entry) => entry.kind === "message");
@@ -266,7 +266,7 @@ test("a CLI fork names its child at creation, never writes the parent, and block
 		await session.close();
 		env.restore();
 	});
-	const parent = session.create({ cwd: env.dir, target: "gateway", model: "solver" });
+	const parent = session.create({ cwd: env.dir, connection: "gateway", model: "solver" });
 	const user = session.append({ parentId: null, kind: "user", payload: { text: "Fix checkpoint output" } });
 	session.append({ parentId: user.id, kind: "assistant", payload: { text: "Investigating" } });
 	await session.close();

@@ -283,12 +283,12 @@ function approvalWords(asking: StreamRow): string {
 }
 
 function cardRoute(card: WorkerCard): string {
-	const target = clean(card.target);
+	const connection = clean(card.connection);
 	const model = clean(card.model);
-	if (target.length > 0 && model.length > 0) {
-		return model.startsWith(`${target}/`) ? model : `${target} ${GLYPH.sep} ${model}`;
+	if (connection.length > 0 && model.length > 0) {
+		return model.startsWith(`${connection}/`) ? model : `${connection} ${GLYPH.sep} ${model}`;
 	}
-	return target || model;
+	return connection || model;
 }
 
 function cardTrustRecord(card: WorkerCard): string | undefined {
@@ -913,7 +913,7 @@ function detailBody(
 		});
 	}
 	if (policy.runSubRows > 0) {
-		const route = [clean(card.target), clean(card.model)].filter((part) => part.length > 0).join(` ${GLYPH.sep} `);
+		const route = [clean(card.connection), clean(card.model)].filter((part) => part.length > 0).join(` ${GLYPH.sep} `);
 		block.push({ label: "route", value: [paint.fg("metadata", route)], wrap: true });
 		if (!live) {
 			const validation = record?.validation === undefined ? [] : [paint.fg("metadata", clean(record.validation))];

@@ -237,7 +237,7 @@ describe("grant broker", () => {
 
 const JUDGE_CONFIG: SafetyJudgeConfig = {
 	enabled: true,
-	target: "local",
+	connection: "local",
 	model: "m",
 	environment: [],
 	allow: [],

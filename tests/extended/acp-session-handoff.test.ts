@@ -83,7 +83,7 @@ async function peer(
 		session: contract,
 		cwd,
 		autonomy: () => "default",
-		routing: () => ({ target: null, model: null }),
+		routing: () => ({ connection: null, model: null }),
 		readSessionEntries: readEntries,
 		buildReplayMessages: (entries: ReadonlyArray<SessionEntry>, leaf: string | null) =>
 			buildModelReplayAgentMessagesFromTurns(entries, leaf === null ? {} : { activeLeafTurnId: leaf }),

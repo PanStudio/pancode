@@ -36,7 +36,11 @@ function json(value: unknown): Response {
 	return new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 }
 
-const inceptionTarget: ConnectionDescriptor = { id: "mercury", runtime: "inception", defaultModel: "mercury-edit-2" };
+const inceptionConnection: ConnectionDescriptor = {
+	id: "mercury",
+	runtime: "inception",
+	defaultModel: "mercury-edit-2",
+};
 
 describe("inception", () => {
 	it("streams FIM completions into chunks", async () => {
@@ -55,7 +59,7 @@ describe("inception", () => {
 		const chunks: string[] = [];
 		let stopped = false;
 		for await (const chunk of inception.infill?.(
-			inceptionTarget,
+			inceptionConnection,
 			{ prompt: "", input_prefix: "def fib(n): return ", input_suffix: "\n", n_predict: 40 },
 			ctx,
 		) ?? []) {
@@ -83,7 +87,7 @@ describe("inception", () => {
 		);
 		const seen = [];
 		for await (const chunk of inception.infill?.(
-			inceptionTarget,
+			inceptionConnection,
 			{ prompt: "", input_prefix: "a", input_suffix: "b" },
 			ctx,
 		) ?? []) {
@@ -96,7 +100,7 @@ describe("inception", () => {
 		stubFetch(() => new Response("nope", { status: 502, statusText: "Bad Gateway" }));
 		await rejects(async () => {
 			for await (const _ of inception.infill?.(
-				inceptionTarget,
+				inceptionConnection,
 				{ prompt: "", input_prefix: "a", input_suffix: "b" },
 				ctx,
 			) ?? []) {
@@ -114,7 +118,7 @@ describe("inception", () => {
 				],
 			}),
 		);
-		const result = await inception.probe?.(inceptionTarget, ctx);
+		const result = await inception.probe?.(inceptionConnection, ctx);
 		ok(result?.ok);
 		deepStrictEqual(result.models, ["mercury-2.5", "mercury-edit-2"]);
 		strictEqual(result.modelCapabilities?.["mercury-2.5"]?.contextWindow, 260000);
@@ -123,7 +127,7 @@ describe("inception", () => {
 
 	it("fails the probe when the configured model is absent", async () => {
 		stubFetch(() => json({ data: [{ id: "mercury-2" }] }));
-		const result = await inception.probe?.(inceptionTarget, ctx);
+		const result = await inception.probe?.(inceptionConnection, ctx);
 		strictEqual(result?.ok, false);
 		match(result?.error ?? "", /mercury-edit-2/);
 	});

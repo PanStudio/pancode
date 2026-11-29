@@ -38,15 +38,15 @@ const readSettingsLayer = async (path) => {
 };
 const savedChat = { connection: null, model: null };
 // The connections the layers configure. The engine lists these whichever one chat uses.
-const configuredTargets = new Set();
+const configuredConnections = new Set();
 for (const path of [
 	...(process.env.PANCODE_CONFIG_DIR ? [join(process.env.PANCODE_CONFIG_DIR, "settings.yaml")] : []),
 	join(process.cwd(), ".pancode", "settings.yaml"),
 	join(process.cwd(), ".pancode", "settings.local.yaml"),
 ]) {
 	const layer = await readSettingsLayer(path);
-	for (const target of Array.isArray(layer?.connections) ? layer.connections : [])
-		if (typeof target?.id === "string" && target.id) configuredTargets.add(target.id);
+	for (const connection of Array.isArray(layer?.connections) ? layer.connections : [])
+		if (typeof connection?.id === "string" && connection.id) configuredConnections.add(connection.id);
 	const chat = layer?.chat;
 	for (const key of ["connection", "model", "thinkingLevel"])
 		if (typeof chat?.[key] === "string" && chat[key]) {
@@ -702,7 +702,7 @@ let pendingHandoff = null;
 const proposedMemory = new Set();
 let extensionGeneration = 1;
 let hubGeneration = 1;
-// Visual review can ask the smoke scenario to advertise safe settings and targets, so the composer's
+// Visual review can ask the smoke scenario to advertise safe settings and connections, so the composer's
 // route chip shows a reported model. The smoke itself leaves it off and asserts the missing controls.
 const ROUTE = process.env.PANCODE_WEB_FIXTURE_ROUTE === "1";
 const REPLAY_TURNS = Number(process.env.PANCODE_WEB_FIXTURE_REPLAY_TURNS ?? 0);
@@ -1955,7 +1955,7 @@ async function handle(frame) {
 							apiKey: "must-be-stripped",
 						},
 						// Every connection the settings configure, as the engine lists them, whichever one chat uses.
-						...[...configuredTargets]
+						...[...configuredConnections]
 							.filter((id) => !["fixture", "field-station"].includes(id))
 							.map((id) => ({
 								id,

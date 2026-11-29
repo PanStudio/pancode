@@ -32,16 +32,21 @@ function fixture(
 	settings.chat.prewarm = true;
 	settings.chat.connection = "local";
 	settings.chat.model = "fixture";
-	const target = {
+	const connection = {
 		id: "local",
 		runtime: options.runtime ?? "llamacpp",
 		url: "https://fixture.invalid",
 		...(budget.maxInputTokens !== undefined ? { cache: { warm: { maxInputTokens: budget.maxInputTokens } } } : {}),
 	};
-	const model = llamacpp.synthesizeModel(target, "fixture", null);
+	const model = llamacpp.synthesizeModel(connection, "fixture", null);
 	if (budget.contextWindow !== undefined) model.contextWindow = budget.contextWindow;
 	const { agent } = createEngineAgent({ initialState: { model, thinkingLevel: "off" } });
-	const runtime = { agent, connectionId: target.id, runtimeId: target.runtime, wireModelId: model.id } as AgentRuntime;
+	const runtime = {
+		agent,
+		connectionId: connection.id,
+		runtimeId: connection.runtime,
+		wireModelId: model.id,
+	} as AgentRuntime;
 	const rounds: Array<{ input: PrewarmRoundInput; finish: (value: PrewarmRoundResult) => void }> = [];
 	let started!: () => void;
 	const roundStarted = new Promise<void>((resolve) => {
@@ -59,7 +64,7 @@ function fixture(
 			model: "fixture",
 			build: "fixture",
 			epoch: null,
-			endpoint: target.url,
+			endpoint: connection.url,
 			requestControls: ["cache_prompt" as const],
 			warm: "bounded" as const,
 			administration: "unsupported" as const,
@@ -70,7 +75,7 @@ function fixture(
 		state: createTurnState("off"),
 		getSettings: () => settings,
 		providers: {
-			getConnection: () => target,
+			getConnection: () => connection,
 			getRuntime: () => llamacpp,
 			auth: {
 				resolveForConnection: async () => {

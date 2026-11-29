@@ -140,8 +140,8 @@ function probeFromCatalog(catalog: LmStudioCatalog, connection: ConnectionDescri
 			modelStates[instance.id] = instanceStatus;
 			const resolution = resolveLmStudioInstance(connection, models, instance.id, configuredModel(connection));
 			instanceStatus.detail =
-				resolution.peerTargets.length > 0
-					? `loaded on ${connection.id}; also loaded on ${resolution.peerTargets.join(", ")}`
+				resolution.peerConnections.length > 0
+					? `loaded on ${connection.id}; also loaded on ${resolution.peerConnections.join(", ")}`
 					: `loaded on ${connection.id}`;
 		}
 		if (model.loadedInstances.length === 0) {

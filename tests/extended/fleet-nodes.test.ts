@@ -215,11 +215,11 @@ describe("fleet node management", () => {
 			settings.fleet.profiles.pinned = { node: "builder", connection: "named", model: null, thinkingLevel: "off" };
 		});
 		openAuthStorage().setApiKey("openai", "stored-runtime-key");
-		const observed = join(scratch, "targets.json");
+		const observed = join(scratch, "connections.json");
 		const ssh = join(scratch, "ssh");
 		writeFileSync(
 			ssh,
-			`#!/bin/sh\ncase "$*" in *pancode-targets*) cat > ${shellQuote(observed)}; exit 0;; esac\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
+			`#!/bin/sh\ncase "$*" in *pancode-connections*) cat > ${shellQuote(observed)}; exit 0;; esac\nprintf '%s\\n' 'pancode-preflight/1' 'cwd=ok' 'pancode=${readPancodeVersion()}' 'workerSpecs=${WORKER_SPEC_VERSIONS.join(" ")}' 'state=ok'\n`,
 		);
 		chmodSync(ssh, 0o755);
 		process.env.PANCODE_FLEET_NAMED_TEST_KEY = "named-variable-key";
@@ -229,7 +229,10 @@ describe("fleet node management", () => {
 			delete process.env.PANCODE_FLEET_NAMED_TEST_KEY;
 		}
 		const sent = JSON.parse(readFileSync(observed, "utf8")) as Array<{ id: string; headers?: Record<string, string> }>;
-		strictEqual(sent.find((target) => target.id === "named")?.headers?.authorization, "Bearer named-variable-key");
+		strictEqual(
+			sent.find((connection) => connection.id === "named")?.headers?.authorization,
+			"Bearer named-variable-key",
+		);
 	});
 
 	it("tells builds of one -dev version apart by clean commit or build id", () => {

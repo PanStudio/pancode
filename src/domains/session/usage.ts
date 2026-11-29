@@ -36,7 +36,7 @@ export interface LedgerUsageCall {
 export interface SessionUsageDefaults {
 	/** The state root whose telemetry journal holds `sessionId`'s calls; without it nothing is measured. */
 	journalStateDir?: string;
-	target?: string | null;
+	connection?: string | null;
 	model?: string | null;
 	sessionId?: string | null;
 }

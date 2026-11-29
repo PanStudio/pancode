@@ -237,7 +237,7 @@ test("a settled call a worker card attaches to re-renders inside a live turn's s
 			text: "looks fine",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "run-1", targetLabel: "mini" }],
+			attempts: [{ runId: "run-1", connectionLabel: "mini" }],
 			pending: false,
 			parentToolCallId: "d1",
 			result: { outcome: "succeeded" },

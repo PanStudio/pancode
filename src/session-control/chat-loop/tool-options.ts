@@ -74,9 +74,9 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	 */
 	const nullRuntimeAdmissionReason = (): string => {
 		const orchestrator = deps.getSettings().chat;
-		const target = orchestrator.connection?.trim() ?? "";
+		const connection = orchestrator.connection?.trim() ?? "";
 		const model = orchestrator.model?.trim() ?? "";
-		return target.length > 0 && model.length === 0 ? "model-not-configured" : "orchestrator-not-configured";
+		return connection.length > 0 && model.length === 0 ? "model-not-configured" : "orchestrator-not-configured";
 	};
 
 	const retrySettings = (): RetrySettings => normalizeRetrySettings(deps.getSettings().chat.retry);

@@ -127,11 +127,11 @@ export function observedAnthropicQuota(
 	authProfile: string | null,
 	accountScope?: string,
 ): ObservedQuota | null {
-	const target = anthropicConnections.get(connectionId);
+	const connection = anthropicConnections.get(connectionId);
 	const key =
 		accountScope === undefined
-			? target?.authProfile === authProfile
-				? target.key
+			? connection?.authProfile === authProfile
+				? connection.key
 				: undefined
 			: JSON.stringify(["anthropic-stream", connectionId, authProfile, accountScope]);
 	return key === undefined ? null : observedQuota(key, nowMs);
@@ -240,7 +240,7 @@ interface ObservedQuotaReading {
 
 /** Every reading this process holds and how it arrived, for the telemetry read model's quota view (#434 §11). */
 export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[] {
-	const anthropicKeys = new Set([...anthropicConnections.values()].map((target) => target.key));
+	const anthropicKeys = new Set([...anthropicConnections.values()].map((connection) => connection.key));
 	const codexKeys = new Map([...codexConnections].map(([connectionId, key]) => [key, connectionId]));
 	return [...observed.keys()].flatMap((key): ObservedQuotaReading[] => {
 		const reading = observedQuota(key, nowMs);

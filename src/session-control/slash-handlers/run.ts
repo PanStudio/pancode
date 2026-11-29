@@ -223,7 +223,7 @@ export async function handleRun(
 	options: RunCommandOptions = {},
 ): Promise<void> {
 	const decisionRefs = activeDecisionRefs(deps.getDecisionBoard?.() ?? []);
-	const selectedRuntime = options.target ? deps.runtimeForTarget?.(options.target) : options.workerRuntime;
+	const selectedRuntime = options.connection ? deps.runtimeForConnection?.(options.connection) : options.workerRuntime;
 	if (selectedRuntime && isInteropHeadlessRuntime(selectedRuntime)) {
 		deps.notice(
 			"warn",
@@ -232,16 +232,16 @@ export async function handleRun(
 				: `External CLI ${selectedRuntime} will run in the current checkout; edits may appear immediately. The peer's own tools may access paths outside this checkout.`,
 		);
 	}
-	if (options.target && options.workerProfile) {
+	if (options.connection && options.workerProfile) {
 		deps.notice(
 			"warn",
-			`--connection ${options.target} takes precedence; --agent-profile ${options.workerProfile} will be ignored`,
+			`--connection ${options.connection} takes precedence; --agent-profile ${options.workerProfile} will be ignored`,
 		);
 	}
-	if (options.target && options.workerRuntime) {
+	if (options.connection && options.workerRuntime) {
 		deps.notice(
 			"warn",
-			`--connection ${options.target} takes precedence; --runtime ${options.workerRuntime} will be ignored`,
+			`--connection ${options.connection} takes precedence; --runtime ${options.workerRuntime} will be ignored`,
 		);
 	}
 	await runAttributed(
@@ -254,7 +254,7 @@ export async function handleRun(
 			...(decisionRefs.length > 0 ? { decisionRefs } : {}),
 			...(options.workerProfile ? { workerProfile: options.workerProfile } : {}),
 			...(options.workerRuntime ? { workerRuntime: options.workerRuntime } : {}),
-			...(options.target ? { connection: options.target } : {}),
+			...(options.connection ? { connection: options.connection } : {}),
 			...(options.worktree ? { worktree: true as const, apply: "preserve" as const } : {}),
 			...(options.readOnly ? { readOnly: true } : {}),
 			...(options.model ? { model: options.model } : {}),
@@ -285,7 +285,7 @@ export function externalIgnoredFlags(options: RunCommandOptions): string[] {
 	const used: Array<[boolean, string]> = [
 		[options.workerProfile !== undefined, "--agent-profile"],
 		[options.workerRuntime !== undefined, "--runtime"],
-		[options.target !== undefined, "--connection"],
+		[options.connection !== undefined, "--connection"],
 		[options.model !== undefined, "--model"],
 		[options.thinkingLevel !== undefined, "--thinking"],
 		[options.toolProfile !== undefined, "--tool-profile"],
@@ -391,7 +391,7 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 		executionRole: requestRunRole({ agentId: ORACLE_AGENT_ID, readOnly: true }, ctx.getAgentRoleFacts),
 		requestOrigin: "internal",
 		readOnly: true,
-		...(crossLineage ? { connection: crossLineage.target, model: crossLineage.model } : {}),
+		...(crossLineage ? { connection: crossLineage.connection, model: crossLineage.model } : {}),
 		...(turnConstraints !== undefined ? { turnConstraints } : {}),
 	};
 	const progressBus = ctx.dispatch.ownsProgressBus?.(ctx.bus) === true ? undefined : ctx.bus;
@@ -404,9 +404,9 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 			// The pin is a preference: a route admission refuses must not cost the answer.
 			ctx.notice(
 				"warn",
-				`/oracle could not use ${crossLineage.target}/${crossLineage.model} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
+				`/oracle could not use ${crossLineage.connection}/${crossLineage.model} for an independent opinion (${err instanceof Error ? err.message : String(err)}); asking the default route`,
 			);
-			const { connection: _target, model: _model, ...unpinned } = request;
+			const { connection: _connection, model: _model, ...unpinned } = request;
 			handle = await ctx.dispatch.dispatch(unpinned);
 		}
 		for await (const event of handle.events) {
@@ -444,10 +444,11 @@ export async function handleOracle(question: string, ctx: SlashCommandContext): 
 }
 
 /** The main chat route, live: a session-scoped `/model` switch is what the host reports. */
-function oracleMainModel(ctx: SlashCommandContext): { target: string | null; model: string | null } {
-	const target = ctx.getChatTarget?.() ?? null;
-	const model = ctx.getChatModel?.() ?? (target ? (ctx.providers.getConnection(target)?.defaultModel ?? null) : null);
-	return { target, model };
+function oracleMainModel(ctx: SlashCommandContext): { connection: string | null; model: string | null } {
+	const connection = ctx.getChatConnection?.() ?? null;
+	const model =
+		ctx.getChatModel?.() ?? (connection ? (ctx.providers.getConnection(connection)?.defaultModel ?? null) : null);
+	return { connection, model };
 }
 
 /**
@@ -458,8 +459,8 @@ function oracleMainModel(ctx: SlashCommandContext): { target: string | null; mod
  */
 function oracleCrossLineageRoute(
 	ctx: SlashCommandContext,
-	main: { target: string | null; model: string | null },
-): { target: string; model: string } | null {
+	main: { connection: string | null; model: string | null },
+): { connection: string; model: string } | null {
 	if (ctx.getFleetAgentProfiles?.()[ORACLE_AGENT_ID] !== undefined) return null;
 	let statuses: ReturnType<ProvidersContract["list"]>;
 	try {
@@ -471,7 +472,7 @@ function oracleCrossLineageRoute(
 		[...new Set([status.connection.defaultModel, ...(status.connection.wireModels ?? [])])]
 			.filter((model): model is string => typeof model === "string" && model.length > 0)
 			.map((model) => ({
-				target: status.connection.id,
+				connection: status.connection.id,
 				model,
 				health: status.health.status,
 				available: status.available,
@@ -481,8 +482,8 @@ function oracleCrossLineageRoute(
 }
 
 /** The line the oracle note closes with, so the main agent weighs agreement by how independent the advisor was. */
-function oracleIndependenceLine(mainModel: string | null, advisorTarget: string, advisorModel: string): string {
-	const advisor = `${advisorTarget}/${advisorModel}`;
+function oracleIndependenceLine(mainModel: string | null, advisorConnection: string, advisorModel: string): string {
+	const advisor = `${advisorConnection}/${advisorModel}`;
 	switch (secondOpinionIndependence(mainModel, advisorModel)) {
 		case "independent":
 			return `Advisor: ${advisor}, a different model family from the main model; its agreement is independent corroboration.`;
@@ -608,10 +609,10 @@ export async function handlePoll(options: PollCommandOptions, ctx: SlashCommandC
 		ctx.notice("error", "/poll is not wired in this session");
 		return;
 	}
-	const chatTarget = ctx.getChatTarget?.() ?? undefined;
+	const chatConnection = ctx.getChatConnection?.() ?? undefined;
 	const chatModel = ctx.getChatModel?.() ?? undefined;
 	const built = buildPollDispatchArgs(options, {
-		...(chatTarget !== undefined && chatTarget !== null ? { target: chatTarget } : {}),
+		...(chatConnection !== undefined && chatConnection !== null ? { connection: chatConnection } : {}),
 		...(chatModel !== undefined && chatModel !== null ? { model: chatModel } : {}),
 	});
 	if (!built.ok) {
