@@ -51,6 +51,7 @@ export const COMMAND_SPECS = {
 	interop: () => import("./interop.js"),
 	panes: () => import("./panes.js"),
 	doctor: () => import("./doctor.js"),
+	prepare: () => import("./prepare.js"),
 	paths: () => import("./paths.js"),
 	setup: () => import("./setup.js"),
 	reset: () => import("./reset.js"),

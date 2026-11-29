@@ -97,7 +97,7 @@ Setup:
   pancode auth <verb>          list, check, sign in to or sign out of connections and runtimes
   pancode config inspect [--json]  inspect effective customization and provenance
   pancode doctor [--fix]       diagnose state; --fix creates or repairs it
-  pancode paths|reset|uninstall|upgrade  directories, state recovery, removal, upgrade
+  pancode paths|prepare|reset|uninstall|upgrade  directories, offline prepare, recovery, removal, upgrade
   pancode gui                  open the alpha graphical application
 
 Project and hub:
@@ -542,6 +542,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["interop", async (subArgs) => (await import("./interop.js")).runInteropCommand(subArgs)],
 	["panes", async (subArgs) => (await import("./panes.js")).runPanesCommand(subArgs)],
 	["doctor", async (subArgs) => (await import("./doctor.js")).runDoctorCommand(subArgs)],
+	["prepare", async (subArgs) => (await import("./prepare.js")).runPrepareCommand(subArgs)],
 	["paths", async (subArgs) => (await import("./paths.js")).runPathsCommand(subArgs)],
 	// Hidden: the installers' closing message.
 	["setup", async (subArgs) => (await import("./setup-next.js")).runSetupCommand(subArgs)],

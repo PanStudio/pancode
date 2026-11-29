@@ -79,6 +79,7 @@ import {
 	readPluginInstallRecord,
 	reloadPluginResources,
 } from "../domains/plugins/index.js";
+import type { PrepareProjectResult } from "../domains/prepare/index.js";
 import { createProcessJournal } from "../domains/telemetry/process-journal.js";
 import { formatColumns, printError, printOk } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
@@ -113,7 +114,8 @@ Updates: a copy behind its catalog row says so; update --all brings every such
   copy forward except extensions, which are reviewed one at a time.
 New: hub new copies a plugin's project folder (a course kit, a starter
   project) into a new or empty directory, checked against the digest its
-  manifest pins, then installs the plugin there at project scope.
+  manifest pins, installs the plugin there at project scope, and prepares
+  Python and declared uvx MCP servers for offline use unless --no-prepare is passed.
 Import: reads a portable, Claude Code or Codex plugin, or a bare skill directory,
   from a path or GitHub tree URL into a foreign-trust pack; it never activates
   hooks, MCP, LSP or scripts.
@@ -176,6 +178,7 @@ interface Parsed {
 	help: boolean;
 	dryRun: boolean;
 	withRequirements: boolean;
+	noPrepare: boolean;
 }
 function parse(args: ReadonlyArray<string>): Parsed {
 	const out: Parsed = {
@@ -186,6 +189,7 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		help: false,
 		dryRun: false,
 		withRequirements: false,
+		noPrepare: false,
 	};
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
@@ -197,6 +201,7 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		else if (arg === "--force" || arg === "-f") out.force = true;
 		else if (arg === "--dry-run") out.dryRun = true;
 		else if (arg === "--with-requirements") out.withRequirements = true;
+		else if (arg === "--no-prepare") out.noPrepare = true;
 		else if (arg === "--kind") {
 			const value = args[++i];
 			if (!isHubKind(value) && !isHubComponentKind(value))
@@ -513,20 +518,40 @@ async function runHubNew(parsed: Parsed, options: HubCommandOptions, emit: (valu
 		: [];
 	for (const failure of binaries) printError(`a pinned program did not download: ${failure}`);
 	if (!step.ok) copy.discard();
+	let prepared: PrepareProjectResult | null = null;
+	if (step.ok && binaries.length === 0 && !parsed.noPrepare) {
+		const admittedPluginIds = new Set(
+			step.apply.outcomes
+				.filter((outcome) => outcome.status === "committed" && outcome.identity.kind === "plugin")
+				.map((outcome) => outcome.identity.name),
+		);
+		const [{ prepareProject }, { writePrepareOutcome, writePrepareStep }] = await Promise.all([
+			import("../domains/prepare/index.js"),
+			import("./prepare.js"),
+		]);
+		prepared = await prepareProject({
+			cwd: copy.target,
+			admittedPluginIds,
+			...(parsed.json ? {} : { onStep: writePrepareStep }),
+		});
+		if (!parsed.json && !prepared.nothingToPrepare) writePrepareOutcome(prepared);
+	}
+	const ok = step.ok && binaries.length === 0 && (prepared === null || prepared.ok);
 	if (parsed.json)
 		emit({
-			...lifecycleJson("install", step.plan, step.apply, step.ok, null),
+			...lifecycleJson("install", step.plan, step.apply, ok, null),
 			project: copy.target,
 			folder: copy.folder,
 			settings: copy.settings,
+			...(prepared !== null ? { prepare: prepared } : {}),
 		});
 	else if (step.ok)
 		printOk(
 			`created ${copy.target} from the ${copy.folder} folder of ${ref}${
 				copy.settings.length > 0 ? `, with the pack's ${copy.settings.join(" and ")}` : ""
-			}; next: cd into it and start pancode there (the first start asks you to review the project's settings once with /trust)`,
+			}; next: cd into it${prepared !== null && !prepared.ok ? ", run `pancode prepare` while online," : ""} and start pancode there (the first start asks you to review the project's settings once with /trust)`,
 		);
-	return step.ok && binaries.length === 0 ? 0 : 1;
+	return ok ? 0 : 1;
 }
 
 function runLifecycleStep(
@@ -746,6 +771,7 @@ async function executeHubCommand(
 	try {
 		if (parsed.dryRun && parsed.command !== "package" && !HUB_OPERATIONS.includes(parsed.command as HubOperation))
 			throw new Error("--dry-run is supported only for hub install, update, enable, disable, remove and package");
+		if (parsed.noPrepare && parsed.command !== "new") throw new Error("--no-prepare is supported only for hub new");
 		if (parsed.command === "skills") {
 			if (parsed.positional.length) throw new Error("hub skills takes no arguments");
 			return (await import("./skills.js")).runSkillsRead([
