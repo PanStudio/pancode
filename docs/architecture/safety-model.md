@@ -461,7 +461,7 @@ A project `.pancode/safety.yaml` (found by walking up from the working directory
 | `disableDefaultPathPolicy` | Drops the built-in path defaults. |
 | `informationFlow` | Source rules, recipient groups and pinned connections. See [information flow](../guide/information-flow.md). |
 
-Unknown keys make the policy invalid. A policy takes effect only after the operator approves its exact bytes; see [Project trust](#project-trust). An unapproved policy grants nothing and its parse errors never block execution, but its `informationFlow` sources keep labeling what they name.
+Unknown keys make the policy invalid. A policy takes effect only after the operator approves its exact bytes; see [Project trust](#project-trust). An unapproved policy grants nothing and its parse errors never block execution, but its `informationFlow` sources keep labeling what they name. An approved policy that cannot be read or fails validation fails execution closed (`project-policy-invalid`) and leaves the information-flow policy unavailable, so flow-governed tools (`read`, `ls`, `count`, `grep`, `find`, `data`, `store`, MCP and outbound tools) and model transfers are refused with the policy error naming the file and remedy until the file is edited, re-approved with `pancode config trust safety`, and PanCode restarts.
 
 ## Project trust
 

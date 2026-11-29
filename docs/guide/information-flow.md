@@ -90,6 +90,7 @@ A policy refusal names the rule, source path or tool, and requested destination.
 | Runtime cannot admit its own model requests | Use a native HTTP connection, or add the pinned connection to every applicable rule and approve again. Unapproved rules require approval and restart. |
 | Session provenance cannot be read | Restore the session ledger and reopen the session before transferring restricted context. |
 | Restriction cannot be persisted | Restore session persistence; transfer remains refused until the label is written. |
-| Approved flow snapshot is unavailable or unwritable | Restore the named state file or state-directory access. Re-approve with `pancode config trust safety` when the refusal says the trust record does not approve the snapshot. |
+| Approved safety policy cannot be read or fails validation | Edit the named `.pancode/safety.yaml` to fix the reported error, re-approve with `pancode config trust safety`, and restart. |
+| Approved flow snapshot is unavailable, stale or unwritable | Edit `.pancode/safety.yaml` if needed, re-approve with `pancode config trust safety` and restart when the snapshot has a shape this build cannot read or the trust record does not approve it; restore state-directory access when the file cannot be opened or written. |
 
 Changing policy, switching models or choosing either form of `yolo` does not clear a session's provenance. Use a new session when the refusal calls for leaving earlier content behind.

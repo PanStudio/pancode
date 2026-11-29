@@ -811,6 +811,8 @@ export function flowUnmediatedAgentRefusal(
 	policy: InformationFlowPolicy,
 	destination: FlowDestination | null,
 ): string | null {
+	const where = destination === null ? "an agent with no pinned model destination" : describeDestination(destination);
+	if (policy.refusal !== null) return `dispatch: ${policy.refusal}; transfer to ${where} is refused`;
 	const rules = policy.rules;
 	if (rules.length === 0) return null;
 	const denied = rules.filter((rule) => {
@@ -828,7 +830,6 @@ export function flowUnmediatedAgentRefusal(
 		);
 	});
 	if (denied.length === 0) return null;
-	const where = destination === null ? "an agent with no pinned model destination" : describeDestination(destination);
 	const unapproved = denied.filter((rule) => !policy.trusted && !policy.approvedRuleIds?.includes(rule.id));
 	const remedy =
 		unapproved.length > 0

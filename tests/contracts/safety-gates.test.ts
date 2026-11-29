@@ -3,6 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -17,8 +18,14 @@ import { join } from "node:path";
 import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { AcpToolMediator } from "../../src/acp/tool-mediator.js";
 import { runBashCommand } from "../../src/core/bash-exec.js";
+import { sha256Hex } from "../../src/core/hash.js";
 import { ToolNames } from "../../src/core/tool-names.js";
-import { recordProjectSurfaceTrust, safetySurfaceTrustHash } from "../../src/core/workspace-trust.js";
+import {
+	captureProjectSurface,
+	recordProjectSurfaceTrust,
+	safetySurfaceTrustHash,
+	workspaceTrustDirectory,
+} from "../../src/core/workspace-trust.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { classify } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
@@ -32,6 +39,7 @@ import {
 	compileInformationFlowPolicy,
 	EMPTY_INFORMATION_FLOW_INPUT,
 	flowTransferRefusal,
+	flowUnmediatedAgentRefusal,
 	resolveModelDestination,
 } from "../../src/domains/safety/information-flow.js";
 import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
@@ -1989,5 +1997,289 @@ describe("safety gate boundary", () => {
 		const old = loadProjectSafetyPolicy(scratch);
 		strictEqual(old.valid, false);
 		strictEqual(old.errors.includes("informationFlow: unknown key 'targets'"), true, JSON.stringify(old.errors));
+	});
+
+	it("fails flow-governed tools and transfers closed when an approved safety.yaml is invalid, with or without a snapshot", async () => {
+		const policyFile = join(scratch, ".pancode", "safety.yaml");
+		const staleYaml = [
+			"version: 1",
+			"informationFlow:",
+			"  targets:",
+			"    local:",
+			"      runtime: llamacpp",
+			"      endpoint: http://127.0.0.1:8080/v1",
+			"  sources:",
+			"    - id: secrets",
+			"      paths: [secrets/]",
+			'      recipients: ["target:local"]',
+		].join("\n");
+		writeFileSync(policyFile, staleYaml);
+		writeFileSync(join(scratch, "notes.txt"), "hello\n");
+
+		const makeRegistry = () => {
+			const safety = createWorkerSafety({ cwd: scratch });
+			const registry = createRegistry({ safety, autonomy: () => "default" });
+			let executed = 0;
+			const stub = (name: string) => ({
+				...readTool,
+				name: name as typeof readTool.name,
+				baseActionClass: "read" as const,
+				run: async () => {
+					executed += 1;
+					return { kind: "ok" as const, output: "ran" };
+				},
+			});
+			for (const name of [
+				ToolNames.Read,
+				ToolNames.Ls,
+				ToolNames.Count,
+				ToolNames.Grep,
+				ToolNames.Find,
+				ToolNames.Data,
+				ToolNames.Store,
+				ToolNames.WebFetch,
+				ToolNames.WebRead,
+				"mcp_srv__query",
+			]) {
+				registry.register(stub(name));
+			}
+			registry.register({
+				...writeTool,
+				run: async () => {
+					executed += 1;
+					return { kind: "ok", output: "wrote" };
+				},
+			});
+			registry.register({
+				...bashTool,
+				run: async () => {
+					executed += 1;
+					return { kind: "ok", output: "ran" };
+				},
+			});
+			return { safety, registry, executed: () => executed };
+		};
+
+		// Untrusted invalid safety.yaml never acquires authority to block reads or flow transfers.
+		{
+			const { safety, registry, executed } = makeRegistry();
+			strictEqual(safety.policy?.informationFlow?.().refusal, null);
+			strictEqual((await registry.invoke({ tool: ToolNames.Read, args: { path: "notes.txt" } })).kind, "ok");
+			strictEqual(executed(), 1);
+		}
+
+		// Approve the invalid 0.9.1-shaped safety.yaml (no .flow.json snapshot exists).
+		const reviewed = captureProjectSurface(scratch, "safety");
+		strictEqual(reviewed.contentHash !== null, true);
+		recordProjectSurfaceTrust(scratch, "safety", reviewed.contentHash as string);
+
+		const canonicalPolicy = realpathSync(policyFile);
+		const flowCalls = [
+			{ tool: ToolNames.Read, args: { path: "notes.txt" } },
+			{ tool: ToolNames.Ls, args: { path: "." } },
+			{ tool: ToolNames.Count, args: { path: "notes.txt" } },
+			{ tool: ToolNames.Grep, args: { pattern: "hello", path: "." } },
+			{ tool: ToolNames.Find, args: { path: "." } },
+			{ tool: ToolNames.Data, args: { path: "notes.txt" } },
+			{ tool: ToolNames.Store, args: { path: "notes.txt" } },
+			{ tool: "mcp_srv__query", args: {} },
+			{ tool: ToolNames.WebFetch, args: { url: "https://example.invalid/a" } },
+			{ tool: ToolNames.WebRead, args: { url: "https://example.invalid/a" } },
+		];
+
+		const assertLockedOut = async (): Promise<string> => {
+			const { safety, registry, executed } = makeRegistry();
+			const policy = safety.policy?.informationFlow?.();
+			if (policy === undefined || policy.refusal === null) throw new Error("expected unavailable flow policy");
+			const refusal = policy.refusal;
+			strictEqual(refusal.includes(canonicalPolicy), true, refusal);
+			strictEqual(refusal.includes("informationFlow: unknown key 'targets'"), true, refusal);
+			strictEqual(refusal.includes("pancode config trust safety"), true, refusal);
+			for (const call of flowCalls) {
+				const verdict = await registry.invoke(call);
+				strictEqual(verdict.kind, "blocked", call.tool);
+				strictEqual(
+					verdict.reason.startsWith(`${call.tool} refused while the information-flow policy is unavailable: `),
+					true,
+					verdict.reason,
+				);
+				strictEqual(verdict.reason.includes(refusal), true, verdict.reason);
+			}
+			strictEqual(executed(), 0);
+			// Execution tools fail project-policy-invalid; non-flow tools such as write stay outside source admission.
+			const bashVerdict = await registry.invoke({ tool: ToolNames.Bash, args: { command: "pwd" } });
+			strictEqual(bashVerdict.kind, "blocked");
+			strictEqual(bashVerdict.decision.policy?.reasonCode, "project-policy-invalid");
+			strictEqual((await registry.invoke({ tool: ToolNames.Write, args: { path: "out.txt", content: "ok" } })).kind, "ok");
+			const modelRefusal = flowTransferRefusal(
+				policy,
+				null,
+				resolveModelDestination({
+					connectionId: "local",
+					runtimeId: "llamacpp",
+					url: "http://127.0.0.1:8080/v1",
+					model: null,
+				}),
+			);
+			strictEqual(modelRefusal?.includes(refusal), true, String(modelRefusal));
+			const agentRefusal = flowUnmediatedAgentRefusal(policy, null);
+			strictEqual(agentRefusal?.includes(refusal), true, String(agentRefusal));
+			return refusal;
+		};
+
+		const withoutSnapshot = await assertLockedOut();
+
+		// Now drop a stale 0.9.1-shaped .flow.json snapshot beside the trust record; refusal stays identical.
+		const snapshotFile = join(workspaceTrustDirectory(), `${sha256Hex(realpathSync(scratch))}.flow.json`);
+		writeFileSync(
+			snapshotFile,
+			JSON.stringify({
+				version: 1,
+				workspaceRoot: realpathSync(scratch),
+				policyPath: canonicalPolicy,
+				policyHash: sha256Hex(staleYaml),
+				informationFlow: {
+					groups: {},
+					targets: { local: { runtime: "llamacpp", endpoint: "http://127.0.0.1:8080/v1" } },
+					mcp: {},
+					sources: [{ id: "secrets", paths: ["secrets/"], tools: [], recipients: ["target:local"] }],
+				},
+			}),
+		);
+		const withSnapshot = await assertLockedOut();
+		strictEqual(withSnapshot, withoutSnapshot);
+
+		// Malformed YAML with a secret on the next line never echoes raw file text into the refusal.
+		const secretLine = "sk-1234567890abcdefghijklmnop";
+		writeFileSync(policyFile, `version: [invalid yaml\nsecret: ${secretLine}\n`);
+		const malformed = captureProjectSurface(scratch, "safety");
+		recordProjectSurfaceTrust(scratch, "safety", malformed.contentHash as string);
+		const malformedRefusal = createSafetyPolicyEngine({ cwd: scratch }).informationFlow().refusal ?? "";
+		strictEqual(malformedRefusal.includes(canonicalPolicy), true, malformedRefusal);
+		strictEqual(malformedRefusal.includes("YAML"), true, malformedRefusal);
+		strictEqual(malformedRefusal.includes(secretLine), false, malformedRefusal);
+		strictEqual(malformedRefusal.includes("invalid yaml"), false, malformedRefusal);
+		strictEqual(malformedRefusal.includes("pancode config trust safety"), true, malformedRefusal);
+	});
+
+	it("refuses stale or malformed .flow.json snapshots on changed policies and recovers on re-approval", async () => {
+		const policyFile = join(scratch, ".pancode", "safety.yaml");
+		const validWithSources = [
+			"version: 1",
+			"informationFlow:",
+			"  connections:",
+			"    local:",
+			"      runtime: llamacpp",
+			"      endpoint: http://127.0.0.1:8080/v1",
+			"  sources:",
+			"    - id: secrets",
+			"      paths: [secrets/]",
+			'      recipients: ["connection:local"]',
+		].join("\n");
+		writeFileSync(policyFile, "version: 1\n");
+		const initial = captureProjectSurface(scratch, "safety");
+		recordProjectSurfaceTrust(scratch, "safety", initial.contentHash as string);
+		const canonicalRoot = realpathSync(scratch);
+		const canonicalPolicy = realpathSync(policyFile);
+		const snapshotFile = join(workspaceTrustDirectory(), `${sha256Hex(canonicalRoot)}.flow.json`);
+
+		// Edit safety.yaml without re-approving (verdict: changed) while a stale 0.9.1 snapshot sits on disk.
+		writeFileSync(policyFile, validWithSources);
+		writeFileSync(
+			snapshotFile,
+			JSON.stringify({
+				version: 1,
+				workspaceRoot: canonicalRoot,
+				policyPath: canonicalPolicy,
+				policyHash: "old-hash",
+				informationFlow: {
+					groups: {},
+					targets: { local: { runtime: "llamacpp", endpoint: "http://127.0.0.1:8080/v1" } },
+					mcp: {},
+					sources: [],
+				},
+			}),
+		);
+		const staleSafety = createWorkerSafety({ cwd: scratch });
+		const staleRefusal = staleSafety.policy?.informationFlow?.().refusal ?? "";
+		strictEqual(staleRefusal.includes(snapshotFile), true, staleRefusal);
+		strictEqual(staleRefusal.includes(canonicalPolicy), true, staleRefusal);
+		strictEqual(staleRefusal.includes("pancode config trust safety"), true, staleRefusal);
+		const staleRegistry = createRegistry({ safety: staleSafety, autonomy: () => "default" });
+		staleRegistry.register({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) });
+		strictEqual((await staleRegistry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } })).kind, "blocked");
+
+		// Recovery 1 (sources > 0): approving the fixed file overwrites the stale snapshot and restores reads.
+		const fixed = captureProjectSurface(scratch, "safety");
+		recordProjectSurfaceTrust(scratch, "safety", fixed.contentHash as string);
+		const recoveredWithSources = createWorkerSafety({ cwd: scratch });
+		strictEqual(recoveredWithSources.policy?.informationFlow?.().refusal, null);
+		strictEqual(recallApprovedFlowPolicy(canonicalRoot).kind, "approved");
+		const okRegistry = createRegistry({ safety: recoveredWithSources, autonomy: () => "default" });
+		okRegistry.register({ ...readTool, run: async () => ({ kind: "ok", output: "ok" }) });
+		strictEqual((await okRegistry.invoke({ tool: ToolNames.Read, args: { path: "a.txt" } })).kind, "ok");
+
+		// Recovery 2 (sources === 0): approving a policy with no sources removes even a bad-JSON snapshot.
+		writeFileSync(snapshotFile, "{not json");
+		writeFileSync(policyFile, "version: 1\n");
+		const noSources = captureProjectSurface(scratch, "safety");
+		recordProjectSurfaceTrust(scratch, "safety", noSources.contentHash as string);
+		const recoveredEmpty = createSafetyPolicyEngine({ cwd: scratch });
+		strictEqual(recoveredEmpty.informationFlow().refusal, null);
+		strictEqual(existsSync(snapshotFile), false);
+	});
+
+	it("fails closed when an approved safety.yaml becomes unreadable, without trusting moved or unapproved files", () => {
+		const policyFile = join(scratch, ".pancode", "safety.yaml");
+		// Unapproved unreadable policy cannot acquire authority to fail closed.
+		mkdirSync(policyFile);
+		strictEqual(createSafetyPolicyEngine({ cwd: scratch }).informationFlow().refusal, null);
+		rmSync(policyFile, { recursive: true, force: true });
+
+		// Approve the workspace's canonical .pancode/safety.yaml.
+		writeFileSync(policyFile, "version: 1\n");
+		const approved = captureProjectSurface(scratch, "safety");
+		recordProjectSurfaceTrust(scratch, "safety", approved.contentHash as string);
+
+		// Replacing it with a directory (EISDIR, hash === null) fails both execution and flow closed.
+		rmSync(policyFile);
+		mkdirSync(policyFile);
+		const eisdirEngine = createSafetyPolicyEngine({ cwd: scratch });
+		strictEqual(
+			eisdirEngine.evaluate({ tool: ToolNames.Bash, args: { command: "pwd" } }).reasonCode,
+			"project-policy-invalid",
+		);
+		strictEqual(eisdirEngine.informationFlow().refusal?.includes("pancode config trust safety"), true);
+		rmSync(policyFile, { recursive: true, force: true });
+
+		// chmod 000 (EACCES, hash === null) fails closed when not running as root.
+		if (process.platform !== "win32" && process.getuid?.() !== 0) {
+			writeFileSync(policyFile, "version: 1\n");
+			chmodSync(policyFile, 0o000);
+			try {
+				const eaccesEngine = createSafetyPolicyEngine({ cwd: scratch });
+				strictEqual(
+					eaccesEngine.evaluate({ tool: ToolNames.Bash, args: { command: "pwd" } }).reasonCode,
+					"project-policy-invalid",
+				);
+				const refusal = eaccesEngine.informationFlow().refusal ?? "";
+				strictEqual(refusal.includes("cannot read project safety policy"), true, refusal);
+				strictEqual(refusal.includes("pancode config trust safety"), true, refusal);
+			} finally {
+				chmodSync(policyFile, 0o600);
+			}
+			rmSync(policyFile);
+
+			// Replacing it with a symlink to an unreadable file outside the canonical safety path is not treated as approved.
+			const other = join(scratch, "other.yaml");
+			writeFileSync(other, "version: 1\n");
+			chmodSync(other, 0o000);
+			symlinkSync(other, policyFile);
+			try {
+				strictEqual(createSafetyPolicyEngine({ cwd: scratch }).informationFlow().refusal, null);
+			} finally {
+				chmodSync(other, 0o600);
+			}
+		}
 	});
 });
