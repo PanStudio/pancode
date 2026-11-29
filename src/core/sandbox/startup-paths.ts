@@ -151,7 +151,6 @@ export function startupPathProtection(
 	const readOnlyPaths: string[] = [];
 	const masks: SandboxMaskedPath[] = [];
 	const mountPoints: string[] = [];
-	const emptyDirs: string[] = [];
 	for (const root of new Set(roots)) {
 		if (!isDirectory(root)) continue;
 		const names =
@@ -167,19 +166,15 @@ export function startupPathProtection(
 				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
 				mountPoints.push(entry);
 			} else if (isEmptyDirectory(entry)) {
-				// Another PanCode process's temporary mount point (or an empty operator directory):
+				// Another PanCode process's temporary mount point or an empty operator directory:
 				// a read-only tmpfs exposes the same empty read-only directory and keeps protection
-				// even if that other process removes its mount point before our bwrap runs.
+				// even if another process removes its mount point before bwrap runs. Never added to
+				// mountPoints, so an operator's own empty directory is never removed on exit.
 				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
-				emptyDirs.push(entry);
 			} else {
 				readOnlyPaths.push(entry);
 			}
 		}
-	}
-	if (emptyDirs.length > 0) {
-		// Claim cleanup only for empty dirs another sandbox currently mounts; an operator's own stays.
-		for (const point of mountedElsewhere(emptyDirs)) mountPoints.push(point);
 	}
 	return { readOnlyPaths, masks, mountPoints };
 }

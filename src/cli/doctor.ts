@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { readSettings } from "../core/config.js";
 import { DEFAULT_SETTINGS, type EgressSettings, type HomeReadsSettings } from "../core/defaults.js";
@@ -14,6 +15,7 @@ import {
 	documentReaderSandboxProblem,
 	type MainSandboxEgressFacts,
 	mainSandboxLine,
+	mainSandboxModuleCacheMasks,
 	mainSandboxPolicy,
 	mainSandboxWritableRoots,
 	mainShellContained,
@@ -248,7 +250,15 @@ export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
 	const scratchRoots = effectiveScratchRoots(configuredScratchRoots(), workspaceRoot);
 	const roots = mainSandboxPolicy({ workspace, scratchRoots }).writableRoots;
 	const uncontained = !mainShellContained(mode, availability);
-	const secrets = uncontained ? null : discoverSecretMasks({ workspaceRoots: [workspace], scratchRoots });
+	// Match planMainSandboxLaunch: host temp module caches are already masked with an empty tmpfs under bwrap, so
+	// passing them as existing masks skips walking them without omitting those names inside workspaces.
+	const moduleCacheMasks =
+		!uncontained && availability.backend === "bwrap"
+			? mainSandboxModuleCacheMasks(["/tmp", "/var/tmp", tmpdir(), ...scratchRoots], roots)
+			: [];
+	const secrets = uncontained
+		? null
+		: discoverSecretMasks({ workspaceRoots: [workspace], scratchRoots }, moduleCacheMasks);
 	const unixSockets = configuredUnixSockets();
 	// Masks stand in for a filter bubblewrap could not load, and abstract sockets stay reachable.
 	const socketFallback = !uncontained && unixSocketHostState(unixSockets, availability).kind === "masks";

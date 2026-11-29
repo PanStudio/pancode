@@ -48,9 +48,9 @@ const WORKSPACE_STABLE_INDEX_TTL_MS = 60_000;
 /** A scratch root such as /tmp changes all the time and is often large, so its scan lives longer. */
 const SCRATCH_SCAN_TTL_MS = 30_000;
 /**
- * Generated, dependency and temp module-cache trees are never walked, and
- * neither is a Python environment found under another name (it holds
- * `pyvenv.cfg` or `conda-meta`): a secret kept in one is not masked.
+ * Generated and dependency trees are never walked, and neither is a Python
+ * environment found under another name (it holds `pyvenv.cfg` or
+ * `conda-meta`): a secret kept in one is not masked.
  */
 const SKIPPED_DIRS = new Set([
 	"node_modules",
@@ -65,11 +65,7 @@ const SKIPPED_DIRS = new Set([
 	"dist-packages",
 	".tox",
 	".nox",
-	"jiti",
-	"node-compile-cache",
 ]);
-/** Per-uid tsx compile caches in temp roots (`mainSandboxModuleCacheMasks` covers them with an empty tmpfs). */
-const TEMP_MODULE_CACHE_DIR = /^tsx-\d+$/u;
 const ENVIRONMENT_MARKERS = ["pyvenv.cfg", "conda-meta"] as const;
 
 /**
@@ -82,9 +78,9 @@ export const SECRET_SCAN_LIMITS = {
 	entryBudget: WALK_ENTRY_BUDGET,
 } as const;
 
-/** True for a generated, dependency or temp module-cache tree the discovery walk never enters. */
+/** True for a generated or dependency tree the discovery walk never enters. */
 export function isSkippedSecretScanDirectory(name: string): boolean {
-	return SKIPPED_DIRS.has(name) || TEMP_MODULE_CACHE_DIR.test(name);
+	return SKIPPED_DIRS.has(name);
 }
 /** Templates that document a secret's shape (`.env.example`) hold none. */
 const EXAMPLE_FILE = /\.(?:example|sample|template)$/iu;

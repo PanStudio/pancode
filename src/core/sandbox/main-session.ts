@@ -1460,7 +1460,7 @@ function mainSandboxKerberosMasks(
  * absent one leaves an empty directory behind as the mount point, which is never swept, since removing it from the
  * host would detach the mount in a command still running.
  */
-function mainSandboxModuleCacheMasks(
+export function mainSandboxModuleCacheMasks(
 	tempRoots: ReadonlyArray<string>,
 	writableRoots: ReadonlyArray<string>,
 	euid: number | undefined = process.geteuid?.(),
