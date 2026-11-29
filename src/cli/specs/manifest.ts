@@ -416,6 +416,7 @@ export const TOP_LEVEL_USAGE: Readonly<Record<string, string>> = {
 	gui: "gui [--path </app/path>] [--open | --no-open] [--foreground | --reuse-background] [--port <0-65535>] [--idle-exit <duration>] [--log-file <file>] [--token-stdin]",
 	models: "models [<search>] [--connection <id>] [--json] [--offline]",
 	paths: "paths [--json]",
+	prepare: "prepare [--json]",
 	help: "help [<command> [<subcommand>...]] [--all] [--json] [--topics]",
 	report:
 		"report [bug|feature|question] [--title <t>] [--body-file <f> | -] [--session <id> | --last] [--bundle none|mechanics [--consent debug|dataset] [--transcript [N]] [--with-tool-output] [--anonymize-models]] [--credit] [--dry-run] [--yes] [--json] [--on-duplicate comment|new|stop] [--reply-check]",

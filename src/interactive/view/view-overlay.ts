@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { EditorOpenResult } from "../../core/editor-opener.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -107,6 +108,10 @@ export interface ViewOverlayOptions {
 	getBodyHeight: () => number;
 	initialFilter?: string;
 	notice?: (level: NotificationLevel, text: string, key?: string) => void;
+	/** Display label for the editor CLI when `o` opens path-backed artifacts (e.g. "VS Code"). */
+	editorName?: string;
+	/** Seam invoked only when the operator presses `o` on an artifact with a backing path. */
+	openInEditor?: (filePath: string) => EditorOpenResult;
 	onClose: () => void;
 	requestRender?: () => void;
 }
@@ -425,7 +430,13 @@ function artifactToneMark(tone: ViewArtifact["tone"]): string {
 	}
 }
 
-function viewFooterHint(focus: ViewPaneFocus, canVerify: boolean, filtered: boolean, innerWidth?: number): string {
+function viewFooterHint(
+	focus: ViewPaneFocus,
+	canVerify: boolean,
+	filtered: boolean,
+	innerWidth?: number,
+	openInEditorLabel?: string,
+): string {
 	const listEsc = filtered ? "clear filter" : "close";
 	// One pane at a time needs an explicit Enter and Escape route in the hint;
 	// the generic elider can drop the action in the middle of a long hint.
@@ -439,6 +450,9 @@ function viewFooterHint(focus: ViewPaneFocus, canVerify: boolean, filtered: bool
 						`[Enter] detail ${GLYPH.sep} [Esc] ${listEsc}`,
 					]
 				: [
+						...(openInEditorLabel
+							? [`[${GLYPH.upDown}] scroll ${GLYPH.sep} [o] open ${GLYPH.sep} [i] detail ${GLYPH.sep} [Esc] back to list`]
+							: []),
 						`[${GLYPH.upDown}] scroll ${GLYPH.sep} [i] detail ${GLYPH.sep} [Esc] back to list`,
 						`[i] detail ${GLYPH.sep} [Esc] back to list`,
 						"[Esc] back to list",
@@ -465,7 +479,7 @@ function viewFooterHint(focus: ViewPaneFocus, canVerify: boolean, filtered: bool
 			{ key: "g/G", verb: "top/bottom" },
 			...(canVerify ? [{ key: "v", verb: "verify" }] : []),
 			{ key: "i", verb: "detail" },
-			{ key: "o", verb: "path" },
+			{ key: "o", verb: openInEditorLabel ? `open in ${openInEditorLabel}` : "path" },
 		],
 		"back to list",
 	);
@@ -473,6 +487,8 @@ function viewFooterHint(focus: ViewPaneFocus, canVerify: boolean, filtered: bool
 
 export class ViewOverlayView implements Component {
 	private artifacts: ViewArtifact[] = [];
+	/** The children each loaded artifact listed under it, so a reload replaces them and their own children. */
+	private childKeys = new Map<string, string[]>();
 	private filterText = "";
 	private readonly filterInput = new Input();
 	get keyboardScope(): "edit" | "review" {
@@ -521,6 +537,7 @@ export class ViewOverlayView implements Component {
 				const artifacts = await listViewArtifacts(this.options.providers);
 				if (refreshToken !== this.refreshToken) return;
 				this.artifacts = artifacts;
+				this.childKeys.clear();
 				const retainedIndex = selected
 					? this.filteredArtifacts().findIndex((artifact) => artifactKey(artifact) === artifactKey(selected))
 					: -1;
@@ -541,7 +558,9 @@ export class ViewOverlayView implements Component {
 	}
 
 	getHint(innerWidth?: number): string {
-		return viewFooterHint(this.focus, !!this.selectedArtifact()?.verify, this.escClearsFilter(), innerWidth);
+		const selected = this.selectedArtifact();
+		const openLabel = this.options.openInEditor && selected?.path ? (this.options.editorName ?? "editor") : undefined;
+		return viewFooterHint(this.focus, !!selected?.verify, this.escClearsFilter(), innerWidth, openLabel);
 	}
 
 	private filteredArtifacts(): ViewArtifact[] {
@@ -610,6 +629,7 @@ export class ViewOverlayView implements Component {
 							: artifact.category === "compaction" && loaded.format === "markdown"
 								? (width: number) => renderSummaryMarkdown(loaded.lines.join("\n"), width)
 								: undefined;
+				if (loaded.children !== undefined) this.listChildren(artifact, loaded.children);
 				this.content = {
 					key,
 					status: "loaded",
@@ -633,6 +653,28 @@ export class ViewOverlayView implements Component {
 				if (token === this.loadToken) this.options.requestRender?.();
 			}
 		})();
+	}
+
+	/**
+	 * Put what an artifact opens right under it, replacing what its last load listed. The selection keeps its row: the
+	 * children land below the parent, which is the selected row.
+	 */
+	private listChildren(parent: ViewArtifact, children: ReadonlyArray<ViewArtifact>): void {
+		const parentKey = artifactKey(parent);
+		const previous = new Set<string>();
+		const collect = (key: string): void => {
+			for (const child of this.childKeys.get(key) ?? []) {
+				previous.add(child);
+				collect(child);
+				this.childKeys.delete(child);
+			}
+		};
+		collect(parentKey);
+		const remaining = this.artifacts.filter((artifact) => !previous.has(artifactKey(artifact)));
+		const at = remaining.findIndex((artifact) => artifactKey(artifact) === parentKey);
+		if (at < 0) return;
+		this.artifacts = [...remaining.slice(0, at + 1), ...children, ...remaining.slice(at + 1)];
+		this.childKeys.set(parentKey, children.map(artifactKey));
 	}
 
 	/** Lay out selected content after the paint call, including on resize. */
@@ -1045,7 +1087,17 @@ export class ViewOverlayView implements Component {
 			this.options.notice?.("warning", "view: selected artifact has no backing path", "view:path");
 			return;
 		}
-		this.options.notice?.("info", `artifact path: ${artifact.path}`, `view:path:${artifact.category}:${artifact.id}`);
+		const key = `view:path:${artifact.category}:${artifact.id}`;
+		if (this.options.openInEditor) {
+			const result = this.options.openInEditor(artifact.path);
+			if (result.ok) {
+				this.options.notice?.("info", `opened in ${result.editor}: ${result.path}`, key);
+			} else {
+				this.options.notice?.("warning", `could not open (${result.reason}): ${result.path}`, key);
+			}
+			return;
+		}
+		this.options.notice?.("info", `artifact path: ${artifact.path}`, key);
 	}
 }
 

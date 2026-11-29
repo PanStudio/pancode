@@ -47,6 +47,8 @@ export type BoardSection =
 			rows: BoardTableCell[][];
 			/** Index into `rows` of the one row the view marks (the best model, the current lab). */
 			highlight?: number;
+			/** One entry per row: the word that opens it one level down, as a status row's `open`, or null (a totals row). */
+			open?: Array<string | null>;
 	  }
 	| {
 			kind: "image";
@@ -143,15 +145,19 @@ function relativePath(value: unknown, at: string): string {
 	return path;
 }
 
+function openWord(value: unknown, at: string): string {
+	const word = text(value, at, BOARD_VIEW_LIMITS.openChars);
+	if (!OPEN_WORD.test(word)) refuse(at, "must be one word of letters, digits, '.', '_', ':' or '-'");
+	return word;
+}
+
 function statusRow(value: unknown, at: string): BoardStatusRow {
 	const raw = record(value, at, ["label", "state", "detail", "open"]);
 	const state = raw.state;
 	if (typeof state !== "string" || !(BOARD_STATUS_STATES as ReadonlyArray<string>).includes(state))
 		refuse(`${at}.state`, `must be one of ${BOARD_STATUS_STATES.join(", ")}`);
 	const detail = optionalText(raw.detail, `${at}.detail`, BOARD_VIEW_LIMITS.detailChars);
-	const open = optionalText(raw.open, `${at}.open`, BOARD_VIEW_LIMITS.openChars);
-	if (open !== undefined && !OPEN_WORD.test(open))
-		refuse(`${at}.open`, "must be one word of letters, digits, '.', '_', ':' or '-'");
+	const open = raw.open === undefined ? undefined : openWord(raw.open, `${at}.open`);
 	return {
 		label: text(raw.label, `${at}.label`, BOARD_VIEW_LIMITS.labelChars),
 		state: state as BoardStatusState,
@@ -193,7 +199,7 @@ function section(value: unknown, at: string): BoardSection {
 			return { kind, ...title(raw), rows };
 		}
 		case "table": {
-			const raw = record(value, at, ["kind", "title", "columns", "rows", "highlight"]);
+			const raw = record(value, at, ["kind", "title", "columns", "rows", "highlight", "open"]);
 			const columns = list(raw.columns, `${at}.columns`, BOARD_VIEW_LIMITS.columns).map((column, index) =>
 				text(column, `${at}.columns[${index}]`, BOARD_VIEW_LIMITS.columnChars),
 			);
@@ -209,7 +215,20 @@ function section(value: unknown, at: string): BoardSection {
 				(typeof highlight !== "number" || !Number.isInteger(highlight) || highlight < 0 || highlight >= rows.length)
 			)
 				refuse(`${at}.highlight`, "must be the index of one of its rows");
-			return { kind, ...title(raw), columns, rows, ...(highlight !== undefined ? { highlight } : {}) };
+			let open: Array<string | null> | undefined;
+			if (raw.open !== undefined) {
+				const words = list(raw.open, `${at}.open`, BOARD_VIEW_LIMITS.tableRows);
+				if (words.length !== rows.length) refuse(`${at}.open`, `must hold one entry per row (${rows.length})`);
+				open = words.map((word, index) => (word === null ? null : openWord(word, `${at}.open[${index}]`)));
+			}
+			return {
+				kind,
+				...title(raw),
+				columns,
+				rows,
+				...(highlight !== undefined ? { highlight } : {}),
+				...(open !== undefined ? { open } : {}),
+			};
 		}
 		case "image": {
 			const raw = record(value, at, ["kind", "title", "path", "alt", "output"]);
