@@ -697,6 +697,12 @@ function mainSandboxCacheEnv(
 		PIP_CACHE_DIR: path.join(cache, "pip"),
 		UV_CACHE_DIR: path.join(cache, "uv"),
 		PLAYWRIGHT_BROWSERS_PATH: path.join(cache, "ms-playwright"),
+		// Jupyter and IPython write their home directories on a first run, and ~/.jupyter is a secret path: without
+		// these, a contained `jupyter nbconvert --execute` exits 1 creating ~/.jupyter, and matplotlib rebuilds its
+		// font cache in a fresh temp directory every run.
+		JUPYTER_CONFIG_DIR: path.join(cache, "jupyter", "config"),
+		IPYTHONDIR: path.join(cache, "ipython"),
+		MPLCONFIGDIR: path.join(cache, "matplotlib"),
 	};
 }
 
@@ -1546,7 +1552,7 @@ export function mainSandboxWriteHint(output: string, policy: MainSandboxPolicy):
 	const temp = writableTempDir(policy.writableRoots);
 	const cache =
 		policy.sandboxCache !== undefined
-			? ` The operator's ~/.cache and ~/.npm stay read-only because tools later run code from them outside the sandbox; contained commands get their own cache at ${policy.sandboxCache} through XDG_CACHE_HOME, npm_config_cache, PNPM_HOME and pnpm_config_store_dir (pnpm's store), PIP_CACHE_DIR, UV_CACHE_DIR and PLAYWRIGHT_BROWSERS_PATH: point any other tool's cache variable at a new directory there.`
+			? ` The operator's ~/.cache and ~/.npm stay read-only because tools later run code from them outside the sandbox; contained commands get their own cache at ${policy.sandboxCache} through XDG_CACHE_HOME, npm_config_cache, PNPM_HOME and pnpm_config_store_dir (pnpm's store), PIP_CACHE_DIR, UV_CACHE_DIR, PLAYWRIGHT_BROWSERS_PATH, JUPYTER_CONFIG_DIR, IPYTHONDIR and MPLCONFIGDIR: point any other tool's cache variable at a new directory there.`
 			: temp === null
 				? ""
 				: ` A tool cache outside these roots, such as uv's ~/.cache/uv or a UV_CACHE_DIR set elsewhere, stays read-only because the tool later runs code from it outside the sandbox: point it at a new directory under ${temp} for this command (UV_CACHE_DIR=${path.join(temp, "uv-cache")}).`;
