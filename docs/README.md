@@ -89,12 +89,14 @@ in your browser.
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
 | The hub and `pancode hub`: browse, install, update, pin and drift for packs of every kind, scopes and workspace trust, the bundled index and the planned signed refresh, receipts, skills and their pins, and submitting a pack | [The hub](guide/panhub.md) |
 | The HPC, science-data, literature and life-science packs, the hypothesis workflow, and their stated limits | [Science Packs](guide/panhub.md#science-packs) |
+| Analyse tabular data: the data-analytics pack and its starter project, the board, VS Code's terminal, offline preparation, and the classroom kit built on it | [Data analytics](guide/analytics.md) |
 | Package kinds, how plugins differ from extensions and how the two pair, and where each contract lives | [Plugins](guide/plugins.md) |
 | The extension API's entry points for writing an extension, pack, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
 | TUI layout, responsive behavior, colors, and interaction rules | [TUI Design](architecture/tui-design.md) |
 | Terminal panes beside a session and the files pane: install, keys, settings, doctor, troubleshooting | [Panes and the Files Pane](guide/panes-and-files.md) |
+| The board dock and `/view board`: analysis views from packs and the facts each turn produced | [The board dock](guide/panes-and-files.md#the-board-dock) |
 | Focus radio in a pane, shipped as the music extension pack; its pane uses the `extension` dock slot | [Music pack](../hub/packs/extensions/music/README.md) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
 | A second terminal on a running session: `/attach observe\|approve\|pair` and `pancode session attach` | [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
@@ -171,6 +173,7 @@ reference data, and review define the acceptance criteria for a change.
 | --- | --- |
 | Source layout, compile-time boundaries, domain loading, and runtime flow | [Architecture](architecture/architecture.md) |
 | Package identity, envelope, integrity, install state, dependency rule, trust by origin, the shared inventory, and the signed hub index design | [Hub architecture](architecture/panhub.md) |
+| The `pancode.board.view/v1` view document, the board-facts store and the `pancode.board.fact/v1` files analysis code writes | [Board views and board facts](architecture/board-views.md) |
 | The components inside PanCode (the harness, the store, the hub, the extension API), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
 | Pi framework boundary and PanCode-owned policy | [Pi Boundary](architecture/pi-boundary.md) |
 | Clock, duration, timestamp, and ordering conventions | [Time Conventions](architecture/time-conventions.md) |

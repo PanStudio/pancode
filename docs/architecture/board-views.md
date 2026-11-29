@@ -1,0 +1,133 @@
+# Board views and board facts
+
+The board shows analysis views beside a session: in the board dock of a pane
+session ([The board dock](../guide/panes-and-files.md#the-board-dock)) and in
+`/view board` everywhere else. This page is the reference for the two JSON
+contracts behind it: the view document every view arrives as,
+`pancode.board.view/v1`, and the fact file analysis code writes for PanCode's
+own views, `pancode.board.fact/v1`. The [analytics guide](../guide/analytics.md)
+shows them in use.
+
+## How a view reaches the screen
+
+```text
+pack command (stdout) ─┐
+                       ├─> BoardViewSource.load() ─> pancode.board.view/v1 ─> layout ─> dock pane, /view
+core builder ──────────┘
+```
+
+- **Sources.** A view is a `BoardViewSource` ([board-source.ts](../../src/core/views/board-source.ts)): an id, a title, its origin (`core` or the declaring `plugin:<name>`), a refresh rule (`turn` or `manual`) and `load(arg?)`, which returns a document and never throws. `boardViewSources` ([board-views.ts](../../src/session-control/board-views.ts)) is the one list the dock and `/view` read: each loadable plugin's views in declaration order.
+- **Pack views.** `pluginBoardViewSources` ([board-views.ts](../../src/domains/plugins/board-views.ts)) turns each `extensions["dev.pancode"].board.views` entry of a loadable, non-foreign plugin into a source whose `load` runs the declared command from the workspace root through `runCommandVector` (`src/core/safe-exec.ts`), with a 30 second limit, and parses its stdout. The manifest rules are in [Board views](../guide/authoring-plugins.md#board-views).
+- **Failures.** A load that cannot produce a valid document returns `boardFailureDocument`: the view's title and one `fail` status row whose detail names the reason (the command did not start, ran past its limit, exited non-zero with its last error line, printed too much, or printed an invalid document with the validator's reason). A foreign plugin's row is labelled `not run`.
+- **Layout.** `layoutBoardView` ([board-layout.ts](../../src/core/views/board-layout.ts)) turns a document and a width into rows of spans tagged with theme roles. It imports no terminal or React code, so the dock pane (`pancode board view`, [board-view.ts](../../src/cli/board-view.ts)), `/view` ([board-render.ts](../../src/interactive/board-render.ts)) and other surfaces paint the same rows with their own colors.
+- **The dock.** The TUI host ([board-dock.ts](../../src/interactive/board-dock.ts)) runs the sources and writes `board-selection.json` (the view list and the requested view) and one file per view under `board/<sha256 of the session id>/` in the state directory ([board-files.ts](../../src/domains/panes/board-files.ts)). The pane process reads those files, validates each document again, and sends back one tap line per request: show a view, refresh it, open a row one level down, hide, or the board key. It never runs a view itself.
+
+## The view document: `pancode.board.view/v1`
+
+The validator is `validateBoardView` and `parseBoardView` in [board-view.ts](../../src/core/views/board-view.ts). A document is accepted whole or refused whole with the first reason, which names the field, such as `document.sections[2].rows[4].state must be one of ok, fail, pending, skipped`. Unknown keys, control characters (a `text` section admits newlines), empty required strings and lists over their ceiling are refused.
+
+```json
+{
+  "schema": "pancode.board.view/v1",
+  "title": "Lab d09",
+  "subtitle": "Descriptive analysis with pandas",
+  "updatedAt": "2026-11-29T21:40:00Z",
+  "sections": [
+    { "kind": "status", "title": "Checks", "rows": [
+      { "label": "orders-total", "state": "ok", "detail": "8,412 rows" },
+      { "label": "returns-rate", "state": "fail", "detail": "expected 0.071, got 0.069" },
+      { "label": "Lab d10", "state": "pending", "open": "d10" }
+    ] },
+    { "kind": "keyValue", "rows": [ { "key": "Dataset", "value": "data/orders.csv" } ] },
+    { "kind": "table", "columns": ["Region", "Sales", "Profit"],
+      "rows": [["North", 120540.5, 18233], ["South", 98112, null]], "highlight": 0 },
+    { "kind": "image", "path": "out/sales_by_region.png", "alt": "Sales by region" },
+    { "kind": "image", "path": "lab.ipynb", "alt": "Monthly sales", "output": { "cell": 4, "index": 1 } },
+    { "kind": "text", "title": "Notes", "text": "Profit is a ratio of sums.\nReturns are joined by Order ID." }
+  ]
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `schema` | Exactly `pancode.board.view/v1`. |
+| `title` | Required, at most 120 characters. |
+| `subtitle` | Optional, at most 240 characters. |
+| `updatedAt` | Optional ISO 8601 time with a zone (`Z` or `+hh:mm`): when the facts behind the view were read. The layout shows how long ago that was. |
+| `sections` | At most 40, drawn in order, each under its optional `title` (at most 120 characters). |
+
+| Section `kind` | Fields and limits |
+| --- | --- |
+| `status` | `rows`: at most 500 of `{label, state, detail?, open?}`. `state` is `ok`, `fail`, `pending` or `skipped`. `label` at most 200 characters, `detail` at most 400. `open` is one word of letters, digits, `.`, `_`, `:` and `-` (at most 120 characters): opening the row loads the same view one level down, by appending the word to a pack view's command or passing it to a core builder. |
+| `keyValue` | `rows`: at most 500 of `{key, value}`; `key` at most 120 characters, `value` at most 2,000 and may be empty. |
+| `table` | `columns`: 1 to 16 names of at most 80 characters. `rows`: at most 1,000, each holding exactly one cell per column: a string of at most 400 characters, a finite number, or `null`. Numbers are right-aligned. `highlight`: the index of one row to mark, such as the best model. |
+| `image` | `path`: relative to the session's working directory, forward slashes, no leading `/`, drive letter, `..` or empty part (at most 400 characters). `alt`: required text (at most 400). `output`: for a notebook path, `{cell, index}`, both counted from 1: which image output of which cell. |
+| `text` | `text`: at most 16,000 characters, newlines allowed. |
+
+The whole document is at most 512 KiB. A command that prints more is refused, not cut. In this build the layout draws an image section as its `alt` text above its path (and cell and output for a notebook), not as a picture.
+
+## Board facts
+
+PanCode keeps two kinds of board facts. Neither holds cell values: only paths, column names and types, null and row counts, sizes, times, turn numbers and, for a DuckDB query, the query text as the agent sent it (cut at 500 characters).
+
+### The session store
+
+The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.ts` for the main session on every surface; workers never run it) records each turn of the session in `board-facts.json` in the session directory ([store.ts](../../src/domains/board-facts/store.ts), [collector.ts](../../src/domains/board-facts/collector.ts)). It emits no effects and the turn never waits for it.
+
+- **During the turn**, after each tool call: the paths `read`, `write` and `edit` named, the scripts and notebooks a shell command ran (the same parser that decides whether a turn checked its files), dataset paths named on a command line, the `data` tool's path, and the files and text of a query to a DuckDB MCP server (`mcp_<id>__execute_query` or `__query` on a server whose id holds `duckdb`).
+- **After the turn**, in one pass that yields to the event loop: when a call that can write files PanCode cannot name ran (`bash`, `run_script`, or an MCP tool not classed `read`), a bounded walk of the working directory (hidden folders, `node_modules`, `__pycache__`, `venv` and `site-packages` skipped; at most 20,000 entries, 8 levels and 1.5 seconds) finds images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`), notebooks and datasets (`.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`) written since the turn started.
+- **Figures.** An image file is attributed to the script or notebook whose run covers its write time (`madeBy`). A changed notebook yields one figure per image output, by cell number, cell id and output index (both counted from 1).
+- **Datasets.** Each touched dataset records how it was touched (`read`, `written`, `queried`). Up to 20 a turn get a streaming profile of a delimited text file (CSV, TSV): rows (exact, or a lower bound when a size or time bound stopped the scan), and each column's name, type and null count. Other formats record their size.
+- **Bounds.** The store keeps the newest 200 figures and 100 datasets, the turn count and the last query. A resumed session continues it, a fork copies it, and deleting the session removes it.
+
+### Board fact files
+
+Analysis code records what the session store cannot see, such as a dataset's grain or a model's score, as one JSON file per fact in `.pancode/facts/`. PanCode reads them with `readBoardFacts` ([fact-files.ts](../../src/domains/board-facts/fact-files.ts)) from `factsDirectory(cwd)`: the nearest folder above the working directory that already holds `.pancode/facts/`, else the project root. The collector writes `.pancode/.gitignore` beside it when missing, so the folder stays out of Git. The `grain_report.py` script and the `ml-baseline` skill of `plugin:data-analytics` write these files.
+
+```json
+{
+  "schema": "pancode.board.fact/v1",
+  "kind": "dataset",
+  "id": "orders",
+  "at": "2026-11-29T21:40:00Z",
+  "source": "scripts/grain_report.py",
+  "dataset": {
+    "name": "orders",
+    "path": "data/orders.csv",
+    "rows": 400,
+    "columns": [ { "name": "Order ID", "type": "text", "nulls": 0 }, { "name": "Profit", "type": "number", "nulls": 10 } ],
+    "grain": { "keys": ["Order ID"], "holds": false, "duplicates": 199 }
+  }
+}
+```
+
+```json
+{
+  "schema": "pancode.board.fact/v1",
+  "kind": "experiment",
+  "id": "Ridge-3f2a9c1b",
+  "at": "2026-11-29T21:52:10Z",
+  "source": "labs/d10/lab.ipynb",
+  "experiment": {
+    "model": "Ridge",
+    "target": "Profit",
+    "features": ["Sales", "Discount", "Quantity"],
+    "split": "80/20 random, seed 42",
+    "metric": { "name": "MAE", "value": 21.4, "better": "lower" },
+    "baseline": { "name": "mean", "value": 38.9 },
+    "leakage": []
+  }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `schema` | Exactly `pancode.board.fact/v1`. |
+| `kind` | `dataset` or `experiment`, with the object of the same name. |
+| `id` | 1 to 80 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit. A file with the same kind and id and a later `at` replaces it, so a rerun overwrites its row. |
+| `at` | An ISO 8601 time: when the script recorded the fact. |
+| `source` | Optional path, relative to the folder holding `.pancode/`, of the script or notebook that wrote it. |
+| `dataset` | `name` required; optional `path`, `rows`, `columns` (at most 512 of `{name, type, nulls}`) and `grain` (`{keys: 1 to 32 names, holds: boolean, duplicates?}`). |
+| `experiment` | `model`, `target`, `features` (at most 256), `split` and `metric` (`{name, value, better: higher \| lower}`) required; optional `baseline` (`{name, value}`) and `leakage` (at most 32 notes). |
+
+Strings are 1 to 200 characters and counts are whole numbers from 0. A file over 64 KiB or one that does not validate is left out and counted, so a view can say how many were ignored; only the newest 500 files by modification time are read. A fact is marked stale, never deleted, when its `source` file or its dataset's `path` changed more than two seconds after `at`. Write a fact atomically: write a temporary file in the same folder, then rename it to `<kind>-<id>.json`.
