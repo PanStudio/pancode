@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename } from "node:path";
 import { tierPolicy } from "../../core/presentation-tier.js";
-import type { SessionContract, SessionMeta, UnreadableSession } from "../../domains/session/index.js";
+import type { SessionContract, SessionListing, SessionMeta, UnreadableSession } from "../../domains/session/index.js";
 import type { TuiMouseEvent, TuiMouseEventResult } from "../../engine/tui.js";
 import {
 	getKeybindings,
@@ -255,6 +255,8 @@ function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: numb
 
 export interface OpenSessionOverlayDeps {
 	session: SessionContract;
+	/** Pre-read workspace listing so `/resume` scans ledgers once before opening the picker. */
+	listing?: SessionListing;
 	onResume: (sessionId: string) => void;
 	onClose: () => void;
 	/** Prefills the search box, so `/resume <id>` that missed opens already filtered. */
@@ -505,9 +507,9 @@ function createSessionOverlayBox(
 }
 
 export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): OverlayHandle {
-	const listed = deps.session.listing
-		? deps.session.listing()
-		: { sessions: [...deps.session.history()], unreadable: [] };
+	const listed =
+		deps.listing ??
+		(deps.session.listing ? deps.session.listing() : { sessions: [...deps.session.history()], unreadable: [] });
 	const entries: PickerSessionEntry[] = [
 		...listed.sessions
 			.filter((session) => session.hasModelTurn !== false)

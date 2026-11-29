@@ -664,8 +664,14 @@ test("GUI session list survives unreadable sessions across all failure classes a
 	);
 
 	const workspace = await json(await h.post("/api/workspaces", { path: project }), routes.openWorkspace.response);
+	const readSpy = t.mock.method(h.reads, "call");
 	const response = await h.request(`/api/workspaces/${workspace.id}/sessions`);
 	assert.equal(response.status, 200, await response.clone().text());
+	assert.equal(
+		readSpy.mock.calls.filter((call) => call.arguments[0] === "sessions.list").length,
+		1,
+		"GUI session list scans once per request",
+	);
 	const history = await json(response, routes.sessionHistory.response);
 	assert.ok(history.some((row) => row.id === "seeded-1" && row.unreadable === undefined));
 	for (const id of ["bad-mc", "bad-ev", "bad-meta", "bad-ver"]) {

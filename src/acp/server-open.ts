@@ -196,11 +196,12 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		scope.telemetry.bind(replay !== undefined, true);
 	};
 
+	const isHeldElsewhere = (meta: SessionMeta): boolean => meta.endedAt === null && liveSessionOwner(meta) !== null;
+
 	/** Whether a live process other than this one holds the session's ledger now, read from its record. */
 	const heldElsewhere = (id: string): boolean => {
 		try {
-			const current = scope.guards.workspaceMeta(id);
-			return current.endedAt === null && liveSessionOwner(current) !== null;
+			return isHeldElsewhere(scope.guards.workspaceMeta(id));
 		} catch {
 			return false;
 		}
@@ -297,11 +298,12 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			const id = sessionIdOf(request);
 			scope.guards.canonicalSessionCwd(request.cwd);
 			const clientMcpServers = parseClientMcpServers(request.mcpServers, replayToClient);
-			const unreadable = scope.guards.workspaceUnreadable(id);
-			if (unreadable !== null) throw unreadableLoadFailure(unreadable);
-			const stored = scope.guards.workspaceMeta(id);
+			const entry = scope.guards.workspaceSession(id);
+			if (entry === null) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+			if (entry.kind === "unreadable") throw unreadableLoadFailure(entry.session);
+			const stored = entry.meta;
 			// A record whose owner is gone crashed, and resuming claims it atomically, as the terminal's /resume does.
-			if (heldElsewhere(id)) {
+			if (isHeldElsewhere(stored)) {
 				throw new AcpRequestError(-32602, "session may already be open", { code: "session_open" });
 			}
 			if (

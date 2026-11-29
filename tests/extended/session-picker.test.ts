@@ -452,3 +452,47 @@ it("lists unreadable sessions beside readable ones with id, reason and path, and
 	f.input("\r");
 	assert.deepEqual(f.resumed, ["bad-091"]);
 });
+
+it("reuses a pre-read listing without scanning ledgers again", (t) => {
+	const readable = session("good-1", { firstMessagePreview: "Preloaded task" });
+	let scans = 0;
+	const terminal: Terminal = {
+		columns: 120,
+		rows: 40,
+		kittyProtocolActive: false,
+		start: noop,
+		stop: noop,
+		drainInput: async () => {},
+		write: noop,
+		moveBy: noop,
+		hideCursor: noop,
+		showCursor: noop,
+		clearLine: noop,
+		clearFromCursor: noop,
+		clearScreen: noop,
+		setTitle: noop,
+		setProgress: noop,
+		setProgramStatus: noop,
+	};
+	const tui = new TuiAltScreen(terminal);
+	const handle = openSessionOverlay(tui, {
+		session: {
+			history: () => {
+				scans++;
+				return [readable];
+			},
+			listing: () => {
+				scans++;
+				return { sessions: [readable], unreadable: [] };
+			},
+		} as unknown as SessionContract,
+		listing: { sessions: [readable], unreadable: [] },
+		onResume: noop,
+		onClose: noop,
+	});
+	t.after(() => {
+		handle.hide();
+		tui.stop();
+	});
+	assert.equal(scans, 0, "pre-read listing avoids rescanning");
+});

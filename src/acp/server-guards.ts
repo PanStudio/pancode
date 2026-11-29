@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
-import type { SessionMeta, UnreadableSession } from "../domains/session/contract.js";
+import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { AcpCommandControl } from "./commands.js";
 import { ACP_SESSION_LIMIT_CODE, AcpRequestError } from "./errors.js";
@@ -95,35 +95,37 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		return sessionCwd;
 	};
 
-	const workspaceHistory = (): SessionMeta[] => {
-		const history = options.session?.history() ?? [];
-		return history.filter((meta) => {
-			if (!listableSessionId(meta.id)) return false;
-			try {
-				return realpathSync(resolvePath(meta.cwd)) === scope.canonicalCwd;
-			} catch {
-				return false;
-			}
-		});
+	const matchesWorkspace = (id: string, cwd: string): boolean => {
+		if (!listableSessionId(id)) return false;
+		try {
+			return realpathSync(resolvePath(cwd)) === scope.canonicalCwd;
+		} catch {
+			return false;
+		}
 	};
 
-	const workspaceUnreadableSessions = (): UnreadableSession[] => {
-		const unreadable = options.session?.listing?.().unreadable ?? [];
-		return unreadable.filter((entry) => {
-			if (!listableSessionId(entry.id)) return false;
-			try {
-				return realpathSync(resolvePath(entry.cwd)) === scope.canonicalCwd;
-			} catch {
-				return false;
-			}
-		});
+	const workspaceListing = (): SessionListing => {
+		const raw = options.session?.listing
+			? options.session.listing()
+			: { sessions: [...(options.session?.history() ?? [])], unreadable: [] };
+		return {
+			sessions: raw.sessions.filter((meta) => matchesWorkspace(meta.id, meta.cwd)),
+			unreadable: raw.unreadable.filter((entry) => matchesWorkspace(entry.id, entry.cwd)),
+		};
 	};
 
-	const workspaceUnreadable = (sessionId: string): UnreadableSession | null =>
-		workspaceUnreadableSessions().find((candidate) => candidate.id === sessionId) ?? null;
+	const workspaceSession = (
+		sessionId: string,
+	): { kind: "session"; meta: SessionMeta } | { kind: "unreadable"; session: UnreadableSession } | null => {
+		const listing = workspaceListing();
+		const unreadable = listing.unreadable.find((candidate) => candidate.id === sessionId);
+		if (unreadable !== undefined) return { kind: "unreadable", session: unreadable };
+		const meta = listing.sessions.find((candidate) => candidate.id === sessionId);
+		return meta !== undefined ? { kind: "session", meta } : null;
+	};
 
 	const workspaceMeta = (sessionId: string): SessionMeta => {
-		const meta = workspaceHistory().find((candidate) => candidate.id === sessionId);
+		const meta = workspaceListing().sessions.find((candidate) => candidate.id === sessionId);
 		if (!meta) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
 		return meta;
 	};
@@ -193,11 +195,10 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 		requireInitialized,
 		requireStillIdle,
 		withSessionSlot,
-		workspaceHistory,
+		workspaceListing,
 		workspaceMeta,
 		workspaceResultMeta,
-		workspaceUnreadable,
-		workspaceUnreadableSessions,
+		workspaceSession,
 	};
 }
 
