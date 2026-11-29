@@ -40,6 +40,9 @@ import { buildTreeSnapshot, computeLeafId, type TreeInputNode, type TreeSnapshot
 import { buildEntryPreviews } from "./tree/preview.js";
 import { probeWorkspace, WORKSPACE_PROBE_REUSE_MS, type WorkspaceSnapshot } from "./workspace/index.js";
 
+/** Matches the session JSONL's append fsync debounce, so an activation's two records share one durability window. */
+const SKILL_META_PERSIST_DEBOUNCE_MS = 500;
+
 // The workspace hash rides on lifecycle events so the call journal can record them (#434). The meta's own hash
 // names the directory the session is filed under; a session written by another build may not rehash to it.
 function hashOf(meta: { cwd?: string; cwdHash?: string } | undefined): { cwdHash?: string } {
@@ -205,6 +208,25 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
 	}
 
+	// A skill activation's copy in meta.json is written on a debounce, as the JSONL append fsync is: the activation's
+	// own entry is already in current.jsonl and the writer persists this meta object on close. One fsync'd meta.json
+	// rewrite per activation ran inside the after_tool observer and crossed its 25 ms budget on NTFS when a turn
+	// loaded several skills; a turn now pays one rewrite, after the tool returns.
+	let metaPersistTimer: ReturnType<typeof setTimeout> | null = null;
+	function persistMetaSoon(): void {
+		if (metaPersistTimer !== null) return;
+		metaPersistTimer = setTimeout(() => {
+			metaPersistTimer = null;
+			if (!state) return;
+			try {
+				persistSessionMeta(state);
+			} catch {
+				// The writer persists the same meta object on close and on the next metadata write.
+			}
+		}, SKILL_META_PERSIST_DEBOUNCE_MS);
+		metaPersistTimer.unref?.();
+	}
+
 	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
 		if (!state) return;
 		const s = state;
@@ -302,7 +324,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			});
 			const existing = state.meta.skillActivations ?? [];
 			state.meta.skillActivations = [...existing, activation];
-			persistSessionMeta(state);
+			persistMetaSoon();
 			if (activation.owner)
 				recordPackActivity({
 					type: PLUGIN_RESOURCE_USE,

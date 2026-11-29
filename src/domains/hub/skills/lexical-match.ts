@@ -13,6 +13,8 @@
  * tuned for that second case and is not a promotion matcher.
  */
 
+import { GREEK_FUNCTION_WORDS } from "../../../core/greek-function-words.js";
+
 /**
  * Words too common in a coding request to distinguish one skill from another.
  * Shared so both matchers agree about what carries no signal.
@@ -101,6 +103,11 @@ const TOKEN_STOPWORDS = new Set([
 	"here",
 ]);
 
+/** English and Greek words too common to tell one skill from another. */
+function isStopword(token: string): boolean {
+	return TOKEN_STOPWORDS.has(token) || GREEK_FUNCTION_WORDS.has(token);
+}
+
 /**
  * Accents and case folded, punctuation to spaces, whitespace collapsed. Folding
  * combining marks and the Greek final sigma lets a Greek request typed without
@@ -130,7 +137,7 @@ export function distinctiveTokens(text: string): Set<string> {
 	return new Set(
 		normalize(text)
 			.split(" ")
-			.filter((token) => token.length >= 4 && !TOKEN_STOPWORDS.has(token)),
+			.filter((token) => token.length >= 4 && !isStopword(token)),
 	);
 }
 
@@ -139,7 +146,7 @@ export type LexicalMatchMode = "all" | "any";
 
 /** Query tokens worth matching on: 2+ chars, outside the stopword set. */
 function queryTokens(normalizedQuery: string): string[] {
-	return normalizedQuery.split(" ").filter((token) => token.length >= 2 && !TOKEN_STOPWORDS.has(token));
+	return normalizedQuery.split(" ").filter((token) => token.length >= 2 && !isStopword(token));
 }
 
 /**
