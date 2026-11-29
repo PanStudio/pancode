@@ -34,6 +34,7 @@ import type { AcpJsonRpcFailure, AcpJsonRpcMessage, AcpJsonRpcSuccess } from "./
  */
 export const ACP_MAX_INPUT_LINE_BYTES = 1024 * 1024;
 
+export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 export const DEFAULT_TERMINATION_GRACE_MS = 500;
 export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
 

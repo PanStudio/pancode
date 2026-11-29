@@ -35,7 +35,12 @@ import { AcpAuthRequiredError, AcpError, AcpProcessError, AcpTimeoutError, acpEr
 import { AcpEventMapper } from "./event-mapper.js";
 import { legacyModelRequest, offeredChoices, peerSelectOption } from "./peer-config-options.js";
 import { AcpToolMediator } from "./tool-mediator.js";
-import { type AcpForceTerminationResult, createStdioTransport, type StdioTransportOptions } from "./transport.js";
+import {
+	type AcpForceTerminationResult,
+	createStdioTransport,
+	DEFAULT_CANCEL_GRACE_MS,
+	type StdioTransportOptions,
+} from "./transport.js";
 import type {
 	AcpInitializeResponse,
 	AcpPromptResponse,
@@ -53,7 +58,6 @@ import {
 
 type AcpRunEvent = AgentEvent | PancodeWorkerEvent;
 
-export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 /** Safety cap on how long a session stays open after its prompt while the peer still reports work in progress. */
 const POST_SETTLE_CAP_MS = 120_000;
 /** How often a post-settle window looks again for a closed transport between the peer's updates. */
