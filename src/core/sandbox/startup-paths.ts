@@ -107,7 +107,7 @@ const held = new Map<string, number>();
 
 function isDirectory(entry: string): boolean {
 	try {
-		return statSync(entry).isDirectory();
+		return statSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
 	} catch {
 		return false;
 	}
@@ -115,8 +115,7 @@ function isDirectory(entry: string): boolean {
 
 function present(entry: string): boolean {
 	try {
-		lstatSync(entry);
-		return true;
+		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
 	} catch {
 		return false;
 	}

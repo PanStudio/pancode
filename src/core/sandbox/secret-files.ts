@@ -443,9 +443,14 @@ function scanRoot(root: string, exclude: ReadonlySet<string>): RootScan {
 	return { candidates, capped: state.capped };
 }
 
+/** Top-level entry count past which the workspace cache falls back to directory mtime alone. */
+const TOP_LEVEL_SIGNATURE_LIMIT = 128;
+
 interface CachedScan {
 	at: number;
 	stamp: number | null;
+	/** Sorted top-level `name\0dev:ino` snapshot captured before the scan; null above the limit or for scratch roots. */
+	topLevel: string | null;
 	index: string | null;
 	workspace: boolean;
 	scan: RootScan;
@@ -465,6 +470,33 @@ function pathIdentity(entry: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * Top-level entry names with their device and inode, not following links.
+ * Startup-path mount points come and go on every launch and move the root's
+ * mtime without changing any real entry; an added, removed, renamed or
+ * atomically replaced top-level entry changes this signature.
+ */
+function topLevelSignature(root: string): string | null {
+	let names: string[];
+	try {
+		names = readdirSync(root);
+	} catch {
+		return null;
+	}
+	if (names.length > TOP_LEVEL_SIGNATURE_LIMIT) return null;
+	names.sort();
+	const parts: string[] = [];
+	for (const name of names) {
+		try {
+			const stats = lstatSync(path.join(root, name), { bigint: true });
+			parts.push(`${name}\0${stats.dev}:${stats.ino}`);
+		} catch {
+			return null;
+		}
+	}
+	return parts.join("\n");
 }
 
 /**
@@ -525,13 +557,34 @@ function cachedScan(root: string, workspace: boolean, exclude: ReadonlySet<strin
 	// The roots a scan skips change what it finds, so they are part of its key.
 	const key = [root, ...[...exclude].sort()].join("\0");
 	const cached = scanCache.get(key);
-	if (cached !== undefined && cached.stamp === stamp) {
+	let currentTopLevel: string | null | undefined;
+	if (cached !== undefined) {
 		const stable = index !== null && cached.index === index;
 		const ttl = !workspace ? SCRATCH_SCAN_TTL_MS : stable ? WORKSPACE_STABLE_INDEX_TTL_MS : WORKSPACE_SCAN_TTL_MS;
-		if (now - cached.at < ttl && identitiesHold(cached.identities)) return cached.scan;
+		if (now - cached.at < ttl) {
+			let sameRoot = cached.stamp === stamp;
+			if (!sameRoot && workspace && cached.topLevel !== null) {
+				currentTopLevel = topLevelSignature(root);
+				sameRoot = currentTopLevel !== null && currentTopLevel === cached.topLevel;
+			}
+			if (sameRoot && identitiesHold(cached.identities)) {
+				cached.stamp = stamp;
+				return cached.scan;
+			}
+		}
 	}
+	// Capture the top-level signature before scanning so an entry added during the scan forces a rescan next call.
+	const beforeTopLevel = workspace ? (currentTopLevel !== undefined ? currentTopLevel : topLevelSignature(root)) : null;
 	const scan = scanRoot(root, exclude);
-	scanCache.set(key, { at: now, stamp, index, workspace, scan, identities: scanIdentities(root, scan) });
+	scanCache.set(key, {
+		at: now,
+		stamp,
+		topLevel: beforeTopLevel,
+		index,
+		workspace,
+		scan,
+		identities: scanIdentities(root, scan),
+	});
 	return scan;
 }
 

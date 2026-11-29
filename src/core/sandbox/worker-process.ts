@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import path from "node:path";
 import { workerSecretPaths } from "../../lib/secrets/secret-paths.js";
 import { PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../artifact-paths.js";
@@ -206,14 +216,16 @@ function workerSandboxMaskedPaths(candidates?: ReadonlyArray<string>): SandboxMa
 	const masks: SandboxMaskedPath[] = [];
 	for (const entry of candidates ?? [...workerSecretPaths(), ...runtimeEscapePaths()]) {
 		try {
+			if (lstatSync(entry, { throwIfNoEntry: false }) === undefined) continue;
 			// Mask the link's target: bwrap cannot mount over a symlink, and a
 			// dotfile link such as ~/.aws -> /mnt/c/... otherwise failed every
 			// sandboxed command. The target is what a read would reach.
 			const target = realpathSync(entry);
-			const stat = statSync(target);
+			const stat = statSync(target, { throwIfNoEntry: false });
+			if (stat === undefined) continue;
 			masks.push({ path: target, kind: stat.isDirectory() ? "directory" : "file" });
 		} catch {
-			// Absent paths need no mask, and bwrap cannot mount over them anyway.
+			// Absent or inaccessible paths need no mask, and bwrap cannot mount over them anyway.
 		}
 	}
 	return masks;

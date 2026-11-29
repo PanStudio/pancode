@@ -2,7 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmdirSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -407,6 +418,63 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	// Past the stable-index ceiling the scan is redone anyway.
 	writeFileSync(join(root, "sub", "y.pem"), FAKE_PRIVATE_KEY);
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
+});
+
+test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-toplevel-")));
+	const outside = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-outside-")));
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	mkdirSync(join(root, "sub"));
+	writeFileSync(join(root, "sub", "a.txt"), "a\n");
+	writeFileSync(join(root, ".npmrc"), "registry=https://registry.npmjs.org/\n");
+	execFileSync("git", ["add", "sub/a.txt", ".npmrc"], { cwd: root });
+	const t0 = 2_000_000;
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0).masks.length, 0);
+
+	// Deep untracked secret reveals whether the cache hit or rescanned.
+	writeFileSync(join(root, "sub", "deep.pem"), FAKE_PRIVATE_KEY);
+	// Startup-path mkdir/rmdir moves root mtime without changing any real top-level entry.
+	mkdirSync(join(root, ".vscode"));
+	rmdirSync(join(root, ".vscode"));
+	const bumped = new Date(statSync(root).mtimeMs + 2_000);
+	utimesSync(root, bumped, bumped);
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 1_000).masks.length, 0);
+
+	// Fresh top-level .env invalidates immediately and is masked on the very next call.
+	writeFileSync(join(root, ".env"), "API=fake\n");
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 2_000)
+			.masks.map((mask) => mask.path.slice(root.length + 1))
+			.sort(),
+		[".env", "sub/deep.pem"],
+	);
+
+	// Atomic rename-over of an existing top-level name (.npmrc) changes its inode and invalidates immediately.
+	const stagedNpmrc = join(outside, "npmrc-staged");
+	writeFileSync(stagedNpmrc, "_authToken=fake-token\n");
+	renameSync(stagedNpmrc, join(root, ".npmrc"));
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 3_000)
+			.masks.map((mask) => mask.path.slice(root.length + 1))
+			.sort(),
+		[".env", ".npmrc", "sub/deep.pem"],
+	);
+
+	// Atomic rename-over creating a fresh top-level .env on a clean cached root is masked on the very next call.
+	const root2 = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-rename-env-")));
+	execFileSync("git", ["init", "-q"], { cwd: root2 });
+	writeFileSync(join(root2, "README.md"), "ok\n");
+	execFileSync("git", ["add", "README.md"], { cwd: root2 });
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root2] }, [], t0).masks.length, 0);
+	const stagedEnv = join(outside, "env-staged");
+	writeFileSync(stagedEnv, "API=fake\n");
+	renameSync(stagedEnv, join(root2, ".env"));
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root2] }, [], t0 + 1_000).masks.map((mask) =>
+			mask.path.slice(root2.length + 1),
+		),
+		[".env"],
+	);
 });
 
 test("a secret the write tool creates is masked on the next scan inside the reuse window", async (t) => {
