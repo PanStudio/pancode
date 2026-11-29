@@ -1,6 +1,6 @@
 # ALCF Inference Provider
 
-The [configuration guide](../guide/configuration-and-targets.md) walks through choosing an ALCF target.
+The [configuration guide](../guide/configuration-and-connections.md) walks through choosing an ALCF target.
 
 PanCode can use Argonne's ALCF inference gateway as an OpenAI-compatible target backed by Globus OAuth. The runtime id is `alcf` (tier `cloud`, API family `openai-completions`, auth `oauth`); each configured target points at one gateway cluster URL, such as Sophia or Metis.
 
@@ -10,7 +10,7 @@ The login flow is SSH-friendly and needs no localhost callback. `pancode auth lo
 
 [`alcf-oauth.ts`](../../src/engine/alcf-oauth.ts) implements the Globus native-app PKCE flow with the `S256` challenge, `access_type=offline` and a `session_required_single_domain` of `anl.gov,alcf.anl.gov`. The token response must carry a gateway grant and a refresh token, or the login fails. PanCode treats the access token as expired five minutes before the server's expiry. The refresh is a Globus `refresh_token` grant that keeps the previous refresh token when the response omits a new one.
 
-The credential is stored under the provider id `alcf` in `credentials.yaml` in the config directory, mode `0600`, through `openAuthStorage()`. Storage and refresh are PanCode's own, the same path every OAuth runtime uses, as described in [auth](../guide/configuration-and-targets.md#auth): a request refreshes the stored credential once it is within 5 minutes of that expiry, and a gateway 401 forces one refresh and retries the rejected call once.
+The credential is stored under the provider id `alcf` in `credentials.yaml` in the config directory, mode `0600`, through `openAuthStorage()`. Storage and refresh are PanCode's own, the same path every OAuth runtime uses, as described in [auth](../guide/configuration-and-connections.md#auth): a request refreshes the stored credential once it is within 5 minutes of that expiry, and a gateway 401 forces one refresh and retries the rejected call once.
 
 ## Configure
 
@@ -65,9 +65,9 @@ Live model availability depends on which gateway jobs are running. When the clus
 
 ## Model facts and cost
 
-Capability flags come from the live probe, the target's `capabilities`, and a [model profile](../guide/configuration-and-targets.md#model-profiles) when one matches. The gpt-oss ids match the packaged `openai-gpt-oss` profile. The runtime descriptor declares chat, tools and reasoning, no vision, and a 32,768 token window placeholder that resolution never promotes to a serving window; set `capabilities.contextWindow` on the target or rely on a discovered limit. The Llama 4 ids match the packaged `meta-llama-4-maverick` and `meta-llama-4-scout` profiles, which name the family only and claim no capabilities.
+Capability flags come from the live probe, the target's `capabilities`, and a [model profile](../guide/configuration-and-connections.md#model-profiles) when one matches. The gpt-oss ids match the packaged `openai-gpt-oss` profile. The runtime descriptor declares chat, tools and reasoning, no vision, and a 32,768 token window placeholder that resolution never promotes to a serving window; set `capabilities.contextWindow` on the target or rely on a discovered limit. The Llama 4 ids match the packaged `meta-llama-4-maverick` and `meta-llama-4-scout` profiles, which name the family only and claim no capabilities.
 
-ALCF reports no per-token price. A target's cost provenance is `unknown` until it declares `pricing`, as [pricing and cost provenance](../guide/configuration-and-targets.md#pricing-and-cost-provenance) describes.
+ALCF reports no per-token price. A target's cost provenance is `unknown` until it declares `pricing`, as [pricing and cost provenance](../guide/configuration-and-connections.md#pricing-and-cost-provenance) describes.
 
 ## Implementation Notes
 
