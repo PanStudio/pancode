@@ -120,8 +120,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			const ceilingEcho = scope.guards.applySessionCeiling(session);
 			scope.commands.announceCommands(id);
 			scope.telemetry.bind(false);
-			await scope.config.listConnectionModels(session.connection);
-			scope.config.refreshThinkingOption(session);
+			const listed = await scope.config.listConnectionModels(session.connection);
+			scope.config.refreshThinkingOption(session, listed);
 			const opened = {
 				sessionId: id,
 				...sessionConfig(options, scope.listingFallbacks, session),

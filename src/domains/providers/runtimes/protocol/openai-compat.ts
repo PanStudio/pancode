@@ -16,7 +16,7 @@ import type {
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
 import { connectionBaseUrl, connectionRootUrl, synthLocalModel, withAsIs, withV1 } from "../common/local-synth.js";
-import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
+import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl, probeUrlWithListing } from "../common/probe-helpers.js";
 
 export interface OpenAICompatSpec {
 	id: string;
@@ -78,9 +78,17 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 		async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 			const base = probeBase(connection);
 			if (!base) return { ok: false, error: "connection has no url" };
-			const health = await probeUrl(`${base}${healthPath}`, ctx, "GET", headers(connection, ctx));
+			// When the health path is the models path, one GET is both the liveness check and the listing.
+			const both =
+				healthPath === modelsPath
+					? await probeUrlWithListing(`${base}${healthPath}`, ctx, headers(connection, ctx))
+					: undefined;
+			const health = both?.health ?? (await probeUrl(`${base}${healthPath}`, ctx, "GET", headers(connection, ctx)));
 			if (!health.ok) return health;
-			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers(connection, ctx));
+			// Reuse a usable listing; only refetch when a body arrived without a data array, never after a body timeout/abort.
+			const listing =
+				both && (Array.isArray(both.listing.data?.data) || both.listing.bodyAborted === true) ? both.listing : undefined;
+			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers(connection, ctx), listing);
 			const result: ProbeResult = { ...health };
 			if (catalog.models.length > 0) result.models = catalog.models;
 			if (Object.keys(catalog.modelStates).length > 0) result.modelStates = catalog.modelStates;

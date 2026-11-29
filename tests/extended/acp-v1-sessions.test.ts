@@ -30,7 +30,9 @@ import type { TelemetryHub } from "../../src/core/telemetry/hub.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
-import { createProvidersBundle } from "../../src/domains/providers/extension.js";
+import { createProvidersBundle, probeJoinKey } from "../../src/domains/providers/extension.js";
+import { TOOL_PROBE_TOOL_NAME } from "../../src/domains/providers/probe/tool-call.js";
+import litellm from "../../src/domains/providers/runtimes/protocol/litellm.js";
 import { suggestedSessionCostCeilingUsd } from "../../src/domains/scheduling/budget.js";
 import { buildContextLedger } from "../../src/domains/session/context-ledger.js";
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
@@ -398,6 +400,383 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		peer.close();
 		await done;
 		await providers.extension.stop?.();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
+test("concurrent probes of one target share the request in flight; a signal-bearing probe keeps its own", async () => {
+	const paths: string[] = [];
+	const stub = createServer((req, res) => {
+		paths.push((req.url ?? "").split("?")[0] ?? "");
+		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "fake/m" }] }));
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	settings.connections = [{ id: "litellm", runtime: "litellm", url, defaultModel: "fake/m" }];
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	await providers.extension.start();
+	try {
+		await providers.contract.probeConnection("litellm");
+		const oneProbe = paths.splice(0);
+		ok(oneProbe.length > 0);
+		// The chat loop's boot probe and ACP's thinking refresh ask the same target at once.
+		const [first, second] = await Promise.all([
+			providers.contract.probeConnection("litellm"),
+			providers.contract.probeConnection("litellm"),
+		]);
+		strictEqual(first, second);
+		deepStrictEqual(paths.splice(0), oneProbe);
+		await Promise.all([
+			providers.contract.probeConnection("litellm"),
+			providers.contract.probeConnection("litellm", { signal: new AbortController().signal }),
+		]);
+		strictEqual(paths.splice(0).length, oneProbe.length * 2);
+		// Nothing is kept once the shared probe settles: the next caller asks the server again.
+		await providers.contract.probeConnection("litellm");
+		deepStrictEqual(paths.splice(0), oneProbe);
+	} finally {
+		await providers.extension.stop?.();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
+test("a probe after the credential changes does not join one in flight under the old credential", async () => {
+	let release = () => {};
+	const held = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const bearers: string[] = [];
+	const stub = createServer((req, res) => {
+		const key = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+		bearers.push(key);
+		const answer = () =>
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: `${key}/m` }] }));
+		if (key === "key1") void held.then(answer);
+		else answer();
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	const connection = {
+		id: "litellm",
+		runtime: "litellm",
+		url,
+		defaultModel: "key1/m",
+		auth: { apiKeyEnvVar: "PANCODE_TEST_JOIN_KEY" },
+	};
+	settings.connections = [connection];
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "key1");
+	await providers.extension.start();
+	try {
+		const before = providers.contract.probeConnection("litellm");
+		while (!bearers.includes("key1")) await new Promise((resolve) => setImmediate(resolve));
+		providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "key2");
+		const after = providers.contract.probeConnection("litellm");
+		// The old account's answer is held until the new account has been asked; a probe that joined it never asks.
+		for (let turn = 0; turn < 500 && !bearers.includes("key2"); turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		release();
+		deepStrictEqual((await after)?.discoveredModels, ["key2/m"]);
+		deepStrictEqual((await before)?.discoveredModels, ["key1/m"]);
+	} finally {
+		release();
+		await providers.extension.stop?.();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
+test("active reasoning qualification and passive probes stay distinct when settings.chat.model changes", async () => {
+	let releaseReasoningA = () => {};
+	const heldReasoningA = new Promise<void>((resolve) => {
+		releaseReasoningA = resolve;
+	});
+	let holdPassiveModels = false;
+	const heldPassiveReleases: Array<() => void> = [];
+	const reasoningModels: string[] = [];
+	let passiveModelHits = 0;
+	const stub = createServer((req, res) => {
+		const path = (req.url ?? "").split("?")[0] ?? "";
+		if (path === "/v1/models") {
+			const reply = () =>
+				res
+					.writeHead(200, { "content-type": "application/json" })
+					.end(JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }] }));
+			if (holdPassiveModels) {
+				passiveModelHits++;
+				void new Promise<void>((resolve) => heldPassiveReleases.push(resolve)).then(reply);
+				return;
+			}
+			reply();
+			return;
+		}
+		if (path === "/api/v0/models") {
+			res.writeHead(200, { "content-type": "application/json" }).end(
+				JSON.stringify({
+					data: [
+						{ id: "model-a", state: "loaded", loaded_context_length: 8192, max_context_length: 8192 },
+						{ id: "model-b", state: "loaded", loaded_context_length: 16384, max_context_length: 16384 },
+					],
+				}),
+			);
+			return;
+		}
+		if (path === "/v1/chat/completions") {
+			let body = "";
+			req.on("data", (chunk: Buffer) => {
+				body += chunk.toString("utf8");
+			});
+			req.on("end", () => {
+				const parsed = JSON.parse(body) as { model?: string };
+				const model = parsed.model ?? "";
+				reasoningModels.push(model);
+				const answer = () =>
+					res.writeHead(200, { "content-type": "application/json" }).end(
+						JSON.stringify({
+							choices: [{ message: { role: "assistant", reasoning_content: "step", content: "4" } }],
+						}),
+					);
+				if (model === "model-a") void heldReasoningA.then(answer);
+				else answer();
+			});
+			return;
+		}
+		res.writeHead(404).end();
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "model-a" }];
+	settings.chat = { ...settings.chat, connection: "compat", model: "model-a" };
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	await providers.extension.start();
+	try {
+		const first = providers.contract.probeConnection("compat", { reasoning: true });
+		for (let turn = 0; turn < 500 && !reasoningModels.includes("model-a"); turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		ok(reasoningModels.includes("model-a"));
+		settings.chat.model = "model-b";
+		const second = providers.contract.probeConnection("compat", { reasoning: true });
+		for (let turn = 0; turn < 500 && !reasoningModels.includes("model-b"); turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		ok(reasoningModels.includes("model-b"));
+		releaseReasoningA();
+		strictEqual((await second)?.probeModelId, "model-b");
+		strictEqual((await first)?.probeModelId, "model-a");
+
+		// A passive probe re-reads settings.chat.model after the probe returns, so a mid-flight switch publishes the new model.
+		holdPassiveModels = true;
+		settings.chat.model = "model-a";
+		const switched = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && passiveModelHits < 1; turn++) await new Promise((resolve) => setImmediate(resolve));
+		settings.chat.model = "model-b";
+		for (const release of heldPassiveReleases.splice(0)) release();
+		const switchedStatus = await switched;
+		strictEqual(switchedStatus?.probeModelId, "model-b");
+		strictEqual(switchedStatus?.probeCapabilities?.contextWindow, 16_384);
+		const published = providers.contract.list().find((item) => item.connection.id === "compat");
+		strictEqual(published?.probeModelId, "model-b");
+		strictEqual(published?.probeCapabilities?.contextWindow, 16_384);
+
+		// Concurrent passive probes also stay distinct when the selected chat model changes mid-flight.
+		settings.chat.model = "model-a";
+		const passiveA = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && passiveModelHits < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
+		settings.chat.model = "model-b";
+		const passiveB = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && passiveModelHits < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+		strictEqual(passiveModelHits, 3);
+		for (const release of heldPassiveReleases.splice(0)) release();
+		strictEqual((await passiveA)?.probeModelId, "model-b");
+		strictEqual((await passiveB)?.probeModelId, "model-b");
+	} finally {
+		releaseReasoningA();
+		for (const release of heldPassiveReleases.splice(0)) release();
+		await providers.extension.stop?.();
+		stub.closeAllConnections();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
+test("probeJoinKey hashes the full tuple without retaining raw secrets and auth header changes do not join", async () => {
+	const previousEnv = process.env.PANCODE_TEST_JOIN_SECRET;
+	process.env.PANCODE_TEST_JOIN_SECRET = "env-secret-555";
+	try {
+		const connection = {
+			id: "compat",
+			runtime: "openai-compat",
+			url: "http://127.0.0.1:1234/v1",
+			defaultModel: "m1",
+			auth: {
+				apiKeyEnvVar: "PANCODE_TEST_JOIN_SECRET",
+				headers: { Authorization: "Bearer super-secret-hdr", "X-Api-Key": "xapi-secret-999" },
+			},
+		};
+		const ctx = {
+			authToken: "tok-secret-777",
+			credentialsPresent: new Set(["PANCODE_TEST_JOIN_SECRET"]),
+			httpTimeoutMs: 1_000,
+		};
+		const key = probeJoinKey(connection, "m1", undefined, ctx);
+		ok(key !== null && /^[0-9a-f]{64}$/u.test(key));
+		for (const secret of ["super-secret-hdr", "xapi-secret-999", "tok-secret-777", "env-secret-555"]) {
+			strictEqual(key.includes(secret), false);
+		}
+		const alteredHeader = {
+			...connection,
+			auth: { ...connection.auth, headers: { ...connection.auth.headers, "X-Api-Key": "xapi-secret-other" } },
+		};
+		ok(probeJoinKey(alteredHeader, "m1", undefined, ctx) !== key);
+		process.env.PANCODE_TEST_JOIN_SECRET = "env-secret-other";
+		ok(probeJoinKey(connection, "m1", undefined, ctx) !== key);
+		strictEqual(probeJoinKey(connection, "m1", { reasoning: true }, ctx), null);
+		strictEqual(probeJoinKey(connection, "m1", { tools: true }, ctx), null);
+		strictEqual(probeJoinKey(connection, "m1", { signal: new AbortController().signal }, ctx), null);
+	} finally {
+		if (previousEnv === undefined) delete process.env.PANCODE_TEST_JOIN_SECRET;
+		else process.env.PANCODE_TEST_JOIN_SECRET = previousEnv;
+	}
+
+	let releaseFirst = () => {};
+	const heldFirst = new Promise<void>((resolve) => {
+		releaseFirst = resolve;
+	});
+	const seenApiKeys: string[] = [];
+	const stub = createServer((req, res) => {
+		const header = String(req.headers["x-api-key"] ?? "");
+		seenApiKeys.push(header);
+		const answer = () =>
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: `${header}/m` }] }));
+		if (header === "hdr-1") void heldFirst.then(answer);
+		else answer();
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	settings.connections = [
+		{ id: "compat", runtime: "openai-compat", url, defaultModel: "hdr-1/m", auth: { headers: { "X-Api-Key": "hdr-1" } } },
+	];
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	await providers.extension.start();
+	try {
+		const first = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && !seenApiKeys.includes("hdr-1"); turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		settings.connections[0] = {
+			id: "compat",
+			runtime: "openai-compat",
+			url,
+			defaultModel: "hdr-1/m",
+			auth: { headers: { "X-Api-Key": "hdr-2" } },
+		};
+		const second = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && !seenApiKeys.includes("hdr-2"); turn++)
+			await new Promise((resolve) => setImmediate(resolve));
+		releaseFirst();
+		deepStrictEqual((await second)?.discoveredModels, ["hdr-2/m"]);
+		deepStrictEqual((await first)?.discoveredModels, ["hdr-1/m"]);
+	} finally {
+		releaseFirst();
+		await providers.extension.stop?.();
+		stub.closeAllConnections();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
+test("a passive probe does not join an earlier in-flight probe after an intervening tool probe publishes toolProbe", async () => {
+	let releaseP1 = () => {};
+	const heldP1 = new Promise<void>((resolve) => {
+		releaseP1 = resolve;
+	});
+	let releaseP2 = () => {};
+	const heldP2 = new Promise<void>((resolve) => {
+		releaseP2 = resolve;
+	});
+	let modelsHit = 0;
+	const stub = createServer((req, res) => {
+		const path = (req.url ?? "").split("?")[0] ?? "";
+		if (path === "/v1/models") {
+			const hit = ++modelsHit;
+			const answer = () =>
+				res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "m1" }] }));
+			if (hit === 1) void heldP1.then(answer);
+			else if (hit === 3) void heldP2.then(answer);
+			else answer();
+			return;
+		}
+		if (path === "/v1/chat/completions") {
+			req.resume();
+			req.on("end", () => {
+				res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+				const callChunk = {
+					id: "chatcmpl-tool",
+					object: "chat.completion.chunk",
+					created: 1,
+					model: "m1",
+					choices: [
+						{
+							index: 0,
+							delta: {
+								role: "assistant",
+								tool_calls: [
+									{
+										index: 0,
+										id: "call_1",
+										type: "function",
+										function: { name: TOOL_PROBE_TOOL_NAME, arguments: JSON.stringify({ a: 2, b: 3 }) },
+									},
+								],
+							},
+							finish_reason: null,
+						},
+					],
+				};
+				const endChunk = {
+					id: "chatcmpl-tool",
+					object: "chat.completion.chunk",
+					created: 1,
+					model: "m1",
+					choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+				};
+				res.write(`data: ${JSON.stringify(callChunk)}\n\ndata: ${JSON.stringify(endChunk)}\n\ndata: [DONE]\n\n`);
+				res.end();
+			});
+			return;
+		}
+		res.writeHead(404).end();
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`;
+	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "m1" }];
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	await providers.extension.start();
+	try {
+		const p1 = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && modelsHit < 1; turn++) await new Promise((resolve) => setImmediate(resolve));
+		strictEqual(modelsHit, 1);
+
+		const toolsStatus = await providers.contract.probeConnection("compat", { tools: true, toolsTimeoutMs: 5_000 });
+		strictEqual(toolsStatus?.toolProbe?.status, "verified");
+		strictEqual(modelsHit, 2);
+
+		const p2 = providers.contract.probeConnection("compat");
+		for (let turn = 0; turn < 500 && modelsHit < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+		// Without the previous-status check, p2 joins p1 and never issues request #3.
+		strictEqual(modelsHit, 3);
+
+		releaseP1();
+		await p1;
+		releaseP2();
+		const p2Status = await p2;
+		strictEqual(p2Status?.toolProbe?.status, "verified");
+		strictEqual(providers.contract.list().find((item) => item.connection.id === "compat")?.toolProbe?.status, "verified");
+	} finally {
+		releaseP1();
+		releaseP2();
+		await providers.extension.stop?.();
+		stub.closeAllConnections();
 		await new Promise((resolve) => stub.close(resolve));
 	}
 });

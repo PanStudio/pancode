@@ -34,6 +34,8 @@ export interface JsonProbeResult<T = unknown> extends HttpProbeResult {
 	 * a bad question. Absent when the body was empty or unreadable.
 	 */
 	errorBody?: string;
+	/** Set by {@link probeHttpAndJson} when the response head arrived but reading the body timed out or was aborted. */
+	bodyAborted?: true;
 }
 
 /** Enough for a provider's error JSON, small enough that a failing server cannot make a probe buffer a page. */
@@ -60,8 +62,21 @@ export async function probeJson<T = unknown>(opts: JsonProbeOptions): Promise<Js
 	return runProbe<T>(opts, true);
 }
 
+/**
+ * One GET that answers both a liveness check and a JSON read of the same URL. `ok`, `status`, `latencyMs` and
+ * `error` are exactly what {@link probeHttp} reports for the response head; `data` is the parsed body, absent when
+ * the body did not arrive or parse, as a following {@link probeJson} of the same URL would then have failed.
+ */
+export async function probeHttpAndJson<T = unknown>(opts: JsonProbeOptions): Promise<JsonProbeResult<T>> {
+	return runProbe<T>(opts, true, true);
+}
+
 /** Own the request until its body has been consumed or cancelled. */
-async function runProbe<T>(opts: HttpProbeOptions, readJson: boolean): Promise<JsonProbeResult<T>> {
+async function runProbe<T>(
+	opts: HttpProbeOptions,
+	readJson: boolean,
+	headDecides = false,
+): Promise<JsonProbeResult<T>> {
 	const controller = new AbortController();
 	let abortError: string | undefined;
 	const abort = (error: string): void => {
@@ -79,6 +94,7 @@ async function runProbe<T>(opts: HttpProbeOptions, readJson: boolean): Promise<J
 	if (opts.body !== undefined) init.body = opts.body;
 	const started = performance.now();
 	let latencyMs: number | undefined;
+	let status: number | undefined;
 	let parsingJson = false;
 	try {
 		const response = await (opts.fetch ?? fetch)(opts.url, init);
@@ -103,10 +119,17 @@ async function runProbe<T>(opts: HttpProbeOptions, readJson: boolean): Promise<J
 					};
 		}
 		parsingJson = true;
+		status = response.status;
 		const data = (await readJsonBody(response)) as T;
 		controller.signal.throwIfAborted();
 		return { ok: true, latencyMs, status: response.status, data };
 	} catch (err) {
+		// The head already answered: a body that failed after it leaves the liveness verdict standing, without data.
+		if (headDecides && parsingJson && latencyMs !== undefined && status !== undefined) {
+			return controller.signal.aborted
+				? { ok: true, latencyMs, status, bodyAborted: true }
+				: { ok: true, latencyMs, status };
+		}
 		return {
 			ok: false,
 			latencyMs: latencyMs ?? Math.round(performance.now() - started),
