@@ -142,6 +142,15 @@ export const TakeOverResult = Type.Object(
 	closed,
 );
 export type TakeOverResult = Static<typeof TakeOverResult>;
+/** A saved session whose metadata or ledger this build cannot read. */
+export const UnreadableSession = Type.Object(
+	{
+		path: Type.String({ maxLength: 4096 }),
+		reason: Type.String({ maxLength: 512 }),
+	},
+	closed,
+);
+export type UnreadableSession = Static<typeof UnreadableSession>;
 export const SessionSummary = Type.Object(
 	{
 		id: Id,
@@ -155,6 +164,7 @@ export const SessionSummary = Type.Object(
 		messageCount: Type.Optional(Type.Integer()),
 		lastActivityAt: Type.Optional(string),
 		liveElsewhere: Type.Optional(LiveElsewhere),
+		unreadable: Type.Optional(UnreadableSession),
 	},
 	closed,
 );

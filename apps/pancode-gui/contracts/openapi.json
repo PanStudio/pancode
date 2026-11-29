@@ -25570,6 +25570,21 @@
 													}
 												},
 												"additionalProperties": false
+											},
+											"unreadable": {
+												"type": "object",
+												"required": ["path", "reason"],
+												"properties": {
+													"path": {
+														"type": "string",
+														"maxLength": 4096
+													},
+													"reason": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"additionalProperties": false
 											}
 										},
 										"additionalProperties": false

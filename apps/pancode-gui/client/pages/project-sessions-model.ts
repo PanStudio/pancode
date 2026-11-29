@@ -40,6 +40,9 @@ export function projectSessionInventory(
 			summary?.model,
 			summary?.connection,
 			summary?.firstMessagePreview,
+			summary?.unreadable ? "unreadable" : null,
+			summary?.unreadable?.reason,
+			summary?.unreadable?.path,
 			session?.model,
 			session?.connection,
 		]);

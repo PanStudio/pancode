@@ -47,6 +47,8 @@ export interface TaskRow {
 	readonly at: string | undefined;
 	/** A saved task another process holds open; opening it shows its history and a Take over choice. */
 	readonly liveElsewhere?: LiveElsewhere;
+	/** A saved session whose ledger or metadata this build cannot read. */
+	readonly unreadable?: boolean;
 }
 
 const NEW_TASK_TITLE = "New session";
@@ -213,17 +215,21 @@ export function taskRows(
 		}),
 		...history
 			.filter((row) => !liveIds.has(row.id))
-			.map(
-				(row): TaskRow => ({
+			.map((row): TaskRow => {
+				const unreadable = !!row.unreadable;
+				return {
 					id: row.id,
 					workspaceId,
-					title: row.name?.trim() || row.firstMessagePreview?.replace(/\s+/g, " ").trim() || "Saved session",
+					title: unreadable
+						? `${row.id} · unreadable`
+						: row.name?.trim() || row.firstMessagePreview?.replace(/\s+/g, " ").trim() || "Saved session",
 					open: false,
 					state: "idle",
 					at: row.lastActivityAt ?? row.createdAt,
 					...(row.liveElsewhere ? { liveElsewhere: row.liveElsewhere } : {}),
-				}),
-			),
+					unreadable,
+				};
+			}),
 	];
 	return rows.sort((a, b) => parsed(b.at) - parsed(a.at) || a.id.localeCompare(b.id));
 }
