@@ -652,25 +652,25 @@
   "assets/guides/cli-playbook-graph.webp": {
     "width": 2268,
     "height": 1904,
-    "sha256": "3ebfc9734a0ae7c9b264a94e96ececff4c6ac62d48cd254e28317d698f7c7c40",
+    "sha256": "7d0783e672e2a70f87bda806ecc96dbee5ff9a426e194f85d9d0c8a9a268c830",
     "variants": [
       {
         "path": "assets/responsive/cli-playbook-graph-640.webp",
         "width": 640,
         "height": 537,
-        "sha256": "e5cf8644b0086b132aca248c7ae1ccdaa177d645e811c6008334306690b726b1"
+        "sha256": "c81ac09d75ab3d22c651f71f2eaca7bc0725fc6f02eaab95f3539c6fc583b221"
       },
       {
         "path": "assets/responsive/cli-playbook-graph-1024.webp",
         "width": 1024,
         "height": 860,
-        "sha256": "b38a74dc9df5ec72f8cdfe370d73dd40e4c9fdc4569468c1f573973ded270eb1"
+        "sha256": "2605a1a298dcc3ba69e078047a7023412141fd7ceb97b075715027f64908aaeb"
       },
       {
         "path": "assets/responsive/cli-playbook-graph-1600.webp",
         "width": 1600,
         "height": 1343,
-        "sha256": "bc20592a14e222fffc639bd4b90467056cc42091a12f15efb65a89b0328a731d"
+        "sha256": "ab3bbf3e9549e4a407ee2d5f05535ef80e8b5b814da851a3a4398bb1c93ffc16"
       }
     ]
   },

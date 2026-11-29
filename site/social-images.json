@@ -69,7 +69,7 @@
 			"path": "assets/social/cli-playbook-graph.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "c9ca70f1dbbb2fd08cc5ea267fcf0ca11de442c128a7729d1b8e91e7172a01d5"
+			"sha256": "042ba607af1a7148c56e42e8344134ec39cfefbf170edd05fcfd8639b82cdf82"
 		},
 		"cli-project-tighten": {
 			"source": "assets/guides/cli-project-tighten.png",

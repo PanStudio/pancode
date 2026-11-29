@@ -1557,6 +1557,7 @@
 			"title": "Terminal command-line stills",
 			"live": false,
 			"stillsOnly": true,
+			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"peers": ["claude", "codex", "opencode", "copilot"],
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1772,7 +1773,7 @@
 				},
 				"cli-playbook-graph": {
 					"label": "Graph",
-					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, and scope, then the suite and review loops.",
+					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.",
 					"caption": "validate runs the preflight and graph prints the compiled waves and loops, both without side effects."
 				},
 				"cli-hub-dry-run": {
