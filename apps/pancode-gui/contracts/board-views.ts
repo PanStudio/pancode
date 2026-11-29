@@ -60,6 +60,8 @@ export const BoardSection = Type.Union([
 				maxItems: BOARD_VIEW_LIMITS.tableRows,
 			}),
 			highlight: Type.Optional(Type.Integer({ minimum: 0 })),
+			/** One entry per row: the word that opens it one level down, or null for a row that does not open. */
+			open: Type.Optional(Type.Array(Type.Union([BoardOpenWord, Type.Null()]), { maxItems: BOARD_VIEW_LIMITS.tableRows })),
 		},
 		closed,
 	),

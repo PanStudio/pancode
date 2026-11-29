@@ -51,10 +51,15 @@ export function boardCellText(cell: BoardTableCell): string {
 
 export interface BoardTableView {
 	readonly columns: readonly { readonly name: string; readonly numeric: boolean }[];
-	readonly rows: readonly { readonly cells: readonly string[]; readonly highlighted: boolean }[];
+	readonly rows: readonly {
+		readonly cells: readonly string[];
+		readonly highlighted: boolean;
+		/** The word that opens this row one level down; absent for a row that does not open. */
+		readonly open?: string;
+	}[];
 }
 
-/** A column of numbers (and blanks) aligns right; the highlighted row is the one the view marks. */
+/** A column of numbers (and blanks) aligns right; the highlighted row is the one the view marks; a row may open. */
 export function boardTableView(section: Extract<BoardSection, { kind: "table" }>): BoardTableView {
 	return {
 		columns: section.columns.map((name, index) => ({
@@ -63,7 +68,14 @@ export function boardTableView(section: Extract<BoardSection, { kind: "table" }>
 				section.rows.some((row) => typeof row[index] === "number") &&
 				section.rows.every((row) => row[index] === null || typeof row[index] === "number"),
 		})),
-		rows: section.rows.map((row, index) => ({ cells: row.map(boardCellText), highlighted: index === section.highlight })),
+		rows: section.rows.map((row, index) => {
+			const open = section.open?.[index] ?? null;
+			return {
+				cells: row.map(boardCellText),
+				highlighted: index === section.highlight,
+				...(open !== null ? { open } : {}),
+			};
+		}),
 	};
 }
 

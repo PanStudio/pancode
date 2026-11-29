@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
 	boardDatasetIndex,
 	boardImageSource,
+	boardTableView,
 	drawableBoardDocument,
 	turnFigures,
 } from "../client/chat/board-views-model.js";
@@ -73,6 +74,24 @@ test("the panel model draws only valid documents, drills into datasets and pins 
 	});
 	assert.equal(refused.title, "Data");
 	assert.equal(refused.sections[0]?.kind === "status" && refused.sections[0].rows[0]?.state, "fail");
+	const table = boardTableView({
+		kind: "table",
+		columns: ["Lab", "Score"],
+		rows: [
+			["L1", 9],
+			["Total", 9],
+		],
+		highlight: 0,
+		open: ["l1", null],
+	});
+	assert.deepEqual(
+		table.rows.map((row) => [row.open, row.highlighted]),
+		[
+			["l1", true],
+			[undefined, false],
+		],
+	);
+	assert.equal(table.columns[1]?.numeric, true);
 	assert.equal(boardDatasetIndex("data", "d3"), 3);
 	assert.equal(boardDatasetIndex("data", "f3"), null);
 	assert.equal(boardDatasetIndex("plugin:analytics-classroom/lab", "d3"), null);

@@ -305,7 +305,14 @@ function BoardSectionBody({
 									{row.cells.map((cell, column) => (
 										// biome-ignore lint/suspicious/noArrayIndexKey: cells are positional.
 										<td key={column} data-numeric={table.columns[column]?.numeric || undefined}>
-											{cell}
+											{column === 0 && row.open !== undefined ? (
+												<button type="button" className="board-doc__cell-open" onClick={() => onOpen(row.open as string)}>
+													{cell}
+													<Icon name="chevronRight" />
+												</button>
+											) : (
+												cell
+											)}
 										</td>
 									))}
 								</tr>
