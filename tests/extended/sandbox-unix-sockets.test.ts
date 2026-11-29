@@ -21,7 +21,12 @@ import { type TestContext, test } from "node:test";
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { readSettings } from "../../src/core/config.js";
 import { runCommandVector } from "../../src/core/safe-exec.js";
-import { sandboxAvailability, untrustedBwrapReason, wslKind } from "../../src/core/sandbox/availability.js";
+import {
+	sandboxAvailability,
+	setProbeSpawnForTesting,
+	untrustedBwrapReason,
+	wslKind,
+} from "../../src/core/sandbox/availability.js";
 import { buildBwrapInvocation } from "../../src/core/sandbox/bwrap.js";
 import { mainSandboxPolicy, planMainSandboxSpawn } from "../../src/core/sandbox/main-session.js";
 import {
@@ -213,6 +218,82 @@ test("a bwrap the operator's uid could replace is not trusted; a root-owned one 
 	} else {
 		assert.equal(resolved.found, realpathSync("/usr/bin/bwrap"));
 	}
+});
+
+test("one combined bwrap probe answers a working host; a failing one runs the parent's probes unchanged", (t) => {
+	const host = sandboxAvailability(process.platform, { ...process.env });
+	if (
+		process.platform !== "linux" ||
+		host.backend !== "bwrap" ||
+		host.executable === null ||
+		host.degraded !== undefined
+	) {
+		t.skip("needs a trusted bwrap and a seccomp filter for this machine");
+		return;
+	}
+	type Kind = "all" | "seccomp" | "base";
+	type Scripted = "pass" | "timeout" | `fail:${string}`;
+	const run = (script: Partial<Record<Kind, Scripted[]>>) => {
+		const ran: Kind[] = [];
+		setProbeSpawnForTesting((file, args) => {
+			const line = [file, ...args].join(" ");
+			const kind: Kind = line.includes("--seccomp") ? (line.includes("--unshare-net") ? "all" : "seccomp") : "base";
+			ran.push(kind);
+			const outcome = script[kind]?.shift() ?? "pass";
+			const reply = { pid: 0, output: [], stdout: "", stderr: "", status: 0, signal: null };
+			if (outcome === "timeout")
+				return {
+					...reply,
+					status: null,
+					signal: "SIGTERM" as const,
+					error: Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: "ETIMEDOUT" }),
+				};
+			return outcome === "pass" ? reply : { ...reply, status: 1, stderr: `${outcome.slice(5)}\n` };
+		});
+		try {
+			return { ran, availability: sandboxAvailability("linux", { ...process.env }, "6.8.0-generic") };
+		} finally {
+			setProbeSpawnForTesting(null);
+		}
+	};
+	const bwrap = host.executable;
+	const full = { available: true, backend: "bwrap", executable: bwrap, reason: null };
+	assert.deepEqual(run({}), { ran: ["all"], availability: full });
+	assert.deepEqual(run({ all: ["fail:unshare net: EPERM"] }), { ran: ["all", "base", "seccomp"], availability: full });
+	// Whatever the combined probe did, base keeps both of its attempts: one that times out and then passes is no verdict.
+	assert.deepEqual(run({ all: ["timeout"], base: ["timeout", "pass"] }), {
+		ran: ["all", "base", "base", "seccomp"],
+		availability: full,
+	});
+	assert.deepEqual(run({ all: ["fail:x"], base: ["timeout", "pass"] }), {
+		ran: ["all", "base", "base", "seccomp"],
+		availability: full,
+	});
+	// A host that stays hung gets the parent's verdict after its two base attempts, the combined probe's timeout on top.
+	const hung = run({ all: ["timeout"], base: ["timeout", "timeout"] });
+	assert.deepEqual(hung.ran, ["all", "base", "base"]);
+	assert.equal(hung.availability.available, false);
+	assert.equal(hung.availability.timedOut, true);
+	assert.match(hung.availability.reason ?? "", /^sandbox probe timed out: spawnSync \S+ ETIMEDOUT$/u);
+	const eperm = "pivot_root: Operation not permitted";
+	assert.deepEqual(run({ all: [`fail:${eperm}`], base: [`fail:${eperm}`] }), {
+		ran: ["all", "base"],
+		availability: {
+			available: false,
+			backend: null,
+			executable: null,
+			reason: `bubblewrap cannot create a sandbox here: ${eperm} (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)`,
+			found: bwrap,
+		},
+	});
+	assert.deepEqual(run({ all: ["fail:x"], seccomp: ["fail:seccomp: EINVAL"] }), {
+		ran: ["all", "base", "seccomp"],
+		availability: { ...full, degraded: "bubblewrap did not load the seccomp filter: seccomp: EINVAL" },
+	});
+	const slow = run({ all: ["fail:x"], seccomp: ["timeout", "timeout"] });
+	assert.deepEqual(slow.ran, ["all", "base", "seccomp", "seccomp"]);
+	assert.equal(slow.availability.timedOut, true);
+	assert.match(slow.availability.degraded ?? "", /^sandbox probe timed out: spawnSync /u);
 });
 
 test("WSL1 has no sandbox and names the fix; a WSL2 or plain kernel is probed as usual", () => {

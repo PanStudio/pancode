@@ -5,9 +5,11 @@
  * The mid-stream silence bound for model calls that no stall watchdog owns.
  *
  * A main turn's watchdog (session-control/turn-runtime/watchdog.ts) and a compaction summary's (CLI-P9) already end a
- * stream that stops talking. Native worker rounds and side calls had nothing: a provider stream that went quiet after
- * its first token left the call, and the run that waits on it, open forever. A caller opts in with `streamIdle`, whose
- * window is `chat.retry.streamStallMs`, the same setting with the same meaning; absent or zero waits forever.
+ * stream that stops talking. Native worker rounds had only boundWorkerResponse's whole-response limit
+ * (safety.limits.workerResponseTimeoutMs, 600 s by default), and side calls had nothing: a provider stream that went
+ * quiet after its first token held a worker until that limit sealed it, and a side call forever. A caller opts in with
+ * `streamIdle`, whose window is `chat.retry.streamStallMs` (180 s by default), the same setting with the same meaning;
+ * absent or zero waits forever. A worker now fails that silence at the stall window as a retryable stall.
  *
  * The bound arms at the call's first generation delta (silence before it is a first-token question, which belongs to
  * the watchdogs) and every later event or raw provider event pushes the deadline out. When it passes, the inner call is
