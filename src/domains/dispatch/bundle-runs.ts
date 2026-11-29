@@ -96,6 +96,15 @@ export function createRunTable(rt: DispatchRuntime) {
 		await flushDeferredWrites();
 	}
 
+	/** Release a member's capacity lease durably without settling the assignment. */
+	function releaseMemberCapacityDurably(controlRoot: string): void {
+		void trackDurableWrite(
+			rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot).catch((error) => {
+				reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
+			}),
+		);
+	}
+
 	/** Release the settling member's lease, keyed by `controlRoot`, then settle its assignment. */
 	function settleAssignmentDurably(
 		assignmentId: import("./assignment.js").AssignmentId,
@@ -435,6 +444,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		openRunLedger,
 		persistLedgerInBackground,
 		recordRunWriteAttribution,
+		releaseMemberCapacityDurably,
 		requireLedger,
 		runContext,
 		runWriteAttributions,

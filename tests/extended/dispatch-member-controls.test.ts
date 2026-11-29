@@ -591,6 +591,56 @@ describe("dispatch member controls", () => {
 		}
 	});
 
+	it("aborting a fleet member in retry backoff or ending its chain releases its capacity lease", async (context) => {
+		const timers = holdRetries(context);
+		const f = await fixture(1);
+		try {
+			const resolution = f.contract.preview?.(f.request);
+			const reservations = f.contract.reservations;
+			ok(resolution);
+			ok(reservations);
+			const reservation = reservations.prepare({
+				topology: "parallel",
+				tasks: ["first", "second"].map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			const first = await f.contract.dispatch({
+				...f.request,
+				lineage,
+				reservation: { ownerId: reservation.ownerId, memberId: "first" },
+			});
+			const second = await f.contract.dispatch({
+				...f.request,
+				lineage,
+				reservation: { ownerId: reservation.ownerId, memberId: "second" },
+			});
+			f.workers[0]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await first.finalPromise;
+			f.workers[1]?.finish({ exitCode: 1, signal: null, stderrTail: "HTTP 503 Service Unavailable" });
+			await second.finalPromise;
+			strictEqual(timers.callbacks.size, 2);
+			strictEqual(capacityLeaseUsage().global, 2);
+
+			// Aborting a fleet member while its retry waits in backoff releases only its lease.
+			f.contract.abort(first.runId);
+			await f.contract.assignments?.flushWrites?.();
+			deepStrictEqual(
+				storedLeases().map((lease) => lease.assignmentId),
+				[second.runId],
+				"aborting first in backoff releases its lease while second keeps its own",
+			);
+			strictEqual(capacityLeaseUsage().global, 1);
+
+			// Releasing the plan reservation while second's retry waits ends its chain; when the timer fires, its lease frees.
+			reservations.release(reservation.ownerId);
+			timers.runNext();
+			await f.contract.assignments?.flushWrites?.();
+			deepStrictEqual(storedLeases(), [], "ended retry chain releases its lease when its timer fires");
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
 	it("a member whose first launch fails releases its own lease", async () => {
 		const f = await fixture(0, (_worker, count) => {
 			if (count === 1) throw new Error("fixture spawn refused");
