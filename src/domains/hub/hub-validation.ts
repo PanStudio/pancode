@@ -665,6 +665,15 @@ function validatePackProject(root: string, manifest: PluginManifest): HubValidat
 		return [
 			{ severity: "error", code: "ERR_PROJECT", message: `project ${project.path} is not a directory`, path: folder },
 		];
+	if (project.pancode !== undefined && !existsSync(path.join(folder, project.pancode)))
+		return [
+			{
+				severity: "error",
+				code: "ERR_PROJECT",
+				message: `project.pancode ${project.pancode} is not a folder inside ${project.path}`,
+				path: folder,
+			},
+		];
 	const observed = projectFolderDigest(folder);
 	return observed === project.sha256
 		? []

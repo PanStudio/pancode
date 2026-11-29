@@ -518,10 +518,13 @@ async function runHubNew(parsed: Parsed, options: HubCommandOptions, emit: (valu
 			...lifecycleJson("install", step.plan, step.apply, step.ok, null),
 			project: copy.target,
 			folder: copy.folder,
+			settings: copy.settings,
 		});
 	else if (step.ok)
 		printOk(
-			`created ${copy.target} from the ${copy.folder} folder of ${ref}; next: cd into it and start pancode there (the first start asks you to review the project's settings once with /trust)`,
+			`created ${copy.target} from the ${copy.folder} folder of ${ref}${
+				copy.settings.length > 0 ? `, with the pack's ${copy.settings.join(" and ")}` : ""
+			}; next: cd into it and start pancode there (the first start asks you to review the project's settings once with /trust)`,
 		);
 	return step.ok && binaries.length === 0 ? 0 : 1;
 }
