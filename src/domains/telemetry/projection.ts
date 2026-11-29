@@ -34,7 +34,7 @@ import {
 	runLifecycleEvent,
 	runLifecycleLive,
 } from "../../core/views/run-lifecycle.js";
-import { truncateToWidth } from "../../engine/tui-primitives.js";
+import { truncateToWidth } from "../../engine/text-wrap.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { AgentAudience } from "../agents/spec.js";
 import type { DispatchSnapshot } from "../dispatch/contract.js";

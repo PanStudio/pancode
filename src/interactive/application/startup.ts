@@ -182,6 +182,10 @@ export function createAppStartup(scope: ApplicationScope) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) openResumeOverlayState();
 			});
+		if (deps.startsResumed)
+			afterPaint(() => {
+				if (!startupAbort.signal.aborted) scope.overlayLifecycle.probeBootResumeCwdState();
+			});
 		if (frame === null) return;
 		// Project agents and playbooks load without trust; a copy that replaces
 		// the operator's or a built-in one by name is said once, after paint.

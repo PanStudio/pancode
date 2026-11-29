@@ -845,6 +845,12 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			strictEqual(instrumentedChunks.size, 1, "one bundled application-input TUI implementation");
 			const instrumentedChunk = [...instrumentedChunks][0];
 			ok(instrumentedChunk);
+			// Headless boots reach the registry without the terminal engine (src/engine/keybinding-registry.ts), so it
+			// may sit in its own chunk; there must be one, or setKeybindings would miss what the TUI reads.
+			const keybindingChunks = emittedFilesContaining(packageRoot, /(?<![\w$])KeybindingsManager\s*=\s*class\b/);
+			strictEqual(keybindingChunks.size, 1, "one bundled keybinding registry");
+			const keybindingChunk = [...keybindingChunks][0];
+			ok(keybindingChunk);
 			const keyboardChild = `
 			 import assert from "node:assert/strict";
 			 import { createRequire } from "node:module";
@@ -855,6 +861,7 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			 const require = createRequire(pathToFileURL(process.argv[1]));
 			 const ordinary = require.resolve("@earendil-works/pi-tui");
 			 const instrumented = await import(pathToFileURL(process.argv[2]).href);
+			 const keys = await import(pathToFileURL(process.argv[3]).href);
 			 const stock = await import(pathToFileURL(ordinary).href);
 			 assert.equal(stock.TuiAltScreen.prototype.setApplicationInputPolicy, undefined);
 			 assert.equal(typeof instrumented.InstrumentedTuiAltScreen.prototype.setApplicationInputPolicy, "function");
@@ -873,10 +880,10 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			 const root = new bundled.VStack();
 			 root.addChild(new bundled.ScrollView(new bundled.Text("alpha\\nalpha", 0, 0), { primary: true }), { grow: 1 }); root.addChild(input);
 			 tui.addChild(root); tui.setFocus(input);
-			 bundled.setKeybindings(new bundled.KeybindingsManager(bundled.TUI_KEYBINDINGS, { "tui.altScreen.search": "ctrl+r", "tui.input.submit": "ctrl+u" }));
+			 keys.setKeybindings(new keys.KeybindingsManager(keys.TUI_KEYBINDINGS, { "tui.altScreen.search": "ctrl+r", "tui.input.submit": "ctrl+u" }));
 			 let submitted = 0; let actions = 0; let permission = true;
 			 input.onSubmit = () => submitted++;
-			 tui.setApplicationInputPolicy(data => { actions++; if (permission && bundled.matchesKey(data, "ctrl+r")) return { consume: true }; if (bundled.matchesKey(data, "ctrl+u")) { input.applyEdit("deleteToLineStart"); return { consume: true }; } });
+			 tui.setApplicationInputPolicy(data => { actions++; if (permission && keys.matchesKey(data, "ctrl+r")) return { consume: true }; if (keys.matchesKey(data, "ctrl+u")) { input.applyEdit("deleteToLineStart"); return { consume: true }; } });
 			 tui.start(); tui.renderNow();
 			 try {
 			  ingress(String.fromCharCode(18)); assert.equal(tui.isSearchFocused, false);
@@ -890,7 +897,7 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			`;
 			const keyboardReceipt = execFileSync(
 				process.execPath,
-				["--input-type=module", "-e", keyboardChild, tuiChunk, instrumentedChunk],
+				["--input-type=module", "-e", keyboardChild, tuiChunk, instrumentedChunk, keybindingChunk],
 				{
 					cwd: foreign,
 					env: isolatedEnv(home),
