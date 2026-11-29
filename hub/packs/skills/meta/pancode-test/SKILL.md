@@ -6,7 +6,7 @@ triggers:
   - test PanCode context compaction or memory
   - verify PanCode skill activation
   - choose PanCode test gates
-version: 0.5.4
+version: 0.5.5
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode
@@ -108,7 +108,7 @@ user would see, in a candidate built from your workspace:
    - an external CLI such as `gh`: the real program against a disposable
      target, or say it was not exercised.
 4. A loopback fixture proves machinery. A live model is used only on the
-   route the brief names, and the report names target, model and runtime.
+   route the brief names, and the report names connection, model and runtime.
 
 ## Report
 
