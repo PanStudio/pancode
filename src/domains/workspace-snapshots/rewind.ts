@@ -132,7 +132,7 @@ export async function placePins(
 	target: WorkspaceSnapshotRecord,
 	deadline: number,
 ): Promise<RewindRef[]> {
-	const pins = target.pins ?? [];
+	const { pins } = target;
 	if (pins.length === 0) return [];
 	let now: RefState | null = null;
 	try {

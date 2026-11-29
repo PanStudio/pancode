@@ -48,10 +48,10 @@ Commands:
   pancode programs status <id> [--json]    one program or component in detail
   pancode programs reset-profile <id> [--json]  regenerate a program's PanCode profile on next
                                               open (yazi)
-  pancode programs install claude-sdk      provision the separate Claude SDK component
-  pancode programs install copilot-sdk     provision the separate GitHub Copilot SDK component
-  pancode programs install browser         provision the browser tool's playwright-core and headless shell
-  pancode programs install <id> [--force] [--json]  download, verify, and vendor a program
+  pancode programs install claude-sdk [--json]   provision the separate Claude SDK component
+  pancode programs install copilot-sdk [--json]  provision the separate GitHub Copilot SDK component
+  pancode programs install browser [--json]      provision the browser tool's playwright-core and headless shell
+  pancode programs install <id> [--force|-f] [--json]  download, verify, and vendor a program
   pancode programs remove <id>|--all [--json]  delete every vendored version of a program
 
 Downloads happen only here. Nothing on a startup path fetches anything.

@@ -5,7 +5,7 @@ import { defineCommandSpec } from "../lib/help.js";
 export const spec = defineCommandSpec({
 	path: ["config"],
 	summary:
-		"inspect effective customization; get, set or unset one setting; review or approve project safety, hooks, settings, extensions, or plugins",
+		"inspect effective customization; get, set or unset one setting; review or approve project safety, hooks, settings, extensions, plugins, or handbook",
 	hidden: false,
 });
 

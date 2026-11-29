@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["hub"],
@@ -14,13 +14,13 @@ export const leaves = [
 		path: ["hub", "list"],
 		summary: "",
 		hidden: false,
-		usage: "hub list [--kind <kind>] [--user|--project] [--all] [--json]",
+		usage: "hub list [--kind <kind>] [--user|--project] [--from <index.yaml>] [--all] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "search"],
 		summary: "",
 		hidden: false,
-		usage: "hub search [query] [--kind <kind>] [--all] [--json]",
+		usage: "hub search [query] [--kind <kind>] [--user|--project] [--from <index.yaml>] [--all] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "components"],
@@ -33,19 +33,20 @@ export const leaves = [
 		path: ["hub", "register"],
 		summary: "",
 		hidden: false,
-		usage: "hub register <path> [--user|--project] [--force] [--json]",
+		usage: "hub register <path> [--user|--project] [--from <index.yaml>] [--force] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "inspect"],
 		summary: "",
 		hidden: false,
-		usage: "hub inspect <path|kind:name|name> [--user|--project] [--json]",
+		usage: "hub inspect <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "install"],
 		summary: "",
 		hidden: false,
-		usage: "hub install <path|kind:name|name> [--user|--project] [--force] [--with-requirements] [--dry-run] [--json]",
+		usage:
+			"hub install <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--force] [--with-requirements] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "import"],
@@ -57,37 +58,37 @@ export const leaves = [
 		path: ["hub", "update"],
 		summary: "",
 		hidden: false,
-		usage: "hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]",
+		usage: "hub update <kind:name|name>|--all [--user|--project] [--from <index.yaml>] [--force] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "enable"],
 		summary: "",
 		hidden: false,
-		usage: "hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]",
+		usage: "hub enable <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "disable"],
 		summary: "",
 		hidden: false,
-		usage: "hub disable <kind:name|name> [--user|--project] [--dry-run] [--json]",
+		usage: "hub disable <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "remove"],
 		summary: "",
 		hidden: false,
-		usage: "hub remove <kind:name|name> [--user|--project] [--dry-run] [--json]",
+		usage: "hub remove <kind:name|name> [--user|--project] [--from <index.yaml>] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "pin"],
 		summary: "",
 		hidden: false,
-		usage: "hub pin <kind:name|name> [--user|--project] [--json]",
+		usage: "hub pin <kind:name|name> [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "drift"],
 		summary: "",
 		hidden: false,
-		usage: "hub drift [kind:name|name] [--user|--project] [--json]",
+		usage: "hub drift [kind:name|name] [--user|--project] [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "reload"],
@@ -135,7 +136,7 @@ export const leaves = [
 		path: ["hub", "remote", "confirm"],
 		summary: "",
 		hidden: false,
-		usage: "hub remote confirm <url>",
+		usage: "hub remote confirm <url> [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "refresh"],
@@ -150,3 +151,11 @@ export const leaves = [
 		usage: "hub status [--json]",
 	}),
 ] as const;
+
+export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
+	{ path: ["hub", "register"], flags: [{ name: "--force", aliases: ["-f"], value: "boolean" }] },
+	{ path: ["hub", "install"], flags: [{ name: "--force", aliases: ["-f"], value: "boolean" }] },
+	{ path: ["hub", "update"], flags: [{ name: "--force", aliases: ["-f"], value: "boolean" }] },
+	{ path: ["hub", "package"], flags: [{ name: "--force", aliases: ["-f"], value: "boolean" }] },
+	{ path: ["hub", "import"], flags: [{ name: "--format", value: ["claude", "claude-code", "codex"] }] },
+];

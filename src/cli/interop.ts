@@ -86,7 +86,7 @@ Detected external coding agents and how far each one is wired.
 Subcommands:
   inspect [--json]              show host inventory and connection state
   adopt <host> [--kind skill|agent|prompt|plugin|mcp] [--project|--user]
-               [--yes] [--dry-run] [--verbose] [--json]
+               [--yes|-y] [--dry-run] [--verbose] [--json]
                                 review and adopt a host's skills, agents,
                                 prompts, plugins and stdio MCP servers in one
                                 plan; --json prints the plan and its result as

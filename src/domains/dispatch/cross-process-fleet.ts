@@ -25,13 +25,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { HOST_VERIFICATION_EVENT } from "../../core/host-verification.js";
-import {
-	type OwnerIdentity,
-	ownerIdentity,
-	ownerIsThisProcess,
-	ownerState,
-	type RecordedOwner,
-} from "../../core/process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerIsThisProcess, ownerState } from "../../core/process-identity.js";
 import { canonicalProjectRoot } from "../../core/project-root.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type {
@@ -66,7 +60,7 @@ const CROSS_PROCESS_POLL_MS = 500;
 const FEED_READ_MAX_BYTES = 256 * 1024;
 
 /** The process that answered an ask through its run's grant records. */
-export type ForeignAnswerOrigin = Pick<RecordedOwner, "pid" | "host">;
+export type ForeignAnswerOrigin = Pick<OwnerIdentity, "pid" | "host">;
 
 export interface CrossProcessFleetDeps {
 	bus: Pick<TelemetryHub, "emit" | "subscribe">;
@@ -87,7 +81,7 @@ export interface CrossProcessFleetDeps {
 	follow: boolean;
 	/** Tests drive `poll` themselves. */
 	timers?: boolean;
-	owner?: (owner: RecordedOwner) => "alive" | "gone" | "unknown";
+	owner?: (owner: OwnerIdentity) => "alive" | "gone" | "unknown";
 	/** The identity this process writes into its records; a test stands in for a second process with it. */
 	self?: OwnerIdentity;
 	/** Epoch ms, for how long a recorded ask has been waiting. */
@@ -145,7 +139,7 @@ function foreignFeedEvent(line: RunFeedLine): Record<string, unknown> | null {
 interface FollowedRun {
 	runId: string;
 	agentId: string;
-	owner: RecordedOwner;
+	owner: OwnerIdentity;
 	offset: number;
 	/** The feed's next bytes continue a line too long to fold, which is skipped up to its end. */
 	skippingLine: boolean;

@@ -227,8 +227,8 @@ export async function runSubmittedTurn(
 	} catch (err) {
 		if (!admissionCurrent()) return;
 		// Genuine throws (network, abort, pre-stream bugs) still land
-		// here. The heuristic is the same so a thrown overflow from
-		// an older pi-agent-core still routes through compact-retry.
+		// here. The heuristic is the same so a thrown overflow still
+		// routes through compact-retry.
 		const overflow = toContextOverflowError(err);
 		if (!overflow) {
 			const message = state.toolProseAbortReason ?? (err instanceof Error ? err.message : String(err));
