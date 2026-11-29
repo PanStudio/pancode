@@ -43,7 +43,7 @@ export function readSessionPromptCompiles(stateDir: string, sessionId: string): 
 }
 
 export function readSessionContextSnapshots(stateDir: string, sessionId: string): ContextSnapshot[] {
-	const read = readCallJournalSync(telemetrySessionDirectory(stateDir, sessionId));
+	const read = readCallJournalSync(telemetrySessionDirectory(stateDir, sessionId), ["context.snapshotted"]);
 	return contextSnapshots(
 		read.records.map((row) => row.record),
 		sessionId,

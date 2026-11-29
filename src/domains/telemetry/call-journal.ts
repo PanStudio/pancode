@@ -636,7 +636,9 @@ function readCachedSegment(path: string, files: Map<string, CachedSegment>, seen
 
 /**
  * Session switches already read their ledger synchronously; take the journal snapshot in that same cold path (#434).
- * `wanted` filters as `readCallJournal`'s does; a filtered read bypasses the fold cache, whose segments hold every kind.
+ * `wanted` filters as `readCallJournal`'s does. A filtered read of a journal this process holds no fold of scans past
+ * the lines it does not want; one of a journal it already folds takes the fold, which reads only the bytes since and
+ * holds every kind, as the contract allows.
  */
 export function readCallJournalSync(directory: string, wanted?: readonly string[]): CallJournalRead {
 	const names = () => telemetryJournalFiles(readdirSync(directory));
@@ -647,12 +649,12 @@ export function readCallJournalSync(directory: string, wanted?: readonly string[
 			files = names();
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				if (wanted === undefined) journalCache.delete(directory);
+				journalCache.delete(directory);
 				return result;
 			}
 			throw error;
 		}
-		if (wanted !== undefined) {
+		if (wanted !== undefined && !journalCache.has(directory)) {
 			try {
 				for (const file of files) {
 					const bytes = readRegularFileFromSync(join(directory, file), () => 0).bytes;

@@ -72,6 +72,7 @@ import {
 import { ledgerCallFailureCounts, ledgerUsageCalls } from "../../src/domains/session/usage.js";
 import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import {
+	type CallJournalRead,
 	callJournalHeader,
 	openCallJournal,
 	openCallJournalHealth,
@@ -835,6 +836,29 @@ test("a line this process wrote reads back unvalidated only while its bytes are 
 		const edited = scanTelemetrySegment(Buffer.from(`${lines.join("\n")}\n`, "utf8"));
 		strictEqual(edited.corruptOffset, null);
 		deepStrictEqual(edited.rows[index], { kind: "skipped", reason: "invalid-record" });
+	} finally {
+		await journal.close();
+		await rm(sessionDirectory, { recursive: true, force: true });
+	}
+});
+
+test("a filtered sync read of a journal this process folds returns every wanted record, appended ones included", async () => {
+	const sessionDirectory = await mkdtemp(join(tmpdir(), "telemetry-journal-"));
+	const journal = await openCallJournal({ directory: sessionDirectory, context, writer });
+	const wanted = (read: CallJournalRead) =>
+		read.records.filter(({ record }) => record.k === "session.resumed").map(({ record }) => record);
+	try {
+		telemetryHub().emit("session.opened", {}, context);
+		telemetryHub().emit("session.resumed", { via: "resume" }, context);
+		await journal.flush();
+		readCallJournalSync(sessionDirectory);
+		telemetryHub().emit("session.resumed", { via: "resume" }, context);
+		await journal.flush();
+		const filtered = readCallJournalSync(sessionDirectory, ["session.resumed"]);
+		const cold = await readCallJournal(sessionDirectory, ["session.resumed"]);
+		strictEqual(wanted(filtered).length, 2);
+		deepStrictEqual(wanted(filtered), wanted(cold));
+		deepStrictEqual([filtered.damaged, filtered.modes, filtered.writer], [cold.damaged, cold.modes, cold.writer]);
 	} finally {
 		await journal.close();
 		await rm(sessionDirectory, { recursive: true, force: true });
