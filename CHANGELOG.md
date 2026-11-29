@@ -30,6 +30,7 @@ PanCode reads no 0.9.1 spelling and converts nothing. Before your first run:
 - **Workspace snapshots from 0.9.1 are not listed.** `/rewind` does not list snapshots taken by 0.9.1. Their refs stay under `refs/pancode/snapshots/` in each repository, and their trees can hold untracked files. Remove them in each repository with `git for-each-ref --format="delete %(refname)" refs/pancode/snapshots | git update-ref --stdin`.
 - **Usage before the upgrade is left out.** Call records written by earlier builds no longer match the call schema, so `pancode usage` and cost reports skip them and count them as coverage gaps.
 - **Research and arena data move.** Research campaigns live in `.pancode/data/research/<id>/` and arena matches in `.pancode/data/arena/`. To keep a 0.9.1 campaign, move `.pancode/research/<id>` into `.pancode/data/research/`. A science-data catalog file moves from the old PanKit path to `$XDG_CONFIG_HOME/science-data/catalog.json` (or `~/.config/science-data/catalog.json`).
+- **A desktop app that crashed under 0.9.1 blocks the next start.** If 0.9.1's app left agent processes recorded in `gui/children.json` in PanCode's state directory, `pancode gui` now stops with `ACP ownership records are invalid; no process was signalled.` and exits 1. Stop any `pancode acp` process the old app left running, delete that file, and start the app again. A file holding `[]` loads as before.
 - **Old desktop links.** The setup link for one connection is `/setup?connection=<id>`; an old `/setup?target=<id>` link opens setup in add mode. `/settings/targets`, `/toolchain` and `/machines` bookmarks open the not-found page.
 - **Model caches are rebuilt.** Cached model lists and connection checks move to `provider-connection-models` and `provider-connection-checks` in the cache directory, so PanCode probes each connection again. The old `provider-target-*` directories can be deleted.
 
@@ -88,6 +89,7 @@ PanCode reads no 0.9.1 spelling and converts nothing. Before your first run:
 - `--no-mcp` starts an interactive session, `pancode run` or `pancode acp` with no MCP servers, for its workers too.
 - `--allow-tools`, `--delegate-tools` and `--deny-tools` accept `*` globs (`--deny-tools 'mcp_radius__*'`) on `pancode run`, interactive sessions and `pancode acp`, and in a template's `allowed-tools` and `delegated-tools`. A glob also covers an MCP tool that registers after the session starts.
 - `pancode version --sandbox` prints this host's sandbox as one JSON line, and `pancode doctor` adds `OS sandbox`, `resource limits`, `home reads`, `host launchers` and `store backend` rows.
+- Help, usage and `pancode help --json` name only the verbs and flags each command accepts, for example `pancode session remove`, `pancode models [<search>]`, `pancode fleet nodes programs install`, `pancode fleet view --collective` and `pancode store login|logout|reclaim`.
 - `pancode telemetry insights` no longer prints a `facets not recorded` note.
 - Running `pancode` from a deleted working directory prints one line and exits 1. PanCode flushes stdout before it exits, so piped output is not cut short.
 
