@@ -12,8 +12,8 @@ export async function prepareBackgroundModelMetadata(
 	signal?: AbortSignal,
 ): Promise<void> {
 	signal?.throwIfAborted();
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
-	if (status?.target.runtime === "litellm" && status.health.lastCheckAt === null) {
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	if (status?.connection.runtime === "litellm" && status.health.lastCheckAt === null) {
 		await providers.probeConnection(connectionId, { reasoning: false, ...(signal ? { signal } : {}) });
 	}
 	signal?.throwIfAborted();
@@ -31,8 +31,8 @@ export async function prepareListedModelCapabilities(
 	timeoutMs: number = PROVIDER_PROBE_TIMEOUT_MS,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
-	if (!status || providers.getRuntime(status.target.runtime)?.listsModelCapabilities !== true) return;
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	if (!status || providers.getRuntime(status.connection.runtime)?.listsModelCapabilities !== true) return;
 	if (Object.keys(status.probeModelCapabilities ?? {}).length > 0) return;
 	if (signal?.aborted) return;
 	const controller = new AbortController();

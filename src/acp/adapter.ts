@@ -60,7 +60,7 @@ const POST_SETTLE_CAP_MS = 120_000;
 const POST_SETTLE_POLL_MS = 100;
 
 export interface AcpDelegationRunInput {
-	telemetry?: { context: WorkerTelemetryContext; target: RunUsage["connection"] };
+	telemetry?: { context: WorkerTelemetryContext; connection: RunUsage["connection"] };
 	agent: DelegationAgentConfig;
 	/** Resolved launch secrets are separate from the persisted agent recipe. */
 	environment?: Record<string, string>;
@@ -808,7 +808,7 @@ export function startAcpDelegationRun(input: AcpDelegationRunInput): AcpDelegati
 	) => {
 		if (!telemetry) return;
 		const connection =
-			selectedModelId === null ? telemetry.target : { ...telemetry.target, requestedModel: selectedModelId };
+			selectedModelId === null ? telemetry.connection : { ...telemetry.connection, requestedModel: selectedModelId };
 		forwarder?.enqueue({
 			kind: "run.usage_reported",
 			data: { ...acpUsageSums(raw, coverage), source: "acp", scope, revision: 0, connection },

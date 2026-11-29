@@ -176,13 +176,19 @@ test("real submit distinguishes rejected preflight, admitted turn, synthetic con
 		contextWindow: 32768,
 		maxTokens: 1024,
 	};
-	const target = { id: "local", runtime: "local", url: "https://fixture.invalid", defaultModel: "local", capabilities };
+	const connection = {
+		id: "local",
+		runtime: "local",
+		url: "https://fixture.invalid",
+		defaultModel: "local",
+		capabilities,
+	};
 	const model = {
 		id: "local",
 		name: "local",
 		api: "openai-completions",
 		provider: "local",
-		baseUrl: target.url,
+		baseUrl: connection.url,
 		reasoning: false,
 		input: ["text"],
 		contextWindow: 32768,
@@ -200,12 +206,12 @@ test("real submit distinguishes rejected preflight, admitted turn, synthetic con
 		synthesizeModel: () => structuredClone(model),
 	};
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [
 			{
-				target,
+				connection,
 				runtime,
 				capabilities,
 				available: true,

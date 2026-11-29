@@ -455,13 +455,13 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 		const existingTarget = before.connections[0];
 		ok(existingTarget);
 		// This target used to be named second. Reusing that name must not overwrite its key.
-		existingTarget.auth = { apiKeyRef: "target:second", headers: { "X-Custom": "keep-me" } };
+		existingTarget.auth = { apiKeyRef: "connection:second", headers: { "X-Custom": "keep-me" } };
 		writeFileSync(file, stringify(before));
 		const credentialsFile = join(home.dir, "config/credentials.yaml");
 		const originalCredentials = stringify({
 			version: 2,
 			entries: {
-				"target:second": { type: "api_key", key: "legacy-test-key", updatedAt: "2026-09-01T00:00:00Z" },
+				"connection:second": { type: "api_key", key: "legacy-test-key", updatedAt: "2026-09-01T00:00:00Z" },
 			},
 		});
 		writeFileSync(credentialsFile, originalCredentials, { mode: 0o600 });
@@ -551,7 +551,7 @@ describe("smoke/configure on a real terminal", { skip: process.platform === "win
 			const { entries: credentials } = parse(readFileSync(credentialsFile, "utf8")) as {
 				entries: Record<string, { key: string }>;
 			};
-			strictEqual(credentials["target:second"]?.key, "legacy-test-key");
+			strictEqual(credentials["connection:second"]?.key, "legacy-test-key");
 			strictEqual(credentials[saved.connections[1]?.auth?.apiKeyRef ?? ""]?.key, "second-test-key");
 			ok(observedAuth.has("Bearer second-test-key"), "probes use the draft credential before Save");
 			ok(observedAuth.has("Bearer legacy-test-key"), "editing resolves the target's existing credential");

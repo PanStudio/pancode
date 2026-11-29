@@ -164,8 +164,8 @@ export function refreshSettingItemsInPlace(items: SettingsCenterItem[], next: re
 		item.readOnly = updated.readOnly;
 		item.presentationKind = updated.presentationKind;
 		item.valueSegments = updated.valueSegments;
-		if (updated.targetConsole) item.targetConsole = updated.targetConsole;
-		else delete item.targetConsole;
+		if (updated.connectionConsole) item.connectionConsole = updated.connectionConsole;
+		else delete item.connectionConsole;
 		if (updated.help) item.help = updated.help;
 		else delete item.help;
 		if (updated.valueHelp) item.valueHelp = updated.valueHelp;

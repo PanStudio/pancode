@@ -299,7 +299,7 @@ export interface DispatchLifecycleStage {
 	answerBudgetBytes: number;
 	pathScope: DispatchPathScope;
 	admission: DispatchAdmissionStage;
-	target: ResolvedConnection;
+	connection: ResolvedConnection;
 	cwd: string;
 	systemPrompt: string;
 	dynamicPromptMessages: ReadonlyArray<WorkerPromptMessage>;

@@ -324,13 +324,13 @@ export function dispatchCardBody(
 
 	// The model id is user data and can outrun the card; mark the cut with `…`
 	// rather than hard-clipping it mid-token into a string that reads whole.
-	const targetKey = cardKvKey(theme, "connection");
+	const connectionKey = cardKvKey(theme, "connection");
 	// The route is the target and model. Enter adds how the worker reached it only when that is not the ordinary model
 	// call, because `http runtime` is a transport name that tells a person nothing they can act on.
 	const routeLabel = formatConnectionLabel(row.connectionId, row.wireModelId, { abbreviate: false });
 	const reach = RUNTIME_REACH_WORDS[row.runtimeKind];
 	const route = options.expanded === true && reach !== undefined ? `${routeLabel}${dotSep(theme)}${reach}` : routeLabel;
-	const targetLine = `${targetKey}${theme.fg("footerIdentity", fitIdentityLabel(route, Math.max(1, contentWidth - visibleWidth(targetKey))))}`;
+	const connectionLine = `${connectionKey}${theme.fg("footerIdentity", fitIdentityLabel(route, Math.max(1, contentWidth - visibleWidth(connectionKey))))}`;
 	// Fleet facts: node placement (absent means local), gate role badge, and
 	// reroute lineage. Whole units so overflow drops a fact, never clips one.
 	const statusUnits = [
@@ -478,7 +478,7 @@ export function dispatchCardBody(
 					...(phaseCell === null ? [] : [cardUnitsLine(theme, "step", [theme.fg("info", phaseCell)], contentWidth)]),
 					...(options.expanded === true
 						? cardWrappedValueLines(theme, "connection", theme.fg("body", route), contentWidth)
-						: [targetLine]),
+						: [connectionLine]),
 					cardUnitsLine(
 						theme,
 						"tokens",

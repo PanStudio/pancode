@@ -145,7 +145,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		pathScope: DispatchPathScope,
 		envelope: WorkerEnvelope,
 		effectiveTools: ReadonlyArray<ToolName>,
-		target: ResolvedConnection,
+		connection: ResolvedConnection,
 		settings: EffectiveSettings,
 		mcp: WorkerMcpAttestation | undefined,
 		withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
@@ -157,7 +157,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const offeredWithheld = withheld.filter((entry) => servers.some((server) => server.serverId === entry.serverId));
 		if (servers.length === 0) return;
 		const sandbox = workerSandboxFor({
-			runtimeKind: target.runtime.kind,
+			runtimeKind: connection.runtime.kind,
 			req,
 			pathScope,
 			envelope,
@@ -194,32 +194,32 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const targets = readWorkerConnections(settings);
+		const connections = readWorkerConnections(settings);
 		const resolveConnection = () =>
 			resolveDispatchConnection(
 				req,
 				recipe,
-				targets.workerDefault,
-				targets.workerProfiles,
-				targets.agentBindings,
-				targets.targetOrder,
+				connections.workerDefault,
+				connections.workerProfiles,
+				connections.agentBindings,
+				connections.targetOrder,
 				providers,
 			);
 		// The route the listing serves is the one resolution would pick now, else the named target.
 		const listingConnectionId = (): string | null => {
 			try {
-				return resolveConnection().target.id;
+				return resolveConnection().connection.id;
 			} catch {
 				return req.connection ?? null;
 			}
 		};
 		await prepareWorkerModelListing(providers, listingConnectionId, metadataDeadlineAt, signal, now);
-		let target = resolveConnection();
+		let connection = resolveConnection();
 		// Before the SDK install ask: a runtime that cannot carry the recipe's MCP
 		// capabilities is refused whether or not its SDK is present.
-		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, target.runtime);
+		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
 		if (mcpRuntimeRefusal !== null) throw new Error(mcpRuntimeRefusal);
-		if (target.runtime.id === "claude-sdk") {
+		if (connection.runtime.id === "claude-sdk") {
 			const operator = options?.operatorAsk;
 			await ensureClaudeAgentSdk({
 				...(signal ? { signal } : {}),
@@ -247,29 +247,29 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 					: {}),
 			});
 		}
-		assertWorkerContextRequest(req, target.runtime.kind === "http");
+		assertWorkerContextRequest(req, connection.runtime.kind === "http");
 		const identity = (resolved: ResolvedConnection): string =>
 			JSON.stringify([
-				resolved.target.id,
+				resolved.connection.id,
 				resolved.runtime.id,
 				resolved.wireModelId,
-				endpointIdentityHash(resolved.target.url),
+				endpointIdentityHash(resolved.connection.url),
 			]);
-		const selectedIdentity = identity(target);
-		await prepareWorkerModelMetadata(providers, target.target.id, metadataDeadlineAt, signal, now);
-		target = resolveConnection();
-		if (identity(target) !== selectedIdentity) {
+		const selectedIdentity = identity(connection);
+		await prepareWorkerModelMetadata(providers, connection.connection.id, metadataDeadlineAt, signal, now);
+		connection = resolveConnection();
+		if (identity(connection) !== selectedIdentity) {
 			throw new Error("dispatch: worker route changed during model metadata preparation; request a fresh admission");
 		}
-		enforceCapabilityGate(target.target.id, target.modelCapabilities, req.requiredCapabilities);
+		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);
 		const cwd = req.cwd ?? process.cwd();
-		assertDenyToolsEnforceable(target.runtime, req.denyTools);
+		assertDenyToolsEnforceable(connection.runtime, req.denyTools);
 		const stage = resolveDispatchEnvelopeStage({
 			req,
 			recipe,
 			spec,
 			admission,
-			target,
+			connection,
 			settings,
 			liveSettings: withLiveAutonomy(settings),
 			pathScope,
@@ -291,20 +291,20 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 					"[dispatch scope] Narrow write roots have neither an OS sandbox nor a task worktree binding commands to them, so bash and verify are withheld and the worker cannot run checks. Enable safety.sandbox (auto or required) with a usable bubblewrap backend where the worker runs, or dispatch from a git checkout so the run gets its own worktree.",
 			});
 		}
-		assertPostRuntimeToolCompatibility(req.agentId, spec, envelope, target);
-		assertTurnConstraintCompatibility(req, effectiveTools, target.runtime.kind === "http", agents.listSpecs());
+		assertPostRuntimeToolCompatibility(req.agentId, spec, envelope, connection);
+		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
 		announceMcpSandboxNoNetwork(
 			req,
 			pathScope,
 			envelope,
 			effectiveTools,
-			target,
+			connection,
 			settings,
 			admission.mcp,
 			admission.mcpNetworkWithheld ?? [],
 			stage.placedSandbox,
 		);
-		if (!judgeRoutedPermit(permit, settings)) assertMainGrantRoutable(req, target.runtime, permit);
+		if (!judgeRoutedPermit(permit, settings)) assertMainGrantRoutable(req, connection.runtime, permit);
 		if (judgeWithheld !== null && req.requestOrigin !== "internal" && firstNotice("judge-withheld")) {
 			context.bus.emit("run.scope_notice_raised", {
 				code: "worker_judge_withheld",
@@ -313,12 +313,12 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			});
 		}
 		const workerPermissionMode = workerPermissionModeForPermit(permit.allowance);
-		assertRuntimeCanHonorWorkerPermissionMode(target.runtime, workerPermissionMode);
+		assertRuntimeCanHonorWorkerPermissionMode(connection.runtime, workerPermissionMode);
 		const effectiveAdmission: DispatchAdmissionStage = {
 			...admission,
 			allowedTools: effectiveTools,
 		};
-		const hasCanonicalContext = canonicalContextAttached(target.runtime, effectiveTools);
+		const hasCanonicalContext = canonicalContextAttached(connection.runtime, effectiveTools);
 		const personaBody = workerPersonaBody(req, recipe, hasCanonicalContext);
 		const hasBoundSkills =
 			hasCanonicalContext && recipe.skills !== undefined && recipe.skills.length > 0 && req.noSkills !== true;
@@ -348,7 +348,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(sister !== null ? { projectCustomization: "operator-only" as const } : {}),
 			...(req.turnConstraints ? { turnConstraints: req.turnConstraints } : {}),
 			...(readOnly ? { readOnly: true } : {}),
-			providerSupportsTools: target.runtime.kind === "subprocess" ? null : connectionToolCapability(target),
+			providerSupportsTools: connection.runtime.kind === "subprocess" ? null : connectionToolCapability(connection),
 			toolNames: effectiveTools,
 			toolPromptHints: toolPromptHintsForNames(effectiveTools, hasBoundSkills ? "bound-worker" : "worker"),
 			hasCanonicalContext,
@@ -374,7 +374,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			declared: spec.budget,
 			allowedTools: effectiveTools,
 			settings,
-			runtime: target.runtime,
+			runtime: connection.runtime,
 			readOnly,
 		});
 		// Fetch captured project context only for tiers that receive it, so
@@ -390,9 +390,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		// A delegated harness also reads its own instruction files; it gets one rule set compiled from both.
 		// When that fails the run goes as it did before: the usual project message beside the harness's own files.
 		const peer =
-			tier === "bounded" && target.runtime.kind === "subprocess"
+			tier === "bounded" && connection.runtime.kind === "subprocess"
 				? await resolvePeerInstructions({
-						declared: target.runtime.repositoryInstructions,
+						declared: connection.runtime.repositoryInstructions,
 						cwd,
 						handbookSources: projectPrompt?.handbookSources ?? [],
 						audience: workerHandbookAudience(spec.handbook, spec.capabilityClass),
@@ -407,9 +407,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 							...pathScope.writeBoundaries,
 							...pathScope.inferredOnlyPaths,
 						],
-						keepFiles: keepsPeerInstructionFiles(settings, target.runtime),
+						keepFiles: keepsPeerInstructionFiles(settings, connection.runtime),
 					}).catch((error: unknown) => {
-						reportDispatchDiagnostic(`compile peer instructions for ${target.runtime.id}`, error);
+						reportDispatchDiagnostic(`compile peer instructions for ${connection.runtime.id}`, error);
 						return null;
 					})
 				: null;
@@ -429,7 +429,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...workerSandboxPromptLine(
 				{
 					resultContract: dispatchResultContract(req, recipe) ?? null,
-					runtimeKind: target.runtime.kind,
+					runtimeKind: connection.runtime.kind,
 					req,
 					pathScope,
 					envelope,
@@ -442,15 +442,15 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(req.taskWorktree !== undefined ? { taskWorktree: true } : {}),
 			projectPrompt,
 			projectReadTools:
-				target.runtime.kind === "subprocess"
+				connection.runtime.kind === "subprocess"
 					? null
 					: effectiveTools.includes(ToolNames.Read)
-						? connectionToolCapability(target)
+						? connectionToolCapability(connection)
 						: false,
-			projectExternalReadTools: target.runtime.kind === "subprocess",
+			projectExternalReadTools: connection.runtime.kind === "subprocess",
 			withheld: envelope.withheld,
-			ledgerToolAvailable: workerRuntimeCapabilities(target.runtime, {
-				ledgerAdmitted: connectionToolCapability(target) && effectiveTools.includes(ToolNames.Ledger),
+			ledgerToolAvailable: workerRuntimeCapabilities(connection.runtime, {
+				ledgerAdmitted: connectionToolCapability(connection) && effectiveTools.includes(ToolNames.Ledger),
 			}).propose,
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
@@ -477,7 +477,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		};
 		const composed = composePrompt(peer);
 		const peerStaleMessage =
-			peer?.staleFiles !== undefined ? peerInstructionsStaleMessage(harnessLabel(target.runtime), peer.staleFiles) : null;
+			peer?.staleFiles !== undefined
+				? peerInstructionsStaleMessage(harnessLabel(connection.runtime), peer.staleFiles)
+				: null;
 		const peerStale =
 			peer !== null && peerStaleMessage !== null
 				? { files: (peer.staleFiles ?? []).map((entry) => entry.file), stale: peer.stale, message: peerStaleMessage }
@@ -488,12 +490,12 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const sessionShellHash = staticCompositionHash;
 		const personaOverride = personaOverrideFor(req, staticCompositionHash);
 		const currentToolSignature = toolSignatureOf(effectiveTools);
-		const auth = connectionRequiresAuth(target.target, target.runtime)
-			? await providers.auth.resolveForConnection(target.target, target.runtime)
+		const auth = connectionRequiresAuth(connection.connection, connection.runtime)
+			? await providers.auth.resolveForConnection(connection.connection, connection.runtime)
 			: null;
 		const claudeCredential =
-			target.runtime.auth === "claude-cli"
-				? await resolveClaudeLaunchCredential(target.target.auth, process.env, signal ? { signal } : {})
+			connection.runtime.auth === "claude-cli"
+				? await resolveClaudeLaunchCredential(connection.connection.auth, process.env, signal ? { signal } : {})
 				: null;
 		// pi-ai's openai-completions provider refuses to stream without an apiKey
 		// even when the target is a local server that ignores Authorization headers.
@@ -503,17 +505,17 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const apiKey =
 			claudeCredential?.apiKey ??
 			auth?.apiKey ??
-			(auth === null && target.runtime.kind === "http" ? "pancode-local-target" : undefined);
+			(auth === null && connection.runtime.kind === "http" ? "pancode-local-target" : undefined);
 		const authProfile =
 			(claudeCredential && !claudeCredential.profile.startsWith("env:") ? claudeCredential.profile : undefined) ??
 			(auth?.credentialType === "oauth" && auth.source === "stored-oauth" ? auth.providerId : undefined);
-		const runtimeKind: RunKind = target.runtime.kind;
-		const limitations = runtimeLimitations(runtimeKind, target.runtime.id);
+		const runtimeKind: RunKind = connection.runtime.kind;
+		const limitations = runtimeLimitations(runtimeKind, connection.runtime.id);
 		return {
 			recipe,
 			pathScope,
 			admission: effectiveAdmission,
-			target,
+			connection,
 			cwd,
 			systemPrompt,
 			dynamicPromptMessages,
@@ -539,7 +541,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			decisionRefs: req.decisionRefs ?? null,
 			projectContext: projectContextProvenance,
 			// Sealed over the compiled prompt, so the worker can prove the head it sends is the one admitted (DESIGN 4.4).
-			envelope: withStaticHead(envelope, envelopeStaticHeadInput(target, systemPrompt, envelope)),
+			envelope: withStaticHead(envelope, envelopeStaticHeadInput(connection, systemPrompt, envelope)),
 			placedSandbox: stage.placedSandbox,
 			...(peerStale !== null ? { peerStale } : {}),
 			...(peer?.overlay !== undefined

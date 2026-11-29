@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { Marked, type Tokens } from "../../engine/tui.js";
+import type { Tokens } from "../../engine/tui.js";
+import { Marked } from "../../engine/tui-markdown.js";
 import { holdInlineMath, mathFenceAfter } from "./inline-math.js";
 
 /**

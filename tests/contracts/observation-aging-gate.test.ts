@@ -156,8 +156,8 @@ it("only a call A1 reads as making no change is superseded; a step tool never is
 	strictEqual(superseded("monitor", { mode: "collect" }), false);
 });
 
-const target = { id: "aging-gate-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
-const model = litellm.synthesizeModel(target, "aging-model", null) as Model<"openai-completions">;
+const connection = { id: "aging-gate-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
+const model = litellm.synthesizeModel(connection, "aging-model", null) as Model<"openai-completions">;
 
 /** Calls `tool` through the gateway with no arguments twice, then answers; every request sent is kept. */
 function transport(tool: string) {
@@ -199,10 +199,10 @@ function transport(tool: string) {
 async function drive(effect: DeclaredToolEffect): Promise<AgentMessage[][]> {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
-	settings.connections = [{ ...target, defaultModel: model.id, cache: { retention: "none" } }];
+	settings.connections = [{ ...connection, defaultModel: model.id, cache: { retention: "none" } }];
 	const runtime: RuntimeDescriptor = {
 		...litellm,
 		auth: "none",
@@ -237,7 +237,7 @@ async function drive(effect: DeclaredToolEffect): Promise<AgentMessage[][]> {
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => (session.current() ? session.readEntries() : []),
 		toolRegistry: registry,

@@ -10,6 +10,7 @@ import {
 	modelResidencyForStatus,
 	type ProvidersContract,
 } from "../../domains/providers/index.js";
+import { streamStallMessage } from "../../engine/stream-idle.js";
 import type { ModelRequestSlots } from "../status-types.js";
 import type { ChatLoopConnection, PreInvocationStage } from "../turn-state.js";
 
@@ -36,7 +37,7 @@ export function stallAbortReason(
 	if (stage !== null) {
 		return `request stalled: ${PRE_INVOCATION_STAGE_LABEL[stage]} made no progress for ${seconds}s and nothing was sent to ${connectionId}, aborting (pre-invocation timeout)`;
 	}
-	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
+	return streamStallMessage(connectionId, idleMs, awaitingFirstToken);
 }
 
 /**
@@ -63,10 +64,10 @@ export const MODEL_SLOTS_SAMPLE_MS = 2_000;
  * about a queue, and says nothing about one.
  */
 export function modelRequestSlots(
-	target: Pick<ChatLoopConnection, "target" | "runtime">,
+	connection: Pick<ChatLoopConnection, "connection" | "runtime">,
 	providers: Pick<ProvidersContract, "list">,
 ): ModelRequestSlots | null {
-	const key = canonicalEndpointKey(target.target);
+	const key = canonicalEndpointKey(connection.connection);
 	if (key === null) return null;
 	let holders: ReturnType<typeof endpointCapacityHolders>;
 	try {
@@ -77,10 +78,10 @@ export function modelRequestSlots(
 	}
 	const otherRequests = Math.max(0, holders.foregroundStreams - 1);
 	if (holders.leases + holders.reservations + otherRequests === 0) return null;
-	const status = providers.list().find((entry) => entry.target.id === target.target.id);
+	const status = providers.list().find((entry) => entry.connection.id === connection.connection.id);
 	const capacity = status
 		? endpointCapacityForStatus(status)
-		: endpointCapacityFor({ target: target.target, runtime: target.runtime });
+		: endpointCapacityFor({ connection: connection.connection, runtime: connection.runtime });
 	return {
 		limit:
 			capacity && capacity.source !== "local-native-default" && capacity.source !== "runtime-default"

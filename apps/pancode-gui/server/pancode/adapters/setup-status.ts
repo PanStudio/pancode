@@ -23,22 +23,22 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 	const settings = cwd ? readLayeredSettings(cwd).settings : readSettings();
-	const target = settings.connections.find((entry) => entry.id === settings.chat.connection);
-	const runtime = target ? registry.get(target.runtime) : undefined;
-	const authConnection = target && runtime ? resolveAuthConnection(target, runtime) : undefined;
-	const envVariable = target?.auth?.apiKeyEnvVar?.trim();
-	const projectUrl = target ? projectChosenConnectionUrl(target, true) : null;
+	const connection = settings.connections.find((entry) => entry.id === settings.chat.connection);
+	const runtime = connection ? registry.get(connection.runtime) : undefined;
+	const authConnection = connection && runtime ? resolveAuthConnection(connection, runtime) : undefined;
+	const envVariable = connection?.auth?.apiKeyEnvVar?.trim();
+	const projectUrl = connection ? projectChosenConnectionUrl(connection, true) : null;
 	const status = setupStatus({
 		chat: settings.chat,
-		...(target && runtime?.kind === "http" && authConnection
+		...(connection && runtime?.kind === "http" && authConnection
 			? {
-					target: {
-						id: target.id,
-						runtime: target.runtime,
-						...(target.url !== undefined ? { url: target.url } : {}),
-						...(target.defaultModel !== undefined ? { defaultModel: target.defaultModel } : {}),
+					connection: {
+						id: connection.id,
+						runtime: connection.runtime,
+						...(connection.url !== undefined ? { url: connection.url } : {}),
+						...(connection.defaultModel !== undefined ? { defaultModel: connection.defaultModel } : {}),
 						drivesChat: true,
-						...(connectionRequiresAuth(target, runtime)
+						...(connectionRequiresAuth(connection, runtime)
 							? {
 									credential: {
 										available: openAuthStorage().statusForConnection(authConnection, { includeFallback: false }).available,

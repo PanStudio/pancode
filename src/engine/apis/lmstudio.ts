@@ -125,42 +125,42 @@ export function lmStudioLoadDrift(body: Record<string, unknown>, config: Readonl
 }
 
 async function post(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	path: string,
 	body: Record<string, unknown>,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<unknown> {
-	const headers = new Headers(target.auth?.headers);
+	const headers = new Headers(connection.auth?.headers);
 	headers.set("content-type", "application/json");
 	if (apiKey?.trim() && !headers.has("authorization")) headers.set("authorization", `Bearer ${apiKey.trim()}`);
-	invalidateLmStudioCatalog(target);
+	invalidateLmStudioCatalog(connection);
 	const response = await requestLmStudioJson(
-		`${lmStudioRootUrl(target.url ?? "")}${path}`,
+		`${lmStudioRootUrl(connection.url ?? "")}${path}`,
 		{ method: "POST", headers, body: JSON.stringify(body) },
 		path === "/api/v1/models/load" ? 120_000 : 5_000,
 		signal,
 	);
 	if (!response.ok) throw new Error(response.error ?? `LM Studio ${path} returned HTTP ${response.status}`);
-	invalidateLmStudioCatalog(target);
+	invalidateLmStudioCatalog(connection);
 	return response.data;
 }
 
 /** Unload one instance whoever loaded it. Only a load-profile mismatch on a managed target reaches this. */
 async function unloadInstance(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	targetKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<void> {
-	await post(target, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
+	await post(connection, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
 	ownedInstances(targetKey).delete(instanceId);
 	await forgetPancodeLoad(targetKey, instanceId);
 }
 
 async function unloadOwnedInstance(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	targetKey: string,
 	instanceId: string,
 	apiKey: string | undefined,
@@ -168,7 +168,7 @@ async function unloadOwnedInstance(
 ): Promise<boolean> {
 	const owned = ownedInstances(targetKey);
 	if (!owned.has(instanceId)) return false;
-	await post(target, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
+	await post(connection, "/api/v1/models/unload", { instance_id: instanceId }, apiKey, signal);
 	owned.delete(instanceId);
 	await forgetPancodeLoad(targetKey, instanceId);
 	return true;
@@ -183,14 +183,14 @@ function echoedLoadConfig(data: unknown): Readonly<Record<string, unknown>> {
 }
 
 async function loadOwnedInstance(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	targetKey: string,
 	body: Record<string, unknown>,
 	apiKey: string | undefined,
 	signal: AbortSignal | undefined,
 	requestModel?: Model<"openai-completions">,
 ): Promise<{ instanceId: string | undefined; config: Readonly<Record<string, unknown>> }> {
-	const data = await post(target, "/api/v1/models/load", body, apiKey, signal);
+	const data = await post(connection, "/api/v1/models/load", body, apiKey, signal);
 	const config = echoedLoadConfig(data);
 	if (requestModel) capToLoadedContext(requestModel, config.context_length);
 	const instanceId = responseInstanceId(data);
@@ -226,14 +226,14 @@ interface ReplacedInstance {
  * is not left empty. A replacement that landed anyway (a load that outlived its timeout) is kept as is.
  */
 async function restoreReplacedInstance(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	targetKey: string,
 	replaced: ReplacedInstance,
 	apiKey: string | undefined,
 ): Promise<{ window: number | undefined; instanceId?: string; error?: string }> {
 	try {
 		const catalog = await listLmStudioModels(
-			target,
+			connection,
 			{ credentialsPresent: new Set<string>(), httpTimeoutMs: 5_000, ...(apiKey ? { authToken: apiKey } : {}) },
 			0,
 		);
@@ -245,9 +245,9 @@ async function restoreReplacedInstance(
 		let config: Readonly<Record<string, unknown>>;
 		let instanceId: string | undefined;
 		if (replaced.owned) {
-			({ config, instanceId } = await loadOwnedInstance(target, targetKey, body, apiKey, undefined));
+			({ config, instanceId } = await loadOwnedInstance(connection, targetKey, body, apiKey, undefined));
 		} else {
-			const data = await post(target, "/api/v1/models/load", body, apiKey, undefined);
+			const data = await post(connection, "/api/v1/models/load", body, apiKey, undefined);
 			config = echoedLoadConfig(data);
 			instanceId = responseInstanceId(data);
 		}
@@ -342,13 +342,13 @@ async function ensureLmStudioResidencyUnlocked(
 	model: Model<"openai-completions">,
 	options: LmStudioResidencyOptions = {},
 ): Promise<LmStudioResidency> {
-	const target = connectionForModel(model);
-	if (!target) return unleased(model.id);
+	const connection = connectionForModel(model);
+	if (!connection) return unleased(model.id);
 	const info = metadata(model);
 	if (!info) return unleased(model.id);
 	options.signal?.throwIfAborted();
 	const managed = residencyManagedFor(info.lifecycle);
-	const load = target.lmstudio?.load;
+	const load = connection.lmstudio?.load;
 	const explicitLoad = managed && load !== undefined && Object.keys(load).length > 0;
 	const ctx = {
 		credentialsPresent: new Set<string>(),
@@ -356,12 +356,12 @@ async function ensureLmStudioResidencyUnlocked(
 		...(options.apiKey ? { authToken: options.apiKey } : {}),
 		...(options.signal ? { signal: options.signal } : {}),
 	};
-	const catalog = await listLmStudioModels(target, ctx, explicitLoad ? 0 : 3000);
+	const catalog = await listLmStudioModels(connection, ctx, explicitLoad ? 0 : 3000);
 	if (!catalog.ok) {
 		if (!explicitLoad) return unleased(model.id);
 		throw new Error(catalog.error ?? "LM Studio model listing failed");
 	}
-	const resolution = resolveLmStudioInstance(target, catalog.models, model.id, info.lmstudioDefaultModel);
+	const resolution = resolveLmStudioInstance(connection, catalog.models, model.id, info.lmstudioDefaultModel);
 	if (resolution.state === "unknown") {
 		if (!explicitLoad) return unleased(model.id);
 		const resident = catalog.models.flatMap((entry) => entry.loadedInstances.map((instance) => instance.id));
@@ -406,7 +406,7 @@ async function ensureLmStudioResidencyUnlocked(
 	let instances = catalog.models.flatMap((entry) =>
 		entry.loadedInstances.map((instance) => ({ modelKey: entry.key, identifier: instance.id, instance })),
 	);
-	const targetKey = residencyConnectionKey("lmstudio", target.url ?? model.baseUrl);
+	const targetKey = residencyConnectionKey("lmstudio", connection.url ?? model.baseUrl);
 	const contextLength = load.contextLength;
 	const explicitContext = hasExplicitLmStudioContext(info.lmstudio, model.id);
 	const ownership = await pancodeOwnership(targetKey);
@@ -450,7 +450,7 @@ async function ensureLmStudioResidencyUnlocked(
 		const staleOwned =
 			ownedInstances(targetKey).has(stale) || ownership.loads.some((record) => record.instanceId === stale);
 		options.onAdmission?.({ stage: "unloading", model: modelKey });
-		await unloadInstance(target, targetKey, stale, options.apiKey, options.signal);
+		await unloadInstance(connection, targetKey, stale, options.apiKey, options.signal);
 		replaced = { modelKey, instance: resolution.instance, owned: staleOwned };
 		replacedDrift = drift;
 		instances = instances.filter((entry) => entry.identifier !== stale);
@@ -484,7 +484,7 @@ async function ensureLmStudioResidencyUnlocked(
 			continue;
 		}
 		options.onAdmission?.({ stage: "switching", from: entry.modelKey, to: modelKey });
-		await unloadInstance(target, targetKey, entry.identifier, options.apiKey, options.signal);
+		await unloadInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal);
 		instances = instances.filter((resident) => resident.identifier !== entry.identifier);
 		emitResidencyMutation({
 			targetKey,
@@ -519,7 +519,7 @@ async function ensureLmStudioResidencyUnlocked(
 		unload: async (id) => {
 			const released = new Set<string>();
 			for (const entry of instances.filter((resident) => resident.modelKey === id)) {
-				if (await unloadOwnedInstance(target, targetKey, entry.identifier, options.apiKey, options.signal)) {
+				if (await unloadOwnedInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal)) {
 					released.add(entry.identifier);
 				}
 			}
@@ -562,7 +562,7 @@ async function ensureLmStudioResidencyUnlocked(
 		// LM Studio answers this POST only when the load ends, so "requested" is all the target says until then.
 		options.onAdmission?.({ stage: "loading", model: modelKey, evidence: "requested" });
 		const { instanceId, config } = await loadOwnedInstance(
-			target,
+			connection,
 			targetKey,
 			body,
 			options.apiKey,
@@ -609,7 +609,7 @@ async function ensureLmStudioResidencyUnlocked(
 				for (const candidate of plan.fallbackEvict) {
 					for (const entry of instances.filter((resident) => resident.modelKey === candidate.modelId)) {
 						options.onAdmission?.({ stage: "switching", from: candidate.modelId, to: modelKey });
-						if (await unloadOwnedInstance(target, targetKey, entry.identifier, options.apiKey, options.signal)) {
+						if (await unloadOwnedInstance(connection, targetKey, entry.identifier, options.apiKey, options.signal)) {
 							evicted.push(entry);
 							emitResidencyMutation({
 								targetKey,
@@ -629,7 +629,7 @@ async function ensureLmStudioResidencyUnlocked(
 					try {
 						options.onAdmission?.({ stage: "restoring", model: entry.modelKey });
 						await loadOwnedInstance(
-							target,
+							connection,
 							targetKey,
 							restoreLoadBody(entry.modelKey, entry.instance.config),
 							options.apiKey,
@@ -662,7 +662,7 @@ async function ensureLmStudioResidencyUnlocked(
 	} catch (error) {
 		if (!replaced) throw error;
 		options.onAdmission?.({ stage: "restoring", model: replaced.modelKey });
-		const outcome = await restoreReplacedInstance(target, targetKey, replaced, options.apiKey);
+		const outcome = await restoreReplacedInstance(connection, targetKey, replaced, options.apiKey);
 		if (outcome.error === undefined) {
 			emitResidencyMutation({
 				targetKey,
@@ -852,9 +852,9 @@ export async function listLmStudioResidentModels(
 	model: Model<"openai-completions">,
 	options: { apiKey?: string; signal?: AbortSignal } = {},
 ): Promise<ResidentModelInfo[]> {
-	const target = connectionForModel(model);
-	if (!target) throw new Error("no LM Studio connection for model");
-	const catalog = await listLmStudioModels(target, {
+	const connection = connectionForModel(model);
+	if (!connection) throw new Error("no LM Studio connection for model");
+	const catalog = await listLmStudioModels(connection, {
 		credentialsPresent: new Set<string>(),
 		httpTimeoutMs: 1_500,
 		...(options.apiKey ? { authToken: options.apiKey } : {}),

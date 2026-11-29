@@ -316,7 +316,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		() =>
 			routeFacts(
 				settings
-					? { target: settings.connection ?? null, model: settings.model ?? null, thinking: settings.thinkingLevel }
+					? { connection: settings.connection ?? null, model: settings.model ?? null, thinking: settings.thinkingLevel }
 					: undefined,
 				health,
 				config,

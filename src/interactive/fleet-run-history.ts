@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { fleetNodeTaskBrief } from "../domains/dispatch/fleet-node-prompt.js";
 import { dispatchOwnership } from "../domains/dispatch/ownership.js";
@@ -8,7 +10,11 @@ import type { RunEnvelope, RunStatus } from "../domains/dispatch/types.js";
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { readWorkerRunResultFacts } from "../session-control/worker-run-results.js";
+import {
+	type RunResultRead,
+	readWorkerRunResultFacts,
+	workerRunResultReader,
+} from "../session-control/worker-run-results.js";
 import type { DispatchBoardRow, DispatchBoardStatus, DispatchRunUsage } from "./dispatch-row-model.js";
 import { commitPlacementOf, presentSettledWorkerAnswer } from "./renderers/worker-answer.js";
 
@@ -25,19 +31,22 @@ const SETTLED_STATUS: Partial<Record<RunStatus, DispatchBoardStatus>> = {
 /** The run's usage as its own journal folds it, the same quantities a live row reads from the session view. */
 export function recordedRunUsage(runId: string): DispatchRunUsage {
 	try {
-		const record = readRunRecord(pancodeStateDir(), runId);
-		if (record === null) return { kind: "unavailable" };
-		return {
-			kind: "ready",
-			prompt: record.tokens.prompt,
-			output: record.tokens.output,
-			total: record.row.tokens,
-			usd: record.row.usd,
-		};
+		return usageOf(readRunRecord(pancodeStateDir(), runId));
 	} catch {
 		// An unreadable journal leaves the usage unknown, never the row.
 		return { kind: "unavailable" };
 	}
+}
+
+function usageOf(record: RunTelemetryV1 | null): DispatchRunUsage {
+	if (record === null) return { kind: "unavailable" };
+	return {
+		kind: "ready",
+		prompt: record.tokens.prompt,
+		output: record.tokens.output,
+		total: record.row.tokens,
+		usd: record.row.usd,
+	};
 }
 
 /** The run's whole recorded answer in its Fleet Runs card's words, or null when the record does not admit them. */
@@ -58,10 +67,10 @@ export function recordedRunAnswerLines(runId: string, text: string, stateDir = p
 	return presented && [...(presented.footer ? [presented.footer] : []), ...presented.lines].map(sanitizeCallTargetText);
 }
 
-function historyRow(run: RunEnvelope, status: DispatchBoardStatus): DispatchBoardRow {
+function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResultRead): DispatchBoardRow {
 	const startedAt = Date.parse(run.startedAt);
 	const endedAt = Date.parse(run.endedAt ?? run.startedAt);
-	const facts = readWorkerRunResultFacts(run.id);
+	const facts = read.facts;
 	const contract =
 		facts?.contractKind !== undefined && facts.contract !== undefined
 			? { resultContract: { kind: facts.contractKind, conformance: facts.contract } }
@@ -79,7 +88,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus): DispatchBoar
 		status,
 		elapsedMs: Number.isFinite(endedAt - startedAt) ? Math.max(0, endedAt - startedAt) : 0,
 		...(Number.isFinite(endedAt) ? { settledAtMs: endedAt } : {}),
-		usage: recordedRunUsage(run.id),
+		usage: usageOf(read.record),
 		ttft: null,
 		...(run.outcomeDetail ? { outcomeDetail: run.outcomeDetail } : {}),
 		...(run.node !== undefined ? { node: run.node.id } : {}),
@@ -122,6 +131,7 @@ function* durableWorkerRunRows(
 	rows: DispatchBoardRow[],
 ): Generator<void, void> {
 	const ownership = dispatchOwnership({ sessionId: null, cwd, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) });
+	const readResult = workerRunResultReader(pancodeStateDir());
 	const settled = openRunRegistry()
 		.list()
 		.filter((run) => run.endedAt !== null && SETTLED_STATUS[run.status] !== undefined)
@@ -136,7 +146,7 @@ function* durableWorkerRunRows(
 		if (status === undefined) continue;
 		yield;
 		try {
-			rows.push(historyRow(run, status));
+			rows.push(historyRow(run, status, readResult(run.id)));
 		} catch {
 			// Written by another build; the listing goes on without it.
 		}

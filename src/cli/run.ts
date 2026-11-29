@@ -125,7 +125,9 @@ function armRunTimeout(seconds: number): HeadlessRunDeadline {
  */
 export function explicitConnectionMissing(connectionId: string): boolean {
 	try {
-		return !readStrictLayeredSettings(process.cwd()).settings.connections.some((target) => target.id === connectionId);
+		return !readStrictLayeredSettings(process.cwd()).settings.connections.some(
+			(connection) => connection.id === connectionId,
+		);
 	} catch {
 		return false;
 	}
@@ -141,24 +143,25 @@ export async function borrowHeadlessRoute(
 	model: string | undefined,
 ): Promise<{ settings: PancodeSettings; notice: string } | number | null> {
 	let settings: PancodeSettings;
-	let projectTargets: boolean;
+	let projectConnections: boolean;
 	try {
 		const layered = readStrictLayeredSettings(process.cwd());
 		settings = layered.settings;
 		// `connections` replaces wholesale across layers, so a project origin means every saved target is the project's.
-		projectTargets = settingsSourceFor(layered.sources, "connections").startsWith("project");
+		projectConnections = settingsSourceFor(layered.sources, "connections").startsWith("project");
 	} catch {
 		// The boot path reports unreadable settings with its own diagnostic.
 		return null;
 	}
 	// A project that chose its targets chose the route too; borrowing anything else would override that choice.
-	if (projectTargets) return null;
+	if (projectConnections) return null;
 	if (classifyDefaultConnection(settings).kind !== "no-connection") return null;
-	if (connectionId !== undefined && settings.connections.some((target) => target.id === connectionId)) return null;
+	if (connectionId !== undefined && settings.connections.some((connection) => connection.id === connectionId))
+		return null;
 	const { headlessChatRoute } = await import("./detect-chat-routes.js");
 	const found = await headlessChatRoute(settings, connectionId, {
 		...(model !== undefined ? { model } : {}),
-		projectTargets,
+		projectConnections,
 	});
 	if (found.kind === "none") {
 		// The memory refusal is the whole answer; booting on would add the generic no-target line after it.
@@ -171,21 +174,21 @@ export async function borrowHeadlessRoute(
 		return null;
 	}
 	if (found.kind === "several") {
-		const list = found.routes.map((route) => `${route.target.id} from ${route.source}`).join(", ");
+		const list = found.routes.map((route) => `${route.connection.id} from ${route.source}`).join(", ");
 		writeRunDiagnostic(`pancode run: several routes are usable (${list}); choose one with --connection <id>\n`);
 		return 2;
 	}
 	if (found.kind === "needs-model") {
 		const { route } = found;
 		writeRunDiagnostic(
-			`pancode run: using ${route.target.id} from ${route.source} needs --model <id> (no default model for ${route.runtime.id})\n`,
+			`pancode run: using ${route.connection.id} from ${route.source} needs --model <id> (no default model for ${route.runtime.id})\n`,
 		);
 		return 2;
 	}
 	const { route } = found;
 	return {
 		settings: found.settings,
-		notice: `no chat route is saved; using ${route.target.id} / ${route.model} from ${route.source} for this run`,
+		notice: `no chat route is saved; using ${route.connection.id} / ${route.model} from ${route.source} for this run`,
 	};
 }
 
@@ -632,7 +635,7 @@ async function executeRunCommand(
 					// operator config error, not an assistant response. Reject it before the
 					// headless turn so the resolver diagnostic never streams to stdout as a
 					// message_end/agent_end assistant turn.
-					const borrowed = await borrowHeadlessRoute(parsed.target, parsed.model);
+					const borrowed = await borrowHeadlessRoute(parsed.connection, parsed.model);
 					if (typeof borrowed === "number") return borrowed;
 					if (borrowed !== null) process.stderr.write(`pancode run: ${borrowed.notice}\n`);
 					// --dry-run (CLI-L4): resolve and print, before any session, model call or --verify command.
@@ -653,7 +656,7 @@ async function executeRunCommand(
 						return writeRunPlan(parsed, shown);
 					}
 					// No route at all is a configuration refusal before any work: exit 2 under every output format.
-					if (borrowed === null && parsed.target === undefined) {
+					if (borrowed === null && parsed.connection === undefined) {
 						let unconfigured = false;
 						try {
 							unconfigured =
@@ -669,8 +672,8 @@ async function executeRunCommand(
 							return 2;
 						}
 					}
-					if (borrowed === null && parsed.target !== undefined && explicitConnectionMissing(parsed.target)) {
-						writeRunDiagnostic(`pancode run: connection '${parsed.target}' not found in settings.connections\n`);
+					if (borrowed === null && parsed.connection !== undefined && explicitConnectionMissing(parsed.connection)) {
+						writeRunDiagnostic(`pancode run: connection '${parsed.connection}' not found in settings.connections\n`);
 						return 2;
 					}
 					// The boot path's graph loads here, after every pre-boot refusal above has had its say.
@@ -700,7 +703,7 @@ async function executeRunCommand(
 								...(assembled.workingContextPaths && assembled.workingContextPaths.length > 0
 									? { workingContextPaths: assembled.workingContextPaths }
 									: {}),
-								...(parsed.target !== undefined ? { target: parsed.target } : {}),
+								...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
 								...(parsed.model !== undefined ? { model: parsed.model } : {}),
 								...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
 								...(parsed.autonomy !== undefined ? { autonomy: parsed.autonomy } : {}),
@@ -856,14 +859,14 @@ async function runDispatch(
 		process.stderr.write(USAGE);
 		return 2;
 	}
-	if (parsed.target && parsed.agentProfile) {
+	if (parsed.connection && parsed.agentProfile) {
 		process.stderr.write(
-			`pancode run: --connection ${parsed.target} takes precedence; --agent-profile ${parsed.agentProfile} will be ignored\n`,
+			`pancode run: --connection ${parsed.connection} takes precedence; --agent-profile ${parsed.agentProfile} will be ignored\n`,
 		);
 	}
-	if (parsed.target && parsed.agentRuntime) {
+	if (parsed.connection && parsed.agentRuntime) {
 		process.stderr.write(
-			`pancode run: --connection ${parsed.target} takes precedence; --agent-runtime ${parsed.agentRuntime} will be ignored\n`,
+			`pancode run: --connection ${parsed.connection} takes precedence; --agent-runtime ${parsed.agentRuntime} will be ignored\n`,
 		);
 	}
 
@@ -980,14 +983,14 @@ async function runDispatch(
 		const profileConnectionId = parsed.agentProfile
 			? settings.fleet?.profiles?.[parsed.agentProfile]?.connection
 			: undefined;
-		const runtimeByTarget = new Map(settings.connections.map((target) => [target.id, target.runtime] as const));
+		const runtimeByConnection = new Map(settings.connections.map(({ id, runtime }) => [id, runtime] as const));
 		const runtimeConnectionId = parsed.agentRuntime
 			? [settings.fleet?.default, ...Object.values(settings.fleet?.profiles ?? {})].find(
-					(profile) => profile?.connection && runtimeByTarget.get(profile.connection) === parsed.agentRuntime,
+					(profile) => profile?.connection && runtimeByConnection.get(profile.connection) === parsed.agentRuntime,
 				)?.connection
 			: undefined;
 		const connectionId =
-			parsed.target ??
+			parsed.connection ??
 			profileConnectionId ??
 			runtimeConnectionId ??
 			settings.fleet?.default?.connection ??
@@ -996,18 +999,19 @@ async function runDispatch(
 			writeRunDiagnostic("pancode run: --api-key supplied but no connection resolved; pass --connection <id>\n");
 			return await stopDomains(2);
 		}
-		const target = providers.getConnection(connectionId);
-		if (!target) {
+		const connection = providers.getConnection(connectionId);
+		if (!connection) {
 			writeRunDiagnostic(`pancode run: --api-key supplied but connection '${connectionId}' not found\n`);
 			return await stopDomains(2);
 		}
 		// Dispatch refuses this target the same way, with exit 1, when no key is supplied.
-		const runtime = providers.getRuntime(target.runtime);
+		const runtime = providers.getRuntime(connection.runtime);
 		if (!runtime) {
-			writeRunDiagnostic(`pancode run: cannot use connection '${target.id}': ${runtimeNotRegistered(target.runtime)}\n`);
+			const reason = runtimeNotRegistered(connection.runtime);
+			writeRunDiagnostic(`pancode run: cannot use connection '${connection.id}': ${reason}\n`);
 			return await stopDomains(1);
 		}
-		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(connection, runtime, options.apiKey);
 	}
 
 	const noSkills = options.noSkills === true || parsed.noSkills === true;
@@ -1051,7 +1055,7 @@ async function runDispatch(
 	if (parsed.record === true) dispatchReq.record = true;
 	if (parsed.agentProfile) dispatchReq.workerProfile = parsed.agentProfile;
 	if (parsed.agentRuntime) dispatchReq.workerRuntime = parsed.agentRuntime;
-	if (parsed.target) dispatchReq.connection = parsed.target;
+	if (parsed.connection) dispatchReq.connection = parsed.connection;
 	if (parsed.model) dispatchReq.model = parsed.model;
 	if (parsed.thinking) dispatchReq.thinkingLevel = parsed.thinking;
 	if (parsed.continueRunId !== undefined) dispatchReq.continueRunId = parsed.continueRunId;
@@ -1081,7 +1085,7 @@ async function runDispatch(
 			settings: effectiveSettings,
 			route: {
 				agentId: parsed.agentId,
-				...(parsed.target !== undefined ? { target: parsed.target } : {}),
+				...(parsed.connection !== undefined ? { target: parsed.connection } : {}),
 				...(parsed.agentProfile !== undefined ? { workerProfile: parsed.agentProfile } : {}),
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},
@@ -1100,12 +1104,12 @@ async function runDispatch(
 		try {
 			const preview = dispatch.preview?.(dispatchReq);
 			// The one previewed route; admission rechecks the route it resolves.
-			const target = preview !== undefined ? runProviders.getConnection(preview.connectionId) : null;
-			const runtime = target ? runProviders.getRuntime(target.runtime) : null;
+			const connection = preview !== undefined ? runProviders.getConnection(preview.connectionId) : null;
+			const runtime = connection ? runProviders.getRuntime(connection.runtime) : null;
 			const refusal =
-				preview !== undefined && target && runtime
+				preview !== undefined && connection && runtime
 					? requirePricedRefusal(
-							resolveEffectivePricing(target, runtime, preview.wireModelId).pricedBy,
+							resolveEffectivePricing(connection, runtime, preview.wireModelId).pricedBy,
 							`${preview.connectionId}/${preview.wireModelId}`,
 						)
 					: undefined;
@@ -1373,7 +1377,7 @@ function shadowStandInCommand(parsed: RunCliArgs, standIn: string): string {
 	const parts = ["pancode run", "--agent", standIn, "--read-only"];
 	if (parsed.cwd !== undefined) parts.push("--cwd", quote(parsed.cwd));
 	if (parsed.review !== undefined) parts.push("--review", quote(parsed.review));
-	if (parsed.target !== undefined) parts.push("--connection", quote(parsed.target));
+	if (parsed.connection !== undefined) parts.push("--connection", quote(parsed.connection));
 	if (parsed.model !== undefined) parts.push("--model", quote(parsed.model));
 	if (parsed.thinking !== undefined) parts.push("--thinking", parsed.thinking);
 	parts.push('"<task>"');

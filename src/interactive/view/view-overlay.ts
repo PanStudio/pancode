@@ -3,7 +3,8 @@
 
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
-import { Input, Markdown, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import type {
 	ArtifactProvider,
 	ViewArtifact,

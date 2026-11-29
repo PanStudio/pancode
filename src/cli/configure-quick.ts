@@ -36,7 +36,7 @@ import { credentialFileProtection, credentialWriteFailed } from "./shared.js";
 
 interface Connection {
 	runtime: RuntimeDescriptor;
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	existing: ConnectionDescriptor | undefined;
 	probe: ProbeResult;
 	models: string[];
@@ -55,16 +55,16 @@ function endpointUrl(value: string): string {
 async function connect(url: string, key: string | undefined): Promise<Connection> {
 	const settings = readSettings();
 	const registry = getRuntimeRegistry();
-	const matches = settings.connections.filter((target) => {
-		const runtime = registry.get(target.runtime);
-		if (!target.url || !runtime || !isOrchestratorEligibleRuntime(runtime)) return false;
+	const matches = settings.connections.filter((connection) => {
+		const runtime = registry.get(connection.runtime);
+		if (!connection.url || !runtime || !isOrchestratorEligibleRuntime(runtime)) return false;
 		try {
-			return endpointUrl(target.url) === url;
+			return endpointUrl(connection.url) === url;
 		} catch {
 			return false;
 		}
 	});
-	const existing = matches.find((target) => target.id === settings.chat.connection) ?? matches[0];
+	const existing = matches.find((connection) => connection.id === settings.chat.connection) ?? matches[0];
 	let runtime = existing ? registry.get(existing.runtime) : null;
 	let token = key;
 	if (existing && runtime && token === undefined) {
@@ -91,42 +91,42 @@ async function connect(url: string, key: string | undefined): Promise<Connection
 		runtime = registry.get(id);
 	}
 	if (!runtime) throw new Error("No compatible runtime is available. Open Settings → Connections.");
-	const target: ConnectionDescriptor = existing
+	const connection: ConnectionDescriptor = existing
 		? structuredClone(existing)
 		: {
 				id: deriveConnectionId(runtime.id, settings.connections),
 				runtime: runtime.id,
 				url,
 			};
-	let probe = (await runtime.probe?.(target, ctx)) ?? {
+	let probe = (await runtime.probe?.(connection, ctx)) ?? {
 		ok: false,
 		error: "This connection does not support endpoint checks.",
 	};
-	let models = probe.ok ? (probe.models ?? (await runtime.probeModels?.(target, ctx)) ?? []) : [];
+	let models = probe.ok ? (probe.models ?? (await runtime.probeModels?.(connection, ctx)) ?? []) : [];
 	// An Anthropic-only server can expose the same /v1/models path but require x-api-key.
 	if (!existing && runtime.id === "openai-compat" && !probe.ok && /HTTP (401|403|404)/u.test(probe.error ?? "")) {
 		const anthropic = registry.get("anthropic-compat");
 		if (anthropic) {
-			const candidate = { ...target, runtime: anthropic.id };
+			const candidate = { ...connection, runtime: anthropic.id };
 			const catalog = (await anthropic.probeModels?.(candidate, ctx)) ?? [];
 			if (catalog.length > 0) {
 				runtime = anthropic;
-				target.runtime = anthropic.id;
-				target.id = deriveConnectionId(anthropic.id, settings.connections);
+				connection.runtime = anthropic.id;
+				connection.id = deriveConnectionId(anthropic.id, settings.connections);
 				models = catalog;
 				probe = { ok: true, models };
 			}
 		}
 	}
 	models = [...new Set(models)].filter((id) => offeredAsChatModel(id, probe.modelCapabilities?.[id]));
-	return { runtime, target, existing, probe, models };
+	return { runtime, connection, existing, probe, models };
 }
 
 /** URL → key only if required → model only if several → Connect. No settings questionnaire. */
 export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"connected" | "back" | "quit"> {
 	const initial = readSettings();
 	const first = initial.connections.length === 0;
-	const current = initial.connections.find((target) => target.id === initial.chat.connection);
+	const current = initial.connections.find((connection) => connection.id === initial.chat.connection);
 	let url = current?.url ?? "";
 	let key: string | undefined;
 	let connection: Connection | undefined;
@@ -205,7 +205,7 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 					continue;
 				}
 				const preferred =
-					connection.existing?.id === initial.chat.connection ? initial.chat.model : connection.target.defaultModel;
+					connection.existing?.id === initial.chat.connection ? initial.chat.model : connection.connection.defaultModel;
 				model = preferred && connection.models.includes(preferred) ? preferred : (connection.models[0] ?? "");
 				step = connection.models.length === 1 ? "save" : "model";
 				continue;
@@ -270,15 +270,18 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 			} else presenter.note("Use this model for chat. Your other settings and role assignments stay in place.");
 			const choice = await prompts.choose("Ready to connect", ["Connect", "Back"], "Connect");
 			if (choice !== "Connect") throw new ConfigureNavigation("back");
-			const descriptor = structuredClone(connection.target);
+			const descriptor = structuredClone(connection.connection);
 			if (!connection.existing) descriptor.defaultModel = model;
 			if (key) {
-				descriptor.auth = { ...descriptor.auth, apiKeyRef: connectionApiKeyRef(descriptor.id, readSettings().connections) };
+				descriptor.auth = {
+					...descriptor.auth,
+					apiKeyRef: connectionApiKeyRef(descriptor.id, readSettings().connections, connection.runtime, connection.existing),
+				};
 				delete descriptor.auth.apiKeyEnvVar;
 			}
 			const apply = (settings: ReturnType<typeof readSettings>) => {
-				const target = settings.connections.find((entry) => entry.id === descriptor.id);
-				if (JSON.stringify(target) !== JSON.stringify(connection?.existing))
+				const savedConnection = settings.connections.find((entry) => entry.id === descriptor.id);
+				if (JSON.stringify(savedConnection) !== JSON.stringify(connection?.existing))
 					throw new Error("This connection changed during setup. Reopen Quick Connect to keep those changes.");
 				applyConnection(settings, descriptor);
 				setOrchestratorPointer(settings, descriptor, model);

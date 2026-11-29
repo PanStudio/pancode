@@ -10,7 +10,7 @@ import { loadClaudeAgentSdk } from "./sdk-module.js";
 
 /** #416: one initialization-only subprocess, with no user message or inference turn. */
 export async function listClaudeSdkModels(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 	loadSdk = loadClaudeAgentSdk,
 ): Promise<Array<{ id: string; label: string; catalogId: string }>> {
@@ -47,7 +47,7 @@ export async function listClaudeSdkModels(
 				controller.signal.throwIfAborted();
 				const credential = ctx.authToken
 					? null
-					: await resolveClaudeLaunchCredential(target.auth, process.env, { signal: controller.signal });
+					: await resolveClaudeLaunchCredential(connection.auth, process.env, { signal: controller.signal });
 				controller.signal.throwIfAborted();
 				const executable = process.env.CLAUDE_CODE_EXECUTABLE ?? findExecutableOnPath("claude");
 				handle = query({

@@ -100,10 +100,10 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	assert.ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	assert.ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	let current: SessionMeta | null = null;
 	let turns = 0;
 	const session = {
@@ -135,7 +135,7 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		middleware: createMiddlewareBundle({ registrations: hooks.registrations }).contract,
 		pinnedContext: () => bridge.pinned(),

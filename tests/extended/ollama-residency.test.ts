@@ -187,7 +187,7 @@ it("reports a model the worker's request loaded, once, and never one that was al
 
 function workerRoute(url: string, node: RunNodeIdentity = { id: "local", kind: "local" }): WorkerModelLoadRoute {
 	return {
-		target: { id: "ollama-t", runtime: "ollama", url },
+		connection: { id: "ollama-t", runtime: "ollama", url },
 		runtime: ollamaRuntime,
 		wireModelId: "worker:latest",
 		node,

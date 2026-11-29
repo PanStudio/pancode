@@ -59,13 +59,14 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	 * unchanged.
 	 */
 	async function assertNoFreshQuotaDenial(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		runtime: RuntimeDescriptor,
 		route: string,
 	): Promise<void> {
 		const providerId = quotaProviderIdForRuntime(runtime.id);
 		if (providerId === null) return;
-		if (resolveAuthConnection(target, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId) return;
+		if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
+			return;
 		const nowMs = now();
 		const shared = readSharedQuotaState(quotaSharedStatePath(), nowMs);
 		const entry = shared.entries.get(providerId);
@@ -165,7 +166,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		const pool =
 			route === null
 				? { status: "none" as const, reason: "no chat route" }
-				: await rt.quota.routeQuotaPool(route.target, route.runtime);
+				: await rt.quota.routeQuotaPool(route.connection, route.runtime);
 		const observed = telemetry !== undefined;
 		return {
 			scope: "session",
@@ -251,13 +252,13 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		pricing: EffectivePricing,
 		settings: EffectiveSettings,
 		prompt: Pick<DispatchLifecycleStage, "systemPrompt" | "dynamicPromptMessages"> & {
-			target?: Pick<ResolvedConnection, "modelCapabilities">;
+			connection?: Pick<ResolvedConnection, "modelCapabilities">;
 		},
 		signal?: AbortSignal,
 	): Promise<void> {
 		const estimateUsd = conservativeRouteAdmissionEstimateUsd(
 			pricing,
-			admissionMaxOutputTokens(settings, prompt.target?.modelCapabilities ?? null),
+			admissionMaxOutputTokens(settings, prompt.connection?.modelCapabilities ?? null),
 			req,
 			prompt,
 		);

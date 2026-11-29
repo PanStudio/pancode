@@ -151,7 +151,7 @@ export function SpendPanel({
 				{models.map((row) => (
 					<li key={row.key}>
 						<p className="trace-model-spend__name">
-							<strong>{row.model}</strong> <small>{row.target}</small>
+							<strong>{row.model}</strong> <small>{row.connection}</small>
 						</p>
 						<ul className="trace-spend">
 							{(

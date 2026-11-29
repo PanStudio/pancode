@@ -54,23 +54,24 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	} = attempt;
 
 	try {
-		if (!judgeRouted) assertMainGrantRoutable(req, lifecycle.target.runtime, lifecycle.permit, placement?.node ?? null);
+		if (!judgeRouted)
+			assertMainGrantRoutable(req, lifecycle.connection.runtime, lifecycle.permit, placement?.node ?? null);
 		if (grantAttempt !== undefined && placement?.spawn !== undefined && !judgeRouted) {
 			throw new Error(
 				"dispatch: fleet.permissions.mode=main routes worker asks to the main agent, but this placement launches through a remote transport, which cannot carry a bound grant yet; use fleet.permissions.mode escalate or deny for this work",
 			);
 		}
-		const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.target.runtime, lifecycle.admission.allowedTools);
+		const unhooked = rt.preview.assertWorkerHooksCarried(lifecycle.connection.runtime, lifecycle.admission.allowedTools);
 		if (unhooked.length > 0) {
-			const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.target.runtime.id} workers; their tool calls are unhooked`;
+			const notice = `extension tool hooks of ${hookExtensionIds(unhooked)} do not run for ${lifecycle.connection.runtime.id} workers; their tool calls are unhooked`;
 			if (firstNotice(`unhooked\0${notice}`)) options?.workerHooks?.notify?.(notice);
 		}
 		// Capacity admission may have waited. Resolve the subscription again at
 		// launch so a CLI peer never starts with the queued snapshot's old token.
-		const claudeLaunch = lifecycle.target.runtime.auth === "claude-cli";
+		const claudeLaunch = lifecycle.connection.runtime.auth === "claude-cli";
 		const launchCredential = claudeLaunch
 			? await resolveClaudeLaunchCredential(
-					lifecycle.target.target.auth,
+					lifecycle.connection.connection.auth,
 					process.env,
 					preparation?.signal ? { signal: preparation.signal } : {},
 				)
@@ -89,8 +90,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		// D14: opened once per attempt, so a respawned spec names the same route; closed when the worker exits.
 		const isolation = lifecycle.settings?.safety.workerIsolation;
 		if (isolation === "process") {
-			assertWorkerIsolationAdmitted(isolation, { target: lifecycle.target, localPlacement });
-			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.target, preparation?.signal);
+			assertWorkerIsolationAdmitted(isolation, { connection: lifecycle.connection, localPlacement });
+			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.connection, preparation?.signal);
 		}
 		const routeBinding = modelRoute?.binding;
 		const ledgerMember = attempt.ledgerSeat?.member;
@@ -106,7 +107,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(ledgerMember !== undefined ? { ledgerMember } : {}),
 					role: lifecycle.runRole,
 					pathScope: lifecycle.pathScope,
-					target: lifecycle.target,
+					connection: lifecycle.connection,
 					admission: lifecycle.admission,
 					recipe: lifecycle.recipe,
 					systemPrompt: lifecycle.systemPrompt,
@@ -185,9 +186,9 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// claim a model it was not dispatched to.
 	const onModelLoaded = (load: WorkerModelLoad): void => {
 		adoptWorkerModelLoad(load, {
-			target: lifecycle.target.target,
-			runtime: lifecycle.target.runtime,
-			wireModelId: lifecycle.target.wireModelId,
+			connection: lifecycle.connection.connection,
+			runtime: lifecycle.connection.runtime,
+			wireModelId: lifecycle.connection.wireModelId,
 			node: placed,
 		});
 	};

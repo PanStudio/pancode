@@ -83,9 +83,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					}),
 			...(req.intent !== undefined ? { intent: structuredClone(req.intent) } : {}),
 			budget: lifecycle.budgetEnvelope,
-			connectionId: lifecycle.target.target.id,
-			wireModelId: lifecycle.target.wireModelId,
-			runtimeId: lifecycle.target.runtime.id,
+			connectionId: lifecycle.connection.connection.id,
+			wireModelId: lifecycle.connection.wireModelId,
+			runtimeId: lifecycle.connection.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,
 			timing,
 			sessionId: req.ownerSessionId ?? null,
@@ -109,9 +109,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			const http = lifecycle.runtimeKind === "http";
 			const ledgerAdmitted =
 				seat.board &&
-				connectionToolCapability(lifecycle.target) &&
+				connectionToolCapability(lifecycle.connection) &&
 				lifecycle.envelope.tools.direct.includes(ToolNames.Ledger);
-			const capabilities = workerRuntimeCapabilities(lifecycle.target.runtime, {
+			const capabilities = workerRuntimeCapabilities(lifecycle.connection.runtime, {
 				ledgerAdmitted,
 				steeringEnabled: rt.options?.workerSteering !== false,
 			});
@@ -121,7 +121,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				run: envelope.id,
 				...(queuedAs === envelope.id ? {} : { alias: queuedAs }),
 				node: placed.id,
-				route: { connection: lifecycle.target.target.id, model: lifecycle.target.wireModelId },
+				route: { connection: lifecycle.connection.connection.id, model: lifecycle.connection.wireModelId },
 				capabilities,
 			});
 			// The pager starts at cursor 0, so this worker's first pages are a
@@ -137,10 +137,10 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 						compileWorkerFlowPolicy(attempt.spec.flowPolicy),
 						set,
 						resolveModelDestination({
-							connectionId: lifecycle.target.target.id,
-							runtimeId: lifecycle.target.runtime.id,
-							url: lifecycle.target.target.url,
-							model: lifecycle.target.wireModelId,
+							connectionId: lifecycle.connection.connection.id,
+							runtimeId: lifecycle.connection.runtime.id,
+							url: lifecycle.connection.connection.url,
+							model: lifecycle.connection.wireModelId,
 						}),
 					) === null
 				);
@@ -200,10 +200,10 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
 			...(req.council !== undefined ? { council: req.council } : {}),
 			...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
-			...(lifecycle.target.modelCapabilities !== undefined &&
-			lifecycle.target.modelCapabilities !== null &&
-			lifecycle.target.modelCapabilities.contextWindow > 0
-				? { contextWindow: lifecycle.target.modelCapabilities.contextWindow }
+			...(lifecycle.connection.modelCapabilities !== undefined &&
+			lifecycle.connection.modelCapabilities !== null &&
+			lifecycle.connection.modelCapabilities.contextWindow > 0
+				? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
 				: {}),
 		};
 		const runId = envelope.id;
@@ -218,14 +218,14 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					task: req.task,
 					agentAudience: lifecycle.agentAudience,
 					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.target.target.id,
-					wireModelId: lifecycle.target.wireModelId,
-					runtimeId: lifecycle.target.runtime.id,
+					connectionId: lifecycle.connection.connection.id,
+					wireModelId: lifecycle.connection.wireModelId,
+					runtimeId: lifecycle.connection.runtime.id,
 					runtimeKind: lifecycle.runtimeKind,
 					pid: live.pid,
 					...(live.processCommand !== undefined ? { processCommand: live.processCommand } : {}),
 					...fleetIdentity,
-					...routeMoveFields(req, lifecycle.target.target.id, lifecycle.target.wireModelId),
+					...routeMoveFields(req, lifecycle.connection.connection.id, lifecycle.connection.wireModelId),
 					assignmentId: startedLineage.rootRunId,
 					attempt: startedLineage.attempt,
 					...(req.parentToolCallId !== undefined ? { parentToolCallId: req.parentToolCallId } : {}),
@@ -243,9 +243,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					task: req.task,
 					agentAudience: lifecycle.agentAudience,
 					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.target.target.id,
-					wireModelId: lifecycle.target.wireModelId,
-					runtimeId: lifecycle.target.runtime.id,
+					connectionId: lifecycle.connection.connection.id,
+					wireModelId: lifecycle.connection.wireModelId,
+					runtimeId: lifecycle.connection.runtime.id,
 					runtimeKind: lifecycle.runtimeKind,
 					...fleetIdentity,
 				},
@@ -291,8 +291,8 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	// the pump; consumers get a bounded replay tee. Events the worker
 	// emitted before this point are still queued in the spawn channel.
 	const routeWarnings = [
-		...(lifecycle.target.routeWarning !== undefined ? [lifecycle.target.routeWarning] : []),
-		...(lifecycle.target.resolutionWarnings ?? []),
+		...(lifecycle.connection.routeWarning !== undefined ? [lifecycle.connection.routeWarning] : []),
+		...(lifecycle.connection.resolutionWarnings ?? []),
 	];
 	const eventPump = startDispatchEventPump(workerEvents, foldWorkerEvent, {
 		...(routeWarnings.length > 0
@@ -310,9 +310,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 				task: req.task,
 				agentAudience: lifecycle.agentAudience,
 				requestOrigin: lifecycle.requestOrigin,
-				connectionId: lifecycle.target.target.id,
-				wireModelId: lifecycle.target.wireModelId,
-				runtimeId: lifecycle.target.runtime.id,
+				connectionId: lifecycle.connection.connection.id,
+				wireModelId: lifecycle.connection.wireModelId,
+				runtimeId: lifecycle.connection.runtime.id,
 				runtimeKind: lifecycle.runtimeKind,
 				event,
 			});
@@ -351,9 +351,9 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		...(preparation?.detached ? { detached: true } : {}),
 		startedAt,
 		timing,
-		connectionId: lifecycle.target.target.id,
-		wireModelId: lifecycle.target.wireModelId,
-		runtimeId: lifecycle.target.runtime.id,
+		connectionId: lifecycle.connection.connection.id,
+		wireModelId: lifecycle.connection.wireModelId,
+		runtimeId: lifecycle.connection.runtime.id,
 		runtimeKind: lifecycle.runtimeKind,
 		agentAudience: lifecycle.agentAudience,
 		requestOrigin: lifecycle.requestOrigin,
@@ -367,7 +367,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		abortCause: null,
 		stallKilled: false,
 		stallTimeoutMs: null,
-		budgetExempt: budgetExemptRoute(lifecycle.target.effectivePricing),
+		budgetExempt: budgetExemptRoute(lifecycle.connection.effectivePricing),
 		lineage: attempt.lineage,
 		...(hostRun === undefined ? {} : { hostRun }),
 		heartbeatAt,

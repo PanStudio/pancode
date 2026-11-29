@@ -518,7 +518,7 @@ test("under bwrap a contained command cannot read .env or credential variables, 
 });
 
 test("a live-check target's login file reads through the main sandbox, and nothing else nor a worker policy does (M-5)", async (t) => {
-	const targets = [
+	const connections = [
 		{ id: "seat", runtime: "copilot-sdk", auth: {} },
 		{ id: "local", runtime: "openai-compat", auth: {} },
 	];
@@ -541,7 +541,7 @@ test("a live-check target's login file reads through the main sandbox, and nothi
 	writeFileSync(join(isolated.dir, ".copilot", "config.json"), '{"fake":"seat-login-value"}\n');
 	writeFileSync(join(isolated.dir, ".codex", "auth.json"), '{"fake":"codex-login-value"}\n');
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-live-check-ws-")));
-	const settings = { safety: { sandboxPassEnv: [], liveCheckConnections: ["seat", "local"] }, connections: targets };
+	const settings = { safety: { sandboxPassEnv: [], liveCheckConnections: ["seat", "local"] }, connections: connections };
 	const read = (env: ReturnType<typeof sandboxEnvPolicy>): string => {
 		const plan = planMainSandboxSpawn(
 			mainSandboxPolicy({ workspace: cwd, scratchRoots: [], env }),

@@ -110,15 +110,15 @@ describe("production compaction controls", () => {
 			apiFamily: "openai-completions",
 			auth: "api-key",
 			defaultCapabilities: capabilities,
-			synthesizeModel: (target, id) => {
+			synthesizeModel: (connection, id) => {
 				const model = faux.getModel(id);
 				ok(model);
-				ok(target.url);
-				return { ...model, baseUrl: target.url };
+				ok(connection.url);
+				return { ...model, baseUrl: connection.url };
 			},
 		};
 		const statuses: ConnectionStatus[] = ["chat", "summary"].map((id) => ({
-			target: {
+			connection: {
 				id: `${id}-target`,
 				runtime: runtime.id,
 				url: `https://${id}.invalid/v1`,
@@ -155,7 +155,7 @@ describe("production compaction controls", () => {
 		};
 		const providers = {
 			list: () => statuses,
-			getConnection: (id: string) => statuses.find((s) => s.target.id === id)?.target ?? null,
+			getConnection: (id: string) => statuses.find((s) => s.connection.id === id)?.connection ?? null,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => null,
 			auth: {
@@ -1549,8 +1549,8 @@ describe("production compaction controls", () => {
 		f.settings.context.workingSet.enabled = false;
 		const chat = f.statuses[0];
 		ok(chat);
-		chat.target.url = "https://drv-m3c-b3.invalid/v1";
-		chat.target.capabilities = {
+		chat.connection.url = "https://drv-m3c-b3.invalid/v1";
+		chat.connection.capabilities = {
 			contextWindow: 32_768,
 			maxTokens: 32_768,
 			reasoning: true,
@@ -1558,7 +1558,7 @@ describe("production compaction controls", () => {
 		};
 		const synthesize = f.runtime.synthesizeModel;
 		f.runtime.synthesizeModel = (...args) => ({ ...synthesize(...args), reasoning: true });
-		const route = { provider: faux.getModel("chat")?.provider ?? "", baseUrl: chat.target.url, id: "chat" };
+		const route = { provider: faux.getModel("chat")?.provider ?? "", baseUrl: chat.connection.url, id: "chat" };
 		noteSummaryUsage(route, { output: 883, reasoning: 0 });
 		const usage = (output: number): Usage =>
 			({
@@ -2204,9 +2204,9 @@ describe("production compaction controls", () => {
 		strictEqual(f.calls[0]?.apiKey, "summary-target-key");
 		deepStrictEqual(f.calls[0]?.headers, { "x-route": "summary" });
 		deepStrictEqual(f.authTargets, ["summary-target"]);
-		const target = f.statuses[1]?.target;
-		ok(target);
-		const key = canonicalEndpointKey(target);
+		const connection = f.statuses[1]?.connection;
+		ok(connection);
+		const key = canonicalEndpointKey(connection);
 		ok(key);
 		strictEqual(f.calls[0]?.capacity[key], 1);
 		strictEqual(foregroundStreamUsage()[key] ?? 0, 0);
@@ -2300,7 +2300,7 @@ describe("production compaction controls", () => {
 				f.runtime.id = "claude-sdk";
 				f.runtime.kind = "sdk";
 			}
-			if (invalid === "no-chat") status.target.capabilities = { chat: false };
+			if (invalid === "no-chat") status.connection.capabilities = { chat: false };
 			if (invalid === "auth") f.auth.available = false;
 			await rejects(f.run(), /context.compaction.model/);
 			strictEqual(f.calls.length, 0);
@@ -2319,7 +2319,7 @@ describe("production compaction controls", () => {
 		f.settings.context.compaction.model = "summary-target/summary";
 		const status = f.statuses[1];
 		ok(status);
-		status.target.capabilities = { contextWindow: 131072, maxTokens: 0 };
+		status.connection.capabilities = { contextWindow: 131072, maxTokens: 0 };
 		const synthesize = f.runtime.synthesizeModel;
 		f.runtime.synthesizeModel = (...args) => ({ ...synthesize(...args), maxTokens: 0 });
 		await f.run();
@@ -2677,7 +2677,7 @@ describe("production compaction controls", () => {
 		f.settings.context.workingSet.enabled = false;
 		f.settings.context.compaction.provider = "native";
 		f.runtime.id = "openai-codex";
-		for (const status of f.statuses) status.target.runtime = "openai-codex";
+		for (const status of f.statuses) status.connection.runtime = "openai-codex";
 		const usage = {
 			input: 10,
 			output: 5,

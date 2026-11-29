@@ -47,9 +47,9 @@ function positiveNumber(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-function probeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
-	const headers = new Headers(target.auth?.headers);
-	const envName = target.auth?.apiKeyEnvVar;
+function probeHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+	const headers = new Headers(connection.auth?.headers);
+	const envName = connection.auth?.apiKeyEnvVar;
 	const token = ctx.authToken ?? (envName && ctx.credentialsPresent.has(envName) ? process.env[envName] : undefined);
 	if (token && !headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
 	return Object.fromEntries(headers);
@@ -141,14 +141,14 @@ const ollamaRuntime: RuntimeDescriptor = {
 	apiFamily: "ollama-native",
 	auth: "none",
 	defaultCapabilities,
-	requestedContextWindow(target: ConnectionDescriptor): number | undefined {
-		return target.ollama?.numCtx;
+	requestedContextWindow(connection: ConnectionDescriptor): number | undefined {
+		return connection.ollama?.numCtx;
 	},
 	coldContextWindowCap: PANCODE_MIN_CONTEXT_WINDOW,
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionRootUrl(target);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const base = connectionRootUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
-		const headers = probeHeaders(target, ctx);
+		const headers = probeHeaders(connection, ctx);
 		const opts = { url: `${base}/api/tags`, headers, timeoutMs: ctx.httpTimeoutMs } as const;
 		const result = await (ctx.signal
 			? probeJson<OllamaTagsResponse>({ ...opts, signal: ctx.signal })
@@ -171,10 +171,10 @@ const ollamaRuntime: RuntimeDescriptor = {
 			const window = positiveNumber(row?.details?.context_length);
 			if (typeof row?.name === "string" && window !== undefined) modelCapabilities[row.name] = { contextWindow: window };
 		}
-		const defaultModel = target.defaultModel?.trim();
+		const defaultModel = connection.defaultModel?.trim();
 		const [window, modelStates] = await Promise.all([
 			defaultModel
-				? probeModelContextWindow(base, defaultModel, ctx, target.ollama?.numCtx === undefined, headers)
+				? probeModelContextWindow(base, defaultModel, ctx, connection.ollama?.numCtx === undefined, headers)
 				: undefined,
 			probeResidentModelStates(base, ctx, headers),
 		]);
@@ -183,10 +183,14 @@ const ollamaRuntime: RuntimeDescriptor = {
 		if (modelStates) out.modelStates = modelStates;
 		return out;
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionRootUrl(target);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const base = connectionRootUrl(connection);
 		if (!base) return [];
-		const opts = { url: `${base}/api/tags`, headers: probeHeaders(target, ctx), timeoutMs: ctx.httpTimeoutMs } as const;
+		const opts = {
+			url: `${base}/api/tags`,
+			headers: probeHeaders(connection, ctx),
+			timeoutMs: ctx.httpTimeoutMs,
+		} as const;
 		const result = await (ctx.signal
 			? probeJson<OllamaTagsResponse>({ ...opts, signal: ctx.signal })
 			: probeJson<OllamaTagsResponse>(opts));
@@ -195,10 +199,10 @@ const ollamaRuntime: RuntimeDescriptor = {
 			.map((row) => (typeof row?.name === "string" ? row.name : null))
 			.filter((name): name is string => name !== null);
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const canonicalTarget = target.runtime === "ollama" ? target : { ...target, runtime: "ollama" };
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		const canonicalTarget = connection.runtime === "ollama" ? connection : { ...connection, runtime: "ollama" };
 		return synthLocalModel({
-			target: canonicalTarget,
+			connection: canonicalTarget,
 			wireModelId,
 			kb,
 			defaultCapabilities,

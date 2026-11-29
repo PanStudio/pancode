@@ -383,7 +383,7 @@ async function main(argv: string[]): Promise<number> {
 	}
 	if (route !== undefined && subcommand) {
 		const flags = [
-			...(route.target === undefined ? [] : [`--connection ${route.target}`]),
+			...(route.connection === undefined ? [] : [`--connection ${route.connection}`]),
 			...(route.model === undefined ? [] : [`--model ${route.model}`]),
 		].join(" ");
 		printError(
@@ -393,11 +393,11 @@ async function main(argv: string[]): Promise<number> {
 		);
 		return 2;
 	}
-	if (route?.target !== undefined) {
+	if (route?.connection !== undefined) {
 		const { explicitConnectionMissing } = await import("./run.js");
-		if (explicitConnectionMissing(route.target)) {
+		if (explicitConnectionMissing(route.connection)) {
 			printError(
-				`connection '${route.target}' not found in settings.connections`,
+				`connection '${route.connection}' not found in settings.connections`,
 				"pancode connections lists the configured ones.",
 			);
 			return 2;

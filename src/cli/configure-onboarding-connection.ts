@@ -53,7 +53,7 @@ export const OFFERED_STEP: Step = {
 	applies: (answers) => asksWhatTheyHave(answers) && answers.offered.length > 0,
 	run: async (wizard, answers) => {
 		const chosen = answers.detectedChatRoute;
-		const previous = chosen ? answers.offered.findIndex((route) => route.target === chosen.target) : -1;
+		const previous = chosen ? answers.offered.findIndex((route) => route.connection === chosen.connection) : -1;
 		const result = await wizard.select<OfferedRoute | "other">({
 			heading: ["", chalk.bold("PanCode found a way to reach a model:")],
 			choices: [
@@ -80,12 +80,12 @@ export const OFFERED_STEP: Step = {
 		answers.have = undefined;
 		answers.detectedChatRoute = route;
 		answers.runtime = route.runtime;
-		answers.connectionId = route.target.id;
-		answers.url = route.target.url;
+		answers.connectionId = route.connection.id;
+		answers.url = route.connection.url;
 		answers.model = route.model;
-		answers.apiKeyEnv = route.target.auth?.apiKeyEnvVar;
-		answers.credential = answers.apiKeyEnv ? "env" : route.target.auth?.apiKeyRef ? "keep" : undefined;
-		answers.contextWindow = route.target.capabilities?.contextWindow;
+		answers.apiKeyEnv = route.connection.auth?.apiKeyEnvVar;
+		answers.credential = answers.apiKeyEnv ? "env" : route.connection.auth?.apiKeyRef ? "keep" : undefined;
+		answers.contextWindow = route.connection.capabilities?.contextWindow;
 		answers.inventory = {
 			models: route.model ? [route.model] : [],
 			source: route.kind === "local-server" ? "probe" : "catalog",
@@ -498,7 +498,9 @@ export const URL_STEP: Step = {
 								: (required?.label ?? (local ? "Where is the server?" : "Base URL")),
 						),
 						...(serverPath ? [] : requiredUrlGuidance(runtime).map((line) => chalk.dim(line))),
-						...found.map((route) => chalk.dim(`found: ${route.target.url ?? route.source} (${route.runtime.displayName})`)),
+						...found.map((route) =>
+							chalk.dim(`found: ${route.connection.url ?? route.source} (${route.runtime.displayName})`),
+						),
 					],
 					// An offered address is a placeholder, so a typed one replaces it instead of being appended to it.
 					...(answers.url !== undefined

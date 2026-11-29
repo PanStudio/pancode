@@ -25,18 +25,18 @@ function embeddingWireInput(input: EmbeddingInput): unknown {
 }
 
 export async function embedOpenAIInputs(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	inputs: readonly EmbeddingInput[],
 	ctx: ProbeContext,
 ): Promise<EmbedResult> {
-	if (!target.url || !target.defaultModel)
+	if (!connection.url || !connection.defaultModel)
 		throw new EmbeddingError("invalid-input", "Embedding connection requires URL and pinned model");
 	// fetch echoes a URL's userinfo in its error, and that text reaches extensions and the index checkpoint.
-	const parsed = new URL(target.url);
+	const parsed = new URL(connection.url);
 	if (parsed.username || parsed.password)
 		throw new EmbeddingError("invalid-input", "Embedding connection URL must not contain credentials");
-	const root = target.url.replace(/\/+$/, "").replace(/\/v1$/, "");
-	const envName = target.auth?.apiKeyEnvVar;
+	const root = connection.url.replace(/\/+$/, "").replace(/\/v1$/, "");
+	const envName = connection.auth?.apiKeyEnvVar;
 	const token = ctx.authToken ?? (envName && ctx.credentialsPresent.has(envName) ? process.env[envName] : undefined);
 	const response = await probeJson<{
 		data?: Array<{ index?: number; embedding?: number[] }>;
@@ -47,11 +47,15 @@ export async function embedOpenAIInputs(
 		method: "POST",
 		timeoutMs: ctx.httpTimeoutMs,
 		headers: {
-			...target.auth?.headers,
+			...connection.auth?.headers,
 			"content-type": "application/json",
 			...(token ? { authorization: `Bearer ${token}` } : {}),
 		},
-		body: JSON.stringify({ model: target.defaultModel, input: inputs.map(embeddingWireInput), encoding_format: "float" }),
+		body: JSON.stringify({
+			model: connection.defaultModel,
+			input: inputs.map(embeddingWireInput),
+			encoding_format: "float",
+		}),
 		...(ctx.signal ? { signal: ctx.signal } : {}),
 	});
 	if (!response.ok)

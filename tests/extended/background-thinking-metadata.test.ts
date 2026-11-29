@@ -42,8 +42,8 @@ async function setup(runtime = "lm-studio", beforeMetadata?: () => Promise<void>
 	settings.chat.connection = "chat";
 	settings.chat.model = "dynamo/qwen3.8-27b";
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }));
-	for (const target of settings.connections)
-		bundle.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
+	for (const connection of settings.connections)
+		bundle.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "fixture");
 	await bundle.extension.start();
 	return {
 		env,
@@ -299,9 +299,9 @@ test("memory refuses an endpoint changed while metadata was pending", async () =
 			signal: new AbortController().signal,
 		});
 		await started;
-		const target = f.settings.connections[0];
-		ok(target);
-		target.url = "http://changed.invalid:4000";
+		const connection = f.settings.connections[0];
+		ok(connection);
+		connection.url = "http://changed.invalid:4000";
 		release();
 		let error: unknown;
 		try {
@@ -336,18 +336,18 @@ for (const stage of ["metadata", "auth"] as const) {
 				await gate;
 			};
 			const f = await setup("lm-studio", stage === "metadata" ? delay : undefined);
-			const target = f.settings.connections[0];
-			ok(target);
-			if (capacity !== undefined) target.maxConcurrentRequests = capacity;
+			const connection = f.settings.connections[0];
+			ok(connection);
+			if (capacity !== undefined) connection.maxConcurrentRequests = capacity;
 			if (stage === "auth") {
-				target.auth = { apiKeyEnvVar: "PANCODE_BACKGROUND_FIXTURE_KEY" };
+				connection.auth = { apiKeyEnvVar: "PANCODE_BACKGROUND_FIXTURE_KEY" };
 				const resolve = f.providers.auth.resolveForConnection;
 				f.providers.auth.resolveForConnection = async (...args) => {
 					await delay();
 					return resolve(...args);
 				};
 			}
-			const key = canonicalEndpointKey(target);
+			const key = canonicalEndpointKey(connection);
 			ok(key);
 			const occupancy: number[] = [];
 			const push = f.fixture.requests.push.bind(f.fixture.requests);

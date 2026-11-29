@@ -93,21 +93,24 @@ it("keeps a model maximum separate from an unknown serving window", () => {
 });
 
 it("does not promote descriptor defaults into resolved serving limits", () => {
-	const target = { id: "local", runtime: "litellm", defaultModel: "local-model" };
+	const connection = { id: "local", runtime: "litellm", defaultModel: "local-model" };
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => litellmRuntime,
 		getDetectedReasoning: () => null,
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const result = resolveRuntimeConnection(providers, { connectionId: target.id, wireModelId: target.defaultModel });
+	const result = resolveRuntimeConnection(providers, {
+		connectionId: connection.id,
+		wireModelId: connection.defaultModel,
+	});
 	strictEqual(result.ok, true);
 	if (!result.ok) return;
-	strictEqual(result.target.contextWindowDetails.servingLimit.value, null);
-	strictEqual(result.target.capabilities.contextWindow, 0);
-	strictEqual(result.target.maxOutputTokensField.value, null);
-	strictEqual(result.target.capabilities.maxTokens, 0);
+	strictEqual(result.connection.contextWindowDetails.servingLimit.value, null);
+	strictEqual(result.connection.capabilities.contextWindow, 0);
+	strictEqual(result.connection.maxOutputTokensField.value, null);
+	strictEqual(result.connection.capabilities.maxTokens, 0);
 });
 
 it("resolves a hosted route with no window endpoint to the labeled catalog estimate", () => {
@@ -152,20 +155,26 @@ it("resolves a hosted route with no window endpoint to the labeled catalog estim
 });
 
 it("labels Pi cloud model limits as a catalog estimate beside the model maximum", () => {
-	const target = { id: "cloud", runtime: "litellm", defaultModel: "cloud-model" };
+	const connection = { id: "cloud", runtime: "litellm", defaultModel: "cloud-model" };
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => ({ ...litellmRuntime, tier: "cloud" }),
 		getDetectedReasoning: () => null,
 		list: () => [],
 		knowledgeBase: null,
 	} as unknown as ProvidersContract;
-	const resolved = resolveRuntimeConnection(providers, { connectionId: target.id, wireModelId: target.defaultModel });
+	const resolved = resolveRuntimeConnection(providers, {
+		connectionId: connection.id,
+		wireModelId: connection.defaultModel,
+	});
 	strictEqual(resolved.ok, true);
 	if (!resolved.ok) return;
-	const refined = refineRuntimeConnectionWithModelHints(resolved.target, { contextWindow: 262_144, maxTokens: 8192 });
+	const refined = refineRuntimeConnectionWithModelHints(resolved.connection, {
+		contextWindow: 262_144,
+		maxTokens: 8192,
+	});
 	strictEqual(
-		resolved.target.contextWindowDetails.effectiveContextWindow,
+		resolved.connection.contextWindowDetails.effectiveContextWindow,
 		0,
 		"without a catalog row the route is unknown",
 	);

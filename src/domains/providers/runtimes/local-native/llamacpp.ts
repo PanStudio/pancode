@@ -39,8 +39,8 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: PANCODE_MIN_MAX_OUTPUT_TOKENS,
 };
 
-function connectionUrl(target: ConnectionDescriptor): string | null {
-	return connectionRootUrl(target);
+function connectionUrl(connection: ConnectionDescriptor): string | null {
+	return connectionRootUrl(connection);
 }
 
 const llamacppRuntime: RuntimeDescriptor = {
@@ -51,13 +51,13 @@ const llamacppRuntime: RuntimeDescriptor = {
 	apiFamily: "openai-completions",
 	auth: "api-key",
 	defaultCapabilities,
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionUrl(target);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const base = connectionUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
 		if (!health.ok) return health;
-		const status = await probeLlamaCppModelStatus(base, target, ctx);
+		const status = await probeLlamaCppModelStatus(base, connection, ctx);
 		// A router answers /props?model=<id> by loading that model, and with
 		// --models-max 1 that evicts whatever is resident: every probe of a
 		// fleet target's default model unloaded the chat model, so the next turn
@@ -66,7 +66,7 @@ const llamacppRuntime: RuntimeDescriptor = {
 		// flags (--parallel, --ctx-size) for an unloaded model, so the worker is
 		// asked only when it is resident.
 		const resident = status.loadState === undefined || status.loadState === "loaded";
-		const props = await probeLlamaCppProps(base, ctx, resident ? (status.modelId ?? target.defaultModel) : undefined);
+		const props = await probeLlamaCppProps(base, ctx, resident ? (status.modelId ?? connection.defaultModel) : undefined);
 		const catalog = await probeOpenAIModelCatalog(base, ctx);
 		const result: ProbeResult = { ok: true };
 		if (catalog.models.length > 0) result.models = catalog.models;
@@ -85,20 +85,20 @@ const llamacppRuntime: RuntimeDescriptor = {
 			if (status.modelId) result.capabilityModelId = status.modelId;
 		}
 		if (props.serverVersion) result.serverVersion = props.serverVersion;
-		const note = await detectModelMismatch(base, target, ctx);
+		const note = await detectModelMismatch(base, connection, ctx);
 		const notes = [...(status.notes ?? []), ...(note ? [note] : [])];
 		if (notes.length > 0) result.notes = notes;
 		if (status.cacheAdvisories && status.cacheAdvisories.length > 0) result.cacheAdvisories = status.cacheAdvisories;
 		return result;
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionUrl(target);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const base = connectionUrl(connection);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

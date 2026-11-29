@@ -91,7 +91,34 @@ it("--resume <id|prefix> resolves as /resume does, and a miss or an ambiguous pr
 		};
 		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "zzz" } }, { bootOrchestrator }), 2);
 		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "aaa" } }, { bootOrchestrator }), 2);
+		// A session recorded under another directory is reached only by its exact id, and only when that directory is
+		// gone (C199): no selector lists it, and the interactive boot then offers Continue / Fork here.
+		const gone = join(isolated.dir, "removed-project");
+		for (const [id, cwd] of [
+			["bbb111", gone],
+			["ccc111", isolated.dir],
+		] as const) {
+			const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), id);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(dir, "meta.json"),
+				JSON.stringify({ id, cwd, pancodeVersion: "0.0.0", createdAt: "2026-11-19T00:00:00Z" }),
+			);
+		}
+		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "bbb" } }, { bootOrchestrator }), 2);
+		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "ccc111" } }, { bootOrchestrator }), 2);
 		strictEqual(booted, false);
+		let resumed: unknown;
+		const code = await runPancodeCommand(
+			{ resume: { kind: "id", id: "bbb111" } },
+			{
+				bootOrchestrator: async (options) => {
+					resumed = options?.resume;
+					return { exitCode: 0, bootTimeMs: 0 };
+				},
+			},
+		);
+		deepStrictEqual([code, resumed], [0, { kind: "id", id: "bbb111" }]);
 		deepStrictEqual(extractGlobalFlags(["-r", "aaa1"]).resume, { kind: "id", id: "aaa1" });
 		deepStrictEqual(extractGlobalFlags(["--resume=aaa1"]).resume, { kind: "id", id: "aaa1" });
 	} finally {

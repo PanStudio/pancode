@@ -24,8 +24,8 @@ const defaultCapabilities: CapabilityFlags = {
 	maxTokens: 0,
 };
 
-function connectionUrl(target: ConnectionDescriptor): string | null {
-	return connectionRootUrl(target);
+function connectionUrl(connection: ConnectionDescriptor): string | null {
+	return connectionRootUrl(connection);
 }
 
 interface JinaRerankResponse {
@@ -46,8 +46,8 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	hidden: true,
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionUrl(target);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const base = connectionUrl(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -64,14 +64,14 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 		if (props.serverVersion) result.serverVersion = props.serverVersion;
 		return result;
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionUrl(target);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const base = connectionUrl(connection);
 		if (!base) return [];
 		return probeOpenAIModels(base, ctx);
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -81,14 +81,14 @@ const llamacppRerankRuntime: RuntimeDescriptor = {
 		});
 	},
 	async rerank(
-		target: ConnectionDescriptor,
+		connection: ConnectionDescriptor,
 		query: string,
 		documents: string[],
 		ctx: ProbeContext,
 	): Promise<RerankResult> {
-		const base = connectionUrl(target);
+		const base = connectionUrl(connection);
 		if (!base) throw new Error("connection has no url");
-		const modelId = target.defaultModel ?? "default";
+		const modelId = connection.defaultModel ?? "default";
 		const req = {
 			url: `${base}/reranking`,
 			method: "POST" as const,

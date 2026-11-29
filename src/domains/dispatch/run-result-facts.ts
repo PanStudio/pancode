@@ -314,17 +314,37 @@ function validationFailureOf(
 
 /** The run's facts from its run scope; null when it has not settled or cannot be read. */
 export function readRunResultFacts(runId: string, stateDir = pancodeStateDir()): RunResultFacts | null {
-	try {
-		const record = readRunRecord(stateDir, runId);
-		const facts = runResultFactsOf(record, readRunGateIndex(stateDir)(runId));
-		if (facts === null) return null;
-		const validationFailure =
-			facts.reviewFindings === undefined ? validationFailureOf(runId, record, facts, stateDir) : null;
-		return validationFailure === null ? facts : { ...facts, validationFailure };
-	} catch {
-		// An unreadable run scope is an unavailable result, never a failed render.
-		return null;
-	}
+	return runResultReader(stateDir)(runId).facts;
+}
+
+/** A run's record beside the facts drawn from it; `record` stays readable when only the facts fail. */
+export interface RunResultRead {
+	record: RunTelemetryV1 | null;
+	facts: RunResultFacts | null;
+}
+
+/**
+ * Reads many runs for one listing. Each run's scope is read once for its record and its facts, and one gate index serves
+ * every run, so the coordinator and session scopes the runs share are read once per reader rather than once per run.
+ * The reader caches those scopes for its own lifetime only: a listing takes a fresh reader, which sees a scope that
+ * sealed or gained a gate since.
+ */
+export function runResultReader(stateDir = pancodeStateDir()): (runId: string) => RunResultRead {
+	const gates = readRunGateIndex(stateDir);
+	return (runId) => {
+		let record: RunTelemetryV1 | null = null;
+		try {
+			record = readRunRecord(stateDir, runId);
+			const facts = runResultFactsOf(record, gates(runId));
+			if (facts === null) return { record, facts: null };
+			const validationFailure =
+				facts.reviewFindings === undefined ? validationFailureOf(runId, record, facts, stateDir) : null;
+			return { record, facts: validationFailure === null ? facts : { ...facts, validationFailure } };
+		} catch {
+			// An unreadable run scope is an unavailable result, never a failed render.
+			return { record, facts: null };
+		}
+	};
 }
 
 /**

@@ -256,7 +256,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		const call = scope.modelCall;
 		call?.stage("transform", "end");
 		scope.placeholderKeySent = !connectionRequiresAuth(
-			scope.localRuntime.runtimeResolution.target,
+			scope.localRuntime.runtimeResolution.connection,
 			scope.localRuntime.runtimeResolution.runtime,
 		);
 		if (scope.placeholderKeySent) return LOCAL_API_KEY_FALLBACK;
@@ -266,7 +266,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 		try {
 			const signal = scope.getCurrentAgentSignal();
 			const resolved = await deps.providers.auth.resolveForConnection(
-				scope.localRuntime.runtimeResolution.target,
+				scope.localRuntime.runtimeResolution.connection,
 				scope.localRuntime.runtimeResolution.runtime,
 				signal ? { signal } : undefined,
 			);

@@ -35,32 +35,32 @@ test("changing a target's probe identity drops the previous endpoint's health an
 		mkdirSync(cwd);
 		process.chdir(cwd);
 		ensurePancodeState();
-		const target: ConnectionDescriptor = {
+		const connection: ConnectionDescriptor = {
 			id: "fixture",
 			runtime: "openai-compat",
 			url: fixture.url,
 			defaultModel: "mock-model",
 		};
 		updateSettings((settings) => {
-			settings.connections = [target];
+			settings.connections = [connection];
 		});
 		const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
 		try {
 			const config = loaded.getContract("config");
 			const providers = loaded.getContract("providers");
 			ok(config?.update && providers);
-			const runtime = providers.getRuntime(target.runtime);
+			const runtime = providers.getRuntime(connection.runtime);
 			ok(runtime);
-			providers.auth.setRuntimeOverrideForConnection(target, runtime, "fixture-key");
+			providers.auth.setRuntimeOverrideForConnection(connection, runtime, "fixture-key");
 			for (const replacement of [
-				{ ...target, url: `${fixture.url}/different-endpoint` },
-				{ ...target, defaultModel: "different-model" },
-				{ ...target, runtime: "unregistered-fixture" },
+				{ ...connection, url: `${fixture.url}/different-endpoint` },
+				{ ...connection, defaultModel: "different-model" },
+				{ ...connection, runtime: "unregistered-fixture" },
 			]) {
 				config.update((settings) => {
-					settings.connections = [target];
+					settings.connections = [connection];
 				}, "settings-ui");
-				const probed: ConnectionStatus | null = await providers.probeConnection(target.id, { reasoning: false });
+				const probed: ConnectionStatus | null = await providers.probeConnection(connection.id, { reasoning: false });
 				ok(probed);
 				strictEqual(probed.health.status, "healthy");
 				deepStrictEqual(probed.discoveredModels, ["mock-model"]);
@@ -69,28 +69,28 @@ test("changing a target's probe identity drops the previous endpoint's health an
 				}, "settings-ui");
 				const current: ConnectionStatus | undefined = providers.list()[0];
 				ok(current);
-				strictEqual(current.target.runtime, replacement.runtime);
-				strictEqual(current.target.url, replacement.url);
+				strictEqual(current.connection.runtime, replacement.runtime);
+				strictEqual(current.connection.url, replacement.url);
 				strictEqual(current.health.status, "unknown");
 				strictEqual(current.health.lastCheckAt, null);
 				strictEqual(current.probeCapabilities, null);
 				strictEqual(current.probeModelCapabilities, null);
 				deepStrictEqual(
 					current.discoveredModels,
-					replacement.defaultModel !== target.defaultModel ? ["mock-model"] : [],
+					replacement.defaultModel !== connection.defaultModel ? ["mock-model"] : [],
 					"a model change may retain the durable catalog of the same endpoint",
 				);
 				if (replacement.runtime === "unregistered-fixture") strictEqual(current.capabilities.chat, false);
 			}
 			config.update((settings) => {
-				settings.connections = [target];
+				settings.connections = [connection];
 			}, "settings-ui");
 			duringReasoning = () =>
 				config.update?.((settings) => {
-					settings.connections = [{ ...target, url: `${fixture.url}/replacement` }];
+					settings.connections = [{ ...connection, url: `${fixture.url}/replacement` }];
 				}, "settings-ui");
-			strictEqual(await providers.probeReasoningForModel(target.id, "mock-model"), null);
-			strictEqual(providers.getDetectedReasoning(target.id, "mock-model"), null);
+			strictEqual(await providers.probeReasoningForModel(connection.id, "mock-model"), null);
+			strictEqual(providers.getDetectedReasoning(connection.id, "mock-model"), null);
 		} finally {
 			await loaded.stop();
 		}
@@ -122,14 +122,14 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 			mkdirSync(cwd);
 			process.chdir(cwd);
 			ensurePancodeState();
-			const target: ConnectionDescriptor = {
+			const connection: ConnectionDescriptor = {
 				id: "fixture",
 				runtime: "litellm",
 				url: fixture.url,
 				defaultModel: fixture.modelId,
 			};
 			updateSettings((settings) => {
-				settings.connections = [target];
+				settings.connections = [connection];
 			});
 			const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
 			let pending: Promise<ConnectionStatus | null> | undefined;
@@ -141,10 +141,10 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 				const config = loaded.getContract("config");
 				const providers = loaded.getContract("providers");
 				ok(config?.update && providers);
-				const runtime = providers.getRuntime(target.runtime);
+				const runtime = providers.getRuntime(connection.runtime);
 				ok(runtime);
-				providers.auth.setRuntimeOverrideForConnection(target, runtime, "fixture-key");
-				pending = providers.probeConnection(target.id, { reasoning: false });
+				providers.auth.setRuntimeOverrideForConnection(connection, runtime, "fixture-key");
+				pending = providers.probeConnection(connection.id, { reasoning: false });
 				await started;
 				if (ending === "stopped") await loaded.stop();
 				else
@@ -154,8 +154,8 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 								? []
 								: [
 										ending === "overridden"
-											? { ...target, capabilities: { contextWindow: 8192 } }
-											: { ...target, url: `${fixture.url}/replacement` },
+											? { ...connection, capabilities: { contextWindow: 8192 } }
+											: { ...connection, url: `${fixture.url}/replacement` },
 									];
 					}, "settings-ui");
 				const before = [...providers.list()];
@@ -164,14 +164,14 @@ for (const ending of ["retargeted", "removed", "stopped", "overridden"] as const
 				if (ending === "overridden") {
 					ok(result);
 					strictEqual(result.capabilities.contextWindow, 8192);
-					strictEqual(providers.list()[0]?.target.capabilities?.contextWindow, 8192);
+					strictEqual(providers.list()[0]?.connection.capabilities?.contextWindow, 8192);
 					strictEqual(publications, 1);
 					return;
 				}
 				strictEqual(result, null);
 				deepStrictEqual(providers.list(), before);
 				strictEqual(publications, 0);
-				strictEqual(readConnectionModelSnapshot(target), null);
+				strictEqual(readConnectionModelSnapshot(connection), null);
 			} finally {
 				release();
 				await pending;
@@ -191,18 +191,18 @@ test("a probe confirming the snapshot it already has skips the write until the s
 	const home = await isolatePancodeEnv("pancode-model-snapshot-");
 	t.after(() => home.restore());
 	const cacheDir = join(home.dir, "cache");
-	const target = { id: "local", runtime: "openai-compat", url: "http://127.0.0.1:9/v1" };
+	const connection = { id: "local", runtime: "openai-compat", url: "http://127.0.0.1:9/v1" };
 	const start = Date.parse("2026-01-01T00:00:00.000Z");
-	const observed = (nowMs: number) => readConnectionModelSnapshot(target, { cacheDir, nowMs })?.observedAt;
-	ok(recordConnectionModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start }));
-	const path = connectionModelSnapshotPath(target.id, cacheDir);
+	const observed = (nowMs: number) => readConnectionModelSnapshot(connection, { cacheDir, nowMs })?.observedAt;
+	ok(recordConnectionModelSnapshot(connection, ["a", "b"], { cacheDir, nowMs: start }));
+	const path = connectionModelSnapshotPath(connection.id, cacheDir);
 	const written = statSync(path).mtimeMs;
-	ok(recordConnectionModelSnapshot(target, ["a", "b"], { cacheDir, nowMs: start + 60_000 }));
+	ok(recordConnectionModelSnapshot(connection, ["a", "b"], { cacheDir, nowMs: start + 60_000 }));
 	strictEqual(statSync(path).mtimeMs, written, "the same list is not rewritten");
 	strictEqual(observed(start + 60_000), new Date(start).toISOString());
-	ok(recordConnectionModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: start + 120_000 }));
+	ok(recordConnectionModelSnapshot(connection, ["a", "c"], { cacheDir, nowMs: start + 120_000 }));
 	strictEqual(observed(start + 120_000), new Date(start + 120_000).toISOString(), "a changed list is written");
 	const later = start + 120_000 + CONNECTION_MODEL_CACHE_TTL_MS / 2;
-	ok(recordConnectionModelSnapshot(target, ["a", "c"], { cacheDir, nowMs: later }));
+	ok(recordConnectionModelSnapshot(connection, ["a", "c"], { cacheDir, nowMs: later }));
 	strictEqual(observed(later), new Date(later).toISOString(), "an aging snapshot is refreshed before it expires");
 });

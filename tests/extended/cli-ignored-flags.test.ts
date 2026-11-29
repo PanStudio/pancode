@@ -488,7 +488,7 @@ describe("run --task-file envelope (SPEC 6.3)", () => {
 		const parsed = await parseRunArgsWithTaskFile(["--task-file", file]);
 		equal(parsed.diagnostics.filter((diagnostic) => diagnostic.type === "error").length, 0);
 		deepStrictEqual(parsed.messages, ["say hi"]);
-		equal(parsed.target, "local");
+		equal(parsed.connection, "local");
 		equal(parsed.model, "m1");
 	});
 

@@ -37,19 +37,19 @@ describe("settings targets rows show the in-session breaker", () => {
 			route({ connectionId: "dragon", wireModelId: "llama", state: "probing", remainingMs: 0 }),
 		];
 		const [mini, dragon] = connectionRows(settingsWithTargets(), { getRouteBreakers: () => routes });
-		strictEqual(mini?.targetConsole?.health.text, "○ paused 42s");
-		strictEqual(mini?.targetConsole?.health.tone, "unhealthy");
+		strictEqual(mini?.connectionConsole?.health.text, "○ paused 42s");
+		strictEqual(mini?.connectionConsole?.health.tone, "unhealthy");
 		strictEqual(
 			mini?.help,
 			"Last probe: never · Breaker: qwen paused 42s after connection-transient; coder 1 failure (target-overloaded)",
 		);
-		strictEqual(dragon?.targetConsole?.health.text, "◐ probing");
+		strictEqual(dragon?.connectionConsole?.health.text, "◐ probing");
 		strictEqual(dragon?.help?.endsWith("Breaker: llama probing after connection-transient"), true);
 	});
 
 	it("keeps probe health when no route on the target carries breaker state", () => {
 		const [mini] = connectionRows(settingsWithTargets(), { getRouteBreakers: () => [] });
-		strictEqual(mini?.targetConsole?.health.text, "? unknown");
+		strictEqual(mini?.connectionConsole?.health.text, "? unknown");
 		strictEqual(mini?.help, "Last probe: never");
 	});
 });

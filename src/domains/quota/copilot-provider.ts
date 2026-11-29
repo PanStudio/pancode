@@ -420,7 +420,7 @@ function copilotDiscoveryAllowed(): boolean {
 
 function hasConfiguredCopilotConnection(): boolean {
 	try {
-		return readSettings().connections.some((target) => target.runtime === "copilot-sdk");
+		return readSettings().connections.some((connection) => connection.runtime === "copilot-sdk");
 	} catch {
 		return false;
 	}

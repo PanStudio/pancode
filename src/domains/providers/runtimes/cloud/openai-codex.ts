@@ -154,18 +154,18 @@ export interface CodexWindowReaderOptions {
  */
 export function createCodexServingWindowReader(
 	options: CodexWindowReaderOptions = {},
-): (target: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult> {
+): (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult> {
 	const now = options.now ?? (() => performance.now());
 	const reuseMs = options.reuseMs ?? MODELS_REUSE_MS;
 	const reusable = new Map<string, { at: number; result: ProbeResult }>();
 	const inFlight = new Map<string, Promise<ProbeResult>>();
 
-	return async (target, ctx) => {
+	return async (connection, ctx) => {
 		const token = ctx.authToken;
 		if (!token) return { ok: false, error: "no OpenAI Codex login; run pancode auth login openai-codex" };
 		const accountId = chatgptAccountId(token);
 		if (!accountId) return { ok: false, error: "the OpenAI Codex login carries no ChatGPT account id" };
-		const url = codexModelsUrl(target.url);
+		const url = codexModelsUrl(connection.url);
 		const key = `${url}\0${accountId}`;
 		const held = reusable.get(key);
 		if (held && now() - held.at < reuseMs) return structuredClone(held.result);
@@ -197,9 +197,9 @@ const openaiCodexRuntime: RuntimeDescriptor = {
 	defaultModel: "gpt-6-luna",
 	defaultCapabilities,
 	probeServingWindows: createCodexServingWindowReader(),
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		const model = synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

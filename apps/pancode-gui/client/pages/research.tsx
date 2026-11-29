@@ -440,7 +440,7 @@ function NewCampaign({
 		queryFn: ({ signal }) =>
 			client.call(routes.hubVerifiers, { params: { id: workspaceId }, query: {}, body: {} }, undefined, signal),
 	});
-	const targets = useQuery({
+	const connections = useQuery({
 		meta: { errorSurface: "inline" },
 		...connectionsQuery(client, workspaceId),
 	});
@@ -448,7 +448,7 @@ function NewCampaign({
 	const running = start.isPending || operationUnsettled(operationId, operation.data?.status);
 	const outcome = researchRequest(draft);
 	const checks = verifiers.data?.checks ?? [];
-	const target = targets.data?.connections.find((item) => item.id === draft.connection);
+	const connection = connections.data?.connections.find((item) => item.id === draft.connection);
 	const set = (patch: Partial<ResearchDraft>) => setDraft((current) => ({ ...current, ...patch }));
 	return (
 		<form
@@ -595,19 +595,21 @@ function NewCampaign({
 			</fieldset>
 			<fieldset disabled={running}>
 				<legend>Agent</legend>
-				{targets.error && <p className="research-error">Connections could not be read: {problemText(targets.error)}</p>}
+				{connections.error && (
+					<p className="research-error">Connections could not be read: {problemText(connections.error)}</p>
+				)}
 				<div className="research-new__row">
 					<label>
 						Connection
 						<select
 							value={draft.connection}
 							onChange={(event) => {
-								const next = targets.data?.connections.find((item) => item.id === event.target.value);
+								const next = connections.data?.connections.find((item) => item.id === event.target.value);
 								set({ connection: event.target.value, model: next?.defaultModel ?? next?.models[0] ?? "" });
 							}}
 						>
 							<option value="">Project default</option>
-							{targets.data?.connections.map((item) => (
+							{connections.data?.connections.map((item) => (
 								<option key={item.id} value={item.id}>
 									{item.id}
 								</option>
@@ -623,7 +625,7 @@ function NewCampaign({
 							onChange={(event) => set({ model: event.target.value.trim() })}
 						/>
 						<datalist id="research-models">
-							{target?.models.map((model) => (
+							{connection?.models.map((model) => (
 								<option key={model} value={model} />
 							))}
 						</datalist>

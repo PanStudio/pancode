@@ -21,15 +21,15 @@ export function adaptJointRouteInput(input: {
 	executedRoute: RouteCandidate;
 	agents: JointRouteResolverInput["agents"];
 	agentSelection: JointRouteResolverInput["agentSelection"];
-	targets: ReadonlyArray<JointConnectionDimension>;
+	connections: ReadonlyArray<JointConnectionDimension>;
 	nodes: ReadonlyArray<JointNodeDimension>;
 	intent: JointRouteResolverInput["intent"];
 	independenceSubject: JointRouteResolverInput["independenceSubject"];
 	settingsFingerprint: string;
 	readiness: RouteReadinessEvidenceWindow;
-	cooldown(target: JointConnectionDimension): string | null;
+	cooldown(connection: JointConnectionDimension): string | null;
 	facts(
-		target: JointConnectionDimension,
+		connection: JointConnectionDimension,
 		node: JointNodeDimension,
 	): {
 		ok: boolean;
@@ -38,7 +38,7 @@ export function adaptJointRouteInput(input: {
 	};
 	preview(
 		agent: JointAgentDimension,
-		target: JointConnectionDimension,
+		connection: JointConnectionDimension,
 		node: JointNodeDimension,
 	): {
 		candidate: RouteCandidate;
@@ -52,40 +52,45 @@ export function adaptJointRouteInput(input: {
 		agents: input.agents,
 		agentSelection: input.agentSelection,
 		executedRoute: input.executedRoute,
-		targets: input.targets,
+		connections: input.connections,
 		nodes: input.nodes,
 		intent: input.intent,
 		independenceSubject: input.independenceSubject,
-		project(agent, target, node) {
+		project(agent, connection, node) {
 			const hardFilters = emptyJointHardFilterVerdicts();
 			Object.assign(
 				hardFilters,
 				routeBoundaryRejections(
 					input.request,
-					{ agentId: agent.agentId, connectionId: target.connectionId, modelId: target.modelId, nodeId: node.nodeId },
+					{
+						agentId: agent.agentId,
+						connectionId: connection.connectionId,
+						modelId: connection.modelId,
+						nodeId: node.nodeId,
+					},
 					input.exact,
 				),
 			);
-			const cooldown = input.cooldown(target);
+			const cooldown = input.cooldown(connection);
 			if (cooldown !== null) hardFilters.cooldown = cooldown;
-			const facts = input.facts(target, node);
+			const facts = input.facts(connection, node);
 			if (!facts.ok) hardFilters["endpoint-reachability"] = facts.reason ?? "route facts unavailable";
 			let candidate: RouteCandidate = {
 				...input.executedRoute,
 				agentId: agent.agentId,
 				specFingerprint: agent.specFingerprint,
 				executionRole: agent.executionRole,
-				connectionId: target.connectionId,
-				modelId: target.modelId,
-				runtimeId: target.runtimeId,
+				connectionId: connection.connectionId,
+				modelId: connection.modelId,
+				runtimeId: connection.runtimeId,
 				nodeId: node.nodeId,
-				endpointIdentityHash: target.endpointIdentityHash,
+				endpointIdentityHash: connection.endpointIdentityHash,
 				settingsFingerprint: input.settingsFingerprint,
 			};
 			let capabilities: string[] = [];
 			let costUpperBoundUsd: number | null = null;
 			try {
-				const projected = input.preview(agent, target, node);
+				const projected = input.preview(agent, connection, node);
 				candidate = projected.candidate;
 				capabilities = projected.capabilities;
 				costUpperBoundUsd = projected.costUpperBoundUsd;

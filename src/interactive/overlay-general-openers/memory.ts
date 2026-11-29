@@ -79,7 +79,7 @@ export function createMemoryOpener(
 				activeRuntime: () => {
 					const settings = deps.getSettings?.();
 					const connectionId = deps.getSessionMeta()?.connection ?? settings?.chat.connection;
-					const runtime = settings?.connections.find((target) => target.id === connectionId)?.runtime;
+					const runtime = settings?.connections.find((connection) => connection.id === connectionId)?.runtime;
 					return runtime ? { kind: "runtime", key: runtime } : null;
 				},
 				activeAgent: () => null,

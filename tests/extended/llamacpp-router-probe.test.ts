@@ -66,14 +66,14 @@ describe("llama.cpp router probe", () => {
 		state = "unloaded";
 		args = SPLIT_ARGS;
 		workerPropsHits = 0;
-		const target = { id: "mini", runtime: "llamacpp", url, defaultModel: "ornith" };
-		const result = await llamacppRuntime.probe?.(target, ctx);
+		const connection = { id: "mini", runtime: "llamacpp", url, defaultModel: "ornith" };
+		const result = await llamacppRuntime.probe?.(connection, ctx);
 		strictEqual(result?.ok, true);
 		strictEqual(result?.ok === true ? result.discoveredCapabilities?.parallelSlots : undefined, 4);
 		strictEqual(workerPropsHits, 0, "an unloaded model must not be loaded to answer a probe");
 
 		state = "loaded";
-		const loaded = await llamacppRuntime.probe?.(target, ctx);
+		const loaded = await llamacppRuntime.probe?.(connection, ctx);
 		strictEqual(loaded?.ok, true);
 		strictEqual(loaded?.ok === true ? loaded.discoveredCapabilities?.parallelSlots : undefined, 4);
 		strictEqual(loaded?.modelStates?.ornith?.contextLength, 196_608, "a split KV pool limits each request");
@@ -86,7 +86,7 @@ describe("llama.cpp router probe", () => {
 		// and `cache-ram = 0` as --cache-ram 0; a repeated boolean resolves to the
 		// last spelling given, as llama.cpp itself does.
 		state = "unloaded";
-		const target = { id: "mini", runtime: "llamacpp", url, defaultModel: "ornith" };
+		const connection = { id: "mini", runtime: "llamacpp", url, defaultModel: "ornith" };
 		const cases: Array<{ argv: string[]; flagged: boolean }> = [
 			{ argv: UNIFIED_ARGS, flagged: true },
 			{ argv: [...UNIFIED_ARGS, "--no-cache-idle-slots"], flagged: false },
@@ -99,7 +99,7 @@ describe("llama.cpp router probe", () => {
 		];
 		for (const { argv, flagged } of cases) {
 			args = argv;
-			const result = await llamacppRuntime.probe?.(target, ctx);
+			const result = await llamacppRuntime.probe?.(connection, ctx);
 			strictEqual(result?.ok, true, argv.join(" "));
 			const advisories = result?.ok === true ? result.cacheAdvisories : undefined;
 			if (!flagged) {

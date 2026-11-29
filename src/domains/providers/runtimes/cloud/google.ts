@@ -35,11 +35,11 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function resolveKey(target: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
+function resolveKey(connection: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
 	if (ctx.authToken) return ctx.authToken;
 	if (ctx.credentialRefused) return undefined;
 	// pi-ai reads GEMINI_API_KEY at request time, so a key there serves requests and must list too.
-	const names = target.auth?.apiKeyEnvVar ? [target.auth.apiKeyEnvVar] : ["GOOGLE_API_KEY", "GEMINI_API_KEY"];
+	const names = connection.auth?.apiKeyEnvVar ? [connection.auth.apiKeyEnvVar] : ["GOOGLE_API_KEY", "GEMINI_API_KEY"];
 	for (const name of names) {
 		const value = process.env[name]?.trim();
 		if (value) return value;
@@ -58,13 +58,13 @@ function generates(methods: unknown): boolean {
  * out. Nothing is sent without a key: the listing is per key, and an anonymous
  * request can only fail.
  */
-async function listGenerativeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-	const key = resolveKey(target, ctx);
+async function listGenerativeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+	const key = resolveKey(connection, ctx);
 	if (!key) {
 		return { ok: false, failureKind: "missing", error: "no Gemini API key to list models with" };
 	}
-	const base = trimTrailingSlash(target.url ?? GOOGLE_BASE_URL);
-	const headers = { ...(target.auth?.headers ?? {}), "x-goog-api-key": key };
+	const base = trimTrailingSlash(connection.url ?? GOOGLE_BASE_URL);
+	const headers = { ...(connection.auth?.headers ?? {}), "x-goog-api-key": key };
 	const models: string[] = [];
 	const modelLabels: Record<string, string> = {};
 	let latencyMs: number | undefined;
@@ -123,12 +123,12 @@ const googleRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "GOOGLE_API_KEY",
 	defaultCapabilities,
-	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return listGenerativeModels(target, ctx);
+	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		return listGenerativeModels(connection, ctx);
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
 		return synthesizeGoogleModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

@@ -201,6 +201,8 @@ export interface OverlayLifecycleController {
 	applyModelSessionState(ref: PendingModelScope): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	openResumeOverlayState(target?: string): void;
+	/** After a boot resume, offer Continue / Fork here when the session's directory is gone (C199). */
+	probeBootResumeCwdState(): void;
 	openTreeOverlayState(): void;
 	openMessagePickerOverlayState(name?: string): void;
 	openHelpOverlayState(query?: string): void;
@@ -262,7 +264,7 @@ function loadReportHost(
 					const settings = deps.app.getSettings?.();
 					const autonomy = settings?.safety.autonomy;
 					// Session meta names the target; the report's Runtime line wants that target's runtime.
-					const runtime = settings?.connections.find((target) => target.id === meta.connection)?.runtime;
+					const runtime = settings?.connections.find((connection) => connection.id === meta.connection)?.runtime;
 					return {
 						id: meta.id,
 						cwd: meta.cwd,
@@ -442,7 +444,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
 		...(deps.app.getFleetNodes ? { getFleetNodes: deps.app.getFleetNodes } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
-		connectTarget: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
+		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(openModelOverlayFactory ? { openModelOverlay: openModelOverlayFactory } : {}),
 		...(openModelScopeOverlayFactory ? { openModelScopeOverlay: openModelScopeOverlayFactory } : {}),
@@ -643,6 +645,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		applyModelSessionState: overlayModelSelectors.applyModelSessionState,
 		openSettingsOverlayState: overlayModelSelectors.openSettingsOverlayState,
 		openResumeOverlayState,
+		probeBootResumeCwdState: overlaySessions.probeBootResumeCwd,
 		openTreeOverlayState,
 		openMessagePickerOverlayState,
 		openHelpOverlayState: overlayResourceOpeners.openHelpOverlayState,

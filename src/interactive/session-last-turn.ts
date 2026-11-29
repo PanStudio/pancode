@@ -79,29 +79,36 @@ interface BranchTurn {
  * the tool rows between them.
  */
 function newestTurnOnBranch(entries: ReadonlyArray<SessionEntry>, defaults: SessionUsageDefaults): BranchTurn | null {
-	let target = defaults.target ?? null;
+	let connection = defaults.target ?? null;
 	let model = defaults.model ?? null;
 	let turn: BranchTurn | null = null;
 	for (const entry of entries) {
 		if (entry.kind === "modelChange") {
 			const change = entry as { connection?: unknown; provider?: unknown; modelId?: unknown };
-			if (typeof change.connection === "string" && change.connection.length > 0) target = change.connection;
-			else if (typeof change.provider === "string" && change.provider.length > 0) target = change.provider;
+			if (typeof change.connection === "string" && change.connection.length > 0) connection = change.connection;
+			else if (typeof change.provider === "string" && change.provider.length > 0) connection = change.provider;
 			if (typeof change.modelId === "string" && change.modelId.length > 0) model = change.modelId;
 			continue;
 		}
 		if (entry.kind !== "message") continue;
 		if (entry.role === "user") {
-			turn = { rows: [], promptTurnId: entry.turnId, startedAt: entry.timestamp, connectionId: target, modelId: model };
+			turn = {
+				rows: [],
+				promptTurnId: entry.turnId,
+				startedAt: entry.timestamp,
+				connectionId: connection,
+				modelId: model,
+			};
 			continue;
 		}
 		if (entry.role !== "assistant" && entry.role !== "tool_call" && entry.role !== "tool_result") continue;
 		// A ledger whose first rows predate any user message (an imported or
 		// repaired session) still has a turn to report; it just starts where the
 		// assistant does.
-		if (!turn) turn = { rows: [], promptTurnId: null, startedAt: entry.timestamp, connectionId: target, modelId: model };
+		if (!turn)
+			turn = { rows: [], promptTurnId: null, startedAt: entry.timestamp, connectionId: connection, modelId: model };
 		if (entry.role === "assistant") {
-			turn.connectionId = target;
+			turn.connectionId = connection;
 			turn.modelId = model;
 		}
 		turn.rows.push(entry);

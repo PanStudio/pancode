@@ -90,11 +90,11 @@ function lmStudioRequestHeaders(
 	return Object.fromEntries(headers);
 }
 
-function lmStudioProbeHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+function lmStudioProbeHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
 	let token = ctx.authToken?.trim();
-	const envName = target.auth?.apiKeyEnvVar;
+	const envName = connection.auth?.apiKeyEnvVar;
 	if (!token && envName && ctx.credentialsPresent.has(envName)) token = process.env[envName]?.trim();
-	return lmStudioRequestHeaders(target.auth?.headers, token);
+	return lmStudioRequestHeaders(connection.auth?.headers, token);
 }
 
 function combinedSignal(timeoutMs: number, signal?: AbortSignal): { signal: AbortSignal; close(): void } {
@@ -232,12 +232,12 @@ export function foldLmStudioModels(models: ReadonlyArray<LmStudioModelInfo>): Lm
 	return [...byKey.values()];
 }
 
-export function invalidateLmStudioCatalog(target: ConnectionDescriptor): void {
-	catalogsByHost.delete(lmStudioRootUrl(target.url ?? ""));
+export function invalidateLmStudioCatalog(connection: ConnectionDescriptor): void {
+	catalogsByHost.delete(lmStudioRootUrl(connection.url ?? ""));
 }
 
-function peerConnectionsFor(target: ConnectionDescriptor, instanceId: string): string[] {
-	const rootUrl = lmStudioRootUrl(target.url ?? "");
+function peerConnectionsFor(connection: ConnectionDescriptor, instanceId: string): string[] {
+	const rootUrl = lmStudioRootUrl(connection.url ?? "");
 	const peers: string[] = [];
 	for (const catalog of catalogsByHost.values()) {
 		if (catalog.rootUrl === rootUrl) continue;
@@ -249,7 +249,7 @@ function peerConnectionsFor(target: ConnectionDescriptor, instanceId: string): s
 }
 
 export function resolveLmStudioInstance(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	models: ReadonlyArray<LmStudioModelInfo>,
 	requestedId: string,
 	configuredDefault?: string,
@@ -263,7 +263,7 @@ export function resolveLmStudioInstance(
 				wireModelId: explicit.id,
 				model,
 				instance: explicit,
-				peerTargets: peerConnectionsFor(target, explicit.id),
+				peerTargets: peerConnectionsFor(connection, explicit.id),
 				state: "instance",
 			};
 		}
@@ -274,7 +274,7 @@ export function resolveLmStudioInstance(
 		const preferred = configuredDefault
 			? model.loadedInstances.find((instance) => instance.id === configuredDefault)
 			: undefined;
-		const local = model.loadedInstances.find((instance) => peerConnectionsFor(target, instance.id).length === 0);
+		const local = model.loadedInstances.find((instance) => peerConnectionsFor(connection, instance.id).length === 0);
 		const instance = preferred ?? local ?? model.loadedInstances[0];
 		if (!instance) return { requestedId, wireModelId: requestedId, model, peerTargets: [], state: "jit" };
 		return {
@@ -282,7 +282,7 @@ export function resolveLmStudioInstance(
 			wireModelId: instance.id,
 			model,
 			instance,
-			peerTargets: peerConnectionsFor(target, instance.id),
+			peerTargets: peerConnectionsFor(connection, instance.id),
 			state: "instance",
 		};
 	}
@@ -390,14 +390,14 @@ function authFailure(result: LmStudioJsonResponse): LmStudioCatalog | null {
 }
 
 export async function listLmStudioModels(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 	maxAgeMs = 0,
 ): Promise<LmStudioCatalog> {
 	ctx.signal?.throwIfAborted();
-	if (!target.url) return { ok: false, models: [], error: "connection has no url" };
-	const root = lmStudioRootUrl(target.url);
-	const headers = lmStudioProbeHeaders(target, ctx);
+	if (!connection.url) return { ok: false, models: [], error: "connection has no url" };
+	const root = lmStudioRootUrl(connection.url);
+	const headers = lmStudioProbeHeaders(connection, ctx);
 	const requestHeaders = JSON.stringify(headers);
 	const cached = catalogsByHost.get(root);
 	if (cached && cached.requestHeaders === requestHeaders && performance.now() - cached.at < maxAgeMs) {
@@ -415,14 +415,14 @@ export async function listLmStudioModels(
 		latencyMs += response.latencyMs;
 		const auth = authFailure(response);
 		if (auth) {
-			invalidateLmStudioCatalog(target);
+			invalidateLmStudioCatalog(connection);
 			return auth;
 		}
 		const models = response.ok ? parse(response.data) : null;
 		if (models) {
 			const catalog = { ok: true, models: foldLmStudioModels(models), tier, latencyMs };
 			catalogsByHost.set(root, {
-				connectionId: target.id,
+				connectionId: connection.id,
 				rootUrl: root,
 				models: catalog.models,
 				catalog,
@@ -435,18 +435,18 @@ export async function listLmStudioModels(
 		// Try older API versions only when this endpoint is unavailable, not on a server outage.
 		if (response.status !== 404 && response.status !== 405) break;
 	}
-	invalidateLmStudioCatalog(target);
+	invalidateLmStudioCatalog(connection);
 	return { ok: false, models: [], latencyMs, error };
 }
 
 export async function greetLmStudio(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 ): Promise<{ ok: boolean; latencyMs?: number; error?: string }> {
-	if (!target.url) return { ok: false, error: "connection has no url" };
+	if (!connection.url) return { ok: false, error: "connection has no url" };
 	const result = await requestLmStudioJson(
-		`${lmStudioRootUrl(target.url)}/lmstudio-greeting`,
-		{ headers: lmStudioProbeHeaders(target, ctx) },
+		`${lmStudioRootUrl(connection.url)}/lmstudio-greeting`,
+		{ headers: lmStudioProbeHeaders(connection, ctx) },
 		ctx.httpTimeoutMs,
 		ctx.signal,
 	);

@@ -157,14 +157,14 @@ function hasFlag(args: ReadonlyArray<string>, name: string): boolean {
 function parseContextInitArgs(args: ReadonlyArray<string>): {
 	options: ContextInitOptions;
 	json: boolean;
-	target?: string;
+	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 	error: string | null;
 } {
 	const options: ContextInitOptions = {};
 	let json = false;
-	let target: string | undefined;
+	let connection: string | undefined;
 	let model: string | undefined;
 	let thinkingLevel: ThinkingLevel | undefined;
 	const thinkingLevels = new Set<ThinkingLevel>(THINKING_LEVELS);
@@ -179,7 +179,7 @@ function parseContextInitArgs(args: ReadonlyArray<string>): {
 			const value = args[index + 1];
 			if (!value || value.startsWith("-")) return { options, json, error: `${arg} requires a value` };
 			index += 1;
-			if (arg === "--connection") target = value;
+			if (arg === "--connection") connection = value;
 			else if (arg === "--model") model = value;
 			else if (arg === "--depth") {
 				if (value !== "quick" && value !== "standard" && value !== "deep")
@@ -199,13 +199,13 @@ function parseContextInitArgs(args: ReadonlyArray<string>): {
 		}
 		options[row.field] = true;
 	}
-	if (!target && (model || thinkingLevel)) {
+	if (!connection && (model || thinkingLevel)) {
 		return { options, json, error: "--model and --thinking require --connection" };
 	}
 	return {
 		options,
 		json,
-		...(target ? { target } : {}),
+		...(connection ? { connection } : {}),
 		...(model ? { model } : {}),
 		...(thinkingLevel ? { thinkingLevel } : {}),
 		error: null,
@@ -268,10 +268,10 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 			...(useModel
 				? {
 						generate: modelBootstrapGenerate({
-							...(parsed.target
+							...(parsed.connection
 								? {
 										route: {
-											target: parsed.target,
+											connection: parsed.connection,
 											...(parsed.model ? { model: parsed.model } : {}),
 											...(parsed.thinkingLevel ? { thinkingLevel: parsed.thinkingLevel } : {}),
 										},

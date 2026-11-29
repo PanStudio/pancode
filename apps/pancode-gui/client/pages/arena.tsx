@@ -432,7 +432,7 @@ function NewMatch({
 	const [draft, setDraft] = useState(emptyDraft);
 	const [operationId, setOperationId] = useState<string | null>(null);
 	const operation = useOperation(client, operationId);
-	const targets = useQuery({
+	const connections = useQuery({
 		meta: { errorSurface: "inline" },
 		...connectionsQuery(client, workspaceId),
 	});
@@ -482,9 +482,11 @@ function NewMatch({
 			</label>
 			<fieldset disabled={running}>
 				<legend>Contenders</legend>
-				{targets.error && <p className="arena-error">Connections could not be read: {problemText(targets.error)}</p>}
+				{connections.error && (
+					<p className="arena-error">Connections could not be read: {problemText(connections.error)}</p>
+				)}
 				{draft.contenders.map((contender, index) => {
-					const target = targets.data?.connections.find((item) => item.id === contender.connection);
+					const connection = connections.data?.connections.find((item) => item.id === contender.connection);
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: rows are positional slots, not records.
 						<div className="arena-new__contender" key={index}>
@@ -493,7 +495,7 @@ function NewMatch({
 								aria-label={`Contender ${index + 1} connection`}
 								value={contender.connection}
 								onChange={(event) => {
-									const next = targets.data?.connections.find((item) => item.id === event.target.value);
+									const next = connections.data?.connections.find((item) => item.id === event.target.value);
 									setContender(index, {
 										connection: event.target.value,
 										model: next?.defaultModel ?? next?.models[0] ?? "",
@@ -501,7 +503,7 @@ function NewMatch({
 								}}
 							>
 								<option value="">Pick a connection</option>
-								{targets.data?.connections.map((item) => (
+								{connections.data?.connections.map((item) => (
 									<option key={item.id} value={item.id}>
 										{item.id}
 									</option>
@@ -515,7 +517,7 @@ function NewMatch({
 								onChange={(event) => setContender(index, { model: event.target.value.trim() })}
 							/>
 							<datalist id={`arena-models-${index}`}>
-								{target?.models.map((model) => (
+								{connection?.models.map((model) => (
 									<option key={model} value={model} />
 								))}
 							</datalist>

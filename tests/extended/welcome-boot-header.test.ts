@@ -72,7 +72,7 @@ function health(status: string, lastError: string | null = null, latencyMs: numb
 
 function status(over: Record<string, unknown> = {}): unknown {
 	return {
-		target: { id: "dynamo", defaultModel: "qwen3.8-27b", runtime: "lmstudio", wireModels: [] },
+		connection: { id: "dynamo", defaultModel: "qwen3.8-27b", runtime: "lmstudio", wireModels: [] },
 		runtime: { id: "lmstudio" },
 		available: true,
 		reason: "configured",
@@ -232,7 +232,7 @@ test("a configured but unprobed target is neither ready nor unavailable", () => 
 test("a target with no model and no default is unset, not ready", () => {
 	const lines = rows(
 		banner({
-			statuses: [status({ target: { id: "dynamo", defaultModel: null, runtime: "lmstudio", wireModels: [] } })],
+			statuses: [status({ connection: { id: "dynamo", defaultModel: null, runtime: "lmstudio", wireModels: [] } })],
 			model: undefined,
 		}),
 		80,
@@ -249,7 +249,9 @@ test("no target and no model names the route, not the context", () => {
 
 test("a target id absent from the list directs the operator to route settings", () => {
 	const lines = rows(
-		banner({ statuses: [status({ target: { id: "other", defaultModel: "m", runtime: "lmstudio", wireModels: [] } })] }),
+		banner({
+			statuses: [status({ connection: { id: "other", defaultModel: "m", runtime: "lmstudio", wireModels: [] } })],
+		}),
 		80,
 	);
 	ok(actionLine(lines).includes("/config repairs the route"), actionLine(lines));
@@ -381,7 +383,7 @@ const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 		{
 			statuses: [
 				status({
-					target: {
+					connection: {
 						id: "hpc-gateway-北京-cluster",
 						defaultModel: "deepseek-ai/DeepSeek-Coder-V2.5-Instruct-0724-fp8-长上下文",
 						runtime: "openai-completions",
@@ -400,7 +402,9 @@ const GEOMETRY_CASES: Array<[string, BannerOptions]> = [
 	[
 		"emoji-combining",
 		{
-			statuses: [status({ target: { id: "lab-🧪", defaultModel: "modél-👩‍🔬-v2", runtime: "lmstudio", wireModels: [] } })],
+			statuses: [
+				status({ connection: { id: "lab-🧪", defaultModel: "modél-👩‍🔬-v2", runtime: "lmstudio", wireModels: [] } }),
+			],
 			target: "lab-🧪",
 			model: "modél-👩‍🔬-v2",
 			workspace: workspace({ cwd: "/tmp/projécts/🧬-genome-🔬-pipeline", branch: "main-🚀" }),
@@ -1192,14 +1196,14 @@ test("first boot stacks PAN over CODE beside the facts at every tier, with no se
 					firstBoot: true,
 					cwd: "/tmp/work/pancode",
 					workspace: workspace() as never,
-					targetLabel: "dynamo",
+					connectionLabel: "dynamo",
 					modelLabel: "qwen3.8-27b",
 					route: "ready",
 					routeReason: null,
 					projectContext: "ok",
 					submitKeyLabel: null,
 					autonomy: "default",
-					targets: "",
+					connections: "",
 					fleet: "",
 					quota: null,
 				},
@@ -1246,14 +1250,14 @@ for (const width of [60, 80, 106, 160]) {
 			{
 				cwd: "/home/operator/projects/tinyjs",
 				workspace: workspace({ cwd: "/home/operator/projects/tinyjs" }) as never,
-				targetLabel: "openai-codex",
+				connectionLabel: "openai-codex",
 				modelLabel: "gpt-6-luna",
 				route: "ready",
 				routeReason: null,
 				projectContext: "ok",
 				submitKeyLabel: null,
 				autonomy: "default",
-				targets: "",
+				connections: "",
 				fleet: "",
 				quota: null,
 			},

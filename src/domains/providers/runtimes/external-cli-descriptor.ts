@@ -40,7 +40,7 @@ export interface CliRuntimeRecipe {
 	/** The CLI's read-only mode is an OS sandbox (see RuntimeDescriptor.readOnlySandbox). */
 	readOnlySandbox?: "os";
 	repositoryInstructions?: RepositoryInstructionFiles;
-	probe?: (target: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>;
+	probe?: (connection: ConnectionDescriptor, ctx: ProbeContext) => Promise<ProbeResult>;
 }
 
 /** Small PanCode descriptor factory; each CLI still owns its parser and authority mapping. */
@@ -96,9 +96,9 @@ export function createExternalCliRuntime(recipe: CliRuntimeRecipe): RuntimeDescr
 			generatingRetry: "forbidden",
 		},
 		probe,
-		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeCatalogBackedModel({
-				target,
+				connection,
 				wireModelId,
 				kb,
 				defaultCapabilities: opaqueCliCapabilities,

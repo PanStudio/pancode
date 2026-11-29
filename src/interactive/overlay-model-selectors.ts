@@ -41,15 +41,15 @@ export interface OverlayModelSelectorsDeps {
 	commitSetting?: (id: string, next: PancodeSettings, scope: "session" | "project" | "global") => unknown;
 	/** Settings shows which layer set each value when the host can say. */
 	settingOrigin?: (path: string) => SettingValueOrigin;
-	onSelectModel?: (ref: { target: string; model: string }, scope: ModelScopeChoice) => void;
+	onSelectModel?: (ref: { connection: string; model: string }, scope: ModelScopeChoice) => void;
 	/** A pick made during a turn takes effect on the next one, which the confirmation has to say. */
 	isTurnInFlight?: () => boolean;
 	/** What the next request would resend of this session, null or zero when it has no history yet. */
 	historyTokens?: () => number | null;
-	routeLeavesCache?: (route: { target: string; model: string }) => boolean;
+	routeLeavesCache?: (route: { connection: string; model: string }) => boolean;
 	/** What the running turn is waiting on, read live: it decides whether a pick moves the request. */
 	routeMoveWait?: () => RouteMoveWait;
-	routeMoveFit?: (route: { target: string; model: string }) => RouteMoveFit;
+	routeMoveFit?: (route: { connection: string; model: string }) => RouteMoveFit;
 	/** Called once the pick is applied. Sends the waiting request to the new route if it can still go. */
 	moveWaitingRequest?: () => RouteMoveResult;
 	/** Applied with the chosen scope when the swap named a thinking level. */
@@ -59,7 +59,7 @@ export interface OverlayModelSelectorsDeps {
 	/** Settings → Targets shows this process's dispatch breaker state per route. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Settings → Targets "connect" runs the auth flow over the open settings overlay. */
-	connectTarget?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
+	connectConnection?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
 	/** Settings → Advanced offers detected agents on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;
 	openModelOverlay?: typeof openModelOverlay;
@@ -139,7 +139,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		// line was never shown.
 		const failure = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 		try {
-			deps.onSelectModel?.({ target: ref.target, model: ref.model }, scope);
+			deps.onSelectModel?.({ connection: ref.connection, model: ref.model }, scope);
 		} catch (error) {
 			deps.notify("error", `model unchanged: ${swap} was not applied: ${failure(error)}`);
 			deps.refreshFooter();
@@ -163,10 +163,11 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				: scope === "project"
 					? `active and saved for this project: ${swap}${timing}`
 					: `active this session: ${swap}${timing}`;
-		const down = deps.providers.list().find((status) => status.target.id === ref.target)?.health.status === "down";
+		const down =
+			deps.providers.list().find((status) => status.connection.id === ref.connection)?.health.status === "down";
 		const runtime = resolveModelRuntimeCapabilitiesForProviders(
 			deps.providers,
-			ref.target,
+			ref.connection,
 			ref.model,
 			deps.getSettings?.().chat?.thinkingLevel ?? "off",
 		);
@@ -181,7 +182,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		deps.notify(
 			down ? "warning" : "success",
 			facts.filter(Boolean).join(` ${GLYPH.sep} `),
-			routeAppliedNoticeKey(ref.target, ref.model),
+			routeAppliedNoticeKey(ref.connection, ref.model),
 		);
 		deps.refreshFooter();
 	};
@@ -208,17 +209,17 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			},
 			onSave: (ref) => {
 				deps.closeOverlay();
-				openModelScopeState(ref, () => openModelOverlayState(`${ref.target}/${ref.model}`), true);
+				openModelScopeState(ref, () => openModelOverlayState(`${ref.connection}/${ref.model}`), true);
 			},
 			switchCost: (ref) => {
-				const key = `${ref.target}/${ref.model}`;
+				const key = `${ref.connection}/${ref.model}`;
 				if (!switchCosts.has(key)) switchCosts.set(key, routeSwitchCost(history, deps.routeLeavesCache?.(ref) ?? false));
 				return switchCosts.get(key) ?? null;
 			},
 			onToggleFavorite: (ref, favorite) => {
 				if (!deps.getSettings || !deps.writeSettings) return;
 				const next = structuredClone(deps.getSettings()) as PancodeSettings;
-				const value = `${ref.target}/${ref.model}`;
+				const value = `${ref.connection}/${ref.model}`;
 				const current = new Set(next.chat.modelPicker?.favorites ?? []);
 				if (favorite) current.add(value);
 				else current.delete(value);
@@ -239,20 +240,26 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		deps.transitions.state = "model-scope";
 		// Sized once: nothing grows the context while a request waits, and the frame loop must not re-estimate it.
 		const fit =
-			deps.routeMoveWait?.() !== "idle" ? deps.routeMoveFit?.({ target: ref.target, model: ref.model }) : undefined;
+			deps.routeMoveWait?.() !== "idle"
+				? deps.routeMoveFit?.({ connection: ref.connection, model: ref.model })
+				: undefined;
 		const switchCost = routeSwitchCost(
 			deps.historyTokens?.(),
-			deps.routeLeavesCache?.({ target: ref.target, model: ref.model }) ?? false,
+			deps.routeLeavesCache?.({ connection: ref.connection, model: ref.model }) ?? false,
 		);
-		const status = deps.providers.list().find((entry) => entry.target.id === ref.target);
+		const status = deps.providers.list().find((entry) => entry.connection.id === ref.connection);
 		const residency = status
-			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.target)
+			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.connection)
 			: null;
 		const live = deps.getSettings?.()?.chat;
-		const liveTarget = live?.connection?.trim() ?? "";
+		const liveConnection = live?.connection?.trim() ?? "";
 		const liveModel = live?.model?.trim() ?? "";
 		const current =
-			liveTarget.length === 0 ? null : liveModel.length === 0 ? liveTarget : `${liveTarget} ${GLYPH.sep} ${liveModel}`;
+			liveConnection.length === 0
+				? null
+				: liveModel.length === 0
+					? liveConnection
+					: `${liveConnection} ${GLYPH.sep} ${liveModel}`;
 		deps.transitions.handle = openModelScope(deps.tui, {
 			ref,
 			...(saveOnly ? { saveOnly } : {}),
@@ -292,7 +299,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			...(rowId ? { rowId } : {}),
 			...(deps.getFleetNodes ? { getFleetNodes: deps.getFleetNodes } : {}),
 			...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
-			...(deps.connectTarget ? { connectTarget: deps.connectTarget } : {}),
+			...(deps.connectConnection ? { connectConnection: deps.connectConnection } : {}),
 			...(deps.getInteropProposals ? { getInteropProposals: deps.getInteropProposals } : {}),
 			...(deps.settingOrigin ? { settingOrigin: deps.settingOrigin } : {}),
 			writeSettings: (next) => {

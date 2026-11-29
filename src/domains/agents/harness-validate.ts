@@ -72,7 +72,7 @@ export interface HarnessInput {
 	/** Skill roots whose files are the operator's to fix: the user and project skill directories. */
 	ownedSkillRoots: ReadonlyArray<string>;
 	localSettings: HarnessLocalSettings | null;
-	targets: ReadonlyArray<{ id: string; wireModels?: ReadonlyArray<string> }>;
+	connections: ReadonlyArray<{ id: string; wireModels?: ReadonlyArray<string> }>;
 	/** Every `fleet.profiles` key a binding may name, effective layers plus the local file's own. */
 	profileNames: ReadonlyArray<string>;
 	externalAgentIds: ReadonlyArray<string>;
@@ -399,13 +399,13 @@ function modelIssue(
 	input: HarnessInput,
 ): HarnessIssue | null {
 	if (typeof model !== "string" || model.trim().length === 0) return null;
-	const target = input.targets.find((entry) => entry.id === connectionId);
-	if (target === undefined || target.wireModels === undefined || target.wireModels.length === 0) return null;
-	if (target.wireModels.includes(model)) return null;
+	const connection = input.connections.find((entry) => entry.id === connectionId);
+	if (connection === undefined || connection.wireModels === undefined || connection.wireModels.length === 0) return null;
+	if (connection.wireModels.includes(model)) return null;
 	return {
 		file,
 		field,
-		message: `names model '${model}', which connection '${connectionId}' does not list${suggestion(model, target.wireModels)}; its recorded models are ${listOf(target.wireModels)}`,
+		message: `names model '${model}', which connection '${connectionId}' does not list${suggestion(model, connection.wireModels)}; its recorded models are ${listOf(connection.wireModels)}`,
 	};
 }
 
@@ -416,7 +416,7 @@ function settingsIssues(input: HarnessInput): HarnessIssue[] {
 	const issues: HarnessIssue[] = local.layerIssues.map((issue) => ({ file, field: issue.path, message: issue.message }));
 	if (!isRecord(local.blob) || !isRecord(local.blob.fleet)) return issues;
 	const fleet = local.blob.fleet;
-	const connectionIds = input.targets.map((target) => target.id);
+	const connectionIds = input.connections.map((connection) => connection.id);
 	if (isRecord(fleet.profiles)) {
 		for (const [name, profile] of Object.entries(fleet.profiles)) {
 			if (!isRecord(profile)) continue;
@@ -669,7 +669,7 @@ export function collectHarnessInput(workspaceRoot: string, options: CollectHarne
 			...(configDir === null ? [] : [path.join(configDir, "skills")]),
 		],
 		localSettings,
-		targets: layered?.settings.connections ?? [],
+		connections: layered?.settings.connections ?? [],
 		profileNames: [...new Set([...Object.keys(layered?.settings.fleet.profiles ?? {}), ...localProfileNames])],
 		externalAgentIds: layered?.settings.integrations.externalAgents.entries.map((agent) => agent.id) ?? [],
 		packageScripts: readPackageScripts(workspaceRoot),

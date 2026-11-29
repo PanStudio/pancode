@@ -41,9 +41,9 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	 */
 	const announcedResolutionWarnings = new Set<string>();
 
-	const readTarget = (route?: { target: string; model: string }): ChatLoopConnection | null => {
+	const readTarget = (route?: { connection: string; model: string }): ChatLoopConnection | null => {
 		const settings = deps.getSettings();
-		const connectionId = (route?.target ?? settings.chat.connection)?.trim();
+		const connectionId = (route?.connection ?? settings.chat.connection)?.trim();
 		const wireModelId = (route?.model ?? settings.chat.model)?.trim();
 		if (!connectionId || !wireModelId) return null;
 		const resolved = resolveRuntimeConnection(deps.providers, {
@@ -67,8 +67,8 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			if (announcedResolutionWarnings.has(key)) continue;
 			announcedResolutionWarnings.add(key);
 			deps.emitFooterNotice(
-				resolved.target.modelRuntime.request.undeliverableChatTemplateKwargs?.declaredUnsupported ? "info" : "warning",
-				`${resolved.target.runtime.id} ignores custom template options; continuing.`,
+				resolved.connection.modelRuntime.request.undeliverableChatTemplateKwargs?.declaredUnsupported ? "info" : "warning",
+				`${resolved.connection.runtime.id} ignores custom template options; continuing.`,
 				key,
 			);
 		}
@@ -79,7 +79,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		// The TUI's thinking indicator owns coercion facts; other surfaces retain their notice.
 		for (const message of runtimeResolutionWarningsBesideThinkingNotice(
 			resolved.diagnostics.filter((entry) => entry.code !== "chat-template-kwargs-undeliverable"),
-			resolved.target.modelRuntime.thinking.notice,
+			resolved.connection.modelRuntime.thinking.notice,
 		)) {
 			const key = `${connectionId}|${wireModelId}|${message}`;
 			if (announcedResolutionWarnings.has(key)) continue;
@@ -87,10 +87,10 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			deps.emitNotice(`[PanCode] ${message}`, "info", routeStatus.has(message) ? HOST_STATUS_NOTICE_KEY : undefined);
 		}
 		return {
-			target: resolved.target.target,
-			runtime: resolved.target.runtime,
-			wireModelId: resolved.target.wireModelId,
-			runtimeResolution: resolved.target,
+			connection: resolved.connection.connection,
+			runtime: resolved.connection.runtime,
+			wireModelId: resolved.connection.wireModelId,
+			runtimeResolution: resolved.connection,
 		};
 	};
 
@@ -119,11 +119,11 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		const connectionId = settings.chat.connection?.trim();
 		const wireModelId = settings.chat.model?.trim();
 		if (!connectionId || !wireModelId) return;
-		const target = deps.providers.getConnection(connectionId);
-		if (!target) return;
-		const runtimeDesc = deps.providers.getRuntime(target.runtime);
+		const connection = deps.providers.getConnection(connectionId);
+		if (!connection) return;
+		const runtimeDesc = deps.providers.getRuntime(connection.runtime);
 		if (!runtimeDesc || (runtimeDesc.tier === "cloud" && typeof runtimeDesc.probeServingWindows !== "function")) return;
-		const key = JSON.stringify([connectionId, wireModelId, target]);
+		const key = JSON.stringify([connectionId, wireModelId, connection]);
 		const inFlight = targetProbesInFlight.get(key);
 		if (inFlight) {
 			await inFlight;
@@ -179,7 +179,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		const key = JSON.stringify([connectionId, modelId]);
 		if (settledModelOffers.has(key)) return null;
 		const held = modelOfferForStatus(
-			deps.providers.list().find((status) => status.target.id === connectionId),
+			deps.providers.list().find((status) => status.connection.id === connectionId),
 			modelId,
 		);
 		const runtime = deps.providers.getRuntime(deps.providers.getConnection(connectionId)?.runtime ?? "");
@@ -215,29 +215,29 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		deps.emitNotice(notice.message, "info", HOST_STATUS_NOTICE_KEY);
 	};
 
-	const synthesizeModel = (target: ChatLoopConnection): EngineModel => {
+	const synthesizeModel = (connection: ChatLoopConnection): EngineModel => {
 		const { model, runtimeResolution } = synthesizeConnectionModel(
-			target.runtimeResolution,
+			connection.runtimeResolution,
 			deps.providers.knowledgeBase,
 		);
-		target.runtimeResolution = runtimeResolution;
+		connection.runtimeResolution = runtimeResolution;
 		return model;
 	};
 
-	const ensureReasoningProbe = (target: ChatLoopConnection): void => {
-		if (deps.providers.getDetectedReasoning(target.target.id, target.wireModelId) !== null) return;
+	const ensureReasoningProbe = (connection: ChatLoopConnection): void => {
+		if (deps.providers.getDetectedReasoning(connection.connection.id, connection.wireModelId) !== null) return;
 		void deps.providers
-			.probeReasoningForModel(target.target.id, target.wireModelId)
+			.probeReasoningForModel(connection.connection.id, connection.wireModelId)
 			.then((reasoning) => {
 				if (
 					reasoning !== null &&
 					state.runtime &&
-					state.runtime.connectionId === target.target.id &&
-					state.runtime.wireModelId === target.wireModelId
+					state.runtime.connectionId === connection.connection.id &&
+					state.runtime.wireModelId === connection.wireModelId
 				) {
 					const refreshed = resolveRuntimeConnection(deps.providers, {
-						connectionId: target.target.id,
-						wireModelId: target.wireModelId,
+						connectionId: connection.connection.id,
+						wireModelId: connection.wireModelId,
 						requestedThinkingLevel: deps.getSettings().chat.thinkingLevel ?? "off",
 						use: "orchestrator",
 						requireTools: false,
@@ -246,8 +246,8 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 					if (!refreshed.ok) return;
 					const liveModel = state.runtime.agent.state.model;
 					const runtimeResolution = liveModel
-						? refineRuntimeConnectionWithModelHints(refreshed.target, liveModel, deps.providers.knowledgeBase)
-						: refreshed.target;
+						? refineRuntimeConnectionWithModelHints(refreshed.connection, liveModel, deps.providers.knowledgeBase)
+						: refreshed.connection;
 					if (liveModel) applyModelCapabilityPatch(liveModel, runtimeResolution.capabilities);
 					state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
 					state.runtime.runtimeResolution = runtimeResolution;
@@ -285,36 +285,36 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	};
 
 	const previewRoute: TurnRuntime["previewRoute"] = (route) => {
-		const target = readTarget(route);
-		return target ? { target, model: synthesizeModel(target) } : null;
+		const connection = readTarget(route);
+		return connection ? { connection, model: synthesizeModel(connection) } : null;
 	};
 
-	const rebindRoute: TurnRuntime["rebindRoute"] = (target) => {
+	const rebindRoute: TurnRuntime["rebindRoute"] = (connection) => {
 		const runtime = state.runtime;
 		if (!runtime) return;
 		// Between turns another target gets a new agent. Mid-turn the submit and the ladder hold this one, and nothing it
 		// keeps is the route's own: Pi reads model, thinking, tools and messages from state at each run, and the closures
 		// above read the route through `localRuntime`.
-		const crossed = runtime.connectionId !== target.target.id || runtime.runtimeId !== target.runtime.id;
-		const nextModel = synthesizeModel(target);
+		const crossed = runtime.connectionId !== connection.connection.id || runtime.runtimeId !== connection.runtime.id;
+		const nextModel = synthesizeModel(connection);
 		if (crossed) {
 			rt.cleanupSessionResources(runtime.agent.sessionId);
-			const gatewaySession = target.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
+			const gatewaySession = connection.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
 			if (gatewaySession !== undefined) runtime.agent.sessionId = gatewaySession;
 			else delete runtime.agent.sessionId;
 		}
 		runtime.agent.state.model = nextModel;
-		runtime.agent.state.thinkingLevel = target.runtimeResolution.effectiveThinkingLevel;
-		runtime.connectionId = target.target.id;
-		runtime.runtimeId = target.runtime.id;
-		runtime.wireModelId = target.wireModelId;
-		runtime.runtimeResolution = target.runtimeResolution;
+		runtime.agent.state.thinkingLevel = connection.runtimeResolution.effectiveThinkingLevel;
+		runtime.connectionId = connection.connection.id;
+		runtime.runtimeId = connection.runtime.id;
+		runtime.wireModelId = connection.wireModelId;
+		runtime.runtimeResolution = connection.runtimeResolution;
 		delete runtime.lastAuthResolution;
 		delete runtime.lastProviderStatus;
-		rt.runtimeTargetSettings = JSON.stringify(target.target);
-		emitThinkingClampNotice(target.runtimeResolution);
-		persistence.appendModelChangeEntry(target);
-		ensureReasoningProbe(target);
+		rt.runtimeTargetSettings = JSON.stringify(connection.connection);
+		emitThinkingClampNotice(connection.runtimeResolution);
+		persistence.appendModelChangeEntry(connection);
+		ensureReasoningProbe(connection);
 	};
 
 	return {

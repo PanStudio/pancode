@@ -446,7 +446,7 @@ test("ACP connection probe counts a serving-window probe as a probe, as the prov
 	const providers = { auth: { statusForConnection: () => ({ available: true }) } } as unknown as ProvidersContract;
 	const status = (runtime: Record<string, unknown> | null) =>
 		({
-			target: { id: "codex", runtime: "openai-codex" },
+			connection: { id: "codex", runtime: "openai-codex" },
 			runtime: runtime === null ? null : { auth: "oauth", ...runtime },
 			available: true,
 			health: { status: "healthy" },

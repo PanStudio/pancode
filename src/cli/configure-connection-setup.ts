@@ -239,7 +239,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	const apiKeyRef =
 		runtime.auth === "api-key" && (args.apiKey || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
 			? args.apiKey
-				? connectionApiKeyRef(args.id, settings.connections)
+				? connectionApiKeyRef(args.id, settings.connections, runtime, existing)
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
 	const oauthProfile =
@@ -335,7 +335,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		const key = args.apiKey ?? (apiKeyEnv !== undefined ? process.env[apiKeyEnv] : undefined);
 		const outcome = await sendChatTest({
 			runtime,
-			target: descriptor,
+			connection: descriptor,
 			model: descriptor.defaultModel,
 			...(key !== undefined && key !== "" ? { apiKey: key } : {}),
 		});
@@ -366,21 +366,22 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		printPlaintextCredentialWarning();
 	}
 	const setWorkerDefault = args.setWorkerDefault || (args.workerProfile === undefined && args.workerModel !== undefined);
-	const applyConfiguration = (target: PancodeSettings): void => {
-		applyConnection(target, descriptor);
+	const applyConfiguration = (connection: PancodeSettings): void => {
+		applyConnection(connection, descriptor);
 		if (setOrchestrator)
-			setOrchestratorPointer(target, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
-		if (setBackground) setBackgroundPointer(target, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
+			setOrchestratorPointer(connection, descriptor, args.orchestratorModel ?? descriptor.defaultModel ?? null);
+		if (setBackground)
+			setBackgroundPointer(connection, descriptor, args.backgroundModel ?? descriptor.defaultModel ?? null);
 		if (setWorkerDefault)
-			setWorkerDefaultPointer(target, descriptor, args.workerModel ?? descriptor.defaultModel ?? null);
+			setWorkerDefaultPointer(connection, descriptor, args.workerModel ?? descriptor.defaultModel ?? null);
 		if (args.workerProfile !== undefined) {
 			setWorkerProfilePointer(
-				target,
+				connection,
 				args.workerProfile,
 				descriptor,
 				args.workerProfileModel ?? descriptor.defaultModel ?? null,
 			);
-			if (args.bindAgent !== undefined) bindAgentProfileInSettings(target, args.bindAgent, args.workerProfile);
+			if (args.bindAgent !== undefined) bindAgentProfileInSettings(connection, args.bindAgent, args.workerProfile);
 		}
 	};
 	// Apply to the local snapshot for the summary below, then persist the same
@@ -573,8 +574,8 @@ export async function runConnectionSetupInteractive(
 		: null;
 	if (existingForRuntime.length > 0) {
 		process.stdout.write(`\nExisting connections for ${runtime.id}:\n`);
-		for (const target of existingForRuntime) {
-			process.stdout.write(`  - ${target.id}${target.defaultModel ? ` (${target.defaultModel})` : ""}\n`);
+		for (const connection of existingForRuntime) {
+			process.stdout.write(`  - ${connection.id}${connection.defaultModel ? ` (${connection.defaultModel})` : ""}\n`);
 		}
 	}
 	process.stdout.write(`\nSelected runtime: ${runtime.id} (${support.summary})\n`);
@@ -677,7 +678,7 @@ export async function runConnectionSetupInteractive(
 			);
 			if (literal !== null && literal.length > 0) {
 				apiKeyLiteral = literal;
-				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections);
+				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections, runtime, existing ?? undefined);
 			}
 		} else if (normalized === "env") {
 			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";
@@ -908,11 +909,11 @@ export async function runConnectionSetupInteractive(
 		printPlaintextCredentialWarning();
 	}
 
-	const applyWizardChoice = (target: PancodeSettings): void => {
-		applyConnection(target, descriptor);
-		if (setOrchestrator) setOrchestratorPointer(target, descriptor, orchestratorModel);
-		if (setBackground) setBackgroundPointer(target, descriptor, backgroundModel);
-		if (setWorkerDefault) setWorkerDefaultPointer(target, descriptor, workerModel);
+	const applyWizardChoice = (connection: PancodeSettings): void => {
+		applyConnection(connection, descriptor);
+		if (setOrchestrator) setOrchestratorPointer(connection, descriptor, orchestratorModel);
+		if (setBackground) setBackgroundPointer(connection, descriptor, backgroundModel);
+		if (setWorkerDefault) setWorkerDefaultPointer(connection, descriptor, workerModel);
 	};
 	applyWizardChoice(settings);
 	updateSettings(applyWizardChoice);
@@ -962,9 +963,9 @@ export function runConnectionRename(oldId: string, newId: string): number {
 		return 1;
 	}
 	updateSettings((settings) => {
-		const target = settings.connections.find((e) => e.id === oldId);
-		if (!target) return;
-		target.id = newId;
+		const connection = settings.connections.find((e) => e.id === oldId);
+		if (!connection) return;
+		connection.id = newId;
 		if (settings.chat.connection === oldId) settings.chat.connection = newId;
 		if (settings.context.memory.connection === oldId) settings.context.memory.connection = newId;
 		if (settings.fleet.default.connection === oldId) settings.fleet.default.connection = newId;

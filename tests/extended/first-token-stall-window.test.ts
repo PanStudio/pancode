@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -19,8 +19,8 @@ import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/ch
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
-const target = { id: "stall-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
-const model = litellm.synthesizeModel(target, "stall-model", null) as Model<"openai-completions">;
+const connection = { id: "stall-fixture", runtime: "litellm", url: "http://fixture.invalid:4000" };
+const model = litellm.synthesizeModel(connection, "stall-model", null) as Model<"openai-completions">;
 const capabilities = {
 	chat: true,
 	tools: false,
@@ -39,11 +39,12 @@ const capabilities = {
  * slept reloads and prefills before its first token. `wedged` streams one delta
  * and then never speaks again.
  */
-function transport(mode: "cold" | "wedged", firstTokenDelayMs: number) {
+function transport(mode: Mode, firstTokenDelayMs: number) {
 	let calls = 0;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	const fetch: typeof globalThis.fetch = async (_input, init) => {
 		calls += 1;
+		const call = calls;
 		const signal = init?.signal;
 		const encoder = new TextEncoder();
 		const body = new ReadableStream<Uint8Array>({
@@ -64,6 +65,21 @@ function transport(mode: "cold" | "wedged", firstTokenDelayMs: number) {
 					},
 					{ once: true },
 				);
+				const toolDelta = (args: string) => ({
+					tool_calls: [{ index: 0, id: `call_${call}`, type: "function", function: { name: "read", arguments: args } }],
+				});
+				if (mode === "tool-then-wedged" && call === 1) {
+					send({ role: "assistant", ...toolDelta('{"path":"notes.txt"}') });
+					send({}, "tool_calls");
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+					controller.close();
+					return;
+				}
+				if (mode === "tool-then-wedged") {
+					keepAlive = setInterval(() => {}, 1000);
+					send({ role: "assistant", ...toolDelta('{"path":"no') });
+					return;
+				}
 				if (mode === "wedged") {
 					// A real open HTTP connection keeps Node alive. The fixture must
 					// do the same while the production stall watchdog is unref'd.
@@ -84,6 +100,12 @@ function transport(mode: "cold" | "wedged", firstTokenDelayMs: number) {
 	return { fetch, calls: () => calls, dispose: () => clearInterval(keepAlive) };
 }
 
+/**
+ * `tool-then-wedged` answers its first call with a `read` tool call, then
+ * streams part of the next tool call's arguments and never speaks again.
+ */
+type Mode = "cold" | "wedged" | "tool-then-wedged";
+
 /** A priced target whose session already spent past its ceiling, so every request waits at budget admission. */
 interface BudgetFixture {
 	spentUsd: number;
@@ -94,15 +116,10 @@ interface BudgetFixture {
 	providerCosted?: boolean;
 }
 
-function fixture(
-	mode: "cold" | "wedged",
-	firstTokenDelayMs = 0,
-	budget?: BudgetFixture,
-	tier: RuntimeTier = "protocol",
-) {
+function fixture(mode: Mode, firstTokenDelayMs = 0, budget?: BudgetFixture, tier: RuntimeTier = "protocol") {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
 	settings.chat.retry = {
@@ -117,7 +134,7 @@ function fixture(
 	const runtimeId = budget ? "openai-compat" : litellm.id;
 	settings.connections = [
 		{
-			...target,
+			...connection,
 			runtime: runtimeId,
 			defaultModel: model.id,
 			...(budget && !budget.providerCosted ? { pricing: { input: 1, output: 1 } } : {}),
@@ -129,7 +146,7 @@ function fixture(
 		id: runtimeId,
 		tier,
 		auth: "none",
-		defaultCapabilities: capabilities,
+		defaultCapabilities: mode === "tool-then-wedged" ? { ...capabilities, tools: true } : capabilities,
 		synthesizeModel: () => ({ ...model, contextWindow: 131072, maxTokens: 4096 }),
 		...(budget?.providerCosted ? { reportsCallCost: true as const } : {}),
 	};
@@ -155,7 +172,7 @@ function fixture(
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		bus: context.bus,
 		...(scheduling ? { scheduling } : {}),
 		...(budget?.headless ? { headless: true } : {}),
@@ -233,6 +250,29 @@ it("a stream that goes silent after its first token still aborts on the mid-stre
 		strictEqual(f.text(), "PARTIAL", "the mid-stream watchdog follows an actual first token");
 		const failure = JSON.stringify(f.events);
 		match(failure, /stream stalled: no output from stall-fixture/u);
+	} finally {
+		f.loop.dispose();
+		f.wire.dispose();
+		await f.loop.whenSettled();
+	}
+});
+
+it("a stream that goes silent inside tool-call arguments after a tool round still aborts on the mid-stream window", {
+	timeout: 20_000,
+}, async () => {
+	// The shape of a headless openai-codex run left unsettled for 23 minutes: a
+	// read round, then a tool call whose arguments stop arriving. The finished
+	// tool must not leave the watchdog suspended for the next call.
+	writeFileSync("notes.txt", "fixture notes\n");
+	// Headless and priced, as that run was: each request passes budget admission, the other suspension.
+	const f = fixture("tool-then-wedged", 0, { spentUsd: 0, ceilingUsd: 100, headless: true });
+	try {
+		await f.loop.submit("hello");
+		await f.loop.whenSettled();
+		strictEqual(f.wire.calls(), 2, "the tool round ran, then the silent call");
+		const types = f.events.map((event) => event.type);
+		ok(types.includes("tool_execution_end"), "the read round settled before the silent call");
+		match(JSON.stringify(f.events), /stream stalled: no output from stall-fixture/u);
 	} finally {
 		f.loop.dispose();
 		f.wire.dispose();

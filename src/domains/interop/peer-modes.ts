@@ -80,8 +80,8 @@ export function peerModeCapabilities(
 	}
 	if (kind.headlessRuntimeId) {
 		const connectionIds = context.configuredTargets
-			.filter((target) => target.runtime === kind.headlessRuntimeId)
-			.map((target) => target.id);
+			.filter((connection) => connection.runtime === kind.headlessRuntimeId)
+			.map((connection) => connection.id);
 		const status: PeerModeStatus = !binaryPresent || connectionIds.length === 0 ? "unavailable" : "experimental";
 		const reason = !binaryPresent
 			? `${kind.binaryNames[0] ?? kind.label} CLI is missing`

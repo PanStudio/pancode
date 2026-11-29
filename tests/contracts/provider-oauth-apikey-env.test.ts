@@ -14,12 +14,12 @@ import type { ConnectionDescriptor } from "../../src/domains/providers/types/con
 // runtime that refuses anything but OAuth and leave the target unusable. The OAuth login must take effect.
 test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth login", () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai-codex", tier: "cloud", auth: "oauth" };
-	const target = {
+	const connection = {
 		id: "codex",
 		runtime: "openai-codex",
 		auth: { apiKeyEnvVar: "CODEX_KEY" },
 	} as unknown as ConnectionDescriptor;
-	const authConnection = resolveAuthConnection(target, runtime);
+	const authConnection = resolveAuthConnection(connection, runtime);
 	strictEqual(authConnection.targetEnvVar, undefined);
 	strictEqual(authConnection.explicitEnvVar, undefined);
 	strictEqual(authConnection.providerId, "openai-codex");
@@ -27,8 +27,8 @@ test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth lo
 
 test("an api-key target keeps its apiKeyEnvVar", () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai", tier: "cloud", auth: "api-key" };
-	const target = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as ConnectionDescriptor;
-	const authConnection = resolveAuthConnection(target, runtime);
+	const connection = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as ConnectionDescriptor;
+	const authConnection = resolveAuthConnection(connection, runtime);
 	strictEqual(authConnection.targetEnvVar, "MY_KEY");
 	strictEqual(authConnection.explicitEnvVar, "MY_KEY");
 });
@@ -37,7 +37,7 @@ test("an api-key target keeps its apiKeyEnvVar", () => {
 // target of a runtime shares the runtime's slot (and `auth login` writes it), so the copy must not land there.
 test("a key stored for the desktop app is its variable's own, for two targets on one runtime", async () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai-compat", tier: "cloud", auth: "api-key" };
-	const target = (id: string, envVar?: string) =>
+	const connection = (id: string, envVar?: string) =>
 		resolveAuthConnection(
 			{
 				id,
@@ -51,19 +51,19 @@ test("a key stored for the desktop app is its variable's own, for two targets on
 	const auth = new AuthStorage(new InMemoryAuthStorageBackend());
 	try {
 		auth.setApiKey("openai-compat", "sk-login");
-		auth.storeEnvKeyCopy(target("a", "A_KEY"), "sk-a");
-		auth.storeEnvKeyCopy(target("b", "B_KEY"), "sk-b");
+		auth.storeEnvKeyCopy(connection("a", "A_KEY"), "sk-a");
+		auth.storeEnvKeyCopy(connection("b", "B_KEY"), "sk-b");
 		delete process.env.A_KEY;
 		delete process.env.B_KEY;
 
-		strictEqual((await auth.resolveForConnection(target("a", "A_KEY"))).apiKey, "sk-a");
-		strictEqual((await auth.resolveForConnection(target("b", "B_KEY"))).apiKey, "sk-b");
-		strictEqual((await auth.resolveForConnection(target("c"))).apiKey, "sk-login", "the auth login key is kept");
-		strictEqual(auth.statusForConnection(target("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
+		strictEqual((await auth.resolveForConnection(connection("a", "A_KEY"))).apiKey, "sk-a");
+		strictEqual((await auth.resolveForConnection(connection("b", "B_KEY"))).apiKey, "sk-b");
+		strictEqual((await auth.resolveForConnection(connection("c"))).apiKey, "sk-login", "the auth login key is kept");
+		strictEqual(auth.statusForConnection(connection("a", "A_KEY")).detail, "A_KEY is not set; using its stored copy");
 
 		process.env.A_KEY = "sk-a-rotated";
 		strictEqual(
-			(await auth.resolveForConnection(target("a", "A_KEY"))).apiKey,
+			(await auth.resolveForConnection(connection("a", "A_KEY"))).apiKey,
 			"sk-a-rotated",
 			"the variable comes first",
 		);

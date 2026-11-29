@@ -264,7 +264,14 @@ test("an attach whose SSH forward exits never turns ready over another listener 
 	timeout: 60_000,
 }, async (t) => {
 	const bin = await mkdtemp(join(tmpdir(), "pancode-fake-ssh-"));
-	t.after(() => rm(bin, { recursive: true, force: true }));
+	// Hooks run in registration order: the relays the fake ssh recorded in bin/pids die before bin goes.
+	t.after(async () => {
+		for (const pid of (await readFile(join(bin, "pids"), "utf8").catch(() => "")).split("\n").filter(Boolean))
+			try {
+				process.kill(Number(pid), "SIGKILL");
+			} catch {}
+		await rm(bin, { recursive: true, force: true });
+	});
 	// The node's own GUI, with the real auth, for the token the command channel hands it on stdin.
 	const nodeClients = new ClientRegistry(),
 		nodeHub = new EventHub();
@@ -317,12 +324,6 @@ if (forward === -1) {
 `,
 		{ mode: 0o700 },
 	);
-	t.after(async () => {
-		for (const pid of (await readFile(join(bin, "pids"), "utf8").catch(() => "")).split("\n").filter(Boolean))
-			try {
-				process.kill(Number(pid), "SIGKILL");
-			} catch {}
-	});
 	const endpoint: NodeEndpoint = {
 		id: "node",
 		host: "node.example",

@@ -26,14 +26,17 @@ const base: SetupConnectionFacts = { id: "t", runtime: "openai", defaultModel: "
 test("setupStatus: the three stages and every missing kind", () => {
 	const kinds = (facts: Partial<SetupConnectionFacts>, withModel = true) => {
 		const { defaultModel: _model, ...modelless } = base;
-		const status = setupStatus({ chat: { connection: "t" }, target: { ...(withModel ? base : modelless), ...facts } });
+		const status = setupStatus({
+			chat: { connection: "t" },
+			connection: { ...(withModel ? base : modelless), ...facts },
+		});
 		return status.stage === "needs" ? status.missing.map((item) => item.kind) : status.stage;
 	};
 	assert.equal(setupStatus({ chat: {} }).stage, "choose");
 	assert.equal(kinds({ credential: { available: true, provider: "openai" }, answered: true }), "ready");
 	const needs = setupStatus({
 		chat: { connection: "t" },
-		target: { ...base, credential: { available: false, provider: "openai" } },
+		connection: { ...base, credential: { available: false, provider: "openai" } },
 	});
 	assert.equal(needs.stage, "needs");
 	assert.deepEqual(
@@ -154,7 +157,10 @@ test("a chat route at an address a project chose says to define it in user setti
 	assert.equal(chatReadinessFinding(false, []).detail, `connection 'lab-gateway', model 'gpt-x'; ${sentence}`);
 	const pure = setupStatus({
 		chat: { connection: "t" },
-		target: { ...base, credential: { available: false, provider: "openai", envVariable: "LAB_KEY", projectUrl: url } },
+		connection: {
+			...base,
+			credential: { available: false, provider: "openai", envVariable: "LAB_KEY", projectUrl: url },
+		},
 	});
 	assert.deepEqual(pure.stage === "needs" && pure.missing, [
 		{ kind: "credential", target: "t", provider: "openai", projectUrl: url },

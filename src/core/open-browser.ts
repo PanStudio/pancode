@@ -38,6 +38,11 @@ function isWsl(env: NodeJS.ProcessEnv): boolean {
 	return Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
 }
 
+/** True inside an SSH session, where a browser would open on the wrong machine; the GUI and the CLI share it. */
+export function isSshSession(env: NodeJS.ProcessEnv = process.env): boolean {
+	return Boolean(env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT);
+}
+
 /**
  * Whether a browser opened here would appear in front of the operator. An SSH
  * session or a Linux box without a display opens nothing they can see, and an
@@ -47,7 +52,7 @@ export function canOpenBrowser(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
 ): boolean {
-	if (env.SSH_CONNECTION || env.SSH_TTY) return false;
+	if (isSshSession(env)) return false;
 	if (platform !== "linux") return true;
 	if (env.DISPLAY || env.WAYLAND_DISPLAY) return true;
 	return isWsl(env) && onPath("wslview", env);
@@ -103,6 +108,29 @@ export function browserEnvOpener(url: string, env: NodeJS.ProcessEnv = process.e
 }
 
 /**
+ * The command that opens `href` here, chosen without running anything: the operator's `BROWSER`, else the
+ * platform opener (wslview on WSL without a display, where xdg-open would find no desktop). Null when Windows
+ * has no absolute SystemRoot. `fromBrowserEnv` marks BROWSER, which may be the browser itself.
+ */
+export function urlOpener(
+	href: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[]; fromBrowserEnv: boolean } | null {
+	const chosen = browserEnvOpener(href, env);
+	if (chosen) return { command: chosen[0], args: chosen[1], fromBrowserEnv: true };
+	const opener: [string, string[]] | null =
+		platform === "darwin"
+			? ["open", [href]]
+			: platform === "win32"
+				? windowsUrlOpener(href, env)
+				: !env.DISPLAY && !env.WAYLAND_DISPLAY && isWsl(env)
+					? ["wslview", [href]]
+					: ["xdg-open", [href]];
+	return opener ? { command: opener[0], args: opener[1], fromBrowserEnv: false } : null;
+}
+
+/**
  * Launches `BROWSER` or the platform opener for `url`, the one opener every surface shares. Returns false when
  * this session has no local browser (an SSH session prints the URL instead) or the URL is refused.
  */
@@ -110,20 +138,11 @@ export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): 
 	const href = openableUrl(url);
 	if (!canOpenBrowser(env) || href === null) return false;
 	const platform = process.platform;
-	const opener: [string, string[]] | null =
-		browserEnvOpener(href, env) ??
-		(platform === "darwin"
-			? ["open", [href]]
-			: platform === "win32"
-				? windowsUrlOpener(href, env)
-				: !env.DISPLAY && !env.WAYLAND_DISPLAY && isWsl(env)
-					? ["wslview", [href]]
-					: ["xdg-open", [href]]);
+	const opener = urlOpener(href, env, platform);
 	if (!opener) return false;
-	const [command, args] = opener;
 	// On POSIX/WSL, run browser openers from / so deep Linux directories cannot
 	// exceed Windows MAX_PATH when wslview or xdg-open invokes Windows interop.
-	return launchDetached(command, args, {
+	return launchDetached(opener.command, opener.args, {
 		source: env,
 		passThrough: OPENER_SESSION_ENV,
 		...(platform !== "win32" ? { cwd: "/" } : {}),

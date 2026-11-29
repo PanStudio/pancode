@@ -107,10 +107,10 @@ const answer = (text: string, stopReason: "stop" | "length" = "stop") => ({
 });
 
 /** One cloud target, `fixture`, whose model `chat` streams from the faux provider. Its url can move. */
-function fixtureRoutes(compat?: object): { faux: Faux; providers: ProvidersContract; target: { url: string } } {
+function fixtureRoutes(compat?: object): { faux: Faux; providers: ProvidersContract; connection: { url: string } } {
 	const faux = registerEngineFauxProvider({ api: "ext-services-fixture", models: [{ id: "chat" }], tokensPerSecond: 0 });
 	const capabilities = { chat: true, tools: false, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
-	const target = { id: "fixture", runtime: "fixture", url: "https://fixture.invalid/v1", defaultModel: "chat" };
+	const connection = { id: "fixture", runtime: "fixture", url: "https://fixture.invalid/v1", defaultModel: "chat" };
 	const runtime = {
 		id: "fixture",
 		displayName: "Fixture",
@@ -123,9 +123,9 @@ function fixtureRoutes(compat?: object): { faux: Faux; providers: ProvidersContr
 	} as unknown as RuntimeDescriptor;
 	const providers = {
 		list: () => [
-			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
+			{ connection, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getConnection: (id: string) => (id === target.id ? target : undefined),
+		getConnection: (id: string) => (id === connection.id ? connection : undefined),
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -139,7 +139,7 @@ function fixtureRoutes(compat?: object): { faux: Faux; providers: ProvidersContr
 			}),
 		},
 	} as unknown as ProvidersContract;
-	return { faux, providers, target };
+	return { faux, providers, connection };
 }
 
 const services = (extra: Record<string, unknown> = {}) => ({
@@ -162,9 +162,9 @@ function binding(workspace: string, overrides: Partial<ExtensionServiceBinding> 
 
 /** The assignment the operator made while `target` resolved where it does now. */
 function assignedNow(routes: ReturnType<typeof fixtureRoutes>): NonNullable<ExtensionHostServicesDeps["assignment"]> {
-	const target = routes.providers.getConnection("fixture");
-	ok(target);
-	const endpoint = modelEndpointKey(target, "chat");
+	const connection = routes.providers.getConnection("fixture");
+	ok(connection);
+	const endpoint = modelEndpointKey(connection, "chat");
 	ok(endpoint);
 	const assignment = { connection: "fixture", model: "chat", endpoint, assignedAt: "2026-01-01T00:00:00Z" };
 	return () => assignment;
@@ -262,9 +262,9 @@ test("a route that moved since the operator approved it needs approval again", a
 	const env = await isolatePancodeEnv("pancode-ext-services-");
 	t.after(() => env.restore());
 	const routes = fixtureRoutes();
-	const { faux, providers, target } = routes;
+	const { faux, providers, connection } = routes;
 	const host = createExtensionHostServices({ providers, assignment: assignedNow(routes) });
-	target.url = "https://elsewhere.invalid/v1";
+	connection.url = "https://elsewhere.invalid/v1";
 	await rejects(
 		host.complete?.(binding(env.dir), ask("hi"), live()) ?? Promise.resolve(),
 		/approval needed again: fixture\/chat now resolves to .*elsewhere.*; run pancode extensions services scribe/u,

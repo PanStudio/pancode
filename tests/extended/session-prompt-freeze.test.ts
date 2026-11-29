@@ -204,11 +204,11 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				...(options.policyUpdates ? { compat: { supportsMidConvoSystemMessages: true } } : {}),
 			}),
 		} as unknown as RuntimeDescriptor;
-		const target = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
+		const connection = { id: "chat-target", runtime: "fixture", url: "https://chat.invalid/v1", defaultModel: "chat" };
 		const providers = {
 			list: () => [
 				{
-					target,
+					connection,
 					runtime,
 					available: true,
 					capabilities,
@@ -217,12 +217,12 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 					probeCapabilities: null,
 				},
 			],
-			getConnection: () => target,
+			getConnection: () => connection,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => false,
 		} as unknown as ProvidersContract;
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.connection = target.id;
+		settings.chat.connection = connection.id;
 		settings.chat.model = "chat";
 		settings.chat.thinkingLevel = "off";
 		settings.chat.prewarm = false;
@@ -230,7 +230,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 		// A posture update is committed against the persisted user turn, so that path needs a session.
 		const state =
 			options.resume?.state ??
-			(options.autonomy ? startSession({ cwd: process.cwd(), target: target.id, model: "chat" }) : undefined);
+			(options.autonomy ? startSession({ cwd: process.cwd(), target: connection.id, model: "chat" }) : undefined);
 		let leaf: string | null = options.resume?.leaf ?? null;
 		const session = state
 			? ({
@@ -254,7 +254,7 @@ describe("frozen session prompt across mid-session changes", { concurrency: fals
 				registerHook: () => {},
 				runHook: () => ({ effects: [], ruleIds: [] }),
 			} as unknown as MiddlewareContract,
-			knownTargets: () => new Set([target.id]),
+			knownTargets: () => new Set([connection.id]),
 			createAgent: (options) => createEngineAgent(options),
 			prompts,
 			getMemorySection: () => memory.section,

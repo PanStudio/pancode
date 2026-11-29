@@ -102,8 +102,8 @@ export interface ChatPanelScope {
 	 * not of the resume.
 	 */
 	replayStampMs: number | undefined;
-	replayTarget: string | null;
-	readonly messageTarget: () => string | null;
+	replayConnection: string | null;
+	readonly messageConnection: () => string | null;
 	/** The model the newest assistant message came from: the requester of the calls that follow it. */
 	requestingModel: string | undefined;
 	readonly stamp: () => number;

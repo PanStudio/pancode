@@ -325,16 +325,19 @@ async function resolveInitialBootRoute(params: {
 		}
 		const selected = resolveModelReference(
 			routeRequest.model,
-			routeRequest.target === undefined
+			routeRequest.connection === undefined
 				? providers
-				: { ...providers, list: () => providers.list().filter((status) => status.target.id === routeRequest.target) },
+				: {
+						...providers,
+						list: () => providers.list().filter((status) => status.connection.id === routeRequest.connection),
+					},
 			{
 				use: "chat",
 				...(initialRoutingSettings.chat.connection ? { preferTarget: initialRoutingSettings.chat.connection } : {}),
 			},
 		);
 		if (selected.ref) {
-			initialRoutingSettings.chat.connection = selected.ref.target;
+			initialRoutingSettings.chat.connection = selected.ref.connection;
 			initialRoutingSettings.chat.model = selected.ref.model;
 			if (options.headless?.thinking === undefined && selected.ref.thinkingLevel) {
 				initialRoutingSettings.chat.thinkingLevel = selected.ref.thinkingLevel;
@@ -687,7 +690,8 @@ async function runBootRuntime(
 	seams: BootPipelineSeams,
 	cells: BootPipelineCells,
 ): Promise<{ kind: "exit"; result: BootResult } | { kind: "surface"; surface: BootSurfaceInput }> {
-	const { bootStderr, bus, capabilityGate, recordBoot, termination, timer, worktreeRecovery } = preamble;
+	const { bootPhaseBoundary, bootStderr, bus, capabilityGate, recordBoot, termination, timer, worktreeRecovery } =
+		preamble;
 	const {
 		acpMode,
 		autonomy,
@@ -708,6 +712,8 @@ async function runBootRuntime(
 		telemetry,
 	} = foundation;
 
+	// The runtime wiring starts on its own loop turn, after the foundation's.
+	await bootPhaseBoundary?.();
 	// The effective view has to exist before anything below composes against it.
 	// `systemOne.bound()` reads it while the tool registry is assembled.
 	const routeOutcome = await resolveInitialBootRoute({ options, config, providers, bootStderr, termination, timer });
@@ -817,14 +823,14 @@ async function runBootRuntime(
 	cells.toolBootstrap = tools.toolBootstrap;
 
 	if (options.apiKey) {
-		const target = resolveConnection(providers, settings.getCurrentSettings().chat.connection);
-		const runtime = target ? providers.getRuntime(target.runtime) : null;
-		if (!target || !runtime) {
+		const connection = resolveConnection(providers, settings.getCurrentSettings().chat.connection);
+		const runtime = connection ? providers.getRuntime(connection.runtime) : null;
+		if (!connection || !runtime) {
 			bootStderr("PanCode: --api-key supplied but no active orchestrator connection could be resolved; refusing.\n");
 			await termination.shutdown(2);
 			return { kind: "exit", result: { exitCode: 2, bootTimeMs: timer.snapshot().totalMs } };
 		}
-		providers.auth.setRuntimeOverrideForConnection(target, runtime, options.apiKey);
+		providers.auth.setRuntimeOverrideForConnection(connection, runtime, options.apiKey);
 	}
 
 	const turnHooks = registerBootTurnHooks({
@@ -870,6 +876,9 @@ async function runBootRuntime(
 		},
 	});
 
+	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
+	// built application, so the loop and the application are built in the same turn.
+	await bootPhaseBoundary?.();
 	const chatBoot = startBootChat({
 		acpInterviews: domains.acpInterviews,
 		acpMode,

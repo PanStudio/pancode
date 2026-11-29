@@ -17,7 +17,8 @@
  */
 
 import type { BranchSummaryEntry } from "../../domains/session/entries.js";
-import { Markdown, type MarkdownTheme, wrapTextWithAnsi } from "../../engine/tui.js";
+import { type MarkdownTheme, wrapTextWithAnsi } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import { markdownTheme, pancodeTheme, screenTitle } from "../theme/index.js";
 import { createMermaidMarkdownTransform } from "./mermaid.js";
 

@@ -219,7 +219,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 			defaultCapabilities: capabilities,
 			synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
 		} as unknown as RuntimeDescriptor;
-		const target = {
+		const connection = {
 			id: "chat-target",
 			runtime: "fixture",
 			url: "https://chat.invalid/v1",
@@ -229,7 +229,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 		const providers = {
 			list: () => [
 				{
-					target,
+					connection,
 					runtime,
 					available: true,
 					capabilities,
@@ -238,7 +238,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 					probeCapabilities: null,
 				},
 			],
-			getConnection: () => target,
+			getConnection: () => connection,
 			getRuntime: () => runtime,
 			getDetectedReasoning: () => false,
 		} as unknown as ProvidersContract;
@@ -251,7 +251,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 			}),
 		} as unknown as MiddlewareContract;
 		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.chat.connection = target.id;
+		settings.chat.connection = connection.id;
 		settings.chat.model = "chat";
 		settings.chat.thinkingLevel = "off";
 		settings.chat.prewarm = false;
@@ -260,7 +260,7 @@ describe("turn_end effects inside one chat-loop run", () => {
 			providers,
 			middleware,
 			...(bus ? { bus } : {}),
-			knownTargets: () => new Set([target.id]),
+			knownTargets: () => new Set([connection.id]),
 			createAgent: (options) => createEngineAgent(options),
 			prompts: {
 				inputEpoch: () => 0,

@@ -292,11 +292,13 @@ export function linkedQuotaAccounts(
 ): QuotaProviders {
 	if (scope.node && scope.node !== "local") return [];
 	const owners = new Set((scope.runtimeIds ?? []).flatMap((id) => SUBSCRIPTION_RUNTIME_PROVIDER[id] ?? []));
-	const targets = new Set(scope.connectionIds ?? []);
+	const connections = new Set(scope.connectionIds ?? []);
 	return providers.filter(
 		(account) =>
 			owners.has(account.provider) ||
-			account.credentials.some((credential) => targets.has(credential) || targets.has(credential.split(":")[1] ?? "")),
+			account.credentials.some(
+				(credential) => connections.has(credential) || connections.has(credential.split(":")[1] ?? ""),
+			),
 	);
 }
 

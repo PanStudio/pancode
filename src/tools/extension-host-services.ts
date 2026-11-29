@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/sdk/extension";
 import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
+import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { samplerTemperature } from "../core/sampler-support.js";
 import { validateBlobName, validateTagName } from "../core/store-paths.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
@@ -60,6 +61,8 @@ export interface ExtensionHostServicesDeps {
 	 * assign, and a refused route asks again; without it, both refusals name the command.
 	 */
 	ask?: ExtensionServiceAsk;
+	/** `chat.retry.streamStallMs`, read per call; absent uses its default. */
+	streamStallMs?: () => number | undefined;
 }
 
 /** The ask_user overlay, as much of it as choosing a model needs. */
@@ -111,10 +114,10 @@ function resolveModelRoute(
 			resolved.diagnostics.find((entry) => entry.severity === "error")?.message ??
 				`connection ${connectionId} does not resolve model ${wireModelId}`,
 		);
-	const route = resolved.target;
+	const route = resolved.connection;
 	return {
 		route,
-		endpoint: modelEndpointKey(route.target, route.wireModelId) ?? `${route.runtimeId}:${route.connectionId}`,
+		endpoint: modelEndpointKey(route.connection, route.wireModelId) ?? `${route.runtimeId}:${route.connectionId}`,
 	};
 }
 
@@ -182,7 +185,7 @@ function journalObserver(
 	route: ResolvedRuntimeConnection,
 	onMessage: (message: unknown) => void,
 ): CallMessageObserver & { close(): void } {
-	const pricing = resolveEffectivePricing(route.target, route.runtime, route.wireModelId);
+	const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
 	let call: TelemetryCall | undefined;
 	return {
 		startAttempt(request) {
@@ -256,9 +259,9 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			const loaded = await routes;
 			const suggested = loaded
 				.list()
-				.filter((status) => status.available && status.target.defaultModel !== undefined)
+				.filter((status) => status.available && status.connection.defaultModel !== undefined)
 				.slice(0, 4)
-				.map((status) => `${status.target.id}/${status.target.defaultModel}`);
+				.map((status) => `${status.connection.id}/${status.connection.defaultModel}`);
 			const result = await ask([
 				{
 					header: "Extension model",
@@ -373,10 +376,10 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 					`${assigned.connection}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
 				);
 			const kbHit = loaded.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
-			const model = route.runtime.synthesizeModel(route.target, route.wireModelId, kbHit);
+			const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
 			const refined = refineRuntimeConnectionWithModelHints(route, model, loaded.knowledgeBase);
 			applyModelCapabilityPatch(model, refined.capabilities);
-			const auth = await resolveSideCallAuth(loaded.auth, route.target, route.runtime, LOCAL_API_KEY_FALLBACK, signal);
+			const auth = await resolveSideCallAuth(loaded.auth, route.connection, route.runtime, LOCAL_API_KEY_FALLBACK, signal);
 			signal.throwIfAborted();
 			const owner = await callOwner(deps, binding);
 			const observer = journalObserver(owner.context, refined, (message) => {
@@ -399,13 +402,17 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 					thinkingLevel: refined.effectiveThinkingLevel,
 					signal,
 					timeoutMs: COMPLETION_TIMEOUT_MS,
+					streamIdle: {
+						ms: deps.streamStallMs?.() ?? DEFAULT_SETTINGS.chat.retry.streamStallMs,
+						connectionId: assigned.connection,
+					},
 					onUsage: ({ usage, failure }) => {
 						sent = failure?.invoked !== false;
 						if (usage.unmeteredCalls === undefined)
 							reported = { tokens: usage.input + usage.output + usage.cacheRead + usage.cacheWrite };
 					},
 					...auth,
-					...(route.target.auth?.headers ? { headers: route.target.auth.headers } : {}),
+					...(route.connection.auth?.headers ? { headers: route.connection.auth.headers } : {}),
 				});
 				return {
 					text: completion.text.slice(0, RUNTIME_V2_LIMITS.completionResponseChars),

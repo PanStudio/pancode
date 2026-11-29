@@ -29,7 +29,7 @@ it("parses semantic pins, inbox operations and bounded search filters", () => {
 		).request,
 		{
 			command: "configure",
-			target: "embed",
+			connection: "embed",
 			model: "gemma",
 			assetIdentity: "sha256:pin",
 			qualify: false,
@@ -280,7 +280,7 @@ it("uses the manager bridge with preview-before-save, exact profile pins and pro
 		inboxes: [],
 	});
 	await executeSemanticRequest(
-		{ command: "configure", target: "embedding", model: "gemma", assetIdentity: "pinned", qualify: true },
+		{ command: "configure", connection: "embedding", model: "gemma", assetIdentity: "pinned", qualify: true },
 		context,
 		bridge,
 	);

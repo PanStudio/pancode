@@ -90,7 +90,7 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			runtimeId: resolution.runtimeId,
 			endpointIdentityHash: resolution.endpointIdentityHash,
 		};
-		const targets = configuredJointConnections(
+		const connections = configuredJointConnections(
 			fixedDelegation ? [] : (settings?.connections ?? []),
 			fallbackTarget,
 			endpointIdentityHash,
@@ -114,20 +114,21 @@ export function createRouteSelection(rt: DispatchRuntime) {
 				evaluations: agentCandidates.evaluations,
 				authorityBasis: req.agentSelection?.authorityBasis ?? null,
 			},
-			targets,
+			connections,
 			nodes,
 			intent: req.routingIntent ?? defaultRoutingIntent(req),
 			independenceSubject: subject === null || subject === undefined ? null : routeCorrelationFactsForRun(subject),
 			settingsFingerprint,
 			readiness: routeObserver.readinessWindow(),
-			cooldown: (target) => connectionCooldownReason(target.connectionId, target.runtimeId, target.modelId),
-			facts: (target, node) =>
+			cooldown: (connection) =>
+				connectionCooldownReason(connection.connectionId, connection.runtimeId, connection.modelId),
+			facts: (connection, node) =>
 				routeFactVerdict(
 					{
 						nodeId: node.nodeId,
-						connectionId: target.connectionId,
-						wireModelId: target.modelId,
-						endpointIdentityHash: target.endpointIdentityHash,
+						connectionId: connection.connectionId,
+						wireModelId: connection.modelId,
+						endpointIdentityHash: connection.endpointIdentityHash,
 						requireReachable: true,
 						requireRuntimeCompatible: true,
 						requireModelAvailable: true,
@@ -138,10 +139,10 @@ export function createRouteSelection(rt: DispatchRuntime) {
 					undefined,
 					{ now: now() },
 				),
-			preview: (agent, target, node) => {
+			preview: (agent, connection, node) => {
 				const candidateRequest = { ...req, agentId: agent.agentId, executionRole: agent.executionRole };
 				const probed = rt.preview.previewFixed(
-					{ ...candidateRequest, connection: target.connectionId, model: target.modelId, node: node.nodeId },
+					{ ...candidateRequest, connection: connection.connectionId, model: connection.modelId, node: node.nodeId },
 					settings,
 					checkoutRoot,
 				);

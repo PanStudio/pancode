@@ -283,7 +283,7 @@ export async function gradeAttemptResult(
 		cwd: lifecycle.cwd,
 		networkAllowed:
 			workerHasNetworkPosture(lifecycle.admission) ||
-			lifecycle.target.runtime.externalAgentLoop?.network === "externally-governed-unobserved",
+			lifecycle.connection.runtime.externalAgentLoop?.network === "externally-governed-unobserved",
 		observedRunEffects,
 		filesystem: nodeResultContractFilesystem(),
 	});

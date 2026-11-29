@@ -84,35 +84,7 @@ export function createAppStartup(scope: ApplicationScope) {
 		tui.requestRender();
 	});
 	if (unregisterReportReview) getTerminationCoordinator().onDrain(unregisterReportReview);
-	void import("../../domains/report/extension.js")
-		.then(({ startReportOfferWatcher }) => {
-			if (getTerminationCoordinator().getPhase() !== "idle") return;
-			scope.reportOffers = startReportOfferWatcher({
-				stateDir: deps.stateDir,
-				version: readPancodeVersion(),
-				sessionId: () => deps.session?.current()?.id ?? null,
-				offers: () => deps.getSettings?.().report?.offers ?? "ask",
-				turnRunning: () => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle",
-				// At yolo the operator may have walked away; an offer waits for a key pressed in the last two minutes.
-				attended: () =>
-					deps.getSettings?.().safety.autonomy !== "yolo" || Date.now() - scope.lastOperatorInputAt < REPORT_OFFER_AWAY_MS,
-				show: (candidate) => {
-					// An offer and a tip never stand after the same turn: the offer takes the tip's place.
-					for (const entry of notifications.list()) if (entry.key?.startsWith("guidance.")) notifications.dismiss(entry.id);
-					notifications.add({
-						level: "info",
-						text: candidate.text,
-						key: REPORT_OFFER_NOTICE_KEY,
-						ttlMs: REPORT_OFFER_TTL_MS,
-					});
-					tui.requestRender();
-				},
-			});
-			getTerminationCoordinator().onDrain(() => scope.reportOffers?.dispose());
-		})
-		.catch(() => {
-			// The offer is optional; a watcher that cannot load leaves the session as it was.
-		});
+	startReportOffers(scope);
 
 	const startupAbort = new AbortController();
 	// A startup that never reaches its reload must not park hook calls forever.
@@ -181,6 +153,10 @@ export function createAppStartup(scope: ApplicationScope) {
 			afterPaint(() => {
 				if (!startupAbort.signal.aborted) openResumeOverlayState();
 			});
+		if (deps.startsResumed)
+			afterPaint(() => {
+				if (!startupAbort.signal.aborted) scope.overlayLifecycle.probeBootResumeCwdState();
+			});
 		if (frame === null) return;
 		// Project agents and playbooks load without trust; a copy that replaces
 		// the operator's or a built-in one by name is said once, after paint.
@@ -200,11 +176,11 @@ export function createAppStartup(scope: ApplicationScope) {
 					if (startupAbort.signal.aborted) return;
 					const settings = deps.getSettings?.();
 					const model = settings?.chat.model;
-					const target = settings?.connections.find((entry) => entry.id === settings.chat.connection);
-					if (!model || !target) return;
-					const snapshot = readConnectionModelSnapshot(target);
+					const connection = settings?.connections.find((entry) => entry.id === settings.chat.connection);
+					if (!model || !connection) return;
+					const snapshot = readConnectionModelSnapshot(connection);
 					if (!snapshot) return;
-					const notice = newerModelNotice(target.id, model, snapshot.models, snapshot.modelCreatedAt);
+					const notice = newerModelNotice(connection.id, model, snapshot.models, snapshot.modelCreatedAt);
 					if (notice !== null) appendNotice("info", notice, busNoticeSink);
 				})
 				.catch(() => {
@@ -319,4 +295,42 @@ export function createAppStartup(scope: ApplicationScope) {
 		operatorSubscriptions,
 		startupAbort,
 	};
+}
+
+/**
+ * Starts the report-offer watcher. Its listeners go live before the loop turns again: the application can
+ * deliver an event (a domain failure at the first hydrated frame) from its next turn on.
+ */
+export function startReportOffers(scope: ApplicationScope): void {
+	void import("../../domains/report/extension.js")
+		.then(({ startReportOfferWatcher }) => {
+			if (getTerminationCoordinator().getPhase() !== "idle") return;
+			scope.reportOffers = startReportOfferWatcher({
+				stateDir: scope.deps.stateDir,
+				version: readPancodeVersion(),
+				sessionId: () => scope.deps.session?.current()?.id ?? null,
+				offers: () => scope.deps.getSettings?.().report?.offers ?? "ask",
+				turnRunning: () => scope.deps.chat.isStreaming() || scope.deps.chat.turnPreparation().phase !== "idle",
+				// At yolo the operator may have walked away; an offer waits for a key pressed in the last two minutes.
+				attended: () =>
+					scope.deps.getSettings?.().safety.autonomy !== "yolo" ||
+					Date.now() - scope.lastOperatorInputAt < REPORT_OFFER_AWAY_MS,
+				show: (candidate) => {
+					const { notifications } = scope.appPresentation;
+					// An offer and a tip never stand after the same turn: the offer takes the tip's place.
+					for (const entry of notifications.list()) if (entry.key?.startsWith("guidance.")) notifications.dismiss(entry.id);
+					notifications.add({
+						level: "info",
+						text: candidate.text,
+						key: REPORT_OFFER_NOTICE_KEY,
+						ttlMs: REPORT_OFFER_TTL_MS,
+					});
+					scope.tui.requestRender();
+				},
+			});
+			getTerminationCoordinator().onDrain(() => scope.reportOffers?.dispose());
+		})
+		.catch(() => {
+			// The offer is optional; a watcher that cannot load leaves the session as it was.
+		});
 }

@@ -26,7 +26,7 @@ export function selectableModelRow(): ModelRow {
 	const caps = { ...EMPTY_CAPABILITIES, chat: true, tools: true };
 	return {
 		value: "next-target/next-model",
-		target: "next-target",
+		connection: "next-target",
 		model: "next-model",
 		runtimeName: "Contract runtime",
 		runtimeShortName: "Contract",

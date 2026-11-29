@@ -99,7 +99,7 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	const listeners = new Set<(status: AgentStatus) => void>();
 	const unsubscribes: Array<() => void> = [];
 
-	const currentTarget = (): { connectionId: string; modelId: string } => {
+	const currentConnection = (): { connectionId: string; modelId: string } => {
 		const settings = deps.getSettings?.();
 		return {
 			connectionId: settings?.chat?.connection ?? "",
@@ -108,9 +108,9 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 	};
 
 	const isLocalRuntime = (): boolean => {
-		const connectionId = currentTarget().connectionId;
+		const connectionId = currentConnection().connectionId;
 		if (!connectionId) return false;
-		const entry = deps.providers.list().find((candidate) => candidate.target.id === connectionId);
+		const entry = deps.providers.list().find((candidate) => candidate.connection.id === connectionId);
 		return entry?.runtime?.tier === "local-native";
 	};
 
@@ -177,13 +177,13 @@ export function createStatusController(deps: StatusControllerDeps): StatusContro
 
 	const apply = (event: StatusInputEvent, force = false): void => {
 		const at = now();
-		const target = currentTarget();
+		const connection = currentConnection();
 		const prev = status;
 		const next = reduceStatus(prev, event, {
 			now: at,
 			localRuntime: isLocalRuntime(),
-			modelId: target.modelId,
-			connectionId: target.connectionId,
+			modelId: connection.modelId,
+			connectionId: connection.connectionId,
 			runId: deps.chat.getSessionId(),
 			modelRequest: deps.chat.modelRequest?.() ?? null,
 		});

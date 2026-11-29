@@ -62,29 +62,29 @@ it("does not confuse a sidecar failure with permission to send images to the mai
 
 it("binds fleet.profiles.vision to a separate llama.cpp target and fails closed when its vision flag is absent", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = {
+	const connection = {
 		id: "mini-vision",
 		runtime: "llamacpp",
 		url: "http://127.0.0.1:8081",
 		defaultModel: "MiniCPM-V-4_6-Q4_K_M.gguf",
 		capabilities: { chat: true, vision: true, contextWindow: 8192, maxTokens: 1024 },
 	};
-	settings.connections.push(target);
-	settings.fleet.profiles.vision = { connection: target.id, model: target.defaultModel, thinkingLevel: "off" };
+	settings.connections.push(connection);
+	settings.fleet.profiles.vision = { connection: connection.id, model: connection.defaultModel, thinkingLevel: "off" };
 	const providers = {
-		getConnection: (id: string) => (id === target.id ? target : null),
+		getConnection: (id: string) => (id === connection.id ? connection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,
 		list: () => [
 			{
-				target,
+				connection,
 				runtime: llamacpp,
 				available: true,
 				reason: "fixture",
 				health: { status: "healthy", lastCheckAt: null, lastError: null, latencyMs: null },
-				capabilities: { ...llamacpp.defaultCapabilities, ...target.capabilities },
-				discoveredModels: [target.defaultModel],
+				capabilities: { ...llamacpp.defaultCapabilities, ...connection.capabilities },
+				discoveredModels: [connection.defaultModel],
 			},
 		],
 	} as unknown as ProvidersContract;
@@ -100,21 +100,21 @@ it("binds fleet.profiles.vision to a separate llama.cpp target and fails closed 
 		},
 	});
 	strictEqual(sidecar.configured(), true);
-	strictEqual(sidecar.label(), target.defaultModel);
+	strictEqual(sidecar.label(), connection.defaultModel);
 	strictEqual((await sidecar.analyze([image], "Count")).answer, "one");
 	strictEqual(requests, 1);
-	target.capabilities.vision = false;
+	connection.capabilities.vision = false;
 	await rejects(sidecar.analyze([image], "Count"), /vision|image input/iu);
 	strictEqual(requests, 1);
 });
 
 it("probes an unprobed vision target once before resolving it, so a fresh headless process can use it", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "mini-vision", runtime: "llamacpp", url: "http://127.0.0.1:8081", defaultModel: "minicpm" };
-	settings.connections.push(target);
-	settings.fleet.profiles.vision = { connection: target.id, model: target.defaultModel, thinkingLevel: "off" };
+	const connection = { id: "mini-vision", runtime: "llamacpp", url: "http://127.0.0.1:8081", defaultModel: "minicpm" };
+	settings.connections.push(connection);
+	settings.fleet.profiles.vision = { connection: connection.id, model: connection.defaultModel, thinkingLevel: "off" };
 	const status = {
-		target,
+		connection,
 		runtime: llamacpp,
 		available: true,
 		reason: "fixture",
@@ -125,19 +125,19 @@ it("probes an unprobed vision target once before resolving it, so a fresh headle
 			latencyMs: null as number | null,
 		},
 		capabilities: { ...llamacpp.defaultCapabilities },
-		discoveredModels: [target.defaultModel],
+		discoveredModels: [connection.defaultModel],
 	};
 	let probes = 0;
 	let probedVision = true;
 	const providers = {
-		getConnection: (id: string) => (id === target.id ? target : null),
+		getConnection: (id: string) => (id === connection.id ? connection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,
 		list: () => [status],
 		probeConnection: async (id: string) => {
 			probes += 1;
-			strictEqual(id, target.id);
+			strictEqual(id, connection.id);
 			status.health = { status: "healthy", lastCheckAt: "2026-09-24T00:00:00.000Z", lastError: null, latencyMs: 1 };
 			status.capabilities = { ...status.capabilities, vision: probedVision };
 			return status;

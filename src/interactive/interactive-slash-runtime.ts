@@ -133,7 +133,7 @@ export interface InteractiveSlashRuntimeDeps {
 		source?: ConfigChangeSource,
 	) => void;
 	onSelectModel?: (
-		ref: { target: string; model: string },
+		ref: { connection: string; model: string },
 		scope: "session" | "project" | "global",
 		source?: ConfigChangeSource,
 	) => void;

@@ -352,9 +352,9 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	rt.runs.active.delete(envelope.id);
 	recordConnectionOutcome(
 		envelope.id,
-		lifecycle.target.target.id,
-		lifecycle.target.runtime.id,
-		lifecycle.target.wireModelId,
+		lifecycle.connection.connection.id,
+		lifecycle.connection.runtime.id,
+		lifecycle.connection.wireModelId,
 		status,
 		receipt.exitCode,
 		failureClass,

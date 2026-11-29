@@ -35,12 +35,14 @@ export function createChatLoopRouteMove(
 					? { connectionId: runtime.connectionId, wireModelId: runtime.wireModelId }
 					: (() => {
 							const resolved = turnRuntime.previewRoute();
-							return resolved ? { connectionId: resolved.target.target.id, wireModelId: resolved.target.wireModelId } : null;
+							return resolved
+								? { connectionId: resolved.connection.connection.id, wireModelId: resolved.connection.wireModelId }
+								: null;
 						})();
 				return (
 					current === null ||
-					current.connectionId !== candidate.target.target.id ||
-					current.wireModelId !== candidate.target.wireModelId
+					current.connectionId !== candidate.connection.connection.id ||
+					current.wireModelId !== candidate.connection.wireModelId
 				);
 			} catch {
 				// An unresolvable route has no cost to state; the rest of the dialog and the pick itself report it.
@@ -66,12 +68,12 @@ export function createChatLoopRouteMove(
 			}
 			const inFlight = state.runtime;
 			const alreadyStopped = state.routeMove !== null;
-			state.routeMove = candidate.target;
+			state.routeMove = candidate.connection;
 			if (wait === "retry-wait") recovery.cancelRetryCountdown();
 			else if (!alreadyStopped && inFlight) {
 				// The stall path's seam, because this is the same event to everything below it: PanCode aborted a silent call
 				// with no operator stop behind it, and the run goes on. The reason stays in the ledger for /view.
-				state.streamStallReason = `aborted to move this request to ${candidate.target.target.id}/${candidate.target.wireModelId}: no output had arrived from ${inFlight.connectionId}/${inFlight.wireModelId}`;
+				state.streamStallReason = `aborted to move this request to ${candidate.connection.connection.id}/${candidate.connection.wireModelId}: no output had arrived from ${inFlight.connectionId}/${inFlight.wireModelId}`;
 				state.streamStallStage = null;
 				turnRuntime.cancelRunWatchdog();
 				inFlight.agent.abort();

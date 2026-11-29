@@ -25,7 +25,7 @@ export type ModelScopeChoice = "session" | "project" | "global";
 
 /** The swap awaiting a destination. `thinkingLevel` is set only when the operator named one. */
 export interface PendingModelScope {
-	target: string;
+	connection: string;
 	model: string;
 	thinkingLevel?: ThinkingLevel;
 }
@@ -56,7 +56,7 @@ export interface OpenModelScopeOverlayDeps {
 /** The swap as the operator typed it, for the dialog title. */
 export function formatPendingModelScope(ref: PendingModelScope): string {
 	const thinking = ref.thinkingLevel ? ` with thinking ${ref.thinkingLevel}` : "";
-	return `${ref.target} ${GLYPH.sep} ${ref.model}${thinking}`;
+	return `${ref.connection} ${GLYPH.sep} ${ref.model}${thinking}`;
 }
 
 /** Three outcomes, least durable first, matching the settings center's order. */

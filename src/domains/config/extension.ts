@@ -47,8 +47,8 @@ export function createConfigBundle(
 	let reloadPending = false;
 	const sessionConnections = new Map<string, PancodeSettings["connections"][number]>();
 	function retainSessionConnections(settings: PancodeSettings): PancodeSettings {
-		for (const target of sessionConnections.values()) {
-			if (!settings.connections.some((saved) => saved.id === target.id)) settings.connections.push(target);
+		for (const connection of sessionConnections.values()) {
+			if (!settings.connections.some((saved) => saved.id === connection.id)) settings.connections.push(connection);
 		}
 		// `run --sandbox required` holds for the run's snapshot across reloads and saves.
 		return pinRunSettings(settings);
@@ -175,8 +175,8 @@ export function createConfigBundle(
 
 	const contract: ConfigContract = {
 		reload: onWatcherFire,
-		holdReloads(targets = []) {
-			for (const target of targets) sessionConnections.set(target.id, target);
+		holdReloads(connections = []) {
+			for (const connection of connections) sessionConnections.set(connection.id, connection);
 			reloadsHeld = true;
 		},
 		get() {

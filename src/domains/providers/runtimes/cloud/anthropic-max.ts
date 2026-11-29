@@ -135,9 +135,9 @@ const anthropicMaxRuntime = {
 		"terms of service; enable at your own discretion.",
 	defaultCapabilities,
 	probe: listAnthropicMaxModels,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

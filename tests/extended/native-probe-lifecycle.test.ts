@@ -24,7 +24,7 @@ async function server(t: TestContext, handle: (req: IncomingMessage, res: Server
 function ctx(signal?: AbortSignal, httpTimeoutMs = 2000): ProbeContext {
 	return { httpTimeoutMs, credentialsPresent: new Set(), ...(signal ? { signal } : {}) };
 }
-function target(url: string, runtime = embedRuntime.id) {
+function connection(url: string, runtime = embedRuntime.id) {
 	return { id: "fixture", runtime, url, defaultModel: "fixture-model" };
 }
 function later(res: ServerResponse, action: () => void, ms = 500) {
@@ -46,7 +46,7 @@ function recordFetch(t: TestContext): string[] {
 }
 async function embed(url: string, context = ctx()) {
 	assert.ok(embedRuntime.embed);
-	return embedRuntime.embed(target(url), ["alpha", "beta"], context);
+	return embedRuntime.embed(connection(url), ["alpha", "beta"], context);
 }
 
 for (const [runtime, path] of [
@@ -59,7 +59,7 @@ for (const [runtime, path] of [
 			else res.end("{}");
 		});
 		assert.ok(runtime.probe, `${runtime.id} must expose its capability probe`);
-		const result = await runtime.probe(target(url, runtime.id), ctx(undefined, 120));
+		const result = await runtime.probe(connection(url, runtime.id), ctx(undefined, 120));
 		assert.equal(result.ok, false);
 		assert.match(result.error ?? "", /timeout after 120ms/);
 	});
@@ -72,7 +72,7 @@ for (const [runtime, path] of [
 			} else res.end("{}");
 		});
 		assert.ok(runtime.probe, `${runtime.id} must expose its capability probe`);
-		const result = await runtime.probe(target(url, runtime.id), ctx(caller.signal));
+		const result = await runtime.probe(connection(url, runtime.id), ctx(caller.signal));
 		assert.equal(result.ok, false);
 		assert.match(result.error ?? "", /aborted by caller/);
 		assert.doesNotMatch(result.error ?? "", /599/);
@@ -102,7 +102,7 @@ for (const [runtime, path] of [
 				});
 			});
 			assert.ok(runtime.probe, `${runtime.id} must expose its capability probe`);
-			const result = await runtime.probe(target(url, runtime.id), ctx());
+			const result = await runtime.probe(connection(url, runtime.id), ctx());
 			const expected = status >= 200 && status < 300;
 			assert.equal(result.ok, expected);
 			if (!expected) assert.match(result.error ?? "", new RegExp(`HTTP ${status}`));
@@ -120,7 +120,7 @@ for (const [runtime, path] of [
 		const caller = new AbortController();
 		caller.abort();
 		assert.ok(runtime.probe, `${runtime.id} must expose its capability probe`);
-		const result = await runtime.probe(target(url, runtime.id), ctx(caller.signal));
+		const result = await runtime.probe(connection(url, runtime.id), ctx(caller.signal));
 		assert.equal(result.ok, false);
 		assert.match(result.error ?? "", /aborted by caller/);
 		assert.equal(requests, 0);
@@ -244,7 +244,7 @@ it("rerank inference preserves score precision, document forms and returned orde
 		),
 	);
 	assert.ok(rerankRuntime.rerank);
-	assert.deepEqual(await rerankRuntime.rerank(target(url, rerankRuntime.id), "query", ["alpha", "beta"], ctx()), {
+	assert.deepEqual(await rerankRuntime.rerank(connection(url, rerankRuntime.id), "query", ["alpha", "beta"], ctx()), {
 		model: "rank-model",
 		items: [
 			{ index: 1, score: 0.9876543210123456, document: "beta" },
@@ -294,7 +294,7 @@ for (const [runtime, path] of [
 			else res.end("{}");
 		});
 		assert.ok(runtime.probe, `${runtime.id} must expose its capability probe`);
-		const result = await runtime.probe(target(url, runtime.id), ctx());
+		const result = await runtime.probe(connection(url, runtime.id), ctx());
 		assert.equal(result.ok, false);
 		assert.match(result.error ?? "", /other side closed/);
 		assert.match(result.error ?? "", /UND_ERR_SOCKET/);
@@ -360,7 +360,7 @@ for (const cause of ["timeout", "caller"] as const) {
 		});
 		assert.ok(rerankRuntime.rerank);
 		await assert.rejects(
-			rerankRuntime.rerank(target(url), "query", ["a"], ctx(caller.signal, deadline)),
+			rerankRuntime.rerank(connection(url), "query", ["a"], ctx(caller.signal, deadline)),
 			cause === "caller" ? /aborted by caller/ : /timeout after 120ms/,
 		);
 		assert.deepEqual(paths, ["/reranking"]);

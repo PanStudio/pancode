@@ -143,11 +143,11 @@ function formatRelativeTime(iso: string | null | undefined, now: number = Date.n
 
 /** The session's connection and model the way the composer names them: `mock · mock/judge-model`. */
 function shortConnection(meta: SessionMeta): string {
-	const target = sanitizeCallTargetText(meta.connection ?? "");
+	const connection = sanitizeCallTargetText(meta.connection ?? "");
 	const model = sanitizeCallTargetText(meta.model ?? "");
-	if (!target && !model) return "no connection";
-	if (target && model) return `${target} ${GLYPH.sep} ${model}`;
-	return target || model || "no connection";
+	if (!connection && !model) return "no connection";
+	if (connection && model) return `${connection} ${GLYPH.sep} ${model}`;
+	return connection || model || "no connection";
 }
 
 function previewLine(meta: SessionMeta): string {
