@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunEvidenceV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
-import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto.js";
+import { TELEMETRY_DTO_VERSION } from "../../core/telemetry/dto-refs.js";
 import type { Fact } from "../../core/telemetry/fact.js";
 import { OBSERVED_COMMAND_PREFIX } from "../../core/telemetry/trust-vocabulary.js";
 import { pancodeStateDir } from "../../core/xdg.js";

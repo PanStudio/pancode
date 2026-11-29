@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Quantity } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
 import { EVIDENCE_TAGS, type EvidenceTag } from "../../core/telemetry/trust-vocabulary.js";
 import type { DecisionRecord } from "../session/entries.js";

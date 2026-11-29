@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { TelemetryTopic } from "../../../core/telemetry/dto.js";
+import type { TelemetryTopic } from "../../../core/telemetry/dto-refs.js";
 import type { TelemetryRecord } from "../../../core/telemetry/envelope.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";
 import type { CallJournalRead } from "../call-journal.js";

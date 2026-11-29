@@ -12,7 +12,7 @@ import {
 import { processBirthToken } from "../core/process-identity.js";
 import type { WorkerTelemetryContext } from "../core/telemetry/context.js";
 import { withTelemetryContext } from "../core/telemetry/context.js";
-import type { Quantity } from "../core/telemetry/dto.js";
+import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
 import { createTelemetryForwarder } from "../core/telemetry/forwarder.js";
 import { sumFacts } from "../core/telemetry/pricing.js";

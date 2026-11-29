@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { ExplanationV1 } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import {
-	type ExplanationV1,
 	type FactGroup,
 	type FactMetric,
 	type FactRef,
 	factRef,
 	type ParsedFactRef,
 	parseFactRef,
-	type Quantity,
-} from "../../core/telemetry/dto.js";
+} from "../../core/telemetry/dto-refs.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { type FreeRule, freeClaim, sumFactSums } from "../../core/telemetry/pricing.js";
 import { renderCount, renderCoverage, renderFact } from "../../core/telemetry/render.js";

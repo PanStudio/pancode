@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	CallFilter,
-	CostReportV1,
-	FactMetric,
-	ParsedFactRef,
-	Quantity,
-	SessionTelemetryV1,
-} from "../../core/telemetry/dto.js";
+import type { CallFilter, CostReportV1, SessionTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
+import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
 import { callEconomicsOf, type EconomyProjection, runEconomicsOf } from "../../core/telemetry/economy.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import {

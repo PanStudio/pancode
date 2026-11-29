@@ -22,11 +22,11 @@ import {
 	CallsReportSchema,
 	CostReportSchema,
 	type CostReportV1,
-	parseFactRef,
 	SessionTelemetrySchema,
 	TimelineSchema,
 	WhyStoppedSchema,
 } from "../../src/core/telemetry/dto.js";
+import { parseFactRef } from "../../src/core/telemetry/dto-refs.js";
 import type { CallEconomics, EconomyGroup } from "../../src/core/telemetry/economy.js";
 import { callEconomicsOf } from "../../src/core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";

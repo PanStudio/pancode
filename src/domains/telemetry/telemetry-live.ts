@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type {
-	RunTelemetryV1,
-	SessionTelemetryV1,
-	TelemetryTopic,
-	TelemetryUpdateV1,
-} from "../../core/telemetry/dto.js";
-import { parseFactRef, TELEMETRY_DTO_VERSION, TELEMETRY_TOPICS } from "../../core/telemetry/dto.js";
+import type { RunTelemetryV1, SessionTelemetryV1, TelemetryUpdateV1 } from "../../core/telemetry/dto.js";
+import {
+	parseFactRef,
+	TELEMETRY_DTO_VERSION,
+	TELEMETRY_TOPICS,
+	type TelemetryTopic,
+} from "../../core/telemetry/dto-refs.js";
 import type { ClockOrigin, SegmentHeader, TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { CallJournalRead, PersistedTelemetry } from "./call-journal.js";
 import {

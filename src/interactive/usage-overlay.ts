@@ -3,8 +3,9 @@
 
 import { formatElapsed } from "../core/format-time.js";
 import { tierPolicy, type UsageSections } from "../core/presentation-tier.js";
-import type { FactMetric, Quantity, RunTelemetryV1 } from "../core/telemetry/dto.js";
-import { factRef } from "../core/telemetry/dto.js";
+import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
+import type { Quantity } from "../core/telemetry/dto-quantities.js";
+import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import type { EconomyGroup, EconomyProjection } from "../core/telemetry/economy.js";
 import type { AgentRole } from "../core/telemetry/enums.js";
 import { factKnownValue } from "../core/telemetry/known.js";

@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { readBuildProvenance, runningBuildId } from "../core/build-info.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
-import type { Quantity } from "../core/telemetry/dto.js";
+import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import type { PermissionRequestedPayload } from "../core/telemetry/live-events.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";

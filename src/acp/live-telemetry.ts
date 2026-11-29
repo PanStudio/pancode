@@ -23,8 +23,9 @@ export { ACP_WORKSPACE_META_KEY } from "./types.js";
  * meter frame is not a model saying something.
  */
 
-import type { CostReportV1, FactMetric, Quantity, TurnQuantities } from "../core/telemetry/dto.js";
-import { factRef } from "../core/telemetry/dto.js";
+import type { CostReportV1 } from "../core/telemetry/dto.js";
+import type { Quantity, TurnQuantities } from "../core/telemetry/dto-quantities.js";
+import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
 import type { Fact } from "../core/telemetry/fact.js";
 import { renderFact } from "../core/telemetry/render.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";

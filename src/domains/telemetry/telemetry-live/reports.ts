@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { HealthV1, QuotaStateV1 } from "../../../core/telemetry/dto.js";
-import { TELEMETRY_DTO_VERSION } from "../../../core/telemetry/dto.js";
+import { TELEMETRY_DTO_VERSION } from "../../../core/telemetry/dto-refs.js";
 import type { EconomyUnit } from "../../../core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../../core/telemetry/envelope.js";
 import type { EventPayload } from "../../../core/telemetry/events.js";

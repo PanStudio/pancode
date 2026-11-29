@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { FactMetric } from "../../../core/telemetry/dto.js";
+import type { FactMetric } from "../../../core/telemetry/dto-refs.js";
 import type { Fact, FactSum } from "../../../core/telemetry/fact.js";
 import { type FreeRule, sumFactSums, sumFacts } from "../../../core/telemetry/pricing.js";
 import {
