@@ -3,7 +3,7 @@
 	"recipient": {
 		"publicKey": "9MRwbGGJod1aX4P/tNPNT+z/114HLH2rnjx76hw44XM=",
 		"kid": "c8dcde180a76fab3",
-		"privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VuBCIEIKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio\n-----END PRIVATE KEY-----\n"
+		"privateKey": "qKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKg="
 	},
 	"ephemeralPrivateKey": "XV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV0=",
 	"nonce": "AAECAwQFBgcICQoL",
