@@ -162,10 +162,7 @@ export function claimText(check: string, conditions: ClaimConditions, passed: bo
 		conditions.commit === null
 			? "commit not recorded"
 			: `at commit ${short(conditions.commit)}${conditions.trackedTreeClean === false ? " with uncommitted changes to tracked files" : ""}`;
-	const platform =
-		conditions.platform === undefined
-			? "platform not recorded"
-			: `on ${conditions.platform.os}/${conditions.platform.arch}, node ${conditions.platform.nodeVersion}`;
+	const platform = `on ${conditions.platform.os}/${conditions.platform.arch}, node ${conditions.platform.nodeVersion}`;
 	return `${head}, ${commit} ${platform}, command ${commandText(conditions.argv)}.`;
 }
 

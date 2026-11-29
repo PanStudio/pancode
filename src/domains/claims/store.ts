@@ -29,8 +29,6 @@ import {
 	claimEdgeSubject,
 	claimLogRecordId,
 	deriveClaimEdgesFrom,
-	foldSweepRunLayout,
-	type SweepRunLayout,
 } from "./edges.js";
 import {
 	type CheckRun,
@@ -167,7 +165,7 @@ export function claimsEvicted(projectRoot: string): { claims: number; path: stri
  * The append path's index (#406): `<digest>.index.json` beside the log, a cache of exactly what appending needs, so an
  * append reads the index and the lines written since it, never the whole log.
  *
- * - The edge state: each live claim as a subject (`ClaimEdgeSubject`), the superseded set and the sweep run layouts.
+ * - The edge state: each live claim as a subject (`ClaimEdgeSubject`) and the superseded set.
  *   A claim stays live while nothing superseded it or while it is the latest claim of its check, run and pinned
  *   conditions, which is all `deriveClaimEdges` ever matches against; older ones are dropped from the index, not the log.
  * - The contradictions still waiting for their regression line, so `recordClaims` reads the whole log only then.
@@ -200,7 +198,6 @@ interface ClaimsIndexFile {
 	claims: number;
 	subjects: ClaimEdgeSubject[];
 	superseded: string[];
-	layouts: Array<[string, SweepRunLayout | null]>;
 	recent: string[];
 	pending: string[];
 	hypotheses: Array<{ key: string; id: string; subject: string; check?: string }>;
@@ -221,7 +218,7 @@ interface ClaimsIndex {
 function emptyIndex(): ClaimsIndex {
 	return {
 		claims: 0,
-		edges: { subjects: [], superseded: new Set(), layouts: new Map(), known: new Set() },
+		edges: { subjects: [], superseded: new Set(), known: new Set() },
 		recent: [],
 		pending: new Set(),
 		hypotheses: new Map(),
@@ -254,7 +251,6 @@ function foldIndexLine(index: ClaimsIndex, project: string, value: Record<string
 		if (claimRecordId(claim) !== claim.id) return;
 		index.claims += 1;
 		if (claim.evidence !== "grounded" || !isCheckSource(claim.source)) return;
-		foldSweepRunLayout(index.edges.layouts, claim);
 		if (index.edges.known.has(claim.id)) return;
 		index.edges.subjects.push(claimEdgeSubject(claim));
 		index.edges.known.add(claim.id);
@@ -318,7 +314,6 @@ function indexFromRead(read: ClaimsLogRead): ClaimsIndex {
 	const index = emptyIndex();
 	index.claims = read.records.length;
 	for (const claim of read.records) {
-		foldSweepRunLayout(index.edges.layouts, claim);
 		index.edges.subjects.push(claimEdgeSubject(claim));
 		index.edges.known.add(claim.id);
 		index.recent.push(claim.id);
@@ -404,7 +399,6 @@ function loadIndex(project: string, fd: number, size: number): ClaimsIndex | nul
 		typeof file.claims !== "number" ||
 		!Array.isArray(file.subjects) ||
 		!Array.isArray(file.superseded) ||
-		!Array.isArray(file.layouts) ||
 		!Array.isArray(file.recent) ||
 		!Array.isArray(file.pending) ||
 		!Array.isArray(file.hypotheses) ||
@@ -417,7 +411,6 @@ function loadIndex(project: string, fd: number, size: number): ClaimsIndex | nul
 		edges: {
 			subjects: file.subjects,
 			superseded: new Set(file.superseded),
-			layouts: new Map(file.layouts),
 			known: new Set([...file.subjects.map((subject) => subject.id), ...file.recent]),
 		},
 		recent: file.recent,
@@ -455,7 +448,6 @@ function writeIndex(project: string, index: ClaimsIndex, fd: number, size: numbe
 		claims: index.claims,
 		subjects: index.edges.subjects,
 		superseded: [...index.edges.superseded],
-		layouts: [...index.edges.layouts],
 		recent: index.recent,
 		pending: [...index.pending],
 		hypotheses: [...index.hypotheses].map(([key, value]) => ({ key, ...value })),
