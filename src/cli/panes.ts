@@ -6,7 +6,7 @@ import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { runProgramsCommand } from "./programs.js";
 
-const HELP = `pancode panes install [--if-missing] [--force] [--json]
+const HELP = `pancode panes install [--if-missing] [--force|-f] [--json]
 pancode panes theme
 
 install  Install the pane host PanCode runs its panes in (herdr, Apache-2.0).

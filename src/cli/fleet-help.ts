@@ -6,7 +6,7 @@ Run repo-owned playbooks on the fleet, and inspect the dispatch status surface.
 Author and check playbooks with pancode playbook.
 
 Subcommands:
-  nodes setup|add|discover|install|tools|list|remove|test
+  nodes setup|add|discover|install|programs|list|remove|test
                                 manage SSH worker nodes and project verification
   land [<run>] [options]        list, preview or land task branches finished runs kept
   run <playbook> [task] [--var k=v ...]
@@ -27,8 +27,12 @@ Subcommands:
                                 list this project's fleet roots, newest first, with each one's state
                                 (sealed, ended, running, orphaned) and sealed outcome
   decisions --json [--all]      emit a bounded window of sealed review and compete gate verdicts
-  view <runId> [--follow] [--all]  read one run's ledger entry, event journal, and run record
-  view <fleetRootId> [--all]    list a fleet run's steps and the run id to view for each
+  view <runId> [--follow | --json] [--all]
+                                read one run's ledger entry, event journal, and run record
+  view <fleetRootId> [--json] [--all]
+                                list a fleet run's steps and the run id to view for each
+  view <ledgerId> --collective [<collectiveId>] [--follow | --json] [--all]
+                                read an agentives ledger's collectives, seats and board
   code-steps <rootId> [--json]  list the deterministic code steps one fleet root ran, from the
                                 code_step.settled records in the root's run journal
   events <fleetRootId> [--follow] [--json] [--all]

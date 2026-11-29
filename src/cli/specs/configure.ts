@@ -51,6 +51,7 @@ export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
 			{ name: "--context-window", value: "number" },
 			{ name: "--max-tokens", value: "number" },
 			{ name: "--reasoning", value: ["true", "false"] },
+			{ name: "--context-tier", value: ["default", "long_context"] },
 		],
 	},
 ];

@@ -773,7 +773,7 @@ function runProfile(args: ReadonlyArray<string>): number {
 	return runProfileSet(args);
 }
 
-function runFleet(args: ReadonlyArray<string>, usage = "pancode connections fleet [--json]"): number {
+function runFleet(args: ReadonlyArray<string>, usage = "pancode connections profile list [--json]"): number {
 	let json = false;
 	for (const arg of args) {
 		if (arg === "--json") {
@@ -784,7 +784,7 @@ function runFleet(args: ReadonlyArray<string>, usage = "pancode connections flee
 			process.stdout.write(`usage: ${usage}\n`);
 			return 0;
 		}
-		printError(`unknown connections fleet argument: ${arg}`);
+		printError(`unknown connections profile list argument: ${arg}`);
 		return 2;
 	}
 	ensurePancodeState();

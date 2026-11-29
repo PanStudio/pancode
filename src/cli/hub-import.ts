@@ -25,8 +25,8 @@ prompt recipes, Claude agents become read-only PanCode agents. A directory
 holding only a SKILL.md becomes a one-skill pack; one whose instructions use
 a script import cannot copy is refused, and hub package keeps it instead.
 Hooks, MCP, LSP, scripts and host settings are reported and never activated.
-Imported packs keep foreign trust; --format disambiguates when both hidden
-manifests exist. Source files are never changed.
+Imported packs keep foreign trust; --format (claude, claude-code, or codex)
+disambiguates when both hidden manifests exist. Source files are never changed.
 `;
 
 interface Parsed {

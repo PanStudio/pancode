@@ -60,7 +60,7 @@ const USAGE = `usage: pancode session list [--json] [--stale]
        pancode session artifacts <session> [read <id>] [--all-projects] [--json]
        pancode session rename <session> <name> [--json]
        pancode session fork <session> [--at <turnId>] [--name <name>] [--json]
-       pancode session remove <session> [--yes] [--json]
+       pancode session remove <session> [--yes|-y] [--json]
        pancode session compact <session> [--instructions <text>] [--json]
 <session> is an id, a unique id prefix or a session name in this directory; --all-projects widens reads only.
 remove asks first; --yes skips the question and never removes a session open elsewhere or one with forks.

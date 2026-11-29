@@ -59,16 +59,15 @@ import { resolveSessionSelector, resolveTelemetryTarget } from "./telemetry-targ
  * strings. Nothing here computes a total.
  */
 
-export const READ_HELP = `pancode telemetry inspect <session> [--json]
-pancode telemetry inspect --run <run-id> [--json]
-pancode telemetry calls <session> [--run <run-id>] [--role <r,..>] [--disposition <d,..>]
-                           [--turn <id,..>] [--from <iso>] [--to <iso>] [--limit <n>] [--json]
-pancode telemetry cost <session> | --run <run-id> [--by role|model|turn] [--json]
-pancode telemetry cost [--repo <path>] --days <n> [--by role|model|turn] [--json]
-pancode telemetry cache <session> [--json]
-pancode telemetry timeline <session> [--from <iso> --to <iso>] [--json]
-pancode telemetry why-stopped <session> [--json]
-pancode telemetry explain <ref> [--json]
+export const READ_HELP = `pancode telemetry inspect <session> | --session <session> | --run <run-id> [--imported <install-id>] [--json]
+pancode telemetry calls [<session> | --session <session>] [--run <run-id>] [--role <r,..>] [--disposition <d,..>]
+                           [--turn <id,..>] [--from <iso>] [--to <iso>] [--limit <n>] [--imported <install-id>] [--json]
+pancode telemetry cost <session> | --session <session> | --run <run-id> [--by role|model|turn] [--imported <install-id>] [--json]
+pancode telemetry cost [--repo <path>] --days <n> [--by role|model|turn] [--imported <install-id>] [--json]
+pancode telemetry cache <session> | --session <session> [--imported <install-id>] [--json]
+pancode telemetry timeline <session> | --session <session> [--from <iso> --to <iso>] [--imported <install-id>] [--json]
+pancode telemetry why-stopped <session> | --session <session> [--imported <install-id>] [--json]
+pancode telemetry explain <ref> [--imported <install-id>] [--json]
 
 <session> is a session id or a session directory, given as an argument or as
 --session <session>, the form telemetry tokens takes. Session spend covers the

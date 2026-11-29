@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { defineCommandSpec } from "../lib/help.js";
+import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["session"],
-	summary: "open sessions on this state dir from any host; end or release one",
+	summary: "list, attach, inspect, export, fork, compact, rename, remove or terminate sessions",
 	hidden: false,
 });
+
+export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
+	{ path: ["session", "remove"], flags: [{ name: "--yes", aliases: ["-y"], value: "boolean" }] },
+];

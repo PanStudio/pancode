@@ -22,7 +22,7 @@ import { formatColumns } from "./argv.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import { resolveSessionSelector } from "./telemetry-target.js";
 
-export const SURFACES_HELP = `pancode telemetry surfaces [--session <id>] [--json]
+export const SURFACES_HELP = `pancode telemetry surfaces [<session> | --session <id>] [--json]
 
 surfaces lists every side surface (memory, compaction, the safety judge, triage,
 prewarm and the rest) with its calls by disposition, its output tokens and how

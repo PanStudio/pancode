@@ -21,7 +21,7 @@ Export and import portable PanCode project/resource archives.
 
 Commands:
   pancode archive export --out <path> [--project|--user|--both] [--context] [--prompts] [--skills] [--agents] [--playbooks] [--settings] [--extensions] [--all] [--dry-run] [--json]
-  pancode archive import <path> [--dry-run] [--force] [--project|--user] [--json]
+  pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]
   pancode archive inspect <path> [--json]
 
 A flag the chosen command does not use is refused rather than ignored.
@@ -273,7 +273,7 @@ export function runArchiveCommand(argv: ReadonlyArray<string>): number {
 		case "import": {
 			const archivePath = parsed.positional[0];
 			if (!archivePath || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode archive import <path> [--dry-run] [--force] [--project|--user] [--json]\n");
+				process.stderr.write("usage: pancode archive import <path> [--dry-run] [--force|-f] [--project|--user] [--json]\n");
 				return 2;
 			}
 			const options = {

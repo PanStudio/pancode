@@ -220,7 +220,7 @@ interface FleetRunOptions {
 }
 
 const FLEET_RUN_USAGE =
-	"usage: pancode fleet run <playbook> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>]";
+	"usage: pancode fleet run <playbook> [task] [--var key=value ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]";
 
 /** Parse `fleet run` arguments once, before anything reads the working directory `--cwd` may change. */
 function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { error: string } {

@@ -52,7 +52,7 @@ Commands:
   pancode extensions list [--all] [--json] [--user|--project]
   pancode extensions discover <path> [--json]
   pancode extensions run <id> <command> [--json] -- [arguments]
-  pancode extensions install <path> [--user|--project] [--force] [--json]
+  pancode extensions install <path> [--user|--project] [--force|-f] [--json]
   pancode extensions enable <id> [--user|--project] [--json]
   pancode extensions disable <id> [--user|--project] [--json]
   pancode extensions remove <id> [--user|--project] [--json]
@@ -239,7 +239,7 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		case "discover": {
 			const root = parsed.positional[0];
 			if (!root || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode extensions discover <path>\n");
+				process.stderr.write("usage: pancode extensions discover <path> [--json]\n");
 				return 2;
 			}
 			const candidates = discoverExtensionPackages(resolve(root));
@@ -256,7 +256,7 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		case "install": {
 			const root = parsed.positional[0];
 			if (!root || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode extensions install <path> [--user|--project] [--force]\n");
+				process.stderr.write("usage: pancode extensions install <path> [--user|--project] [--force|-f] [--json]\n");
 				return 2;
 			}
 			const baseline = parsed.scope === "project" ? captureProjectInstallBaseline(process.cwd(), "extensions") : null;
@@ -312,7 +312,7 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		case "disable": {
 			const id = parsed.positional[0];
 			if (!id || parsed.positional.length !== 1) {
-				process.stderr.write(`usage: pancode extensions ${parsed.command} <id> [--user|--project]\n`);
+				process.stderr.write(`usage: pancode extensions ${parsed.command} <id> [--user|--project] [--json]\n`);
 				return 2;
 			}
 			const result = parsed.command === "enable" ? enableExtension(id, scopeOptions) : disableExtension(id, scopeOptions);
@@ -326,7 +326,7 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 		case "remove": {
 			const id = parsed.positional[0];
 			if (!id || parsed.positional.length !== 1) {
-				process.stderr.write("usage: pancode extensions remove <id> [--user|--project]\n");
+				process.stderr.write("usage: pancode extensions remove <id> [--user|--project] [--json]\n");
 				return 2;
 			}
 			const result = removeExtension(id, scopeOptions);
@@ -676,7 +676,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 		(parsed.sessionTokens !== undefined && parsed.model === undefined)
 	) {
 		process.stderr.write(
-			"usage: pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project]\n",
+			"usage: pancode extensions services <id> [--model <connection>/<model> [--session-tokens <n>] | --clear] [--user|--project] [--json]\n",
 		);
 		return 2;
 	}
