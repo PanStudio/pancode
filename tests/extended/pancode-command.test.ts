@@ -139,6 +139,54 @@ it("--continue and -c ask for the latest session, as run --continue does", () =>
 	deepStrictEqual(extractGlobalFlags(["-c"]).resume, { kind: "latest" });
 });
 
+it("--resume <prefix> ignores unreadable sessions while an exact unreadable id fails with the remove command", async () => {
+	const isolated = await isolatePancodeEnv("pancode-command-unreadable-");
+	try {
+		const bucket = join(pancodeStateDir(), "sessions", cwdHash(process.cwd()));
+		const goodDir = join(bucket, "pfx-good");
+		const badDir = join(bucket, "pfx-bad");
+		mkdirSync(goodDir, { recursive: true });
+		mkdirSync(badDir, { recursive: true });
+		writeFileSync(
+			join(goodDir, "meta.json"),
+			JSON.stringify({ id: "pfx-good", cwd: process.cwd(), createdAt: "2026-11-19T00:00:00Z" }),
+		);
+		writeFileSync(
+			join(badDir, "meta.json"),
+			JSON.stringify({ id: "pfx-bad", cwd: process.cwd(), createdAt: "2026-11-20T00:00:00Z" }),
+		);
+		writeFileSync(
+			join(badDir, "current.jsonl"),
+			`${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: "2026-11-20T00:00:00Z", provider: "p", modelId: "m", target: "old" })}\n`,
+		);
+		let resumed: unknown;
+		const code = await runPancodeCommand(
+			{ resume: { kind: "id", id: "pfx-" } },
+			{
+				bootOrchestrator: async (options) => {
+					resumed = options?.resume;
+					return { exitCode: 0, bootTimeMs: 0 };
+				},
+			},
+		);
+		deepStrictEqual([code, resumed], [0, { kind: "id", id: "pfx-good" }]);
+		let booted = false;
+		const badCode = await runPancodeCommand(
+			{ resume: { kind: "id", id: "pfx-bad" } },
+			{
+				bootOrchestrator: async () => {
+					booted = true;
+					return { exitCode: 0, bootTimeMs: 0 };
+				},
+			},
+		);
+		strictEqual(badCode, 1);
+		strictEqual(booted, false);
+	} finally {
+		isolated.restore();
+	}
+});
+
 it("--fork rides on --resume <id> or --continue, and --session points at --resume (SPEC L3, CLI-1)", () => {
 	deepStrictEqual(extractGlobalFlags(["--resume", "abc", "--fork"]).resume, { kind: "id", id: "abc", fork: true });
 	deepStrictEqual(extractGlobalFlags(["--fork", "-c"]).resume, { kind: "latest", fork: true });

@@ -144,3 +144,42 @@ it("a session holding an information-flow restriction offers its id and time, ne
 		env.restore();
 	}
 });
+
+it("skips a newer unreadable session and still finds the previous readable session", async () => {
+	const env = await isolatePancodeEnv("pancode-prior-session-unreadable-");
+	try {
+		const cwd = join(env.dir, "project");
+		const root = join(pancodeStateDir(), "sessions", cwdHash(cwd));
+		const now = Date.now();
+		const newer = new Date(now - 60_000).toISOString();
+		const older = new Date(now - 120_000).toISOString();
+		const badDir = join(root, "newer-unreadable");
+		const goodDir = join(root, "older-readable");
+		mkdirSync(badDir, { recursive: true });
+		mkdirSync(goodDir, { recursive: true });
+		writeFileSync(
+			join(badDir, "meta.json"),
+			JSON.stringify({ id: "newer-unreadable", cwd, createdAt: newer, endedAt: newer }),
+		);
+		writeFileSync(
+			join(badDir, "current.jsonl"),
+			`${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: newer, provider: "p", modelId: "m", target: "old" })}\n`,
+		);
+		writeFileSync(
+			join(goodDir, "meta.json"),
+			JSON.stringify({ id: "older-readable", cwd, createdAt: older, endedAt: older }),
+		);
+		const goodTurns = [0, 1].map((index) => ({
+			kind: "message",
+			turnId: `g-${index}`,
+			parentTurnId: null,
+			timestamp: older,
+			role: "user",
+			payload: { text: `readable prompt ${index}` },
+		}));
+		writeFileSync(join(goodDir, "current.jsonl"), `${goodTurns.map((turn) => JSON.stringify(turn)).join("\n")}\n`);
+		strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
+	} finally {
+		env.restore();
+	}
+});

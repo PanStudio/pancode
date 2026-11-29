@@ -15,7 +15,8 @@ import { compactUsage, createAcpLiveTelemetry } from "../../src/acp/live-telemet
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import type { AcpUsageMeta } from "../../src/acp/types.js";
-import { AcpCompactUsageMetaSchema } from "../../src/acp/types.js";
+import { ACP_UNREADABLE_SESSIONS_META_KEY, AcpCompactUsageMetaSchema } from "../../src/acp/types.js";
+import { AcpSessionList } from "../../src/acp/types-session.js";
 import {
 	ACP_UPSTREAM_V1,
 	ACP_V1_TOOL_CALL_STATUSES,
@@ -2636,5 +2637,86 @@ test("ACP carries a session cost ceiling stop as a notice chunk with its figures
 		);
 	} finally {
 		await loaded.stop();
+	}
+});
+
+test("ACP session/list reports unreadable sessions under _meta, load/label refuse cleanly without paths, and delete removes without parsing", async () => {
+	const peer = fixture();
+	const unreadable = [
+		{
+			id: "bad-091",
+			cwd: peer.cwd,
+			dir: "/secret/state/sessions/h/bad-091",
+			path: "/secret/state/sessions/h/bad-091/current.jsonl",
+			reason: "session ledger contains an unreadable entry (invalid modelChange entry)",
+			lastActivityAt: "2026-11-28T10:00:00.000Z",
+		},
+		{
+			id: "bad-ver",
+			cwd: peer.cwd,
+			dir: "/secret/state/sessions/h/bad-ver",
+			path: "/secret/state/sessions/h/bad-ver/meta.json",
+			reason: "session metadata has an unsupported format version (expected 7, got 6)",
+			lastActivityAt: "2026-11-28T09:00:00.000Z",
+		},
+	];
+	const deleted: string[] = [];
+	(peer.session as unknown as { listing: () => unknown; deleteSession: (id: string) => void }).listing = () => ({
+		sessions: peer.history,
+		unreadable,
+	});
+	(peer.session as unknown as { deleteSession: (id: string) => void }).deleteSession = (id: string) => {
+		deleted.push(id);
+		const idx = unreadable.findIndex((row) => row.id === id);
+		if (idx >= 0) unreadable.splice(idx, 1);
+	};
+	try {
+		await peer.call("initialize", { protocolVersion: 1 });
+		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as {
+			sessions: Array<{ sessionId: string }>;
+			_meta?: Record<string, Array<{ sessionId: string; path: string; reason: string; updatedAt: string }>>;
+		};
+		ok(Value.Check(AcpSessionList, listed), "session/list matches AcpSessionList schema");
+		strictEqual(
+			listed.sessions.some((row) => row.sessionId === "bad-091" || row.sessionId === "bad-ver"),
+			false,
+			"standard loadable rows exclude unreadable sessions",
+		);
+		deepStrictEqual(
+			listed._meta?.[ACP_UNREADABLE_SESSIONS_META_KEY]?.map((row) => [row.sessionId, row.path, row.reason]),
+			[
+				[
+					"bad-091",
+					"/secret/state/sessions/h/bad-091/current.jsonl",
+					"session ledger contains an unreadable entry (invalid modelChange entry)",
+				],
+				[
+					"bad-ver",
+					"/secret/state/sessions/h/bad-ver/meta.json",
+					"session metadata has an unsupported format version (expected 7, got 6)",
+				],
+			],
+		);
+		await rejects(
+			peer.call("session/load", { sessionId: "bad-091", cwd: peer.cwd, mcpServers: [] }),
+			(err: AcpRequestError) =>
+				err.rpcCode === -32602 &&
+				err.detail.code === "session_unreadable" &&
+				/pancode session remove bad-091/u.test(err.message) &&
+				!err.message.includes("/secret/"),
+		);
+		await rejects(
+			peer.call("session/resume", { sessionId: "bad-ver", cwd: peer.cwd, mcpServers: [] }),
+			(err: AcpRequestError) =>
+				err.rpcCode === -32602 && err.detail.code === "session_format" && !err.message.includes("/secret/"),
+		);
+		await rejects(
+			peer.call("_pancode/session/label", { sessionId: "bad-091", label: "Nope" }),
+			(err: AcpRequestError) => err.rpcCode === -32602 && err.detail.code === "session_unreadable",
+		);
+		deepStrictEqual(await peer.call("session/delete", { sessionId: "bad-091" }), {});
+		deepStrictEqual(deleted, ["bad-091"]);
+	} finally {
+		await peer.stop();
 	}
 });
