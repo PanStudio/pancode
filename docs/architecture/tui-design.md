@@ -113,7 +113,7 @@ All symbols are defined in the `GLYPH` object in [src/core/glyphs.ts](../../src/
 | `›` | `user` | `action` | Quoted operator text | Steering queue entries, `/btw` and `/draft` request echoes, command reference cards. |
 | `❯` | `cursor` | `accent` | Focus | Selected row in lists, menus and overlays; Pi SelectList renders it through the public `selectedText` theme hook. |
 | `▸` | `toolHeader` | `tool` | Observe or search | Reads, listings, searches. |
-| `§` | `classKnowledge` | `tool` | Knowledge or skill | Context, docs, PanHub, evidence, skills. |
+| `§` | `classKnowledge` | `tool` | Knowledge or skill | Context, docs, the hub, evidence, skills. |
 | `±` | `classMutate` | `tool` | Mutate | Writes, patches, edits. |
 | `$` | `classExecute` | `tool` | Execute | Shell commands, checks, git. |
 | `↗` | `classNetwork` | `tool` | Network | Web fetches. |

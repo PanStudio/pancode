@@ -263,12 +263,12 @@ runtime plugin may rely on. [api-registry.ts](../../src/engine/api-registry.ts)
 dispatches through its own api-keyed registry over Pi's lazy API factories, and
 `activateExternalPluginApiBridge` is the only place it imports `@earendil-works/pi-ai/compat`,
 dynamically. The loader calls it before importing an out-of-tree runtime: each
-package listed in `integrations.runtimePlugins` and each `.js` file under
+package listed in `integrations.providerPackages` and each `.js` file under
 `<config dir>/runtimes/`. With neither present the bridge never loads and costs
 nothing. When it loads, PanCode mirrors its non-built-in registrations into Pi's
 registry before plugin evaluation and routes later dispatch through it, so a
 plugin's registrations keep their last-writer-wins order. Removing the bridge
-would break `integrations.runtimePlugins`, so it stays.
+would break `integrations.providerPackages`, so it stays.
 
 ### Claude Agent SDK external
 
