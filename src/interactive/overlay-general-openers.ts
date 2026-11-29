@@ -10,9 +10,11 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
+import { boardArtifactProvider, boardViewSources } from "../session-control/board-views.js";
 import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
+import { renderBoardDocument } from "./board-render.js";
 import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
 import { dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./dispatch-board.js";
@@ -218,22 +220,30 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "view";
 		const editorCli = resolveEditorCli();
+		const boardContext = {
+			cwd: process.cwd(),
+			stateDir: deps.stateDir,
+			sessionId: deps.getSessionMeta()?.id ?? null,
+		};
 		deps.transitions.handle = openViewOverlayFactory(deps.tui, {
-			providers: createDefaultArtifactProviders({
-				stateDir: deps.stateDir,
-				dataDir: deps.dataDir,
-				dispatch: deps.dispatch,
-				sessionMeta: deps.getSessionMeta(),
-				readSessionEntries: deps.readSessionEntries,
-				readTranscript: deps.readTranscript,
-				formatModelId: abbreviateModelId,
-				presentAgentOutput: (runId, text) => recordedRunAnswerLines(runId, text, deps.stateDir),
-				...(deps.queueNavigator
-					? {
-							queuedMessageIds: () => new Set(deps.queueNavigator?.chat.queueEntries().map((entry) => entry.id)),
-						}
-					: {}),
-			}),
+			providers: [
+				...createDefaultArtifactProviders({
+					stateDir: deps.stateDir,
+					dataDir: deps.dataDir,
+					dispatch: deps.dispatch,
+					sessionMeta: deps.getSessionMeta(),
+					readSessionEntries: deps.readSessionEntries,
+					readTranscript: deps.readTranscript,
+					formatModelId: abbreviateModelId,
+					presentAgentOutput: (runId, text) => recordedRunAnswerLines(runId, text, deps.stateDir),
+					...(deps.queueNavigator
+						? {
+								queuedMessageIds: () => new Set(deps.queueNavigator?.chat.queueEntries().map((entry) => entry.id)),
+							}
+						: {}),
+				}),
+				boardArtifactProvider({ sources: () => boardViewSources(boardContext), render: renderBoardDocument }),
+			],
 			...(initialFilter ? { initialFilter } : {}),
 			...(editorCli !== null
 				? {

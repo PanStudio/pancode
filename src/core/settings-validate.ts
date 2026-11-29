@@ -1304,7 +1304,14 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 			if (!isRecord(ui.panes)) issues.add("interface.panes", `expected a map, got ${describe(ui.panes)}`);
 			else {
 				const panes = ui.panes;
-				issues.unknownKeys("interface.panes", panes, ["notifications", "layout", "inEditorTerminal", "workers", "files"]);
+				issues.unknownKeys("interface.panes", panes, [
+					"notifications",
+					"layout",
+					"inEditorTerminal",
+					"workers",
+					"board",
+					"files",
+				]);
 				if ("notifications" in panes) {
 					const parsed = expectEnum(issues, "interface.panes.notifications", panes.notifications, [
 						"failures",
@@ -1314,7 +1321,12 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 					if (parsed !== undefined) settings.interface.panes.notifications = parsed;
 				}
 				if ("layout" in panes) {
-					const parsed = expectEnum(issues, "interface.panes.layout", panes.layout, ["off", "workers", "cockpit"] as const);
+					const parsed = expectEnum(issues, "interface.panes.layout", panes.layout, [
+						"off",
+						"workers",
+						"board",
+						"cockpit",
+					] as const);
 					if (parsed !== undefined) settings.interface.panes.layout = parsed;
 				}
 				if ("inEditorTerminal" in panes) {
@@ -1333,6 +1345,17 @@ function validateInterface(issues: Issues, value: unknown, settings: PancodeSett
 								max: 0.5,
 							});
 							if (parsed !== undefined) settings.interface.panes.workers.ratio = parsed;
+						}
+					}
+				}
+				if ("board" in panes) {
+					if (!isRecord(panes.board)) issues.add("interface.panes.board", `expected a map, got ${describe(panes.board)}`);
+					else {
+						const board = panes.board;
+						issues.unknownKeys("interface.panes.board", board, ["ratio"]);
+						if ("ratio" in board) {
+							const parsed = expectNumber(issues, "interface.panes.board.ratio", board.ratio, { min: 0.05, max: 0.5 });
+							if (parsed !== undefined) settings.interface.panes.board.ratio = parsed;
 						}
 					}
 				}

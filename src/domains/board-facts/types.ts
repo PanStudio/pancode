@@ -8,7 +8,7 @@ export type DatasetTouch = "read" | "written" | "queried";
 export interface BoardFigure {
 	/** The image file, or the notebook holding the output; workspace-relative under the working directory. */
 	path: string;
-	/** Set for a notebook output: the 1-based cell number, its id when the notebook has ids, and the output's index. */
+	/** Set for a notebook output: the cell number and the output's index among the cell's outputs (both 1-based), and the cell id when the notebook has ids. */
 	cell?: { number: number; id?: string; output: number; mimeType: string };
 	turn: number;
 	/** ISO time the file was last written. */

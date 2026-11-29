@@ -20,6 +20,8 @@ export interface KeyBindingDeps {
 	toggleDispatchBoard: () => void;
 	/** `/files` as a key: open the files pane when closed, close it when open. */
 	toggleFilesPane: () => void;
+	/** `/board` as a key: show or hide the board dock. */
+	toggleBoard?: () => void;
 	openTasks: () => void;
 	openDecisions: () => void;
 	backgroundDispatch: () => void;
@@ -99,6 +101,10 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.files.toggle":
 			deps.toggleFilesPane();
+			return true;
+		case "pancode.board.toggle":
+			if (!deps.toggleBoard) return false;
+			deps.toggleBoard();
 			return true;
 		case "pancode.tasks.open":
 			deps.openTasks();

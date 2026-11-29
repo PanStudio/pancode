@@ -29,6 +29,7 @@ export interface PancodeAppKeybindings {
 	"pancode.session.tree": true;
 	"pancode.dispatchBoard.toggle": true;
 	"pancode.files.toggle": true;
+	"pancode.board.toggle": true;
 	"pancode.tasks.open": true;
 	"pancode.decisions.open": true;
 	"pancode.dispatch.background": true;
@@ -142,6 +143,16 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "e",
+	},
+	"pancode.board.toggle": {
+		defaultKeys: "alt+k",
+		label: "Board",
+		description: "Board dock: show or hide the analysis views (twice quickly closes); /view board without panes",
+		command: "/board",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "k",
 	},
 	"pancode.message.interrupt": {
 		// Not alt+enter: in legacy terminal mode it is the same bytes as the

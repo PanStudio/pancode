@@ -817,6 +817,7 @@ Three rules cover every key:
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
 | `Alt+W` | `w` | Workers dock in a `--with-panes` session (first tap shows it and leaves the keyboard in PanCode, a tap on a visible dock parks it, a second tap within 400 ms closes it); the Fleet Runs board without a pane host | `/fleet` |
 | `Alt+E` | `e` | Show or hide the files pane (first tap), close it (second tap within 400 ms); bound inside Yazi too | `/files` |
+| `Alt+K` | `k` | Board dock in a pane session: show it or park it (first tap), close it (second tap within 400 ms); bound inside the board pane too; `/view board` shows the same views without panes | `/board` |
 | `Alt+S` | `s` | Send now: interrupt the run with the draft, or flush the queue when the draft is empty; ordinary send while idle | |
 | `Alt+Q` | `q` | Open the queue navigator over the queued messages | |
 | `Alt+G` | `g` | Edit the expanded draft in `$VISUAL`/`$EDITOR` | |

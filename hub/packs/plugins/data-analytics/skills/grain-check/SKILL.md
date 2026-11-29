@@ -23,7 +23,7 @@ uv run python <base_dir>/scripts/grain_report.py data/orders.csv
 uv run python <base_dir>/scripts/grain_report.py out/joined.csv --key "Order ID" --rows-were 1000
 ```
 
-For each identifier column (all columns ending in `ID`, or explicit `--key` columns), the script reports distinct value count, whether it is unique per row, multiplicity statistics, exact duplicate rows, constant columns, and which other columns never vary within one value of that key. Columns fixed within an identifier belong to that coarser entity and must not be summed across finer rows. Passing `--rows-were` with the pre-join row count immediately flags fan-out or unexpected row loss.
+For each identifier column (all columns ending in `ID`, or explicit `--key` columns), the script reports distinct value count, whether it is unique per row, multiplicity statistics, exact duplicate rows, constant columns, and which other columns never vary within one value of that key. Columns fixed within an identifier belong to that coarser entity and must not be summed across finer rows. Passing `--rows-were` with the pre-join row count immediately flags fan-out or unexpected row loss. Each run also records the table (rows, column types and null counts, and the grain its `--key` columns declare, or the first identifier unique on its own) in `.pancode/facts/` at the project root, where PanCode's board shows it in the Data view; the last line of the report names that file.
 
 ## 2. Name the entity level of every metric
 

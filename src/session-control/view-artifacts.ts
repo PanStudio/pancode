@@ -9,6 +9,7 @@ import { redactSecretString } from "../lib/secrets/redaction.js";
 
 export type ViewArtifactCategory =
 	| "changes"
+	| "board"
 	| "transcript"
 	| "message-path"
 	| "accountability"
@@ -108,6 +109,7 @@ export function viewArtifactDisplayText(text: string): string {
 
 export const VIEW_ARTIFACT_CATEGORIES: readonly ViewArtifactCategory[] = [
 	"changes",
+	"board",
 	"transcript",
 	"message-path",
 	"accountability",

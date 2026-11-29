@@ -16,6 +16,7 @@
  */
 
 export { createMuxDomainModule } from "../domains/panes/module.js";
+export { createBoardDockController } from "../interactive/board-dock.js";
 // The peer inbox rides the bridge's seam rather than opening one of its own.
 export { createMuxBridge, createPeerInbox } from "../interactive/mux-bridge.js";
 export { createPanesRuntime } from "../interactive/panes-runtime.js";
