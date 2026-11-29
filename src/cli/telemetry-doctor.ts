@@ -50,10 +50,10 @@ async function scopeDirectories(root: string): Promise<string[]> {
 	}
 }
 
-/** The newest journal write in a scope, or null for a scope with no journal. */
-async function newestJournalMs(directory: string): Promise<number | null> {
+/** The newest journal write among a scope's listed files, or null for a scope with no journal. */
+async function newestJournalMs(directory: string, names: readonly string[]): Promise<number | null> {
 	let newest: number | null = null;
-	for (const name of telemetryJournalFiles(await readdir(directory))) {
+	for (const name of telemetryJournalFiles([...names])) {
 		const mtime = (await stat(join(directory, name))).mtimeMs;
 		if (newest === null || mtime > newest) newest = mtime;
 	}
@@ -64,11 +64,10 @@ async function newestJournalMs(directory: string): Promise<number | null> {
  * Only a scope holding a bundle or a seal marker is verified; one with neither is live or was never sealed, which
  * `seal` reports without hashing its segments, so the doctor stays cheap on a large telemetry root (#434, RL-7).
  */
-async function scopeSeal(kind: ScopeKind, id: string, path: string): Promise<ScopeSeal> {
+async function scopeSeal(kind: ScopeKind, id: string, path: string, names: readonly string[]): Promise<ScopeSeal> {
 	try {
-		const names = await readdir(path);
 		if (!names.includes(TELEMETRY_BUNDLE_FILE) && !names.includes(TELEMETRY_SEAL_MARKER_FILE)) {
-			const reason = telemetryJournalFiles(names).length === 0 ? "no journal" : "live or never sealed";
+			const reason = telemetryJournalFiles([...names]).length === 0 ? "no journal" : "live or never sealed";
 			return { kind, id, path, status: "unsealed", detail: reason };
 		}
 		const verdict = verifyTelemetryScope(await readTelemetryScopeFiles(path));
@@ -80,6 +79,31 @@ async function scopeSeal(kind: ScopeKind, id: string, path: string): Promise<Sco
 	}
 }
 
+/** One scope's seal and, for a session, its newest journal write; the scope directory is listed once for both. */
+async function inspectScope(
+	kind: ScopeKind,
+	id: string,
+	path: string,
+): Promise<{ seal: ScopeSeal; newest: number | null }> {
+	let names: string[];
+	try {
+		names = await readdir(path);
+	} catch (error) {
+		return {
+			seal: { kind, id, path, status: "failed", detail: error instanceof Error ? error.message : String(error) },
+			newest: null,
+		};
+	}
+	const seal = await scopeSeal(kind, id, path, names);
+	return { seal, newest: kind === "session" ? await newestJournalMs(path, names).catch(() => null) : null };
+}
+
+/**
+ * Scopes inspected at once. Each holds its scope's bytes while it verifies, so the bound keeps memory at a few scopes
+ * while one scope's file reads overlap another's verification.
+ */
+const SCOPES_IN_FLIGHT = 8;
+
 async function telemetryDoctorReport(stateDir: string, cwd: string): Promise<TelemetryDoctorReport> {
 	const settings = readLayeredSettings(cwd).settings.telemetry;
 	const { capture, covering, consent } = workspaceTelemetryCapture(settings, stateDir, cwd);
@@ -88,18 +112,27 @@ async function telemetryDoctorReport(stateDir: string, cwd: string): Promise<Tel
 		["run", telemetryRunsDirectory(stateDir)],
 		["process", telemetryProcessesDirectory(stateDir)],
 	];
+	const listed: Array<{ kind: ScopeKind; id: string; path: string }> = [];
+	for (const [kind, root] of roots)
+		for (const id of await scopeDirectories(root)) listed.push({ kind, id, path: join(root, id) });
+	const inspected: Array<{ seal: ScopeSeal; newest: number | null }> = new Array(listed.length);
+	let cursor = 0;
+	const next = async (): Promise<void> => {
+		for (let index = cursor++; index < listed.length; index = cursor++) {
+			const { kind, id, path } = listed[index] as (typeof listed)[number];
+			inspected[index] = await inspectScope(kind, id, path);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(SCOPES_IN_FLIGHT, listed.length) }, next));
+	// Folded in listing order, so the failures' order and which session is latest on a tie are as a serial walk's.
 	const seals: ScopeSeal[] = [];
 	const scopes: Record<ScopeKind, number> = { session: 0, run: 0, process: 0 };
 	let latest: { id: string; at: number } | null = null;
-	for (const [kind, root] of roots) {
-		for (const id of await scopeDirectories(root)) {
-			const path = join(root, id);
-			scopes[kind] += 1;
-			seals.push(await scopeSeal(kind, id, path));
-			if (kind !== "session") continue;
-			const at = await newestJournalMs(path).catch(() => null);
-			if (at !== null && (latest === null || at > latest.at)) latest = { id, at };
-		}
+	for (const [index, { kind, id }] of listed.entries()) {
+		const { seal, newest } = inspected[index] as (typeof inspected)[number];
+		scopes[kind] += 1;
+		seals.push(seal);
+		if (kind === "session" && newest !== null && (latest === null || newest > latest.at)) latest = { id, at: newest };
 	}
 	const source = latest ? await loadSessionTelemetrySourceAsync(stateDir, latest.id) : null;
 	return {
