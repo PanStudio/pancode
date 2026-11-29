@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 export type { AgentsContract } from "./contract.js";
-export { cachedFrontmatterParser, withFrontmatterCache, withFrontmatterCacheReadOnly } from "./frontmatter-cache.js";
+export {
+	cachedFrontmatterParser,
+	keepFrontmatterCacheInMemory,
+	withFrontmatterCache,
+	withFrontmatterCacheReadOnly,
+} from "./frontmatter-cache.js";
 export {
 	type PackReferenceContext,
 	pluginResourceComponents,

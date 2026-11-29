@@ -54,6 +54,18 @@ interface LoadedCache {
 let loaded: LoadedCache | null = null;
 /** Nonzero while a caller that promises to leave the home unchanged runs; parses stay in memory, unflushed. */
 let readOnlyDepth = 0;
+/** Set by repo scripts: the cache never reads or writes the user's cache root, only this process's memory. */
+let memoryOnly = false;
+const IN_MEMORY = "";
+
+/**
+ * Keep this process's cache in memory for good. Build and authoring scripts
+ * (`hub:pin`, `hub:check`, `hub:review`) load skills through PanCode modules
+ * and must not touch the operator's real home.
+ */
+export function keepFrontmatterCacheInMemory(): void {
+	memoryOnly = true;
+}
 
 /**
  * Run `work` with the cache read but never written. `doctor` without `--fix`
@@ -121,6 +133,11 @@ function currentCache(): LoadedCache | null {
 }
 
 function openCache(): void {
+	if (memoryOnly) {
+		if (loaded?.file === IN_MEMORY) loaded.touched.clear();
+		else loaded = { file: IN_MEMORY, signature: "", entries: new Map(), touched: new Set(), dirty: false };
+		return;
+	}
 	const file = cacheFilePath();
 	if (file === null) {
 		loaded = null;
@@ -222,7 +239,7 @@ function pruneMissing(cache: LoadedCache): void {
 
 function flushFrontmatterCache(): void {
 	const cache = loaded;
-	if (!cache || readOnlyDepth > 0) return;
+	if (!cache || readOnlyDepth > 0 || cache.file === IN_MEMORY) return;
 	// A pass touches every skill it loaded, so this stats only entries from other roots.
 	pruneMissing(cache);
 	if (!cache.dirty) return;

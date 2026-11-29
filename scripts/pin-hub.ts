@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parse, stringify } from "yaml";
+import { keepFrontmatterCacheInMemory } from "../src/domains/agents/index.js";
 import { validateHubPack } from "../src/domains/hub/hub-validation.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
@@ -16,6 +17,7 @@ import {
 } from "./pin-hub-remote.js";
 import { pinSkillsCatalog } from "./pin-skills.js";
 
+keepFrontmatterCacheInMemory();
 const root = path.resolve(import.meta.dirname, "..");
 const destination = path.join(root, "hub", "index.yaml");
 const checkMode = process.argv.includes("--check");
