@@ -46,7 +46,7 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/interop -> src/domains/hub", 7],
 		["src/domains/install -> src/domains/agents", 2],
 		["src/domains/install -> src/domains/dispatch", 2],
-		["src/domains/install -> src/domains/providers", 10],
+		["src/domains/install -> src/domains/providers", 8],
 		["src/domains/install -> src/domains/hub", 1],
 		["src/domains/install -> src/domains/system-one", 2],
 		["src/domains/install -> src/domains/telemetry", 2],

@@ -8,12 +8,8 @@ import { runPancodeRun } from "../../src/cli/run.js";
 import { readSettings } from "../../src/core/config.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
-import {
-	runDoctor,
-	runDoctorHarnessChecks,
-	runDoctorModelChecks,
-	withDoctorCommand,
-} from "../../src/domains/install/doctor.js";
+import { runDoctorModelChecks } from "../../src/domains/install/doctor/connections.js";
+import { runDoctor, runDoctorHarnessChecks, withDoctorCommand } from "../../src/domains/install/doctor.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 test("doctor proposes the provider catalog model and changes it only after confirmation", async (t) => {

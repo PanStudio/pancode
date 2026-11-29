@@ -3,7 +3,8 @@
 import type { readSettings } from "../../../core/config.js";
 import { readLayeredSettings } from "../../../core/settings-layers.js";
 import type { RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
-import type { DoctorFinding, DoctorProbeObservation } from "../doctor.js";
+import type { DoctorFinding } from "../doctor.js";
+import type { DoctorProbeObservation } from "./connections.js";
 
 /**
  * Where each System One site is bound, which bindings cannot resolve, and what
