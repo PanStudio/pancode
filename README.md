@@ -113,7 +113,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   machine or on SSH nodes you have verified, and `pancode fleet run` runs a
   saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
 - **Routing across any provider.** `pancode configure` connects local servers,
-  lab gateways, cloud API keys and subscriptions such as ChatGPT, Claude and
+  lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a 32K local model gets the same tools and checks as a
   frontier API. [Connect a model](docs/guide/configuration-and-targets.md)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
@@ -163,7 +163,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 `pancode configure --list` names every runtime and what it needs, and
 `--api-key-env <VAR>` names a key variable so no key is written down. For
 GitHub Copilot, the user signs in with `copilot login` or `gh auth login`,
-then `pancode tools install copilot-sdk` and
+then `pancode programs install copilot-sdk` and
 `pancode configure --id copilot --runtime copilot-sdk --model <model> --set-orchestrator`.
 Subscription sign-ins, the interactive terminal, project trust and sending a
 report are the user's to do. [Exit codes and output](docs/guide/exit-codes-and-output.md)
