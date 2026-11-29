@@ -44,6 +44,7 @@ import {
 } from "../server/launcher/service-model.js";
 import { findLocalServer } from "../server/local-server.js";
 import { serverOptions } from "../server/options.js";
+import { ownerIdentity } from "../server/pancode/http-shims.js";
 import { autoOpenBrowser, type controlService, serviceCommand } from "../server/process-policy.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "./harness/scratch-home.js";
 
@@ -709,7 +710,7 @@ test("token rotation publishes under a lock, so concurrent starts leave one toke
 	};
 	await installBackground(directory, config, control, async () => {});
 	// Another live start holds the lock: this rotation waits instead of interleaving its renames with it.
-	await writeFile(lock, `${process.pid}\n`, { mode: 0o600 });
+	await writeFile(lock, `${JSON.stringify(ownerIdentity())}\n`, { mode: 0o600 });
 	let settled = false;
 	const waiting = rotateBackgroundToken(files.config).finally(() => {
 		settled = true;
@@ -723,7 +724,10 @@ test("token rotation publishes under a lock, so concurrent starts leave one toke
 	// A lock whose holder exited is taken over.
 	const exited = spawn(process.execPath, ["-e", ""]);
 	await new Promise((resolve) => exited.once("exit", resolve));
-	await writeFile(lock, `${exited.pid}\n`, { mode: 0o600 });
+	assert.ok(exited.pid);
+	await writeFile(lock, `${JSON.stringify({ ...ownerIdentity(), pid: exited.pid, birthToken: null })}\n`, {
+		mode: 0o600,
+	});
 	const rotated = await Promise.all(Array.from({ length: 6 }, () => rotateBackgroundToken(files.config)));
 	assert.ok(rotated.some((next) => next.token === config.token) === false);
 	// Ownership still verifies: the next start rotates instead of refusing the setup.
