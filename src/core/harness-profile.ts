@@ -33,7 +33,7 @@ export interface HarnessProfile {
 	lessons: Record<string, HarnessProfileLesson>;
 	/** Features the operator used themselves, such as "/view", "!" or "@". */
 	features: Record<string, number>;
-	/** First and last ISO timestamps per recorded feature; absent in older files until next use. */
+	/** First and last ISO timestamps per recorded feature; absent until a feature is first used. */
 	featureTimes?: Record<string, HarnessFeatureTiming>;
 	/** Harness topics the operator asked PanCode about, such as "settings" or "keys". */
 	topics: Record<string, number>;

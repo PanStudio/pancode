@@ -662,7 +662,7 @@ export function createWorkerProgressFold(): WorkerProgressFold {
 				changed = true;
 			} else if (action !== null && event.type === "pancode_tool_finish") {
 				// An id is authoritative when both sides carry it. If either side came
-				// from an older or incomplete producer, retain the historical name match.
+				// from a producer that sends no id, match by tool name.
 				const finished =
 					(action.toolCallId !== undefined ? pendingActionsById.get(action.toolCallId) : undefined) ??
 					lastCompatiblePendingAction(action) ??

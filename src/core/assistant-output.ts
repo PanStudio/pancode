@@ -21,7 +21,7 @@ export function assistantOutputBlockChars(value: unknown): number {
 /**
  * CLB-2: raw deltas retain escaped or not-yet-parseable arguments. The shared
  * stream boundary records their character count without changing provider
- * usage. Older records and nonstreaming adapters use their retained content.
+ * usage. A nonstreaming adapter's message counts its retained content.
  */
 export function assistantOutputChars(message: unknown): number {
 	const value = asRecord(message);
