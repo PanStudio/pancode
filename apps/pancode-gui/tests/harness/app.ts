@@ -28,7 +28,7 @@ import { ProjectReviewService } from "../../server/services/project-review.js";
 import { ReportsService } from "../../server/services/reports.js";
 import { ResearchService } from "../../server/services/research.js";
 import { SessionService } from "../../server/services/sessions.js";
-import { SettingsService, turnCapacitySetting } from "../../server/services/settings.js";
+import { SettingsService } from "../../server/services/settings.js";
 import { SetupService } from "../../server/services/setup.js";
 import { SystemService } from "../../server/services/system.js";
 import { TelemetryService } from "../../server/services/telemetry.js";
@@ -108,14 +108,13 @@ async function boot(
 	const cli = new CliRunner(cliEnv);
 	const sessions = new SessionService(supervisor, workspaces, reads, cli);
 	// Wired as the server wires it: a written turn limit is re-read from the user layer and applied.
-	const settingsService: SettingsService = new SettingsService(reads, workspaces, ops, () =>
-		realpath(join(home.path, "state"))
-			.then((cwd) => settingsService.controlsAt(cwd))
-			.then((controls) => {
-				const capacity = turnCapacitySetting(controls);
-				if (capacity !== undefined) supervisor.setTurnCapacity(capacity);
-			}),
-	);
+	const settingsService = new SettingsService(reads, workspaces, ops, {
+		cwd: () => realpath(join(home.path, "state")),
+		apply: (capacity) => supervisor.setTurnCapacity(capacity),
+		failed: (error) => {
+			throw error;
+		},
+	});
 	const setup = new SetupService(reads, cliEnv, workspaces);
 	// Wired as the server wires it, so the machine switcher reads the scratch home's (empty) node registry.
 	const attachments = new NodeAttachments({
