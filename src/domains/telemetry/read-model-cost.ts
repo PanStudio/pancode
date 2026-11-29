@@ -28,7 +28,13 @@ import {
 } from "./read-model/primitives.js";
 import type { Part } from "./read-model/selections.js";
 import { quantity, select, selectRepo } from "./read-model.js";
-import { matches, pricedByCounts, runAttemptsMatching, tokenQuantities } from "./read-model-reports.js";
+import {
+	matches,
+	pricedByCounts,
+	runAttemptsMatching,
+	sessionAttemptsMatching,
+	tokenQuantities,
+} from "./read-model-reports.js";
 import type { JournalSource, ReadOptions, RepoSource, SessionSource } from "./read-model-sources.js";
 
 type GroupBy = CostReportV1["groupBy"];
@@ -257,7 +263,7 @@ export function economyReport(
 			filter.runId !== undefined
 				? (run?.attempts.filter((attempt) => matches(attempt, filter)) ?? [])
 				: [
-						...analysis.attempts.filter((attempt) => matches(attempt, filter)),
+						...sessionAttemptsMatching(analysis, filter),
 						...runAttemptsMatching(analysis, filter).map(({ attempt }) => attempt),
 					];
 		return foldEconomy(attempts.map(attemptContribution), options);

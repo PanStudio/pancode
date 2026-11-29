@@ -52,6 +52,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 
 	const applyEvent = (event: ChatLoopEvent): void => {
 		if (event.type === "agent_start") {
+			scope.receipts.flushDeferred();
 			scope.lastSettledReceipt = null;
 			// A retry's attempt continues the run it retries: same receipt, same clock.
 			if (scope.runAwaitingRetry) {
