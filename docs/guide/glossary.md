@@ -9,8 +9,8 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Term | What it means |
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](commands-and-modes.md). |
-| Target (connection) | A saved model connection: a provider account or a local model server that PanCode sends prompts to, with its default model. Settings call it a connection. See [Configuration and targets](configuration-and-connections.md). |
-| Chat route | The target and model your main conversation uses right now. |
+| Connection | Saved model access: a provider account or a local model server that PanCode sends prompts to, with its default model. See [Configuration and connections](configuration-and-connections.md). |
+| Chat route | The connection and model your main conversation uses right now. |
 | Model tier | How much scaffolding a model needs: `small`, `standard` or `frontier`. PanCode guesses it from the model's window, size and catalog entry; `models.<id>.tier` sets it. Hooks and prompt templates read it. |
 | Autonomy level | How much PanCode may do without you: `default` asks for approval only when the safety judge cannot decide, `yolo` shows no approval cards and refuses such a call back to the agent instead. Both still ask you questions. See [Sandbox and safety](sandbox-and-safety.md). |
 | Sandbox | An operating-system wall around shell commands and some worker runtimes. Inside it a command can write only to the project and scratch folders, and known credential files and variables are hidden from it. Typed tools, external servers and model calls are checked by separate rules. |
@@ -27,14 +27,14 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](interop.md). |
 | Skill | Written instructions for a procedure, in a `SKILL.md` file, that the agent loads when the task needs it. See [Prompts, skills, and share archives](extensions-and-sharing.md). |
 | Prompt template | A saved prompt you run as a slash command, such as `/bugfix`. |
-| PanHub | The collection of installable packs PanCode knows about, browsed with `/hub` and managed with `pancode hub`. See [PanHub](panhub.md). |
-| Pack | One installable unit in PanHub. Its kind is `plugin`, `skill` or `extension`. See [PanHub](panhub.md). |
+| Hub | The collection of installable packs PanCode knows about, browsed with `/hub` and managed with `pancode hub`. See [The hub](panhub.md). |
+| Pack | One installable unit in the hub (a hub pack). Its kind is `plugin`, `skill` or `extension`. See [The hub](panhub.md). |
 | Plugin | A package of content only: skills, prompts, agents and playbooks. Installing one never runs code. See [Plugins](plugins.md). |
 | Extension | A package of code that changes PanCode itself. It runs in its own process, after you review what it may do. See [Extensions](harness-extensions.md). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
 | Memory | Notes PanCode keeps while you work, such as your requirements and what failed, so it can remind the agent later. See [Proactive memory](proactive-memory.md). |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](context-continuity.md). |
-| PanStore | The project store: a place outside your working tree for result files and datasets, shared by every checkout of the project. See [PanStore](panstore.md). |
+| Store | The project store: a place outside your working tree for result files and datasets, shared by every checkout of the project. See [the store](panstore.md). |
 | Extension API | The contract for authoring extensions, packs, tools and MCP servers, shipped in the `@panstudio/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
 | Research campaign | A loop where workers try changes that improve one measured number while every check still passes. See [Research and arena](research-and-arena.md). |
 | Model campaign | One seeded project run across a roster of models with `pancode campaign run`, each in a fresh copy, to compare how far each gets. |
@@ -47,8 +47,8 @@ The words you meet first, each in a sentence or two, with the guide that explain
 ## Precise definitions
 
 ### 1. Assignment
-- **Definition**: The logical unit of work dispatched to the fleet. An assignment encapsulates the requested task, briefing, authority boundaries, and retry history across one or more concrete run attempts.
-- **Owning Type**: `DurableAssignmentRecord` in [assignment-store.ts](../../src/domains/dispatch/assignment-store.ts).
+- **Definition**: The logical unit of work dispatched to the fleet: one task under one id (the first attempt's run id), its retry policy, and the chain of run attempts it took. A running process holds it in memory; what persists is the attempt chain in the agent ledger, from which the assignment is read back.
+- **Owning Type**: `DispatchAssignment` in [assignment.ts](../../src/domains/dispatch/assignment.ts); read from the agent ledger as `LedgerAssignment` in [ledger-assignment.ts](../../src/domains/dispatch/ledger-assignment.ts).
 
 ### 2. Run
 - **Definition**: A concrete execution attempt of an assignment. Dispatch creates a 12-character random base36 run identifier with `newRunId()`. Session ids use the same 12-character base36 generator, while appended session turn and entry ids use UUIDv7. Every run has an isolated event stream, a designated execution node, and its own telemetry scope that ends with `run.settled` and `run.sealed`. Its identity is the SHA-256 of its `run.settled` payload as canonical JSON.
@@ -88,18 +88,18 @@ The words you meet first, each in a sentence or two, with the guide that explain
 
 ### 11. Worker
 - **Definition**: An isolated execution subprocess (or remote SSH worker) running a dedicated tool dispatch runtime and communicating over two lanes of newline-delimited JSON: a bulk lane on stdout for model and tool events, and a control lane on marked stderr lines for the announce, heartbeats and cancellation acknowledgements.
-- **Owning Type**: `WorkerSpec` in [spec-contract.ts](../../src/worker/spec-contract.ts).
+- **Owning Type**: `WorkerSpec` in [spec-contract.ts](../../src/lib/worker-wire/spec-contract.ts).
 
-### 12. Target
-- **Definition**: A saved model connection: a configured provider endpoint definition mapping a named identifier to a runtime, base URL, authentication method, default model and optional pricing. The settings UI and the desktop app call it a connection; the CLI commands (`targets`) and the YAML key (`targets`) keep the technical name.
-- **Owning Type**: `TargetDescriptor` in [target-descriptor.ts](../../src/domains/providers/types/target-descriptor.ts).
+### 12. Connection
+- **Definition**: Saved model access: a configured provider endpoint definition mapping a named identifier to a runtime, base URL, authentication method, default model and optional pricing. Settings store it under `connections`, and `pancode connections` manages it.
+- **Owning Type**: `ConnectionDescriptor` in [connection-descriptor.ts](../../src/domains/providers/types/connection-descriptor.ts).
 
 ### 13. Node
 - **Definition**: An addressable physical or virtual compute host within the fleet capacity pool (`local` or remote SSH host).
 - **Owning Type**: `FleetNodeSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts).
 
 ### 14. Route
-- **Definition**: The complete execution candidate evaluated by the route planner for capability fit, readiness, and cost. Its operational identity includes agent, execution role, target, model, runtime, node, thinking level when present, tool and prompt composition, endpoint identity, and immutable spec/settings fingerprints.
+- **Definition**: The complete execution candidate evaluated by the route planner for capability fit, readiness, and cost. Its operational identity includes agent, execution role, connection, model, runtime, node, thinking level when present, tool and prompt composition, endpoint identity, and immutable spec/settings fingerprints.
 - **Owning Type**: `RouteCandidate` in [route-decision.ts](../../src/domains/dispatch/route-decision.ts).
 
 ### 15. Posture (Autonomy Level)
@@ -131,7 +131,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `WorkerEntryRenderOptions` in [worker-entry.ts](../../src/interactive/renderers/worker-entry.ts).
 
 ### 22. Interop
-- **Definition**: Read-only discovery of coding agents, their user and project resources, and connection state. The operator can approve adoption of safe text resources into PanHub; foreign provenance and the project-import trust gate persist. See [Coding agent interoperability](interop.md).
+- **Definition**: Read-only discovery of coding agents, their user and project resources, and connection state. The operator can approve adoption of safe text resources into the hub; foreign provenance and the project-import trust gate persist. See [Coding agent interoperability](interop.md).
 - **Owning Type**: `InteropContract` in [contract.ts](../../src/domains/interop/contract.ts).
 
 ### 23. Consent Record
@@ -148,22 +148,22 @@ The words you meet first, each in a sentence or two, with the guide that explain
 
 ### 26. Foreign Prompt Root
 - **Definition**: An external prompt directory owned by another coding agent (such as `.claude/commands` or `.codex/prompts`) that PanCode inventories for explicit adoption. Loose compatibility prompts cannot expand, and imported copies require the foreign-resource trust gate.
-- **Owning Type**: `PromptTemplateRoot` in [loader.ts](../../src/domains/resources/prompts/loader.ts).
+- **Owning Type**: `PromptTemplateRoot` in [loader.ts](../../src/domains/hub/prompts/loader.ts).
 
 ### 27. Compat Root
 - **Definition**: A compatibility directory for prompts or skills discovered from foreign agent installations, ranked below native PanCode resource roots.
-- **Owning Type**: `ResourceSourceInfo` in [collision.ts](../../src/domains/resources/collision.ts).
+- **Owning Type**: `ResourceSourceInfo` in [collision.ts](../../src/domains/hub/collision.ts).
 
 ### 28. Trust Gate
 - **Definition**: A security boundary requiring explicit operator opt-in via `integrations.projectResources.trustProjectImports` before explicitly imported foreign skills or prompt templates can be used at either scope. Loose compatibility roots remain discovery-only even when enabled.
-- **Owning Type**: `PromptTemplate` in [loader.ts](../../src/domains/resources/prompts/loader.ts).
+- **Owning Type**: `PromptTemplate` in [loader.ts](../../src/domains/hub/prompts/loader.ts).
 
 ### 29. Fleet
 - **Definition**: The set of addressable nodes PanCode may place work on, `local` plus every configured SSH host, together with their capacity accounting. `fleet` is also the topology of a plan compiled from a playbook. The fleet is the coordinator and its workers; a playbook is what the fleet runs.
 - **Owning Types**: `FleetNodeSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts) for capacity; `Playbook` for the declared multi-step workflow (see Playbook below).
 
 ### 30. Dispatch
-- **Definition**: Sending one unit of work to a worker: the domain that resolves recipe, target, model, and node, admits the request against authority, spawns the worker, and settles and seals the run. It is the `dispatch` tool, the `/run` slash command, and `src/domains/dispatch/`.
+- **Definition**: Sending one unit of work to a worker: the domain that resolves recipe, connection, model, and node, admits the request against authority, spawns the worker, and settles and seals the run. It is the `dispatch` tool, the `/run` slash command, and `src/domains/dispatch/`.
 - **Owning Type**: `DispatchRequest` in [contract.ts](../../src/domains/dispatch/contract.ts).
 
 ### 31. Run Ledger
@@ -171,8 +171,8 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `RunEnvelope` in [types.ts](../../src/domains/dispatch/types.ts), persisted by [state.ts](../../src/domains/dispatch/state.ts).
 
 ### 32. Agent Ledger
-- **Definition**: The shared, append-only coordination board for concurrent workers in one dispatch. Workers submit typed claims, findings, reviews and messages through `ledger`; the orchestrator stamps identity, writes the entries and mirrors them to participants. It persists in `agent-ledgers.json`. The main agent can also participate in its owned boards.
-- **Owning Type**: `AgentLedgerEntry` in [protocol.ts](../../src/worker/protocol.ts), stored by [agent-ledger-store.ts](../../src/domains/dispatch/agent-ledger-store.ts).
+- **Definition**: The shared, append-only coordination board for concurrent workers in one dispatch. Workers submit typed claims, findings, reviews and messages through `ledger`; the orchestrator stamps identity, writes the entries and mirrors them to participants. It persists as hash-chained segments under `<state>/agentives/`. The main agent can also participate in its owned boards.
+- **Owning Type**: `LedgerEntry` in [agentives.ts](../../src/lib/worker-wire/agentives.ts), stored by [store.ts](../../src/domains/agentives/store.ts).
 
 ### 33. Session Ledger
 - **Definition**: The JSONL record of one session's turns, written per session. It is what `/resume`, `/fork`, and replay read. Its header names the session format version, 7.
@@ -195,7 +195,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `TaskBoardSnapshot` in [task-board.ts](../../src/domains/session/task-board.ts).
 
 ### 38. Dashboard
-- **Definition**: The startup and footer panels summarizing targets, session, and spend. Not a board in the dispatch or task sense; it holds no rows a run or a goal maps to.
+- **Definition**: The startup and footer panels summarizing connections, session, and spend. Not a board in the dispatch or task sense; it holds no rows a run or a goal maps to.
 - **Owning Type**: `WelcomeDashboardStats` in [welcome-dashboard.ts](../../src/interactive/welcome-dashboard.ts).
 
 ### 39. Handbook
@@ -203,7 +203,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `ParsedPancodeMd` in [pancode-md.ts](../../src/domains/context/pancode-md.ts).
 
 ### 40. Delegate
-- **Definition**: Another coding agent PanCode drives over ACP stdio as if it were a worker, configured under `integrations.externalAgents.entries` and invoked with `/run <agent-id>`. A delegate is another coding agent, not a model target.
+- **Definition**: Another coding agent PanCode drives over ACP stdio as if it were a worker, configured under `integrations.externalAgents.entries` and invoked with `/run <agent-id>`. A delegate is another coding agent, not a model connection.
 - **Owning Type**: `DelegationAgentConfig` in [defaults.ts](../../src/core/defaults.ts).
 
 ### 41. Working Set
@@ -263,7 +263,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `ReadoutKind` in [contract.ts](../../src/domains/system-one/contract.ts).
 
 ### 55. Route
-- **Definition**: One name in `systemOne.use`: `jev`, `memory`, `main`, a declared engine or a target. Routes are tried in order, and one engine answers one ask.
+- **Definition**: One name in `systemOne.use`: `jev`, `memory`, `main`, a declared engine or a connection. Routes are tried in order, and one engine answers one ask.
 - **Owning Type**: `routeNames` and `resolveChoice` in [selection.ts](../../src/domains/system-one/selection.ts).
 
 ### 56. Laya
@@ -271,7 +271,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `createSystemOneEngine` in [systemone.ts](../../src/domains/system-one/engines/systemone.ts).
 
 ### 57. Runtime
-- **Definition**: A registered adapter for one kind of inference backend. It fixes the runtime id a target names, the kind (`http`, `sdk` or `subprocess`), the tier, the API family, the auth method, the default capabilities, and how to probe the backend and synthesize a model. Only `http` runtimes can drive the main agent; `sdk` and `subprocess` runtimes are worker-only. Built-in runtimes are in `BUILTIN_RUNTIMES`, and plugins add more. See [Configuration and targets](configuration-and-connections.md) and the [provider adapter cookbook](../architecture/provider-adapter-cookbook.md).
+- **Definition**: A registered adapter for one kind of inference backend. It fixes the runtime id a connection names, the kind (`http`, `sdk` or `subprocess`), the tier, the API family, the auth method, the default capabilities, and how to probe the backend and synthesize a model. Only `http` runtimes can drive the main agent; `sdk` and `subprocess` runtimes are worker-only. Built-in runtimes are in `BUILTIN_RUNTIMES`, and plugins add more. See [Configuration and connections](configuration-and-connections.md) and the [provider adapter cookbook](../architecture/provider-adapter-cookbook.md).
 - **Owning Type**: `RuntimeDescriptor` in [runtime-descriptor.ts](../../src/domains/providers/types/runtime-descriptor.ts).
 
 ### 58. Runtime Tier
@@ -283,16 +283,16 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `compile` and `compileWorker` in [compiler.ts](../../src/domains/prompts/compiler.ts).
 
 ### 60. Model Profile
-- **Definition**: A per-model record of what a model is: capability flags, a declared context and output maximum, the thinking mechanism and level mapping, and a recommended output budget. Packaged profiles live in `models/profiles.yaml` and the operator's `<configDir>/model-profiles.yaml` layers over them. A profile describes the model and never a deployment, so a live server report outranks it for the serving window, output cap, tools, vision and reasoning. See [Configuration and targets](configuration-and-connections.md) and the [model catalog](../architecture/model-catalog.md).
+- **Definition**: A per-model record of what a model is: capability flags, a declared context and output maximum, the thinking mechanism and level mapping, and a recommended output budget. Packaged profiles live in `models/profiles.yaml` and the operator's `<configDir>/model-profiles.yaml` layers over them. A profile describes the model and never a deployment, so a live server report outranks it for the serving window, output cap, tools, vision and reasoning. See [Configuration and connections](configuration-and-connections.md) and the [model catalog](../architecture/model-catalog.md).
 - **Owning Type**: `ModelProfile` in [model-profiles.ts](../../src/domains/providers/model-profiles.ts).
 
 ### 61. Pricing
-- **Definition**: The priced cost of a call or run: `usd` is a `Fact<number>` (measured, estimated, unknown or absent, each naming its source or reason) and `pricedBy` says what priced it: `provider`, `target-rates`, `catalog`, `free` or `none`. An unknown cost never reads as free; `free` is a measured local zero. Sums over many calls are a `FactSum` that keeps measured, estimated and unknown coverage apart. Every interface words these values through one renderer. Pricing is declared per target. See [pricing and cost provenance](configuration-and-connections.md#pricing-and-cost-provenance) and [honest values](../architecture/telemetry.md#honest-values).
+- **Definition**: The priced cost of a call or run: `usd` is a `Fact<number>` (measured, estimated, unknown or absent, each naming its source or reason) and `pricedBy` says what priced it: `provider`, `connection-rates`, `catalog`, `free` or `none`. An unknown cost never reads as free; `free` is a measured local zero. Sums over many calls are a `FactSum` that keeps measured, estimated and unknown coverage apart. Every interface words these values through one renderer. Pricing is declared per connection. See [pricing and cost provenance](configuration-and-connections.md#pricing-and-cost-provenance) and [honest values](../architecture/telemetry.md#honest-values).
 - **Owning Type**: `PricingSchema` in [schemas.ts](../../src/core/telemetry/schemas.ts); `Fact` and `FactSum` in [fact.ts](../../src/core/telemetry/fact.ts); rendered by [render.ts](../../src/core/telemetry/render.ts).
 
 ### 62. Chat Route
-- **Definition**: The target, model and thinking level that answer the operator, saved as `chat.target`, `chat.model` and `chat.thinkingLevel`. A session owns its live copy. When an existing home has no chat route, startup detects one from configured targets, environment keys, stored logins and loopback servers and saves it only when no chat route exists. A saved route that cannot be used is kept: a missing credential opens the session unavailable, and a target with no model or a runtime that cannot drive the main agent exits 2. See [chat route detection](configuration-and-connections.md#chat-route-detection).
-- **Owning Type**: `DetectedChatRoute` in [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts); the verdict is `DefaultTargetVerdict` in [default-target.ts](../../src/cli/default-target.ts).
+- **Definition**: The connection, model and thinking level that answer the operator, saved as `chat.connection`, `chat.model` and `chat.thinkingLevel`. A session owns its live copy. When an existing home has no chat route, startup detects one from configured connections, environment keys, stored logins and loopback servers and saves it only when no chat route exists. A saved route that cannot be used is kept: a missing credential opens the session unavailable, and a connection with no model or a runtime that cannot drive the main agent exits 2. See [chat route detection](configuration-and-connections.md#chat-route-detection).
+- **Owning Type**: `DetectedChatRoute` in [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts); the verdict is `DefaultConnectionVerdict` in [default-connection.ts](../../src/cli/default-connection.ts).
 
 ### 63. Route Provenance
 - **Definition**: Where each active model route comes from: the `chat`, `memory`, `compaction` and `fleet` routes each report `session`, `project`, `user`, `built-in`, or `chat` when the route is unset and follows the chat route. It is recomputed from live state on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
@@ -304,7 +304,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 
 ### 65. Operator Notes
 - **Definition**: The `<operator-notes>` block of a compaction summary, a bounded list of things the operator asked PanCode to keep. Each compaction collects the notes already in earlier summaries, sentences in the operator's own messages that open with `remember`, `keep in mind` or `don't forget`, and the instructions given to `/compact`. Instructions to `/compact` also bind the summarizer through an `<operator-instructions>` block and are kept verbatim in the notes. A note is clipped to 400 characters, the block keeps the latest 30, and notes are XML-escaped inside it.
-- **Owning Type**: `extractOperatorNotes` and `formatOperatorNotes` in [compact.ts](../../src/domains/session/compaction/compact.ts).
+- **Owning Type**: `extractOperatorNotes` and `formatOperatorNotes` in [ledger-extract.ts](../../src/domains/memory/compaction/ledger-extract.ts).
 
 ### 66. Run Result Facts
 - **Definition**: The compact terminal facts of a finished run, read from the read model's run DTO over its sealed run scope: outcome and outcome code, exit code, token and tool counts, duration, changed paths, placement, result contract and the trust status authenticated by the run seal. One module produces them for the TUI worker block (live and replayed) and for ACP terminal fleet frames, so every interface draws the same numbers from the same record. A run that has not settled reads as `result unavailable` and never fails a render.
@@ -324,7 +324,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 ### 70. Pairing
 - **Definition**: The link from an extension to the one plugin it serves, written `plugin: <name>` in the extension manifest. Only a paired extension may answer that plugin's prompts (`replaces: prompt`), and only while the plugin is installed and enabled. The runtime reports the plugin through `snapshot.plugin`. The plugin keeps a working fallback when the extension is absent.
 
-### 71. PanHub
+### 71. Hub
 - **Definition**: The curated collection of installable packs in `hub/packs/` with its pinned index `hub/index.yaml`. `pancode hub install plugin:<name>` or `extension:<name>` installs one, `/hub` browses it (including an Extensions tab), and `pancode hub components` lists the components that installed and core packs provide, by kind.
 
 ### 72. Playbook
@@ -363,11 +363,11 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: The `runs` field of a verify catalog check in [catalog.ts](../../src/tools/verify/catalog.ts).
 
 ### 81. Research campaign
-- **Definition**: A budgeted hill climb started by `pancode research start` on one metric of one verifier check. Each iteration runs PanCode's agent in a fresh worktree. The change is kept on the branch `pancode/research/<id>` only when interleaved trials and a seeded bootstrap interval show an improvement over the current best and every gate check passes. The campaign's spec, journal and raw samples are stored under `.pancode/research/<id>/`, and `research report` regrades them. See [Research and Arena](research-and-arena.md#research-a-verified-hill-climb).
-- **Owning Type**: `ResearchCampaign` in [types.ts](../../src/domains/research/types.ts).
+- **Definition**: A budgeted hill climb started by `pancode research start` on one metric of one verifier check. It comes from the [research pack](../../hub/packs/extensions/research/README.md). Each iteration runs PanCode's agent in a fresh worktree. The change is kept on the branch `pancode/research/<id>` only when interleaved trials and a seeded bootstrap interval show an improvement over the current best and every gate check passes. The campaign's spec, journal and raw samples are stored under `.pancode/data/research/<id>/`, and `research report` regrades them. See [Research and Arena](research-and-arena.md#research-a-verified-hill-climb).
+- **Owning Type**: `ResearchCampaign` in the research pack's [types.ts](../../hub/packs/extensions/research/runtime/types.ts).
 
 ### 82. Arena match
-- **Definition**: One prompt run by `pancode arena run` on 2 to 4 target/model contenders, each in its own worktree. They are shown under blind labels in a seeded order until you vote. Standings are built from those votes and never from a model's judgment. It comes from the [arena pack](../../hub/packs/extensions/arena/README.md).
+- **Definition**: One prompt run by `pancode arena run` on 2 to 4 connection/model contenders, each in its own worktree. They are shown under blind labels in a seeded order until you vote. Standings are built from those votes and never from a model's judgment. It comes from the [arena pack](../../hub/packs/extensions/arena/README.md).
 - **Owning Type**: `ArenaMatch` in the arena pack's [types.ts](../../hub/packs/extensions/arena/runtime/types.ts).
 
 ### 83. Model tier

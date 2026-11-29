@@ -2,7 +2,7 @@
 
 `pancode doctor` checks your PanCode install and the current workspace and prints one row per check, each marked `OK`, `INFO`, `WARN` or `!!`. Run it when something does not work, after an upgrade, or before you report a problem. The first row says whether chat can run and what to run when it cannot. `pancode doctor --fix` repairs what PanCode can repair by itself, and `/doctor` shows the same report inside a session. See [First problems](troubleshooting.md#first-problems) to interpret common errors.
 
-Plain `doctor` is read-only and sends no model generation request (passive endpoint probes use a 2.5s budget per target). The command lives in [doctor.ts](../../src/cli/doctor.ts) and the core checks in [doctor.ts](../../src/domains/lifecycle/doctor.ts).
+Plain `doctor` is read-only and sends no model generation request (passive endpoint probes use a 2.5s budget per connection). The command lives in [doctor.ts](../../src/cli/doctor.ts) and the core checks in [doctor.ts](../../src/domains/install/doctor.ts).
 
 ## Invocations
 
@@ -12,7 +12,7 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 | `pancode doctor --verbose` | Every row in text output. |
 | `pancode doctor --json` | Emits `{ ok, fix, deep, findings: [{ ok, name, level, detail }] }` on stdout (every row). |
 | `pancode doctor --fix` | Repairs missing dirs, templates, `settings.yaml`/`credentials.yaml` mode (`0600` POSIX), state/data root mode (`0700` when ownership verifies), YAML 1.1 `on`/`off` booleans (preserving comments unless aliases/anchors prevent it), fleet preflight cache, stale task worktree claims, plugin and extension install records this build does not accept, stale Yazi profile, GUI background service/launchers, and missing source checkout build outputs. Wrong model IDs change only after confirmation: a terminal asks, and `--fix --yes` (or `-y`) applies them without asking; without a terminal and without `--yes` they are reported and skipped. It never removes or renames settings keys. |
-| `pancode doctor --deep [--tools-timeout <s>]` | Adds live streamed tool-call probes (`tools <target>`, default `120`s timeout) and validation contract dry run (`validator <n>`). Composes with `--json` and `--fix`. |
+| `pancode doctor --deep [--tools-timeout <s>]` | Adds live streamed tool-call probes (`tools <connection>`, default `120`s timeout) and validation contract dry run (`validator <n>`). Composes with `--json` and `--fix`. |
 | `/doctor [--deep]` | In-session summary notice (e.g. `doctor: 58 checks, 0 error(s), 3 warning(s)`) with worst-row level; read-only (never repairs). |
 
 `--tools-timeout` without `--deep`, a non-positive `--tools-timeout`, `--yes` without `--fix`, or an unknown flag prints one error line and `see: pancode doctor --help` to stderr and exits `2` (with `--json`, a JSON failure document also goes to stdout). `--help` prints to stdout and exits `0`.
@@ -31,15 +31,15 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 ## First run: which rows to read first
 
 1. **`chat`**: Leads the report; names the configured route and `endpoint reachable` or the missing piece with its recovery command. Fix `!!` rows first.
-2. **`connection <id>`**: One per configured target; reports credential availability, passive probe answer, and any failure detail.
+2. **`connection <id>`**: One per configured connection; reports credential availability, passive probe answer, and any failure detail.
 3. **`shell sandbox`**: `OK` when contained in an OS sandbox; `WARN` when uncontained (more commands ask for approval).
 
-## Target and capacity rows
+## Connection and capacity rows
 
-- **`chat`**: On an uninitialized or unconfigured home, plain `doctor` warns on `chat` (and on `installation`, `not set up yet`, when uninitialized), writes nothing, and exits `0` (`--fix` creates directories without configuring a model). On a home that names a chat target, `chat` is `!!` and doctor exits `1` when the route cannot run: an ineligible runtime, no model, a missing credential, an endpoint that did not answer, or a failed `connection`/`model` row for that target ([doctor.ts](../../src/cli/doctor.ts)).
-- **`connection <id>`**: Per-target credential check and 2.5s passive probe (expired browser OAuth is reported without refreshing). Missing credentials/failed probe is `error` for targets used by `chat`/`fleet`/`memory`, else `warn`. Successful public metadata does not prove credentials are ready for inference. `alcf` passive check reads catalog only (does not probe inference URL).
-- **`model <id>`**: Checks configured role models against live, cached, configured, or provider catalog lists. A catalog match is not live availability (and absence from a catalog/recorded list is `WARN`). Absence from a live list on a `chat`/`fleet`/`memory` target is `error` (except `copilot-sdk`, which emits `INFO` and sends model ID as typed).
-- **`copilot sign-in` / `copilot tier <id>`**: When a `copilot-sdk` target and SDK component exist, probes Copilot login with system keychain closed (`run`/worker behavior); in a TTY, falls back to keychain open and emits `WARN` with headless fix instructions if login exists only there (`no terminal` notes keychain was skipped). Missing login is `error` if active in `chat`/`memory`/`fleet`, else `warn`. PanCode reads no token; only the runtime answers. `contextTier: long_context` emits an `INFO` `copilot tier <id>` row.
+- **`chat`**: On an uninitialized or unconfigured home, plain `doctor` warns on `chat` (and on `installation`, `not set up yet`, when uninitialized), writes nothing, and exits `0` (`--fix` creates directories without configuring a model). On a home that names a chat connection, `chat` is `!!` and doctor exits `1` when the route cannot run: an ineligible runtime, no model, a missing credential, an endpoint that did not answer, or a failed `connection`/`model` row for that connection ([doctor.ts](../../src/cli/doctor.ts)).
+- **`connection <id>`**: Per-connection credential check and 2.5s passive probe (expired browser OAuth is reported without refreshing). Missing credentials/failed probe is `error` for connections used by `chat`/`fleet`/`memory`, else `warn`. Successful public metadata does not prove credentials are ready for inference. `alcf` passive check reads catalog only (does not probe inference URL).
+- **`model <id>`**: Checks configured role models against live, cached, configured, or provider catalog lists. A catalog match is not live availability (and absence from a catalog/recorded list is `WARN`). Absence from a live list on a `chat`/`fleet`/`memory` connection is `error` (except `copilot-sdk`, which emits `INFO` and sends model ID as typed).
+- **`copilot sign-in` / `copilot tier <id>`**: When a `copilot-sdk` connection and SDK component exist, probes Copilot login with system keychain closed (`run`/worker behavior); in a TTY, falls back to keychain open and emits `WARN` with headless fix instructions if login exists only there (`no terminal` notes keychain was skipped). Missing login is `error` if active in `chat`/`memory`/`fleet`, else `warn`. PanCode reads no token; only the runtime answers. `contextTier: long_context` emits an `INFO` `copilot tier <id>` row.
 - **`local worker capacity`**: Reports usable CPUs, available memory, cgroup/process limit, and resolved `auto` worker count (explicitly notes GPU/VRAM fit is not inspected).
 
 ## Core install rows
@@ -51,7 +51,7 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 | `install method` | Kind (`installer`, `npm`, `pnpm`, `bun`, `homebrew`, `winget`, `source`, `local`, `unknown`), tracking/pin state (`follows <channel>; background updates on` or `off (<blocker>)` where blocker is `env`\|`setting`\|`installer`; `pinned to <version> since <date> (<origin>); release with pancode upgrade --channel <channel>`; npm/pnpm/bun `<kind> global; follows latest through <kind>; update after exit on\|off (<reason>)`), last background update / waiting `pid@host` holds. `WARN` on launcher/Node mismatch, failed/waiting update, or `unknown` layout. |
 | `directory layout`, `config dir`, `data dir`, `state dir`, `cache dir` | Absolute, distinct, non-nesting paths (including symlinks). |
 | `settings.yaml*` | `settings.yaml` (`OK` or `!!` invalid keys), `settings.yaml mode` (`WARN` > `0600` POSIX; `--fix` prints `tightened <old> -> 600`; skipped on Windows), `settings.yaml booleans` (`WARN` YAML 1.1 `on`/`off`), `settings.yaml repair` / `repair skipped` (`WARN` when aliases/anchors/tags block rewrite). |
-| `credentials` | `OK` `none saved; save a key with pancode auth login <target>` when `credentials.yaml` does not exist (the first saved key creates it); `!!` if it is unreadable or mode != `0600` on POSIX; on Windows `WARN` names any ACL principal beyond the owner, SYSTEM and Administrators, and `--fix` makes the file owner-only. |
+| `credentials` | `OK` `none saved; save a key with pancode auth login <connection>` when `credentials.yaml` does not exist (the first saved key creates it); `!!` if it is unreadable or mode != `0600` on POSIX; on Windows `WARN` names any ACL principal beyond the owner, SYSTEM and Administrators, and `--fix` makes the file owner-only. |
 | `state metadata` | `!!` if `home.json` missing/unreadable/older version (`dev` build skips stamp check), or if a newer PanCode wrote the home (lists newer version, `PATH` binaries, `PANCODE_ALLOW_OLDER=1` override for headless/ACP). |
 | `state dir mode`, `data dir mode` | `WARN` if group/other bits set on POSIX (`--fix` tightens when ownership verifies -> `tightened to 700`; otherwise `chmod 700` it yourself when not PanCode's alone). |
 | `installation files`, `running <surface> <pid>` | Release builds/checkouts verify outputs (`!!` remedies: `pnpm --dir <checkout> run build` for source, which `--fix` runs, or `pancode upgrade` for packages); stale live processes emit `WARN`. |
@@ -64,7 +64,7 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 | `sandbox cache` | Size of the main-session sandbox's tool cache against `safety.sandboxCacheMaxGiB`; `WARN` when over the cap. `--fix` removes the least recently used tool directories until it fits, and skips while a running process holds the cache. |
 | `dispatch reservations`, `dispatch capacity leases`, `dispatch cache lanes` | Valid records in the dispatch admission store, with the live owners of prompt cache lanes. A live record no current reader accepts is `!!` and refuses dispatch until `--fix` drops it; a settled one is `WARN` and is dropped at the next start (a cache lane at the next store write) or by `--fix`. An unreadable store shows as `dispatch admission store`, which `--fix` resets. |
 | `model catalog overlays`, `model catalog file` | Shown when an overlay directory exists: its entry count and model families. A file that fails to parse is a `WARN` `model catalog file` row naming it; the other overlay files still apply. |
-| `target <id>`, `cache <id>` | `WARN` if OpenAI/Anthropic-compat target behaves like native LM Studio/Ollama (suggests `pancode targets convert`) or has cache advisories; `!!` on unknown runtime. |
+| `connection <id>`, `cache <id>` | `WARN` if an OpenAI/Anthropic-compat connection behaves like native LM Studio/Ollama (suggests `pancode connections convert`) or has cache advisories; `!!` on unknown runtime. |
 | `proxy`, `scheduler commands` | `proxy` shown when `HTTP_PROXY`/`HTTPS_PROXY` set; `scheduler commands` shown when sandbox active and Slurm/PBS/LSF/Flux CLI found on `PATH`. |
 
 Conditional rows:
@@ -74,17 +74,17 @@ Conditional rows:
 
 ## External tools, PDFs, and panes
 
-`external tool <id>` covers `asciinema`, `herdr`, `yazi`, `croc` (never `error`) ([doctor-toolchain.ts](../../src/cli/doctor-toolchain.ts), [resolve.ts](../../src/domains/toolchain/resolve.ts)):
-- `herdr` uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), `` pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
+`external tool <id>` covers `asciinema`, `herdr`, `yazi`, `croc` (never `error`) ([doctor-programs.ts](../../src/cli/doctor-programs.ts), [resolve.ts](../../src/lib/programs/resolve.ts)):
+- `herdr` uses PanCode's pinned copy only: ``pane host <pin> (PanCode's pinned copy) at <path>`` (`OK`), `` pane host <pin> is not installed; run `pancode panes install` `` (`WARN`), `INFO` when a `herdr` on `PATH` meets the floor (it hosts the panes you open, but a plain `pancode` launch opens none of its own until `pancode panes install`), or `no pinned pane host for this platform; PanCode runs without panes` (`INFO`).
 - Other tools prefer `PATH` when version `>= minimumVersion`, else vendored copy (`WARN` on missing `yazi` while files pane enabled; `INFO` on missing `croc`/`asciinema`):
 
 | Detail | Meaning |
 | --- | --- |
 | `PATH <path> (<version>, pin <pin>)` | `PATH` binary met minimum floor and is used. |
 | `vendored <path> (<pin>)` | Bundled/installed binary used (names any rejected `PATH` binary and floor). |
-| ``vendored <versions> is superseded by the <pin> pin (update with `pancode tools install <id>`)`` | Only older vendored copies exist on disk; nothing resolves. |
+| ``vendored <versions> is superseded by the <pin> pin (update with `pancode programs install <id>`)`` | Only older vendored copies exist on disk; nothing resolves. |
 | `PATH copy <path> is <version>, below the <floor> floor, and nothing is vendored (install with ...)` | `PATH` binary is too old and no vendored binary exists. |
-| ``not found (install with `pancode tools install <id>`)`` | Neither `PATH` nor vendored copy resolves. |
+| ``not found (install with `pancode programs install <id>`)`` | Neither `PATH` nor vendored copy resolves. |
 | `not installed and no pinned asset for this platform (<platform>)` | No upstream pinned asset for host platform. |
 | `experimental integration disabled by settings` | `yazi` when files pane is disabled (`OK`). |
 
@@ -114,12 +114,12 @@ See [Containment at default](../architecture/safety-model.md#containment-at-defa
 
 ## System One
 
-- **System One** ([doctor.ts](../../src/domains/lifecycle/doctor.ts)): `INFO` `off` if unconfigured, else `OK`/`WARN` per route plus `system one (experimental) engine <name>` (profile, context window provenance, passive health; use `pancode systemone check <engine> --live` to test decisions).
+- **System One** ([doctor.ts](../../src/domains/install/doctor.ts)): `INFO` `off` if unconfigured, else `OK`/`WARN` per route plus `system one (experimental) engine <name>` (profile, context window provenance, passive health; use `pancode systemone check <engine> --live` to test decisions).
 
 ## Deep checks
 
 Enabled via `pancode doctor --deep` or `/doctor --deep` ([doctor-deep.ts](../../src/cli/doctor-deep.ts)):
-- **`tools <target>`**: Live streamed tool-call probe (`--tools-timeout`, default `120`s) per target (`OK` valid call + latency; `WARN` failed health/credentials or malformed/missing call; `INFO` no model, non-streaming runtime, no live probe, or non-chat decision engine). Unloads only a cold local model loaded by the probe itself.
+- **`tools <connection>`**: Live streamed tool-call probe (`--tools-timeout`, default `120`s) per connection (`OK` valid call + latency; `WARN` failed health/credentials or malformed/missing call; `INFO` no model, non-streaming runtime, no live probe, or non-chat decision engine). Unloads only a cold local model loaded by the probe itself.
 - **`validator <n>`**: Resolves each contract validator executable (`PATH` or workspace-relative when containing `/`) and evaluates bash admission at configured `safety.autonomy` (or live session autonomy for `/doctor --deep`) without execution (`OK` if resolved + runs without ask, else `WARN`):
 
 | Verdict | Meaning |
