@@ -10,8 +10,10 @@ export interface LaunchAcquisitionInput {
 	admit(): Promise<CapacityLease>;
 	controller: Pick<CapacityAdmissionController, "release" | "releaseAssignment">;
 	requireLedger(): RunRegistry;
-	/** False for a retry or fleet step: the assignment and its lease belong to the root. */
+	/** False for an attempt with lineage: its assignment belongs to the root, and its lease to its member. */
 	ownsAssignment: boolean;
+	/** This attempt starts its member, so a launch failure releases the member's lease; a retry's chain settles it. */
+	startsMember?: boolean;
 	signal?: AbortSignal | undefined;
 }
 
@@ -43,11 +45,12 @@ export async function acquireLaunch(input: LaunchAcquisitionInput): Promise<Laun
 		} catch (releaseError) {
 			reportDispatchDiagnostic(`release capacity for lease ${lease.leaseId}`, releaseError);
 		}
-		if (input.ownsAssignment && adoptedAs !== null) {
+		const owner = input.ownsAssignment ? adoptedAs : input.startsMember === true ? lease.assignmentId : null;
+		if (owner !== null) {
 			try {
-				input.controller.releaseAssignment(adoptedAs);
+				input.controller.releaseAssignment(owner);
 			} catch (releaseError) {
-				reportDispatchDiagnostic(`release capacity for assignment ${adoptedAs}`, releaseError);
+				reportDispatchDiagnostic(`release capacity for assignment ${owner}`, releaseError);
 			}
 		}
 	};

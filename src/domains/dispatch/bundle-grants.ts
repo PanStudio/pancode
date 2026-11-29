@@ -61,10 +61,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 		// writer from another dispatch call, never one beside a worktree run, so it
 		// would not stop it), and a batch's members share one checkout. They keep
 		// today's order, with the slot held until the card settles. The later settle
-		// releases by the same assignment id and finds nothing left when released.
+		// releases by the same member key and finds nothing left when released.
 		const siblingsShareCheckout =
 			rt.capacity.pendingCapacity.size > 0 || [...rt.runs.active.values()].some((other) => other.runId !== run.runId);
-		if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
+		if (!siblingsShareCheckout) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		const canceled = new AbortController();
 		const watch = setInterval(() => {
 			if (run.aborted) canceled.abort();

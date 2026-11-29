@@ -96,8 +96,10 @@ export function createRunTable(rt: DispatchRuntime) {
 		await flushDeferredWrites();
 	}
 
+	/** Release the settling member's lease, keyed by `controlRoot`, then settle its assignment. */
 	function settleAssignmentDurably(
 		assignmentId: import("./assignment.js").AssignmentId,
+		controlRoot: string,
 		receipt: RunResult,
 		status: "succeeded" | "failed" | "canceled",
 		outcomeDetail?: string,
@@ -105,9 +107,9 @@ export function createRunTable(rt: DispatchRuntime) {
 		void trackDurableWrite(
 			(async () => {
 				try {
-					await rt.capacity.capacityAdmission.releaseAssignmentAsync(assignmentId);
+					await rt.capacity.capacityAdmission.releaseAssignmentAsync(controlRoot);
 				} catch (error) {
-					reportDispatchDiagnostic(`release capacity for assignment ${assignmentId}`, error);
+					reportDispatchDiagnostic(`release capacity for member ${controlRoot}`, error);
 				}
 				// Terminal observers wait for the capacity release to land (#428).
 				try {
@@ -191,7 +193,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			});
 			await flushRunFeed(envelope.id);
 			// Finalization failed before the assignment settled; its slot must not stay held (#428).
-			if (!state.assignmentCompleted) rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
+			if (!state.assignmentCompleted) rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 			if (!state.connectionOutcomeRecorded) {
 				recordConnectionOutcome(
 					envelope.id,
@@ -240,7 +242,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			exitCode: 1,
 		});
 		await flushRunFeed(envelope.id);
-		rt.capacity.capacityAdmission.releaseAssignment(run.lineage.rootRunId);
+		rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		recordConnectionOutcome(envelope.id, run.connectionId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
 		context.bus.emit("run.failed", {
 			runId: envelope.id,

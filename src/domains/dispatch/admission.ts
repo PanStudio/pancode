@@ -462,7 +462,7 @@ export function createCapacityAdmissionController(options: {
 			releaseRetry = null;
 		});
 	};
-	/** Queued request ids by assignment; fleet members share their root's assignment and wait together. */
+	/** Queued request ids by assignment; requests under one assignment, such as a member's retries, wait together. */
 	const pending = new Map<string, Set<string>>();
 	const forgetPending = (assignmentId: string, requestId: string): void => {
 		const ids = pending.get(assignmentId);
