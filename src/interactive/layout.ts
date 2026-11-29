@@ -253,8 +253,8 @@ class TranscriptScrollView extends ScrollView {
 	private heldShift: number | undefined;
 
 	/** Where this view sits over the transcript, which the document lays out first after a layout change. */
-	transcriptViewport(): TranscriptViewport | undefined {
-		if (this.viewportHeight === 0) return undefined;
+	transcriptViewport(): TranscriptViewport {
+		if (this.viewportHeight === 0) return { fromEnd: 0, rows: 0 };
 		// The document closes on one blank row after the transcript.
 		const fromEnd = this.isFollowingEnd ? 0 : this.laidHeight - this.scrollTop - this.viewportHeight - 1;
 		return { fromEnd: Math.max(0, fromEnd), rows: this.viewportHeight };

@@ -84,6 +84,8 @@ export interface ChatPanelScope {
 		} | null;
 		ready: boolean;
 		scheduled: boolean;
+		/** A first layout: the history above the viewport has no rows yet, only a run standing in for them. */
+		cold: boolean;
 	} | null;
 	/**
 	 * Settled entries are rendered ahead, in idle time, in the styles Alt+O
