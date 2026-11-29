@@ -127,25 +127,25 @@
   "assets/guides/tui-settings-models.webp": {
     "width": 2268,
     "height": 784,
-    "sha256": "8e78cc9601a982490fcc330ea283b7853dd526fd713c984969a9fa729ecb6923",
+    "sha256": "76349e195f82a3332e4359b4c7fe780cdffbdd1672dc8e4e436838bc1fa847ec",
     "variants": [
       {
         "path": "assets/responsive/tui-settings-models-640.webp",
         "width": 640,
         "height": 221,
-        "sha256": "86cd9d8a840e0e795f9e02b5b73e0fcbce72ca8d2d39cff5e0722bf8be9b4c25"
+        "sha256": "8ecd8957586163a9b15204214abb16a8cef8776e0811e1853760d8f8abdaf022"
       },
       {
         "path": "assets/responsive/tui-settings-models-1024.webp",
         "width": 1024,
         "height": 354,
-        "sha256": "fac6f4fdfbfd5f70ed56798cdd69162ed92f1897059de0bddbe0fefbcf4b0d03"
+        "sha256": "ce6339b3349bf41ef8da282da2508bea6b98b10258d62e066ab565bec67b81b0"
       },
       {
         "path": "assets/responsive/tui-settings-models-1600.webp",
         "width": 1600,
         "height": 553,
-        "sha256": "df63e395afe88dfd86b20fb7a6596f5ea2aa23828e942b08436e7c8c8d06ad37"
+        "sha256": "4e72f3309e56db5ec8f6190fccec3f4016eddb2e0d1042e86e96b3fc9422384e"
       }
     ]
   },
