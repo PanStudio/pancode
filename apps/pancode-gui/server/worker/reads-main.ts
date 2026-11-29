@@ -71,6 +71,15 @@ serveWorker(async (call) => {
 		const { completeWorkspaceFiles } = await import("../pancode/adapters/workspace-files.js");
 		return completeWorkspaceFiles(call.params.cwd, call.params.input);
 	}
+	if (call.method.startsWith("board.")) {
+		const board = await import("../pancode/adapters/board-views.js");
+		if (call.method === "board.views") return board.listBoardViews(call.params);
+		if (call.method === "board.load") return board.loadBoardView(call.params, call.params.view, call.params.open);
+		if (call.method === "board.store") return board.boardStoreFile(call.params);
+		if (call.method === "board.figures") return board.listBoardFigures(call.params);
+		if (call.method === "board.image") return board.readBoardImage(call.params, call.params.query);
+		if (call.method === "board.dataset") return board.previewBoardDataset(call.params, call.params.index);
+	}
 	if (call.method === "traces.read") return traces.read(call.params);
 	if (call.method === "telemetry.read") {
 		const { readTelemetry } = await import("../pancode/adapters/telemetry.js");

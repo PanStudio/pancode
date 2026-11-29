@@ -16,6 +16,7 @@ export const SESSION_CACHES = [
 	"session-usage",
 	"session-connection-probe",
 	"session-board",
+	"session-board-views",
 	"session-collectives",
 	"session-tree",
 	"session-artifacts",

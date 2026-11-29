@@ -18,7 +18,7 @@
  * above it reads as the model having spoken unprompted.
  */
 
-import { memo } from "react";
+import { lazy, memo, Suspense } from "react";
 import type { Permission } from "../../contracts/permissions.js";
 import type { SessionSnapshot, TimelineItem, Turn } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
@@ -42,6 +42,7 @@ import { longRequestPreview } from "./conversation-outline-model.js";
 import type { HealthRow } from "./health.js";
 import { isLive, LIVE_GLYPHS, LIVE_TONES, type LiveStatus, livePlaceholder, liveStatus } from "./live-status.js";
 import { MessageActions, TurnOutcome } from "./message-actions.js";
+import { mayChangeFiles } from "./pane-model.js";
 import { isAwaitingAnswer } from "./permission-state.js";
 import { ReasoningDisclosure } from "./Reasoning.js";
 import { WorkerRunRecord } from "./RunRecordLine.js";
@@ -53,6 +54,8 @@ import "./chat-turn.css";
 import "./session-states.css";
 
 const NO_NOTICES: readonly HealthRow[] = [];
+// Most turns draw no figure; the board's picture code loads with the first settled turn that may have made one.
+const TurnFigures = lazy(() => import("./TurnFigures.js").then((view) => ({ default: view.TurnFigures })));
 
 export interface ChatTurnProps {
 	readonly turn: ChatTurn;
@@ -247,6 +250,11 @@ export const ChatTurnView = memo(function ChatTurnView({
 						);
 					})}
 					{turn.settled ? <TurnChanges items={turn.items} workspaceRoot={workspaceRoot} /> : null}
+					{turn.settled && row !== undefined && turn.items.some(mayChangeFiles) ? (
+						<Suspense fallback={null}>
+							<TurnFigures client={client} sessionId={session.id} row={row} />
+						</Suspense>
+					) : null}
 				</div>
 				{/* One quiet line closes the turn: its outcome, then what can be done with the response. */}
 				<div className="chat-response__footer">

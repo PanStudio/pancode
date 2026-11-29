@@ -12,6 +12,16 @@ import {
 	MemoryProposeRequest,
 	SessionBoard,
 } from "./board.js";
+import {
+	BoardFigureList,
+	BoardImage,
+	BoardImageQuery,
+	BoardViewList,
+	BoardViewLoad,
+	BoardViewLoaded,
+	DatasetPreview,
+	DatasetPreviewParams,
+} from "./board-views.js";
 import { BranchRequest, BranchSwitched, Forked, SessionTree } from "./branches.js";
 import { AgentCapabilities } from "./capabilities.js";
 import { CollectivesDeltas, CollectivesDeltasRequest, CollectivesSnapshot } from "./collectives.js";
@@ -197,6 +207,46 @@ export const sessionWorkRoutes = {
 		response: SessionBoard,
 		summary: "The operator's tasks, the session plan, its decisions and the memory tier",
 		...runtimeRoutes.sessionBoard,
+	}),
+	sessionBoardViews: defineRoute({
+		...get,
+		params: operationParams,
+		response: BoardViewList,
+		summary: "The board views this session offers, core and pack, as the terminal's board lists them; runs nothing",
+		...runtimeRoutes.sessionBoardViews,
+	}),
+	loadSessionBoardView: defineRoute({
+		...post,
+		status: 200,
+		params: operationParams,
+		body: BoardViewLoad,
+		response: BoardViewLoaded,
+		summary:
+			"Load one board view, or one level down with a status row's open word; a pack view runs its trusted command here",
+		...runtimeRoutes.loadSessionBoardView,
+	}),
+	sessionBoardImage: defineRoute({
+		...get,
+		params: operationParams,
+		query: BoardImageQuery,
+		response: BoardImage,
+		summary:
+			"One board image from inside the session's workspace, or a notebook output's image; never a secret or a path outside",
+		...runtimeRoutes.sessionBoardImage,
+	}),
+	sessionBoardFigures: defineRoute({
+		...get,
+		params: operationParams,
+		response: BoardFigureList,
+		summary: "The figures this session's turns produced, newest first",
+		...runtimeRoutes.sessionBoardFigures,
+	}),
+	sessionBoardDataset: defineRoute({
+		...get,
+		params: DatasetPreviewParams,
+		response: DatasetPreview,
+		summary: "The first rows of a dataset the session touched, with the profile's column types and null counts",
+		...runtimeRoutes.sessionBoardDataset,
 	}),
 	supersedeDecision: defineRoute({
 		...post,

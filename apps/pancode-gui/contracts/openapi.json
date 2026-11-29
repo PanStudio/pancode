@@ -18526,6 +18526,950 @@
 				}
 			}
 		},
+		"/api/sessions/{id}/board/views": {
+			"get": {
+				"operationId": "sessionBoardViews",
+				"summary": "The board views this session offers, core and pack, as the terminal's board lists them; runs nothing",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["views"],
+									"properties": {
+										"views": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["id", "title", "origin", "refresh"],
+												"properties": {
+													"id": {
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 200,
+														"pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+													},
+													"title": {
+														"type": "string",
+														"maxLength": 120
+													},
+													"origin": {
+														"type": "string",
+														"maxLength": 200
+													},
+													"refresh": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "turn"
+															},
+															{
+																"type": "string",
+																"const": "manual"
+															}
+														]
+													}
+												},
+												"additionalProperties": false
+											},
+											"maxItems": 100
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/sessions/{id}/board/views/load": {
+			"post": {
+				"operationId": "loadSessionBoardView",
+				"summary": "Load one board view, or one level down with a status row's open word; a pack view runs its trusted command here",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["view"],
+								"properties": {
+									"view": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 200,
+										"pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+									},
+									"open": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 120,
+										"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["view", "document"],
+									"properties": {
+										"view": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 200,
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+										},
+										"open": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 120,
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+										},
+										"document": {
+											"type": "object",
+											"required": ["schema", "title", "sections"],
+											"properties": {
+												"schema": {
+													"type": "string",
+													"const": "pancode.board.view/v1"
+												},
+												"title": {
+													"type": "string",
+													"maxLength": 120
+												},
+												"subtitle": {
+													"type": "string",
+													"maxLength": 240
+												},
+												"updatedAt": {
+													"type": "string",
+													"maxLength": 40
+												},
+												"sections": {
+													"type": "array",
+													"items": {
+														"anyOf": [
+															{
+																"type": "object",
+																"required": ["kind", "rows"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "status"
+																	},
+																	"title": {
+																		"type": "string",
+																		"maxLength": 120
+																	},
+																	"rows": {
+																		"type": "array",
+																		"items": {
+																			"type": "object",
+																			"required": ["label", "state"],
+																			"properties": {
+																				"label": {
+																					"type": "string",
+																					"maxLength": 200
+																				},
+																				"state": {
+																					"anyOf": [
+																						{
+																							"type": "string",
+																							"const": "ok"
+																						},
+																						{
+																							"type": "string",
+																							"const": "fail"
+																						},
+																						{
+																							"type": "string",
+																							"const": "pending"
+																						},
+																						{
+																							"type": "string",
+																							"const": "skipped"
+																						}
+																					]
+																				},
+																				"detail": {
+																					"type": "string",
+																					"maxLength": 400
+																				},
+																				"open": {
+																					"type": "string",
+																					"minLength": 1,
+																					"maxLength": 120,
+																					"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+																				}
+																			},
+																			"additionalProperties": false
+																		},
+																		"maxItems": 500
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "rows"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "keyValue"
+																	},
+																	"title": {
+																		"type": "string",
+																		"maxLength": 120
+																	},
+																	"rows": {
+																		"type": "array",
+																		"items": {
+																			"type": "object",
+																			"required": ["key", "value"],
+																			"properties": {
+																				"key": {
+																					"type": "string",
+																					"maxLength": 120
+																				},
+																				"value": {
+																					"type": "string",
+																					"maxLength": 2000
+																				}
+																			},
+																			"additionalProperties": false
+																		},
+																		"maxItems": 500
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "columns", "rows"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "table"
+																	},
+																	"title": {
+																		"type": "string",
+																		"maxLength": 120
+																	},
+																	"columns": {
+																		"type": "array",
+																		"items": {
+																			"type": "string",
+																			"maxLength": 80
+																		},
+																		"minItems": 1,
+																		"maxItems": 16
+																	},
+																	"rows": {
+																		"type": "array",
+																		"items": {
+																			"type": "array",
+																			"items": {
+																				"anyOf": [
+																					{
+																						"type": "string",
+																						"maxLength": 400
+																					},
+																					{
+																						"type": "number"
+																					},
+																					{
+																						"type": "null"
+																					}
+																				]
+																			},
+																			"maxItems": 16
+																		},
+																		"maxItems": 1000
+																	},
+																	"highlight": {
+																		"type": "integer",
+																		"minimum": 0
+																	},
+																	"open": {
+																		"type": "array",
+																		"items": {
+																			"anyOf": [
+																				{
+																					"type": "string",
+																					"minLength": 1,
+																					"maxLength": 120,
+																					"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+																				},
+																				{
+																					"type": "null"
+																				}
+																			]
+																		},
+																		"maxItems": 1000
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "path", "alt"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "image"
+																	},
+																	"title": {
+																		"type": "string",
+																		"maxLength": 120
+																	},
+																	"path": {
+																		"type": "string",
+																		"maxLength": 400
+																	},
+																	"alt": {
+																		"type": "string",
+																		"maxLength": 400
+																	},
+																	"output": {
+																		"type": "object",
+																		"required": ["cell", "index"],
+																		"properties": {
+																			"cell": {
+																				"type": "integer",
+																				"minimum": 1
+																			},
+																			"index": {
+																				"type": "integer",
+																				"minimum": 1
+																			}
+																		},
+																		"additionalProperties": false
+																	}
+																},
+																"additionalProperties": false
+															},
+															{
+																"type": "object",
+																"required": ["kind", "text"],
+																"properties": {
+																	"kind": {
+																		"type": "string",
+																		"const": "text"
+																	},
+																	"title": {
+																		"type": "string",
+																		"maxLength": 120
+																	},
+																	"text": {
+																		"type": "string",
+																		"maxLength": 16000
+																	}
+																},
+																"additionalProperties": false
+															}
+														]
+													},
+													"maxItems": 40
+												}
+											},
+											"additionalProperties": false
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/sessions/{id}/board/image": {
+			"get": {
+				"operationId": "sessionBoardImage",
+				"summary": "One board image from inside the session's workspace, or a notebook output's image; never a secret or a path outside",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "path",
+						"in": "query",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 400
+						}
+					},
+					{
+						"name": "cell",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 100000
+						}
+					},
+					{
+						"name": "index",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 100000
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": ["status", "path", "mimeType", "data", "bytes"],
+											"properties": {
+												"status": {
+													"type": "string",
+													"const": "image"
+												},
+												"path": {
+													"type": "string",
+													"maxLength": 400
+												},
+												"mimeType": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "image/png"
+														},
+														{
+															"type": "string",
+															"const": "image/jpeg"
+														},
+														{
+															"type": "string",
+															"const": "image/gif"
+														},
+														{
+															"type": "string",
+															"const": "image/webp"
+														},
+														{
+															"type": "string",
+															"const": "image/svg+xml"
+														}
+													]
+												},
+												"data": {
+													"type": "string",
+													"maxLength": 11184812
+												},
+												"bytes": {
+													"type": "integer",
+													"minimum": 0,
+													"maximum": 8388608
+												}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"required": ["status", "path", "reason"],
+											"properties": {
+												"status": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "outside"
+														},
+														{
+															"type": "string",
+															"const": "withheld"
+														},
+														{
+															"type": "string",
+															"const": "missing"
+														},
+														{
+															"type": "string",
+															"const": "not-a-file"
+														},
+														{
+															"type": "string",
+															"const": "unsupported"
+														},
+														{
+															"type": "string",
+															"const": "too-large"
+														}
+													]
+												},
+												"path": {
+													"type": "string",
+													"maxLength": 4096
+												},
+												"reason": {
+													"type": "string",
+													"maxLength": 400
+												}
+											},
+											"additionalProperties": false
+										}
+									]
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/sessions/{id}/board/figures": {
+			"get": {
+				"operationId": "sessionBoardFigures",
+				"summary": "The figures this session's turns produced, newest first",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["figures"],
+									"properties": {
+										"figures": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["path", "at"],
+												"properties": {
+													"path": {
+														"type": "string",
+														"maxLength": 400
+													},
+													"output": {
+														"type": "object",
+														"required": ["cell", "index"],
+														"properties": {
+															"cell": {
+																"type": "integer",
+																"minimum": 1
+															},
+															"index": {
+																"type": "integer",
+																"minimum": 1
+															}
+														},
+														"additionalProperties": false
+													},
+													"at": {
+														"type": "string",
+														"maxLength": 40
+													},
+													"madeBy": {
+														"type": "string",
+														"maxLength": 400
+													}
+												},
+												"additionalProperties": false
+											},
+											"maxItems": 200
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/sessions/{id}/board/datasets/{n}": {
+			"get": {
+				"operationId": "sessionBoardDataset",
+				"summary": "The first rows of a dataset the session touched, with the profile's column types and null counts",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "n",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{1,4}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"anyOf": [
+										{
+											"type": "object",
+											"required": ["status", "path", "format", "columns", "hiddenColumns", "rows", "rowsExact", "more", "stale"],
+											"properties": {
+												"status": {
+													"type": "string",
+													"const": "table"
+												},
+												"path": {
+													"type": "string",
+													"maxLength": 4096
+												},
+												"format": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "csv"
+														},
+														{
+															"type": "string",
+															"const": "tsv"
+														}
+													]
+												},
+												"columns": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"required": ["name"],
+														"properties": {
+															"name": {
+																"type": "string",
+																"maxLength": 200
+															},
+															"type": {
+																"type": "string",
+																"maxLength": 40
+															},
+															"nulls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"additionalProperties": false
+													},
+													"maxItems": 40
+												},
+												"hiddenColumns": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"rows": {
+													"type": "array",
+													"items": {
+														"type": "array",
+														"items": {
+															"anyOf": [
+																{
+																	"type": "string",
+																	"maxLength": 201
+																},
+																{
+																	"type": "null"
+																}
+															]
+														},
+														"maxItems": 40
+													},
+													"maxItems": 50
+												},
+												"rowsTotal": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"rowsExact": {
+													"type": "boolean"
+												},
+												"more": {
+													"type": "boolean"
+												},
+												"stale": {
+													"type": "boolean"
+												}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "object",
+											"required": ["status", "path", "reason"],
+											"properties": {
+												"status": {
+													"anyOf": [
+														{
+															"type": "string",
+															"const": "outside"
+														},
+														{
+															"type": "string",
+															"const": "withheld"
+														},
+														{
+															"type": "string",
+															"const": "missing"
+														},
+														{
+															"type": "string",
+															"const": "not-a-file"
+														},
+														{
+															"type": "string",
+															"const": "unsupported"
+														},
+														{
+															"type": "string",
+															"const": "unreadable"
+														}
+													]
+												},
+												"path": {
+													"type": "string",
+													"maxLength": 4096
+												},
+												"reason": {
+													"type": "string",
+													"maxLength": 400
+												}
+											},
+											"additionalProperties": false
+										}
+									]
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/sessions/{id}/decisions/supersede": {
 			"post": {
 				"operationId": "supersedeDecision",
@@ -34065,6 +35009,42 @@
 										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 									}
 								}
+							}
+						}
+					},
+					{
+						"type": "object",
+						"required": ["v", "epoch", "seq", "at", "type", "payload"],
+						"properties": {
+							"v": {
+								"type": "number",
+								"const": 1
+							},
+							"epoch": {
+								"type": "string",
+								"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+							},
+							"seq": {
+								"type": "integer",
+								"minimum": 0
+							},
+							"at": {
+								"type": "string"
+							},
+							"type": {
+								"type": "string",
+								"const": "board.changed"
+							},
+							"payload": {
+								"type": "object",
+								"required": ["resource"],
+								"properties": {
+									"resource": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+									}
+								},
+								"additionalProperties": false
 							}
 						}
 					},
