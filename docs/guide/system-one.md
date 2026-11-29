@@ -6,8 +6,8 @@ Source: [factory.ts](../../src/domains/system-one/factory.ts),
 [runner.ts](../../src/domains/system-one/runner.ts),
 [consult.ts](../../src/tools/consult.ts) and
 [safety-judge-host.ts](../../src/entry/safety-judge-host.ts). Tests:
-`tests/contracts/consult-tool.test.ts` and
-`tests/contracts/judge-screen.test.ts`.
+`tests/extended/consult-tool.test.ts` and
+`tests/extended/judge-screen.test.ts`.
 
 Experimental means that the keys and the tool may change between releases. Every surface that shows System One says so.
 
@@ -30,11 +30,11 @@ pancode run --systemone jev "<task>"
 
 | Route | What answers | What it needs |
 | --- | --- | --- |
-| `jev` | The hosted `typesafe-jev` runtime, default model `jev-1.14.0` | `TYPESAFE_API_KEY`. No `targets` entry is needed. |
-| `memory` | The model in `context.memory`, read as labels | `context.memory.target` and `context.memory.model`. It never falls back to the chat route. |
+| `jev` | The hosted `typesafe-jev` runtime, default model `jev-1.14.0` | `TYPESAFE_API_KEY`. No `connections` entry is needed. |
+| `memory` | The model in `context.memory`, read as labels | `context.memory.connection` and `context.memory.model`. It never falls back to the chat route. |
 | `main` | The chat route, read as labels | A configured chat route. |
 | a declared engine | An entry under `systemOne.engines` | See [Declared engines](#declared-engines). |
-| a target | A `targets[].id`. A target on a decision runtime reads as `kind: systemone` with the `generic` profile, and any other target reads as `kind: llm`. | The target's own credentials. |
+| a connection | A `connections[].id`. A connection on a decision runtime reads as `kind: systemone` with the `generic` profile, and any other connection reads as `kind: llm`. | The connection's own credentials. |
 
 A list is a failover order:
 
@@ -57,9 +57,9 @@ this mode.
 ## What it is honest about
 
 - **A filter answers what a file is for.** A file reaches the model as its path and a digest, so a filter misses behavior inside a body. Use `grep` for that.
-- **Matches are often wrong.** On the query sets tried so far, between a third and more than half of matches can be wrong, so treat filter as a way to narrow a list and read what it returns. Do not treat a miss as proof either, especially when `carried.partial` is above zero.
+- **Matches are often wrong.** Treat filter as a way to narrow a list and read what it returns. Do not treat a miss as proof either, especially when `carried.partial` is above zero.
 - **`consult` is unproven.** `consult` ships as experimental. Nothing measures whether agents reach for it or whether it speeds anything up.
-- **LLM routes return labels, not probabilities.** `memory`, `main` and any chat target answer one label per question, so a filter match from them has no score and a question comes back as `label` (`yes` or `no`, an option, or a rung) with no `pTrue`, mass or `certainty`.
+- **LLM routes return labels, not probabilities.** `memory`, `main` and any chat connection answer one label per question, so a filter match from them has no score and a question comes back as `label` (`yes` or `no`, an option, or a rung) with no `pTrue`, mass or `certainty`.
 - **Generic routes never screen.** A route without declared real probabilities (any `kind: llm` engine, and a `kind: systemone` engine on the `generic` profile) is skipped by the judge screen before any byte leaves.
 - **It is not a safety net.** The deterministic safety rules and the safety judge decide. The screen can only park a call the judge would have allowed.
 - **Nothing measures your engine for you.** There are no fitted thresholds. A profile declares what a model family reads and how its numbers are read, and it makes no accuracy claim.
@@ -107,7 +107,7 @@ The screen skips any route without declared real probabilities, a route on the j
 
 ## Steering triage
 
-`chat.steering.triage.enabled` stays `false` by default. When it is on, a route is bound and `chat.steering.triage.target` is unset, each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the side-model round under that round's own `minQueued`, and naming a triage target keeps the side model. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
+`chat.steering.triage.enabled` stays `false` by default. When it is on, a route is bound and `chat.steering.triage.connection` is unset, each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the side-model round under that round's own `minQueued`, and naming a triage connection keeps the side model. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
 
 A new task moves to the follow-up slot unless it reads as now. A stop can interrupt only with real mass of at least 0.8 on an unpinned entry under 30 seconds old and with `chat.steering.triage.autoInterrupt` on, so a label route marks and moves entries and never interrupts.
 
@@ -118,7 +118,7 @@ A typed triage ask on `anthropic-max` is a System One round: it holds its reply 
 Declare an engine when a route needs a model, a served window or a profile that a bare name cannot say. The engine does nothing until `systemOne.use` names it.
 
 ```yaml
-targets:
+connections:
   - id: decider-gpu
     runtime: systemone
     url: http://127.0.0.1:13306/v1   # where your server listens
@@ -130,32 +130,32 @@ systemOne:
   engines:
     decider:
       kind: systemone
-      target: decider-gpu
+      connection: decider-gpu
       profile: strands-decider
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `systemone` for a runtime that answers typed decisions, or `llm` for an ordinary chat target. Required. |
-| `target` | A `targets[].id`. Required. A name that is not in `targets` is a settings error. |
-| `model` | The wire model id. Absent means the target's default model. |
+| `kind` | `systemone` for a runtime that answers typed decisions, or `llm` for an ordinary chat connection. Required. |
+| `connection` | A `connections[].id`. Required. A name that is not in `connections` is a settings error. |
+| `model` | The wire model id. Absent means the connection's default model. |
 | `profile` | Only on `kind: systemone`. One of `generic` (the default), `jev`, `laya`, `laya-multilingual`, `julia-1`, `gliner2.5-small`, `gliner2.5-decide` or `strands-decider`. See [Capability profiles](../architecture/system-one.md#capability-profiles). |
 
 Name the profile. A bound `generic` engine answers `consult` and triage, but its numbers count as no real probabilities, so it never screens and its stop readings never interrupt.
 
 ### `kind: systemone`
 
-The target's runtime must implement typed decisions: `typesafe-jev` (a hosted engine, 32,000 tokens counted over the whole request), `systemone` (a server you run that answers `POST /v1/systemone`, with a default 480-token window that `capabilities.contextWindow` raises) or `inception` with `model: mercury-decide` (credential `INCEPTION_API_KEY`). Set `capabilities.contextWindow` to what the served checkpoint actually reads: 4096 for the Strands Decider, 1024 for Julia-1 at the window its published accuracy used.
+The connection's runtime must implement typed decisions: `typesafe-jev` (a hosted engine, 32,000 tokens counted over the whole request), `systemone` (a server you run that answers `POST /v1/systemone`, with a default 480-token window that `capabilities.contextWindow` raises) or `inception` with `model: mercury-decide` (credential `INCEPTION_API_KEY`). Set `capabilities.contextWindow` to what the served checkpoint actually reads: 4096 for the Strands Decider, 1024 for Julia-1 at the window its published accuracy used.
 
 Each typed-wire ask passes the same request admission as a `kind: llm` engine, including the session cost ceiling, and opens a journal call recorded under `system-one`. The call carries the input and output tokens the wire reports. Its cache read and cache write are recorded as zero, because the typed wire has no prompt cache. `pancode telemetry tokens`, cost readers and `/usage` count these calls.
 
-PanCode ships a client for these wires, not an inference server or an accelerator scheduler. The server you run owns its device, and no setting places an engine. Naming each target after its placement (`decider-npu`) makes the doctor rows read as a map of the machine. The same holds for Julia-1. PanCode ships the `julia-1` profile and the `systemone` client, not the model server. The Julia-1 adapter that answers `POST /v1/systemone` for that profile is operator-supplied, and you run it yourself. When a `julia-1` engine is bound, PanCode fetches the pinned tokenizer from the model repository and caches it. Until then it uses conservative byte bounds and can abstain.
+PanCode ships a client for these wires, not an inference server or an accelerator scheduler. The server you run owns its device, and no setting places an engine. Naming each connection after its placement (`decider-npu`) makes the doctor rows read as a map of the machine. The same holds for Julia-1. PanCode ships the `julia-1` profile and the `systemone` client, not the model server. The Julia-1 adapter that answers `POST /v1/systemone` for that profile is operator-supplied, and you run it yourself. When a `julia-1` engine is bound, PanCode fetches the pinned tokenizer from the model repository and caches it. Until then it uses conservative byte bounds and can abstain.
 
 ### `kind: llm`
 
-Any chat target PanCode can call can act as an engine. One ask costs one schema-bound request at temperature 0, whatever the number of questions, and the model answers with labels or abstains. A response that names no model fails the call. Every request passes the same paid-request admission as the main session, counts toward the session's cost ceiling and token totals, and is recorded under `system-one`, which `/usage` and `pancode usage report` show as System One calls without counting them as turns. The ceiling is checked whatever the target's pricing, so a request to an unpriced target is also refused once the session's spend has reached it. Admission never waits for a ceiling raise, so a refused request ends that route and the ask moves on.
+Any chat connection PanCode can call can act as an engine. One ask costs one schema-bound request at temperature 0, whatever the number of questions, and the model answers with labels or abstains. A response that names no model fails the call. Every request passes the same paid-request admission as the main session, counts toward the session's cost ceiling and token totals, and is recorded under `system-one`, which `/usage` and `pancode usage report` show as System One calls without counting them as turns. The ceiling is checked whatever the connection's pricing, so a request to an unpriced connection is also refused once the session's spend has reached it. Admission never waits for a ceiling raise, so a refused request ends that route and the ask moves on.
 
-On an `anthropic-max` target an ask holds its reply through the Messages API's `output_config.format`, so the reply is always one small JSON list, and a filter reads up to its 256 items on any model that takes the field. An API-key `anthropic` target takes the same path, and that route is untested. Only System One asks do this. `/handoff`, the safety judge and triage's side model keep their plain request on those targets.
+On an `anthropic-max` connection an ask holds its reply through the Messages API's `output_config.format`, so the reply is always one small JSON list, and a filter reads up to its 256 items on any model that takes the field. An API-key `anthropic` connection takes the same path, and that route is untested. Only System One asks do this. `/handoff`, the safety judge and triage's side model keep their plain request on those connections.
 
 ## Status and scope
 
@@ -174,7 +174,7 @@ pancode systemone check <engine> --live
 
 State is redacted in the process before a request exists, so a hosted engine or LLM API receives redacted text. Redaction is best effort. A hosted engine still receives what these uses send it: file digests and heads, chunks of a result, queued operator messages when triage is on, and web and MCP result text at judge time. Name a hosted route only if you would send that text there. A local server keeps everything on the machine.
 
-Every request is also checked against the information-flow restrictions its evidence carries, and files `consult` reads add theirs. A rule whose recipients do not include the engine's target ends that route as `flow-denied`, and nothing is sent. See [Information flow](information-flow.md).
+Every request is also checked against the information-flow restrictions its evidence carries, and files `consult` reads add theirs. A rule whose recipients do not include the engine's connection ends that route as `flow-denied`, and nothing is sent. See [Information flow](information-flow.md).
 
 The journal keeps a content-free `system_one.decided` record per ask: the point, outcome, latency, deadline, counts, the route each engine took and the ids of the journal calls the ask made. There is no decision dataset.
 
@@ -186,7 +186,7 @@ A failed ask returns nothing, and the caller behaves as if System One were absen
 
 - [System One Architecture](../architecture/system-one.md)
 - [Tool usage](tool-usage.md#consult-ask-a-fast-decision-model)
-- [Configuration Reference](configuration-reference.md) and [Configuration and Targets](configuration-and-connections.md)
+- [Configuration Reference](configuration-reference.md) and [Configuration and Connections](configuration-and-connections.md)
 - [Safety Model](../architecture/safety-model.md)
 - [Doctor](doctor.md)
 - [Troubleshooting](troubleshooting.md)

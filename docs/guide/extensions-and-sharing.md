@@ -4,7 +4,7 @@ Prompt templates and skills are Markdown resources you write once and reuse. A p
 
 PanCode has two package systems. A plugin is an Agent Plugin, content only: prompts, skills, agents, playbooks, scripts, and reference files, installed with `pancode hub install plugin:<name>` or from a path. Installation and resource discovery do not execute plugin code; its scripts are ordinary executable content if a tool later runs them. An extension is code that runs in its own process (hooks, runtime tools, commands, workspaces, interviews), installed with `pancode hub install extension:<name>` or `pancode extensions install <path>` after the operator reviews its capability envelope. Only plugins contribute resources. An extension may name the one plugin it serves with `plugin: <name>`. An extension command tool runs inside the main session's sandbox when admission contains it, as `bash` does, and a retry with `unsandboxed: true` raises the reviewed sandbox-escape ask; an api 2 runtime tool can declare `actionClass: write` for workspace writes. See [plugins.md](plugins.md) for the concept map and [harness-extensions.md](harness-extensions.md) for the extension contract.
 
-Source of truth: `src/domains/resources/`, `src/domains/plugins/`, `src/domains/interop/registry.ts`, `src/domains/share/`, [share.ts](../../src/cli/share.ts), and [skills.ts](../../src/cli/skills.ts).
+Source of truth: `src/domains/hub/`, `src/domains/plugins/`, `src/core/interop-agents.ts`, `src/domains/share/`, [archive.ts](../../src/cli/archive.ts), and [skills.ts](../../src/cli/skills.ts).
 
 ---
 
@@ -19,15 +19,15 @@ Source of truth: `src/domains/resources/`, `src/domains/plugins/`, `src/domains/
   `~/.codex` and OpenCode's folders are found without copying. Copies inside
   a project are not trusted until you import and approve them.
 - **Move your setup to another machine.**
-  `pancode share export --out project.pancode-share.json --project`,
-  then `pancode share import project.pancode-share.json --dry-run` on
+  `pancode archive export --out project.pancode-share.json --project`,
+  then `pancode archive import project.pancode-share.json --dry-run` on
   the other machine. See [Share archives](#share-archives).
 
 ## Resource roots and precedence
 
 Prompts and skills are loaded from package, user, and project roots. Higher-ranked roots override lower-ranked resources with the same name.
 
-Prompts and skills both add compatibility roots so that the command and skill files other agents already have on the machine are usable without copying. Both root lists come from the interop agent registry ([registry.ts](../../src/domains/interop/registry.ts)), so the two kinds cannot drift apart. The prompt precedence, lowest to highest, is:
+Prompts and skills both add compatibility roots so that the command and skill files other agents already have on the machine are usable without copying. Both root lists come from the interop agent registry, `INTEROP_AGENT_KINDS` in [interop-agents.ts](../../src/core/interop-agents.ts), so the two kinds cannot drift apart. The prompt precedence, lowest to highest, is:
 
 | Precedence | Scope | Source | Root |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ PanCode-native roots intentionally outrank shared compatibility roots at the sam
 
 ### Skill collision resolution
 
-Candidate resolution for skills is implemented in [loader.ts](../../src/domains/resources/skills/loader.ts). `compareSkillCandidates` orders competing candidates for one name and for one canonical file, and the last one wins:
+Candidate resolution for skills is implemented in [loader.ts](../../src/domains/hub/skills/loader.ts). `compareSkillCandidates` orders competing candidates for one name and for one canonical file, and the last one wins:
 
 1. **Trust first.** A trusted candidate beats an untrusted one. An untrusted project compatibility copy (an unvetted `.claude/skills/my-skill` or `.agents/skills/my-skill`) therefore cannot win a collision against an admitted native skill and then disappear at model visibility time.
 2. **Ownership.** A skill from a plugin, a PanCode root, or an explicit path outranks a loose compatibility discovery, so an imported copy that still awaits trust owns its name over a loose file.
@@ -65,7 +65,7 @@ Candidate resolution for skills is implemented in [loader.ts](../../src/domains/
 
 If two roots resolve to the same canonical `SKILL.md` through a symlink, PanCode keeps the winner by the same order and records a diagnostic naming the path that is in use. Prompt collisions use the same trust and precedence rules, but ties inside one tier break by file path, not registry order.
 
-A project-scoped package installation shadows a user-scoped package of the same ID through the managed package lifecycle (`plugins/state.json`), not through a filesystem switch on unmanaged files. A disabled project package still suppresses the user copy. That holds only while the operator has approved the workspace's `.pancode/plugins/state.json`; an unapproved project package does not load and does not suppress the user copy (see [PanHub](panhub.md)).
+A project-scoped package installation shadows a user-scoped package of the same ID through the managed package lifecycle (`plugins/state.json`), not through a filesystem switch on unmanaged files. A disabled project package still suppresses the user copy. That holds only while the operator has approved the workspace's `.pancode/plugins/state.json`; an unapproved project package does not load and does not suppress the user copy (see [the hub](panhub.md)).
 
 ---
 
@@ -123,7 +123,7 @@ checked and up to five dispatchable recipes whose declared tools all fit, so the
 model can name one instead of asking the operator to widen the ceiling. Core
 names normalize to canonical spelling; MCP and extension capability names keep
 their qualified spelling. Imported prompts and skills retain their narrower
-translated tool lists. See `src/domains/resources/prompts/loader.ts`,
+translated tool lists. See `src/domains/hub/prompts/loader.ts`,
 `src/core/turn-constraints.ts` and `src/domains/dispatch/envelope.ts`.
 
 A delegated worker that holds no `bash`, such as a section writer, can still
@@ -390,7 +390,7 @@ Use in the TUI:
 /skill hdf5-review review the output validation path
 ```
 
-Bare `/skill` opens PanHub on its Skills tab, as `/hub skills` does. `/skill <name> [args]` submits `args` with a pending skill request; the model must call `context` (scope="skills") for that skill before following the workflow. `/skill off` clears the session's skill tool surface (see [PanHub](panhub.md)). The same pending-request path runs in headless mode, so `pancode run "/skill hdf5-review inspect the writer"` matches the interactive behavior.
+Bare `/skill` opens the hub browser on its Skills tab, as `/hub skills` does. `/skill <name> [args]` submits `args` with a pending skill request; the model must call `context` (scope="skills") for that skill before following the workflow. `/skill off` clears the session's skill tool surface (see [the hub](panhub.md)). The same pending-request path runs in headless mode, so `pancode run "/skill hdf5-review inspect the writer"` matches the interactive behavior.
 
 Every activation records a session ledger entry with the skill name, file path, hash, source, trigger (`slash-command` or `tool`), and turn id when one is available. The same ledger is mirrored into session metadata and prompt diagnostics, and a dispatched run's `run.settled` record lists the skills it loaded and who asked for each. Compaction keeps the newest active skill turn in the retained suffix so a loaded skill is not silently summarized away.
 
@@ -402,24 +402,24 @@ Recognized frontmatter fields:
 
 - `name`, `description`: core identity.
 - `disable-model-invocation: true`: hides the skill from the model-visible catalog while keeping it loadable by `/skill <name>`.
-- `allowed-tools`, `disallowed-tools`: a comma-separated string or a YAML list. Tool names are matched case-insensitively against PanCode's tools, and a full MCP or extension capability name (`mcp_<id>__<tool>`, `extension_<id>__<tool>`) is kept as written, so a skill can confine itself to the server tools its workflow calls. Any other name PanCode does not have is a warning, and an `allowed-tools` list naming no PanCode tool narrows nothing. Loading narrows the tool surface and never grants a tool the host would refuse; the `finish` and `limitation` receipts stay available unless `disallowed-tools` names them. Spell the names in PanCode's lowercase form (`read`, `grep`): Claude Code reads `allowed-tools` as a pre-approval grant, so a capitalized `Bash` in a skill that another host loads would auto-approve that tool there. Curated PanHub skills are checked for the lowercase spelling.
+- `allowed-tools`, `disallowed-tools`: a comma-separated string or a YAML list. Tool names are matched case-insensitively against PanCode's tools, and a full MCP or extension capability name (`mcp_<id>__<tool>`, `extension_<id>__<tool>`) is kept as written, so a skill can confine itself to the server tools its workflow calls. Any other name PanCode does not have is a warning, and an `allowed-tools` list naming no PanCode tool narrows nothing. Loading narrows the tool surface and never grants a tool the host would refuse; the `finish` and `limitation` receipts stay available unless `disallowed-tools` names them. Spell the names in PanCode's lowercase form (`read`, `grep`): Claude Code reads `allowed-tools` as a pre-approval grant, so a capitalized `Bash` in a skill that another host loads would auto-approve that tool there. Curated hub skills are checked for the lowercase spelling.
 - `requires: [skill:<name>]`: typed dependency. A name that resolves to no loaded skill is a warning.
 - `license`, `version`, `compatibility`, and other non-core keys: captured as skill metadata and surfaced when the skill loads through `context`. A nested `pancode:` block lands in `metadata.pancode`.
 - `source-url`, `registry-id`, `registry-url`, `installed-at`, `updated-at`, `installed-hash`, `audit` (`pass`, `warn`, `fail`, `unknown`), `installed-by`: captured as install provenance when present, nested under `pancode:`.
 
 ### Trust and compatibility roots
 
-Shared and other-agent user and project roots are discovery-only. Explicitly import the desired resources into PanCode, then review and enable `integrations.projectResources.trustProjectImports` to use imported foreign packages. The setting applies to imported packages at either scope. It never imports or activates loose `.claude`, `.agents`, `.codex`, or other compatibility roots. PanCode-native roots and trusted PanHub packs remain usable. Imported foreign packages record `trust: "foreign"` at either scope; a project resource adopted into user scope keeps foreign trust. Workspace trust is a separate gate: a package installed at project scope, foreign or not, loads only while the operator has approved the project's plugin state with `pancode config trust plugins`, and an import or adoption never approves it.
+Shared and other-agent user and project roots are discovery-only. Explicitly import the desired resources into PanCode, then review and enable `integrations.projectResources.trustProjectImports` to use imported foreign packages. The setting applies to imported packages at either scope. It never imports or activates loose `.claude`, `.agents`, `.codex`, or other compatibility roots. PanCode-native roots and trusted hub packs remain usable. Imported foreign packages record `trust: "foreign"` at either scope; a project resource adopted into user scope keeps foreign trust. Workspace trust is a separate gate: a package installed at project scope, foreign or not, loads only while the operator has approved the project's plugin state with `pancode config trust plugins`, and an import or adoption never approves it.
 
 Model visibility is `trusted && !disable-model-invocation`. Only visible skills appear in `context(scope="skills")` or are eligible for model invocation. `disable-model-invocation: true` keeps a skill in the catalog for manual `/skill` use while withholding it from the model. A named load of an untrusted, not-imported, or manual-only skill reports that specific restriction instead of calling the skill unknown.
 
-`context(scope="skills")` with no `name` lists the catalog, with optional `query`, `limit`, and `offset`. With a `name` it loads that skill's body, returning structured metadata (`name`, `description`, `path`, `base_dir`, `hash`, `source`, `scope`, `disable_model_invocation`, parsed tool policy fields, diagnostics, and frontmatter metadata) plus the body. Pass `include_tree: true` to list sibling files under the skill base directory, capped at 50 entries. The skills scope never executes bundled scripts and only resolves skills the model is allowed to see. Listing sections and readiness rules are in [PanHub](panhub.md).
+`context(scope="skills")` with no `name` lists the catalog, with optional `query`, `limit`, and `offset`. With a `name` it loads that skill's body, returning structured metadata (`name`, `description`, `path`, `base_dir`, `hash`, `source`, `scope`, `disable_model_invocation`, parsed tool policy fields, diagnostics, and frontmatter metadata) plus the body. Pass `include_tree: true` to list sibling files under the skill base directory, capped at 50 entries. The skills scope never executes bundled scripts and only resolves skills the model is allowed to see. Listing sections and readiness rules are in [the hub](panhub.md).
 
 Creation under protected roots is operator authority: the ordinary model `write` and `edit` tools cannot write active skill roots (`.pancode/skills/<name>/` or the user `<configDir>/skills/`). Model-authored skills must be created outside protected roots and then installed by the operator with `pancode hub install <path> [--user|--project]`, or copied directly into an active root by the operator. `pancode hub validate <package-path|skill-dir|SKILL.md>` reports diagnostics, and the `skill-authoring` shipped skill documents the frontmatter contract and craft rules.
 
 ### Skill commands and flags
 
-The `pancode hub` verbs that install, validate, and list skills are in [PanHub](panhub.md). `pancode hub skills [--all] [--json]` lists runtime skills including unmanaged files.
+The `pancode hub` verbs that install, validate, and list skills are in [the hub](panhub.md). `pancode hub skills [--all] [--json]` lists runtime skills including unmanaged files.
 
 The interactive session and `pancode run` accept `--no-skills` to disable discovery and repeatable `--skill <path>` to load one explicit `SKILL.md` file or skill directory at precedence 60. Explicit `--skill` paths are honored even when `--no-skills` is set. A `--skill` path that loads no skill fails a headless run before any model call.
 
@@ -436,8 +436,8 @@ npx skills add <skill> -a codex   # installs into ~/.codex/skills
 Loose compatibility skills stay discovery-only until explicitly adopted into
 PanCode and admitted by the foreign-resource trust gate. Skills.sh is never
 called during startup or prompt assembly. PanCode's own package discovery
-and installation go through PanHub: bare names and `kind:name` references
-resolve through the PanHub index, and local paths require a valid pack
+and installation go through the hub: bare names and `kind:name` references
+resolve through the hub index, and local paths require a valid pack
 containing a root `plugin.json`. Raw or unindexed GitHub URLs cannot be installed
 directly; remote package installation requires an index entry with version and
 full-tree SHA-256 pin.
@@ -450,7 +450,7 @@ Skill bodies never enter the prompt uninvited. The model discovers skills only t
 
 ## Share archives
 
-Share archives are single JSON files for moving loose project and user PanCode resources between machines or collaborators. They carry the files under the prompt, skill, agent, playbook, and extension roots, project context files, and a settings fragment. Packages installed through `pancode hub` live under `plugins/` and are not exported; distribute those through their source directory or a PanHub index.
+Share archives are single JSON files for moving loose project and user PanCode resources between machines or collaborators. They carry the files under the prompt, skill, agent, playbook, and extension roots, project context files, and a settings fragment. Packages installed through `pancode hub` live under `plugins/` and are not exported; distribute those through their source directory or a hub index.
 
 ```json
 {
@@ -471,8 +471,8 @@ Every file entry carries its type, scope, archive path, relative path, size, and
 ### Export
 
 ```bash
-pancode share export --out project.pancode-share.json --project
-pancode share export --out all.pancode-share.json --both --all
+pancode archive export --out project.pancode-share.json --project
+pancode archive export --out all.pancode-share.json --both --all
 ```
 
 Options:
@@ -494,25 +494,25 @@ Options:
 | `--dry-run` | List the entries the archive would hold and write nothing. |
 | `--json` | Print the archive, or with `--dry-run` its manifest, as JSON. |
 
-If no include flags are supplied, export includes all supported classes for the selected scope. Naming any include flag makes every class opt-in. The archive file is written with mode 0600. Each share command refuses, with exit 2, a flag it does not use: `export` takes no `--force`, `import` takes neither `--both`, `--out` nor include flags, and `inspect` takes only `--json`.
+If no include flags are supplied, export includes all supported classes for the selected scope. Naming any include flag makes every class opt-in. The archive file is written with mode 0600. Each `pancode archive` command refuses, with exit 2, a flag it does not use: `export` takes no `--force`, `import` takes neither `--both`, `--out` nor include flags, and `inspect` takes only `--json`.
 
-Settings fragments are version 2 documents containing only `chat.modelPicker.cycleSet`, `chat.retry`, `fleet.concurrency`, `context.compaction`, `safety.autonomy`, `safety.limits.sessionCostUsd`, and the `interface` settings block. Targets and credentials are not included.
+Settings fragments are version 2 documents containing only `chat.modelPicker.cycleSet`, `chat.retry`, `fleet.concurrency`, `context.compaction`, `safety.autonomy`, `safety.limits.sessionCostUsd`, and the `interface` settings block. Connections and credentials are not included.
 
 ### Import and inspect
 
 ```bash
-pancode share inspect project.pancode-share.json
-pancode share import project.pancode-share.json --dry-run
-pancode share import project.pancode-share.json --force
+pancode archive inspect project.pancode-share.json
+pancode archive import project.pancode-share.json --dry-run
+pancode archive import project.pancode-share.json --force
 ```
 
-`share import` also accepts `--user` or `--project` to force prompt, skill, and extension entries into one destination scope; otherwise each entry keeps its archived scope. Agent, playbook, and settings entries always import into the user config directory, and project context files into the working directory. Dry-run imports produce a plan and report conflicts without writing. Without `--force`, conflicting destination files block writes. With `--force`, conflicting files are overwritten, keeping a backup, and supported settings-fragment keys are merged into the current settings file. Every target path must stay inside its import root, including through symbolic links, or the whole import is refused before any write.
+`archive import` also accepts `--user` or `--project` to force prompt, skill, and extension entries into one destination scope; otherwise each entry keeps its archived scope. Agent, playbook, and settings entries always import into the user config directory, and project context files into the working directory. Dry-run imports produce a plan and report conflicts without writing. Without `--force`, conflicting destination files block writes. With `--force`, conflicting files are overwritten, keeping a backup, and supported settings-fragment keys are merged into the current settings file. Every target path must stay inside its import root, including through symbolic links, or the whole import is refused before any write.
 
 Extension entries are grouped into complete packages, staged, strictly validated, and passed through the canonical extension installer. The plan shows each package's capability envelope, and the install applies only that envelope: the digest recorded with the install must match the envelope the plan showed. A successful import therefore records the installed content digest and the envelope digest before the package can contribute resources. Every imported entry leaves a bounded lifecycle receipt with the operation `share-import`, the archive as its source, and the content digest. A destination tree is skipped only when it already matches a verified install record; an unrecorded, drifted, or corrupt destination requires `--force`, which uses the same backup-preserving recovery contract as `extensions install --force`. Invalid archived packages fail preflight before destination writes. An import never approves workspace trust. When it writes `.pancode/extensions/state.json` at project scope, including the workspace's first such file, any unapproved imported package identity needs approval with `pancode config trust extensions`. An operator `pancode extensions install <path> --project` can approve the identities it writes into new or already trusted project state (see [Extensions](harness-extensions.md)).
 
 Archives accept `agent` and `playbook` file entry types alongside prompts and skills. Agent entries must pass the agent parser and policy checks. Playbook entries must pass the playbook parser before any write. Import reads an entry of type `fleet` as `playbook`, and export writes only `playbook`. Dry-run plans report both types by kind.
 
-When the model runs `pancode share import` without `--dry-run`, `pancode extensions test` or `pancode extensions validate` through its shell, the call asks for one-shot operator confirmation in `default`, because an import installs packages from an archive the model may have written and the other two run a package's own code. `extensions install` stays blocked for the model at `default`. Contained `yolo`, the default form of `yolo`, decides these calls as `default` does and refuses where `default` would ask the operator; at unconfined `yolo` only the yolo floor holds. The dispositions are in [PanHub](panhub.md#operator-ownership-of-installed-skills). Share commands exit 0 on success, 1 when the plan carries an error or conflict diagnostic, and 2 for a usage error.
+When the model runs `pancode archive import` without `--dry-run`, `pancode extensions test` or `pancode extensions validate` through its shell, the call asks for one-shot operator confirmation in `default`, because an import installs packages from an archive the model may have written and the other two run a package's own code. `extensions install` stays blocked for the model at `default`. Contained `yolo`, the default form of `yolo`, decides these calls as `default` does and refuses where `default` would ask the operator; at unconfined `yolo` only the yolo floor holds. The dispositions are in [the hub](panhub.md#operator-ownership-of-installed-skills). Archive commands exit 0 on success, 1 when the plan carries an error or conflict diagnostic, and 2 for a usage error.
 
 ### Session commands
 
