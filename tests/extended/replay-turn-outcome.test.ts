@@ -613,6 +613,112 @@ test("a replayed receipt states the duration, cold-cache reasons and end time th
 	assert.equal(plainRows(warm).at(-1), "✓ Done · 1m36s · in 7 · out 5 · cached 68.6k · Sep 16 19:01");
 });
 
+test("a resume's replayed receipts read their spend in idle steps, newest first, and end as the synchronous read", (t) => {
+	pinZone(t, "UTC");
+	// Each step reads until its 3 ms deadline; a clock one tick per read lets a step stop part way through.
+	let tick = 0;
+	t.mock.method(performance, "now", () => (tick += 1));
+	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
+	const ledger = Array.from({ length: 6 }, (_, turn) => [
+		{
+			turnId: `u${turn}`,
+			parentTurnId: turn === 0 ? null : `a${turn - 1}`,
+			timestamp: `2026-09-17T10:0${turn}:00.000Z`,
+			kind: "message",
+			role: "user",
+			payload: { text: `Question ${turn}` },
+		},
+		{
+			turnId: `a${turn}`,
+			parentTurnId: `u${turn}`,
+			timestamp: `2026-09-17T10:0${turn}:05.000Z`,
+			kind: "message",
+			role: "assistant",
+			payload: final,
+		},
+	]).flat() as SessionEntry[];
+	const turnCalls = Array.from({ length: 6 }, (_, turn) =>
+		telemetryCall("idle-receipts", { turnId: `u${turn}`, usage: { input: 7, output: 100 + turn }, usd: null }),
+	).flat();
+	const first = telemetryViewOf("idle-receipts", turnCalls);
+	// The journal grows between views: a later call lands, the six turns' settled calls stay what they were.
+	const second = telemetryViewOf("idle-receipts", [
+		...turnCalls,
+		...telemetryCall("idle-receipts", { turnId: "u6", usage: { input: 1, output: 1 }, usd: null }),
+	]);
+	const seeding = (view: TelemetryView): TelemetryView =>
+		Object.defineProperty(Object.create(view), "seeding", { value: true });
+	const now = () => Date.parse("2026-09-17T12:00:00Z");
+	const synchronous = (view: TelemetryView) => {
+		const panel = createChatPanel({ now, getOutputStyle: () => "detailed", getTelemetry: () => view });
+		rehydrateChatPanelFromTurns(panel, ledger);
+		return panel.render(120);
+	};
+	const receipts = (lines: readonly string[]) =>
+		lines.map(stripTerminalSequences).filter((line) => line.startsWith("✓ Done"));
+
+	let current = seeding(first);
+	const idle: Array<() => boolean> = [];
+	let renders = 0;
+	let rendered = -1;
+	const panel = createChatPanel({
+		now,
+		getOutputStyle: () => "detailed",
+		getTelemetry: () => current,
+		scheduleIdle: (step) => idle.push(step),
+		requestRender: () => {
+			renders += 1;
+		},
+		onRenderMetrics: (metrics) => {
+			rendered = metrics.entriesRendered;
+		},
+	});
+	rehydrateChatPanelFromTurns(panel, ledger);
+	const unread = receipts(panel.render(120));
+	assert.equal(unread.length, 6);
+	assert.ok(
+		unread.every((row) => !row.includes("out ")),
+		"a seeding view reads no receipt",
+	);
+	// The merged view arrives: the frame it lands in reads none of the replayed receipts, it queues them.
+	current = first;
+	const queued = new Set(idle);
+	assert.deepEqual(receipts(panel.render(120)), unread);
+	const backlogStep = idle.find((step) => !queued.has(step)) as () => boolean;
+	const take = (): void => {
+		assert.ok(idle.includes(backlogStep));
+		idle.splice(idle.indexOf(backlogStep), 1);
+	};
+	take();
+	assert.equal(backlogStep(), false, "a slice that changed receipts waits for the frame that draws them");
+	assert.ok(renders > 0, "and asks for it");
+	assert.equal(backlogStep(), false, "a step before that frame reads nothing");
+	const partial = receipts(panel.render(120));
+	assert.match(partial.at(-1) ?? "", /out 105/u, "the newest receipt, at the viewport, reads first");
+	assert.ok(!(partial[0] ?? "").includes("out "), "the oldest waits for a later step");
+	const read = partial.filter((row) => row.includes("out ")).length;
+	assert.equal(read, 2, "one slice, cut at its deadline");
+	assert.equal(rendered, read, "a step's read lays out again only the receipts it changed");
+	take();
+	// A view that goes back to seeding mid-backlog stops it; the next merged view starts over from itself.
+	current = seeding(second);
+	assert.equal(backlogStep(), false);
+	panel.render(120);
+	assert.ok(!idle.includes(backlogStep));
+	current = second;
+	panel.render(120);
+	while (idle.length > 0) {
+		const step = idle.shift() as () => boolean;
+		if (step()) idle.push(step);
+		panel.render(120);
+	}
+	assert.deepEqual(panel.render(120), synchronous(second), "byte-identical to the synchronous read once drained");
+	// Read on a merged view, each replayed receipt settled: a later view queues nothing.
+	current = telemetryViewOf("idle-receipts", turnCalls);
+	panel.render(120);
+	assert.ok(!idle.includes(backlogStep));
+});
+
 test("a resumed receipt states the duration the live run measured, not the gap between its ledger rows (bt-deep 8)", (t) => {
 	pinZone(t, "UTC");
 	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
