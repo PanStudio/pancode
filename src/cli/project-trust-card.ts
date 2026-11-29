@@ -155,7 +155,17 @@ function hooksSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 function packageSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 	const entries = projectPackageEntries(snapshot);
 	if (entries === null) return ["install state cannot be parsed"];
-	return entries.length > 0 ? [entries.map((entry) => clean(entry.id)).join(", ")] : ["(none)"];
+	return entries.length > 0
+		? [
+				entries
+					.map((entry) =>
+						entry.requiredBy.length > 0
+							? `${clean(entry.id)} (required by ${clean(entry.requiredBy.join(", "))})`
+							: clean(entry.id),
+					)
+					.join(", "),
+			]
+		: ["(none)"];
 }
 
 /** Every gated project surface that has files and is not trusted, summarised by the parser that loads it. */
