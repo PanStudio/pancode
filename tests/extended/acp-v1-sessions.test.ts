@@ -47,6 +47,15 @@ import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-e
 import { writeSettledRun } from "../harness/settled-run.js";
 import { readModelOf, telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
 
+/**
+ * Waits until the stub has seen a request. The probe reaches the stub over real HTTP, so the wait is bounded by wall
+ * time; a fixed number of event-loop turns runs out before the request lands on a busy host.
+ */
+async function eventually(seen: () => boolean, timeoutMs = 5_000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!seen() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
 let isolated: IsolatedPancodeEnv | undefined;
 beforeEach(async () => {
 	isolated = await isolatePancodeEnv("pancode-acp-v1-sessions-");
@@ -475,8 +484,7 @@ test("a probe after the credential changes does not join one in flight under the
 		providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "key2");
 		const after = providers.contract.probeConnection("litellm");
 		// The old account's answer is held until the new account has been asked; a probe that joined it never asks.
-		for (let turn = 0; turn < 500 && !bearers.includes("key2"); turn++)
-			await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => bearers.includes("key2"));
 		release();
 		deepStrictEqual((await after)?.discoveredModels, ["key2/m"]);
 		deepStrictEqual((await before)?.discoveredModels, ["key1/m"]);
@@ -553,13 +561,11 @@ test("active reasoning qualification and passive probes stay distinct when setti
 	await providers.extension.start();
 	try {
 		const first = providers.contract.probeConnection("compat", { reasoning: true });
-		for (let turn = 0; turn < 500 && !reasoningModels.includes("model-a"); turn++)
-			await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => reasoningModels.includes("model-a"));
 		ok(reasoningModels.includes("model-a"));
 		settings.chat.model = "model-b";
 		const second = providers.contract.probeConnection("compat", { reasoning: true });
-		for (let turn = 0; turn < 500 && !reasoningModels.includes("model-b"); turn++)
-			await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => reasoningModels.includes("model-b"));
 		ok(reasoningModels.includes("model-b"));
 		releaseReasoningA();
 		strictEqual((await second)?.probeModelId, "model-b");
@@ -569,7 +575,7 @@ test("active reasoning qualification and passive probes stay distinct when setti
 		holdPassiveModels = true;
 		settings.chat.model = "model-a";
 		const switched = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && passiveModelHits < 1; turn++) await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => passiveModelHits >= 1);
 		settings.chat.model = "model-b";
 		for (const release of heldPassiveReleases.splice(0)) release();
 		const switchedStatus = await switched;
@@ -582,10 +588,10 @@ test("active reasoning qualification and passive probes stay distinct when setti
 		// Concurrent passive probes also stay distinct when the selected chat model changes mid-flight.
 		settings.chat.model = "model-a";
 		const passiveA = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && passiveModelHits < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => passiveModelHits >= 2);
 		settings.chat.model = "model-b";
 		const passiveB = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && passiveModelHits < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => passiveModelHits >= 3);
 		strictEqual(passiveModelHits, 3);
 		for (const release of heldPassiveReleases.splice(0)) release();
 		strictEqual((await passiveA)?.probeModelId, "model-b");
@@ -661,8 +667,7 @@ test("probeJoinKey hashes the full tuple without retaining raw secrets and auth 
 	await providers.extension.start();
 	try {
 		const first = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && !seenApiKeys.includes("hdr-1"); turn++)
-			await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => seenApiKeys.includes("hdr-1"));
 		settings.connections[0] = {
 			id: "compat",
 			runtime: "openai-compat",
@@ -671,8 +676,7 @@ test("probeJoinKey hashes the full tuple without retaining raw secrets and auth 
 			auth: { headers: { "X-Api-Key": "hdr-2" } },
 		};
 		const second = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && !seenApiKeys.includes("hdr-2"); turn++)
-			await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => seenApiKeys.includes("hdr-2"));
 		releaseFirst();
 		deepStrictEqual((await second)?.discoveredModels, ["hdr-2/m"]);
 		deepStrictEqual((await first)?.discoveredModels, ["hdr-1/m"]);
@@ -754,7 +758,7 @@ test("a passive probe does not join an earlier in-flight probe after an interven
 	await providers.extension.start();
 	try {
 		const p1 = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && modelsHit < 1; turn++) await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => modelsHit >= 1);
 		strictEqual(modelsHit, 1);
 
 		const toolsStatus = await providers.contract.probeConnection("compat", { tools: true, toolsTimeoutMs: 5_000 });
@@ -762,7 +766,7 @@ test("a passive probe does not join an earlier in-flight probe after an interven
 		strictEqual(modelsHit, 2);
 
 		const p2 = providers.contract.probeConnection("compat");
-		for (let turn = 0; turn < 500 && modelsHit < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+		await eventually(() => modelsHit >= 3);
 		// Without the previous-status check, p2 joins p1 and never issues request #3.
 		strictEqual(modelsHit, 3);
 
