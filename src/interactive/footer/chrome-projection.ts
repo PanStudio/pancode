@@ -41,6 +41,7 @@ export interface FooterRenderUiContext {
 	readonly compactKeysDoor?: boolean;
 	readonly fleetBandVisible?: boolean;
 	readonly fleetBoardOpen?: boolean;
+	readonly fleetDenied?: boolean;
 	readonly whisper?: string | null;
 	readonly contextualMoment?: string | null;
 	readonly extensionFacts?: ReadonlyArray<ExtensionFact>;
@@ -190,6 +191,7 @@ export function projectFooterRenderState(
 		},
 		silenceNotes,
 		demo: ui.demo,
+		...(ui.fleetDenied === true ? { fleetDenied: true } : {}),
 		...(ui.keyContext ? { keyContext: ui.keyContext } : {}),
 		...(ui.keyHintFacts ? { keyHintFacts: ui.keyHintFacts } : {}),
 		background: activity.backgroundCalls,
