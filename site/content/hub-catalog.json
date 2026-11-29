@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "48f18f84784e52a74bb9e27055fb2968c79ecb0e139b2fbba4c08da0f70f0083",
-		"rows": 48,
+		"sha256": "437b3679bf9b0732b805aa42863122be7e5eb888eba7af3a03c2316b5db89f26",
+		"rows": 49,
 		"revoked": 0
 	},
 	"rows": [
@@ -97,6 +97,21 @@
 			},
 			"sha256": "69ecae553e9f4858887692dab08bebbe12f2c8aec03cf936248ed8f8ee578e58",
 			"install": "pancode hub install extension:wtfp"
+		},
+		{
+			"kind": "plugin",
+			"name": "analytics-classroom",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Local Tableau CSV reconciliation and monthly forecasting skills, with an original retail dataset, a runnable Python notebook and four Greek business analytics labs. No Tableau server, MCP credentials or hosted notebook required.",
+			"category": null,
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/plugins/analytics-classroom"
+			},
+			"sha256": "91f14d43ad50f442944e7f284143017a4cf3118d2724c85ee5210aae06c3e4a4",
+			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{
 			"kind": "plugin",
