@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "48f18f84784e52a74bb9e27055fb2968c79ecb0e139b2fbba4c08da0f70f0083",
-		"rows": 48,
+		"sha256": "fb02f6bbac49d1729b59f789716bcf40d276b92c9c3044e7c06aa49cc1a18a99",
+		"rows": 49,
 		"revoked": 0
 	},
 	"rows": [
@@ -97,6 +97,21 @@
 			},
 			"sha256": "69ecae553e9f4858887692dab08bebbe12f2c8aec03cf936248ed8f8ee578e58",
 			"install": "pancode hub install extension:wtfp"
+		},
+		{
+			"kind": "plugin",
+			"name": "analytics-classroom",
+			"publisher": "pancode",
+			"version": "0.4.0",
+			"description": "Business analytics course kit: an original Superstore-shaped retail dataset (Greek cities, EUR) that reconciles with Tableau, a pinned uv Python project, Greek labs for pandas analysis, scikit-learn regression, classification and clustering, and time series forecasting, with skills that check every number against Tableau and the data's grain.",
+			"category": null,
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/plugins/analytics-classroom"
+			},
+			"sha256": "cb3700f0fd7b81474e0320c485ec63ec862ffa1260389657886f0fa103420a85",
+			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{
 			"kind": "plugin",
