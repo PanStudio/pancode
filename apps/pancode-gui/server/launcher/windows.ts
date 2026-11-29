@@ -20,7 +20,6 @@ const owner = "pancode-gui-windows";
 const menuName = "PanCode.lnk";
 const startupName = "PanCode (background).lnk";
 const manifestName = "windows.json";
-const iconName = "pancode.ico";
 
 const foldersScript =
 	"$ErrorActionPreference='Stop'; [Environment]::GetFolderPath('Programs'); [Environment]::GetFolderPath('Startup'); [Environment]::GetFolderPath('LocalApplicationData'); Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'";
@@ -43,7 +42,7 @@ const shortcutScript = [
 	"$b.Description='Starts the PanCode background app when you sign in'",
 	"$b.WindowStyle=7",
 	"$b.Save()",
-	"if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if (($c.TargetPath -match 'wslg?\\.exe$' -and $c.Arguments.StartsWith($env:PANCODE_WIN_PIN_PREFIX) -and $c.Arguments.EndsWith($env:PANCODE_WIN_PIN_SUFFIX)) -or ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_OLD_ARGS)) { $c.TargetPath=$env:PANCODE_WIN_TARGET; $c.Arguments=$env:PANCODE_WIN_MENU_ARGS; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }",
+	"if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if (($c.TargetPath -match 'wslg?\\.exe$' -and $c.Arguments.StartsWith($env:PANCODE_WIN_PIN_PREFIX) -and $c.Arguments.EndsWith($env:PANCODE_WIN_PIN_SUFFIX)) -or ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_OLD_ARGS)) { $c.TargetPath=$env:PANCODE_WIN_TARGET; $c.Arguments=$env:PANCODE_WIN_MENU_ARGS; $c.IconLocation=$env:PANCODE_WIN_ICON; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }",
 ].join("; ");
 
 type Owned = { path: string; sha256: string };
@@ -301,9 +300,12 @@ export async function installWindowsLauncher(directory: string, launch: LaunchPa
 					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
 				);
 	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
+	const icoBytes = icoFromPng(await readFile(launch.icon));
+	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
+	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
 	const icon = join(windowsToWsl(windowsDirectory), iconName);
 	await makeDirectory(dirname(icon));
-	await publish(icon, icoFromPng(await readFile(launch.icon)));
+	await publish(icon, icoBytes);
 	const openScript = join(dirname(icon), "open.ps1"),
 		startScript = join(dirname(icon), "start.ps1");
 	await publish(openScript, visibleWslScript(rawMenuArgs));
@@ -374,10 +376,13 @@ export async function openManagedWindowsApp(
 	if ((await inspect(manifest.files)).changed)
 		throw new Error("Windows launcher files were changed; run pancode doctor --fix.");
 	await refreshWindowsAppScripts(directory);
+	const iconFile = manifest.files.find((file) => basename(file.path).endsWith(".ico"));
+	if (!iconFile) throw new Error("Windows launcher record is missing its icon file; run pancode doctor --fix.");
 	const output = await runWindowsPowerShell("$ErrorActionPreference='Stop'; & $env:PANCODE_WIN_APP_SCRIPT", {
 		PANCODE_WIN_APP_SCRIPT: `${manifest.appDirectory}\\app.ps1`,
 		PANCODE_WIN_URL: url,
 		PANCODE_WIN_LIVE: live ? "1" : "0",
+		PANCODE_WIN_ICON: `${manifest.appDirectory}\\${basename(iconFile.path)},0`,
 	});
 	// A launch that does not report `focused` counts as opened.
 	return output.trim().endsWith("focused") ? "focused" : "opened";

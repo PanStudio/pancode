@@ -29,8 +29,11 @@ function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 /** The closing lines for the current state; the installer adds the PATH lines after them. */
 export async function nextStepLines(
 	probe: { readJson?: (url: string, signal: AbortSignal) => Promise<unknown> } = {},
+	platform: NodeJS.Platform = process.platform,
 ): Promise<string[]> {
-	const lines = [`PanCode ${readPancodeVersion()} is installed.`, "Next:  cd <your project> && pancode"];
+	// Windows PowerShell 5.1 rejects `&&`; `;` runs in PowerShell 5.1 and 7 alike.
+	const nextCommand = platform === "win32" ? "cd <your project>; pancode" : "cd <your project> && pancode";
+	const lines = [`PanCode ${readPancodeVersion()} is installed.`, `Next:  ${nextCommand}`];
 	let settings: ReturnType<typeof readSettings>;
 	try {
 		settings = readSettings();
