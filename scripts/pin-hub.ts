@@ -124,6 +124,23 @@ for (const target of packages) {
 				.map((file) => path.relative(target.directory, file))
 				.join(", ")}); remove them and pin again, or the digest will not match a clean clone`,
 		);
+	// Git carries no directory without a file under it, so the digest of a clean
+	// clone would lack one just the same.
+	const entries = readdirSync(target.directory, { recursive: true, withFileTypes: true });
+	const holdingFiles = new Set<string>();
+	for (const entry of entries) {
+		if (entry.isDirectory()) continue;
+		for (let dir = entry.parentPath; dir.startsWith(target.directory); dir = path.dirname(dir)) holdingFiles.add(dir);
+	}
+	const empty = entries
+		.filter((entry) => entry.isDirectory() && !holdingFiles.has(path.join(entry.parentPath, entry.name)))
+		.map((entry) => path.relative(target.directory, path.join(entry.parentPath, entry.name)));
+	if (empty.length > 0)
+		validationErrors.push(
+			`${path.relative(root, target.directory)}: holds directories with no file under them (${empty
+				.slice(0, 3)
+				.join(", ")}); git does not carry them, so remove them and pin again, or the digest will not match a clean clone`,
+		);
 }
 
 // Validate all curated packages. The first pass learns every skill the catalog
