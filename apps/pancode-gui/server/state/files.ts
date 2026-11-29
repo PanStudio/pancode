@@ -7,16 +7,16 @@ import { setTimeout } from "node:timers/promises";
 import { makeDirectory, ownerIdentity, ownerState, relativePathEscapes } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
 
-/** A bakery claim. `host`, `pidNs` and `bootId` are absent on claims from before they were recorded. */
+/** A bakery claim. */
 type Owner = {
 	id: string;
 	pid: number;
 	birth: string | null;
 	choosing: boolean;
 	ticket: number;
-	host?: string;
-	pidNs?: string | null;
-	bootId?: string | null;
+	host: string;
+	pidNs: string | null;
+	bootId: string | null;
 };
 function owner(value: unknown): value is Owner {
 	if (!value || typeof value !== "object") return false;
@@ -31,9 +31,9 @@ function owner(value: unknown): value is Owner {
 		typeof row.pid === "number" &&
 		row.pid > 0 &&
 		(typeof row.birth === "string" || row.birth === null) &&
-		(row.host === undefined || typeof row.host === "string") &&
-		(row.pidNs === undefined || row.pidNs === null || typeof row.pidNs === "string") &&
-		(row.bootId === undefined || row.bootId === null || typeof row.bootId === "string")
+		typeof row.host === "string" &&
+		(row.pidNs === null || typeof row.pidNs === "string") &&
+		(row.bootId === null || typeof row.bootId === "string")
 	);
 }
 /**
@@ -41,13 +41,21 @@ function owner(value: unknown): value is Owner {
  * is never judged by a local pid, so a peer sharing the state root from a container keeps its claim.
  */
 export function ownerDead(owner: {
+	host: string;
 	pid: number;
 	birth: string | null;
-	host?: string;
-	pidNs?: string | null;
-	bootId?: string | null;
+	pidNs: string | null;
+	bootId: string | null;
 }) {
-	return ownerState({ ...owner, host: owner.host ?? null, birthToken: owner.birth }) === "gone";
+	return (
+		ownerState({
+			host: owner.host,
+			pid: owner.pid,
+			birthToken: owner.birth,
+			pidNs: owner.pidNs,
+			bootId: owner.bootId,
+		}) === "gone"
+	);
 }
 export class AppFiles {
 	constructor(private readonly state: string) {}
