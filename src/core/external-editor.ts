@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { findExecutableOnPath, vscodeCliCandidates } from "./editor-opener.js";
+import { detectEditorTerminal } from "./editor-terminal.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { shellQuote } from "./shell-quote.js";
 
@@ -16,21 +18,27 @@ export interface ExternalEditResult {
 	error?: string;
 }
 
-function defaultProbe(candidates: ReadonlyArray<string>): string | null {
+function defaultProbe(candidates: ReadonlyArray<string>, env: NodeJS.ProcessEnv = process.env): string | null {
 	for (const candidate of candidates) {
-		const result = spawnSync("sh", ["-lc", `command -v ${candidate}`], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		});
-		const resolved = typeof result.stdout === "string" ? result.stdout.trim() : "";
-		if (result.status === 0 && resolved.length > 0) return resolved;
+		const resolved = findExecutableOnPath(candidate, env, process.platform);
+		if (resolved !== null) return resolved;
 	}
 	return null;
 }
 
+function quoteEditorExecutable(executable: string): string {
+	if (!/\s/u.test(executable)) return executable;
+	return process.platform === "win32" ? `"${executable}"` : shellQuote(executable);
+}
+
+/** Build one Windows shell command line so paths with spaces stay intact without Node's DEP0190 warning. */
+export function windowsEditorCommandLine(command: string, filePath: string): string {
+	return `${command} "${filePath.replaceAll('"', '""')}"`;
+}
+
 function runEditor(command: string, filePath: string): ReturnType<typeof spawnSync> {
 	if (process.platform === "win32") {
-		return spawnSync(command, [filePath], {
+		return spawnSync(windowsEditorCommandLine(command, filePath), {
 			stdio: "inherit",
 			shell: true,
 		});
@@ -42,13 +50,18 @@ function runEditor(command: string, filePath: string): ReturnType<typeof spawnSy
 
 export function resolveExternalEditor(
 	env: NodeJS.ProcessEnv = process.env,
-	probe: ExternalEditorProbe = defaultProbe,
+	probe?: ExternalEditorProbe,
 ): string | null {
 	const visual = env.VISUAL?.trim();
 	if (visual) return visual;
 	const editor = env.EDITOR?.trim();
 	if (editor) return editor;
-	return probe(["nano", "vi"]);
+	const runProbe: ExternalEditorProbe = probe ?? ((candidates) => defaultProbe(candidates, env));
+	if (detectEditorTerminal(env)?.id === "vscode") {
+		const cli = runProbe(vscodeCliCandidates(env));
+		if (cli) return `${quoteEditorExecutable(cli)} --wait --reuse-window`;
+	}
+	return runProbe(["nano", "vi"]);
 }
 
 /**

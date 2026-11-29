@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { isPythonProjectOfflineReady } from "./offline-readiness.js";
 import { pancodeWorkspaceRoot } from "./project-root.js";
 
 /**
@@ -16,8 +17,10 @@ export function projectPythonLine(cwd: string, platform: NodeJS.Platform = proce
 	const root = pancodeWorkspaceRoot(start);
 	const segments = platform === "win32" ? [".venv", "Scripts", "python.exe"] : [".venv", "bin", "python"];
 	for (const dir of root === start ? [start] : [start, root]) {
-		if (existsSync(join(dir, "pyproject.toml")) && existsSync(join(dir, "uv.lock")))
-			return "Python: a uv project (pyproject.toml and uv.lock). Run Python as `uv run python ...` and its tools as `uv run <tool>` (for example `uv run jupyter nbconvert ...`); bare python3 and pip install miss the project's packages.";
+		if (existsSync(join(dir, "pyproject.toml")) && existsSync(join(dir, "uv.lock"))) {
+			const offline = isPythonProjectOfflineReady(dir, platform) ? " --offline" : "";
+			return `Python: a uv project (pyproject.toml and uv.lock). Run Python as \`uv run${offline} python ...\` and its tools as \`uv run${offline} <tool>\` (for example \`uv run${offline} jupyter nbconvert ...\`); bare python3 and pip install miss the project's packages.`;
+		}
 		if (existsSync(join(dir, ...segments))) {
 			const up = relative(start, dir);
 			const interpreter = [...(up === "" ? [] : up.split(/[\\/]/u)), ...segments].join(platform === "win32" ? "\\" : "/");

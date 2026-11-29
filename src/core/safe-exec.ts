@@ -492,6 +492,8 @@ interface LaunchDetachedOptions {
 	source?: NodeJS.ProcessEnv;
 	/** Further variables passed by name, such as the display session a browser needs. */
 	passThrough?: ReadonlyArray<string>;
+	/** Literal env entries merged after `passThrough` (e.g. `ELECTRON_RUN_AS_NODE=1`). */
+	extraEnv?: Readonly<Record<string, string>>;
 	/** Working directory for the detached child. */
 	cwd?: string;
 }
@@ -514,11 +516,15 @@ export function launchDetached(
 		const value = source[key];
 		if (value !== undefined) extra[key] = value;
 	}
+	if (options.extraEnv !== undefined) {
+		for (const [key, value] of Object.entries(options.extraEnv)) extra[key] = value;
+	}
 	try {
 		const child = spawn(file, [...args], {
 			env: buildSafeToolEnv(extra, source),
 			stdio: "ignore",
 			detached: true,
+			windowsHide: true,
 			...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
 		});
 		child.on("error", () => {
