@@ -30,7 +30,6 @@ import {
 	effectSentence,
 	type HubPack,
 	missingScopes,
-	needsRequirements,
 	type Operation,
 	originSentence,
 	outcomeHeadline,
@@ -42,7 +41,7 @@ import {
 } from "./hub-plan.js";
 import "./hub.css";
 
-type Request = { operation: Operation; ref: string; scope: Scope; withRequirements?: boolean };
+type Request = { operation: Operation; ref: string; scope: Scope };
 
 function PlanReview({ plan }: { plan: Plan }) {
 	return (
@@ -87,6 +86,12 @@ function PlanReview({ plan }: { plan: Plan }) {
 										: "No components"}
 									{!step.content.valid && <small>The pack did not validate.</small>}
 								</dd>
+							</div>
+						)}
+						{!!step.requiredBy?.length && (
+							<div>
+								<dt>Required by</dt>
+								<dd>{step.requiredBy.join(", ")}</dd>
 							</div>
 						)}
 						{!!step.dependencies.requires.length && (
@@ -395,23 +400,6 @@ function PlanDialog({
 				{plan && !applying.data && plan.applicable && (
 					<button type="button" className="primary" disabled={busy} onClick={() => applying.mutate(plan.id)}>
 						{applyLabel(plan.steps.length, applying.isPending)}
-					</button>
-				)}
-				{plan && !applying.data && needsRequirements(plan) && (
-					<button
-						type="button"
-						className="primary"
-						disabled={busy}
-						onClick={() =>
-							releasing.mutate(plan.id, {
-								onSuccess: () => {
-									setPlan(null);
-									planning.mutate({ ...request, withRequirements: true });
-								},
-							})
-						}
-					>
-						Plan again with its requirements
 					</button>
 				)}
 				<button type="button" ref={cancel} disabled={busy} onClick={close}>

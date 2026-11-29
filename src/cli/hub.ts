@@ -103,6 +103,9 @@ Scope: install and register default to user scope. Other changes pick the
 Plans: every change builds one reviewed plan, rechecks it under the pack lock,
   refuses to break enabled dependents, and reports each pack's outcome;
   --dry-run prints the plan and writes nothing.
+Requirements: install and new first install, in the same scope, every pack the
+  manifest requires that this scope lacks, each from the same indexes and pins;
+  a requirement no index holds, or a cycle, refuses the whole install.
 Sessions: a CLI never refreshes a running session. hub reload refreshes only
   its own process; inside a session use /reload hub.
 Search: list and search are pack-oriented; --kind and a query also match what
@@ -175,7 +178,6 @@ interface Parsed {
 	json: boolean;
 	help: boolean;
 	dryRun: boolean;
-	withRequirements: boolean;
 }
 function parse(args: ReadonlyArray<string>): Parsed {
 	const out: Parsed = {
@@ -185,7 +187,6 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		json: false,
 		help: false,
 		dryRun: false,
-		withRequirements: false,
 	};
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
@@ -196,7 +197,6 @@ function parse(args: ReadonlyArray<string>): Parsed {
 		else if (arg === "--all") out.all = true;
 		else if (arg === "--force" || arg === "-f") out.force = true;
 		else if (arg === "--dry-run") out.dryRun = true;
-		else if (arg === "--with-requirements") out.withRequirements = true;
 		else if (arg === "--kind") {
 			const value = args[++i];
 			if (!isHubKind(value) && !isHubComponentKind(value))
@@ -543,7 +543,6 @@ function runLifecycleStep(
 		...(scope ? { scope } : {}),
 		...(options.catalog ? { catalog: options.catalog } : {}),
 		force: parsed.force,
-		withRequirements: parsed.withRequirements,
 	});
 	if (!parsed.json) printStepReviews(plan);
 	const apply = applyHubAction(plan, { dryRun: parsed.dryRun });
@@ -582,14 +581,11 @@ function runLifecycleStep(
 			else if (outcome.status === "unattempted") {
 				// A dry run of a refused step says it would be refused, in the same CLI words as the real run.
 				const state = !parsed.dryRun ? "unattempted" : step?.refusal ? "would refuse" : "planned";
-				process.stdout.write(
-					`${state} ${operation} ${where}${step?.refusal ? `: ${cliRefusal(step.refusal, operation, parsed, step)}` : because}\n`,
-				);
+				process.stdout.write(`${state} ${operation} ${where}${step?.refusal ? `: ${step.refusal}` : because}\n`);
 			} else {
 				// A refusal already names its fix; the generic next step is the TUI review's wording.
 				const next = outcome.error?.code === "refused" ? "" : (outcome.error?.next ?? "");
-				const message = cliRefusal(outcome.error?.message ?? "unknown", operation, parsed, step);
-				printError(`${operation} ${where} failed: ${message}${next ? `; ${next}` : ""}`);
+				printError(`${operation} ${where} failed: ${outcome.error?.message ?? "unknown"}${next ? `; ${next}` : ""}`);
 			}
 		}
 		if (changelog !== null && target)
@@ -598,20 +594,6 @@ function runLifecycleStep(
 			);
 	}
 	return { plan, apply, ok, changelog };
-}
-
-/** The planner's "plan with requirements" is surface-neutral; on the CLI that plan is one flag away. */
-function cliRefusal(
-	message: string,
-	operation: HubOperation,
-	parsed: Parsed,
-	step: HubActionPlan["steps"][number] | undefined,
-): string {
-	const missing = operation === "install" && !parsed.withRequirements ? (step?.dependencies.missing ?? []) : [];
-	return message.replace(
-		/; plan with requirements$/,
-		missing.length ? `; rerun with --with-requirements to install ${missing.join(", ")} too` : "$&",
-	);
 }
 
 function printRefreshNote(apply: HubApplyResult): void {

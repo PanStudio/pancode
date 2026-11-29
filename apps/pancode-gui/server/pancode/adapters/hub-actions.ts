@@ -11,10 +11,7 @@ import {
 } from "../../../../../src/domains/hub/hub-actions.js";
 import { AppProblem } from "../../services/problem.js";
 
-export type HubActionAdapterRequest = Pick<
-	HubActionRequest,
-	"operation" | "ref" | "scope" | "force" | "withRequirements"
->;
+export type HubActionAdapterRequest = Pick<HubActionRequest, "operation" | "ref" | "scope" | "force">;
 const TTL_MS = 10 * 60_000;
 const MAX_PLANS = 8;
 const clip = (text: string) => (text.length > 600 ? `${text.slice(0, 599)}…` : text);

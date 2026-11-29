@@ -89,7 +89,6 @@ export interface HubActionRequest {
 	scope?: PluginScope;
 	/** Existing replace-with-recovery semantics only; never a dependency bypass. */
 	force?: boolean;
-	withRequirements?: boolean;
 	catalog?: string;
 	/** Refuse local-path shadowing and installed-only fallbacks; resolve from the hub indexes only. */
 	catalogOnly?: boolean;

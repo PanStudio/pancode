@@ -482,7 +482,7 @@ describe("plugin hub lifecycle", () => {
 			status.inactive?.map((item) => item.name),
 			["fixture"],
 		);
-		const add = await captureCli(["install", "plugin:consumer", "--with-requirements"]);
+		const add = await captureCli(["install", "plugin:consumer"]);
 		equal(add.code, 1);
 		match(add.output, /hub_requirement_inactive/);
 		equal((await captureCli(["install", "consumer"])).code, 1);
