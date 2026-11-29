@@ -1,4 +1,4 @@
-# Configuration, Targets, Runtimes, and Auth
+# Configuration, Connections, Runtimes, and Auth
 
 PanCode talks to models through targets. A target is a saved model connection: a provider API, a subscription sign-in, a model server on your machine or a compute node, or a lab gateway, with its address, credential and default model. Use this guide to connect a model, choose which targets answer chat and run workers, and change saved settings. It also lists every setting with its default and when a change takes effect.
 

@@ -80,7 +80,7 @@ Every journal event has one tier and one content class. The tier says why the re
 
 Content classes are `content-free` (ids, counts, closed vocabularies), `structural` (shapes and object references without operator text) and `content-bearing` (text a person or model wrote, always through an object).
 
-`telemetry.mode` is `standard` (the default) or `research` ([settings inventory](../guide/configuration-and-targets.md#telemetry)).
+`telemetry.mode` is `standard` (the default) or `research` ([settings inventory](../guide/configuration-and-connections.md#telemetry)).
 
 - **Standard** admits accountability and operational records.
 - **Research** also admits `health.samples_captured` and `prompt.prefix_captured`, and the research events the `telemetry.research` flags turn on: `content` admits `prompt.text_captured`, `request.captured`, `memory.traced` and `memory.observed`; `busTrace` admits `bus.traced`, one record naming each live event the hub delivers; `deltas` admits `call.timing_captured`; `providerHeaders` admits `provider.headers_captured`. `content` also needs the operator's consent for the workspace, recorded by `pancode telemetry consent` in `<stateDir>/telemetry/consent.json`, keyed by the workspace's real path and never stored in the workspace. The process scope has no workspace, so it never captures content.
@@ -279,7 +279,7 @@ Cost is a `Pricing`: `usd` is a `Fact<number>`, `pricedBy` says where the rates 
 4. A PanCode catalog row for the runtime and wire model, or else a Pi catalog entry for the runtime's catalog provider and wire model, gives `catalog`, with an estimated amount.
 5. Otherwise `pricedBy` is `none` and the amount is unknown.
 
-The renderer names the rule behind a free amount: `local-native` reads `$0.00 local`, while the other two read `$0.00 free (declared)` and `$0.00 free (zero-rates)`, so a target declared free does not read as local. A free amount with no recorded rule reads `$0.00 free`, and a sum whose parts were free under two or more different rules reads `$0.00 free (mixed)` and carries `freeRuleMixed` ([render.ts](../../src/core/telemetry/render.ts)). A runtime that reports its own cost is priced `provider`. Protocol-tier runtimes (`litellm`, `openai-compat`, `anthropic-compat`, `systemone`) can front paid models, so they stay unpriced until a target declares pricing. The session cost ceiling `safety.limits.sessionCostUsd` (default 5) checks the session's priced spend from the read model, and a value of 0 means no ceiling ([configuration-and-targets.md](../guide/configuration-and-targets.md)).
+The renderer names the rule behind a free amount: `local-native` reads `$0.00 local`, while the other two read `$0.00 free (declared)` and `$0.00 free (zero-rates)`, so a target declared free does not read as local. A free amount with no recorded rule reads `$0.00 free`, and a sum whose parts were free under two or more different rules reads `$0.00 free (mixed)` and carries `freeRuleMixed` ([render.ts](../../src/core/telemetry/render.ts)). A runtime that reports its own cost is priced `provider`. Protocol-tier runtimes (`litellm`, `openai-compat`, `anthropic-compat`, `systemone`) can front paid models, so they stay unpriced until a target declares pricing. The session cost ceiling `safety.limits.sessionCostUsd` (default 5) checks the session's priced spend from the read model, and a value of 0 means no ceiling ([configuration-and-connections.md](../guide/configuration-and-connections.md)).
 
 | Disposition | Meaning | Usage |
 | --- | --- | --- |

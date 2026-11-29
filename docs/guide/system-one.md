@@ -186,7 +186,7 @@ A failed ask returns nothing, and the caller behaves as if System One were absen
 
 - [System One Architecture](../architecture/system-one.md)
 - [Tool usage](tool-usage.md#consult-ask-a-fast-decision-model)
-- [Configuration Reference](configuration-reference.md) and [Configuration and Targets](configuration-and-targets.md)
+- [Configuration Reference](configuration-reference.md) and [Configuration and Targets](configuration-and-connections.md)
 - [Safety Model](../architecture/safety-model.md)
 - [Doctor](doctor.md)
 - [Troubleshooting](troubleshooting.md)
