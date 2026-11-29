@@ -302,25 +302,25 @@
   "assets/guides/tui-context.webp": {
     "width": 2268,
     "height": 784,
-    "sha256": "f8f8576867d3cdd40f105eb2289ec388c099f8d99791761e3e35dc82b57f3c66",
+    "sha256": "7ad680249b60ff6716e6d159fae7ff4a3d0654455bea8a0be47a40225584d857",
     "variants": [
       {
         "path": "assets/responsive/tui-context-640.webp",
         "width": 640,
         "height": 221,
-        "sha256": "a7e2f1b6896a8b9bc1adacbe7de46ac410d9a01d314cd6bd3d8d53f91bc09c9c"
+        "sha256": "cc49c6b0a70f3e097c95b948b5de76eedfc58a3d4f3bf9e8ff6c2d9872e730d4"
       },
       {
         "path": "assets/responsive/tui-context-1024.webp",
         "width": 1024,
         "height": 354,
-        "sha256": "679dc897085b2a9ed8bc7e5e6a5cd26d2b4205831d11f78b5a730e3a424b18e2"
+        "sha256": "b039b6db34fdb4f6ba1052692d0723b7c9e8f6a94cd6b4a692c3e1f2b9bf2f66"
       },
       {
         "path": "assets/responsive/tui-context-1600.webp",
         "width": 1600,
         "height": 553,
-        "sha256": "7cdfe4fc7a4a6af24f30fa8ecb34aa33b46a8175b513744c052860713f3a29f1"
+        "sha256": "e120222d003a18743353715c86e41ba3b823712c151a33dedfa8ec449ed29045"
       }
     ]
   },

@@ -1195,7 +1195,7 @@
 				},
 				"tui-context": {
 					"label": "/context",
-					"alt": "Terminal /context panel after one turn: 12.9k / 272k tokens in use (4.7%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 226k of headroom.",
+					"alt": "Terminal /context panel after one turn: 12.3k / 272k tokens in use (4.5%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 227k of headroom.",
 					"caption": "/context: the window size, the tokens in use, and what fills them."
 				},
 				"tui-settings-models": {
@@ -2584,7 +2584,7 @@
 			"shots": {
 				"cli-report-preview": {
 					"label": "Report preview",
-					"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.1 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
+					"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.2 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
 					"caption": "The exact text a report would carry, with the machine's names masked, before anything leaves. No model."
 				},
 				"cli-diffusion-mercury": {
@@ -2594,7 +2594,7 @@
 				},
 				"cli-local-runtimes": {
 					"label": "Local runtimes",
-					"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many targets use it. No local model server ran for this capture, so none is connected.",
+					"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
 					"caption": "The local server runtimes PanCode can connect to. No local model ran for this capture."
 				},
 				"cli-flow-trust": {

@@ -62,7 +62,7 @@
 			"path": "assets/social/cli-local-runtimes.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "d629c48d60d7e35a6bfa223db81c99065ec20b5b9680d7c15a831e27d9eb7b2c"
+			"sha256": "1820c2441986ab9b9d23e4f904d5a144a8611195e50209c93a903b44785a4ebf"
 		},
 		"cli-playbook-graph": {
 			"source": "assets/guides/cli-playbook-graph.png",
@@ -118,7 +118,7 @@
 			"path": "assets/social/tui-context.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "4db7016105aec60fb24255357081dafed58a3a389109cdc3615e7cb4dbd7e787"
+			"sha256": "555617b468b46aa797571d5f146918ad6b48e69ab87e77efb0206925b54fab52"
 		},
 		"tui-experiment-contract": {
 			"source": "assets/guides/tui-experiment-contract.png",

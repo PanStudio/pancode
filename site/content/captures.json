@@ -73,12 +73,12 @@
 			"width": 2268,
 			"height": 784,
 			"label": "/context",
-			"alt": "Terminal /context panel after one turn: 12.9k / 272k tokens in use (4.7%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 226k of headroom.",
+			"alt": "Terminal /context panel after one turn: 12.3k / 272k tokens in use (4.5%), split into system prompt, tool definitions, agent fleet, project context, messages, tool results and assistant output, with 205k free and a 54.4k autocompact reserve; autocompact runs at 80% with 12 active tools, and the next request has 227k of headroom.",
 			"caption": "/context: the window size, the tokens in use, and what fills them.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"tui-context\" marker, rows 18-35, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"tui-context\" marker, rows 18-35, rendered by the site's player at 2x."
 		},
 		"tui-tree": {
 			"image": "assets/guides/tui-tree.webp",
@@ -472,12 +472,12 @@
 			"width": 2268,
 			"height": 2904,
 			"label": "Report preview",
-			"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.1 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
+			"alt": "Terminal: report bug with a title and a notes file, as a dry run. The preview says the report would be public, posted from the gh account to github.com/PanStudio/pancode, with nothing sent yet; the body shows the host name and the project folder replaced by <host> and <path>, then an environment block for PanCode 0.9.2 and a report details block. It ends: masked 1 path and 1 host name, no secrets recognized, no diagnostic bundle attached, what sending would do in order, and dry run: nothing sent. No model.",
 			"caption": "The exact text a report would carry, with the machine's names masked, before anything leaves. No model.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-report-preview\" marker, rows 1-71, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-report-preview\" marker, rows 1-71, rendered by the site's player at 2x."
 		},
 		"cli-diffusion-mercury": {
 			"image": "assets/guides/cli-diffusion-mercury.webp",
@@ -498,12 +498,12 @@
 			"width": 2268,
 			"height": 1064,
 			"label": "Local runtimes",
-			"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many targets use it. No local model server ran for this capture, so none is connected.",
+			"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
 			"caption": "The local server runtimes PanCode can connect to. No local model ran for this capture.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-local-runtimes\" marker, rows 1-25, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-local-runtimes\" marker, rows 1-25, rendered by the site's player at 2x."
 		},
 		"cli-flow-trust": {
 			"image": "assets/guides/cli-flow-trust.webp",
