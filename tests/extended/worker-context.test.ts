@@ -1569,6 +1569,16 @@ test("worker recall keeps its own aliases above every parent alias and recalls t
 		ok("error" in store.recall({ ref: "../../parent/session" }));
 		writeFileSync(files[0] as string, "{}");
 		match(JSON.stringify(store.recall({ ref: "r3" })), /digest mismatch/);
+		ok(
+			renderMarker({ ref: { entry: "r4" }, reason: "age_horizon", toolName: "read", text: 'C:\\dir\\"x\\' }).includes(
+				'preview="C:\\\\dir\\\\\\"x\\\\"',
+			),
+		);
+		ok(
+			renderMarker({ ref: { entry: "r5" }, reason: "failure_resolved", toolName: "bash", text: 'err "a"\\' }).includes(
+				'first_line="err \\"a\\"\\\\"',
+			),
+		);
 	} finally {
 		env.restore();
 	}
