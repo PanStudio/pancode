@@ -356,8 +356,8 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		runCompact?: AcpHostOperation<Parameters<SlashCommandContext["runCompact"]>>;
 		runContextRecall?: AcpHostOperation<[ref: string]>;
 		runContextRefresh?: AcpHostOperation<[]>;
-		/** Write the session transcript; the reply says where, or why not. */
-		exportTranscript?: AcpHostOperation<[path?: string]>;
+		/** Write the session transcript, or only its prompts; the reply says where, or why not. */
+		exportTranscript?: AcpHostOperation<Parameters<SlashCommandContext["exportTranscript"]>>;
 		/** Reset generated project context; the options carry the operator's confirmation. */
 		runContextClear?: AcpHostOperation<Parameters<SlashCommandContext["runContextClear"]>>;
 		/** Resume a paused handoff; the reply waits for the turn it continues. */
@@ -827,13 +827,13 @@ function sessionCommandContext(
 			awaited("context compact", () => runCompact(instructions), true);
 		},
 		...(reloadClasses ? { reloadClasses: (target: ReloadTarget) => awaited("reload", () => reloadClasses(target)) } : {}),
-		exportTranscript: (path) => {
+		exportTranscript: (request) => {
 			const exportTranscript = host.exportTranscript;
 			if (!exportTranscript) {
 				notice("error", "export is not wired in this session; no session is bound to this process");
 				return;
 			}
-			awaited("export", () => exportTranscript(path));
+			awaited("export", () => exportTranscript(request));
 		},
 		submitChat: (text) => {
 			if (!submitTurn) {

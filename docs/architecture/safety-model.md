@@ -150,7 +150,7 @@ The filesystem stays readable. A contained command may write only:
 
 - the workspace;
 - the [scratch roots](#scratch-roots);
-- the sandbox cache `<cache dir>/sandbox-cache`, a persistent tool cache of its own that `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR` and `PLAYWRIGHT_BROWSERS_PATH` point at. It is not a scratch root, so deletes there get no scratch-root treatment;
+- the sandbox cache `<cache dir>/sandbox-cache`, a persistent tool cache of its own that `XDG_CACHE_HOME`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`, `JUPYTER_CONFIG_DIR`, `IPYTHONDIR` and `MPLCONFIGDIR` point at. It is not a scratch root, so deletes there get no scratch-root treatment;
 - the git dirs of the repository holding the workspace: its git dir, the common dir a linked worktree's `.git` file and `commondir` lead to, the linked worktrees' git dirs and the submodule git dirs under `modules/`, each bound as a mount of its own so a command cannot rename one aside and plant a forged one. `git commit`, `fetch`, `pull` and `checkout` work.
 
 The operator's own `~/.cache` and `~/.npm` stay read-only, because npx, corepack, uv, pre-commit and Playwright later run what they hold outside the sandbox. A tool that hard-codes `~/.cache` and ignores `XDG_CACHE_HOME` fails on write, and the write hint tells the agent to point that tool's cache variable under the sandbox cache.

@@ -264,19 +264,20 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		name: "export",
 		rank: 2,
 		acp: {},
-		description: "Export the transcript as HTML, or as Markdown for a .md path",
+		description: "Export the transcript as HTML, or as Markdown for a .md path; --prompts writes only your prompts",
 		group: "Session",
 		kinds: ["export"],
 		args: {
+			flags: [{ name: "--prompts" }],
 			positionals: [{ name: "path", required: false }],
 		},
 		fromArgs(parsed) {
 			if (parsed.error) return { kind: "usage-error", command: "export", reason: parsed.error };
-			return { kind: "export", path: parsed.positionals[0] };
+			return { kind: "export", path: parsed.positionals[0], prompts: parsed.flags.has("--prompts") };
 		},
 		handle(command, ctx) {
 			if (command.kind !== "export") return;
-			ctx.exportTranscript(command.path);
+			ctx.exportTranscript({ path: command.path, prompts: command.prompts });
 		},
 	},
 ];

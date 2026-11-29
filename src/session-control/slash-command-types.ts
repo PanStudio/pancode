@@ -206,7 +206,7 @@ type SlashCommandVariant =
 	| { kind: "rewind" }
 	| { kind: "fork"; name?: string }
 	| { kind: "compact"; instructions: string | undefined }
-	| { kind: "export"; path: string | undefined }
+	| ({ kind: "export" } & ExportRequest)
 	| { kind: "unknown"; text: string }
 	/** `text` is the whole line, so a token that turns out to name a prompt template keeps its arguments. */
 	| { kind: "unknown-command"; token: string; text: string }
@@ -270,6 +270,12 @@ export type TaskMemorySeedCommandResult =
 	| { status: "refused"; reason: string };
 
 export type InitCommandOptions = ContextInitOptions;
+
+/** `/export [--prompts] [path]`; `prompts` writes only the operator's prompts (a deliverable's prompt appendix). */
+export interface ExportRequest {
+	path: string | undefined;
+	prompts: boolean;
+}
 
 export interface ContextClearCommandOptions {
 	all?: boolean;
@@ -404,8 +410,8 @@ interface SessionCommandContext {
 	/** Open the project trust card for this workspace's untrusted configuration. */
 	openProjectTrust?: () => void;
 	runInit: (options: InitCommandOptions) => void;
-	/** Write the current session transcript (all tool segments expanded, ANSI-stripped) to a Markdown file. */
-	exportTranscript: (path?: string) => void;
+	/** `/export`: write the current session transcript, or with `prompts` only the operator's prompts. */
+	exportTranscript: (request: ExportRequest) => void;
 	runContextClear: (options: ContextClearCommandOptions) => void;
 	/**
 	 * Re-index the codewiki and refresh `.pancode` state without touching PANCODE.md.

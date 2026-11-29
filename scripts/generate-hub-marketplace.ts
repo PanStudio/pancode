@@ -102,6 +102,7 @@ const HOST_SCANNED_ROOTS = ["agents", "commands", "hooks", "output-styles", ".mc
 const CLAUDE_PLUGIN_VARIABLES: ReadonlyArray<[string, string]> = [
 	[`\${PLUGIN_ROOT}`, `\${CLAUDE_PLUGIN_ROOT}`],
 	[`\${PLUGIN_DATA}`, `\${CLAUDE_PLUGIN_DATA}`],
+	[`\${WORKSPACE_ROOT}`, "."],
 ];
 
 /**
@@ -135,8 +136,10 @@ export function claudeMcpForm(declaration: unknown): { value: unknown } | { erro
 	for (const [id, server] of Object.entries(servers as Record<string, unknown>)) {
 		if (typeof server !== "object" || server === null || Array.isArray(server))
 			return { error: `mcpServers.${id} must be an object` };
-		const { type, command, args, env, ...rest } = server as Record<string, unknown>;
+		const { type, command, args, env, cwd, ...rest } = server as Record<string, unknown>;
 		const untranslated = Object.keys(rest).filter((field) => !PANCODE_ONLY_SERVER_FIELDS.has(field));
+		// Claude Code starts plugin stdio servers in the workspace root, so cwd="${WORKSPACE_ROOT}" is a no-op there.
+		if (cwd !== undefined && cwd !== `\${WORKSPACE_ROOT}`) untranslated.push("cwd");
 		if ((type !== undefined && type !== "stdio") || untranslated.length > 0)
 			return {
 				error: `mcpServers.${id} has no Claude Code form: ${type !== undefined && type !== "stdio" ? `type ${String(type)}` : untranslated.join(", ")}`,

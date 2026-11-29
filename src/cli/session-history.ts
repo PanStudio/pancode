@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * `pancode session history|show|export|artifacts|rename|fork|remove|compact`: persisted sessions from the shell (SPEC L3, L3c).
+ * `pancode session history|show|export|prompts|artifacts|rename|fork|remove|compact`: persisted sessions from the shell (SPEC L3, L3c).
  * `session list` and `terminate` stay in session.ts and are untouched; session.ts answers `--help` for these leaves
  * before this module loads (C1).
  *
@@ -10,13 +10,15 @@
  * | history [--all-projects] [--limit N] [--json]             | nothing                 | reported as `live` | 0; 2 usage                             |
  * | show <s> [--all-projects] [--transcript] [--json]         | nothing                 | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
  * | export <s> [--format md|html|jsonl] [--out p] [--json]    | the export file only    | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
+ * | prompts [<s>] [--out p] [--all-projects] [--json]         | the prompts file only   | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
  * | artifacts <s> [read <id>] [--all-projects] [--json]       | nothing                 | allowed            | 0; 1 not_found/ambiguous; 2 usage      |
  * | rename <s> <name> [--json]                                | name entry and meta.json| 1 session_live     | 0; 1 not_found/ambiguous; 2 usage      |
  * | fork <s> [--at <turnId>] [--name <n>] [--json]            | a new session           | allowed            | 0; 1 not_found/ambiguous/io; 2 usage   |
  * | remove <s> [--yes] [--json]                               | removes the session     | 1 session_live     | 0; 1 not_found/ambiguous/session_has_children/declined; 2 usage/confirmation_required |
  * | compact <s> [--instructions <text>] [--json]              | one compactionSummary   | 1 session_live     | 0; 1 not_found/ambiguous/io; 2 usage   |
  *
- * `<s>` is an id, unique id prefix or name (C13), resolved among this directory's sessions; `--all-projects`
+ * `<s>` is an id, unique id prefix or name (C13), resolved among this directory's sessions; prompts without `<s>` takes
+ * every session of this directory, oldest first, so a project worked over several sessions has one prompt list. `--all-projects`
  * widens reads only and is refused with exit 2 on rename, fork, remove and compact. `--yes` skips remove's question and never
  * overrides `session_live` or `session_has_children`.
  *
@@ -45,7 +47,11 @@ import {
 } from "../domains/session/history.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import { foldSessionArtifacts, resolveSessionArtifactPath } from "../domains/session/session-artifacts.js";
-import { renderTranscriptMarkdown, writeTranscriptExport } from "../domains/session/transcript-export.js";
+import {
+	renderTranscriptMarkdown,
+	writePromptExport,
+	writeTranscriptExport,
+} from "../domains/session/transcript-export.js";
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { forkSessionAtRest } from "../domains/session/tree/fork.js";
 import { readTreeBundle } from "../domains/session/tree/manager.js";
@@ -59,7 +65,16 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { terminalColumns, truncate } from "./text-layout.js";
 
-export type SessionHistoryVerb = "history" | "show" | "export" | "artifacts" | "rename" | "fork" | "remove" | "compact";
+export type SessionHistoryVerb =
+	| "history"
+	| "show"
+	| "export"
+	| "prompts"
+	| "artifacts"
+	| "rename"
+	| "fork"
+	| "remove"
+	| "compact";
 type Verb = SessionHistoryVerb;
 
 const FLAGS = {
@@ -71,6 +86,7 @@ const FLAGS = {
 		out: { kind: "value" },
 		json: { kind: "boolean" },
 	},
+	prompts: { "all-projects": { kind: "boolean" }, out: { kind: "value" }, json: { kind: "boolean" } },
 	artifacts: { "all-projects": { kind: "boolean" }, json: { kind: "boolean" } },
 	rename: { "all-projects": { kind: "boolean" }, json: { kind: "boolean" } },
 	fork: {
@@ -87,6 +103,7 @@ const ARITY: Record<Verb, { min: number; max: number; usage: string }> = {
 	history: { min: 0, max: 0, usage: "history takes no positional argument" },
 	show: { min: 1, max: 1, usage: "show takes one session" },
 	export: { min: 1, max: 1, usage: "export takes one session" },
+	prompts: { min: 0, max: 1, usage: "prompts takes at most one session" },
 	artifacts: { min: 1, max: 3, usage: "artifacts takes a session and optionally read <id>" },
 	rename: { min: 2, max: 2, usage: "rename takes a session and a name" },
 	fork: { min: 1, max: 1, usage: "fork takes one session" },
@@ -171,7 +188,7 @@ export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<s
 		const positional = parsed.positional;
 		const arity = ARITY[verb];
 		if (positional.length < arity.min || positional.length > arity.max) throw usage(arity.usage);
-		if (arity.min > 0 && (positional[0] ?? "").trim().length === 0)
+		if (positional.length > 0 && (positional[0] ?? "").trim().length === 0)
 			throw usage(`${verb} takes a session id, prefix or name; got an empty one`);
 		const allProjects = flags["all-projects"] === true;
 		if (allProjects && (verb === "rename" || verb === "fork" || verb === "remove" || verb === "compact"))
@@ -188,6 +205,14 @@ export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<s
 				return show(resolveSession(positional[0] as string, allProjects), flags, out);
 			case "export":
 				return exportSession(resolveSession(positional[0] as string, allProjects), flags, out);
+			case "prompts":
+				return exportPrompts(
+					positional[0] === undefined
+						? (allProjects ? allListing() : listSessionListing(process.cwd())).sessions
+						: [resolveSession(positional[0], allProjects)],
+					flags,
+					out,
+				);
 			case "artifacts":
 				return artifacts(resolveSession(positional[0] as string, allProjects), positional.slice(1), out);
 			case "rename":
@@ -374,6 +399,35 @@ function exportSession(meta: SessionMeta, flags: Record<string, string | boolean
 	});
 	if (result.level === "error") fail("io", result.text, EXIT_CODES.failed);
 	return out({ sessionId: meta.id, format, message: result.text }, result.text);
+}
+
+function exportPrompts(
+	metas: ReadonlyArray<SessionMeta>,
+	flags: Record<string, string | boolean | undefined>,
+	out: Out,
+): number {
+	if (metas.length === 0) fail("not_found", "no sessions in this directory", EXIT_CODES.failed);
+	const sessions = [...metas]
+		.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+		.map((meta) => {
+			const bundle = readTreeBundle(meta.id);
+			return {
+				sessionId: meta.id,
+				name: meta.name ?? null,
+				entries: bundle.entries,
+				leafTurnId: bundle.meta.pinnedLeafTurnId ?? null,
+			};
+		});
+	const result = writePromptExport({
+		sessions,
+		cwd: process.cwd(),
+		...(typeof flags.out === "string" ? { path: flags.out } : {}),
+	});
+	if (result.level === "error") fail("io", result.text, EXIT_CODES.failed);
+	return out(
+		{ path: result.path, prompts: result.prompts, sessions: sessions.length, message: result.text },
+		result.text,
+	);
 }
 
 function artifacts(meta: SessionMeta, rest: ReadonlyArray<string>, out: Out): number {
