@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "30329862c2321670b8c1fe936c75c206bf099175358d4199b666fc64509320ae",
+		"sha256": "48f18f84784e52a74bb9e27055fb2968c79ecb0e139b2fbba4c08da0f70f0083",
 		"rows": 48,
 		"revoked": 0
 	},
@@ -136,7 +136,7 @@
 			"kind": "plugin",
 			"name": "hpc",
 			"publisher": "pancode",
-			"version": "0.5.0",
+			"version": "0.5.1",
 			"description": "HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback.",
 			"category": null,
 			"tier": "core",
@@ -144,7 +144,7 @@
 			"source": {
 				"path": "hub/packs/plugins/hpc"
 			},
-			"sha256": "033c10f3f8709f7ad50ff5dff6aaeb957c0680f7852981258b35ff94af024cdb",
+			"sha256": "6e9d328178c5b1d198e7e21ab034b0138006adc636cf0059cf21050930bfbe1f",
 			"install": "pancode hub install plugin:hpc"
 		},
 		{

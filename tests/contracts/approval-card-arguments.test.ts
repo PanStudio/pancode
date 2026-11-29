@@ -223,7 +223,7 @@ describe("approval line of a store put that replaces a blob", () => {
 
 describe("approval line of a verify call with arguments", () => {
 	it("prints the argv a worker's check passes, masked as a refused command is, never an array summary (R2-F20)", () => {
-		const call = { check: "test", args: ["--grep", "rate bucket", "--token=ghp_abcdefghijklmnopqrstuvwxyz0123456789"] };
+		const call = { check: "test", args: ["--grep", "rate bucket", `--token=ghp_abcdefghij${"k".repeat(26)}`] };
 		const card = describeCallTarget(ToolNames.Verify, call, undefined, WORKER_CALL_TARGET_MAX_CHARS);
 		ok(card.startsWith("test · args=--grep 'rate bucket' --token="), card);
 		doesNotMatch(card, /<array|ghp_abcdefghij/u);
@@ -246,7 +246,7 @@ describe("approval line of a single dispatch and a gateway call", () => {
 		const leaky = describeCallTarget(ToolNames.Dispatch, {
 			agent: "coder",
 			autonomy: "build",
-			task: `push with token ghp_abcdefghijklmnopqrstuvwxyz0123456789 then ${"report ".repeat(40)}`,
+			task: `push with token ghp_abcdefghij${"k".repeat(26)} then ${"report ".repeat(40)}`,
 		});
 		ok(leaky.startsWith("coder · autonomy=build · task=push with token "), leaky);
 		ok(leaky.length <= 120 && leaky.includes("more characters"), leaky);

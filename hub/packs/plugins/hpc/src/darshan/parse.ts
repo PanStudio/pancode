@@ -460,5 +460,5 @@ export function parseDxtSegments(text: string): { segments: DxtSegment[]; malfor
 /** The first line of `darshan-parser --version` when it is a version number, else null. */
 export function parseVersion(text: string): string | null {
 	const first = text.trim().split("\n")[0]?.trim() ?? "";
-	return /^\d+(?:\.\d+)+(?:[-.]?[A-Za-z0-9]+)*$/u.test(first) ? first : null;
+	return /^\d+(?:\.\d+)+(?:[-.]?[A-Za-z0-9])*$/u.test(first) ? first : null;
 }
