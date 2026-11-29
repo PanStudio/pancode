@@ -379,6 +379,65 @@ describe("/fork session isolation", () => {
 		ok(continued !== null, "the next resume offers the choice again");
 	});
 
+	it("a boot-resumed session kept after Esc on the choice and on the picker runs here, as Continue here does", async () => {
+		const goneDir = join(scratch.dir, "removed-project");
+		mkdirSync(goneDir, { recursive: true });
+		const original = session.create({ cwd: goneDir });
+		append("t1", null, "user");
+		rmSync(goneDir, { recursive: true, force: true });
+
+		let choice: OpenCwdFallbackOverlayDeps | null = null;
+		let picker: { onClose: () => void } | null = null;
+		const footerCwds: Array<string | undefined> = [];
+		const handle = {
+			hide() {},
+			setHidden() {},
+			isHidden: () => false,
+			focus() {},
+			unfocus() {},
+			isFocused: () => true,
+			getBounds: () => ({ row: 0, col: 0, width: 80, height: 24 }),
+		};
+		const transitions: OverlaySessionLifecycleDeps["transitions"] = {
+			state: "closed",
+			handle: null,
+			showPermission: () => false,
+			close() {
+				this.state = "closed";
+				this.handle = null;
+			},
+		};
+		const h = harness({
+			transitions,
+			refreshFooter: () => {
+				footerCwds.push(session.current()?.workspace?.cwd);
+			},
+			openSessionOverlay: (_tui, deps) => {
+				picker = deps;
+				return handle;
+			},
+			openCwdFallbackOverlay: (_tui, deps) => {
+				choice = deps;
+				return handle;
+			},
+		});
+		// `pancode -r <id>`: no prior session, so Esc on the choice reopens the picker, and Esc there keeps the session.
+		h.lifecycle.probeBootResumeCwd();
+		ok(choice !== null, "the gone directory offers the choice");
+		(choice as OpenCwdFallbackOverlayDeps).onCancel();
+		transitions.close();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		ok(picker !== null, "with no prior session, Esc reopens the picker");
+		(picker as { onClose: () => void }).onClose();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const kept = session.current();
+		strictEqual(kept?.id, original.id);
+		strictEqual(kept?.cwd, process.cwd());
+		strictEqual(kept?.workspace?.cwd, process.cwd());
+		strictEqual(footerCwds.at(-1), process.cwd(), "the footer redraws from the bound workspace");
+		strictEqual(readSessionMeta(original.id)?.cwd, goneDir, "the recorded directory is untouched");
+	});
+
 	it("/resume <id> and a boot resume reach a session whose directory is gone, which no picker lists (C199)", async () => {
 		const goneDir = join(scratch.dir, "removed-project");
 		const liveDir = join(scratch.dir, "other-project");
