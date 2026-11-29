@@ -227,7 +227,12 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		});
 	}
 
-	function openResume(target?: string): void {
+	/**
+	 * `kept` is set when the picker reopens from a dismissed working-directory
+	 * choice: closing it without switching keeps that session, and a kept session
+	 * runs where its tools do, exactly as Continue here leaves it.
+	 */
+	function openResume(target?: string, kept?: { sessionId: string; continueHere: () => void }): void {
 		if (deps.transitions.state !== "closed") return;
 		if (!deps.session) {
 			emitCommandNotice(deps.getSlashNotice(), "error", "resume", "session contract unavailable");
@@ -252,7 +257,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			onResume: (sessionId) => void resumeSession(session, sessionId, preResumeSessionId),
 			onClose: () => {
 				deps.transitions.close();
-				queueMicrotask(() => probeResumedCwd(session, preResumeSessionId));
+				queueMicrotask(() => {
+					if (kept && session.current()?.id === kept.sessionId) kept.continueHere();
+					else probeResumedCwd(session, preResumeSessionId);
+				});
 			},
 		});
 		deps.requestRender();
@@ -420,16 +428,17 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const resumedSessionId = session.current()?.id ?? null;
 		const leafTurnId = resumedSessionId !== null ? session.leafId() : null;
 		const currentCwd = process.cwd();
+		// Tools already run here; every surface that reads the session's directory follows them.
+		const continueHere = () => {
+			session.bindWorkingDirectory(currentCwd);
+			deps.refreshFooter();
+		};
 		deps.transitions.state = "cwd-fallback";
 		deps.transitions.handle = openCwdFallback(deps.tui, {
 			sessionCwd: args.sessionCwd,
 			currentCwd,
 			reason: args.reason,
-			// Tools already run here; every surface that reads the session's directory follows them.
-			onContinue: () => {
-				session.bindWorkingDirectory(currentCwd);
-				deps.refreshFooter();
-			},
+			onContinue: continueHere,
 			...(resumedSessionId !== null && leafTurnId !== null
 				? {
 						onFork: () => forkSession(session, resumedSessionId, leafTurnId, undefined, currentCwd),
@@ -438,7 +447,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			onCancel: () => {
 				restorePriorSessionOrReopen(args.preResumeSessionId, {
 					session,
-					reopen: () => queueMicrotask(openResume),
+					reopen: () =>
+						queueMicrotask(() =>
+							openResume(undefined, resumedSessionId !== null ? { sessionId: resumedSessionId, continueHere } : undefined),
+						),
 					onWarning: deps.stderr,
 				});
 				deps.refreshFooter();
@@ -580,7 +592,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	}
 
 	return {
-		openResume,
+		openResume: (target) => openResume(target),
 		probeBootResumeCwd: () => {
 			if (deps.session) probeResumedCwd(deps.session, null);
 		},

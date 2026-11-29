@@ -52,8 +52,8 @@ import { readModelOf, telemetryCall, telemetryViewOf } from "../harness/telemetr
  * time; a fixed number of event-loop turns runs out before the request lands on a busy host.
  */
 async function eventually(seen: () => boolean, timeoutMs = 5_000): Promise<void> {
-	const deadline = Date.now() + timeoutMs;
-	while (!seen() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
+	const deadline = performance.now() + timeoutMs;
+	while (!seen() && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
 }
 
 let isolated: IsolatedPancodeEnv | undefined;
@@ -379,8 +379,8 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 	};
 	const configUpdates = () => peer.updates().filter((frame) => frame.update.sessionUpdate === "config_option_update");
 	const nextConfigUpdate = async (seen: number) => {
-		const deadline = Date.now() + 5_000;
-		while (configUpdates().length <= seen && Date.now() < deadline)
+		const deadline = performance.now() + 5_000;
+		while (configUpdates().length <= seen && performance.now() < deadline)
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		return configUpdates()[seen];
 	};

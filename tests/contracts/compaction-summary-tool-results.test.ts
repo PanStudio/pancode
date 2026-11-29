@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { doesNotMatch, match, ok } from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { clampMaxTokensToContext } from "@earendil-works/pi-ai/api/simple-options";
 import { compact } from "../../src/domains/memory/compaction/compact.js";
 import { estimateAgentContextTokens } from "../../src/domains/session/context-accounting.js";
 import type { MessageEntry, SessionEntry } from "../../src/domains/session/entries.js";
@@ -172,5 +173,40 @@ describe("split-turn checkpoint input keeps a whole read the summarizer can fit"
 		});
 		match(text, /more characters not shown here; clipped before the assistant read it, so a narrow re-read is expected/);
 		doesNotMatch(text, /read this result in full|was read in full by the assistant/);
+	});
+
+	// u10: a capped summary on a 32K window was sized to the window's edge in PanCode's estimate. The wire's clamp keeps
+	// its 4096-token margin past a chars/3.5 count, so a request naming 2461 output tokens went out with 983, below
+	// the checkpoint floor.
+	it("sizes a capped summary so the wire still sends the output it names", async () => {
+		const resolved = faux.getModel("summary");
+		ok(resolved);
+		const prose = (n: number) =>
+			`Turn ${n}: reviewed the retry ledger, the cache keys and the queue drain order; ${"noted the edge cases and the fallback paths. ".repeat(80)}`;
+		const history: SessionEntry[] = [];
+		for (let n = 0; n < 15; n++)
+			history.push(message(`u${n}`, "user", { text: prose(n) }), message(`a${n}`, "assistant", { text: prose(n) }));
+		const sent: { systemPrompt: string; userText: string; maxTokens: number }[] = [];
+		await compact({
+			entries: chain([...history, message("last", "user", { text: "Summarize the review." })]),
+			model: { ...resolved, contextWindow: 32_768, maxTokens: 8192 },
+			keepRecentTokens: 1000,
+			requireFit: true,
+			summaryOutputCap: 2461,
+			summarize: async ({ systemPrompt, userText, maxTokens }) => {
+				ok(maxTokens !== undefined, "a capped summary names its output");
+				sent.push({ systemPrompt, userText, maxTokens });
+				return { text: syntheticCompactionSummary("Summarize the review") };
+			},
+		});
+		ok(sent.length > 0);
+		for (const { systemPrompt, userText, maxTokens } of sent) {
+			const wire = clampMaxTokensToContext(
+				{ contextWindow: 32_768 } as never,
+				{ systemPrompt, messages: [{ role: "user", content: userText, timestamp: 0 }] } as never,
+				maxTokens,
+			);
+			ok(wire >= maxTokens, `wire allows ${wire} of the ${maxTokens} output tokens the summary names`);
+		}
 	});
 });

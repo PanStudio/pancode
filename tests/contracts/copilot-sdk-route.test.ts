@@ -586,9 +586,9 @@ async function step(context: Context, sessionId = "route-session", signal?: Abor
  */
 // Callers that expect settlement use the large default: real I/O can lag event-loop turns on a loaded host.
 async function eventually(condition: () => boolean, deadlineMs = 2_000): Promise<boolean> {
-	const deadline = Date.now() + deadlineMs;
+	const deadline = performance.now() + deadlineMs;
 	while (!condition()) {
-		if (Date.now() > deadline) return false;
+		if (performance.now() > deadline) return false;
 		await new Promise((resolve) => setTimeout(resolve, 2));
 	}
 	return true;

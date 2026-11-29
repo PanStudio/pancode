@@ -14,6 +14,7 @@
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import { sha256Hex } from "../../../core/hash.js";
 import { ceilChars } from "../../../core/token-split.js";
+import { outputClampMargin } from "../../../engine/ai.js";
 import { foldWorkingSet, lazyCodeSkeleton, projectWorkingSet, recallableRefs } from "../../context/index.js";
 import {
 	calculateContextTokens,
@@ -360,7 +361,9 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		);
 		const cost = port.inputCost(tail);
 		const window = input.model.contextWindow;
-		const fits = !(window > 0) || port.inputTokens(tail) + (budget.maxTokens ?? budget.summaryRoom) <= window;
+		// Under a cap the wire's clamp keeps its margin past the input too, so the output the request names is sent.
+		const margin = capped ? outputClampMargin(input.model.api) : 0;
+		const fits = !(window > 0) || port.inputTokens(tail) + (budget.maxTokens ?? budget.summaryRoom) + margin <= window;
 		if (observationTracing())
 			traceObservation("compaction-route", {
 				portable,
