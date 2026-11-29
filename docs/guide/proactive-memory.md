@@ -1134,7 +1134,7 @@ When debugging a model route, use research mode with `telemetry.research.content
 and workspace consent. Each step is then also journaled as a `memory.traced`
 record whose object holds the reminder, the prompt and the raw response, and each
 observation event as a `memory.observed` record with its facts; see
-[Telemetry settings](configuration-and-connections.md#telemetry).
+[Telemetry settings](configuration-and-targets.md#telemetry).
 
 ## Session scope
 

@@ -384,7 +384,7 @@ async function checkSiteDocsSnapshot(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// settings-inventory: docs/guide/configuration-and-connections.md's settings table held
+// settings-inventory: docs/guide/configuration-and-targets.md's settings table held
 // against the schema it claims to describe. Was
 // tests/contracts/settings-inventory.test.ts.
 // ---------------------------------------------------------------------------
@@ -408,10 +408,10 @@ function leafPaths(value: unknown, prefix = ""): string[] {
 }
 
 function settingsInventorySection(): string {
-	const doc = readRoot("docs/guide/configuration-and-connections.md");
+	const doc = readRoot("docs/guide/configuration-and-targets.md");
 	const start = doc.indexOf("## Settings inventory");
 	if (start < 0) {
-		throw new Error("docs/guide/configuration-and-connections.md has no ## Settings inventory section");
+		throw new Error("docs/guide/configuration-and-targets.md has no ## Settings inventory section");
 	}
 	const end = doc.indexOf("\n## ", start + 1);
 	return doc.slice(start, end === -1 ? undefined : end);
@@ -424,7 +424,7 @@ function checkSettingsInventory(): void {
 	if (missing.length > 0) {
 		fail(
 			"settings-inventory",
-			`docs/guide/configuration-and-connections.md has no inventory row for:\n  ${missing.join("\n  ")}`,
+			`docs/guide/configuration-and-targets.md has no inventory row for:\n  ${missing.join("\n  ")}`,
 		);
 	}
 

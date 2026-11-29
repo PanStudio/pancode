@@ -115,7 +115,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a 32K local model gets the same tools and checks as a
-  frontier API. [Connect a model](docs/guide/configuration-and-connections.md)
+  frontier API. [Connect a model](docs/guide/configuration-and-targets.md)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
   `sandbox-exec` on macOS) that only your approval lets them leave, and a
   floor that no autonomy level removes refuses
@@ -174,7 +174,7 @@ documents every `pancode run` flag, exit code and JSON field.
 | You want to | Start here |
 | --- | --- |
 | Get productive in the first hour | [Documentation map](docs/README.md) |
-| Install, connect, troubleshoot | [Installation](docs/guide/installation-and-lifecycle.md) · [Connect a model](docs/guide/configuration-and-connections.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
+| Install, connect, troubleshoot | [Installation](docs/guide/installation-and-lifecycle.md) · [Connect a model](docs/guide/configuration-and-targets.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
 | Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [The store](docs/guide/panstore.md) · [Science packs](docs/guide/panhub.md#science-packs) |
 | Find a command or setting | [Commands and modes](docs/guide/commands-and-modes.md) · [Configuration reference](docs/guide/configuration-reference.md) · [Environment variables](docs/guide/environment-variables.md) |
 | Script it | [Exit codes and output](docs/guide/exit-codes-and-output.md) · [Tool usage](docs/guide/tool-usage.md) |
