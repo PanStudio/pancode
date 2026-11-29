@@ -7,7 +7,15 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
-import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
+import {
+	type HubRequirementRef,
+	isHubComponentKind,
+	isHubKind,
+	isPackRequirementRef,
+	parseSkillTriggerTarget,
+	SKILL_TRIGGER_LIMITS,
+	type SkillTriggerTarget,
+} from "./hub-types.js";
 import { isProjectFolderName, PLUGIN_EXTENSION_KEY, pluginContentDigestWithCapture } from "./integrity.js";
 import type {
 	PancodePluginConfiguration,
@@ -116,18 +124,59 @@ function packRequirements(value: unknown, name: string): void {
 	});
 }
 
+/** Trigger phrases this pack adds to skills of the packs it requires, each refusal naming the key and why. */
+function addedSkillTriggers(value: unknown, requires: ReadonlyArray<string>): Record<SkillTriggerTarget, string[]> {
+	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].skillTriggers`;
+	if (!isRecord(value)) throw new Error(`${at} must map <kind>:<pack>/<skill> to a list of phrases`);
+	const entries = Object.entries(value);
+	if (entries.length > SKILL_TRIGGER_LIMITS.targets)
+		throw new Error(`${at} names ${entries.length} skills; at most ${SKILL_TRIGGER_LIMITS.targets}`);
+	const out: Record<SkillTriggerTarget, string[]> = {};
+	for (const [key, phrases] of entries) {
+		const where = `${at}[${JSON.stringify(key)}]`;
+		const target = parseSkillTriggerTarget(key);
+		if (!target) throw new Error(`${where}: the key is not <plugin|skill>:<pack>/<skill>`);
+		if (!requires.includes(target.pack)) throw new Error(`${where}: ${target.pack} is not in requires`);
+		if (!Array.isArray(phrases) || phrases.length === 0 || phrases.length > SKILL_TRIGGER_LIMITS.phrases)
+			throw new Error(`${where}: must list 1 to ${SKILL_TRIGGER_LIMITS.phrases} phrases`);
+		const trimmed = phrases.map((phrase: unknown, index) => {
+			const text = typeof phrase === "string" ? phrase.trim() : "";
+			if (text.length === 0 || text.length > SKILL_TRIGGER_LIMITS.phraseLength)
+				throw new Error(`${where}[${index}]: a phrase is 1 to ${SKILL_TRIGGER_LIMITS.phraseLength} characters of text`);
+			return text;
+		});
+		const repeated = trimmed.find((phrase, index) => trimmed.indexOf(phrase) !== index);
+		if (repeated !== undefined) throw new Error(`${where}: ${JSON.stringify(repeated)} is listed twice`);
+		out[key as SkillTriggerTarget] = trimmed;
+	}
+	return out;
+}
+
 function pancodeConfiguration(value: unknown, root: string, name: string): PancodePluginConfiguration {
 	if (value !== undefined && !isRecord(value)) throw new Error(`${PLUGIN_EXTENSION_KEY} must be an object`);
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
 		raw,
-		new Set(["manifestVersion", "kind", "requires", "compatibility", "project", "resources", "components"]),
+		new Set([
+			"manifestVersion",
+			"kind",
+			"requires",
+			"skillTriggers",
+			"compatibility",
+			"project",
+			"resources",
+			"components",
+		]),
 		PLUGIN_EXTENSION_KEY,
 	);
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
 	const kind = raw.kind ?? "plugin";
 	if (!isHubKind(kind) || kind === "extension") throw new Error("package kind must be plugin or skill");
 	if (raw.requires !== undefined) packRequirements(raw.requires, name);
+	const skillTriggers =
+		raw.skillTriggers === undefined
+			? undefined
+			: addedSkillTriggers(raw.skillTriggers, (raw.requires as string[] | undefined) ?? []);
 	let compatibility: PancodePluginConfiguration["compatibility"];
 	if (raw.compatibility !== undefined) {
 		if (!isRecord(raw.compatibility)) throw new Error("compatibility must be an object");
@@ -234,6 +283,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 		...(raw.requires ? { requires: raw.requires as HubRequirementRef[] } : {}),
 		...(compatibility ? { compatibility } : {}),
 		...(project ? { project } : {}),
+		...(skillTriggers ? { skillTriggers } : {}),
 	};
 }
 

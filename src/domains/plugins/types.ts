@@ -68,6 +68,12 @@ export interface PancodePluginConfiguration {
 	 * `hub new` also writes to the new project's `.pancode/`, untrusted until /trust.
 	 */
 	project?: { path: string; sha256: string; pancode?: string };
+	/**
+	 * Extra trigger phrases for skills of packs this one requires, keyed
+	 * `<kind>:<pack>/<skill>`. They apply only while this pack loads; the target
+	 * skill's own text and catalog row never change.
+	 */
+	skillTriggers?: Record<SkillTriggerTarget, string[]>;
 	resources: PluginResources;
 	components: PluginComponent[];
 }
@@ -242,4 +248,4 @@ export interface PluginSnapshot {
 	resourceRoots: Readonly<Record<PluginResourceKind, ReadonlyArray<PluginResourceRoot>>>;
 }
 
-import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";
+import type { HubEntryKind, HubRequirementRef, SkillTriggerTarget } from "./hub-types.js";
