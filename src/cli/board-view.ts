@@ -13,8 +13,8 @@ import { appendFileSync } from "node:fs";
 import path from "node:path";
 import { boardGlyphs } from "../core/board-glyphs.js";
 import { GLYPH } from "../core/glyphs.js";
-import { COLOR_DEPTHS, type ColorDepth } from "../core/terminal-preferences.js";
-import { type BoardRow, type BoardTextMeasure, layoutBoardView } from "../core/views/board-layout.js";
+import { COLOR_DEPTHS, type ColorDepth, colorDepth } from "../core/terminal-preferences.js";
+import { type BoardTextMeasure, layoutBoardView } from "../core/views/board-layout.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import {
 	BOARD_TAP_LINE_MAX,
@@ -26,6 +26,7 @@ import {
 	readBoardViewFile,
 } from "../domains/panes/board-files.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui-primitives.js";
+import { type BoardPaneRow, createBoardImages } from "./board-images.js";
 import { createRolePaint, type RolePaint } from "./role-paint.js";
 
 const HELP = `usage: pancode board view --watch <selection-file> [--dock-taps <file>] [--color-depth <depth>]
@@ -74,8 +75,8 @@ function parseArgs(argv: ReadonlyArray<string>): ParsedArgs | "help" | string {
 	return { watch, taps, ...(colorDepth !== undefined ? { colorDepth } : {}) };
 }
 
-function paintRow(paint: RolePaint, row: BoardRow): string {
-	return row.spans.map((span) => paint.fg(span.role, span.text)).join("");
+function paintRow(paint: RolePaint, row: BoardPaneRow): string {
+	return row.spans === undefined ? row.painted : row.spans.map((span) => paint.fg(span.role, span.text)).join("");
 }
 
 /** The view's document file, read again only when it changed on disk. */
@@ -141,6 +142,12 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal);
 	const paint = createRolePaint(parsed.colorDepth);
+	// The dock starts in the session's working directory, which is where image paths in a view resolve.
+	const images = createBoardImages({
+		cwd: process.cwd(),
+		depth: parsed.colorDepth ?? colorDepth(),
+		onReady: () => tui.requestRender(),
+	});
 
 	let selection: BoardSelection | null = null;
 	let lastSeq = -1;
@@ -150,7 +157,7 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 	let top = 0;
 	/** Index into the laid-out rows of the row the cursor is on; -1 when the view has nothing to open. */
 	let cursor = -1;
-	let laid: { document: BoardViewDocument; width: number; rows: BoardRow[] } | null = null;
+	let laid: { document: BoardViewDocument; width: number; images: number; rows: BoardPaneRow[] } | null = null;
 	let bodyRows = 1;
 
 	const tap = (value: BoardTap): boolean => {
@@ -200,15 +207,23 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 		invalid = read.reason;
 	};
 
-	const rowsAt = (width: number): BoardRow[] => {
+	const rowsAt = (width: number): BoardPaneRow[] => {
 		const document = file?.document;
 		if (document === undefined) return [];
-		if (laid === null || laid.document !== document || laid.width !== width)
-			laid = { document, width, rows: layoutBoardView(document, { width, measure, glyphs }) };
+		if (laid === null || laid.document !== document || laid.width !== width || laid.images !== images.version) {
+			if (laid?.document !== document) images.refresh();
+			// A picture landing adds rows above the cursor; it stays on the row it was on.
+			const kept = laid?.rows[cursor]?.open;
+			const rows = images.expand(layoutBoardView(document, { width, measure, glyphs }), width);
+			laid = { document, width, images: images.version, rows };
+			const at = kept === undefined ? -1 : rows.findIndex((row) => row.open === kept);
+			if (at >= 0) cursor = at;
+		}
 		return laid.rows;
 	};
 
-	const openable = (rows: BoardRow[]): number[] => rows.flatMap((row, index) => (row.open === undefined ? [] : [index]));
+	const openable = (rows: BoardPaneRow[]): number[] =>
+		rows.flatMap((row, index) => (row.open === undefined ? [] : [index]));
 
 	const header = (width: number): string[] => {
 		const views = selection?.views ?? [];
@@ -275,7 +290,9 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 					? emptyBody().map((line) => truncateToWidth(`${" ".repeat(MARGIN)}${line}`, width, GLYPH.ellipsis))
 					: rows.slice(top, top + bodyRows).map((row, offset) => {
 							const mark = top + offset === cursor ? paint.fg("selectedOption", GLYPH.cursor) : " ";
-							return truncateToWidth(`${mark} ${paintRow(paint, row)}`, width, "");
+							const line = `${mark} ${paintRow(paint, row)}`;
+							// A picture row is already sized to the inner width; a Kitty row carries an escape a cut would break.
+							return row.spans === undefined ? line : truncateToWidth(line, width, "");
 						});
 			while (body.length < bodyRows) body.push("");
 			return [...header(width), ...body, footer(width, rows.length)];

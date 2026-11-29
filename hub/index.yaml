@@ -12,7 +12,7 @@ entries:
       MCP servers."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 96ff7f37e9d5adde1e7d47b82ed9262fcfe85ba49607a098a05391eb732ba43f
+    sha256: a781b766292d3f8c43123b81c8e2ea4713567b7c703dcb179d06d5c84529f42a
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
