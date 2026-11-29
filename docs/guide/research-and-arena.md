@@ -129,7 +129,7 @@ git diff HEAD pancode/research/<id>
    - the median moves by at least `--min-improvement` (default 5%) in the right direction;
    - a seeded bootstrap 95% interval (2,000 resamples) excludes zero.
 5. **Gates.** Every `--gate` check, and a `numeric-compare` objective itself, must pass in the candidate's worktree.
-   The objective and every gate, on the base and on the candidate, run as `pancode verify` runs them, under the host
+   The objective and every gate, on the base and on the candidate, run as the `verify` tool runs them, under the host
    verification sandbox rooted at their worktree: credentials and secret files are hidden and writes stay in the worktree,
    the scratch roots and package caches. `safety.sandbox: off` runs them bare, as does `auto` on a host with no backend;
    `required` without a backend refuses them.

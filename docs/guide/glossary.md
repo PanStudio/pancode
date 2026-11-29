@@ -155,7 +155,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `ResourceSourceInfo` in [collision.ts](../../src/domains/hub/collision.ts).
 
 ### 28. Trust Gate
-- **Definition**: A security boundary requiring explicit operator opt-in via `integrations.projectResources.trustProjectImports` before explicitly imported foreign skills or prompt templates can be used at either scope. Loose compatibility roots remain discovery-only even when enabled.
+- **Definition**: A security boundary requiring explicit operator opt-in via `integrations.hub.trustProjectImports` before explicitly imported foreign skills or prompt templates can be used at either scope. Loose compatibility roots remain discovery-only even when enabled.
 - **Owning Type**: `PromptTemplate` in [loader.ts](../../src/domains/hub/prompts/loader.ts).
 
 ### 29. Fleet
