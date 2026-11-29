@@ -57,16 +57,24 @@ function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): voi
 interface LiveProbe {
 	connectionId: string;
 	probe: Promise<ConnectionStatus | null>;
+	/** A listing that outlived the wait: settles once the late result has updated the options and notified them. */
+	settled?: Promise<void>;
 }
 
 export function createAcpServerConfig(scope: AcpServerScope) {
 	const { options } = scope;
+	const projection = (session: AcpServerSession) =>
+		JSON.stringify(configOptions(options, scope.listingFallbacks, session));
+	/** The options each session was last sent in a config_option_update, so one probe never re-sends the same rows. */
+	const notified = new WeakMap<AcpServerSession, string>();
 	const notifyConfigOptions = (session: AcpServerSession) => {
+		const rows = configOptions(options, scope.listingFallbacks, session);
+		notified.set(session, JSON.stringify(rows));
 		options.transport.notify("session/update", {
 			sessionId: session.id,
 			update: {
 				sessionUpdate: "config_option_update",
-				configOptions: configOptions(options, scope.listingFallbacks, session),
+				configOptions: rows,
 			},
 			_meta: { [ACP_SESSION_META_KEY]: { connection: session.connection, model: session.model } },
 		});
@@ -106,16 +114,17 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				: modelSelectionErrorText(outcome, 512);
 		scope.listingFallbacks.set(connectionId, reason);
 		if (outcome !== "timeout") return shared;
-		void probe.then((late) => {
+		const settled = probe.then((late) => {
 			if (late !== null) return;
 			scope.listingFallbacks.delete(connectionId);
 			for (const session of scope.sessions.values()) if (session.connection === connectionId) notifyConfigOptions(session);
 		});
-		return shared;
+		return { ...shared, settled };
 	};
 	/**
 	 * A turn probes its target live before it resolves thinking support, as turn-runtime does, so a cold cache can say
-	 * unsupported while the route thinks. The same probe here keeps the thinking option in step; it is re-sent on change only.
+	 * unsupported while the route thinks. The same probe here keeps the config options in step: the thinking option, and
+	 * the model choices a listing that lands after session/new adds. They are re-sent once, on change only.
 	 * `listed` is the passive probe {@link listConnectionModels} just started for this connection: the same request, so it is
 	 * awaited instead of sending a second one. Nothing is cached; another connection or no listing probe probes afresh.
 	 */
@@ -125,12 +134,14 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		const runtime = providers?.list().find((item) => item.connection.id === connectionId)?.runtime;
 		if (!providers || connectionId === null || !runtime || typeof providers.probeConnection !== "function") return;
 		if (runtime.tier === "cloud" && typeof runtime.probeServingWindows !== "function") return;
-		const before = JSON.stringify(sessionThinking(options, session));
-		const probe = listed?.connectionId === connectionId ? listed.probe : providers.probeConnection(connectionId);
+		const before = projection(session);
+		const probe: Promise<unknown> =
+			listed?.connectionId === connectionId ? (listed.settled ?? listed.probe) : providers.probeConnection(connectionId);
 		void probe.then(
 			() => {
 				if (scope.sessions.get(session.id) !== session || session.connection !== connectionId) return;
-				if (JSON.stringify(sessionThinking(options, session)) !== before) notifyConfigOptions(session);
+				const after = projection(session);
+				if (after !== before && after !== notified.get(session)) notifyConfigOptions(session);
 			},
 			() => {},
 		);

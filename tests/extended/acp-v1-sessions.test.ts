@@ -413,6 +413,86 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 	}
 });
 
+test("ACP re-sends the config options once when a listing landing after session/new adds model choices", async () => {
+	const stub = createServer((req, res) => {
+		const path = (req.url ?? "").split("?")[0] ?? "";
+		const body = path.endsWith("/models")
+			? {
+					data: [
+						{ id: "model-a", object: "model" },
+						{ id: "model-b", object: "model" },
+					],
+				}
+			: { status: "ok" };
+		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+	});
+	await new Promise<void>((resolve) => stub.listen(0, "127.0.0.1", resolve));
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	const url = `http://127.0.0.1:${(stub.address() as AddressInfo).port}/v1`;
+	settings.connections = [{ id: "compat", runtime: "openai-compat", url, defaultModel: "model-a" }];
+	settings.chat = { ...settings.chat, connection: "compat", model: "model-a", thinkingLevel: "off" };
+	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
+	await providers.extension.start();
+	const peer = stdioPeer();
+	const cwd = process.cwd();
+	const done = servePancodeAcpAgent({
+		transport: peer.transport,
+		session: {
+			current: () => null,
+			create: () => ({ id: "acp-list", cwd, cwdHash: "hash", createdAt: "2026-10-16T00:00:00.000Z", endedAt: null }),
+			tree: () => ({ leafId: null }),
+			leafId: () => null,
+		} as unknown as SessionContract,
+		cwd,
+		autonomy: () => "default",
+		providers: providers.contract,
+		settings: {
+			read: () => ({ connection: "compat", model: "model-a", thinkingLevel: "off", autonomy: "default" }),
+			commit: () => {
+				throw new Error("unused");
+			},
+		},
+		routing: () => ({ connection: "compat", model: "model-a" }),
+		setSessionRouting: () => {},
+		chat: {
+			submit: async () => {},
+			cancel: () => {},
+			onEvent: () => () => {},
+			isStreaming: () => false,
+			getSessionId: () => "acp-list",
+		},
+		readSessionEntries: () => [],
+		buildReplayMessages: () => [],
+	});
+	const modelChoices = (rows: unknown) =>
+		(
+			(rows as Array<Record<string, unknown>> | undefined)?.find((row) => row.id === "model") as
+				| { options: Array<{ value: string }> }
+				| undefined
+		)?.options.map((option) => option.value);
+	const configUpdates = () => peer.updates().filter((frame) => frame.update.sessionUpdate === "config_option_update");
+	try {
+		await peer.call("initialize", { protocolVersion: 1 });
+		const opened = (await peer.call("session/new", { cwd, mcpServers: [] })) as {
+			configOptions: Array<Record<string, unknown>>;
+		};
+		// The cold cache declares the configured model only; the listing has not landed.
+		deepStrictEqual(modelChoices(opened.configOptions), ["model-a"]);
+		const deadline = performance.now() + 5_000;
+		while (configUpdates().length === 0 && performance.now() < deadline)
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		deepStrictEqual(modelChoices(configUpdates()[0]?.update.configOptions), ["model-a", "model-b"]);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		strictEqual(configUpdates().length, 1);
+		await peer.call("session/set_config_option", { sessionId: "acp-list", configId: "model", value: "model-b" });
+	} finally {
+		peer.close();
+		await done;
+		await providers.extension.stop?.();
+		await new Promise((resolve) => stub.close(resolve));
+	}
+});
+
 test("concurrent probes of one target share the request in flight; a signal-bearing probe keeps its own", async () => {
 	const paths: string[] = [];
 	const stub = createServer((req, res) => {
