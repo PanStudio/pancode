@@ -629,37 +629,42 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			}
 	});
 
-	it("names a changed file a later command ran, without counting the run as a check (bt-12)", () => {
-		const assess = (before: unknown[], after: unknown[]) =>
+	it("counts running every changed file after its last edit as the check, and names a partial run (bt-12)", () => {
+		const assess = (before: unknown[], after: unknown[], paths = ["src/clean.py"]) =>
 			assessFinishContract({
 				sessionEntries: [
 					userMessage("user-1"),
 					...before,
-					toolCall("write-1", ToolNames.Write, { path: "src/clean.py", content: "x" }),
-					toolResult("write-1", ToolNames.Write, false),
+					...paths.flatMap((path, index) => [
+						toolCall(`write-${index}`, ToolNames.Write, { path, content: "x" }),
+						toolResult(`write-${index}`, ToolNames.Write, false),
+					]),
 					...after,
 					assistantMessage("assistant-1", "Cleaned the data."),
 				],
 				assistantTurnId: "assistant-1",
 			});
-		const run = (id: string, command: string) => [
+		const run = (id: string, command: string, isError = false) => [
 			toolCall(id, ToolNames.Bash, { command }),
-			toolResult(id, ToolNames.Bash, false),
+			toolResult(id, ToolNames.Bash, isError),
 		];
-		const ran = assess([], run("run-1", "python3 -B src/clean.py data/raw.csv > out/clean.csv; cat out/clean.csv"));
-		strictEqual(ran.reason, "unvalidated_mutation");
-		strictEqual(ran.kind === "engage" && ran.message.endsWith(" Ran after the edit: src/clean.py."), true);
-		// A run before the edit, or a call that both writes and runs the file, did not run the change.
+		const ran = assess([], run("run-1", "python3 -B src/clean.py data/raw.csv | tail -5"));
+		strictEqual(ran.reason, "validation_evidence");
+		deepStrictEqual(ran.verificationScope?.passedChecks, ["python3 -B src/clean.py data/raw.csv"]);
+		const partial = assess([], run("run-1", "python3 src/clean.py"), ["src/clean.py", "src/load.py"]);
+		strictEqual(partial.kind === "engage" && partial.message.endsWith(" Ran after the edit: src/clean.py."), true);
+		// A run before the edit, a call that both writes and runs the file, or a failed run did not check the change.
 		for (const unrun of [
 			assess(run("run-0", "python3 src/clean.py"), []),
 			assess([], run("run-2", "echo x > src/clean.py && python3 src/clean.py")),
+			assess([], run("run-3", "python3 src/clean.py", true)),
 		])
 			strictEqual(unrun.kind === "engage" && unrun.message, FINISH_CONTRACT_ADVISORY_MESSAGE);
 	});
 
-	it("names a changed file a project runner executed: uv run, make and npm run (SC-3)", () => {
-		const ranAfter = (path: string, command: string) => {
-			const verdict = assessFinishContract({
+	it("reads project runners and notebook executors as running the changed file (SC-3)", () => {
+		const ranAfter = (path: string, command: string) =>
+			assessFinishContract({
 				sessionEntries: [
 					userMessage("user-1"),
 					toolCall("write-1", ToolNames.Write, { path, content: "x" }),
@@ -669,9 +674,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 					assistantMessage("assistant-1", "Done."),
 				],
 				assistantTurnId: "assistant-1",
-			});
-			return verdict.kind === "engage" && verdict.message.endsWith(` Ran after the edit: ${path}.`);
-		};
+			}).reason === "validation_evidence";
 		strictEqual(ranAfter("src/clean.py", "uv run src/clean.py data/raw.csv"), true);
 		strictEqual(ranAfter("src/clean.py", "uv run --with pandas python -B src/clean.py"), true);
 		strictEqual(ranAfter("Makefile", "make all"), true);
@@ -679,9 +682,19 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(ranAfter("build.mk", "make -f build.mk"), true);
 		strictEqual(ranAfter("package.json", "npm run clean"), true);
 		strictEqual(ranAfter("web/package.json", "cd web && pnpm run clean"), true);
-		// A runner never credits a file it does not read.
+		const notebook = "labs/d08/lab.ipynb";
+		strictEqual(
+			ranAfter(notebook, `uv run jupyter nbconvert --to notebook --execute ${notebook} --output-dir out/d08`),
+			true,
+		);
+		strictEqual(ranAfter(notebook, `jupyter nbconvert --execute --inplace ${notebook}`), true);
+		strictEqual(ranAfter(notebook, `python -m papermill ${notebook} out/run.ipynb`), true);
+		strictEqual(ranAfter(notebook, `jupyter execute ${notebook}`), true);
+		// A runner never credits a file it does not read, and a conversion without --execute runs nothing.
 		strictEqual(ranAfter("src/clean.py", "make all"), false);
 		strictEqual(ranAfter("package.json", "npm install"), false);
+		strictEqual(ranAfter(notebook, `jupyter nbconvert --to html ${notebook}`), false);
+		strictEqual(ranAfter(notebook, `papermill other.ipynb ${notebook}`), false);
 	});
 
 	it("credits a declared check the model ran whole through the shell after its last edit, and nothing looser", (t) => {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { programVersionDir, statOrNull, vendoredBinaryCandidates } from "./paths.js";
 import { currentProgramPlatform, findPinnedProgram, findPinnedProgramByBinary, PINNED_PROGRAMS } from "./registry.js";
 import { installedProgramVersions } from "./remove.js";
@@ -21,19 +21,71 @@ import { probeBinaryVersion, satisfiesMinimum } from "./version.js";
  * nothing.
  */
 
+export interface PathLookupHost {
+	platform?: NodeJS.Platform;
+	env?: NodeJS.ProcessEnv;
+}
+
+const DEFAULT_WIN32_PATHEXT = [".com", ".exe", ".bat", ".cmd"];
+
+function envLookup(env: NodeJS.ProcessEnv, key: string): string | undefined {
+	if (env[key] !== undefined) return env[key];
+	const upper = key.toUpperCase();
+	const match = Object.keys(env).find((candidate) => candidate.toUpperCase() === upper);
+	return match === undefined ? undefined : env[match];
+}
+
+/** Microsoft Store App Execution Aliases under Microsoft\WindowsApps are 0-byte or EACCES reparse stubs. */
+export function isWindowsAppsStubPath(filePath: string): boolean {
+	return filePath.replaceAll("/", "\\").toLowerCase().includes("\\microsoft\\windowsapps\\");
+}
+
+/** Windows executable filenames for `name`, honoring PATHEXT order without matching extensionless POSIX shims. */
+export function win32ExecutableCandidates(name: string, pathext: string | undefined = process.env.PATHEXT): string[] {
+	const raw = (pathext ?? "")
+		.split(";")
+		.map((ext) => ext.trim().toLowerCase())
+		.filter((ext) => ext.startsWith(".") && ext.length > 1);
+	const exts = raw.length > 0 ? [...new Set(raw)] : DEFAULT_WIN32_PATHEXT;
+	const lower = name.toLowerCase();
+	if (exts.some((ext) => lower.endsWith(ext))) return [name];
+	return exts.map((ext) => `${name}${ext}`);
+}
+
 /** First executable named `name` on PATH, or null. */
-export function findExecutableOnPath(name: string): string | null {
-	const pathEnv = process.env.PATH;
+export function findExecutableOnPath(name: string, host?: PathLookupHost): string | null {
+	const platform = host?.platform ?? process.platform;
+	const env = host?.env ?? process.env;
+	const pathEnv = envLookup(env, "PATH");
 	if (!pathEnv) return null;
-	const candidates = process.platform === "win32" ? [`${name}.exe`, name] : [name];
-	for (const dir of pathEnv.split(delimiter)) {
+	const sep = platform === "win32" ? ";" : ":";
+	const candidates = platform === "win32" ? win32ExecutableCandidates(name, envLookup(env, "PATHEXT")) : [name];
+	for (const rawDir of pathEnv.split(sep)) {
+		const dir = platform === "win32" ? rawDir.trim().replace(/^"(.*)"$/u, "$1") : rawDir;
 		if (!dir) continue;
 		for (const candidate of candidates) {
 			const full = join(dir, candidate);
+			if (platform === "win32" && isWindowsAppsStubPath(full)) continue;
 			const stat = statOrNull(full);
-			if (stat?.isFile() && (process.platform === "win32" || (stat.mode & 0o111) !== 0)) return full;
+			if (stat?.isFile() && (platform === "win32" ? stat.size > 0 : (stat.mode & 0o111) !== 0)) return full;
 		}
 	}
+	return null;
+}
+
+/**
+ * Resolve a Python 3 command vector on PATH. POSIX uses `python3`; Windows installs `python.exe` or the
+ * Python Launcher (`py.exe -3`) while `WindowsApps\python3.exe` is an App Execution Alias stub.
+ */
+export function resolvePython3Command(host?: PathLookupHost): { file: string; prefixArgs: string[] } | null {
+	const platform = host?.platform ?? process.platform;
+	const direct = findExecutableOnPath("python3", host);
+	if (direct !== null) return { file: direct, prefixArgs: [] };
+	if (platform !== "win32") return null;
+	const python = findExecutableOnPath("python", host);
+	if (python !== null) return { file: python, prefixArgs: [] };
+	const launcher = findExecutableOnPath("py", host);
+	if (launcher !== null) return { file: launcher, prefixArgs: ["-3"] };
 	return null;
 }
 
