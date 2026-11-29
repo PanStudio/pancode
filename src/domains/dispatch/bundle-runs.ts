@@ -10,8 +10,8 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { DispatchRequest, DispatchSnapshot } from "./contract.js";
-import { flushDeferredWrites } from "./deferred-writes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
+import { createDurableWriteTracker } from "./durable-writes.js";
 import { agentRoleFactsResolver, agentRunRoles } from "./execution-role.js";
 import { classifyHeartbeat, heartbeatMonotonicAt } from "./heartbeat.js";
 import { settledRowPatch } from "./orphan-recovery.js";
@@ -63,7 +63,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			runWriteAttributions.delete(oldest.value);
 		}
 	};
-	const durableWrites = new Set<Promise<unknown>>();
+	const { trackDurableWrite, flushDurableWrites } = createDurableWriteTracker();
 
 	/** Session-scope totals for the operator snapshot; finalized runs only. */
 	let finalizedRuntimeSeconds = 0;
@@ -78,22 +78,10 @@ export function createRunTable(rt: DispatchRuntime) {
 		}
 	}
 
-	function trackDurableWrite<T>(operation: Promise<T>): Promise<T> {
-		durableWrites.add(operation);
-		operation.finally(() => durableWrites.delete(operation)).catch(() => {});
-		return operation;
-	}
-
 	function persistLedgerInBackground(target: RunRegistry, runId: string): Promise<void> {
 		return trackDurableWrite(target.persist()).catch((error) =>
 			reportDispatchDiagnostic(`persist running row for run ${runId}`, error),
 		);
-	}
-
-	/** A settlement can queue a reservation release as it lands, so loop until none is pending (#428). */
-	async function flushDurableWrites(): Promise<void> {
-		while (durableWrites.size > 0) await Promise.allSettled([...durableWrites]);
-		await flushDeferredWrites();
 	}
 
 	/** Release a member's capacity lease durably without settling the assignment. */
