@@ -365,14 +365,15 @@ the subprocess and ACP runtimes a fleet may legitimately route a step to.
 Extensions have no dispatch API, so they cannot build a request. Code
 inside the runtime that holds repository-relative paths builds intent through
 the domain rather than assembling the normalized object by hand. The fleet
-runner, `context wiki` and `context init` do:
+runner, council dispatch, `context wiki` and `context init` do:
 
 ```ts
 import { declaredScopeIntent } from "../domains/dispatch/index.js";
 
-const built = declaredScopeIntent({ readRoots: ["src/"], writeRoots: ["src/generated/"] });
-if (!built.ok) throw new Error(`${built.reason}: ${built.message}`);
-await dispatch.dispatch({ agentId: "coder", executionRole: "builder", task, intent: built.intent });
+// The repository is readable; only the staging tree is writable.
+const scope = declaredScopeIntent({ readRoots: ["."], writeRoots: [stagingRoot] });
+if (!scope.ok) throw new Error(`${scope.reason}: ${scope.message}`);
+await dispatch.dispatch({ agentId: "wiki-writer", executionRole: "builder", task, intent: scope.intent });
 ```
 
 `declaredScopeIntent` runs the same normalization, caps, and provenance
