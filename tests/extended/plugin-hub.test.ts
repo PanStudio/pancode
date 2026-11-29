@@ -41,6 +41,8 @@ import {
 	listInstalledPlugins,
 	pluginContentDigest,
 	projectFolderDigest,
+	readPluginInstallRecord,
+	readPluginManifest,
 	removePlugin,
 } from "../../src/domains/plugins/index.js";
 import { HUB_TABS } from "../../src/interactive/overlays/hub-tabs.js";
@@ -488,6 +490,54 @@ describe("plugin hub lifecycle", () => {
 		equal((await captureCli(["install", "consumer"])).code, 1);
 		equal(listInstalledPlugins(root)[0]?.enabled, false);
 		equal(hubEntryInstalled(consumer), false);
+	});
+
+	it("installs a pack's requirements first, records which pack required them, and refuses a missing, self or required one", () => {
+		const requiring = (source: string, refs: string[]): string => {
+			const file = path.join(source, "plugin.json");
+			const manifest = JSON.parse(readFileSync(file, "utf8"));
+			writeFileSync(
+				file,
+				JSON.stringify({ ...manifest, extensions: { "dev.pancode": { manifestVersion: 1, requires: refs } } }),
+			);
+			return source;
+		};
+		const base = entry(bundle("base"));
+		const kit = entry(requiring(bundle("kit"), ["plugin:base"]), { requires: ["plugin:base"] });
+		const orphan = entry(requiring(bundle("orphan"), ["plugin:absent"]), { requires: ["plugin:absent"] });
+		catalog([base, kit, orphan]);
+		const plan = planHubAction({ operation: "install", ref: "plugin:kit", scope: "user", cwd: root });
+		deepStrictEqual(
+			plan.steps.map((step) => [step.identity.ref, step.requiredBy ?? null, step.dependencies.missing]),
+			[
+				["plugin:base", ["plugin:kit"], []],
+				["plugin:kit", null, []],
+			],
+		);
+		equal(applyHubAction(plan).committed, 2);
+		deepStrictEqual(readPluginInstallRecord("base", { cwd: root, scope: "user" })?.requiredBy, ["plugin:kit"]);
+		equal(readPluginInstallRecord("kit", { cwd: root, scope: "user" })?.requiredBy, undefined);
+
+		const removal = planHubAction({ operation: "remove", ref: "plugin:base", scope: "user", cwd: root });
+		releaseHubAction(removal);
+		match(removal.steps[0]?.refusal ?? "", /would break user:plugin:kit \(missing plugin:base\)/);
+
+		const refused = planHubAction({ operation: "install", ref: "plugin:orphan", scope: "user", cwd: root });
+		releaseHubAction(refused);
+		equal(refused.applicable, false);
+		deepStrictEqual(
+			refused.steps.map((step) => step.identity.ref),
+			["plugin:orphan"],
+		);
+		match(refused.steps[0]?.refusal ?? "", /^hub_requirement_missing: plugin:absent, which plugin:orphan requires/);
+		equal(hubEntryInstalled(orphan), false);
+
+		const self = readPluginManifest(requiring(bundle("self"), ["plugin:base", "skill:self"]));
+		equal(self.valid, false);
+		match(
+			self.diagnostics.map((item) => item.message).join("; "),
+			/extensions\["dev\.pancode"\]\.requires\[1\]: skill:self names this pack itself/,
+		);
 	});
 
 	it("removes a plugin independently of legacy pins and reports retained edited files", async () => {
