@@ -36,11 +36,9 @@ import type { PinnedProgram, PinnedProgramDownload, ProgramPlatform } from "./ty
  * upstream, for airgapped and proxied machines: a base URL or a local directory
  * that holds the upstream assets under `<tool id>/<version>/<upstream name>`
  * (the upstream name is the last path segment of each pinned URL, e.g.
- * `herdr/0.9.5/LICENSE`). A flat `<upstream name>` at the mirror root is still
- * tried second, for mirrors laid out before the namespace existed. The mirror
- * is trusted for nothing: every byte it serves is checked against the same
- * pinned sha256 as upstream's, and a candidate that fails the check is passed
- * over for the next one.
+ * `herdr/0.9.5/LICENSE`). The mirror is trusted for nothing: every byte it
+ * serves is checked against the same pinned sha256 as upstream's, and a
+ * checksum mismatch fails without writing.
  */
 
 /** How a URL becomes bytes. Injectable so the contract tests never touch the network. */
@@ -56,7 +54,7 @@ export interface ProgramInstallOptions {
 	fetch?: ProgramFetcher;
 	/**
 	 * Base URL or local directory serving the pinned assets under
-	 * `<id>/<version>/<upstream basename>`, or flat under the basename.
+	 * `<id>/<version>/<upstream basename>`.
 	 * Defaults to `PANCODE_PROGRAMS_MIRROR`; null forces upstream.
 	 */
 	mirror?: string | null;
@@ -327,7 +325,7 @@ function toolchainMirror(env: NodeJS.ProcessEnv = process.env): string | null {
 }
 
 /**
- * Where a pinned URL's asset may live on a mirror, in the order to try them:
+ * Where a pinned URL's asset lives on a mirror:
  * `<mirror>/<id>/<version>/<name>`, where `<name>` is the URL's last path segment. The namespace keeps tools whose
  * assets share a name (every `LICENSE`) from colliding. A mirror that is a URL
  * stays a URL; anything else is a local directory and becomes a file path.
@@ -347,8 +345,8 @@ type VerifiedFetch = { ok: true; bytes: Buffer } | { ok: false; mismatch: boolea
 
 /**
  * The first candidate whose bytes match the pinned sha256. A candidate that
- * cannot be fetched or hashes wrong is skipped, so a stale flat mirror file
- * never shadows a correct namespaced one or the reverse.
+ * cannot be fetched or hashes wrong is skipped, and nothing is written unless
+ * a candidate verifies.
  */
 async function fetchVerified(
 	candidates: string[],
