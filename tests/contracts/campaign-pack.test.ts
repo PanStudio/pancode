@@ -277,7 +277,7 @@ describe("the campaign pack folds one fixture across a roster", { timeout: 300_0
 		);
 		strictEqual(result.status, 0, result.stderr);
 		const campaign = JSON.parse(result.stdout) as CampaignResult;
-		deepStrictEqual([campaign.schemaVersion, campaign.repeat], [2, 2]);
+		deepStrictEqual([campaign.schemaVersion, campaign.repeat], [3, 2]);
 		deepStrictEqual(readdirSync(out).sort(), ["01-mock-r1", "01-mock-r2"]);
 		deepStrictEqual(
 			campaign.entries.map((entry) => [entry.index, entry.repetition, entry.status]),
