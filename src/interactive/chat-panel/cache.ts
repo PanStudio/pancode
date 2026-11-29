@@ -31,8 +31,7 @@ export function createChatCache(scope: ChatPanelScope) {
 	const markDirty = (): void => {
 		scope.dirty = true;
 	};
-	const invalidateEntryCache = (entry: TranscriptEntry): void => {
-		entryRenderCache.delete(entry);
+	const releaseEntryRun = (entry: TranscriptEntry): void => {
 		if (runs.list.length === 0 && scope.prerender === null) return;
 		// From the end: what changes is nearly always the live tail, and this runs per streamed delta.
 		const index = transcript.lastIndexOf(entry);
@@ -41,10 +40,15 @@ export function createChatCache(scope: ChatPanelScope) {
 		if (index >= 0 && entry.role === "assistant" && transcript[index + 1]?.role === "worker") runs.release(index + 1);
 		if (scope.prerender !== null && index >= 0 && index < scope.prerender.next) scope.prerender.next = index;
 	};
+	const invalidateEntryCache = (entry: TranscriptEntry): void => {
+		entryRenderCache.delete(entry);
+		releaseEntryRun(entry);
+	};
 	/** Full drop of both render caches; used by the toggle paths that touch many entries. */
 	const clearRenderCaches = (): void => {
 		entryRenderCache.clear();
 		runs.clear();
+		scope.receipts.clearDeferred();
 		scope.relayout = null;
 		if (scope.prerender !== null) scope.prerender.next = 0;
 	};
@@ -83,6 +87,7 @@ export function createChatCache(scope: ChatPanelScope) {
 	return {
 		entryCacheCapacity,
 		markDirty,
+		releaseEntryRun,
 		invalidateEntryCache,
 		clearRenderCaches,
 		syncSkin,

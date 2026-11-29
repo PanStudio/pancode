@@ -56,6 +56,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 	let renderedRunningTool = false;
 	/** Where the last frame's pieces sit, so a re-layout can find the entries around the viewport. */
 	let frameLayout: readonly PlacedPiece[] = [];
+	const scrollback = createRegularScrollback(scope, () => frameLayout);
 	const deferRelayout = options.deferRelayout === true && options.scheduleIdle !== undefined;
 	const unboundedToolBodies = options.unboundedToolBodies === true;
 	const bareFences = options.bareCodeFences === true;
@@ -69,7 +70,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 	 * only the live entries, wherever they sit. Passing a `viewport` marks the fullscreen caller, the one that keeps
 	 * its viewport on its rows when history joins above them.
 	 */
-	const renderFrame = (width: number, viewport?: TranscriptViewport): ChatPanelRegions => {
+	const renderFrame = (width: number, viewport?: TranscriptViewport, belowRows = 0): ChatPanelRegions => {
 		syncSkin();
 		refreshReceipts();
 		const startedAt = performance.now();
@@ -98,6 +99,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// full-transcript render is asked for, the reader scrolls toward it, or a cold run splits after idle finished.
 		const layoutChanged =
 			cachedWidth !== width || cachedTerminalRows !== terminalRows || cachedDetail !== detail || cachedDay !== day;
+		if (layoutChanged || viewport !== undefined) scope.receipts.flushDeferred();
 		let holdViewport = false;
 		if (
 			scope.relayout?.cold === true &&
@@ -112,6 +114,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			holdViewport = true;
 		}
 		if (!scope.dirty && !layoutChanged && cachedTick === tick) {
+			scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
 			options.onRenderMetrics?.({
 				durationMs: performance.now() - startedAt,
 				cacheHit: true,
@@ -357,6 +360,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		cachedDay = day;
 		renderedRunningTool = sawRunningTool;
 		scope.dirty = false;
+		scrollback.update(viewport, belowRows, total, terminalRows, width, detail, day);
 		options.onRenderMetrics?.({
 			durationMs: performance.now() - startedAt,
 			cacheHit: false,
@@ -525,7 +529,117 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	return { renderFrame, render };
+	return { renderFrame, render, ...scrollback.api };
+}
+
+interface RegularScrollbackFrame {
+	readonly cutoff: number;
+	readonly width: number;
+	readonly terminalRows: number;
+	readonly detail: TranscriptDetailPolicy;
+	readonly day: string;
+	readonly baseKey: string;
+	readonly heightKey: string;
+}
+
+/**
+ * Tracks the regular-mode scrollback cutoff (`total + belowRows - terminalRows`) above `TuiMainScreen`'s
+ * `prevViewportTop` and stages pre-renders for offscreen receipts without touching painted runs.
+ */
+function createRegularScrollback(scope: ChatPanelScope, getLayout: () => readonly PlacedPiece[]) {
+	let frame: RegularScrollbackFrame | null = null;
+	const update = (
+		viewport: TranscriptViewport | undefined,
+		belowRows: number,
+		totalRows: number,
+		terminalRows: number,
+		width: number | undefined,
+		detail: TranscriptDetailPolicy | undefined,
+		day: string,
+	): void => {
+		if (
+			viewport !== undefined ||
+			scope.options.unboundedToolBodies === true ||
+			scope.relayout !== null ||
+			width === undefined ||
+			detail === undefined
+		) {
+			frame = null;
+			return;
+		}
+		const cutoff = totalRows + belowRows - terminalRows;
+		if (cutoff <= 0) {
+			frame = null;
+			return;
+		}
+		const baseKey = `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${day}`;
+		frame = { cutoff, width, terminalRows, detail, day, baseKey, heightKey: `${baseKey}|${terminalRows}` };
+	};
+	return {
+		update,
+		api: {
+			isInRegularScrollback: (entry: TranscriptEntry) => entryInRegularScrollback(scope, getLayout(), frame, entry),
+			stageScrollbackEntry: (entry: TranscriptEntry) => stageScrollbackRender(scope, frame, entry),
+		},
+	};
+}
+
+/**
+ * Whether `entry` lies strictly above `prevViewportTop` (boundary row kept visible) and is covered by a valid painted
+ * run, so deferring its redraw keeps one layout truth until the single scrollback commit frame.
+ */
+function entryInRegularScrollback(
+	scope: ChatPanelScope,
+	layout: readonly PlacedPiece[],
+	frame: RegularScrollbackFrame | null,
+	entry: TranscriptEntry,
+): boolean {
+	if (frame === null) return false;
+	const index = scope.transcript.lastIndexOf(entry);
+	if (index < 0) return false;
+	const span = entryRows(layout, index);
+	if (span === null || span.end >= frame.cutoff) return false;
+	return scope.runs.list.some(
+		(run) => run.from <= index && index < run.to && (run.key === frame.baseKey || run.key === frame.heightKey),
+	);
+}
+
+/** Drop stale cached styles for `entry` and pre-render it at the current frame's layout key without releasing runs. */
+function stageScrollbackRender(
+	scope: ChatPanelScope,
+	frame: RegularScrollbackFrame | null,
+	entry: TranscriptEntry,
+): void {
+	const { options, transcript, entryRenderCache, now } = scope;
+	entryRenderCache.delete(entry);
+	const index = transcript.lastIndexOf(entry);
+	if (scope.prerender !== null && index >= 0 && index < scope.prerender.next) scope.prerender.next = index;
+	if (
+		frame === null ||
+		index < 0 ||
+		!entryIsStable(entry) ||
+		index < transcript.length - scope.cache.entryCacheCapacity()
+	)
+		return;
+	const nowMs = now();
+	if (dateLocal(nowMs) !== frame.day) return;
+	const bareFences = options.bareCodeFences === true;
+	const rows = renderEntryLines(
+		entry,
+		frame.width,
+		nowMs,
+		options.unboundedToolBodies === true,
+		bareFences,
+		options.copyMarks === true && !bareFences,
+		frame.detail,
+		frame.terminalRows,
+		index > 0 ? transcript[index - 1] : undefined,
+		scope.workers.workerRenderOptions(entry),
+		options.getStopRequestedAt?.() ?? null,
+		undefined,
+		scope.workers.queuedRows,
+	);
+	scope.cache.rememberRender(entry, frame.baseKey, rows);
 }
 
 /**
