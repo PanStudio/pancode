@@ -9,8 +9,10 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { validateBoardView } from "../../src/core/views/board-view.js";
 import { FACT_FILE_MAX_BYTES } from "../../src/domains/board-facts/fact-files.js";
 import {
+	boardFactViews,
 	createBoardFactsRegistration,
 	readBoardFacts,
 	readBoardFactsStore,
@@ -77,7 +79,10 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const store = join(root, "store.json");
 	const workspace = join(root, "project");
 	mkdirSync(workspace);
-	writeFileSync(join(workspace, "plot.py"), 'import pandas as pd\npd.read_csv("orders.csv")\n');
+	writeFileSync(
+		join(workspace, "plot.py"),
+		'import pandas as pd\npd.read_csv("orders.csv").plot().figure.savefig("figure.png")\n',
+	);
 	writeFileSync(join(workspace, "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
 	// A fixed clock and set file times decide which command a write belongs to, never the time a test happens to take.
 	const base = Date.now();
@@ -97,8 +102,6 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	registration.evaluate({ hook: "turn_start", metadata: { userTurnId: "u1" } });
 	writeFileSync(join(workspace, "figure.png"), "png");
 	utimesSync(join(workspace, "figure.png"), at(100), at(100));
-	clock = base + 200;
-	tool("bash", { command: "uv run python plot.py" });
 	const notebook = {
 		cells: [
 			{ cell_type: "markdown", source: "# Lab" },
@@ -115,8 +118,10 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	};
 	writeFileSync(join(workspace, "lab.ipynb"), JSON.stringify(notebook));
 	utimesSync(join(workspace, "lab.ipynb"), at(5000), at(5000));
+	// One parallel batch: both commands return together, the notebook's first, so only what each ran tells them apart.
 	clock = base + 6000;
 	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
+	tool("bash", { command: "uv run python plot.py" });
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
 	registration.evaluate({
 		hook: "turn_start",
@@ -133,10 +138,53 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
 	strictEqual(byPath.get("figure.png")?.madeBy, "plot.py");
 	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
+	strictEqual(byPath.get("lab.ipynb")?.madeBy, "lab.ipynb");
 	const orders = facts.datasets.find((dataset) => dataset.path === "orders.csv");
 	ok(orders?.touches.includes("read"));
 	deepStrictEqual(orders?.profile?.columns, [
 		{ name: "Order ID", type: "string", nulls: 0 },
 		{ name: "Sales", type: "float", nulls: 1 },
+	]);
+});
+
+test("views: Data, Chart and Experiment documents validate, with and without facts", async () => {
+	const dir = join(root, ".pancode", "facts");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "experiment-tree.json"),
+		fact({
+			kind: "experiment",
+			id: "tree",
+			experiment: {
+				model: "DecisionTreeClassifier",
+				target: "Loss",
+				features: ["Discount", "Category", "Region", "Segment"],
+				split: "80/20 stratified",
+				metric: { name: "recall", value: 0.71, better: "higher" },
+				baseline: { name: "majority", value: 0 },
+				leakage: ["Profit Ratio is built from Profit"],
+			},
+		}),
+	);
+	writeFileSync(
+		join(dir, "dataset-frame.json"),
+		fact({ kind: "dataset", id: "frame", dataset: { name: "returns_joined" } }),
+	);
+	writeFileSync(join(dir, "broken.json"), "{");
+	for (const sessionId of [null, "no-such-session"]) {
+		for (const view of boardFactViews({ cwd: root, sessionId })) {
+			for (const arg of [undefined, "d0", "f0", "e0"]) {
+				const document = await view.load(arg);
+				const checked = validateBoardView(document);
+				ok(checked.ok, `${view.id} ${arg ?? ""}: ${checked.ok ? "" : checked.reason}`);
+			}
+		}
+	}
+	const experiment = await boardFactViews({ cwd: root, sessionId: null })
+		.find((view) => view.id === "experiment")
+		?.load();
+	const runs = experiment?.sections.find((section) => section.kind === "status");
+	deepStrictEqual(runs?.kind === "status" ? runs.rows.map((row) => [row.label, row.state, row.open]) : null, [
+		["★ DecisionTreeClassifier → Loss", "fail", "e0"],
 	]);
 });
