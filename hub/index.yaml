@@ -10,16 +10,28 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 2d8c12ea61c0b7d7f110e618989cda847d9831316b7f615e5e43ad4f40cdb025
+    sha256: 39820c99036999a37733cc5757db4e6e8e886cd1750d8ca22bad54b0a5ab5aed
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
+      - kind: skill
+        name: chart-check
+        description: "Make and verify a chart for a student who does not program: print
+          the table behind the chart first, pick the chart that fits the
+          question and the grain, label it with units, save it under out/, and
+          check it against the totals, the Tableau view and two…"
       - kind: skill
         name: grain-check
         description: "Establishes what one row of a table is (order line, order,
           customer, product, month) before anything is counted, summed, averaged
           or joined, and catches the classic grain errors: counting lines as
           orders, adding distinct counts across groups, averaging…"
+      - kind: skill
+        name: pandas-descriptive
+        description: "Descriptive analysis of the classroom orders data with pandas for
+          a student who does not program: load and type the CSV, filters,
+          groupby, pivot tables, joins with returns and managers, percent of
+          total, running totals, aggregate margins and order-value…"
       - kind: skill
         name: tableau-reconcile
         description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
