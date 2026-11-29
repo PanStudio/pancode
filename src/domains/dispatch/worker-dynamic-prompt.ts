@@ -12,6 +12,7 @@ import type { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
+import { projectPythonLine } from "../../core/project-python.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { turnScopeGuidance } from "../../core/turn-constraints.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
@@ -227,6 +228,8 @@ export interface WorkspaceRootFacts {
 	entries: ReadonlyArray<string>;
 	/** True when the listing was cut at the entry limit. */
 	truncated: boolean;
+	/** How the project runs Python ({@link projectPythonLine}), or null. */
+	python: string | null;
 	/** The checkout this task worktree was made from; absent outside a task worktree. */
 	checkout?: string;
 }
@@ -251,6 +254,7 @@ export function readWorkspaceRootFacts(
 		root: cwd,
 		entries: names.slice(0, WORKER_WORKSPACE_ENTRY_LIMIT),
 		truncated: names.length > WORKER_WORKSPACE_ENTRY_LIMIT,
+		python: projectPythonLine(cwd),
 		...(checkout !== undefined ? { checkout } : {}),
 	};
 }
@@ -279,6 +283,8 @@ function renderWorkerWorkspaceContext(workspace: WorkspaceRootFacts): string {
 			`This is a task worktree of ${workspace.checkout}. Read and write only under Root; ${workspace.checkout} itself is outside this run, even where memory or the task names it.`,
 		);
 	}
+	// Before the listing, which the character cap below clips first.
+	if (workspace.python !== null) lines.push(workspace.python);
 	if (workspace.entries.length > 0) {
 		lines.push(`Top level: ${workspace.entries.join(", ")}${workspace.truncated ? ", …" : ""}`);
 	}
