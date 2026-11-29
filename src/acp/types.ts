@@ -14,6 +14,8 @@ import type { ACP_V1_TOOL_CALL_STATUSES } from "./upstream-schema.js";
  */
 export const ACP_USAGE_META_KEY = "pancode/usage";
 export const ACP_SESSION_META_KEY = "pancode/session";
+/** `_meta["pancode/unreadableSessions"]` on `session/list`: unreadable records kept out of standard loadable rows. */
+export const ACP_UNREADABLE_SESSIONS_META_KEY = "pancode/unreadableSessions";
 /**
  * Per-frame agent attribution on `session/update`. It names which agent
  * produced the frame so a client can label a message, reasoning item, or tool

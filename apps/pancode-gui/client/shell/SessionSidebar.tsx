@@ -543,7 +543,7 @@ function TaskItem({
 						}}
 					/>
 				</div>
-			) : row.open || row.liveElsewhere ? (
+			) : row.open || row.liveElsewhere || row.unreadable ? (
 				<NavLink to={`/sessions/${row.id}`} className="wb-task__main" title={title} onClick={onNavigate} {...intent}>
 					{body}
 				</NavLink>

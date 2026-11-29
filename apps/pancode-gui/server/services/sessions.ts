@@ -4,7 +4,12 @@ import { hostname } from "node:os";
 import { Value } from "typebox/value";
 import { CollectivesDeltas, type CollectivesDeltasRequest, CollectivesSnapshot } from "../../contracts/collectives.js";
 import { type LiveElsewhere, SessionSummary, StoredTranscript, type TakeOverResult } from "../../contracts/sessions.js";
-import { ACP_SESSION_LIST_METHOD, ACP_SESSION_META_KEY, AcpSessionList } from "../../contracts/wire.js";
+import {
+	ACP_SESSION_LIST_METHOD,
+	ACP_SESSION_META_KEY,
+	ACP_UNREADABLE_SESSIONS_META_KEY,
+	AcpSessionList,
+} from "../../contracts/wire.js";
 import type { Supervisor } from "../acp/supervisor.js";
 import type { WorkerHost } from "../worker/host.js";
 import type { CliRunner } from "./cli-runner.js";
@@ -126,6 +131,21 @@ export class SessionService {
 						throw new AppProblem("upstream_acp", "PanCode returned invalid session metadata.");
 					history.push(projected);
 				}
+				for (const bad of page._meta?.[ACP_UNREADABLE_SESSIONS_META_KEY] ?? []) {
+					const projected = Value.Clean(SessionSummary, {
+						id: bad.sessionId,
+						workspaceId,
+						createdAt: bad.updatedAt,
+						endedAt: null,
+						model: null,
+						connection: null,
+						lastActivityAt: bad.updatedAt,
+						unreadable: { path: bad.path, reason: bad.reason },
+					});
+					if (!Value.Check(SessionSummary, projected))
+						throw new AppProblem("upstream_acp", "PanCode returned invalid session metadata.");
+					history.push(projected);
+				}
 				cursor = page.nextCursor;
 				if (cursor) {
 					if (cursors.has(cursor) || page.sessions.length === 0)
@@ -145,6 +165,15 @@ export class SessionService {
 	}
 	async load(workspaceId: string, id: string) {
 		const saved = await this.find(workspaceId, id);
+		if (saved.unreadable) {
+			const newer = /newer PanCode/u.test(saved.unreadable.reason);
+			throw new AppProblem(
+				"conflict",
+				newer
+					? `This session cannot be opened: ${saved.unreadable.reason} (${saved.unreadable.path}). Upgrade PanCode to resume it.`
+					: `This session cannot be opened: ${saved.unreadable.reason} (${saved.unreadable.path}). Delete it here or run \`pancode session remove ${saved.id}\`.`,
+			);
+		}
 		if (saved.liveElsewhere) throw liveConflict(saved.liveElsewhere);
 		return this.supervisor.open(workspaceId, id, saved.name);
 	}
@@ -182,7 +211,9 @@ export class SessionService {
 	async ledgerCommand(id: string, action: "label" | "delete", workspaceId?: string, label?: string) {
 		const workspace = workspaceId ?? this.supervisor.get(id).workspaceId;
 		const row = await this.find(workspace, id);
-		if (action === "delete" && row.endedAt === null)
+		if (action === "label" && row.unreadable)
+			throw new AppProblem("conflict", "An unreadable session cannot be renamed.");
+		if (action === "delete" && !row.unreadable && row.endedAt === null)
 			throw new AppProblem("conflict", "Close the session before deleting it.");
 		return this.supervisor.ledgerCommand(workspace, id, action, label);
 	}

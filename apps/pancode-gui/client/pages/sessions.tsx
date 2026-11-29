@@ -65,6 +65,7 @@ import { rememberedWorkspace, useRenameSession, useSessionWorkers } from "../she
 import { answeredTurns, renameBlocker, taskTitle } from "../shell/shell-model.js";
 import { TopBar } from "../shell/TopBar.js";
 import { openAppWindow } from "../shell/windows.js";
+import { DeleteSession } from "./session-controls.js";
 import { preferredFirst, taskChip, unreadProjectsNote } from "./sessions-model.js";
 import { settleStarted, startedRequest } from "./started-request.js";
 import "../chat/chat-turn.css";
@@ -327,6 +328,38 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		const found = located.data?.workspace ?? null;
 		const unread = located.data?.unread ?? 0;
 		const live = located.data?.row?.liveElsewhere;
+		const unreadable = located.data?.row?.unreadable;
+		if (found && unreadable) {
+			const newer = /newer PanCode/u.test(unreadable.reason);
+			return (
+				<>
+					<TopBar />
+					<div className="task-state" role="alert">
+						<Icon name="warn" />
+						<h1>This session cannot be read</h1>
+						<p>
+							Session <code>{id}</code> in {found.name}: {unreadable.reason}.
+						</p>
+						<p>
+							<code>{unreadable.path}</code>
+						</p>
+						<p>
+							{newer ? (
+								"Upgrade PanCode to resume this session."
+							) : (
+								<>
+									Delete it below or run <code>{`pancode session remove ${id}`}</code>.
+								</>
+							)}
+						</p>
+						<div className="task-state__actions">
+							{!newer && !live ? <DeleteSession client={client} id={id} workspaceId={found.id} name={id} /> : null}
+							<Link to={`/workspaces/${found.id}/sessions`}>Back to {found.name}</Link>
+						</div>
+					</div>
+				</>
+			);
+		}
 		if (found && live)
 			return (
 				<>

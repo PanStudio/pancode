@@ -35,9 +35,15 @@ import { sha256Hex } from "../core/hash.js";
 import { ensureProjectIgnore } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { removeSessionAtRest, renameSessionAtRest, sessionRemovalRefusal } from "../domains/session/at-rest.js";
-import type { SessionMeta } from "../domains/session/contract.js";
+import { formatUnreadableSessionMessage } from "../domains/session/compaction/session-entries.js";
+import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
 import { type HeadlessCompactionOutcome, replayedContextSize } from "../domains/session/headless-compact.js";
-import { listSessionsForCwd, listSessionWorkspaces } from "../domains/session/history.js";
+import {
+	listSessionListing,
+	listSessionsForCwd,
+	listSessionTargetsForCwd,
+	listSessionWorkspaces,
+} from "../domains/session/history.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import { foldSessionArtifacts, resolveSessionArtifactPath } from "../domains/session/session-artifacts.js";
 import { renderTranscriptMarkdown, writeTranscriptExport } from "../domains/session/transcript-export.js";
@@ -103,18 +109,45 @@ function ownerText(owner: PancodeSessionOwner): string {
 	return `pid ${owner.pid} on ${owner.host}`;
 }
 
-function allSessions(): SessionMeta[] {
-	return listSessionWorkspaces().flatMap((workspace) => listSessionsForCwd(workspace.cwd));
+function allListing(): SessionListing {
+	const sessions: SessionMeta[] = [];
+	const unreadable: UnreadableSession[] = [];
+	for (const workspace of listSessionWorkspaces()) {
+		const listed = listSessionListing(workspace.cwd);
+		sessions.push(...listed.sessions);
+		unreadable.push(...listed.unreadable);
+	}
+	return { sessions, unreadable };
 }
 
 function resolveSession(target: string, allProjects: boolean): SessionMeta {
-	const candidates = allProjects ? allSessions() : listSessionsForCwd(process.cwd());
-	const match = resolveSessionTarget(candidates, target);
-	if ("miss" in match) {
-		const none = candidates.every((meta) => !meta.id.startsWith(target) && meta.name !== target);
-		return fail(none ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
+	const listing = allProjects ? allListing() : listSessionListing(process.cwd());
+	const match = resolveSessionTarget(listing.sessions, target);
+	if ("id" in match) return listing.sessions.find((meta) => meta.id === match.id) as SessionMeta;
+	const noneReadable = listing.sessions.every((meta) => !meta.id.startsWith(target) && meta.name !== target);
+	if (noneReadable) {
+		const bad =
+			listing.unreadable.find((entry) => entry.id === target) ??
+			(() => {
+				const prefixes = listing.unreadable.filter((entry) => entry.id.startsWith(target));
+				return prefixes.length === 1 ? prefixes[0] : undefined;
+			})();
+		if (bad) fail("io", formatUnreadableSessionMessage(bad), EXIT_CODES.failed);
 	}
-	return candidates.find((meta) => meta.id === match.id) as SessionMeta;
+	return fail(noneReadable ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
+}
+
+/** Resolve a session id for `remove` from metadata and directory names without opening any ledger. */
+function resolveSessionIdForRemove(target: string): string {
+	const targets = listSessionTargetsForCwd(process.cwd());
+	const match = resolveSessionTarget(targets, target);
+	if ("id" in match) return match.id;
+	const noneMeta = targets.every((entry) => !entry.id.startsWith(target) && entry.name !== target);
+	if (noneMeta) {
+		const fromLedgers = resolveSessionTarget(listSessionsForCwd(process.cwd()), target);
+		if ("id" in fromLedgers) return fromLedgers.id;
+	}
+	return fail(noneMeta ? "not_found" : "ambiguous", match.miss, EXIT_CODES.failed);
 }
 
 function fail(slug: ErrorSlug, message: string, exitCode: number): never {
@@ -163,7 +196,7 @@ export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<s
 			case "fork":
 				return await fork(resolveSession(positional[0] as string, false), flags, out);
 			case "remove":
-				return await remove(resolveSession(positional[0] as string, false), flags.yes === true, out);
+				return await remove(resolveSessionIdForRemove(positional[0] as string), flags.yes === true, out);
 			case "compact":
 				return await compact(resolveSession(positional[0] as string, false), flags, out);
 		}
@@ -185,11 +218,13 @@ function history(flags: Record<string, string | boolean | undefined>, allProject
 		limit = Number(flags.limit);
 		if (!Number.isSafeInteger(limit) || limit < 1) throw usage(`--limit takes a positive integer, not ${flags.limit}`);
 	}
-	const metas = allProjects ? allSessions() : listSessionsForCwd(process.cwd());
-	const rows = metas
-		.map((meta) => {
-			const owner = sessionLiveOwner(meta);
-			return {
+	const listing = allProjects ? allListing() : listSessionListing(process.cwd());
+	const readableItems = listing.sessions.map((meta) => {
+		const owner = sessionLiveOwner(meta);
+		return {
+			kind: "session" as const,
+			updatedAt: meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt,
+			row: {
 				id: meta.id,
 				name: meta.name ?? null,
 				cwd: meta.cwd,
@@ -200,32 +235,72 @@ function history(flags: Record<string, string | boolean | undefined>, allProject
 				preview: meta.firstMessagePreview ?? null,
 				live: owner !== null,
 				owner: owner === null ? null : { host: owner.host, pid: owner.pid },
-			};
-		})
-		.sort((a, b) => (a.updatedAt === b.updatedAt ? 0 : a.updatedAt > b.updatedAt ? -1 : 1))
+			},
+		};
+	});
+	const unreadableItems = listing.unreadable.map((entry) => ({
+		kind: "unreadable" as const,
+		updatedAt: entry.lastActivityAt,
+		row: {
+			id: entry.id,
+			cwd: entry.cwd,
+			path: entry.path,
+			reason: entry.reason,
+			updatedAt: entry.lastActivityAt,
+		},
+	}));
+	const combined = [...readableItems, ...unreadableItems]
+		.sort((a, b) => (a.updatedAt === b.updatedAt ? a.row.id.localeCompare(b.row.id) : a.updatedAt > b.updatedAt ? -1 : 1))
 		.slice(0, limit);
-	if (rows.length === 0) {
+	const rows = combined.flatMap((item) => (item.kind === "session" ? [item.row] : []));
+	const unreadable = combined.flatMap((item) => (item.kind === "unreadable" ? [item.row] : []));
+	const document = {
+		cwd: allProjects ? null : process.cwd(),
+		sessions: rows,
+		...(unreadable.length > 0 ? { unreadable } : {}),
+	};
+	if (combined.length === 0) {
 		const elsewhere = allProjects ? 0 : listSessionWorkspaces().length;
 		return out(
-			{ cwd: allProjects ? null : process.cwd(), sessions: rows },
+			document,
 			elsewhere > 0 ? "no sessions in this directory; `--all-projects` lists every directory's\n" : "no sessions\n",
 		);
 	}
 	// The title is the session's name, else its first prompt, so a row says what the session was.
-	const table = rows.map((row) => [
-		row.id,
-		stampLocal(row.updatedAt),
-		row.live ? "live" : "ended",
-		...(allProjects ? [row.cwd] : []),
-		(row.name ?? row.preview ?? "").replace(/\s+/gu, " ").trim() || "(no prompt)",
-	]);
+	const table = combined.map((item) =>
+		item.kind === "session"
+			? [
+					item.row.id,
+					stampLocal(item.row.updatedAt),
+					item.row.live ? "live" : "ended",
+					...(allProjects ? [item.row.cwd] : []),
+					(item.row.name ?? item.row.preview ?? "").replace(/\s+/gu, " ").trim() || "(no prompt)",
+				]
+			: [
+					item.row.id,
+					stampLocal(item.row.updatedAt),
+					"unreadable",
+					...(allProjects ? [item.row.cwd] : []),
+					item.row.reason,
+				],
+	);
 	const header = ["session", "last active", "state", ...(allProjects ? ["directory"] : []), "title"];
 	const fixed = header
 		.slice(0, -1)
 		.reduce((sum, _, index) => sum + Math.max(...[header, ...table].map((row) => (row[index] ?? "").length)) + 2, 0);
 	const room = Math.max(20, terminalColumns() - fixed);
-	const text = formatColumns([header, ...table.map((row) => [...row.slice(0, -1), truncate(row.at(-1) ?? "", room)])]);
-	return out({ cwd: allProjects ? null : process.cwd(), sessions: rows }, text);
+	const tableText = formatColumns([
+		header,
+		...table.map((row) => [...row.slice(0, -1), truncate(row.at(-1) ?? "", room)]),
+	]);
+	const unreadableLines = unreadable.map((row) => {
+		const remedy = /newer PanCode/u.test(row.reason)
+			? "upgrade PanCode to resume"
+			: `remove with \`pancode session remove ${row.id}\``;
+		return `unreadable ${row.id}: ${row.reason} (${row.path}); ${remedy}`;
+	});
+	const text = unreadableLines.length > 0 ? `${tableText.trimEnd()}\n${unreadableLines.join("\n")}\n` : tableText;
+	return out(document, text);
 }
 
 function show(meta: SessionMeta, flags: Record<string, string | boolean | undefined>, out: Out): number {
@@ -368,25 +443,27 @@ function fork(
 	);
 }
 
-async function remove(meta: SessionMeta, yes: boolean, out: Out): Promise<number> {
-	const refusal = sessionRemovalRefusal(meta.id);
+async function remove(sessionId: string, yes: boolean, out: Out): Promise<number> {
+	const refusal = sessionRemovalRefusal(sessionId);
 	if (refusal?.kind === "live")
-		fail("session_live", `session ${meta.id} is open in another process (${ownerText(refusal.owner)})`, 1);
+		fail("session_live", `session ${sessionId} is open in another process (${ownerText(refusal.owner)})`, 1);
+	if (refusal?.kind === "unended")
+		fail("session_live", `session ${sessionId} has no recorded end or owner and may still be open`, 1);
 	if (refusal?.kind === "children")
 		fail(
 			"session_has_children",
-			`session ${meta.id} has forks: ${refusal.children.join(", ")}; remove them first or keep the parent`,
+			`session ${sessionId} has forks: ${refusal.children.join(", ")}; remove them first or keep the parent`,
 			EXIT_CODES.failed,
 		);
-	const confirmed = await confirmAction({ question: `Remove session ${meta.id}?`, yes });
+	const confirmed = await confirmAction({ question: `Remove session ${sessionId}?`, yes });
 	if (!confirmed.proceed)
 		fail(
 			confirmed.slug,
 			confirmed.slug === "declined" ? "declined" : "removing a session needs --yes without a terminal",
 			confirmed.exitCode,
 		);
-	removeSessionAtRest(meta.id);
-	return out({ sessionId: meta.id, removed: true }, `removed ${meta.id}`);
+	removeSessionAtRest(sessionId);
+	return out({ sessionId, removed: true }, `removed ${sessionId}`);
 }
 
 function replayed(sessionId: string): ReturnType<typeof replayedContextSize> {

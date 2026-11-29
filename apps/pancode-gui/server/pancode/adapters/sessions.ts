@@ -9,9 +9,10 @@ import { relativePathEscapes } from "../../../../../src/core/path-containment.js
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
 import {
 	endAbandonedSession,
-	listSessionsForCwd,
+	listSessionListing,
 	listSessionWorkspaces,
 } from "../../../../../src/domains/session/history.js";
+import type { SessionMeta } from "../../../../../src/domains/session/index.js";
 import {
 	liveSessionView,
 	readTreeBundle,
@@ -47,7 +48,7 @@ export function preflightLedger() {
 export function sessionWorkspaces() {
 	return preflightLedger() ? listSessionWorkspaces() : [];
 }
-type StoredSession = ReturnType<typeof listSessionsForCwd>[number];
+type StoredSession = SessionMeta;
 /** One saved session as ACP `session/list` would describe it, before the server adds its workspace id. */
 type HistoryRow = {
 	id: string;
@@ -60,6 +61,7 @@ type HistoryRow = {
 	messageCount?: number;
 	lastActivityAt: string;
 	liveElsewhere?: LiveElsewhereRow;
+	unreadable?: { path: string; reason: string };
 };
 type LiveElsewhereRow = {
 	surface: "terminal" | "headless" | "app" | "process";
@@ -110,17 +112,17 @@ function historyRow(meta: StoredSession): HistoryRow {
  * the workspace's canonical path.
  */
 export function listSessionHistory(cwd: string): HistoryRow[] {
-	let stored: StoredSession[];
+	let listed: ReturnType<typeof listSessionListing>;
 	try {
 		if (!preflightLedger()) return [];
-		stored = listSessionsForCwd(cwd);
+		listed = listSessionListing(cwd);
 	} catch (error) {
 		// A ledger that escapes its state directory keeps preflight's own answer; anything else is unreadable.
 		if (error instanceof AppProblem) throw error;
 		throw unreadable();
 	}
 	const rows: HistoryRow[] = [];
-	for (const meta of stored) {
+	for (const meta of listed.sessions) {
 		if (!listableSessionId(meta.id) || meta.hasModelTurn === false) continue;
 		try {
 			// The engine resolves a relative record against its own cwd, which is this workspace.
@@ -130,9 +132,32 @@ export function listSessionHistory(cwd: string): HistoryRow[] {
 			continue;
 		}
 		rows.push(historyRow(meta));
-		if (rows.length === HISTORY_LIMIT) break;
 	}
-	return rows;
+	for (const entry of listed.unreadable) {
+		if (!listableSessionId(entry.id)) continue;
+		try {
+			if (realpathSync(resolve(cwd, entry.cwd)) !== cwd) continue;
+		} catch {
+			continue;
+		}
+		const at = safeIso(entry.lastActivityAt);
+		rows.push({
+			id: entry.id,
+			createdAt: at,
+			endedAt: null,
+			connection: null,
+			model: null,
+			lastActivityAt: at,
+			unreadable: {
+				path: safeStoredString(entry.path, 4096),
+				reason: safeStoredString(entry.reason, 512),
+			},
+		});
+	}
+	rows.sort((a, b) =>
+		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
+	);
+	return rows.slice(0, HISTORY_LIMIT);
 }
 const TRANSCRIPT_LIMIT = 1_048_576;
 /**
@@ -141,8 +166,13 @@ const TRANSCRIPT_LIMIT = 1_048_576;
  * lists is read; a long transcript keeps its latest part, cut at a line.
  */
 export function readStoredTranscript(cwd: string, id: string) {
-	if (!listSessionHistory(cwd).some((row) => row.id === id))
-		throw new AppProblem("not_found", "Session was not found in this workspace's ledger.");
+	const found = listSessionHistory(cwd).find((row) => row.id === id);
+	if (!found) throw new AppProblem("not_found", "Session was not found in this workspace's ledger.");
+	if (found.unreadable)
+		throw new AppProblem(
+			"conflict",
+			`This session cannot be read: ${found.unreadable.reason} (${found.unreadable.path}).`,
+		);
 	let rendered: { text: string; turns: number };
 	try {
 		const bundle = readTreeBundle(id);

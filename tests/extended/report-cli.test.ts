@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { type ReportCliDeps, runReport } from "../../src/cli/report.js";
+import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { ReportCommandRunner } from "../../src/domains/report/index.js";
+import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const HAPPENED = "The footer flickered on every keystroke while a long turn streamed tool output.";
 
@@ -159,4 +162,67 @@ test("the editor opens the draft inside the reports drafts directory, never the 
 	const opened = readFileSync(record, "utf8");
 	strictEqual(dirname(opened), join(deps.stateDir ?? "", "reports", "drafts"));
 	strictEqual(existsSync(opened), false);
+});
+
+test("report --last ignores a newer unreadable session and picks the latest readable one", async () => {
+	const isolated = await isolatePancodeEnv("report-cli-unreadable-");
+	try {
+		const { bodyFile, deps, output } = scratch();
+		const cwd = isolated.dir;
+		deps.cwd = cwd;
+		deps.stateDir = pancodeStateDir();
+		const bucket = join(pancodeStateDir(), "sessions", cwdHash(cwd));
+		const goodDir = join(bucket, "good-report-session");
+		const badDir = join(bucket, "bad-report-session");
+		mkdirSync(goodDir, { recursive: true });
+		mkdirSync(badDir, { recursive: true });
+		writeFileSync(
+			join(goodDir, "meta.json"),
+			JSON.stringify({
+				id: "good-report-session",
+				cwd,
+				cwdHash: cwdHash(cwd),
+				createdAt: "2026-11-28T10:00:00.000Z",
+				endedAt: "2026-11-28T10:05:00.000Z",
+				model: "gpt-6-luna",
+				connection: "openai-codex",
+				pancodeVersion: "0.9.2",
+				piMonoVersion: "1.5.2",
+				platform: "linux",
+				nodeVersion: process.version,
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+			}),
+		);
+		writeFileSync(
+			join(goodDir, "current.jsonl"),
+			`${JSON.stringify({ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id: "good-report-session", timestamp: "2026-11-28T10:00:00.000Z", cwd })}\n`,
+		);
+		writeFileSync(
+			join(badDir, "meta.json"),
+			JSON.stringify({
+				id: "bad-report-session",
+				cwd,
+				cwdHash: cwdHash(cwd),
+				createdAt: "2026-11-28T11:00:00.000Z",
+				endedAt: "2026-11-28T11:05:00.000Z",
+				model: "bad-model",
+				connection: "bad-conn",
+				pancodeVersion: "0.9.1",
+				piMonoVersion: "1.5.2",
+				platform: "linux",
+				nodeVersion: process.version,
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+			}),
+		);
+		writeFileSync(
+			join(badDir, "current.jsonl"),
+			`${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: "2026-11-28T11:00:00.000Z", provider: "p", modelId: "m", target: "old" })}\n`,
+		);
+		strictEqual(await runReport([...compose(bodyFile), "--last", "--dry-run", "--json"], deps), 0, output().err);
+		const parsed = JSON.parse(output().out) as { rendered: { body: string } };
+		ok(parsed.rendered.body.includes("gpt-6-luna"), parsed.rendered.body);
+		strictEqual(parsed.rendered.body.includes("bad-model"), false);
+	} finally {
+		isolated.restore();
+	}
 });

@@ -17,6 +17,7 @@ import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { TOOL_TITLE_MAX_BYTES } from "../core/views/tool-words.js";
+import { UnreadableSessionError } from "../domains/session/index.js";
 import type { AgentMessage } from "../engine/types.js";
 import { clippedArgsCommand } from "../engine/worker-refusals.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -560,11 +561,24 @@ function assistantTextTail(message: unknown, streamed: number): string {
 }
 
 /** A failed load. A format error says how to fix it, less the session's path: an ACP message carries none. */
+export function unreadableLoadFailure(unreadable: { id: string; reason: string }): AcpRequestError {
+	const newer = /newer PanCode/u.test(unreadable.reason);
+	const remedy = newer
+		? "Upgrade PanCode to resume this session."
+		: `Remove it with \`pancode session remove ${unreadable.id}\`.`;
+	const message = acpErrorMessage(`${unreadable.reason}. ${remedy}`);
+	const code = /format version/u.test(unreadable.reason) ? "session_format" : "session_unreadable";
+	return new AcpRequestError(-32602, message, { code });
+}
+
 export function loadFailure(error: unknown): AcpRequestError {
 	const message = acpErrorMessage(
 		String(error instanceof Error ? error.message : error).replace(/\): .*\. (?=Upgrade|Remove)/su, "). "),
 	);
 	if (/format version/u.test(message)) return new AcpRequestError(-32602, message, { code: "session_format" });
+	if (error instanceof UnreadableSessionError) {
+		return new AcpRequestError(-32602, message, { code: "session_unreadable" });
+	}
 	return new AcpRequestError(-32603, "session could not be loaded", { code: "internal_error" });
 }
 

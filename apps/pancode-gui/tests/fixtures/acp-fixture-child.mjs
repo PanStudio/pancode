@@ -190,7 +190,7 @@ const recordExchange = (prompt, answer) => {
 				piMonoVersion: "0",
 				platform: process.platform,
 				nodeVersion: process.versions.node,
-				sessionFormatVersion: 5,
+				sessionFormatVersion: 7,
 				firstMessagePreview: prompt.slice(0, 200),
 			}),
 		);
@@ -198,7 +198,7 @@ const recordExchange = (prompt, answer) => {
 		assistant = `${sessionId}-a${ledgerTurns}`,
 		parent = ledgerTurns === 0 ? null : `${sessionId}-a${ledgerTurns - 1}`;
 	const entries = [
-		...(fresh ? [{ type: "session", version: 6, id: sessionId, timestamp: at, cwd: resolve(taskCwd) }] : []),
+		...(fresh ? [{ type: "session", version: 7, id: sessionId, timestamp: at, cwd: resolve(taskCwd) }] : []),
 		{ kind: "message", turnId: user, parentTurnId: parent, timestamp: at, role: "user", payload: { text: prompt } },
 		{
 			kind: "message",

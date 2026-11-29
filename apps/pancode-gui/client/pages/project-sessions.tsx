@@ -49,7 +49,7 @@ export function SessionHistoryActions({
 	const rename = useRenameSession(client);
 	return (
 		<div className="taskpage__actions">
-			{editing ? (
+			{row.unreadable ? null : editing ? (
 				<InlineRename
 					value={summary?.name ?? ""}
 					initialDraft={draft ?? summary?.name ?? ""}
@@ -78,7 +78,7 @@ export function SessionHistoryActions({
 					{rename.isPending ? "Saving…" : "Rename"}
 				</button>
 			)}
-			{!row.open && summary?.endedAt ? (
+			{!row.open && (summary?.endedAt || (row.unreadable && !row.liveElsewhere)) ? (
 				<DeleteSession client={client} id={row.id} workspaceId={row.workspaceId} name={row.title} />
 			) : null}
 			{rename.error ? <p role="alert">{rename.error.message}</p> : null}
@@ -250,15 +250,17 @@ export function Sessions({ client }: { client: Client }) {
 							{inventory.shown.slice(0, page.limit).map((row) => {
 								const summary = saved.get(row.id);
 								const session = held.get(row.id);
-								const meta = [
-									session?.model ?? summary?.model,
-									summary?.messageCount == null
-										? null
-										: `${summary.messageCount.toLocaleString()} ${summary.messageCount === 1 ? "message" : "messages"}`,
-									row.liveElsewhere
-										? liveElsewhereLabel(row.liveElsewhere, formatTime(row.liveElsewhere.since))
-										: STATE_LABELS[row.state] || (row.open ? READY_LABEL : "Saved conversation"),
-								].filter(Boolean);
+								const meta = summary?.unreadable
+									? ["Unreadable", row.id, summary.unreadable.reason, summary.unreadable.path]
+									: [
+											session?.model ?? summary?.model,
+											summary?.messageCount == null
+												? null
+												: `${summary.messageCount.toLocaleString()} ${summary.messageCount === 1 ? "message" : "messages"}`,
+											row.liveElsewhere
+												? liveElsewhereLabel(row.liveElsewhere, formatTime(row.liveElsewhere.since))
+												: STATE_LABELS[row.state] || (row.open ? READY_LABEL : "Saved conversation"),
+										].filter(Boolean);
 								const body = (
 									<>
 										<span className="taskpage__glyph">
@@ -280,7 +282,7 @@ export function Sessions({ client }: { client: Client }) {
 								);
 								return (
 									<li key={row.id} className="taskpage__row">
-										{row.open || row.liveElsewhere ? (
+										{row.open || row.liveElsewhere || row.unreadable ? (
 											<Link to={`/sessions/${row.id}`} className="taskpage__main">
 												{body}
 											</Link>

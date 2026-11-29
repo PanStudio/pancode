@@ -14,7 +14,12 @@ import {
 	prepareHandoff,
 } from "../domains/session/handoff-service.js";
 import { sessionWithMissingCwd } from "../domains/session/history.js";
-import type { SessionContract, SessionEntry } from "../domains/session/index.js";
+import {
+	formatUnreadableSessionMessage,
+	type SessionContract,
+	type SessionEntry,
+	UnreadableSessionError,
+} from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
 import type { TUI } from "../engine/tui.js";
@@ -160,12 +165,25 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	 * gets the same #93 identity check and #107 active-path replay.
 	 */
 	async function resumeSession(session: SessionContract, sessionId: string, preResumeSessionId: string | null) {
+		const listed = session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
+		const unreadable = listed.unreadable.find((entry) => entry.id === sessionId);
+		if (unreadable) {
+			emitCommandNotice(
+				deps.getSlashNotice(),
+				"error",
+				"resume",
+				`cannot open session ${sessionId}: ${formatUnreadableSessionMessage(unreadable)} Staying on ${preResumeSessionId ?? "no session"}.`,
+			);
+			deps.refreshFooter();
+			deps.requestRender();
+			return;
+		}
 		// Two processes appending to one ledger corrupt it. Refuse only a session whose
 		// owner is still running; a crashed one never ended and must stay resumable (#420).
 		const target =
 			sessionId === preResumeSessionId
 				? undefined
-				: (session.history().find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
+				: (listed.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
 		const owner = target ? liveSessionOwner(target) : null;
 		if (owner && owner.pid !== process.pid) {
 			emitCommandNotice(
@@ -198,7 +216,9 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 					deps.getSlashNotice(),
 					"error",
 					"resume",
-					`could not switch to that session; staying on ${preResumeSessionId ?? "no session"}`,
+					error instanceof UnreadableSessionError
+						? `cannot open session ${sessionId}: ${error.message} Staying on ${preResumeSessionId ?? "no session"}.`
+						: `could not switch to that session; staying on ${preResumeSessionId ?? "no session"}`,
 				);
 				deps.refreshFooter();
 				deps.requestRender();
@@ -241,11 +261,23 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
 		if (target !== undefined) {
-			const match = resolveSessionTarget(session.history(), target);
+			const listed = session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
+			const match = resolveSessionTarget(listed.sessions, target);
 			// No selector lists a session whose directory is gone; its exact id still resumes it (C199).
 			const id = "id" in match ? match.id : sessionWithMissingCwd(target)?.id;
 			if (id !== undefined) {
 				void resumeSession(session, id, preResumeSessionId).then(() => probeResumedCwd(session, preResumeSessionId));
+				return;
+			}
+			const unreadable = listed.unreadable.find((entry) => entry.id === target);
+			if (unreadable) {
+				emitCommandNotice(
+					deps.getSlashNotice(),
+					"error",
+					"resume",
+					`cannot open session ${unreadable.id}: ${formatUnreadableSessionMessage(unreadable)}`,
+				);
+				deps.requestRender();
 				return;
 			}
 			if ("miss" in match) emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);

@@ -594,3 +594,112 @@ test("saved history redacts URL credentials in names and previews and reports th
 	assert.equal(second?.firstMessagePreview, "Inspect https://bob:[redacted]@db.internal/query");
 	assert.doesNotMatch(JSON.stringify(history), /supersecret|topsecret/);
 });
+
+test("GUI session list survives unreadable sessions across all failure classes and rejects opening them cleanly", {
+	timeout: 30000,
+}, async (t) => {
+	const h = await harness({});
+	t.after(h.close);
+	await mkdir(join(h.home.path, "unreadable-ws"));
+	const project = await realpath(join(h.home.path, "unreadable-ws"));
+	await seedHistory(h.home.path, project);
+	const ledger = join(h.home.path, "state", "sessions");
+	const [bucket = ""] = await readdir(ledger);
+	const seededMeta = JSON.parse(await readFile(join(ledger, bucket, "seeded-1", "meta.json"), "utf8")) as Record<
+		string,
+		unknown
+	>;
+	const add = async (id: string, metaText: string, lines?: unknown[]) => {
+		const dir = join(ledger, bucket, id);
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "meta.json"), metaText);
+		if (lines) await writeFile(join(dir, "current.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+	};
+	const header = (id: string) => ({
+		type: "session",
+		version: 7,
+		id,
+		timestamp: "2026-11-28T10:00:00.000Z",
+		cwd: project,
+	});
+	await add("bad-mc", JSON.stringify({ ...seededMeta, id: "bad-mc", endedAt: "2026-11-28T10:00:00.000Z" }), [
+		header("bad-mc"),
+		{
+			kind: "modelChange",
+			turnId: "m1",
+			parentTurnId: null,
+			timestamp: "2026-11-28T10:00:00.000Z",
+			provider: "p",
+			modelId: "m",
+			target: "OLD_SECRET_TARGET",
+		},
+	]);
+	await add("bad-ev", JSON.stringify({ ...seededMeta, id: "bad-ev", endedAt: "2026-11-28T10:00:00.000Z" }), [
+		header("bad-ev"),
+		{
+			kind: "contextEviction",
+			basis: "request-context",
+			turnId: "e1",
+			parentTurnId: null,
+			timestamp: "2026-11-28T10:00:00.000Z",
+			policyId: "p",
+			trigger: "pressure",
+			evicted: [],
+			tokensBefore: 10,
+			tokensAfter: 5,
+			pressureBefore: 0.8,
+			snapshotIdBefore: null,
+			anchor: {
+				tokens: 5,
+				sys: 1,
+				tools: 1,
+				route: { targetId: "OLD_ROUTE", runtimeId: "r", wireModelId: "m", modelKey: "k" },
+			},
+		},
+	]);
+	await add("bad-meta", "{ invalid json SECRET_META_VALUE");
+	await add(
+		"bad-ver",
+		JSON.stringify({ ...seededMeta, id: "bad-ver", sessionFormatVersion: 6, endedAt: "2026-11-28T10:00:00.000Z" }),
+	);
+
+	const workspace = await json(await h.post("/api/workspaces", { path: project }), routes.openWorkspace.response);
+	const response = await h.request(`/api/workspaces/${workspace.id}/sessions`);
+	assert.equal(response.status, 200, await response.clone().text());
+	const history = await json(response, routes.sessionHistory.response);
+	assert.ok(history.some((row) => row.id === "seeded-1" && row.unreadable === undefined));
+	for (const id of ["bad-mc", "bad-ev", "bad-meta", "bad-ver"]) {
+		const row = history.find((entry) => entry.id === id);
+		assert.ok(row?.unreadable, `${id} should be listed as unreadable`);
+		assert.ok(row.unreadable.path.includes(id));
+		assert.ok(row.unreadable.reason.length > 0);
+	}
+	assert.doesNotMatch(JSON.stringify(history), /OLD_SECRET_TARGET|OLD_ROUTE|SECRET_META_VALUE/);
+
+	const loadBad = await h.post("/api/sessions/bad-mc/load", { workspaceId: workspace.id });
+	assert.equal(loadBad.status, 409);
+	const loadProblem = await json(loadBad, Problem);
+	assert.match(loadProblem.detail, /invalid modelChange entry/u);
+	assert.match(loadProblem.detail, /pancode session remove bad-mc/u);
+	assert.deepEqual(await h.files.read("children"), [], "opening an unreadable session starts no ACP child");
+
+	const renameBad = await h.request("/api/sessions/bad-mc", {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json", "Idempotency-Key": "rename-bad" },
+		body: JSON.stringify({ label: "Nope", workspaceId: workspace.id }),
+	});
+	assert.equal(renameBad.status, 409);
+
+	const transcriptBad = await h.request(`/api/workspaces/${workspace.id}/sessions/bad-mc/transcript`);
+	assert.equal(transcriptBad.status, 409);
+
+	const acpMapped = acpProblem(
+		new AcpProtocolError("raw-secret", {
+			message: "raw-secret",
+			data: { _meta: { "pancode/error": { code: "session_unreadable" } } },
+		}),
+	).problem;
+	assert.equal(acpMapped.code, "conflict");
+	assert.doesNotMatch(acpMapped.detail, /raw-secret/);
+	assert.match(acpMapped.detail, /pancode session remove/u);
+});
