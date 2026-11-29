@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { SESSION_START_FACTS_MAX_CHARS, sessionStartFacts } from "../../src/domains/prompts/extension.js";
-import { nextStatusTimeout } from "../../src/domains/session/workspace/git-probe.js";
+import {
+	nextStatusTimeout,
+	probeGit,
+	probeGitAsync,
+	probeGitStatusAsync,
+} from "../../src/domains/session/workspace/git-probe.js";
 import { emptyWorkspaceSnapshot } from "../../src/domains/session/workspace/index.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -61,5 +69,60 @@ describe("polled git status budget", () => {
 		strictEqual(nextStatusTimeout(4000, true), 8000);
 		strictEqual(nextStatusTimeout(8000, true), 8000);
 		strictEqual(nextStatusTimeout(2000, false), 2000);
+	});
+});
+
+describe("workspace git probe", () => {
+	it("answers off the loop exactly as the synchronous probe does, with work tree and branch in one launch", async () => {
+		const env = await isolatePancodeEnv("pancode-git-probe-");
+		try {
+			const git = (cwd: string, ...args: string[]) =>
+				execFileSync("git", ["-c", "user.email=p@e", "-c", "user.name=p", ...args], { cwd, stdio: "ignore" });
+			const repo = join(env.dir, "repo");
+			mkdirSync(join(repo, "sub"), { recursive: true });
+			mkdirSync(join(repo, "ignored"));
+			git(repo, "init", "-q", "-b", "main");
+			writeFileSync(join(repo, ".gitignore"), "ignored/\n");
+			git(repo, "add", ".");
+			git(repo, "commit", "-q", "-m", "first");
+			writeFileSync(join(repo, "sub", "new.txt"), "x\n");
+			const detached = join(env.dir, "detached");
+			git(env.dir, "clone", "-q", repo, detached);
+			git(detached, "checkout", "-q", "--detach");
+			const empty = join(env.dir, "empty");
+			mkdirSync(empty);
+			git(empty, "init", "-q");
+			const plain = join(env.dir, "plain");
+			mkdirSync(plain);
+			const cases = {
+				branch: repo,
+				subdirectory: join(repo, "sub"),
+				ignored: join(repo, "ignored"),
+				gitDir: join(repo, ".git"),
+				detached,
+				noCommit: empty,
+				noRepository: plain,
+			};
+			const answers: Record<string, unknown> = {};
+			for (const [name, cwd] of Object.entries(cases)) {
+				const sync = probeGit(cwd);
+				deepStrictEqual(await probeGitAsync(cwd), sync, name);
+				const { ahead: _a, behind: _b, recentCommits: _c, ...status } = sync;
+				deepStrictEqual(await probeGitStatusAsync(cwd), status, name);
+				answers[name] = { isGit: sync.isGit, branch: sync.branch, detached: sync.detachedAt !== undefined };
+			}
+			// The fixtures reach every gate outcome, so the equality above is not vacuous.
+			deepStrictEqual(answers, {
+				branch: { isGit: true, branch: "main", detached: false },
+				subdirectory: { isGit: true, branch: "main", detached: false },
+				ignored: { isGit: false, branch: null, detached: false },
+				gitDir: { isGit: false, branch: null, detached: false },
+				detached: { isGit: true, branch: null, detached: true },
+				noCommit: { isGit: true, branch: null, detached: false },
+				noRepository: { isGit: false, branch: null, detached: false },
+			});
+		} finally {
+			env.restore();
+		}
 	});
 });

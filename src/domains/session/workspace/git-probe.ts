@@ -84,8 +84,11 @@ const EMPTY_STATUS_PROBE: GitStatusProbeResult = { isGit: false, branch: null, d
 const UNDETERMINED_PROBE: GitProbeResult = { ...EMPTY_PROBE, undetermined: true };
 const UNDETERMINED_STATUS_PROBE: GitStatusProbeResult = { ...EMPTY_STATUS_PROBE, undetermined: true };
 
-/** What a gate question got back: Git's answer, or nothing because it ran out of time. */
-type GateAnswer = { out: string | null; timedOut: boolean };
+/**
+ * What a gate question got back: Git's answer, or nothing because it ran out of time. `printed` is what Git wrote
+ * before it exited, whatever its status, for the one question that reads a failure's output.
+ */
+type GateAnswer = { out: string | null; timedOut: boolean; printed?: string };
 
 /**
  * Whether Git gave no answer at all: it ran out of time, or the process could not start (`EAGAIN`, `EMFILE`, `ENOMEM`
@@ -132,7 +135,11 @@ function askGit(cwd: string, args: string[], timeout: number): Promise<GateAnswe
 					resolve({ out: stdout.trim(), timedOut: false });
 					return;
 				}
-				resolve({ out: null, timedOut: (stopped && err.signal !== null) || timedOut(err) });
+				resolve({
+					out: null,
+					timedOut: (stopped && err.signal !== null) || timedOut(err),
+					printed: typeof stdout === "string" ? stdout.trim() : "",
+				});
 			});
 		} catch {
 			resolve({ out: null, timedOut: false });
@@ -243,31 +250,44 @@ export function probeGit(cwd: string): GitProbeResult {
 }
 
 /**
- * The full probe without blocking the event loop. Once Git confirms the exact
- * workspace is both inside a work tree and not ignored, the remaining five
- * subprocesses are independent and run concurrently.
+ * Whether the workspace is inside a work tree and, in the same launch, what HEAD names. Git prints the first answer
+ * before it tries the second, so a repository with no commit yet exits 128 having printed `true`: inside, no branch.
+ */
+const WORK_TREE_AND_BRANCH_ARGS = ["rev-parse", "--is-inside-work-tree", "--abbrev-ref", "HEAD"];
+
+/** Null outside a work tree (no repository, a bare one, inside `.git`); else the branch line, null when HEAD has none. */
+function workTreeAndBranch(answer: GateAnswer): { branch: string | null } | null {
+	const lines = (answer.out ?? answer.printed ?? "").split("\n");
+	if (lines[0]?.trim() !== "true") return null;
+	return { branch: answer.out === null ? null : (lines[1]?.trim() ?? null) };
+}
+
+/**
+ * The full probe without blocking the event loop. One launch answers whether
+ * the workspace is inside a work tree and its branch; then whether it is ignored
+ * and the other four facts are independent and run concurrently. An ignored
+ * workspace (rare) discards the facts; every other one saves two launches' worth
+ * of round trips on the session prompt's path.
  */
 export async function probeGitAsync(cwd: string): Promise<GitProbeResult> {
-	const inside = await gateAsync(cwd, ["rev-parse", "--is-inside-work-tree"]);
-	if (inside.timedOut) return UNDETERMINED_PROBE;
-	if (inside.out !== "true") return EMPTY_PROBE;
-	const ignored = await gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]);
-	if (ignored.timedOut) return UNDETERMINED_PROBE;
-	if (ignored.out !== null) return EMPTY_PROBE;
-	const [branch, status, aheadBehindRaw, log, remoteRaw] = await Promise.all([
-		gateAsync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
+	const asked = await gateAsync(cwd, WORK_TREE_AND_BRANCH_ARGS);
+	if (asked.timedOut) return UNDETERMINED_PROBE;
+	const head = workTreeAndBranch(asked);
+	if (head === null) return EMPTY_PROBE;
+	const [ignored, status, aheadBehindRaw, log, remoteRaw] = await Promise.all([
+		gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]),
 		gitOkAsync(cwd, ["status", "--porcelain", "--", "."]),
 		gitOkAsync(cwd, ["rev-list", "--left-right", "--count", "HEAD...@{u}"]),
 		gitOkAsync(cwd, ["log", "-5", "--format=%H%x09%s", "--", "."]),
 		gitOkAsync(cwd, ["remote", "get-url", "origin"]),
 	]);
-	// A branch question that ran out of time is unknown, not detached: the footer read `no Git branch` under load.
-	if (branch.timedOut) return UNDETERMINED_PROBE;
-	const detached = branch.out === "HEAD" ? detachedFrom(await gitOkAsync(cwd, DETACHED_SHA_ARGS)) : {};
+	if (ignored.timedOut) return UNDETERMINED_PROBE;
+	if (ignored.out !== null) return EMPTY_PROBE;
+	const detached = head.branch === "HEAD" ? detachedFrom(await gitOkAsync(cwd, DETACHED_SHA_ARGS)) : {};
 	const { ahead, behind } = aheadBehindFrom(aheadBehindRaw);
 	return {
 		isGit: true,
-		branch: branchFrom(branch.out),
+		branch: branchFrom(head.branch),
 		dirty: dirtyFrom(status),
 		ahead,
 		behind,

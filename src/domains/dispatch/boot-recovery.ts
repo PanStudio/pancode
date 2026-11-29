@@ -19,7 +19,7 @@
 
 import { readSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
-import { isGitRepository, recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
+import { recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
 import { gitCheckoutRoot } from "../../tools/task-worktree.js";
 import { recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
 import { allowedWorktreeParents, type WorktreeRootSetting } from "../../tools/worktree-root.js";
@@ -68,7 +68,11 @@ async function recoverWorktrees(
 	worktreeRootSetting: WorktreeRootSetting | undefined,
 	report: (line: string) => void,
 ): Promise<void> {
-	if (!isGitRepository(cwd)) return;
+	// Dispatch creates task worktrees under the checkout root, which a session started in a subdirectory is not. Git
+	// names a top level exactly where `--is-inside-work-tree` says true (not in a bare repository, inside .git or outside
+	// any checkout), so this one synchronous question at boot is also the repository gate.
+	const checkout = gitCheckoutRoot(cwd);
+	if (checkout === null) return;
 	try {
 		const pendingGate = readPendingGateDecisions();
 		const pendingCompeteGroups = new Set<string>();
@@ -105,9 +109,6 @@ async function recoverWorktrees(
 		report(`[dispatch] compete recovery failed closed: ${err instanceof Error ? err.message : String(err)}\n`);
 	}
 	try {
-		// Dispatch creates task worktrees under the checkout root, which a
-		// session started in a subdirectory is not.
-		const checkout = gitCheckoutRoot(cwd) ?? cwd;
 		// A configured absolute root is only known from settings; the disk and
 		// tmpfs locations are recognized whatever the settings say.
 		const recovery = recoverTaskWorktrees(
