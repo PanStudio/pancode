@@ -1200,7 +1200,7 @@
 				},
 				"tui-settings-models": {
 					"label": "Models",
-					"alt": "Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a target and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.",
+					"alt": "Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a connection and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.",
 					"caption": "Settings: the model answering you, under Models."
 				},
 				"tui-settings-workers": {
