@@ -83,6 +83,7 @@ export interface NotebookImageOutput {
 	/** 1-based, counting every cell, as `read` numbers them. */
 	cell: number;
 	cellId?: string;
+	/** 1-based among the cell's outputs, as the board's image locator counts them. */
 	output: number;
 	mimeType: string;
 }
@@ -121,7 +122,7 @@ export async function readNotebookCells(path: string): Promise<NotebookCells | n
 		onStartObject(depth) {
 			if (inCells && depth === 2) {
 				cellCount += 1;
-				cell = { number: cellCount, type: null, id: null, source: [], images: [], output: -1, mimeTypes: new Set() };
+				cell = { number: cellCount, type: null, id: null, source: [], images: [], output: 0, mimeTypes: new Set() };
 			} else if (inCell(depth) && depth === 4 && keys[3] === "outputs" && cell !== null) {
 				cell.output += 1;
 				cell.mimeTypes.clear();
@@ -192,7 +193,7 @@ export async function readNotebookCells(path: string): Promise<NotebookCells | n
 }
 
 /**
- * The image one notebook output holds, by 1-based cell number and output index, decoded from the notebook itself so
+ * The image one notebook output holds, by cell number and output index (both 1-based), decoded from the notebook itself so
  * the board never keeps a copy. The whole notebook is parsed on the caller's thread, so only the board pane's own
  * process calls it, never a session. Null when the notebook, the cell or an image in that output is missing.
  */
@@ -207,7 +208,7 @@ export async function notebookOutputImage(
 		const cells = isRecord(value) && Array.isArray(value.cells) ? value.cells : [];
 		const entry: unknown = cells[cell - 1];
 		const outputs = isRecord(entry) && Array.isArray(entry.outputs) ? entry.outputs : [];
-		const held: unknown = outputs[output];
+		const held: unknown = outputs[output - 1];
 		const data = isRecord(held) && isRecord(held.data) ? held.data : null;
 		const mimeType = data === null ? undefined : NOTEBOOK_IMAGE_TYPES.find((type) => data[type] !== undefined);
 		if (data === null || mimeType === undefined) return null;

@@ -132,7 +132,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	strictEqual(facts.turns, 2);
 	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
 	strictEqual(byPath.get("figure.png")?.madeBy, "plot.py");
-	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 0, mimeType: "image/png" });
+	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
 	const orders = facts.datasets.find((dataset) => dataset.path === "orders.csv");
 	ok(orders?.touches.includes("read"));
 	deepStrictEqual(orders?.profile?.columns, [
