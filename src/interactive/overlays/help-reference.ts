@@ -330,6 +330,7 @@ export function openHelpOverlay(
 						["pancode.status.toggle", "dashboard"],
 						["pancode.dispatchBoard.toggle", "workers"],
 						["pancode.files.toggle", "files"],
+						["pancode.board.toggle", "board"],
 						["pancode.message.interrupt", "send now"],
 						["pancode.queue.open", "queue"],
 						["pancode.editor.external", "external editor"],

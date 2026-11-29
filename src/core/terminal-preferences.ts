@@ -7,6 +7,8 @@ export function colorDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
 
 /** How many colors PanCode may paint with. `none` keeps bold, dim, underline and inverse only. */
 export type ColorDepth = "truecolor" | "256" | "16" | "none";
+/** What a pane's `--color-depth` accepts: the depths `colorDepth()` detects. */
+export const COLOR_DEPTHS: ReadonlyArray<ColorDepth> = ["truecolor", "256", "16", "none"];
 
 const SIXTEEN_COLOR_TERMS = new Set(["linux", "ansi", "xterm-color", "cons25"]);
 

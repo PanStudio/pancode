@@ -39,10 +39,7 @@ import {
 	runRow,
 } from "../core/run-row.js";
 import { renderCalls } from "../core/telemetry/render.js";
-import { terminalBackground } from "../core/terminal-background.js";
-import { type ColorDepth, colorDepth } from "../core/terminal-preferences.js";
-import { resolveRole, roleDimsWithoutColor, type SemanticRole } from "../core/theme-roles.js";
-import { sgrFor } from "../core/theme-sgr.js";
+import type { ColorDepth } from "../core/terminal-preferences.js";
 import { plainOutcomeLabel } from "../domains/dispatch/failure-headline.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui-primitives.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -62,6 +59,7 @@ import {
 	type WorkerCard,
 } from "./fleet-board-model.js";
 import type { fleetInspectionScope } from "./fleet-project-scope.js";
+import { createRolePaint, type RolePaint } from "./role-paint.js";
 
 /** Poll cadence, matching the monitor tool and the feed's coalescing window. */
 const POLL_MS = 250;
@@ -80,47 +78,6 @@ const SIDE_BY_SIDE_CELLS = 44;
 // Paint
 // ---------------------------------------------------------------------------
 
-/**
- * Semantic roles painted from the same palette the TUI uses, through core rather than the interactive theme, which
- * this process must not load. Every span closes exactly what it opened.
- */
-export interface BoardPaint {
-	fg(role: SemanticRole, text: string, bold?: boolean): string;
-	dim(text: string): string;
-}
-
-function createBoardPaint(depth: ColorDepth = colorDepth()): BoardPaint {
-	const background = terminalBackground();
-	const spans = new Map<string, { open: string; close: string }>();
-	const span = (role: SemanticRole, bold: boolean): { open: string; close: string } => {
-		const key = `${role}:${bold}`;
-		let found = spans.get(key);
-		if (found === undefined) {
-			const resolved = resolveRole(role);
-			const strong = bold || resolved.bold === true;
-			const dim = depth === "none" && !strong && roleDimsWithoutColor(role);
-			const color = sgrFor({ fg: resolved.color }, depth, background);
-			const intensityClose = (strong || dim) && !color.close.split(";").includes("22") ? "22" : "";
-			found = {
-				open: [strong ? "1" : "", dim ? "2" : "", color.open].filter((part) => part.length > 0).join(";"),
-				close: [color.close, intensityClose].filter((part) => part.length > 0).join(";"),
-			};
-			spans.set(key, found);
-		}
-		return found;
-	};
-	return {
-		fg(role, text, bold = false): string {
-			if (text.length === 0) return text;
-			const { open, close } = span(role, bold);
-			return open.length === 0 ? text : `\u001b[${open}m${text}\u001b[${close}m`;
-		},
-		dim(text): string {
-			return text.length > 0 ? `\u001b[2m${text}\u001b[22m` : text;
-		},
-	};
-}
-
 /** Worker-adjacent text crosses a trust boundary: one line, no control bytes, no secrets. */
 function clean(text: string): string {
 	return sanitizeCallTargetText(redactSecretString(text));
@@ -134,12 +91,12 @@ function cut(text: string, width: number): string {
 }
 
 /** The fact separator, padded. */
-function sep(paint: BoardPaint): string {
+function sep(paint: RolePaint): string {
 	return paint.fg("separator", ` ${GLYPH.sep} `);
 }
 
 /** Run row cells as text: each cell's lead unpainted, then its glyph and text in its role. */
-function paintCells(paint: BoardPaint, cells: readonly RunCell[], bold?: (cell: RunCell) => boolean): string {
+function paintCells(paint: RolePaint, cells: readonly RunCell[], bold?: (cell: RunCell) => boolean): string {
 	return cells
 		.map(
 			(cell) =>
@@ -149,7 +106,7 @@ function paintCells(paint: BoardPaint, cells: readonly RunCell[], bold?: (cell: 
 }
 
 /** A bracketed key cap and its word: `[Enter] open`. */
-function keyUnit(paint: BoardPaint, key: string, word: string): string {
+function keyUnit(paint: RolePaint, key: string, word: string): string {
 	return `${paint.fg("keyboardHint", `[${key}]`)} ${paint.fg("annotation", word)}`;
 }
 
@@ -158,7 +115,7 @@ function keyUnit(paint: BoardPaint, key: string, word: string): string {
  * left, where the guessable navigation keys sit, keeping the last unit's word (the way out); then whole units go from
  * the left, so `[q] hide` and `[Esc] back` are the last thing standing.
  */
-function keyRow(paint: BoardPaint, keys: ReadonlyArray<readonly [string, string]>, width: number): string {
+function keyRow(paint: RolePaint, keys: ReadonlyArray<readonly [string, string]>, width: number): string {
 	const units = (bare: number, from: number): string[] =>
 		keys
 			.slice(from)
@@ -362,7 +319,7 @@ function identityColumn(facts: readonly RunFacts[], width: number): number {
 }
 
 /** A card's second row: the reason of a failure, the phase then the task of a live run, the task of a finished one. */
-function secondRow(paint: BoardPaint, facts: RunFacts, state: RunState, width: number): string {
+function secondRow(paint: RolePaint, facts: RunFacts, state: RunState, width: number): string {
 	const room = width - SUB_INDENT.length;
 	let text: string;
 	if (state.kind === "error") text = paint.fg("error", facts.reason ?? state.word);
@@ -409,7 +366,7 @@ function wholeWordRow(facts: RunFacts, options: RunRowOptions, word: string | nu
  * on it; a taller card puts the state word on row one, the reason, phase or task on row two, telemetry on row three.
  */
 export function renderCard(
-	paint: BoardPaint,
+	paint: RolePaint,
 	card: WorkerCard,
 	width: number,
 	options: { selected: boolean; identityWidth: number },
@@ -463,7 +420,7 @@ function orderedCards(board: BoardModel): WorkerCard[] {
  * count and no word, so a narrow pane keeps a failure, a wait and a live run before its own name. At detailed tier,
  * the quiet tier word sits flush right when room remains.
  */
-function boardHeader(paint: BoardPaint, facts: readonly RunFacts[], width: number): string {
+function boardHeader(paint: RolePaint, facts: readonly RunFacts[], width: number): string {
 	const title = paint.fg("heading", "workers", true);
 	const policy = tierPolicy();
 	const withTierRight = (left: string): string => {
@@ -497,7 +454,7 @@ const EMPTY_BOARD = [
 
 /** The whole board screen, exactly `height` rows (fewer only when the terminal is tiny). */
 export function renderBoard(
-	paint: BoardPaint,
+	paint: RolePaint,
 	cards: readonly WorkerCard[],
 	view: BoardView,
 	width: number,
@@ -609,7 +566,7 @@ function wrapPrefixed(prefix: string, text: string, width: number, indent: numbe
 	return lines.map((line, index) => `${index === 0 ? prefix : " ".repeat(indent)}${line}`);
 }
 
-function outcomeMark(paint: BoardPaint, row: StreamRow): string {
+function outcomeMark(paint: RolePaint, row: StreamRow): string {
 	const took = row.durationMs === undefined ? "" : ` ${formatElapsed(row.durationMs)}`;
 	if (row.pending) return paint.fg("activity", ` ${GLYPH.ellipsis}`);
 	if (row.outcome === "error") return paint.fg("error", ` ${GLYPH.error} failed${took}`);
@@ -619,7 +576,7 @@ function outcomeMark(paint: BoardPaint, row: StreamRow): string {
 }
 
 /** One stream row as screen lines, its time offset in the left column. */
-function streamLines(paint: BoardPaint, row: StreamRow, startedAtMs: number, width: number): string[] {
+function streamLines(paint: RolePaint, row: StreamRow, startedAtMs: number, width: number): string[] {
 	const at = Date.parse(row.at);
 	const offset = paint.fg("metadata", formatOffset(Number.isFinite(at) ? at - startedAtMs : 0).padStart(6));
 	const prefixWidth = 9;
@@ -702,7 +659,7 @@ function contractWords(contract: string): string {
  * its tail to `seal unche…` and had no room for a refused call at all (bt-11); the least important fact now leaves
  * first, and the outcome is the only one ever cut.
  */
-export function verdictText(paint: BoardPaint, card: WorkerCard, width: number): string {
+export function verdictText(paint: RolePaint, card: WorkerCard, width: number): string {
 	const record = card.record;
 	if (record === null) {
 		const detail = card.ledgerDetail === undefined ? "run record unavailable" : clean(card.ledgerDetail);
@@ -768,7 +725,7 @@ interface DetailFact {
 }
 
 /** The fact block: label beside value from 44 cells, the label above its value under that (W1). */
-function factLines(paint: BoardPaint, facts: readonly DetailFact[], width: number): string[] {
+function factLines(paint: RolePaint, facts: readonly DetailFact[], width: number): string[] {
 	const stack = width < SIDE_BY_SIDE_CELLS;
 	const labelWidth = Math.max(...facts.map((fact) => visibleWidth(fact.cutLabel ?? fact.label)));
 	const indent = stack ? 3 : 1 + labelWidth + 2;
@@ -800,7 +757,7 @@ function factLines(paint: BoardPaint, facts: readonly DetailFact[], width: numbe
 }
 
 /** A section title on a rule: `answer ────`. */
-function sectionRule(paint: BoardPaint, title: string, width: number): string {
+function sectionRule(paint: RolePaint, title: string, width: number): string {
 	const fill = Math.max(0, width - visibleWidth(title) - 2);
 	return cut(` ${paint.fg("annotation", title)} ${paint.fg("divider", GLYPH.rule.repeat(fill))}`, width);
 }
@@ -808,7 +765,7 @@ function sectionRule(paint: BoardPaint, title: string, width: number): string {
 const LIST_ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+)/u;
 
 /** The answer as wrapped Markdown: list items hang under their marker, headings in the heading role. */
-function answerLines(paint: BoardPaint, answer: string, width: number): string[] {
+function answerLines(paint: RolePaint, answer: string, width: number): string[] {
 	const room = Math.max(1, width - 1);
 	const lines: string[] = [];
 	for (const raw of answer.split("\n")) {
@@ -835,7 +792,7 @@ function answerLines(paint: BoardPaint, answer: string, width: number): string[]
 }
 
 /** The pinned row: `[Esc] back · <state> <identity> · <elapsed>`. */
-function detailHeader(paint: BoardPaint, card: WorkerCard, width: number): string {
+function detailHeader(paint: RolePaint, card: WorkerCard, width: number): string {
 	const facts = runFacts(card);
 	const layout = runRow(facts, {
 		width: Number.MAX_SAFE_INTEGER,
@@ -853,7 +810,7 @@ function detailHeader(paint: BoardPaint, card: WorkerCard, width: number): strin
 
 /** The scroll region: the fact block, then the answer, or the stream while the run is live. */
 function detailBody(
-	paint: BoardPaint,
+	paint: RolePaint,
 	model: TakeoverModel,
 	view: TakeoverView,
 	width: number,
@@ -972,7 +929,7 @@ function detailBody(
 
 /** Run detail: the pinned identity row, the one scroll region, the key row. */
 export function renderTakeover(
-	paint: BoardPaint,
+	paint: RolePaint,
 	model: TakeoverModel | null,
 	view: TakeoverView,
 	width: number,
@@ -1051,7 +1008,7 @@ export async function runWorkersDashboard(options: WorkersDashboardOptions): Pro
 				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
 				.catch(() => "Copy failed: clipboard module did not load"),
 	});
-	const paint = createBoardPaint(options.colorDepth);
+	const paint = createRolePaint(options.colorDepth);
 	const source = options.source ?? createBoardSource();
 
 	let request: WatchRequest | null = readWatchRequest(options.selectionPath);

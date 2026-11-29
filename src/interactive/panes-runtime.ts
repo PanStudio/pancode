@@ -26,6 +26,8 @@ import { DOCK_SLOTS } from "../domains/panes/dock-controller.js";
 import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
 	PANES_PRESETS,
+	type PanesBoardController,
+	type PanesBoardResult,
 	type PanesCloseResult,
 	type PanesDockReport,
 	type PanesFilesResult,
@@ -125,6 +127,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const stateDir = deps.stateDir ?? pancodeStateDir;
 	let yaziController: PanesYaziController | null = null;
 	let watchController: PanesWatchController | null = null;
+	let boardController: PanesBoardController | null = null;
 	let nextPendingOpen = 0;
 	const pendingOpens = new Map<string, PanesInventoryEntry>();
 	const beginPendingOpen = (label: string): string => {
@@ -482,6 +485,31 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			watchController = controller;
 			return () => {
 				if (watchController === controller) watchController = null;
+			};
+		},
+
+		async board(action): Promise<PanesBoardResult> {
+			if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
+			if (boardController === null)
+				return { status: "unavailable", reason: "the board dock is not wired in this session" };
+			if (action === "toggle") return boardController.toggle();
+			if (action === "hide") {
+				return (await boardController.hide())
+					? { status: "hidden" }
+					: { status: "unavailable", reason: "the board dock is not open" };
+			}
+			if (action === "close") {
+				return (await boardController.close())
+					? { status: "closed" }
+					: { status: "unavailable", reason: "the board dock is not open" };
+			}
+			return boardController.show(action.view);
+		},
+
+		attachBoard(controller: PanesBoardController): () => void {
+			boardController = controller;
+			return () => {
+				if (boardController === controller) boardController = null;
 			};
 		},
 	};

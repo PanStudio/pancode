@@ -400,6 +400,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.panes.layout` | `off` | restart |
 | `interface.panes.inEditorTerminal` | `false` | restart; `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals |
 | `interface.panes.workers.ratio` | `0.34` | immediately on the next workers dock open |
+| `interface.panes.board.ratio` | `0.34` | immediately on the next board dock open |
 | `interface.panes.files.enabled` | `false` | immediately on the next files-pane open |
 | `interface.panes.files.mode` | `companion` | immediately on the next files-pane open |
 | `interface.panes.files.profile` | `managed` | immediately on the next files-pane open |

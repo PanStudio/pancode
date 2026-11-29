@@ -19,6 +19,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["auth login", "", "auth login [connection-or-runtime] [--api-key <value>] [--method browser|device]"],
 	["auth logout", "", "auth logout [connection-or-runtime]"],
 	["auth status", "", "auth status [connection-or-runtime] [--json]"],
+	["board view", "", "board view --watch <selection-file> [--dock-taps <file>] [--color-depth <depth>]"],
 	["claims compact", "", "claims compact [--prune-superseded-before <iso-date>] [--dry-run] [--json]"],
 	["claims export", "", "claims export [--check <id>] [--out <file>]"],
 	["claims import", "", "claims import <file> [--json]"],

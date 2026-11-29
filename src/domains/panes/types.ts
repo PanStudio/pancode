@@ -272,7 +272,7 @@ export interface MuxSelfReport {
  * doubles as the pane's `role` metadata token so a restarted session can adopt
  * a surviving viewer pane by scanning one snapshot.
  */
-export type MuxPanePurpose = "watch" | "utility" | "extension";
+export type MuxPanePurpose = "watch" | "board" | "utility" | "extension";
 
 /** One pane PanCode created and therefore may act on. */
 export interface MuxPaneRecord {

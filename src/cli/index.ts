@@ -541,6 +541,14 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
 	["programs", async (subArgs) => (await import("./programs.js")).runProgramsCommand(subArgs)],
 	["interop", async (subArgs) => (await import("./interop.js")).runInteropCommand(subArgs)],
 	["panes", async (subArgs) => (await import("./panes.js")).runPanesCommand(subArgs)],
+	[
+		"board",
+		async (subArgs) => {
+			if (subArgs[0] === "view") return (await import("./board-view.js")).runBoardView(subArgs.slice(1));
+			process.stderr.write("usage: pancode board view --watch <selection-file> [--dock-taps <file>]\n");
+			return 2;
+		},
+	],
 	["doctor", async (subArgs) => (await import("./doctor.js")).runDoctorCommand(subArgs)],
 	["paths", async (subArgs) => (await import("./paths.js")).runPathsCommand(subArgs)],
 	// Hidden: the installers' closing message.

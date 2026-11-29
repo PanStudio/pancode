@@ -192,6 +192,7 @@ type SlashCommandVariant =
 	| { kind: "panes-peers" }
 	/** `/files`: toggle the files pane; `hide` parks it with Yazi running; `close` ends it; `pick` borrows it for one selection. */
 	| { kind: "files"; action: "toggle" | "open" | "hide" | "close" | "pick" }
+	| { kind: "board"; action: "toggle" | "hide" | "close" | { view: string } }
 	| { kind: "thinking-set"; level: string }
 	| { kind: "thinking-picker" }
 	| { kind: "model" }

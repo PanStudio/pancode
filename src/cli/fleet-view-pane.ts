@@ -32,8 +32,6 @@ import { DETAIL_MAX_WIDTH, sanitizeBounded, TRANSCRIPT_LIMIT, truncatePlain } fr
 
 /** The watch selection file under the state root; mirrors watchSelectionPath in src/interactive/watch-pane.ts. */
 const WATCH_SELECTION_FILE = "watch-selection";
-/** What `--color-depth` accepts: the depths `colorDepth()` detects. */
-export const COLOR_DEPTHS: ReadonlyArray<ColorDepth> = ["truecolor", "256", "16", "none"];
 export const PANE_DEFAULT_WIDTH = 40;
 /** Header, rule, rule and status around the event rows. */
 export const PANE_CHROME_ROWS = 4;

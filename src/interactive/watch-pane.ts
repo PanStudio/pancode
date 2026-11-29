@@ -72,6 +72,8 @@ export interface WatchPaneDeps {
 	dirs?: Readonly<PancodeDirs>;
 	/** Command override for tests; production runs this install's own CLI. */
 	command?: (selectionPath: string, dirs: Readonly<PancodeDirs>, tapPath: string | null) => ReadonlyArray<string>;
+	/** The board dock leaves the right-hand column it shares with this one; false when it would not. */
+	yieldSlot?: () => Promise<boolean>;
 	/** Notified whenever the watch pane opens, shows, hides, or closes so PanCode can slim or restore its Fleet band. */
 	onVisibilityChange?: (visible: boolean) => void;
 	writeFile?: (path: string, content: string) => void;
@@ -238,8 +240,11 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 		return `cannot open the watch pane (${details.join(", ")}): ${failure.message || "no failure message was supplied by the pane host"}`;
 	};
 
+	const yieldRefusal = "the board dock did not leave the right-hand column";
+
 	/** Open a new dock, the board or a takeover already requested. */
 	const openNew = async (): Promise<{ ref: MuxPaneRef } | { reason: string }> => {
+		if (deps.yieldSlot && !(await deps.yieldSlot())) return { reason: yieldRefusal };
 		let reason =
 			"cannot open the watch pane: no failure reason was supplied by the pane host; check /panes before trying again";
 		const opened = await openPane((failure) => {
@@ -249,6 +254,7 @@ export function createWatchPaneController(deps: WatchPaneDeps): PanesWatchContro
 	};
 
 	const showParked = async (): Promise<string | null> => {
+		if (deps.yieldSlot && !(await deps.yieldSlot())) return yieldRefusal;
 		let reason: string | null = null;
 		const shown = await deps.mux.showDock("workers", {
 			onFailure: (failure) => {

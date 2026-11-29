@@ -15,7 +15,7 @@ import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { TuiAltScreen } from "../../engine/tui.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
-import { pressFilesKey } from "../interactive-dock-keys.js";
+import { pressBoardKey, pressFilesKey } from "../interactive-dock-keys.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
@@ -74,6 +74,10 @@ export function createAppInput(scope: ApplicationScope) {
 		pressWorkersKey,
 		cycleOutputStyle,
 		detachWorkersDockKey,
+		boardDock,
+		detachBoardDock,
+		detachBoardDockKey,
+		stopBoardTurnWatch,
 		watchSelectedDispatch,
 		followBoardSelection,
 		interactiveSubscriptions,
@@ -222,6 +226,7 @@ export function createAppInput(scope: ApplicationScope) {
 			backgroundActiveDispatch,
 			toggleFilesPane: () => pressFilesKey(deps, notify, dockKeys, "composer"),
 			toggleWorkersDock: () => pressWorkersKey("composer"),
+			toggleBoard: () => pressBoardKey(deps, notify, dockKeys, "composer"),
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -319,6 +324,10 @@ export function createAppInput(scope: ApplicationScope) {
 				detachWorkersDockKey?.();
 				detachWatchPane?.();
 				watchPane?.dispose();
+				detachBoardDockKey?.();
+				detachBoardDock?.();
+				for (const stop of stopBoardTurnWatch) stop();
+				boardDock?.dispose();
 				muxBridge?.dispose();
 				peerInbox?.dispose();
 				attachController.dispose();

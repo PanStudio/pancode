@@ -56,7 +56,7 @@ export function logsViewerCommand(runId: string, options: ViewerCommandOptions =
 }
 
 function viewerCommand(
-	command: "fleet" | "extensions",
+	command: "fleet" | "extensions" | "board",
 	target: ReadonlyArray<string>,
 	options: ViewerCommandOptions,
 ): ReadonlyArray<string> {
@@ -87,4 +87,19 @@ function viewerCommand(
 /** The host-rendered extension dock, pinned to this installation and layout. */
 export function extensionViewerCommand(frameFile: string, options: ViewerCommandOptions = {}): ReadonlyArray<string> {
 	return viewerCommand("extensions", ["--watch", frameFile], options);
+}
+
+/**
+ * The board dock: draws the documents PanCode writes and follows the selection file. It reads no state root of its
+ * own, so no layout rides on argv; the color depth does, for the reason `watchViewerCommand` gives.
+ */
+export function boardViewerCommand(
+	selectionPath: string,
+	options: Omit<ViewerCommandOptions, "dirs"> = {},
+): ReadonlyArray<string> {
+	return viewerCommand(
+		"board",
+		["--watch", selectionPath, ...(options.colorDepth === undefined ? [] : ["--color-depth", options.colorDepth])],
+		options,
+	);
 }

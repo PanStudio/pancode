@@ -608,12 +608,12 @@ const CONTENT_PARTS = {
 			{
 				label: "Startup layout",
 				controlPath: "interface.panes.layout",
-				hint: "off | workers | cockpit",
+				hint: "off | workers | board | cockpit",
 				run: async (io) => {
 					await askChoice(
 						io,
 						"Startup layout",
-						["off", "workers", "cockpit"],
+						["off", "workers", "board", "cockpit"],
 						readSettings().interface.panes.layout,
 						(value) => {
 							updateSettings((draft) => {

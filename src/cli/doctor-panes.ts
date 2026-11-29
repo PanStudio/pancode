@@ -137,7 +137,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 			layoutRow = {
 				ok: true,
 				name: "panes layout",
-				detail: `${panes.layout} at boot (workers dock ${(panes.workers.ratio * 100).toFixed(0)}%, files dock ${(panes.files.ratio * 100).toFixed(0)}%${inactive})`,
+				detail: `${panes.layout} at boot (workers dock ${(panes.workers.ratio * 100).toFixed(0)}%, board dock ${(panes.board.ratio * 100).toFixed(0)}%, files dock ${(panes.files.ratio * 100).toFixed(0)}%${inactive})`,
 			};
 		}
 	} catch {
