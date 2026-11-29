@@ -111,6 +111,6 @@ A telemetry scope's journal is hash chained line by line, and closing the scope 
 
 Session format admission runs before every resume:
 
-1. **Check**: `src/domains/session/format-version.ts:checkSessionFormatVersion` reads the recorded `sessionFormatVersion`.
-2. **Accepted version**: This build reads version 7 only. A version above 7 is refused with upgrade guidance; any other value, a missing field included, is refused with guidance to remove the session directory.
+1. **Check**: `src/engine/session.ts:readSessionMetaFile` validates `meta.json` (including `sessionFormatVersion` and `pancodeVersion`) for both listing and opening.
+2. **Accepted version**: This build reads version 7 only. A version above 7 is refused with upgrade guidance; any other value, a missing field included, is refused with `pancode session remove <id>`.
 3. **No rewrite**: An admitted session's `meta.json`, `current.jsonl` and `tree.json` are read as they stand.

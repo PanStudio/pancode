@@ -662,6 +662,12 @@ test("GUI session list survives unreadable sessions across all failure classes a
 		"bad-ver",
 		JSON.stringify({ ...seededMeta, id: "bad-ver", sessionFormatVersion: 6, endedAt: "2026-11-28T10:00:00.000Z" }),
 	);
+	const { pancodeVersion: _pv, ...withoutPv } = seededMeta;
+	await add(
+		"bad-no-pv",
+		JSON.stringify({ ...withoutPv, id: "bad-no-pv", clioCoderVersion: "0.8.5-dev", endedAt: "2026-11-28T10:00:00.000Z" }),
+		[header("bad-no-pv")],
+	);
 
 	const workspace = await json(await h.post("/api/workspaces", { path: project }), routes.openWorkspace.response);
 	const readSpy = t.mock.method(h.reads, "call");
@@ -674,12 +680,16 @@ test("GUI session list survives unreadable sessions across all failure classes a
 	);
 	const history = await json(response, routes.sessionHistory.response);
 	assert.ok(history.some((row) => row.id === "seeded-1" && row.unreadable === undefined));
-	for (const id of ["bad-mc", "bad-ev", "bad-meta", "bad-ver"]) {
+	for (const id of ["bad-mc", "bad-ev", "bad-meta", "bad-ver", "bad-no-pv"]) {
 		const row = history.find((entry) => entry.id === id);
 		assert.ok(row?.unreadable, `${id} should be listed as unreadable`);
 		assert.ok(row.unreadable.path.includes(id));
 		assert.ok(row.unreadable.reason.length > 0);
 	}
+	assert.equal(
+		history.find((entry) => entry.id === "bad-no-pv")?.unreadable?.reason,
+		"session metadata has no PanCode version",
+	);
 	assert.doesNotMatch(JSON.stringify(history), /OLD_SECRET_TARGET|OLD_ROUTE|SECRET_META_VALUE/);
 
 	const loadBad = await h.post("/api/sessions/bad-mc/load", { workspaceId: workspace.id });
@@ -687,6 +697,11 @@ test("GUI session list survives unreadable sessions across all failure classes a
 	const loadProblem = await json(loadBad, Problem);
 	assert.match(loadProblem.detail, /invalid modelChange entry/u);
 	assert.match(loadProblem.detail, /pancode session remove bad-mc/u);
+	const loadNoPv = await h.post("/api/sessions/bad-no-pv/load", { workspaceId: workspace.id });
+	assert.equal(loadNoPv.status, 409);
+	const loadNoPvProblem = await json(loadNoPv, Problem);
+	assert.match(loadNoPvProblem.detail, /session metadata has no PanCode version/u);
+	assert.match(loadNoPvProblem.detail, /pancode session remove bad-no-pv/u);
 	assert.deepEqual(await h.files.read("children"), [], "opening an unreadable session starts no ACP child");
 
 	const renameBad = await h.request("/api/sessions/bad-mc", {

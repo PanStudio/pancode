@@ -8,8 +8,31 @@ import { pancodeStateDir } from "../../src/core/xdg.js";
 import { sessionStartFacts } from "../../src/domains/prompts/extension.js";
 import { latestPriorSession } from "../../src/domains/session/history.js";
 import { emptyWorkspaceSnapshot } from "../../src/domains/session/workspace/index.js";
-import { cwdHash } from "../../src/engine/session.js";
+import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+function sessionMetaJson(
+	id: string,
+	cwd: string,
+	createdAt: string,
+	endedAt: string | null,
+	extra: Record<string, unknown> = {},
+): string {
+	return JSON.stringify({
+		id,
+		cwd,
+		cwdHash: cwdHash(cwd),
+		createdAt,
+		endedAt,
+		pancodeVersion: "0.9.2",
+		sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+		...extra,
+	});
+}
+
+function sessionHeader(id: string, cwd: string, timestamp: string) {
+	return { type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp, cwd };
+}
 
 it("selects a recent closed session with two operator turns, excluding fork ancestors", async () => {
 	const env = await isolatePancodeEnv("pancode-prior-session-");
@@ -23,16 +46,10 @@ it("selects a recent closed session with two operator turns, excluding fork ance
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(
 				join(dir, "meta.json"),
-				JSON.stringify({
-					id,
-					cwd,
-					parentSessionId: parent,
-					createdAt: at(30),
-					endedAt: id === "current" ? null : at(minutesAgo),
-				}),
+				sessionMetaJson(id, cwd, at(30), id === "current" ? null : at(minutesAgo), { parentSessionId: parent }),
 			);
 			const entries = [
-				{ type: "session", version: 6, id, timestamp: at(30), cwd },
+				sessionHeader(id, cwd, at(30)),
 				...Array.from({ length: count }, (_, index) => ({
 					kind: "message",
 					turnId: `${id}-${index}`,
@@ -76,17 +93,20 @@ it("redacts secret-shaped text the prior-session line quotes from another sessio
 		mkdirSync(dir, { recursive: true });
 		const now = Date.now();
 		const at = new Date(now - 60_000).toISOString();
-		writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: "earlier", cwd, createdAt: at, endedAt: at }));
+		writeFileSync(join(dir, "meta.json"), sessionMetaJson("earlier", cwd, at, at));
 		// Built from parts so secret scanners do not read the AWS documentation example key as a leak.
 		const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
-		const turns = [0, 1].map((index) => ({
-			kind: "message",
-			turnId: `t${index}`,
-			parentTurnId: null,
-			timestamp: at,
-			role: "user",
-			payload: { text: `use ${awsKey}, MY_API_KEY=hunter2value, --token tokenvalue1 PASSWD=abc123` },
-		}));
+		const turns = [
+			sessionHeader("earlier", cwd, at),
+			...[0, 1].map((index) => ({
+				kind: "message",
+				turnId: `t${index}`,
+				parentTurnId: null,
+				timestamp: at,
+				role: "user",
+				payload: { text: `use ${awsKey}, MY_API_KEY=hunter2value, --token tokenvalue1 PASSWD=abc123` },
+			})),
+		];
 		writeFileSync(join(dir, "current.jsonl"), `${turns.map((turn) => JSON.stringify(turn)).join("\n")}\n`);
 		const facts = sessionStartFacts(cwd, "current", now, emptyWorkspaceSnapshot(cwd)).join("\n");
 		match(facts, /Last recorded session here/);
@@ -104,9 +124,10 @@ it("a session recorded with memory off offers its id and time, never its words",
 		mkdirSync(dir, { recursive: true });
 		const now = Date.now();
 		const at = new Date(now - 60_000).toISOString();
-		writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: "unrecorded", cwd, createdAt: at, endedAt: at }));
+		writeFileSync(join(dir, "meta.json"), sessionMetaJson("unrecorded", cwd, at, at));
 		const base = { parentTurnId: null, timestamp: at };
 		const entries = [
+			sessionHeader("unrecorded", cwd, at),
 			{ ...base, kind: "custom", turnId: "m1", customType: "pancode_memory_off", data: {} },
 			{ ...base, kind: "message", turnId: "u1", role: "user", payload: { text: "first prompt words" } },
 			{ ...base, kind: "message", turnId: "u2", role: "user", payload: { text: "second prompt" } },
@@ -128,9 +149,10 @@ it("a session holding an information-flow restriction offers its id and time, ne
 		mkdirSync(dir, { recursive: true });
 		const now = Date.now();
 		const at = new Date(now - 60_000).toISOString();
-		writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: "labeled", cwd, createdAt: at, endedAt: at }));
+		writeFileSync(join(dir, "meta.json"), sessionMetaJson("labeled", cwd, at, at));
 		const base = { parentTurnId: null, timestamp: at };
 		const entries = [
+			sessionHeader("labeled", cwd, at),
 			{ ...base, kind: "message", turnId: "u1", role: "user", payload: { text: "first prompt words" } },
 			{ ...base, kind: "custom", turnId: "f1", customType: "pancode_flow_restrictions", data: { set: {} } },
 			{ ...base, kind: "sessionInfo", turnId: "n1", name: "name after the read" },
@@ -157,26 +179,23 @@ it("skips a newer unreadable session and still finds the previous readable sessi
 		const goodDir = join(root, "older-readable");
 		mkdirSync(badDir, { recursive: true });
 		mkdirSync(goodDir, { recursive: true });
-		writeFileSync(
-			join(badDir, "meta.json"),
-			JSON.stringify({ id: "newer-unreadable", cwd, createdAt: newer, endedAt: newer }),
-		);
+		writeFileSync(join(badDir, "meta.json"), sessionMetaJson("newer-unreadable", cwd, newer, newer));
 		writeFileSync(
 			join(badDir, "current.jsonl"),
-			`${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: newer, provider: "p", modelId: "m", target: "old" })}\n`,
+			`${JSON.stringify(sessionHeader("newer-unreadable", cwd, newer))}\n${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: newer, provider: "p", modelId: "m", target: "old" })}\n`,
 		);
-		writeFileSync(
-			join(goodDir, "meta.json"),
-			JSON.stringify({ id: "older-readable", cwd, createdAt: older, endedAt: older }),
-		);
-		const goodTurns = [0, 1].map((index) => ({
-			kind: "message",
-			turnId: `g-${index}`,
-			parentTurnId: null,
-			timestamp: older,
-			role: "user",
-			payload: { text: `readable prompt ${index}` },
-		}));
+		writeFileSync(join(goodDir, "meta.json"), sessionMetaJson("older-readable", cwd, older, older));
+		const goodTurns = [
+			sessionHeader("older-readable", cwd, older),
+			...[0, 1].map((index) => ({
+				kind: "message",
+				turnId: `g-${index}`,
+				parentTurnId: null,
+				timestamp: older,
+				role: "user",
+				payload: { text: `readable prompt ${index}` },
+			})),
+		];
 		writeFileSync(join(goodDir, "current.jsonl"), `${goodTurns.map((turn) => JSON.stringify(turn)).join("\n")}\n`);
 		strictEqual(latestPriorSession(cwd, "current", now)?.id, "older-readable");
 	} finally {

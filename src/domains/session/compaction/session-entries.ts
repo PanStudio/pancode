@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename, dirname } from "node:path";
+import { UnreadableSessionError } from "../../../engine/session.js";
 import { isSessionEntry, SESSION_ENTRY_KINDS, type SessionEntry } from "../entries.js";
 
 const SAFE_SESSION_ID = /^[\w-]{1,128}$/u;
-
-/** Structured error for a session whose metadata or ledger this build cannot read. */
-export class UnreadableSessionError extends Error {
-	constructor(
-		readonly path: string,
-		readonly reason: string,
-		message: string,
-	) {
-		super(message);
-		this.name = "UnreadableSessionError";
-	}
-}
 
 function sessionIdFromLedgerPath(filePath: string): string | null {
 	const file = basename(filePath);
@@ -44,17 +33,6 @@ export function formatUnreadableSessionEntryError(filePath: string, raw: unknown
 	return `${unreadableSessionEntryReason(raw)}: ${filePath}. Remove it with \`${removeCommand}\`.`;
 }
 
-/** Full operator-facing refusal message for an unreadable session record, naming its path and working remedy. */
-export function formatUnreadableSessionMessage(entry: { id: string; path: string; reason: string }): string {
-	if (/newer PanCode/u.test(entry.reason)) {
-		return `${entry.reason}: ${entry.path}. Upgrade PanCode to resume this session.`;
-	}
-	const removeCommand = SAFE_SESSION_ID.test(entry.id)
-		? `pancode session remove ${entry.id}`
-		: "pancode session remove <id>";
-	return `${entry.reason}: ${entry.path}. Remove it with \`${removeCommand}\`.`;
-}
-
 /**
  * Validate session ledger records and return the structured entry sequence.
  * The session header is removed by engine readers before this collector runs.
@@ -64,13 +42,15 @@ export function collectSessionEntries(
 	filePath: string,
 	sessionId?: string,
 ): SessionEntry[] {
+	const resolvedId = sessionId ?? sessionIdFromLedgerPath(filePath) ?? undefined;
 	const out: SessionEntry[] = [];
 	for (const raw of turns) {
 		if (!isSessionEntry(raw)) {
 			throw new UnreadableSessionError(
 				filePath,
 				unreadableSessionEntryReason(raw),
-				formatUnreadableSessionEntryError(filePath, raw, sessionId),
+				formatUnreadableSessionEntryError(filePath, raw, resolvedId),
+				resolvedId,
 			);
 		}
 		out.push(raw);

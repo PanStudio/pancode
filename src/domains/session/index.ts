@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+export { formatUnreadableSessionMessage, UnreadableSessionError } from "../../engine/session.js";
 export { liveSessionView } from "../../lib/heartbeat/heartbeat.js";
 export { SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 export {
@@ -23,7 +24,6 @@ export {
 	stripEchoedExactFacts,
 } from "./compaction/exact-facts.js";
 export { noteSummaryUsage } from "./compaction/reasoning-share.js";
-export { formatUnreadableSessionMessage, UnreadableSessionError } from "./compaction/session-entries.js";
 export { summaryOutputBudget, summaryOutputForRoom, summaryRoomTokens } from "./compaction/summary-output.js";
 export { readCompactionSystemPrompt } from "./compaction/system-prompt.js";
 export {

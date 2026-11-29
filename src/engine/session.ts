@@ -44,14 +44,14 @@ import {
 	writeSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { type BuildStamp, readBuildStamp } from "../core/build-info.js";
 import { cwdHash } from "../core/cwd-hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { readPancodeVersion } from "../core/package-root.js";
 import { processBirthToken } from "../core/process-identity.js";
-import { assertSafeId } from "../core/safe-id.js";
+import { assertSafeId, isSafeId } from "../core/safe-id.js";
 import { fsyncDirectory, safeResourceWrite } from "../core/safe-resource-write.js";
 import { pancodeStateDir, stateRootRemoved } from "../core/xdg.js";
 
@@ -557,20 +557,96 @@ function sessionHeaderFromMeta(
 	return header;
 }
 
-/** The ledger's first record, when it is a header of the current format. Anything else is not a ledger this build wrote. */
-function currentSessionHeader(entries: ReadonlyArray<unknown>, path: string): PancodeSessionJsonlHeader {
+const SAFE_REMEDY_SESSION_ID = /^[\w-]{1,128}$/u;
+
+/** Structured error for a session whose metadata or ledger this build cannot read. */
+export class UnreadableSessionError extends Error {
+	constructor(
+		readonly path: string,
+		readonly reason: string,
+		message: string,
+		readonly sessionId?: string,
+	) {
+		super(message);
+		this.name = "UnreadableSessionError";
+	}
+}
+
+/** Full operator-facing refusal message for an unreadable session record, naming its path and working remedy. */
+export function formatUnreadableSessionMessage(entry: { id: string; path: string; reason: string }): string {
+	if (/newer PanCode/u.test(entry.reason)) {
+		return `${entry.reason}: ${entry.path}. Upgrade PanCode to resume this session.`;
+	}
+	const removeCommand = SAFE_REMEDY_SESSION_ID.test(entry.id)
+		? `pancode session remove ${entry.id}`
+		: "pancode session remove <id>";
+	return `${entry.reason}: ${entry.path}. Remove it with \`${removeCommand}\`.`;
+}
+
+function sessionIdFromRecordPath(filePath: string): string | null {
+	const file = basename(filePath);
+	if (file !== "meta.json" && file !== "current.jsonl" && file !== "current.jsonl.tmp") return null;
+	const id = basename(dirname(filePath));
+	return SAFE_REMEDY_SESSION_ID.test(id) ? id : null;
+}
+
+function formatVersionValue(version: unknown): string {
+	if (version === undefined) return "none";
+	if (typeof version === "number" && Number.isFinite(version)) return String(version);
+	return "invalid";
+}
+
+/** Fixed-category reason and full message when a session's format version is not readable by this build. */
+function sessionFormatVersionIssue(
+	meta: { id?: unknown; sessionFormatVersion?: unknown },
+	sessionPath: string,
+): { reason: string; message: string; newer: boolean } | null {
+	const version: unknown = meta.sessionFormatVersion;
+	if (version === CURRENT_SESSION_FORMAT_VERSION) return null;
+	const id = typeof meta.id === "string" ? meta.id : (sessionIdFromRecordPath(sessionPath) ?? "<id>");
+	if (typeof version === "number" && Number.isFinite(version) && version > CURRENT_SESSION_FORMAT_VERSION) {
+		const reason = `session was written by a newer PanCode (format version ${version}, this build reads version ${CURRENT_SESSION_FORMAT_VERSION})`;
+		return {
+			reason,
+			message: formatUnreadableSessionMessage({ id, path: sessionPath, reason }),
+			newer: true,
+		};
+	}
+	const reason = `session metadata has an unsupported format version (expected ${CURRENT_SESSION_FORMAT_VERSION}, got ${formatVersionValue(version)})`;
+	return {
+		reason,
+		message: formatUnreadableSessionMessage({ id, path: sessionPath, reason }),
+		newer: false,
+	};
+}
+
+/** Fixed-category reason and full message when a ledger's session header is missing or declares another format version. */
+export function sessionHeaderIssue(
+	entries: ReadonlyArray<unknown>,
+	path: string,
+	sessionId?: string,
+): { reason: string; message: string; newer: boolean } | null {
 	const first = entries[0];
+	const id = sessionId ?? sessionIdFromRecordPath(path) ?? "<id>";
 	if (!isSessionJsonlHeader(first)) {
-		throw new Error(
-			`session ledger has no session header: ${path}. Remove the session directory to start a new session.`,
-		);
+		const reason = "session ledger has no session header";
+		return { reason, message: formatUnreadableSessionMessage({ id, path, reason }), newer: false };
 	}
 	if (first.version !== CURRENT_SESSION_FORMAT_VERSION) {
-		throw new Error(
-			`session ledger header declares format version ${first.version}, this build reads version ${CURRENT_SESSION_FORMAT_VERSION}: ${path}.`,
-		);
+		return sessionFormatVersionIssue({ id, sessionFormatVersion: first.version }, path);
 	}
-	return first;
+	return null;
+}
+
+/** The ledger's first record, when it is a header of the current format. Anything else is not a ledger this build wrote. */
+function currentSessionHeader(
+	entries: ReadonlyArray<unknown>,
+	path: string,
+	sessionId?: string,
+): PancodeSessionJsonlHeader {
+	const issue = sessionHeaderIssue(entries, path, sessionId);
+	if (issue !== null) throw new UnreadableSessionError(path, issue.reason, issue.message, sessionId);
+	return entries[0] as PancodeSessionJsonlHeader;
 }
 
 function ensureSessionHeader(
@@ -626,13 +702,96 @@ function buildMeta(input: { cwd: string; model?: string | null; connection?: str
 	};
 }
 
-function readMetaFile(path: string): PancodeSessionMeta {
-	const raw = readFileSync(path, "utf8");
-	const parsed = JSON.parse(raw) as Record<string, unknown>;
-	if (typeof parsed.pancodeVersion !== "string" || parsed.pancodeVersion.length === 0) {
-		throw new Error(`session metadata has no PanCode version: ${path}`);
+export type SessionMetaReadResult =
+	| { readonly ok: true; readonly meta: PancodeSessionMeta }
+	| {
+			readonly ok: false;
+			readonly id: string;
+			readonly path: string;
+			readonly reason: string;
+			readonly message: string;
+			readonly newer: boolean;
+			readonly partial: Partial<PancodeSessionMeta> | null;
+	  };
+
+function unreadableMeta(
+	id: string,
+	path: string,
+	reason: string,
+	partial: Partial<PancodeSessionMeta> | null,
+): SessionMetaReadResult {
+	return {
+		ok: false,
+		id,
+		path,
+		reason,
+		message: formatUnreadableSessionMessage({ id, path, reason }),
+		newer: false,
+		partial,
+	};
+}
+
+/**
+ * Single authority for validating a session's `meta.json` across both listing and opening.
+ * Every failure produces a fixed-category non-secret reason and operator remedy.
+ */
+export function readSessionMetaFile(metaPath: string, fallbackId?: string): SessionMetaReadResult {
+	const defaultId = fallbackId ?? sessionIdFromRecordPath(metaPath) ?? basename(dirname(metaPath));
+	let raw: string;
+	try {
+		raw = readFileSync(metaPath, "utf8");
+	} catch {
+		return unreadableMeta(defaultId, metaPath, "session metadata could not be read", null);
 	}
-	return parsed as unknown as PancodeSessionMeta;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw) as unknown;
+	} catch {
+		return unreadableMeta(defaultId, metaPath, "session metadata is malformed", null);
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return unreadableMeta(defaultId, metaPath, "session metadata is malformed", null);
+	}
+	const obj = parsed as Record<string, unknown>;
+	const partial = parsed as Partial<PancodeSessionMeta>;
+	if (typeof obj.id !== "string" || obj.id.length === 0 || !isSafeId(obj.id)) {
+		return unreadableMeta(defaultId, metaPath, "session metadata is missing a valid session id", partial);
+	}
+	const id = obj.id;
+	const versionIssue = sessionFormatVersionIssue({ id, sessionFormatVersion: obj.sessionFormatVersion }, metaPath);
+	if (versionIssue !== null) {
+		return {
+			ok: false,
+			id,
+			path: metaPath,
+			reason: versionIssue.reason,
+			message: versionIssue.message,
+			newer: versionIssue.newer,
+			partial,
+		};
+	}
+	if (typeof obj.pancodeVersion !== "string" || obj.pancodeVersion.length === 0) {
+		return unreadableMeta(id, metaPath, "session metadata has no PanCode version", partial);
+	}
+	if (typeof obj.cwd !== "string" || obj.cwd.length === 0) {
+		return unreadableMeta(id, metaPath, "session metadata is missing a valid working directory", partial);
+	}
+	if (typeof obj.cwdHash !== "string" || obj.cwdHash.length === 0 || !isSafeId(obj.cwdHash)) {
+		return unreadableMeta(id, metaPath, "session metadata is missing a valid directory hash", partial);
+	}
+	if (typeof obj.createdAt !== "string" || obj.createdAt.length === 0) {
+		return unreadableMeta(id, metaPath, "session metadata is missing a valid creation timestamp", partial);
+	}
+	if (obj.endedAt !== null && typeof obj.endedAt !== "string") {
+		return unreadableMeta(id, metaPath, "session metadata has an invalid end timestamp", partial);
+	}
+	return { ok: true, meta: parsed as PancodeSessionMeta };
+}
+
+function readMetaFile(path: string): PancodeSessionMeta {
+	const result = readSessionMetaFile(path);
+	if (!result.ok) throw new UnreadableSessionError(result.path, result.reason, result.message, result.id);
+	return result.meta;
 }
 
 const TURN_KINDS: readonly PancodeTurnRecord["kind"][] = [
@@ -840,7 +999,7 @@ function createWriter(
 	const tree: SessionTreeNode[] = initialTree.map((node) => ({ ...node }));
 	// replaceEntries needs only the header; retaining every appended payload
 	// would grow the writer with the whole transcript.
-	const header = currentSessionHeader(initialFileEntries, paths.current);
+	const header = currentSessionHeader(initialFileEntries, paths.current, meta.id);
 	let closed = false;
 	let fenced = false;
 	let fenceProbe: (() => boolean) | null = null;
