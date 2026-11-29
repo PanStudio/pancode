@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { type AddressInfo, createServer, Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { egressSetupPinProblems } from "../../scripts/build-egress-setup.mjs";
+import { resolvePackageRoot } from "../../src/core/package-root.js";
+import { egressSetupHelper } from "../../src/core/sandbox/egress/helper.js";
+import { EGRESS_SETUP_FAILED_EXIT, egressSetupArgv } from "../../src/core/sandbox/egress/setup.js";
+
+// The native helper (assets/egress-setup/egress-setup.c) speaks Node's IPC handle protocol by hand. These tests drive
+// the shipped binary against the Node running them, so a Node release that changes the protocol fails here, and
+// prove that every unexpected answer stops the setup before the command runs.
+const supported = process.platform === "linux" && (process.arch === "x64" || process.arch === "arm64");
+const skip = supported ? false : "the egress setup helper ships for Linux x64 and arm64 only";
+
+const helper = (): string => {
+	const path = egressSetupHelper();
+	if (path instanceof Error) throw path;
+	return path;
+};
+
+async function freePorts(count: number): Promise<number[]> {
+	const servers = await Promise.all(
+		Array.from(
+			{ length: count },
+			() =>
+				new Promise<Server>((resolve) => {
+					const server = createServer();
+					server.listen(0, "127.0.0.1", () => resolve(server));
+				}),
+		),
+	);
+	const ports = servers.map((server) => (server.address() as AddressInfo).port);
+	await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+	return ports;
+}
+
+/** The command after a successful setup: reads each port's greeting and reports whether it still holds the channel. */
+const COMMAND_JS = [
+	"const net = require('node:net');",
+	"const ports = process.argv.slice(1).map(Number);",
+	"Promise.all(ports.map((port) => new Promise((resolve, reject) => {",
+	"  let body = ''; net.connect(port, '127.0.0.1').on('data', (d) => { body += d; }).on('end', () => resolve(body)).on('error', reject);",
+	"}))).then((bodies) => console.log(['ran', bodies.join(' '), 'channel=' + process.env.NODE_CHANNEL_FD, 'fd3=' + process.env.FD3].join(' ')));",
+].join("\n");
+
+interface Launch {
+	child: ChildProcess;
+	result: Promise<{ code: number | null; stdout: string; stderr: string }>;
+}
+
+function launch(ports: string, channel: "ipc" | "pipe" | "none", commandPorts: number[] = []): Launch {
+	const [shell, ...args] = egressSetupArgv({ helper: helper(), port: 0 });
+	// egressSetupArgv's port list, replaced by the case's own (possibly malformed) one.
+	args[args.length - 1] = ports;
+	const env: NodeJS.ProcessEnv = { ...process.env };
+	delete env.NODE_CHANNEL_FD;
+	delete env.NODE_OPTIONS;
+	if (channel === "pipe") env.NODE_CHANNEL_FD = "3";
+	const command = [process.execPath, "-e", COMMAND_JS, ...commandPorts.map(String)];
+	// Node opens descriptors of its own, so the shell checks fd 3 before it becomes Node.
+	const probe = [
+		"/bin/sh",
+		"-c",
+		'if { true >&3; } 2>/dev/null; then FD3=open; else FD3=closed; fi; export FD3; exec "$@"',
+		"probe",
+	];
+	const child = spawn(shell as string, [...args, ...probe, ...command], {
+		env,
+		stdio: ["ignore", "pipe", "pipe", ...(channel === "none" ? [] : [channel])],
+	});
+	let stdout = "";
+	let stderr = "";
+	child.stdout?.on("data", (chunk) => {
+		stdout += chunk;
+	});
+	child.stderr?.on("data", (chunk) => {
+		stderr += chunk;
+	});
+	// Node emits no "close" after the host disconnects, and a raw channel stays half open after the child exits, so
+	// the result waits for the exit and the output streams only.
+	child.on("exit", () => (child.stdio[3] as Socket | undefined)?.destroy());
+	const closed = (stream: NodeJS.ReadableStream | null) =>
+		new Promise<void>((resolve) => (stream === null ? resolve() : stream.on("close", () => resolve())));
+	const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+	const result = Promise.all([exited, closed(child.stdout), closed(child.stderr)]).then(([code]) => ({
+		code,
+		stdout,
+		stderr,
+	}));
+	return { child, result };
+}
+
+/** Asserts the setup failed with `reason` and the command never ran. */
+async function refused(started: Launch, reason: RegExp): Promise<void> {
+	const { code, stdout, stderr } = await started.result;
+	assert.equal(code, EGRESS_SETUP_FAILED_EXIT);
+	assert.equal(stdout, "");
+	assert.match(stderr, /^pancode: egress proxy setup failed: /u);
+	assert.match(stderr, reason);
+}
+
+test("the helper hands every listener to the running Node and the command runs without the channel", {
+	skip,
+}, async (t) => {
+	const ports = await freePorts(2);
+	const started = launch(ports.join(","), "ipc", ports);
+	const served: number[] = [];
+	const listeners: Server[] = [];
+	t.after(() => {
+		for (const listener of listeners) listener.close();
+	});
+	started.child.on("message", (message: { t?: string; port?: number }, handle: unknown) => {
+		assert.equal(message.t, "pancode-egress-listener");
+		assert.ok(handle instanceof Server);
+		const listener = handle as Server;
+		listeners.push(listener);
+		assert.deepEqual(listener.address(), { address: "127.0.0.1", family: "IPv4", port: message.port });
+		listener.on("connection", (socket: Socket) => socket.end(`served-${message.port}`));
+		served.push(message.port as number);
+		if (served.length === ports.length) started.child.send({ t: "pancode-egress-ready" });
+	});
+	const { code, stdout, stderr } = await started.result;
+	assert.equal(stderr, "");
+	assert.equal(code, 0);
+	assert.deepEqual(served, ports);
+	assert.equal(stdout, `ran ${ports.map((port) => `served-${port}`).join(" ")} channel=undefined fd3=closed\n`);
+});
+
+test("a host that closes the channel before its ready stops the command", { skip }, async () => {
+	const [port] = await freePorts(1);
+	const started = launch(String(port), "ipc");
+	started.child.on("message", (_message, handle) => {
+		(handle as Server).close();
+		started.child.disconnect();
+	});
+	await refused(started, /the host closed the channel\n$/u);
+});
+
+test("the helper refuses any answer but an ACK per listener and then the ready", { skip }, async () => {
+	const ACK = '{"cmd":"NODE_HANDLE_ACK"}\n';
+	const READY = '{"t":"pancode-egress-ready"}\n';
+	const cases: Array<{ answer: string | null; reason: RegExp | null }> = [
+		{ answer: ACK + READY, reason: null },
+		{ answer: '{"cmd":"NODE_HANDLE_NACK"}\n', reason: /the host did not take the listener/u },
+		{ answer: READY, reason: /the host sent an unexpected message/u },
+		{ answer: `${ACK}{"t":"something else"}\n`, reason: /the host sent an unexpected message/u },
+		{ answer: "not json\n", reason: /the host sent an unexpected message/u },
+		{ answer: null, reason: /the host closed the channel/u },
+	];
+	for (const { answer, reason } of cases) {
+		const [port] = await freePorts(1);
+		const started = launch(String(port), "pipe");
+		const channel = started.child.stdio[3] as Socket;
+		let received = "";
+		channel.on("data", (chunk) => {
+			received += chunk;
+			if (!received.endsWith("\n")) return;
+			assert.equal(
+				received,
+				`{"cmd":"NODE_HANDLE","type":"net.Server","msg":{"t":"pancode-egress-listener","port":${port}}}\n`,
+			);
+			if (answer === null) channel.destroy();
+			else channel.write(answer);
+		});
+		channel.on("error", () => {});
+		if (reason === null) {
+			const { code, stdout } = await started.result;
+			assert.equal(code, 0);
+			assert.equal(stdout, "ran  channel=undefined fd3=closed\n");
+		} else await refused(started, reason);
+	}
+});
+
+test("the helper refuses a bad port list, a missing channel and a port it cannot bind", { skip }, async () => {
+	for (const ports of ["", "0", "65536", "3128,", ",3128", "31x28", "1,2,3,4,5,6,7,8,9"])
+		await refused(launch(ports, "ipc"), /bad port list/u);
+	await refused(launch("3128", "none"), /no channel to the host/u);
+	const taken = createServer();
+	await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+	try {
+		const port = (taken.address() as AddressInfo).port;
+		await refused(launch(String(port), "ipc"), new RegExp(`listen EADDRINUSE 127\\.0\\.0\\.1:${port}\\n$`, "u"));
+	} finally {
+		taken.close();
+	}
+});
+
+test("a proxied launch takes only the pinned helper and names why it cannot", { skip }, async () => {
+	assert.deepEqual(egressSetupPinProblems(), []);
+	const shipped = join(resolvePackageRoot(), "assets", "egress-setup");
+	const root = mkdtempSync(join(tmpdir(), "pancode-egress-helper-"));
+	try {
+		const directory = join(root, "assets", "egress-setup", `linux-${process.arch}`);
+		const binary = join(directory, "egress-setup");
+		mkdirSync(directory, { recursive: true });
+		copyFileSync(join(shipped, "pins.json"), join(root, "assets", "egress-setup", "pins.json"));
+		assert.match(String(egressSetupHelper(root)), /egress-setup is missing; reinstall PanCode$/u);
+		copyFileSync(join(shipped, `linux-${process.arch}`, "egress-setup"), binary);
+		chmodSync(binary, 0o644);
+		assert.match(String(egressSetupHelper(root)), /is not executable; reinstall PanCode$/u);
+		chmodSync(binary, 0o755);
+		assert.equal(egressSetupHelper(root), binary);
+		writeFileSync(binary, "#!/bin/sh\nexit 0\n");
+		assert.match(String(egressSetupHelper(root)), /does not match its pin; reinstall PanCode$/u);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});

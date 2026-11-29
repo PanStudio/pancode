@@ -63,6 +63,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The committed native binaries rebuild byte for byte with the pinned zig. Its archive is pinned by SHA-256 in
+      # scripts/pinned-zig.mjs and checked on every use.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pancode-zig-cache
+          key: zig-${{ hashFiles('scripts/pinned-zig.mjs') }}
+      - name: Rebuild the native binaries and compare them with their pins
+        run: |
+          node scripts/build-egress-setup.mjs --check
+          node scripts/build-windows-launcher.mjs --check
       # The Node archives are pinned by SHA-256 in scripts/release/node-runtime.json and checked on every use.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:

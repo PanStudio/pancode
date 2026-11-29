@@ -16,9 +16,6 @@ export const MODEL_ROUTE_PORT = 3129;
  */
 export const WEB_FETCH_PROXY_PORT = 3130;
 
-/** How long the in-sandbox setup may take to bind and hand over its listener before it gives up. */
-const SETUP_TIMEOUT_MS = 15_000;
-
 /** Exit code of a launch whose egress setup failed; the command never ran. */
 export const EGRESS_SETUP_FAILED_EXIT = 125;
 
@@ -27,56 +24,32 @@ export const EGRESS_UNGRANTED = "not in this shell's egress grants";
 
 /** What the bwrap argv builder needs to put the setup ahead of the command. */
 export interface EgressBridgeSetup {
-	execPath: string;
+	/** The native setup helper, from `egressSetupHelper()`. */
+	helper: string;
 	port: number;
 	/** More loopback ports bound and handed over the same way (the isolated worker's model route). */
 	extraPorts?: ReadonlyArray<number>;
 }
 
 /**
- * Runs inside the sandbox's network namespace on the IPC descriptor the exec
- * seam opened: binds each loopback port, sends every listening socket to the
- * host once all are bound, waits for the host's ready, then closes its copies
- * and exits.
- */
-const SETUP_JS = [
-	'"use strict";',
-	'const net = require("node:net");',
-	'const ports = process.argv[1].split(",").map(Number);',
-	'const fail = (m) => { process.stderr.write("pancode: egress proxy setup failed: " + m + "\\n"); process.exit(1); };',
-	`const timer = setTimeout(() => fail("the host did not take the listener"), ${SETUP_TIMEOUT_MS});`,
-	"if (typeof process.send !== 'function') fail('no channel to the host');",
-	"let bound = 0;",
-	"const servers = ports.map((port) => {",
-	"  const server = net.createServer();",
-	'  server.on("error", (e) => fail(e.message));',
-	'  server.listen({ port, host: "127.0.0.1" }, () => { if (++bound === ports.length) servers.forEach((s, i) => process.send({ t: "pancode-egress-listener", port: ports[i] }, s)); });',
-	"  return server;",
-	"});",
-	'process.on("message", (m) => { if (m && m.t === "pancode-egress-ready") { clearTimeout(timer); servers.forEach((s) => s.close()); process.disconnect(); } });',
-	'process.on("disconnect", () => { if (servers.some((s) => s.listening)) fail("the host closed the channel"); });',
-].join("\n");
-
-/**
- * The shell that runs the setup, then closes the channel descriptor and drops
- * Node's channel variables before it execs the command, so the command holds
- * no control channel. A failed setup exits without running the command.
- * The setup's own node also drops the launch's `NODE_USE_ENV_PROXY`, which
- * the command keeps: the setup makes no request, and the flag alone doubles
- * node's start (it builds the proxy agent at boot).
+ * The shell that runs the native setup helper (assets/egress-setup/egress-setup.c) inside the sandbox's network
+ * namespace on the IPC descriptor the exec seam opened. The helper binds each loopback port, hands every listening
+ * socket to the host, waits for the host's ready and exits 0; it gives up after 15 seconds. The shell then closes
+ * the channel descriptor and drops Node's channel variables before it execs the command, so the command holds no
+ * control channel. A failed setup exits without running the command.
  */
 const SETUP_SH = [
-	`NODE_OPTIONS= NODE_USE_ENV_PROXY= "$1" -e "$2" "$3" || exit ${EGRESS_SETUP_FAILED_EXIT}`,
+	`"$1" "$2" || exit ${EGRESS_SETUP_FAILED_EXIT}`,
 	"exec 3>&-",
 	"unset NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE",
-	"shift 3",
+	"shift 2",
 	'exec "$@"',
 ].join("\n");
 
 /** The argv that goes ahead of the command inside the sandbox. */
 export function egressSetupArgv(setup: EgressBridgeSetup): string[] {
 	const ports = [setup.port, ...(setup.extraPorts ?? [])].join(",");
-	return ["/bin/sh", "-c", SETUP_SH, "pancode-egress", setup.execPath, SETUP_JS, ports];
+	return ["/bin/sh", "-c", SETUP_SH, "pancode-egress", setup.helper, ports];
 }
 
 /**

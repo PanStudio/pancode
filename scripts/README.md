@@ -54,6 +54,8 @@ Build:
 - `build-codewiki-asset.ts`: writes the package's own code map, `dist/assets/codemap.json.gz`.
 - `build-preparsed-yaml.ts`: writes `dist/assets/preparsed-yaml.json` so startup skips parsing package-owned YAML.
 - `build-windows-launcher.mjs`: builds and checks the native Windows launchers under `assets/windows-launcher/`.
+- `build-egress-setup.mjs`: builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `check-release.mjs` requires them executable in the tarball.
+- `pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` (cached by CI) and checked on every use.
 
 Checks and tests:
 
