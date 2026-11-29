@@ -319,6 +319,28 @@ export function windowsAppCommand(
 	return file ? { file, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" } : null;
 }
 
+/** One way {@link openApp} may open the app; `managed` may decline, and the first other step ends the walk. */
+export type AppOpenStep =
+	| { kind: "managed" }
+	| { kind: "app"; file: string; argv: string[]; cwd?: string }
+	| { kind: "tab"; command: ReturnType<typeof browserCommand> };
+
+/**
+ * The order {@link openApp} tries, kept free of processes: on WSL the installed PanCode app first, then a
+ * Chrome or Edge app window, else a browser tab. A set BROWSER replaces only the tab's OS opener, never the app.
+ */
+export function appOpenSteps(
+	url: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	exists: (path: string) => boolean = existsSync,
+): AppOpenStep[] {
+	const steps: AppOpenStep[] = isWsl(env, platform, exists) ? [{ kind: "managed" }] : [];
+	const app = windowsAppCommand(url, env, platform, exists);
+	steps.push(app ? { kind: "app", ...app } : { kind: "tab", command: browserCommand(url, platform, env) });
+	return steps;
+}
+
 /** One short window-tool call: its exit code and stdout, bounded in time and size. Rejects when the tool is missing. */
 function runWindowTool(file: string, argv: string[], env: NodeJS.ProcessEnv) {
 	const child = spawn(file, argv, { env, shell: false, stdio: ["ignore", "pipe", "ignore"] });
@@ -377,8 +399,8 @@ export async function focusAppWindow(
 
 /**
  * Opens the PanCode desktop app. On native Windows and WSL that is the installed PanCode PWA or a standalone
- * Chrome or Edge app window; everywhere else, and when no such browser is installed, it opens a browser tab
- * through `openBrowser`, where a set BROWSER replaces the OS opener (BROWSER=true then opens no tab).
+ * Chrome or Edge app window; everywhere else, and when no such browser is installed, it opens a browser tab,
+ * where a set BROWSER replaces the OS opener (BROWSER=true then opens no tab). {@link appOpenSteps} decides the order.
  *
  * Each launch delivers a fresh local link, so a window left on a retired port or token can reconnect.
  */
@@ -388,36 +410,42 @@ export async function openApp(
 	directory = join(resolvePancodeDirs().state, "gui/background"),
 	reuse = false,
 ): Promise<"focused" | "opened"> {
-	if (isWsl(env)) {
-		const { openManagedWindowsApp } = await import("./launcher/windows.js");
-		const managed = await openManagedWindowsApp(url, directory, reuse);
-		if (managed) return managed;
-	}
-	const app = windowsAppCommand(url, env, process.platform);
-	if (!app) {
-		await openBrowser(url, env);
+	for (const step of appOpenSteps(url, env)) {
+		if (step.kind === "managed") {
+			const { openManagedWindowsApp } = await import("./launcher/windows.js");
+			const managed = await openManagedWindowsApp(url, directory, reuse);
+			if (managed) return managed;
+			continue;
+		}
+		if (step.kind === "tab") {
+			await runBrowserCommand(step.command, env);
+			return "opened";
+		}
+		// A title cannot prove that a window has the current origin or token. Always deliver the launch link.
+		// A first launch keeps this process alive for the browser's whole life, so it is released, not awaited.
+		const child = spawn(step.file, step.argv, {
+			...(step.cwd ? { cwd: step.cwd } : {}),
+			env,
+			shell: false,
+			detached: true,
+			stdio: "ignore",
+		});
+		await new Promise<void>((resolve, reject) => {
+			child.once("error", reject);
+			child.once("spawn", resolve);
+		});
+		child.unref();
 		return "opened";
 	}
-	// A title cannot prove that a window has the current origin or token. Always deliver the launch link.
-	// A first launch keeps this process alive for the browser's whole life, so it is released, not awaited.
-	const child = spawn(app.file, app.argv, {
-		...(app.cwd ? { cwd: app.cwd } : {}),
-		env,
-		shell: false,
-		detached: true,
-		stdio: "ignore",
-	});
-	await new Promise<void>((resolve, reject) => {
-		child.once("error", reject);
-		child.once("spawn", resolve);
-	});
-	child.unref();
-	return "opened";
+	throw new Error("appOpenSteps always ends in an app window or a tab.");
 }
 
 /** The OS opener owns the browser. Reap only our short-lived opener, never the user's browser; BROWSER may be that browser, so it is released. */
 export async function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env) {
-	const command = browserCommand(url, process.platform, env);
+	await runBrowserCommand(browserCommand(url, process.platform, env), env);
+}
+
+async function runBrowserCommand(command: ReturnType<typeof browserCommand>, env: NodeJS.ProcessEnv) {
 	if ("detached" in command) {
 		const child = spawn(command.file, command.argv, { env, shell: false, stdio: "ignore", detached: true });
 		await new Promise<void>((resolve, reject) => {

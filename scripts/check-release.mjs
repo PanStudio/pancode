@@ -33,6 +33,7 @@ import { DEV_VERSION, releaseVersionErrors } from "./release-version-policy.mjs"
 import { planSourcePack, readSourcePackMembers } from "./source-pack-plan.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const manifest = JSON.parse(readFileSync(join(root, "scripts", "release-manifest.json"), "utf8"));
 const { values } = parseArgs({ options: { tarball: { type: "string" }, report: { type: "string" } } });
 let packageRoot = root;
 let packedReport;
@@ -53,6 +54,13 @@ if (values.tarball || values.report) {
 		JSON.stringify(packedReport.files.map((file) => file.path).sort())
 	)
 		throw new Error("Pack report file inventory differs from the tarball.");
+	// sh execs the egress setup helpers inside the sandbox, so their tarball entries must keep the exec bit.
+	const listing = execFileSync("tar", ["-tvzf", values.tarball], { encoding: "utf8" }).trim().split("\n");
+	for (const helper of manifest.requiredFiles.filter((file) => file.startsWith("assets/egress-setup/linux-"))) {
+		const line = listing.find((entry) => entry.endsWith(` package/${helper}`));
+		if (line?.split(/\s+/u)[0] !== "-rwxr-xr-x")
+			throw new Error(`Tarball entry ${helper} is not -rwxr-xr-x: ${line ?? "missing"}`);
+	}
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-release-inspect-"));
 	process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 	execFileSync("tar", ["-xzf", values.tarball, "-C", scratch]);
@@ -71,7 +79,6 @@ const ENTRIES = [
 	]),
 ];
 
-const manifest = JSON.parse(readFileSync(join(root, "scripts", "release-manifest.json"), "utf8"));
 const SHIPPED_SCRIPTS = new Set(manifest.requiredFiles.filter((file) => file.startsWith("scripts/")));
 const SOURCE_PACK = "dist/assets/source.pack";
 // About twice the 0.9.0 tarball: a tripwire for a packaging defect such as a doubled dist/, not a budget.

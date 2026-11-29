@@ -9,6 +9,7 @@ import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js"
 import { pancodeConfigPath } from "../xdg.js";
 import { adoptProbedSandboxBackend, sandboxAvailability, sandboxNetworkIsolation, wslKind } from "./availability.js";
 import type { EgressBridgePlan } from "./egress/bridge.js";
+import { egressSetupHelper } from "./egress/helper.js";
 import { egressGrants } from "./egress/policy.js";
 import { EGRESS_PROXY_PORT, egressProxyEnv } from "./egress/setup.js";
 import { planHomeReads } from "./home-reads.js";
@@ -387,6 +388,8 @@ export function composeWorkerSandboxInvocation(
 					cwd: physicalSandboxPath(cwd),
 				});
 	if (homeReads instanceof Error) throw new Error(`sandbox: ${homeReads.message}`);
+	const helper = egressBridge ? egressSetupHelper() : null;
+	if (helper instanceof Error) throw new Error(`sandbox: ${helper.message}; the command was not run`);
 	const protectedStartup = startup?.(writableRoots, availability.backend) ?? { readOnlyPaths: [], masks: [] };
 	const spec: SandboxInvocationSpec = {
 		command,
@@ -400,10 +403,10 @@ export function composeWorkerSandboxInvocation(
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
 		unsetEnv: SANDBOX_UNSET_ENV,
-		...(egressBridge
+		...(helper !== null
 			? {
 					egressBridge: {
-						execPath: process.execPath,
+						helper,
 						port: EGRESS_PROXY_PORT,
 						...(outer !== undefined ? { extraPorts: outer.extraPorts } : {}),
 					},
