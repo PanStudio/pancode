@@ -153,7 +153,8 @@ describe("adapter capture", () => {
 	}
 	it("native worker: the adapter serializes the worker's finalized request after a guard commit", async () => {
 		const files = ["a", "b", "c"];
-		for (const name of files) writeFileSync(`${name}.ts`, `export const ${name} = "${name}";\n`.repeat(900));
+		// 15.4 KB each: workspace source reads, so the run pool's source reserve funds them and the third still overflows it.
+		for (const name of files) writeFileSync(`${name}.ts`, `export const ${name} = "${name}";\n`.repeat(700));
 		const server = await startCaptureServer((_request, index) =>
 			index < files.length
 				? { calls: [{ id: `call_${index}`, name: "read", arguments: { path: `${files[index]}.ts` } }] }

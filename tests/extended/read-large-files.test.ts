@@ -2,8 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, closeSync, openSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import {
+	appendFileSync,
+	closeSync,
+	mkdirSync,
+	openSync,
+	statSync,
+	symlinkSync,
+	truncateSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureGuardrails } from "../../src/core/guardrails.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -21,7 +31,7 @@ import { createContextTool } from "../../src/tools/context/index.js";
 import { runGatewayChain } from "../../src/tools/gateway/chain.js";
 import { createDataTool } from "../../src/tools/gateway/data-tool.js";
 import type { Observation } from "../../src/tools/observation.js";
-import { createHeadlessObservationPool } from "../../src/tools/observation.js";
+import { createHeadlessObservationPool, finalizeObservation, reserveObservation } from "../../src/tools/observation.js";
 import {
 	READ_LINE_COUNT_BUDGET_BYTES,
 	READ_SCAN_CHUNK_BYTES,
@@ -524,7 +534,7 @@ describe("read windowed reader", () => {
 		strictEqual((second.details?.observation as Observation).totalCount, null);
 	});
 
-	it("rolls a headless run's spent pool at its next tool batch, escalates an unbatched call and keeps the attended refusal (CLI-P42)", async () => {
+	it("rolls a headless run's spent pool at its next tool batch, never escalates a rolled refusal, escalates an unbatched call and keeps the attended refusal (CLI-P42)", async () => {
 		configureGuardrails({ readMaxBytes: 1024, observationTurnBudgetBytes: 1024 });
 		const path = join(scratch.dir, "headless.txt");
 		writeFileSync(path, "alpha\nbeta\n");
@@ -582,22 +592,23 @@ describe("read windowed reader", () => {
 		const settings = await createContextTool().run({ scope: "settings" }, invalid.options("batch-1"));
 		ok(settings.kind === "error" && /settings snapshot is unavailable/.test(settings.message), JSON.stringify(settings));
 		strictEqual(invalid.run.stopped(), false);
-		// A gateway chain's sequential steps share their call's tracker, so its fourth refusal fails and ends the chain.
+		// A gateway chain's sequential steps share their call's tracker; every refusal waits for the roll, none re-plans.
 		const chained = await drained(`${scratch.dir}#chain`);
-		const kinds: string[] = [];
+		const steps: string[] = [];
 		await runGatewayChain(
 			Array.from({ length: 6 }, (_, n) => ({ id: `s${n}`, capability: "read", args: { path } })),
 			{
 				getSpec: () => undefined,
 				call: async (_name, args, options) => {
 					const result = await readTool.run(args, options);
-					kinds.push(result.kind);
+					steps.push(result.kind === "ok" ? result.output : `error: ${result.message}`);
 					return result;
 				},
 			},
 			chained.options("batch-1"),
 		);
-		deepStrictEqual(kinds, ["ok", "ok", "ok", "error"]);
+		strictEqual(steps.length, 6);
+		for (const step of steps) match(step, /^\[observation budget for this turn is spent before read .* did not run\./);
 		// A steer or triage submit names no host run; the run's later --output-schema repair turn keeps its fact.
 		const steered = await drained(`${scratch.dir}#steer`);
 		steered.run.reset("run_1");
@@ -658,7 +669,10 @@ describe("read windowed reader", () => {
 			release();
 			await Promise.all(whole);
 			ok(refused.kind === "ok");
-			match(refused.output, /: 0B already returned and 32\.0KB reserved by sibling calls of 32\.0KB\./);
+			match(
+				refused.output,
+				/: 0B already returned and 28\.0KB reserved by sibling calls of 32\.0KB; the last 4\.0KB is kept for reads of workspace source and test files\./,
+			);
 		} finally {
 			readTestSeams.afterIdentity = undefined;
 		}
@@ -903,5 +917,230 @@ describe("read windowed reader", () => {
 		const result = await readTool.run({ path, offset: 2 }, { signal: AbortSignal.abort() });
 		ok(result.kind === "error");
 		match(result.message, /cancelled while scanning/);
+	});
+
+	it("replays the on-w64k r1 batches: a headless roll never re-plans and the source reserve reads the code (gym r1)", async () => {
+		configureGuardrails(undefined);
+		const root = join(scratch.dir, "r1");
+		for (const dir of ["logs", "shipyard", "tests", "docs"]) mkdirSync(join(root, dir), { recursive: true });
+		for (let n = 1; n <= 4; n += 1)
+			writeFileSync(
+				join(root, "logs", `incident-${n}.log`),
+				Array.from({ length: 1506 }, (_, i) => fixedLine(i + 1, 85)).join(""),
+			);
+		const sources: Record<string, number> = {
+			"shipyard/db.py": 643,
+			"shipyard/reports.py": 888,
+			"shipyard/fastkv.py": 1366,
+			"shipyard/legacykv.py": 941,
+			"shipyard/_backend.py": 684,
+			"shipyard/orders.py": 1031,
+			"shipyard/inventory.py": 595,
+			"shipyard/config.py": 147,
+			"tests/test_shipyard.py": 1459,
+		};
+		for (const [path, bytes] of Object.entries(sources)) {
+			const head = `# ${path}\n`;
+			writeFileSync(join(root, path), `${head}${"x = 1\n".repeat(Math.ceil((bytes - head.length) / 6))}`);
+		}
+		writeFileSync(join(root, "docs", "fastkv.md"), `# fastkv\n${"The fastkv client API.\n".repeat(58)}`);
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
+		registry.register(readTool);
+		const pool = createHeadlessObservationPool();
+		const turn = { sessionId: "gym-r1", turnId: root, contextWindow: 65536 };
+		const call = async (batch: string, batchSize: number, args: Record<string, unknown>) => {
+			const verdict = await registry.invoke(
+				{ tool: "read", args },
+				{ ...turn, correlationId: batch, batchSize, observationCall: {}, ...pool.invokeOptions(batch) },
+			);
+			ok(verdict.kind === "ok", JSON.stringify(verdict).slice(0, 300));
+			return verdict.result.kind === "ok" ? verdict.result.output : `error: ${verdict.result.message}`;
+		};
+		const logRanges = [
+			["logs/incident-1.log", 595],
+			["logs/incident-1.log", 1095],
+			...[2, 3, 4].flatMap((n) => [1, 501, 1001, 1501].map((offset) => [`logs/incident-${n}.log`, offset] as const)),
+		] as const;
+		const previous = process.cwd();
+		process.chdir(root);
+		let release = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let logsReserved = () => {};
+		const reserved = new Promise<void>((resolve) => {
+			logsReserved = resolve;
+		});
+		let unreserved: number = logRanges.length;
+		const reservedOne = () => {
+			unreserved -= 1;
+			if (unreserved === 0) logsReserved();
+		};
+		try {
+			match(await call("batch-1", 6, { path: "docs/fastkv.md" }), /^# fastkv/);
+			const logs = await call("batch-2", 5, { paths: [1, 2, 3, 4].map((n) => `logs/incident-${n}.log`) });
+			match(logs, /L0000000001 /);
+			// Batch 3: the fourteen log ranges hold their reservations before the multi-path read of the code reserves.
+			readTestSeams.afterIdentity = async (_file, filePath) => {
+				if (!filePath.includes(`${sep}logs${sep}`)) return;
+				reservedOne();
+				await released;
+			};
+			const ranged = logRanges.map(([path, offset]) =>
+				call("batch-3", 15, { path, offset, limit: 500 }).then((output) => {
+					if (output.startsWith("[observation budget")) reservedOne();
+					return output;
+				}),
+			);
+			await reserved;
+			const code = await call("batch-3", 15, { paths: Object.keys(sources) });
+			release();
+			const rangedOutputs = await Promise.all(ranged);
+			const all = [...rangedOutputs, code];
+			ok(
+				all.every((output) => !output.startsWith("error: ") && !output.includes("Re-plan")),
+				all
+					.flatMap((output) => output.split("\n"))
+					.filter((line) => line.startsWith("error: ") || line.includes("Re-plan"))
+					.join("\n")
+					.slice(0, 600),
+			);
+			for (const path of Object.keys(sources)) ok(code.includes(`# ${path}\n`), `${path} was read: ${code.slice(0, 600)}`);
+			const refused = rangedOutputs.filter((output) => output.startsWith("[observation budget"));
+			ok(refused.length > 0);
+			for (const output of refused)
+				match(
+					output,
+					/^\[observation budget for this turn is spent before read reading logs\/incident-\d\.log \(.* of 192\.0KB; the last 24\.0KB is kept for reads of workspace source and test files\), so this call did not run\. The turn continues automatically after this batch with a fresh budget: make this call again there and keep working on the task\./,
+				);
+			ok(
+				rangedOutputs.some((output) =>
+					output.includes(
+						"before this call; the last 24.0KB is kept for reads of workspace source and test files. The turn continues automatically after this batch with a fresh budget:",
+					),
+				),
+				"a pool-limited log range is told the next batch refills the pool",
+			);
+			// Batch 4 is a fresh pool: a refused range runs.
+			const again = logRanges[rangedOutputs.indexOf(refused[0] ?? "")];
+			ok(again !== undefined);
+			match(await call("batch-4", 1, { path: again[0], offset: again[1], limit: 500 }), /^L\d{10} /);
+		} finally {
+			readTestSeams.afterIdentity = undefined;
+			release();
+			process.chdir(previous);
+		}
+	});
+
+	it("lets only a read asking for at most 16 KB of a workspace source or test file, by its real path, draw on the source reserve", async () => {
+		configureGuardrails({ readMaxBytes: 64 * 1024, observationTurnBudgetBytes: 32 * 1024 });
+		const root = join(scratch.dir, "ws");
+		const outside = join(scratch.dir, "outside");
+		for (const dir of [join(root, "src"), join(root, "tests"), join(root, "node_modules", "dep"), outside])
+			mkdirSync(dir, { recursive: true });
+		writeFileSync(join(root, "big.log"), Array.from({ length: 640 }, (_, i) => fixedLine(i + 1, 64)).join(""));
+		writeFileSync(join(root, "src", "a.py"), "# a.py\nx = 1\n");
+		writeFileSync(join(root, "tests", "test_a.py"), "# test_a.py\nassert True\n");
+		writeFileSync(join(root, "src", "huge.py"), `# huge.py\n${"y = 2\n".repeat(3000)}`);
+		writeFileSync(join(root, "src", "big.py"), `# big.py\n${"z = 3\n".repeat(7000)}`);
+		writeFileSync(join(root, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+		writeFileSync(join(outside, "secret.py"), "# outside\n");
+		symlinkSync(join(outside, "secret.py"), join(root, "src", "link.py"));
+		const turn = { sessionId: "source-reserve", turnId: root };
+		const previous = process.cwd();
+		process.chdir(root);
+		try {
+			const log = await readTool.run({ path: "big.log" }, turn);
+			ok(log.kind === "ok");
+			match(log.output, /before this call; the last 4\.0KB is kept for reads of workspace source and test files\./);
+			const refuse = async (path: string) => {
+				const refused = await readTool.run({ path }, turn);
+				ok(refused.kind === "ok");
+				match(
+					refused.output,
+					new RegExp(
+						`^\\[observation budget exhausted for this turn before read reading ${path.replaceAll(".", "\\.")}: .* of 32\\.0KB; the last 4\\.0KB is kept for reads of workspace source and test files\\. `,
+					),
+				);
+			};
+			for (const path of ["node_modules/dep/index.js", "src/link.py", "src/huge.py"]) await refuse(path);
+			// A ranged read asks for at most 40 lines of the 41 KB file, so it is a source read and R funds it; that grant
+			// resets the C-17 streak, so the whole file's refusal below is a notice, not the fourth call's hard stop.
+			const ranged = await readTool.run({ path: "src/big.py", limit: 40 }, turn);
+			ok(ranged.kind === "ok" && ranged.output.startsWith("# big.py\nz = 3\n"), JSON.stringify(ranged).slice(0, 300));
+			await refuse("src/big.py");
+			for (const [path, head] of [
+				["src/a.py", "# a.py\n"],
+				["tests/test_a.py", "# test_a.py\n"],
+			] as const) {
+				const source = await readTool.run({ path }, turn);
+				ok(source.kind === "ok" && source.output.startsWith(head), JSON.stringify(source).slice(0, 300));
+			}
+		} finally {
+			process.chdir(previous);
+		}
+	});
+
+	it("words a pool-limited note and JSON stub for the roll only in a headless pool, as before otherwise and in XR-6", () => {
+		configureGuardrails({ observationTurnBudgetBytes: 16 * 1024 });
+		// 12 KB returned of a 16 KB pool whose last 2 KB is the source reserve leaves the next call 2 KB.
+		type Pool = "attended" | "headless" | "xr6";
+		const limitedCall = (pool: Pool, label: string) => {
+			const turn = { sessionId: "limited-notes", turnId: `${scratch.dir}:${label}:${pool}` };
+			const options =
+				pool === "headless"
+					? { ...turn, ...createHeadlessObservationPool().invokeOptions("batch-1") }
+					: pool === "xr6"
+						? { ...turn, turnBudgetContinues: true, observationBudgetRoll: () => {} }
+						: turn;
+			finalizeObservation({
+				tool: "grep",
+				unit: "matches",
+				output: "m".repeat(12 * 1024),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: reserveObservation(16 * 1024, options, 12 * 1024),
+			});
+			const reservation = reserveObservation(16 * 1024, options);
+			strictEqual(reservation.callCapBytes, 2048);
+			return reservation;
+		};
+		const notes = (pool: Pool) => {
+			const text = finalizeObservation({
+				tool: "grep",
+				unit: "matches",
+				output: "n".repeat(1024),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: limitedCall(pool, "text"),
+			});
+			const json = finalizeObservation({
+				tool: "code_nav",
+				unit: "results",
+				format: "json",
+				output: JSON.stringify({ rows: "r".repeat(4 * 1024) }),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: limitedCall(pool, "json"),
+			});
+			ok(text.kind === "ok" && json.kind === "ok");
+			return { note: text.output.slice(text.output.lastIndexOf("\n\n") + 2), stub: JSON.parse(json.output).budget };
+		};
+		const spent = "12.0KB already returned of 16.0KB";
+		const reserve = "; the last 2.0KB is kept for reads of workspace source and test files";
+		const unrolled = {
+			note: `[Per-turn observation budget: ${spent} before this call${reserve}. Use narrower arguments or continue in a follow-up turn for more content.]`,
+			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.`,
+		};
+		deepStrictEqual(notes("attended"), unrolled);
+		// An XR-6 turn rolls only when a refused call fires its roll, so a limited call there is not told it refills.
+		deepStrictEqual(notes("xr6"), unrolled);
+		deepStrictEqual(notes("headless"), {
+			note: `[Per-turn observation budget: ${spent} before this call${reserve}. The turn continues automatically after this batch with a fresh budget: continue there with narrower arguments (offset/limit) for more content.]`,
+			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. The turn continues automatically after this batch with a fresh budget: make this call again there with narrower arguments.`,
+		});
 	});
 });

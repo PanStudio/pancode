@@ -82,6 +82,24 @@ const MIN_BUDGET_SLICE_BYTES = 1024;
 const BUDGET_TRACK_LIMIT = 256;
 
 /**
+ * The last eighth of every pool is kept for reads of workspace source and test files (24 KB of the 192 KB floor). A
+ * 64k-window run that read four large logs in parallel spent its whole pool before it read one source file of the
+ * code it was asked to change (gym on-w64k r1); with this share held back the run can always read the code. A pool
+ * under eight slices keeps no reserve: one smaller than a slice could fund no read.
+ */
+const SOURCE_RESERVE_DIVISOR = 8;
+
+function sourceReserveBytes(limitBytes: number): number {
+	const reserve = Math.floor(limitBytes / SOURCE_RESERVE_DIVISOR);
+	return reserve < MIN_BUDGET_SLICE_BYTES ? 0 : reserve;
+}
+
+/** What a reserving call is: a read of a workspace source or test file draws on the source reserve. */
+export interface ObservationScope {
+	source?: boolean;
+}
+
+/**
  * How many exhausted-pool notices one turn gets before the next such call fails
  * terminally instead of returning a retryable notice.
  *
@@ -160,23 +178,17 @@ export interface ObservationReservation {
 	 * marks the pool spent, so it rolls at the next tool batch while the turn runs on (CLI-P42).
 	 */
 	roll?: () => void;
-	/**
-	 * A headless run's tracker for this call (CLI-P42): told when the call returns and when that drains the pool. On an
-	 * exhausted reservation it is present only when it did the rolling, and it counts that tool call's refusals.
-	 */
+	/** A headless run's tracker for a granted call (CLI-P42): told when the call returns and when that drains the pool. */
 	poolEvent?: (event: ObservationPoolEvent) => void;
 	/** The model response this call belongs to (`ToolInvokeOptions.correlationId`); its siblings share one refusal count. */
 	batch?: string;
 	/** The model tool call this belongs to (`ToolInvokeOptions.observationCall`), shared by a gateway chain's steps. */
 	call?: object;
+	/** Bytes of the pool this call may not draw on: the source reserve, for any call that is not a source read. */
+	heldBackBytes: number;
+	/** True in a headless run, whose spent pool refills at the next batch (CLI-P42), so its notes say so. */
+	rolls?: true;
 }
-
-/**
- * Refusals per headless tool call (CLI-P42). Each model tool call gets its own pool tracker, which a gateway chain passes
- * to every step it runs in turn, so a chain's sequential refusals escalate as one call's would; parallel siblings each
- * hold their own and are refused once.
- */
-const callRefusals = new WeakMap<(event: ObservationPoolEvent) => void, number>();
 
 // A `next` continuation is a compact call fragment (`limit=200`, `offset=451`).
 // A tool that folds an input argument into it (`mode=path query=<arg>`) can grow
@@ -371,6 +383,7 @@ export function reserveObservation(
 	selfCapBytes: number,
 	options?: ToolInvokeOptions,
 	requestedBytes?: number,
+	scope?: ObservationScope,
 ): ObservationReservation {
 	const asked =
 		requestedBytes !== undefined && requestedBytes > 0 ? Math.min(selfCapBytes, requestedBytes) : selfCapBytes;
@@ -396,10 +409,15 @@ export function reserveObservation(
 			exhausted: false,
 			committed: false,
 			settled: false,
+			heldBackBytes: 0,
 			...bound,
 			...tracked,
 		};
 	}
+	const heldBackBytes = scope?.source === true ? 0 : sourceReserveBytes(limitBytes);
+	// Only a headless pool refills at the next batch whether or not a call was refused; an XR-6 turn rolls only when a
+	// refused call fires its roll, so its limited notes keep the follow-up wording.
+	const rolling = poolEvent !== undefined ? { rolls: true as const } : {};
 	const state = turnBudgets.get(key) ?? {
 		usedBytes: 0,
 		reservedBytes: 0,
@@ -410,7 +428,7 @@ export function reserveObservation(
 	state.lastSeenAt = Date.now();
 	turnBudgets.set(key, state);
 	pruneBudgetMap();
-	const remaining = Math.max(0, limitBytes - state.usedBytes - state.reservedBytes);
+	const remaining = Math.max(0, limitBytes - heldBackBytes - state.usedBytes - state.reservedBytes);
 	if (remaining < MIN_BUDGET_SLICE_BYTES) {
 		const pooled = options?.turnBudgetContinues !== true && poolEvent !== undefined;
 		const roll =
@@ -432,9 +450,10 @@ export function reserveObservation(
 			exhausted: true,
 			committed: false,
 			settled: false,
+			heldBackBytes,
 			...bound,
+			...rolling,
 			...(roll === undefined ? {} : { roll }),
-			...(pooled ? { poolEvent } : {}),
 			...(batch === undefined ? {} : { batch }),
 			...(call === undefined ? {} : { call }),
 		};
@@ -457,7 +476,9 @@ export function reserveObservation(
 		exhausted: false,
 		committed: false,
 		settled: false,
+		heldBackBytes,
 		...bound,
+		...rolling,
 		...tracked,
 	};
 }
@@ -502,7 +523,10 @@ export function widenObservationReservation(reservation: ObservationReservation,
 	}
 	const state = turnBudgets.get(reservation.key);
 	if (state === undefined) return;
-	const remaining = Math.max(0, reservation.limitBytes - state.usedBytes - state.reservedBytes);
+	// Growth never draws on the source reserve: a read that turns out to be an image, a document or a larger file than
+	// its stat is not the small source file the reserve is for.
+	const ceiling = reservation.limitBytes - sourceReserveBytes(reservation.limitBytes);
+	const remaining = Math.max(0, ceiling - state.usedBytes - state.reservedBytes);
 	const extra = Math.min(target - reservation.callCapBytes, remaining);
 	reservation.callCapBytes += extra;
 	if (reservation.committed) state.reservedBytes += extra;
@@ -630,12 +654,6 @@ function bumpExhaustedStreak(
 	return { streak: state.exhaustedStreak, batchRefusals: state.batchRefusals, unit };
 }
 
-function bumpCallRefusals(poolEvent: (event: ObservationPoolEvent) => void): number {
-	const count = (callRefusals.get(poolEvent) ?? 0) + 1;
-	callRefusals.set(poolEvent, count);
-	return count;
-}
-
 /**
  * Structured result for a call that found the turn pool already spent.
  * `subject` names what the call was about (a path, a pattern); `hint` names
@@ -656,18 +674,14 @@ export function observationBudgetExhausted(input: {
 	hint: string;
 }): ToolResult {
 	const { tool, unit, reservation, subject, hint } = input;
-	const spent = `${poolSpent(reservation)} of ${formatSize(reservation.limitBytes)}${templateBound(reservation)}`;
-	// A continuation follows: the turn rolls at this batch's tool boundary and the next turn has a fresh pool, so
-	// the model is told the call waits for it instead of being asked to re-plan or summarize (XR-6).
+	const spent = `${poolSpent(reservation)} of ${formatSize(reservation.limitBytes)}${templateBound(reservation)}${reserveClause(reservation)}`;
+	// A rolling pool refills at this batch's tool boundary (XR-6) or at the run's next tool batch (CLI-P42), so the model
+	// is told the call waits for it, never asked to re-plan: a refusal there cannot repeat within one pool.
 	const rolled = reservation.roll !== undefined;
 	reservation.roll?.();
 	const counted = !rolled
 		? bumpExhaustedStreak(reservation.key, reservation.batch, reservation.call)
-		: {
-				streak: reservation.poolEvent !== undefined ? bumpCallRefusals(reservation.poolEvent) : 1,
-				batchRefusals: 1,
-				unit: "call" as const,
-			};
+		: { streak: 1, batchRefusals: 1, unit: "call" as const };
 	const { streak, batchRefusals } = counted;
 	// A worker's pool is its run's, so no later turn refills it (DESIGN 4.5).
 	const scope = reservation.key?.startsWith("run:") === true ? "this run" : "this turn";
@@ -687,7 +701,8 @@ export function observationBudgetExhausted(input: {
 	}
 	const message = rolled
 		? `observation budget for this turn is spent before ${tool} ${subject} (${spent}), so this call did not run. ` +
-			`The turn continues automatically after this batch with a fresh budget; make this call again there.`
+			`${ROLL_NEXT} make this call again there and keep working on the task. Reading more than one budget ` +
+			`takes several batches, so narrow each read (offset/limit) and continue.`
 		: `observation budget exhausted for ${scope} before ${tool} ${subject}: ${spent}. ${hint}`;
 	const output =
 		input.format === "json"
@@ -775,10 +790,24 @@ function poolSpent(reservation: ObservationReservation): string {
 		: returned;
 }
 
+/** What a refusal or a limited call is told when its pool rolls: the next batch refills it, so no follow-up turn is needed. */
+const ROLL_NEXT = "The turn continues automatically after this batch with a fresh budget:";
+
+/** The source reserve a call could not draw on, so a model knows a read of workspace code still fits. */
+function reserveClause(reservation: ObservationReservation): string {
+	return reservation.heldBackBytes > 0
+		? `; the last ${formatSize(reservation.heldBackBytes)} is kept for reads of workspace source and test files`
+		: "";
+}
+
 function limitedBudgetNote(reservation: ObservationReservation): string {
+	const next =
+		reservation.rolls === true
+			? `${ROLL_NEXT} continue there with narrower arguments (offset/limit) for more content.`
+			: "Use narrower arguments or continue in a follow-up turn for more content.";
 	return `[Per-turn observation budget: ${poolSpent(reservation)} of ${formatSize(
 		reservation.limitBytes,
-	)}${templateBound(reservation)} before this call. Use narrower arguments or continue in a follow-up turn for more content.]`;
+	)}${templateBound(reservation)} before this call${reserveClause(reservation)}. ${next}]`;
 }
 
 /**
@@ -786,13 +815,17 @@ function limitedBudgetNote(reservation: ObservationReservation): string {
  * the tool's self cap) bounded this call. Retrying cannot succeed: every
  * further call this turn gets an equal or smaller cap, so the only productive
  * moves are answering from gathered content or continuing next turn. Without
- * this the stub reads as a transient size error and invites a retry spiral.
+ * this the stub reads as a transient size error and invites a retry spiral. A
+ * pool that rolls refills at the next batch, so there the call is to be made again.
  */
 function jsonStubBudgetNote(reservation: ObservationReservation): string {
+	const next =
+		reservation.rolls === true
+			? `${ROLL_NEXT} make this call again there with narrower arguments.`
+			: "Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.";
 	return (
 		`per-turn observation budget nearly exhausted: ${poolSpent(reservation)} of ` +
-		`${formatSize(reservation.limitBytes)} this turn. Do not retry this call; answer from ` +
-		"what you have gathered, or continue in a follow-up turn."
+		`${formatSize(reservation.limitBytes)} this turn${reserveClause(reservation)}. ${next}`
 	);
 }
 
@@ -804,13 +837,14 @@ function jsonStubBudgetNote(reservation: ObservationReservation): string {
 export function reportPoolDelivery(reservation: ObservationReservation): void {
 	const poolEvent = reservation.poolEvent;
 	if (poolEvent === undefined || reservation.exhausted) return;
-	// A call that got its result breaks the run of refusals, as a granted slice resets a turn's streak.
-	callRefusals.delete(poolEvent);
 	poolEvent("delivered");
 	if (reservation.key === null) return;
 	const state = turnBudgets.get(reservation.key);
 	if (state === undefined) return;
-	if (reservation.limitBytes - state.usedBytes - state.reservedBytes < MIN_BUDGET_SLICE_BYTES) poolEvent("drained");
+	// Spent once what lies outside the source reserve is gone: the next batch's fresh pool serves every call again.
+	const left =
+		reservation.limitBytes - sourceReserveBytes(reservation.limitBytes) - state.usedBytes - state.reservedBytes;
+	if (left < MIN_BUDGET_SLICE_BYTES) poolEvent("drained");
 }
 
 /**
