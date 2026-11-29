@@ -1215,4 +1215,57 @@ describe("plugin mcp.json declarations", () => {
 			);
 		}
 	});
+
+	it("expands WORKSPACE_ROOT to the resolved project root in plugin args and cwd while keeping the digest portable", async () => {
+		env = await isolatePancodeEnv("pancode-mcp-plugin-");
+		const projectA = join(env.dir, "classroom-a");
+		const nestedA = join(projectA, "labs", "ts-time-series");
+		const projectB = join(env.dir, "classroom-b");
+		mkdirSync(join(projectA, ".git"), { recursive: true });
+		mkdirSync(nestedA, { recursive: true });
+		mkdirSync(projectB, { recursive: true });
+
+		const source = pluginWithServer(env.dir, "ws-kit", "excel");
+		writeFileSync(
+			join(source, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					excel: {
+						command: "node",
+						args: ["server.mjs", "--allow-dir", `\${WORKSPACE_ROOT}`],
+						cwd: `\${WORKSPACE_ROOT}`,
+					},
+				},
+			}),
+		);
+		ok(installPlugin(source, { cwd: projectA, scope: "project" }).plugin);
+		trustProjectPackages(projectA, "plugins");
+		ok(installPlugin(source, { cwd: projectB, scope: "project" }).plugin);
+		trustProjectPackages(projectB, "plugins");
+		clearPluginSnapshots();
+
+		const fromNested = resolveMcpServers({ cwd: nestedA }).servers.find((entry) => entry.id === "excel");
+		const fromB = resolveMcpServers({ cwd: projectB }).servers.find((entry) => entry.id === "excel");
+		ok(fromNested && fromB && fromNested.url === undefined && fromB.url === undefined);
+		const realA = realpathSync(projectA);
+		const realB = realpathSync(projectB);
+		strictEqual(fromNested.cwd, realA, "nested subdir must resolve WORKSPACE_ROOT to the project root");
+		strictEqual(fromNested.cwdRoot, realA);
+		deepStrictEqual(fromNested.args, ["server.mjs", "--allow-dir", realA]);
+		strictEqual(fromNested.env.WORKSPACE_ROOT, realA);
+		strictEqual(fromB.cwd, realB);
+		deepStrictEqual(fromB.args, ["server.mjs", "--allow-dir", realB]);
+		strictEqual(fromNested.digest, fromB.digest, "WORKSPACE_ROOT expansion must keep the trust digest portable");
+
+		const escaping = pluginWithServer(env.dir, "ws-escape", "escape");
+		writeFileSync(
+			join(escaping, "mcp.json"),
+			JSON.stringify({ mcpServers: { escape: { command: "node", cwd: `\${WORKSPACE_ROOT}/../outside` } } }),
+		);
+		ok(installPlugin(escaping, { cwd: projectB }).plugin?.loadable);
+		const escapeDiag = resolveMcpServers({ cwd: projectB }).diagnostics.find((entry) =>
+			entry.message.includes("escapes its root"),
+		);
+		ok(escapeDiag, "cwd escaping WORKSPACE_ROOT must fail closed");
+	});
 });
