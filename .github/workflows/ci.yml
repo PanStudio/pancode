@@ -356,6 +356,9 @@ jobs:
           repositories: pancode
           permission-contents: write
           permission-workflows: write
+      # Trusted publishing authenticates `npm dist-tag`, which moves beta on a stable release, from npm 11.21.0 on.
+      - name: Use npm 11.21.2
+        run: npm install --global npm@11.21.2
       # npm authenticates this job through trusted publishing; no npm token exists anywhere.
       - name: Publish to npm, GitHub, main and the website
         env:
