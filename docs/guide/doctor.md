@@ -2,7 +2,7 @@
 
 `pancode doctor` checks your PanCode install and the current workspace and prints one row per check, each marked `OK`, `INFO`, `WARN` or `!!`. Run it when something does not work, after an upgrade, or before you report a problem. The first row says whether chat can run and what to run when it cannot. `pancode doctor --fix` repairs what PanCode can repair by itself, and `/doctor` shows the same report inside a session. See [First problems](troubleshooting.md#first-problems) to interpret common errors.
 
-Plain `doctor` is read-only and sends no model generation request (passive endpoint probes use a 2.5s budget per connection). The command lives in [doctor.ts](../../src/cli/doctor.ts) and the core checks in [doctor.ts](../../src/domains/install/doctor.ts).
+Plain `doctor` is read-only and sends no model generation request (passive endpoint probes use a 2.5s budget per connection). The command lives in [doctor.ts](../../src/cli/doctor.ts), the core checks in [doctor.ts](../../src/domains/install/doctor.ts), and the domain sweeps in `src/domains/install/doctor/` (`stores.ts`, `system-one.ts`, `connections.ts`, `harness.ts`, `fleet.ts` and `interop.ts`).
 
 ## Invocations
 
@@ -114,7 +114,7 @@ See [Containment at default](../architecture/safety-model.md#containment-at-defa
 
 ## System One
 
-- **System One** ([doctor.ts](../../src/domains/install/doctor.ts)): `INFO` `off` if unconfigured, else `OK`/`WARN` per route plus `system one (experimental) engine <name>` (profile, context window provenance, passive health; use `pancode systemone check <engine> --live` to test decisions).
+- **System One** ([system-one.ts](../../src/domains/install/doctor/system-one.ts)): `INFO` `off` if unconfigured, else `OK`/`WARN` per route plus `system one (experimental) engine <name>` (profile, context window provenance, passive health; use `pancode systemone check <engine> --live` to test decisions).
 
 ## Deep checks
 

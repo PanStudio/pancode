@@ -7,7 +7,7 @@ Resolve common connection, terminal, and runtime problems.
 | You see | Do this |
 | --- | --- |
 | `pancode: command not found` after installing | Open a new shell, or run the `export PATH=...` line the installer printed last. |
-| `<target> at <url> did not answer (...)` | Start the model server, or change the address with `/config`. |
+| `<connection> at <url> did not answer (...)` | Start the model server, or change the address with `/config`. |
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
 | `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |
@@ -19,7 +19,7 @@ Start with these diagnostics:
 
 ```sh
 pancode doctor
-pancode targets --probe
+pancode connections --probe
 ```
 
 Check that the selected endpoint is reachable, required credentials are present, and the model is loaded. A local server with an empty model list usually needs a model loaded before setup can finish. In **Connections**, reopen Guided setup or repair the saved connection.
@@ -64,7 +64,7 @@ Every `pancode` command uses the same exit codes, so a script can tell why a run
 | --- | --- |
 | `0` | Success, including `--help`, `--version`, and a `--dry-run`. |
 | `1` | Operational failure: an unreachable model, unresolved doctor findings, or a worker whose changes were withheld or who did no work. |
-| `2` | Usage error: an unknown command, flag, target, or agent, or a global flag placed after the subcommand. |
+| `2` | Usage error: an unknown command, flag, connection, or agent, or a global flag placed after the subcommand. |
 | `3` | A dispatched worker was stopped by its permission refusal limit (`permission_required`), or a headless yolo run ended after too many safety-judge blocks (`judge-streak`). |
 | `4` | The priced spend ceiling was reached: `safety.limits.sessionCostUsd` (5 USD by default) or `run --max-cost-usd`. A headless yolo run that reaches its autonomous tool-call, time or token cap also exits 4. |
 | `5` | `pancode run --answers <file.yaml>` met an author question the file does not script. |

@@ -59,7 +59,7 @@ A worker has no operator watching it, so `fleet.permissions.mode` decides what h
 
 Some failures retry automatically and some never do:
 
-- A provider 429 retries on another target after at least one second; a 401 or 403 also moves to another target, and a 408 retries.
+- A provider 429 retries on another connection after at least one second; a 401 or 403 also moves to another connection, and a 408 retries.
 - Other provider 4xx errors, cancellation, policy and permission refusals, and deterministic outcomes such as `worker_no_work` never retry.
 - Every role owes evidence: an explorer what it observed, a builder a change or a stated reason, a checker executed checks, a reviewer cited evidence. A worker that returns without it is retried once on another model.
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.

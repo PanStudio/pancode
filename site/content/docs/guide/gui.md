@@ -16,7 +16,7 @@ Started this way, the app runs while that terminal stays open. On Linux with a s
 pancode gui background install --open
 ```
 
-The installer offers the same step. The background app listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <target>`.
+The installer offers the same step. The background app listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <connection>`.
 
 `pancode gui` prints one link ending in `#ticket=`. The ticket opens one browser window once, within 60 seconds, and the browser then keeps its own short-lived sign-in. If a window shows the reconnect prompt, for example after the background app restarted, run `pancode gui` again or paste the new link into the prompt's **Launch link** field.
 

@@ -17,7 +17,7 @@ These are facts about the design at this version. They are not study results.
 
 Compete runs 2 to 4 candidates in scratch worktrees with a read-only judge. A council runs two to five read-only members on the same task, with optional vote or judge synthesis. A review gate adds a read-only reviewer and a bounded revise loop. Workers can be routed per agent or per call, on the local machine or on SSH nodes.
 
-Each council member can run as a named agent, such as `coder` or `architect`, with its own target, model and thinking level. The council stays read-only whatever the agent. `/poll` asks 2 to 5 participants one question as a one-round vote and shows the distribution; `--models` spreads them across models.
+Each council member can run as a named agent, such as `coder` or `architect`, with its own connection, model and thinking level. The council stays read-only whatever the agent. `/poll` asks 2 to 5 participants one question as a one-round vote and shows the distribution; `--models` spreads them across models.
 
 `arena run --check <id>` runs one declared check in each contender's worktree. The project's check file and the uncommitted files the check names are copied in first, so every contender is scored on the project's bytes, not its own copy.
 
@@ -51,11 +51,11 @@ On a new home, `pancode` looks for a server on its default port, such as LM Stud
 ### Run a single worker with a record
 
 ```sh
-pancode run --agent <agent-id> --target <target-id> --output-format stream-json "<task>"
+pancode run --agent <agent-id> --connection <connection-id> --output-format stream-json "<task>"
 pancode telemetry cost --run <run-id> --json
 ```
 
-`--target` and `--model` override the route for one run, so one script can sweep several models.
+`--connection` and `--model` override the route for one run, so one script can sweep several models.
 
 ### Use the multi-agent shapes
 
@@ -65,7 +65,7 @@ In a session, ask the agent to dispatch your task in compete mode with two candi
 /council --synthesis judge <task>
 ```
 
-For a quick comparison across two targets you have configured, here `workstation` and `lab`, ask one question:
+For a quick comparison across two connections you have configured, here `workstation` and `lab`, ask one question:
 
 ```text
 /poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?

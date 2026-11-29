@@ -43,7 +43,7 @@ pancode playbook validate sdlc --var task="Add empty-input handling to the parse
 pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 ```
 
-`validate` runs the execution preflight and `graph` prints the compiled waves, loops, scopes, and write boundaries, both without side effects. It resolves agents, targets, and profiles, and checks the session budget and write boundaries. A failed preflight during a real run exits 2 before anything dispatches.
+`validate` runs the execution preflight and `graph` prints the compiled waves, loops, scopes, and write boundaries, both without side effects. It resolves agents, connections, and profiles, and checks the session budget and write boundaries. A failed preflight during a real run exits 2 before anything dispatches.
 
 ### Run it
 

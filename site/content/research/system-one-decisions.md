@@ -116,7 +116,7 @@ pancode run --systemone off "<task>"
 
 - `jev` is a hosted engine that needs `TYPESAFE_API_KEY` and returns real probabilities.
 - A declared engine is a decision server you run, with a named profile.
-- `memory`, `main`, or a chat target answer with one label per question. They have no real probabilities, so a filter match has no score and they never drive the judge screen.
+- `memory`, `main`, or a chat connection answer with one label per question. They have no real probabilities, so a filter match has no score and they never drive the judge screen.
 
 A hosted route receives file digests and heads, chunks of results, web and MCP result text, and queued messages. Redaction is best effort. Use a route you run yourself when that matters.
 

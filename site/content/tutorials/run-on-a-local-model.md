@@ -23,11 +23,11 @@ Setup may pick the model for you: a detected server comes with the first model i
 ## Check what PanCode learned
 
 ```sh
-pancode targets --json
+pancode connections --json
 pancode doctor
 ```
 
-In `targets --json`, `contextWindowProvenance` says where the window figure came from, such as a value the server reported or one you configured. A local server has no fallback number. If a figure looks wrong, set `targets[].capabilities.contextWindow`, or `ollama.numCtx` for Ollama, which is sent with every request.
+In `connections --json`, `contextWindowProvenance` says where the window figure came from, such as a value the server reported or one you configured. A local server has no fallback number. If a figure looks wrong, set `connections[].capabilities.contextWindow`, or `ollama.numCtx` for Ollama, which is sent with every request.
 
 ## Ask something you can check
 

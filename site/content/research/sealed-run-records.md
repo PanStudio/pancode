@@ -24,7 +24,7 @@ Other parts of the design matter to a researcher:
 
 - Unknowns stay unknown. A missing token count reads as not recorded instead of zero, and a dropped or refused record leaves a gap record behind.
 - An assessment keeps trust states separately, including whether a run's claims were grounded in commands that actually ran.
-- Sharing has four profiles. `content-free` is the default, `structural` adds structure such as prompt and tool-schema manifests, `report` is structural with target ids anonymized too, for an archive linked from a public issue, and `research` adds content captured under consent.
+- Sharing has four profiles. `content-free` is the default, `structural` adds structure such as prompt and tool-schema manifests, `report` is structural with connection ids anonymized too, for an archive linked from a public issue, and `research` adds content captured under consent.
 - A share re-applies secret redaction, and below `research` it keeps only allowlisted fields and anonymizes identities. Redaction is best effort.
 
 ## Why it matters

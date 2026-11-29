@@ -75,7 +75,7 @@ Each iteration counts as improved only when the median moves at least 5% the rig
 
 `~$0.0032 est` is an estimate, marked as one. The `anthropic-max` route is a subscription, so PanCode priced its tokens from its catalog instead of a bill.
 
-On a route with no price at all, such as a gateway target without `targets[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
+On a route with no price at all, such as a gateway connection without `connections[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
 
 ## Audit it and take the change
 
@@ -96,9 +96,9 @@ pancode arena run --suite speed --check correct \
   -- "Make summary() in stats.py faster without changing any answer. Keep the change minimal."
 ```
 
-A contender is `<target>/<model>`. Each one runs as a normal `pancode run` in its own worktree from `HEAD`, and `--check` runs the named check on each result. Naming the same model twice instead makes an A/A match, which shows how much two runs of one model differ before you read anything into a difference between two models.
+A contender is `<connection>/<model>`. Each one runs as a normal `pancode run` in its own worktree from `HEAD`, and `--check` runs the named check on each result. Naming the same model twice instead makes an A/A match, which shows how much two runs of one model differ before you read anything into a difference between two models.
 
-To name your own contenders, `pancode targets` lists each target id with its model, a local server's target included.
+To name your own contenders, `pancode connections` lists each connection id with its model, a local server's connection included.
 
 ::: compare
 | | Contender A | Contender B |
@@ -121,7 +121,7 @@ pancode arena show 20261114-233756-7102 --reveal
 pancode arena standings --suite speed
 ```
 
-Before a vote, `show` lists A and B in a seeded random order and hides the target, model, duration, tokens and cost. `--reveal` before a vote is refused. PanCode never grades a contender; the vote is yours, and so is the note.
+Before a vote, `show` lists A and B in a seeded random order and hides the connection, model, duration, tokens and cost. `--reveal` before a vote is refused. PanCode never grades a contender; the vote is yours, and so is the note.
 
 ::: result What the session printed
 ```text

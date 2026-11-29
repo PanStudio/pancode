@@ -10,7 +10,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 - **Roles that owe evidence.** A builder owes a change or a declared reason for none. A checker owes checks that ran. A reviewer or judge owes cited evidence. The host grades each return against facts it observed. A return that misses its obligation is retried once on a different model, unless the attempt may have changed files.
 - **Review gates built on citations.** The host assembles a packet for the reviewer: the worker's handback, the measured diff, and host check results, each with an id and a digest. A verdict that cites nothing, or cites an id the packet lacks, does not pass the gate.
 - **Host verification with a replay on the base.** After a worker settles, the host runs the declared checks itself. A failing check is replayed on the base commit inside the sandbox. A failure the base already had is sealed as not implicating the worker.
-- **Failures mapped to the part that failed.** Each failure class excludes one part of the route: the model, the target, the node, or the runtime. A context overflow earns one retry on a strictly larger window. No retry runs when the failed attempt may have changed files.
+- **Failures mapped to the part that failed.** Each failure class excludes one part of the route: the model, the connection, the node, or the runtime. A context overflow earns one retry on a strictly larger window. No retry runs when the failed attempt may have changed files.
 - **Capacity leases.** An endpoint's slot count comes from an operator setting, then a live probe, then a remembered value. Leases are held across processes. A dispatch is refused when the main turn already holds every slot, because waiting would deadlock.
 - **Cache-aware fan-out.** Workers that share a prompt prefix wait up to 15 seconds for the first one's first token, so the others read the prefix from cache.
 - **Councils and polls.** Two to five read-only seats answer over at most three rounds, and the result is a vote or a judge's synthesis.
@@ -20,7 +20,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 ::: compare
 | Mechanism | Source | Default | Switch |
 | --- | --- | --- | --- |
-| Typed intent and envelope | `src/domains/dispatch/intent.ts`, `envelope.ts` | On | Target and permission mode |
+| Typed intent and envelope | `src/domains/dispatch/intent.ts`, `envelope.ts` | On | Connection and permission mode |
 | Role obligations and grading | `src/domains/dispatch/obligation.ts`, `grading.ts` | On | `fleet.retry.maxRetries` |
 | Evidence packets and gates | `src/domains/dispatch/evidence-packet.ts`, `gate-decisions.ts` | On request | `review`, compete mode |
 | Host verification | `src/domains/dispatch/host-verification.ts` | With declared checks | Omit the checks |
@@ -39,7 +39,7 @@ These are facts about the design, read from source. They are not study results.
 
 - One policy is enforced for PanCode's own workers, the Claude SDK, and agents reached through mediated ACP. Other agent command lines receive the closest flags they support, and OpenCode cannot enforce read-only.
 - Whether a reviewer is independent of the builder (a different agent and model lineage) is recorded and never enforced.
-- Compete takes 2 to 4 candidates, and each can name its own target and model. Given only a count, they share one model and differ by a one-line stance in each prompt.
+- Compete takes 2 to 4 candidates, and each can name its own connection and model. Given only a count, they share one model and differ by a one-line stance in each prompt.
 - Matching a worker's claim to a command that ran is text matching.
 - Adaptive routing from past results is off by default.
 - No comparison between a single agent and any of these arrangements has been run.

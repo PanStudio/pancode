@@ -57,7 +57,7 @@ tags: [review]
 You are My Agent. Inspect only the requested area. Never edit files.
 ```
 
-The body is the agent's instructions. Model and target are chosen at dispatch, not in the recipe. Start it with `pancode run --agent my-agent "Review the parser change."`. A user recipe may replace a shipped agent such as `coder`; a project recipe cannot.
+The body is the agent's instructions. Model and connection are chosen at dispatch, not in the recipe. Start it with `pancode run --agent my-agent "Review the parser change."`. A user recipe may replace a shipped agent such as `coder`; a project recipe cannot.
 
 ## What validation rejects
 

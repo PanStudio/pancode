@@ -7,8 +7,8 @@ Each term below in a sentence or two, with the guide that explains it. The full 
 | Term | What it means |
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](/docs/guide/commands-and-modes.html). |
-| Target (connection) | A place PanCode sends prompts to: a provider account or a local model server, with its default model. Settings call it a connection. See [Configuration and targets](/docs/guide/configuration-and-targets.html). |
-| Chat route | The target and model your main conversation uses right now. |
+| Connection | A place PanCode sends prompts to: a provider account or a local model server, with its default model. See [Configuration and connections](/docs/guide/configuration-and-targets.html). |
+| Chat route | The connection and model your main conversation uses right now. |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](/docs/guide/context-continuity.html). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
 | Memory | Notes PanCode keeps while you work, such as your requirements and what failed, so it can remind the agent later. See [Proactive memory](/docs/guide/proactive-memory.html). |

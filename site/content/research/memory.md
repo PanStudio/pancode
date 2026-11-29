@@ -22,7 +22,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 | Cache-priced eviction | `src/domains/context/working-set/policies/cache-price.ts` | On | None yet |
 | Rearm band | `src/domains/context/fold/pressure.ts` | On | `context.workingSet.rearmFraction` |
 | Exact recall | `src/domains/context/working-set/marker.ts`, `recall.ts` | On | None yet |
-| Route-conditional ladder | `src/domains/context/fold/contract.ts` | On | Target `cache.retention` |
+| Route-conditional ladder | `src/domains/context/fold/contract.ts` | On | Connection `cache.retention` |
 | In-prefix summary | `src/engine/in-prefix-summary.ts` | On | `context.compaction.model` |
 | Exact facts and edit guard | `src/domains/session/compaction/exact-facts.ts`, `stale-edit-guard.ts` | On | None yet |
 :::
@@ -36,7 +36,7 @@ Does pricing eviction against the provider's cache beat evicting by age on a lon
 These are facts about the design, read from source. They are not study results.
 
 - The 11.5 ratio comes from one provider's pricing and is applied to every route.
-- Removal of replaced results never runs unless a target declares that it has no prompt cache, because caching is assumed by default, local servers included.
+- Removal of replaced results never runs unless a connection declares that it has no prompt cache, because caching is assumed by default, local servers included.
 - The per-turn pool for tool output has a floor larger than a 32K window, so on small windows the guard after each tool batch does the protecting.
 - Search by meaning is off by default.
 - Whether the agent still knows what it needs after a reduction is not measured. That question has its own page below.
