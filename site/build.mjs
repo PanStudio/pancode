@@ -312,8 +312,9 @@ const analyticsOrigins = analyticsId
 // shows it until the visitor chooses. It sits fixed at the foot of the viewport but
 // first in the tab order after the skip link, so a keyboard reaches it at once.
 const consent = analyticsId ? partials.match(/<section class="consent"[\s\S]*?<\/section>/)[0] : "";
-// GitHub Pages sends no custom headers, so the policy nginx used to send rides
-// in a meta tag. frame-ancestors is not honored there and cannot be restored.
+// GitHub Pages sends no custom headers, so each page carries its policy in a
+// meta tag, allowing the inlined theme script by its exact hash. frame-ancestors
+// is not honored in a meta tag.
 const contentSecurityPolicy = `default-src 'self'; script-src 'self' ${themeHash}${analyticsOrigins.script}; style-src 'self'; img-src 'self' data:${analyticsOrigins.img}; font-src 'self'; connect-src 'self'${analyticsOrigins.connect}; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'`;
 // The terminal player compiles WebAssembly, which only pages embedding a recording allow.
 const castContentSecurityPolicy = contentSecurityPolicy.replace(
@@ -1465,9 +1466,8 @@ console.log(
 	`Built ${urls.length} public pages (${index.length} guides, ${tutorials.length} tutorials, ${research.length} research pages); llms-full.txt is ${Buffer.byteLength(llmsFull)} bytes.`,
 );
 
-// Stable bootstraps follow released assets even while the rest of the site awaits a redeploy.
-// Deploy snapshots carry these inputs inside the site's Docker build context.
-const installerRoot = (await readdir(root)).includes("scripts") ? join(root, "scripts") : join(root, "..", "scripts");
+// Publish the release's own installers unmodified at the site root; check.py verifies byte equality.
+const installerRoot = join(root, "..", "scripts");
 for (const name of ["install.sh", "install.ps1", "install.cmd"]) await cp(join(installerRoot, name), join(out, name));
 if (castPages.length) {
 	await mkdir(join(out, "assets/player"), { recursive: true });
@@ -1508,24 +1508,6 @@ await writeFile(join(out, ".nojekyll"), "");
 await writeFile(
 	join(out, "version.json"),
 	`${JSON.stringify({ site: product.version, publishedVersion: product.publishedVersion, docsCommit: source.commit ?? null, revision: values.revision ?? null }, null, 2)}\n`,
-);
-// Blade-only until its retirement: nginx consumes these, GitHub Pages ignores dotfiles.
-const nginxRedirects = Object.entries(redirects)
-	.map(([path, target]) => {
-		const url = new URL(target, product.origin);
-		return `location = ${path} { return 308 "${url.pathname}$is_args$args${url.hash}"; }`;
-	})
-	.join("\n");
-await writeFile(join(out, ".pancode-redirects.conf"), `${nginxRedirects}\n`);
-
-await writeFile(
-	join(out, ".pancode-revision.conf"),
-	// The blade's policy must allow the inlined theme script by the same hash.
-	`add_header Content-Security-Policy "${contentSecurityPolicy}" always;\n${
-		values.revision
-			? `add_header X-Pancode-Site-Revision "${values.revision}" always;\n`
-			: "# Local preview has no deployed revision.\n"
-	}`,
 );
 
 await writeFile(
