@@ -81,7 +81,7 @@ In a session, the dispatch tool accepts `record: true` for a call or a single ta
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
-Capture needs no extra program. For playback, `pancode tools install asciinema` installs a checksum-pinned asciinema. `pancode fleet nodes tools install <node> asciinema` previews the same user-level install on a worker node, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
+Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet nodes programs install <node> asciinema` previews the same user-level install on a worker node, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
 
 ::: limits
 - Similarity finds candidates. It is not proof of a scientific result or of a worker's success, and run records and memory approval rules stay authoritative.

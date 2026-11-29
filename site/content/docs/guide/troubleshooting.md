@@ -11,7 +11,7 @@ Resolve common connection, terminal, and runtime problems.
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
 | `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |
-| A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterSeconds: 0` to wait for you. |
+| A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
 
 ## A connection is unavailable
 
@@ -36,7 +36,7 @@ Use [Configuration essentials](/docs/guide/configuration-reference.html) to find
 
 Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiplexer may intercept Alt shortcuts. **Ctrl+J** is the portable newline; `/help` shows your effective bindings.
 
-If a files or companion pane is unavailable, run `pancode doctor` and read its `panes` and `external tool` rows. `pancode panes install` adds a missing pane host, and `pancode tools install yazi` adds the file browser. See [files and terminal panes](/docs/guide/panes-and-files.html).
+If a files or companion pane is unavailable, run `pancode doctor` and read its `panes` and `external tool` rows. `pancode panes install` adds a missing pane host, and `pancode programs install yazi` adds the file browser. See [files and terminal panes](/docs/guide/panes-and-files.html).
 
 ## Work stopped or a check failed
 

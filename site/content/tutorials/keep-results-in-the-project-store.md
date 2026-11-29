@@ -21,7 +21,7 @@ pancode store put results run-042.csv --note "baseline, 64 ranks"
 `stored results:run-042.csv (8 B) from /home/alice/proj/run-042.csv`. The `results` tag did not exist, so the put created it.
 :::
 
-A tag is a named container and a blob is a file in it; `results:run-042.csv` names one blob. List what you have with `pancode store tags` and `pancode store ls results`. `pancode store where` prints the folder the store lives in, under PanCode's data directory, so it does not count against the repository and every checkout and task worktree of the project shares it.
+A tag is a named container and a blob is a file in it; `results:run-042.csv` names one blob. List what you have with `pancode store tags` and `pancode store list results`. `pancode store where` prints the folder the store lives in, under PanCode's data directory, so it does not count against the repository and every checkout and task worktree of the project shares it.
 
 ## Check whether it changed
 
@@ -69,7 +69,7 @@ The tag must exist before the dispatch. The worker may then `put` and `note` int
 
 The store keeps no earlier versions of a blob, and no workspace snapshot covers it.
 
-When the agent would replace a blob or remove one, it asks you first and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store rm results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
+When the agent would replace a blob or remove one, it asks you first and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store remove results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
 
 ::: limits
 - The store lives on one host. A worker on another node through an SSH fleet sees that node's own store.

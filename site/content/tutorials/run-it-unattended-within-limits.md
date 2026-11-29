@@ -45,7 +45,7 @@ Continue later with `--continue` or `--resume <id>`. Add `--fork` to branch a ne
 
 ### Walk away from an open session
 
-In the terminal, an unanswered approval card is denied after `safety.unattendedAfterSeconds` (300 by default) and the turn continues. A question takes its recommended option. Any key stops the countdown. When you return, `/decisions` shows what was chosen, and the exit summary counts it on an `Unattended` line.
+In the terminal, an unanswered approval card is denied after `safety.unattendedAfterMs` (5 minutes by default) and the turn continues. A question takes its recommended option. Any key stops the countdown. When you return, `/decisions` shows what was chosen, and the exit summary counts it on an `Unattended` line.
 
 ### Schedule turns while idle
 
