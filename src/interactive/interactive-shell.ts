@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
+import { detectEditorTerminal } from "../core/editor-terminal.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { terminalSupportsSixel } from "../core/terminal-background.js";
 import { setShutdownTextWrapper } from "../core/termination.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -13,7 +15,13 @@ import type {
 	TuiMode,
 	TuiRenderObserver,
 } from "../engine/tui.js";
-import { InstrumentedTuiAltScreen, InstrumentedTuiMainScreen, ProcessTerminal } from "../engine/tui.js";
+import {
+	getCapabilities,
+	InstrumentedTuiAltScreen,
+	InstrumentedTuiMainScreen,
+	ProcessTerminal,
+	setCapabilities,
+} from "../engine/tui.js";
 import { applyProgramStatusPolicy } from "./program-status.js";
 import {
 	createRenderTrace,
@@ -219,6 +227,22 @@ export function applyEscapeTimeoutDefault(env: NodeJS.ProcessEnv = process.env):
 	env.PI_TUI_ESC_TIMEOUT = LOCAL_ESCAPE_TIMEOUT_MS;
 }
 
+/**
+ * Promote pi-tui image capabilities to iTerm2 IIP inside VS Code's integrated terminal
+ * when the startup DA1 probe observed parameter `4` (`@xterm/addon-image` active,
+ * meaning `terminal.integrated.enableImages` and WebGL are both on). Must run before
+ * `TUI.start()` so pi-tui queries cell pixel dimensions with `CSI 16 t`.
+ */
+export function applyTerminalImagePolicy(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+	sixelSupported: boolean | null = terminalSupportsSixel(),
+): void {
+	if (env.PI_IMAGE_PROTOCOL !== undefined && env.PI_IMAGE_PROTOCOL.trim().length > 0) return;
+	if (detectEditorTerminal(env)?.id !== "vscode" || sixelSupported !== true) return;
+	const current = getCapabilities();
+	if (current.images === null) setCapabilities({ ...current, images: "iterm2" });
+}
+
 /** Fullscreen engine options for the process terminal. */
 export function fullscreenTuiOptions(terminal: Terminal): TuiAltScreenOptions {
 	const theme = pancodeTheme();
@@ -394,6 +418,7 @@ export function createProcessInteractiveShell(
 				(() => {
 					applyEscapeTimeoutDefault();
 					applyProgramStatusPolicy();
+					applyTerminalImagePolicy();
 					return new ProcessTerminal();
 				}),
 			createTui: (terminal) => {

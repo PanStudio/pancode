@@ -617,6 +617,8 @@ export interface ProjectPackageEntry {
 	contentDigest: string | null;
 	envelopeDigest: string | null;
 	enabled: boolean;
+	/** The packs whose `requires` brought this record in, as the record states them; not part of the identity. */
+	requiredBy: string[];
 }
 
 /**
@@ -640,6 +642,9 @@ export function projectPackageEntries(snapshot: ProjectSurfaceSnapshot): Project
 			contentDigest: typeof entry.contentDigest === "string" ? entry.contentDigest : null,
 			envelopeDigest: typeof entry.envelopeDigest === "string" ? entry.envelopeDigest : null,
 			enabled: !raw.disabled.includes(id),
+			requiredBy: Array.isArray(entry.requiredBy)
+				? entry.requiredBy.filter((ref): ref is string => typeof ref === "string")
+				: [],
 		}))
 		.sort((a, b) => a.id.localeCompare(b.id));
 }

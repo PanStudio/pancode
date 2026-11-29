@@ -159,6 +159,7 @@ const RESTART_REQUIRED_FIELDS = new Set<string>([
 	"systemOne.use",
 	"interface.mode",
 	"interface.fullscreenScrollbar",
+	"interface.panes.inEditorTerminal",
 	"integrations.providerPackages",
 	// Store paths read the roots once per process, so admission, grants and the write agree for a whole session.
 	"store",

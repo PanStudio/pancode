@@ -470,6 +470,8 @@ export interface CsvInspectOptions {
 	sampleRows?: number;
 	maxRows?: number | null;
 	signal?: AbortSignal | undefined;
+	/** Bytes read and parsed per step; smaller steps hold the caller's event loop for less time. */
+	highWaterMark?: number;
 }
 
 export const CSV_DEFAULT_SAMPLE_ROWS = 10;
@@ -648,12 +650,17 @@ async function scanCsv(
 	signal: AbortSignal | undefined,
 	stats: TextStreamStats,
 	callbacks: CsvParserCallbacks,
+	highWaterMark?: number,
 ): Promise<CsvScan> {
 	let parser: CsvParser | null = null;
 	let delimiter = explicitDelimiter;
 	let delimiterSource: CsvInspectResult["delimiterSource"] = delimiter === null ? "detected" : "explicit";
 	let sample = "";
-	for await (const chunk of streamTextChunks(path, { signal, stats })) {
+	for await (const chunk of streamTextChunks(path, {
+		signal,
+		stats,
+		...(highWaterMark !== undefined ? { highWaterMark } : {}),
+	})) {
 		if (parser === null) {
 			if (delimiter === null) {
 				sample += chunk.text;
@@ -853,7 +860,7 @@ export async function inspectCsv(
 
 	let scan: CsvScan;
 	try {
-		scan = await scanCsv(path, explicitDelimiter, options.signal, stats, callbacks);
+		scan = await scanCsv(path, explicitDelimiter, options.signal, stats, callbacks, options.highWaterMark);
 	} catch (error) {
 		return refusalFromError(error, path, options.signal);
 	}

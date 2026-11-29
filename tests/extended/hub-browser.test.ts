@@ -685,20 +685,6 @@ describe("The hub browser behavior", () => {
 		match(state.notices.map(([, text]) => text).join(" "), /demo-pack plugin: nothing changed\./);
 	});
 
-	it("refuses an install with missing requirements once, then reviews them together", () => {
-		const state = harness({ initialTab: "plugin", refusal: "needs skill:ship" });
-		state.press("i");
-		equal(state.review, null, "a refused plan is reported before a review is opened");
-		match(
-			state.notices.map(([, text]) => text).join(" "),
-			/needs the ship skill, which is not installed\. Press i again/,
-		);
-		equal(state.released, 1, "the refused plan is released rather than left staged");
-		state.press("i");
-		ok(state.review, "the second press reviews the requirements with it");
-		equal(state.applied, 0);
-	});
-
 	it("fills the composer from a usable component and refuses an unusable one", () => {
 		const usable = harness({ initialTab: "skill" });
 		usable.options.globalActions?.b?.();

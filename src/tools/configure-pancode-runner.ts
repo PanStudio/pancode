@@ -57,6 +57,7 @@ const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
 	"interface.desktopNotifications",
 	"interface.panes.notifications",
 	"interface.panes.layout",
+	"interface.panes.inEditorTerminal",
 	"interface.panes.workers.ratio",
 	"interface.panes.files.enabled",
 	"interface.panes.files.mode",

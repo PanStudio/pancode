@@ -319,6 +319,9 @@ export async function* streamTextChunks(path: string, options: TextStreamOptions
 				}
 			}
 			if (text.length > 0) yield { text, byteOffset };
+			// Chunks the stream already buffered would otherwise be parsed back to back in one macrotask; a host that
+			// reads in its own process (the TUI, the board) keeps its input and redraws running between them.
+			await new Promise<void>((resume) => setImmediate(resume));
 		}
 		decoder.end();
 	} catch (error) {

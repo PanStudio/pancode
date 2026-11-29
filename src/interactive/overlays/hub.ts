@@ -386,7 +386,6 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		onTabChange: (tabId) => {
 			if (isHubTab(tabId)) view.category = tabId;
 			view.member = undefined;
-			modals.clearPendingRequirements();
 			inspectionCache = null;
 		},
 		filterable: true,
