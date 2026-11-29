@@ -95,14 +95,23 @@ export async function runPancodeCommand(
 	// `--resume <id|prefix>` resolves with `/resume`'s own resolver before any prompt or the shell takes the terminal,
 	// so a miss or an ambiguous prefix ends the launch with exit 2; the orchestrator then receives the full id.
 	if (options.resume?.kind === "id" && !options.headless && !options.acp) {
-		const [{ resolveSessionTarget }, { listSessionsForCwd, sessionWithMissingCwd }] = await Promise.all([
-			import("../domains/session/names.js"),
-			import("../domains/session/history.js"),
-		]);
-		const match = resolveSessionTarget(listSessionsForCwd(process.cwd()), options.resume.id);
+		const requestedId = options.resume.id;
+		const [{ resolveSessionTarget }, { listSessionListing, sessionWithMissingCwd }, { formatUnreadableSessionMessage }] =
+			await Promise.all([
+				import("../domains/session/names.js"),
+				import("../domains/session/history.js"),
+				import("../domains/session/compaction/session-entries.js"),
+			]);
+		const listing = listSessionListing(process.cwd());
+		const match = resolveSessionTarget(listing.sessions, requestedId);
 		// A session whose directory is gone is listed in no workspace; its exact id still resumes it (C199).
-		const id = "id" in match ? match.id : sessionWithMissingCwd(options.resume.id)?.id;
+		const id = "id" in match ? match.id : sessionWithMissingCwd(requestedId)?.id;
 		if (id === undefined) {
+			const unreadable = listing.unreadable.find((entry) => entry.id === requestedId);
+			if (unreadable) {
+				process.stderr.write(`pancode: ${formatUnreadableSessionMessage(unreadable)}\n`);
+				return 1;
+			}
 			if ("miss" in match) process.stderr.write(`pancode: ${match.miss}\n`);
 			return 2;
 		}

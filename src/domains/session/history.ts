@@ -6,6 +6,7 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	atomicWrite,
+	CURRENT_SESSION_FORMAT_VERSION,
 	cwdHash,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
@@ -14,45 +15,177 @@ import {
 	sessionPaths,
 } from "../../engine/session.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
-import { collectSessionEntries } from "./compaction/session-entries.js";
-import type { SessionMeta } from "./contract.js";
+import { collectSessionEntries, UnreadableSessionError } from "./compaction/session-entries.js";
+import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
 import { isSessionHeader, type LabelEntry, type SessionInfoEntry } from "./entries.js";
+import { sessionFormatVersionIssue } from "./format-version.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
+function ledgerReadFailureReason(error: unknown): string {
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	return typeof code === "string" && /^[A-Z0-9_]{2,24}$/u.test(code)
+		? `session ledger could not be read (${code})`
+		: "session ledger could not be read";
+}
+
+function unreadableActivityAt(currentPath: string, metaPath: string, meta?: Partial<SessionMeta> | null): string {
+	return (
+		readMtimeIso(currentPath) ??
+		(typeof meta?.endedAt === "string" ? meta.endedAt : null) ??
+		(typeof meta?.createdAt === "string" ? meta.createdAt : null) ??
+		readMtimeIso(metaPath) ??
+		new Date(0).toISOString()
+	);
+}
+
+function makeUnreadable(
+	id: string,
+	cwd: string,
+	dir: string,
+	path: string,
+	reason: string,
+	currentPath: string,
+	metaPath: string,
+	meta?: Partial<SessionMeta> | null,
+): { kind: "unreadable"; entry: UnreadableSession } {
+	return {
+		kind: "unreadable",
+		entry: { id, cwd, dir, path, reason, lastActivityAt: unreadableActivityAt(currentPath, metaPath, meta) },
+	};
+}
+
+function readListingEntry(
+	cwd: string,
+	sessionDir: string,
+	dirName: string,
+): { kind: "skip" } | { kind: "session"; meta: SessionMeta } | { kind: "unreadable"; entry: UnreadableSession } {
+	const metaPath = join(sessionDir, "meta.json");
+	const currentPath = join(sessionDir, "current.jsonl");
+	if (!existsSync(metaPath)) return { kind: "skip" };
+	let raw: string;
+	try {
+		if (!statSync(metaPath).isFile()) return { kind: "skip" };
+		raw = readFileSync(metaPath, "utf8");
+	} catch {
+		return makeUnreadable(
+			dirName,
+			cwd,
+			sessionDir,
+			metaPath,
+			"session metadata could not be read",
+			currentPath,
+			metaPath,
+		);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw) as unknown;
+	} catch {
+		return makeUnreadable(dirName, cwd, sessionDir, metaPath, "session metadata is malformed", currentPath, metaPath);
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return makeUnreadable(dirName, cwd, sessionDir, metaPath, "session metadata is malformed", currentPath, metaPath);
+	}
+	const meta = parsed as SessionMeta;
+	if (typeof meta.id !== "string" || meta.id.length === 0) {
+		return makeUnreadable(
+			dirName,
+			cwd,
+			sessionDir,
+			metaPath,
+			"session metadata is missing a valid session id",
+			currentPath,
+			metaPath,
+			meta,
+		);
+	}
+	const entryCwd = typeof meta.cwd === "string" && meta.cwd.length > 0 ? meta.cwd : cwd;
+	if (meta.sessionFormatVersion !== undefined) {
+		const versionIssue = sessionFormatVersionIssue(meta, metaPath);
+		if (versionIssue !== null) {
+			return makeUnreadable(meta.id, entryCwd, sessionDir, metaPath, versionIssue.reason, currentPath, metaPath, meta);
+		}
+	}
+	try {
+		enrichMetaForListing(meta, currentPath);
+		return { kind: "session", meta };
+	} catch (error) {
+		return makeUnreadable(
+			meta.id,
+			entryCwd,
+			sessionDir,
+			error instanceof UnreadableSessionError ? error.path : currentPath,
+			error instanceof UnreadableSessionError ? error.reason : ledgerReadFailureReason(error),
+			currentPath,
+			metaPath,
+			meta,
+		);
+	}
+}
+
 /**
- * Walks `pancodeStateDir()/sessions/<cwdHash>/` and returns every session meta
- * for the given cwd, sorted by last-activity descending (newest activity
- * first). Falls back to createdAt when no entries carry timestamps.
+ * Walks `pancodeStateDir()/sessions/<cwdHash>/` reading each session independently.
+ * Readable sessions return in `sessions` and unreadable ones in `unreadable`,
+ * both sorted newest activity first, so one broken session never hides or breaks the rest.
  */
-export function listSessionsForCwd(cwd: string): SessionMeta[] {
+export function listSessionListing(cwd: string): SessionListing {
 	const hash = cwdHash(cwd);
 	const dir = join(pancodeStateDir(), "sessions", hash);
-	if (!existsSync(dir)) return [];
-	const metas: SessionMeta[] = [];
+	if (!existsSync(dir)) return { sessions: [], unreadable: [] };
+	const sessions: SessionMeta[] = [];
+	const unreadable: UnreadableSession[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
-		const sessionDir = join(dir, entry.name);
-		const metaPath = join(sessionDir, "meta.json");
-		if (!existsSync(metaPath)) continue;
-		let meta: SessionMeta;
-		try {
-			if (!statSync(metaPath).isFile()) continue;
-			const raw = readFileSync(metaPath, "utf8");
-			meta = JSON.parse(raw) as SessionMeta;
-		} catch {
-			// Skip unreadable or malformed metadata files.
-			continue;
-		}
-		enrichMetaForListing(meta, join(sessionDir, "current.jsonl"));
-		metas.push(meta);
+		const item = readListingEntry(cwd, join(dir, entry.name), entry.name);
+		if (item.kind === "session") sessions.push(item.meta);
+		else if (item.kind === "unreadable") unreadable.push(item.entry);
 	}
-	metas.sort((a, b) => {
+	sessions.sort((a, b) => {
 		const aKey = a.lastActivityAt ?? a.createdAt ?? "";
 		const bKey = b.lastActivityAt ?? b.createdAt ?? "";
 		return aKey === bKey ? 0 : aKey > bKey ? -1 : 1;
 	});
-	return metas;
+	unreadable.sort((a, b) =>
+		a.lastActivityAt === b.lastActivityAt ? a.id.localeCompare(b.id) : a.lastActivityAt > b.lastActivityAt ? -1 : 1,
+	);
+	return { sessions, unreadable };
+}
+
+/**
+ * Walks `pancodeStateDir()/sessions/<cwdHash>/` and returns every readable session meta
+ * for the given cwd, sorted by last-activity descending (newest activity
+ * first). Falls back to createdAt when no entries carry timestamps.
+ */
+export function listSessionsForCwd(cwd: string): SessionMeta[] {
+	return listSessionListing(cwd).sessions;
+}
+
+/**
+ * Lightweight session selectors for `cwd`, read from `meta.json` and directory names only
+ * (never opening or parsing `current.jsonl`). Includes unreadable sessions so `session remove`
+ * can target and delete them without parsing their ledger.
+ */
+export function listSessionTargetsForCwd(cwd: string): Array<{ id: string; name?: string }> {
+	const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd));
+	if (!existsSync(dir)) return [];
+	const targets: Array<{ id: string; name?: string }> = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const metaPath = join(dir, entry.name, "meta.json");
+		if (!existsSync(metaPath)) continue;
+		try {
+			if (!statSync(metaPath).isFile()) continue;
+			const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as Partial<SessionMeta> | null;
+			const id = typeof parsed?.id === "string" && parsed.id.length > 0 ? parsed.id : entry.name;
+			const name = typeof parsed?.name === "string" ? parsed.name : undefined;
+			targets.push({ id, ...(name !== undefined ? { name } : {}) });
+		} catch {
+			// Malformed or unreadable metadata still identifies the directory for removal.
+			targets.push({ id: entry.name });
+		}
+	}
+	return targets;
 }
 
 /**
@@ -93,7 +226,9 @@ export function resolveSessionIdForCwd(cwd: string, idOrPrefix: string): string 
 	}
 	if (matches.length === 1) return matches[0] as string;
 	const candidates = new Set(matches);
-	return { ambiguous: listSessionsForCwd(cwd).flatMap((meta) => (candidates.has(meta.id) ? [meta.id] : [])) };
+	const readable = listSessionsForCwd(cwd).flatMap((meta) => (candidates.has(meta.id) ? [meta.id] : []));
+	if (readable.length === 1 && readable[0]) return readable[0];
+	return { ambiguous: readable.length > 0 ? readable : matches };
 }
 
 /**
@@ -157,32 +292,34 @@ export function listSessionWorkspaces(): SessionWorkspace[] {
 	for (const bucket of readdirSync(root, { withFileTypes: true })) {
 		if (!bucket.isDirectory()) continue;
 		const bucketDir = join(root, bucket.name);
-		let newest: { path: string; mtimeMs: number } | null = null;
-		let sessions = 0;
+		const metaFiles: Array<{ path: string; mtimeMs: number }> = [];
 		for (const session of readdirSync(bucketDir, { withFileTypes: true })) {
 			if (!session.isDirectory()) continue;
 			const path = join(bucketDir, session.name, "meta.json");
 			try {
 				const info = statSync(path);
 				if (!info.isFile()) continue;
-				sessions++;
-				if (newest === null || info.mtimeMs > newest.mtimeMs) newest = { path, mtimeMs: info.mtimeMs };
+				metaFiles.push({ path, mtimeMs: info.mtimeMs });
 			} catch {
 				// A directory without readable meta.json is not a recorded session.
 			}
 		}
-		if (newest === null) continue;
-		try {
-			const meta = JSON.parse(readFileSync(newest.path, "utf8")) as Partial<SessionMeta>;
-			if (typeof meta.cwd !== "string" || cwdHash(meta.cwd) !== bucket.name) continue;
-			const at = meta.endedAt ?? meta.createdAt;
-			found.push({
-				cwd: meta.cwd,
-				sessions,
-				lastActivityAt: typeof at === "string" ? at : new Date(newest.mtimeMs).toISOString(),
-			});
-		} catch {
-			// Malformed metadata cannot name a workspace.
+		if (metaFiles.length === 0) continue;
+		metaFiles.sort((a, b) => b.mtimeMs - a.mtimeMs);
+		for (const newest of metaFiles) {
+			try {
+				const meta = JSON.parse(readFileSync(newest.path, "utf8")) as Partial<SessionMeta>;
+				if (typeof meta.cwd !== "string" || cwdHash(meta.cwd) !== bucket.name) continue;
+				const at = meta.endedAt ?? meta.createdAt;
+				found.push({
+					cwd: meta.cwd,
+					sessions: metaFiles.length,
+					lastActivityAt: typeof at === "string" ? at : new Date(newest.mtimeMs).toISOString(),
+				});
+				break;
+			} catch {
+				// Malformed metadata cannot name a workspace; try the next record in this bucket.
+			}
 		}
 	}
 	return found.sort((a, b) =>
@@ -294,7 +431,19 @@ export function latestPriorSession(
 	for (const candidate of candidates) {
 		if (Date.now() > deadline) return null;
 		if (ancestors.has(candidate.meta.id)) continue;
-		const scan = scanCurrentJsonl(candidate.currentPath);
+		if (
+			candidate.meta.sessionFormatVersion !== undefined &&
+			candidate.meta.sessionFormatVersion !== CURRENT_SESSION_FORMAT_VERSION
+		) {
+			continue;
+		}
+		let scan: ScanResult;
+		try {
+			scan = scanCurrentJsonl(candidate.currentPath, candidate.meta.id);
+		} catch {
+			// Skip unreadable ledgers so an older readable session still surfaces.
+			continue;
+		}
 		if (scan.messageCount < minOperatorMessages) continue;
 		// This line rides a later session that holds none of these labels and may go anywhere, so a restricted
 		// session offers its id and time only: labels are per session, and a name can be set after the read.
@@ -449,7 +598,7 @@ function hasAssistantContent(payload: unknown): boolean {
 	return Array.isArray(content) && content.some((block) => block?.type === "toolCall");
 }
 
-function scanCurrentJsonl(currentPath: string): ScanResult {
+function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 	const result: ScanResult = {
 		hasModelTurn: false,
 		firstUserMessage: null,
@@ -464,7 +613,7 @@ function scanCurrentJsonl(currentPath: string): ScanResult {
 	};
 	if (!existsSync(currentPath)) return result;
 	const records = readSessionFileEntries(currentPath).filter((entry) => !isSessionHeader(entry));
-	const entries = collectSessionEntries(records, currentPath);
+	const entries = collectSessionEntries(records, currentPath, sessionId);
 	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
 	for (const parsed of entries) {
 		if (parsed.kind === "custom" && parsed.customType === FLOW_RESTRICTION_ENTRY_TYPE) result.flowRestricted = true;
@@ -514,7 +663,7 @@ function scanCurrentJsonl(currentPath: string): ScanResult {
 }
 
 function enrichMetaForListing(meta: SessionMeta, currentPath: string): void {
-	const scan = scanCurrentJsonl(currentPath);
+	const scan = scanCurrentJsonl(currentPath, meta.id);
 	meta.hasModelTurn = scan.hasModelTurn;
 	if (scan.route.connection !== null && scan.route.model !== null) {
 		meta.currentConnection = scan.route.connection;

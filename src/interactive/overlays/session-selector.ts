@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basename } from "node:path";
 import { tierPolicy } from "../../core/presentation-tier.js";
-import type { SessionContract, SessionMeta } from "../../domains/session/index.js";
+import type { SessionContract, SessionMeta, UnreadableSession } from "../../domains/session/index.js";
 import type { TuiMouseEvent, TuiMouseEventResult } from "../../engine/tui.js";
 import {
 	getKeybindings,
@@ -28,7 +28,7 @@ import {
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
 import { emptyState, type Fact, factRows, GLYPH, pancodeTheme, positionRow, selectionRow } from "../theme/index.js";
-import { filterSessions } from "./session-selector-search.js";
+import { filterPickerEntries, type PickerSessionEntry } from "./session-selector-search.js";
 
 const SESSION_OVERLAY_WIDTH = 110;
 /** Sessions a page shows while each takes two rows (standard, detailed) or one (compact). */
@@ -76,6 +76,7 @@ class SessionSelectList extends SelectList {
 	constructor(
 		private readonly sessionItems: SessionItem[],
 		private readonly visibleSessions: number,
+		private readonly hasUnreadable: boolean,
 	) {
 		super(sessionItems, visibleSessions, DEFAULT_SELECT_THEME);
 	}
@@ -119,7 +120,8 @@ class SessionSelectList extends SelectList {
 		if (!focused) return rows;
 		// Compact names the selection's state in words, so it needs no legend; the strips from standard up lead with
 		// the bare marker, which the legend row spells out.
-		const trail = detail === "status" ? focused.status : SESSION_STATUS_LEGEND;
+		const legend = this.hasUnreadable ? SESSION_STATUS_LEGEND_WITH_UNREADABLE : SESSION_STATUS_LEGEND;
+		const trail = detail === "status" ? focused.status : legend;
 		rows.push(truncateToWidth(theme.fg("annotation", trail), width, GLYPH.ellipsis, false));
 		if (detail === "pane")
 			rows.push(...factRows(theme, focused.facts, width, { labelRole: "fieldName", stack: "never" }));
@@ -170,9 +172,14 @@ function previewLine(meta: SessionMeta): string {
 const SESSION_STATUS = {
 	open: { glyph: GLYPH.running, word: "open", meaning: "open in a running PanCode" },
 	closed: { glyph: GLYPH.queued, word: "not open", meaning: "not open" },
+	unreadable: { glyph: GLYPH.warn, word: "unreadable", meaning: "unreadable" },
 } as const;
 
-const SESSION_STATUS_LEGEND = Object.values(SESSION_STATUS)
+const SESSION_STATUS_LEGEND = [SESSION_STATUS.open, SESSION_STATUS.closed]
+	.map((status) => `${status.glyph} ${status.meaning}`)
+	.join(` ${GLYPH.sep} `);
+
+const SESSION_STATUS_LEGEND_WITH_UNREADABLE = [SESSION_STATUS.open, SESSION_STATUS.closed, SESSION_STATUS.unreadable]
 	.map((status) => `${status.glyph} ${status.meaning}`)
 	.join(` ${GLYPH.sep} `);
 
@@ -203,12 +210,35 @@ function sessionFacts(meta: SessionMeta): Fact[] {
 	];
 }
 
+function unreadableSessionItem(session: UnreadableSession, now: number): SessionItem {
+	const id = sanitizeCallTargetText(session.id) || "unknown";
+	const reason = sanitizeCallTargetText(session.reason) || "unreadable";
+	const path = sanitizeCallTargetText(session.path);
+	const strip = [`${SESSION_STATUS.unreadable.glyph} ${SESSION_STATUS.unreadable.word}`, reason, path]
+		.filter(Boolean)
+		.join(` ${GLYPH.sep} `);
+	return {
+		value: session.id,
+		label: `${id} ${GLYPH.sep} unreadable`,
+		description: strip,
+		status: strip,
+		facts: [
+			{ label: "id", value: id, fit: "clip" },
+			{ label: "path", value: path || "unknown", fit: "clip" },
+			{ label: "reason", value: reason, fit: "clip" },
+		],
+		when: formatRelativeTime(session.lastActivityAt, now),
+	};
+}
+
 /**
  * The saved name, first message or fallback identity stays visible as metadata yields.
  * Keep the canonical ID as the selection value, independent of display text.
  */
-function buildSessionItems(sessions: ReadonlyArray<SessionMeta>, now: number = Date.now()): SessionItem[] {
-	return sessions.map((meta) => {
+function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: number = Date.now()): SessionItem[] {
+	return entries.map((entry) => {
+		if (entry.kind === "unreadable") return unreadableSessionItem(entry.session, now);
+		const { meta } = entry;
 		const labels = meta.labels?.map(sanitizeCallTargetText).filter(Boolean).join(", ");
 		const labelText = labels ? `labels: ${labels}` : "";
 		const join = (strip: string): string => [strip, labelText].filter(Boolean).join(` ${GLYPH.sep} `);
@@ -256,17 +286,27 @@ function isBareEscape(data: string): boolean {
 	return data.length === 1 && matchesKey(data, "esc");
 }
 
+function pickerEntryId(entry: PickerSessionEntry): string {
+	return entry.kind === "session" ? entry.meta.id : entry.session.id;
+}
+
+function pickerEntryActivityAt(entry: PickerSessionEntry): string {
+	return entry.kind === "session"
+		? (entry.meta.lastActivityAt ?? entry.meta.endedAt ?? entry.meta.createdAt ?? "")
+		: entry.session.lastActivityAt;
+}
+
 /** @internal */
 function createSessionOverlayBox(
-	sessions: ReadonlyArray<SessionMeta>,
+	entries: ReadonlyArray<PickerSessionEntry>,
 	onSelect: (sessionId: string) => void,
 	onClose: () => void,
 	options: { escapeGraceMs?: number; initialQuery?: string; requestRender?: () => void } = {},
 ): FocusBox & { dispose(): void; escapeLayers(): EscapeLayers } {
 	const input = new Input();
 	const noMatchView = new Text("");
-	const allSessions = [...sessions];
-	let filtered = [...sessions];
+	const allEntries = [...entries];
+	let filtered = [...entries];
 	let lastQuery = "";
 	let selectedSessionId: string | undefined;
 	// Sessions the dock has room for: one or two rows each (by tier) under the
@@ -327,10 +367,14 @@ function createSessionOverlayBox(
 	}
 	return box;
 
-	function buildList(sessions: ReadonlyArray<SessionMeta>): SelectList {
-		const items = buildSessionItems(sessions);
+	function buildList(entries: ReadonlyArray<PickerSessionEntry>): SelectList {
+		const items = buildSessionItems(entries);
 		const visible = Math.min(visibleBudget, Math.max(1, items.length || 1));
-		const list = new SessionSelectList(items, visible);
+		const list = new SessionSelectList(
+			items,
+			visible,
+			entries.some((entry) => entry.kind === "unreadable"),
+		);
 		list.onSelect = (item: SelectItem): void => {
 			onSelect(item.value);
 			closeOverlay();
@@ -360,9 +404,9 @@ function createSessionOverlayBox(
 	function applyFilter(): void {
 		// Keep identity through reordering and an empty-result query/undo.
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
-		filtered = filterSessions(allSessions, lastQuery);
+		filtered = filterPickerEntries(allEntries, lastQuery);
 		list = buildList(filtered);
-		const selectedIndex = filtered.findIndex((session) => session.id === selectedSessionId);
+		const selectedIndex = filtered.findIndex((entry) => pickerEntryId(entry) === selectedSessionId);
 		if (selectedIndex >= 0) list.setSelectedIndex(selectedIndex);
 		selectedSessionId = list.getSelectedItem()?.value ?? selectedSessionId;
 		rebuildChildren();
@@ -377,7 +421,7 @@ function createSessionOverlayBox(
 
 	function moveSelectionByPage(direction: -1 | 1): void {
 		const selected = list.getSelectedItem();
-		const currentIndex = selected ? filtered.findIndex((session) => session.id === selected.value) : 0;
+		const currentIndex = selected ? filtered.findIndex((entry) => pickerEntryId(entry) === selected.value) : 0;
 		const targetIndex = currentIndex + direction * visibleBudget;
 		list.setSelectedIndex(targetIndex);
 		box.invalidate();
@@ -461,9 +505,24 @@ function createSessionOverlayBox(
 }
 
 export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): OverlayHandle {
-	const sessions = deps.session.history().filter((session) => session.hasModelTurn !== false);
+	const listed = deps.session.listing
+		? deps.session.listing()
+		: { sessions: [...deps.session.history()], unreadable: [] };
+	const entries: PickerSessionEntry[] = [
+		...listed.sessions
+			.filter((session) => session.hasModelTurn !== false)
+			.map((meta) => ({ kind: "session" as const, meta })),
+		...listed.unreadable.map((session) => ({ kind: "unreadable" as const, session })),
+	];
+	if (listed.unreadable.length > 0) {
+		entries.sort((a, b) => {
+			const aAt = pickerEntryActivityAt(a);
+			const bAt = pickerEntryActivityAt(b);
+			return aAt === bAt ? pickerEntryId(a).localeCompare(pickerEntryId(b)) : aAt > bAt ? -1 : 1;
+		});
+	}
 	const box = createSessionOverlayBox(
-		sessions,
+		entries,
 		(sessionId) => deps.onResume(sessionId),
 		() => deps.onClose(),
 		{

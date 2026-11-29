@@ -61,6 +61,26 @@ export type PancodeSessionMetaExtension = {
 
 export type SessionMeta = PancodeSessionMeta & PancodeSessionMetaExtension;
 
+/**
+ * A recorded session under a workspace whose metadata or ledger this build
+ * cannot read. Returned separately from readable `SessionMeta` rows so callers
+ * that operate on valid sessions never mistake one for a loadable session.
+ */
+export interface UnreadableSession {
+	id: string;
+	cwd: string;
+	dir: string;
+	path: string;
+	reason: string;
+	lastActivityAt: string;
+}
+
+/** Readable and unreadable sessions discovered under one workspace, each sorted newest first. */
+export interface SessionListing {
+	sessions: SessionMeta[];
+	unreadable: UnreadableSession[];
+}
+
 export type TurnInput = Omit<PancodeTurnRecord, "id" | "at"> & { id?: string; at?: string };
 
 /**
@@ -167,8 +187,10 @@ export interface SessionContract {
 	setName(name: string, sessionId?: string): void;
 	/** Refuses the session that is open; `close()` it first. */
 	deleteSession(id: string, opts?: DeleteSessionOptions): void;
-	/** List sessions for the current session's working directory, else the process cwd (most-recent first). */
+	/** List readable sessions for the current session's working directory, else the process cwd (most-recent first). */
 	history(): ReadonlyArray<SessionMeta>;
+	/** Readable and unreadable sessions for the current session's working directory, else the process cwd. */
+	listing?(): SessionListing;
 	/**
 	 * Resolve a session id or unique id prefix for the current cwd from session metadata alone. An exact id wins,
 	 * no match returns the input, and an ambiguous prefix returns its matches most-recent first.

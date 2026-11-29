@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { SessionMeta } from "../../domains/session/contract.js";
+import type { SessionMeta, UnreadableSession } from "../../domains/session/contract.js";
 import { fuzzyMatch } from "../../engine/tui.js";
+
+export type PickerSessionEntry =
+	| { kind: "session"; meta: SessionMeta }
+	| { kind: "unreadable"; session: UnreadableSession };
 
 /**
  * Match tiers, best first. Each token is scored by the best field it matches;
@@ -58,29 +62,54 @@ function matchToken(meta: SessionMeta, token: string): number | undefined {
 	return best === undefined ? undefined : tierScore(TIER_FUZZY, best);
 }
 
+function matchUnreadableToken(session: UnreadableSession, token: string): number | undefined {
+	const lower = token.toLowerCase();
+	if ("unreadable".includes(lower)) return tierScore(TIER_TEXT);
+	if (session.id.toLowerCase().includes(lower)) return tierScore(TIER_TEXT);
+	if (session.reason.toLowerCase().includes(lower)) return tierScore(TIER_TEXT);
+	if (session.path.toLowerCase().includes(lower)) return tierScore(TIER_TEXT);
+	if (session.cwd.toLowerCase().includes(lower)) return tierScore(TIER_TEXT);
+	if (session.lastActivityAt.toLowerCase().includes(lower)) return tierScore(TIER_TEXT);
+	let best: number | undefined;
+	for (const field of [session.reason, session.path, session.cwd]) {
+		if (!field) continue;
+		const matched = fuzzyMatch(token, field);
+		if (matched.matches && (best === undefined || matched.score < best)) best = matched.score;
+	}
+	return best === undefined ? undefined : tierScore(TIER_FUZZY, best);
+}
+
 /**
  * Filter sessions by a tokenized query, preserving the input order when the
  * query is empty. Every whitespace-separated token must match at least one
  * field; results are ranked by best tier then fuzzy score.
  */
 export function filterSessions(sessions: ReadonlyArray<SessionMeta>, query: string): SessionMeta[] {
-	const tokens = query.trim().split(/\s+/u).filter(Boolean);
-	if (tokens.length === 0) return [...sessions];
+	return filterPickerEntries(
+		sessions.map((meta) => ({ kind: "session" as const, meta })),
+		query,
+	).flatMap((entry) => (entry.kind === "session" ? [entry.meta] : []));
+}
 
-	const matches: Array<{ session: SessionMeta; score: number }> = [];
-	for (const session of sessions) {
+/** Filter both readable and unreadable picker entries with the same tokenized ranking. */
+export function filterPickerEntries(entries: ReadonlyArray<PickerSessionEntry>, query: string): PickerSessionEntry[] {
+	const tokens = query.trim().split(/\s+/u).filter(Boolean);
+	if (tokens.length === 0) return [...entries];
+
+	const matches: Array<{ entry: PickerSessionEntry; score: number }> = [];
+	for (const entry of entries) {
 		let totalScore = 0;
 		let allMatch = true;
 		for (const token of tokens) {
-			const score = matchToken(session, token);
+			const score = entry.kind === "session" ? matchToken(entry.meta, token) : matchUnreadableToken(entry.session, token);
 			if (score === undefined) {
 				allMatch = false;
 				break;
 			}
 			totalScore += score;
 		}
-		if (allMatch) matches.push({ session, score: totalScore });
+		if (allMatch) matches.push({ entry, score: totalScore });
 	}
 	matches.sort((a, b) => a.score - b.score);
-	return matches.map((entry) => entry.session);
+	return matches.map((match) => match.entry);
 }

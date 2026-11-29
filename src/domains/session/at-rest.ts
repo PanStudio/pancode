@@ -11,17 +11,18 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	atomicWrite,
+	findSessionDir,
 	noteSessionDeleted,
 	type PancodeSessionOwner,
 	readSessionMeta,
 	SESSION_FILE_MODE,
 	sessionPaths,
 } from "../../engine/session.js";
-import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
+import { registeredLiveOwner, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
 import type { SessionMeta } from "./contract.js";
 import type { SessionInfoEntry } from "./entries.js";
 import { newTurnId } from "./manager.js";
-import { appendEntryToSessionFile, removeSessionDirectory } from "./tree/manager.js";
+import { appendEntryToSessionFile, readSessionMetaLenient, removeSessionDirectory } from "./tree/manager.js";
 
 /** Sessions whose `parentSessionId` names `sessionId`, in any workspace. */
 function listSessionChildren(sessionId: string): string[] {
@@ -74,20 +75,32 @@ export function renameSessionAtRest(sessionId: string, name: string): PancodeSes
 
 export type SessionRemovalRefusal =
 	| { readonly kind: "live"; readonly owner: PancodeSessionOwner }
-	| { readonly kind: "children"; readonly children: ReadonlyArray<string> };
+	| { readonly kind: "children"; readonly children: ReadonlyArray<string> }
+	| { readonly kind: "unended" };
 
-/** Why `session rm` must not remove this session: a live owner, then forks that name it as parent. */
+/** Why `session remove` must not remove this session: a live owner, forks naming it as parent, or an ownerless unended record. */
 export function sessionRemovalRefusal(sessionId: string): SessionRemovalRefusal | null {
-	const owner = sessionLiveOwner(readSessionMeta(sessionId));
+	const metaPath = join(findSessionDir(sessionId), "meta.json");
+	const meta = readSessionMetaLenient(metaPath);
+	const owner =
+		meta !== null
+			? sessionLiveOwner({
+					id: sessionId,
+					endedAt: typeof meta.endedAt === "string" || meta.endedAt === null ? meta.endedAt : null,
+					...(meta.owner ? { owner: meta.owner } : {}),
+				})
+			: registeredLiveOwner(sessionId);
 	if (owner) return { kind: "live", owner };
 	const children = listSessionChildren(sessionId);
-	return children.length > 0 ? { kind: "children", children } : null;
+	if (children.length > 0) return { kind: "children", children };
+	if (meta !== null && meta.endedAt === null && meta.owner === undefined) return { kind: "unended" };
+	return null;
 }
 
 /**
- * Remove a session at rest. The tombstone runs under the session's state lock and re-checks the meta.json owner,
- * so a resume that claimed the session after {@link sessionRemovalRefusal} read it still wins. A session that never
- * ended (a crashed run) is refused there too and throws; nothing is announced as deleted until the removal lands.
+ * Remove a session at rest. The tombstone runs under the session's state lock and re-checks ownership
+ * without reading `current.jsonl`, so a resume that claimed the session after {@link sessionRemovalRefusal}
+ * read it still wins, and unreadable sessions still delete cleanly.
  */
 export function removeSessionAtRest(sessionId: string): void {
 	removeSessionDirectory(sessionId);

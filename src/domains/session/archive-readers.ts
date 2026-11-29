@@ -3,6 +3,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord } from "../../core/type-guards.js";
+import { formatUnreadableSessionEntryError } from "./compaction/session-entries.js";
 import { isSessionEntry, isSessionHeader, type SessionEntry } from "./entries.js";
 
 /**
@@ -68,7 +69,7 @@ export async function readSessionEntriesForId(stateDir: string, sessionId: strin
 				return { entries: [], missing: false, errors: [`${currentPath}: ${err.message ?? String(err)}`] };
 			}
 		}
-		const result = parseSessionEntries(raw, source);
+		const result = parseSessionEntries(raw, source, sessionId);
 		try {
 			const meta: unknown = JSON.parse(await readFile(join(root, cwdHash, sessionId, "meta.json"), "utf8"));
 			if (isRecord(meta) && typeof meta.pinnedLeafTurnId === "string") result.leafTurnId = meta.pinnedLeafTurnId;
@@ -81,7 +82,7 @@ export async function readSessionEntriesForId(stateDir: string, sessionId: strin
 }
 
 /** Parse a session ledger containing a header and structured entries. */
-export function parseSessionEntries(raw: string, source: string): SessionReadResult {
+export function parseSessionEntries(raw: string, source: string, sessionId?: string): SessionReadResult {
 	const entries: SessionEntry[] = [];
 	const errors: string[] = [];
 	const lines = raw.split("\n");
@@ -101,9 +102,7 @@ export function parseSessionEntries(raw: string, source: string): SessionReadRes
 			entries.push(parsed);
 			continue;
 		}
-		errors.push(
-			`session ledger contains an unreadable entry (missing kind discriminant): ${source}. Remove or compact the session to reset.`,
-		);
+		errors.push(formatUnreadableSessionEntryError(source, parsed, sessionId));
 	}
 	return { entries, missing: false, errors };
 }

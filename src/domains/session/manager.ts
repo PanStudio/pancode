@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { stateRootRemoved } from "../../core/xdg.js";
@@ -8,6 +9,7 @@ import {
 	atomicWrite,
 	createSession as engineCreateSession,
 	resumeSession as engineResumeSession,
+	findSessionDir,
 	openSession,
 	type PancodeSessionMeta,
 	type PancodeSessionWriter,
@@ -24,7 +26,11 @@ import {
 	registeredLiveOwner,
 	SessionLiveError,
 } from "../../lib/heartbeat/live-owner.js";
-import { collectSessionEntries } from "./compaction/session-entries.js";
+import {
+	collectSessionEntries,
+	formatUnreadableSessionMessage,
+	UnreadableSessionError,
+} from "./compaction/session-entries.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
@@ -102,12 +108,22 @@ export function resumeSessionState(sessionId: string): {
 	state: SessionManagerState;
 	nodes: ReadonlyArray<SessionTreeNode>;
 } {
-	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
+	const metaPath = join(findSessionDir(sessionId), "meta.json");
 	// Checking ownership and publishing the new owner must be one cross-process claim.
 	return withStateFileLockSync(metaPath, () => {
 		// A delete that held the lock first has already taken the record away.
 		if (!existsSync(metaPath)) throw new Error(`session not found: ${sessionId}`);
-		const persistedMeta = readSessionMeta(sessionId) as SessionMeta;
+		let persistedMeta: SessionMeta;
+		try {
+			persistedMeta = readSessionMeta(sessionId) as SessionMeta;
+		} catch {
+			const reason = "session metadata is malformed";
+			throw new UnreadableSessionError(
+				metaPath,
+				reason,
+				formatUnreadableSessionMessage({ id: sessionId, path: metaPath, reason }),
+			);
+		}
 		// Refuse before reopening can write another process's ledger (#420).
 		// The live registry also names a run that holds the session but has not stamped meta.json (SPEC L3).
 		const owner = liveSessionOwner(persistedMeta) ?? registeredLiveOwner(sessionId);
@@ -118,7 +134,7 @@ export function resumeSessionState(sessionId: string): {
 		// Use the replay schema before engineResumeSession clears endedAt or
 		// the domain caller parks its current writer. The engine reader retains
 		// its established tolerance for interrupted JSONL fragments.
-		collectSessionEntries(candidate.turns(), paths.current);
+		collectSessionEntries(candidate.turns(), paths.current, persistedMeta.id);
 		const { meta, writer, tree } = engineResumeSession(sessionId, { fileEntries: candidate.fileEntries() });
 		const state: SessionManagerState = { meta: meta as SessionMeta, writer: withHeartbeat(meta, writer) };
 		return { state, nodes: tree };

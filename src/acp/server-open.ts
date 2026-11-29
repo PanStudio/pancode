@@ -25,7 +25,7 @@ import type { PreparedAcpReplay } from "./server-replay.js";
 import { prepareAcpReplay, sessionResultMeta, withReplayUsage } from "./server-replay.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
-import { loadFailure } from "./server-tool-updates.js";
+import { loadFailure, unreadableLoadFailure } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
 import { ACP_MAX_CONNECTION_ID_BYTES, ACP_MAX_MODEL_ID_BYTES, ACP_SESSION_META_KEY } from "./types.js";
 
@@ -297,6 +297,8 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			const id = sessionIdOf(request);
 			scope.guards.canonicalSessionCwd(request.cwd);
 			const clientMcpServers = parseClientMcpServers(request.mcpServers, replayToClient);
+			const unreadable = scope.guards.workspaceUnreadable(id);
+			if (unreadable !== null) throw unreadableLoadFailure(unreadable);
 			const stored = scope.guards.workspaceMeta(id);
 			// A record whose owner is gone crashed, and resuming claims it atomically, as the terminal's /resume does.
 			if (heldElsewhere(id)) {

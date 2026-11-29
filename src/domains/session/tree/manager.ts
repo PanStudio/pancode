@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { forgetExtensionSessionState } from "../../../core/extension-session-files.js";
 import { scheduleProviderCheckpointPrune } from "../../../core/provider-checkpoint.js";
 import { withStateFileLockSync } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import {
 	appendSessionFileEntry,
+	findSessionDir,
 	openSession,
+	type PancodeSessionMeta,
 	readSessionMeta,
 	type SessionTreeNode,
 	sessionPaths,
 } from "../../../engine/session.js";
-import { liveSessionOwner } from "../../../lib/heartbeat/live-owner.js";
+import { liveSessionOwner, registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
 import type { SessionMeta } from "../contract.js";
 import type { SessionEntry, SessionInfoEntry } from "../entries.js";
@@ -54,7 +56,7 @@ export function readTreeBundle(sessionId: string): SessionTreeFileBundle {
 	const meta = reader.meta() as SessionMeta;
 	const paths = sessionPaths(meta);
 	const nodes = [...reader.tree()];
-	const entries = collectSessionEntries(reader.turns(), paths.current);
+	const entries = collectSessionEntries(reader.turns(), paths.current, meta.id);
 	const labels = resolveLabelMap(entries);
 	return { sessionId, meta, nodes, entries, labels };
 }
@@ -122,22 +124,44 @@ export function removeSessionDirectory(sessionId: string): void {
 	scheduleProviderCheckpointPrune();
 }
 
+/** Read `meta.json` without failing on malformed JSON or missing version fields. */
+export function readSessionMetaLenient(metaPath: string): Partial<PancodeSessionMeta> | null {
+	try {
+		const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as unknown;
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Partial<PancodeSessionMeta>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Tombstone variant: rename `meta.json` to `meta.deleted.json` so
  * `listSessionsForCwd` (which filters on existence of meta.json) drops
  * the session from history without touching the transcript files.
  * Resume can still target the session id directly via manual recovery.
  * Runs under the same meta lock resume claims ownership with, and refuses
- * a session that never ended, so a concurrent resume cannot lose its ledger.
+ * a session whose owner is still alive or whose unended record names no owner,
+ * so a concurrent resume cannot lose its ledger. Never reads `current.jsonl`.
  * Returns the session directory.
  */
 export function tombstoneSession(sessionId: string): string {
-	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
+	const dir = findSessionDir(sessionId);
+	const metaPath = join(dir, "meta.json");
 	return withStateFileLockSync(metaPath, () => {
-		const meta = readSessionMeta(sessionId);
-		if (meta.endedAt !== null && liveSessionOwner(meta) === null) {
-			renameSync(metaPath, join(dirname(metaPath), "meta.deleted.json"));
-			return dirname(metaPath);
+		const meta = readSessionMetaLenient(metaPath);
+		const owner =
+			meta !== null
+				? (liveSessionOwner({
+						endedAt: typeof meta.endedAt === "string" || meta.endedAt === null ? meta.endedAt : null,
+						...(meta.owner ? { owner: meta.owner } : {}),
+					}) ?? registeredLiveOwner(sessionId))
+				: registeredLiveOwner(sessionId);
+		const ownerlessUnended = meta !== null && meta.endedAt === null && meta.owner === undefined;
+		if (owner === null && !ownerlessUnended) {
+			if (existsSync(metaPath)) renameSync(metaPath, join(dir, "meta.deleted.json"));
+			return dir;
 		}
 		throw new Error(`session.deleteSession: session ${sessionId} may still be open`);
 	});

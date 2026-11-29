@@ -7,6 +7,7 @@ export {
 	parseSessionEntries,
 	readSessionEntriesForId,
 } from "./archive-readers.js";
+export { sessionRemovalRefusal } from "./at-rest.js";
 export {
 	codeReadSkeletons,
 	type SerializeConversationOptions,
@@ -22,6 +23,7 @@ export {
 	stripEchoedExactFacts,
 } from "./compaction/exact-facts.js";
 export { noteSummaryUsage } from "./compaction/reasoning-share.js";
+export { formatUnreadableSessionMessage, UnreadableSessionError } from "./compaction/session-entries.js";
 export { summaryOutputBudget, summaryOutputForRoom, summaryRoomTokens } from "./compaction/summary-output.js";
 export { readCompactionSystemPrompt } from "./compaction/system-prompt.js";
 export {
@@ -44,7 +46,9 @@ export {
 export type {
 	SessionContract,
 	SessionEntryInput,
+	SessionListing,
 	SessionMeta,
+	UnreadableSession,
 } from "./contract.js";
 export type {
 	MessageEntry,
