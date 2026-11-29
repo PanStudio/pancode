@@ -84,22 +84,41 @@ export interface SegmentScan {
 	corruptOffset: number | null;
 }
 
+/** A `SegmentScan` with one row per complete line, in order; a line the scan left unparsed is a null row. */
+export interface SegmentLineScan extends Omit<SegmentScan, "rows"> {
+	rows: Array<RecordRead | null>;
+}
+
 const BACKSLASH = 0x5c;
 const SEGMENT_OPEN = "segment.open";
 
 /**
  * Pure scan: only the adjudicated writer may repair a tail; read-only queries never mutate (#434).
  *
- * `wanted` is for a reader that consumes only records of those kinds. A checksummed line that holds no backslash, no
- * wanted kind and no `segment.open` is left out of `rows` without being parsed: without a backslash JSON can spell no
- * key or kind through an escape, so such a line's `k` can be none of them, and it would decode to another kind's
- * record or a skipped line with no `segment` flag, none of which yields a wanted record or moves the
+ * `wanted` is for a reader that consumes only records whose line holds one of those strings: their kinds, or an id
+ * their context names. A checksummed line that holds no backslash, no wanted string and no `segment.open` is left out
+ * of `rows` without being parsed: without a backslash JSON can spell no key or value through an escape, so such a
+ * line's `k` is no header's and it holds no wanted record; it would decode to another record or a skipped line
+ * with no `segment` flag, none of which yields a wanted record or moves the
  * clock origin later records take. Headers and every line that might be one are still parsed. The checksum runs
  * first, so `validBytes`, `tornTailBytes`, `corruptOffset` and every `damaged` row are as an unfiltered scan's;
  * only `rows` loses those lines, so a fold over it counts fewer `skipped` and holds no record of an unwanted kind.
  */
 export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]): SegmentScan {
-	const result: SegmentScan = { rows: [], validBytes: 0, tornTailBytes: 0, corruptOffset: null };
+	// Without `keepPlace` the scan never pushes a null row.
+	return scanSegment(bytes, wanted, false) as SegmentScan;
+}
+
+/**
+ * `scanTelemetrySegment(bytes, wanted)` that keeps each line's place: a line the filter leaves unparsed is a null row
+ * where its record would be, so `rows[n]` is line `n + 1` for a reader that walks the bytes line by line.
+ */
+export function scanTelemetrySegmentLines(bytes: Buffer, wanted: readonly string[]): SegmentLineScan {
+	return scanSegment(bytes, wanted, true);
+}
+
+function scanSegment(bytes: Buffer, wanted: readonly string[] | undefined, keepPlace: boolean): SegmentLineScan {
+	const result: SegmentLineScan = { rows: [], validBytes: 0, tornTailBytes: 0, corruptOffset: null };
 	let offset = 0;
 	while (offset < bytes.length) {
 		const newline = bytes.indexOf(0x0a, offset);
@@ -128,6 +147,7 @@ export function scanTelemetrySegment(bytes: Buffer, wanted?: readonly string[]):
 			!json.includes(SEGMENT_OPEN) &&
 			!json.includes(BACKSLASH)
 		) {
+			if (keepPlace) result.rows.push(null);
 			offset = newline + 1;
 			result.validBytes = offset;
 			continue;

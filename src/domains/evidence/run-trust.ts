@@ -166,16 +166,23 @@ function scopeFacts(
 	return { gates, ...(scope.kind === "run" ? lineageOf(scope.id, records) : { parentRunId: null, sessionId: null }) };
 }
 
-/** A reader of sealed scopes' gate facts that opens each scope once. */
+/**
+ * A reader of sealed scopes' gate facts that opens each scope once. `records`, when given, is what
+ * `readSealedScopeRecords` returns for the scope, read by a caller that already holds the scope's bytes; a scope
+ * already read keeps its first facts, as a second read would.
+ */
 function sealedScopeReader(stateDir: string) {
 	const cache = new Map<string, ScopeFacts | null>();
-	return (scope: { kind: "run" | "session"; id: string }): ScopeFacts | null => {
+	return (
+		scope: { kind: "run" | "session"; id: string },
+		records?: readonly TelemetryRecord[] | null,
+	): ScopeFacts | null => {
 		const key = `${scope.kind}:${scope.id}`;
 		if (cache.has(key)) return cache.get(key) ?? null;
 		let facts: ScopeFacts | null = null;
 		try {
-			const records = readSealedScopeRecords(stateDir, scope);
-			facts = records === null ? null : scopeFacts(scope, records);
+			const read = records === undefined ? readSealedScopeRecords(stateDir, scope) : records;
+			facts = read === null ? null : scopeFacts(scope, read);
 		} catch {
 			// An unreadable scope authenticates nothing.
 			facts = null;
@@ -232,12 +239,15 @@ export function readGateReviews(
 /**
  * The review gates decided about each run on this host, reading each coordinator and session scope once, so a listing
  * does not reread a shared coordinator per run. A run whose own scope does not verify has no authenticated lineage and
- * composes no later review.
+ * composes no later review. `sealed` is for a caller that has just read the run's own scope: what
+ * `readSealedScopeRecords` returns for those bytes, so the scope is not opened and verified a second time.
  */
-export function readRunGateIndex(stateDir: string): (runId: string) => GateReview[] {
+export function readRunGateIndex(
+	stateDir: string,
+): (runId: string, sealed?: readonly TelemetryRecord[] | null) => GateReview[] {
 	const read = sealedScopeReader(stateDir);
-	return (runId) => {
-		const own = read({ kind: "run", id: runId });
+	return (runId, sealed) => {
+		const own = read({ kind: "run", id: runId }, sealed);
 		return own === null ? [] : gateReviewsOf(runId, own, read);
 	};
 }

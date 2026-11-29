@@ -6,6 +6,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { sha256Hex } from "../../src/core/hash.js";
+import { readPancodeVersion } from "../../src/core/package-root.js";
 import type { TelemetryContext } from "../../src/core/telemetry/context.js";
 import type { RunTelemetryV1 } from "../../src/core/telemetry/dto.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -15,14 +17,18 @@ import {
 	telemetryRunDirectory,
 	telemetrySessionDirectory,
 } from "../../src/core/telemetry/paths.js";
+import { frameJsonLine } from "../../src/core/telemetry/segment.js";
+import { inspectRunEvidence, listRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { inspectRunTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { storeTelemetryObject } from "../../src/domains/telemetry/objects.js";
 import { type JournalSource, journalSourceFromRead } from "../../src/domains/telemetry/read-model-sources.js";
-import { readRunRecord } from "../../src/domains/telemetry/run-record.js";
+import { readRunRecord, readSealedScopeRecords } from "../../src/domains/telemetry/run-record.js";
 import { readTelemetryScopeFiles, verifyTelemetryScope } from "../../src/domains/telemetry/seal.js";
 import { telemetryView } from "../../src/domains/telemetry/telemetry-live.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { writeSettledRun } from "../harness/settled-run.js";
 import { telemetryCall } from "../harness/telemetry-view.js";
 
 async function flipByte(path: string, offset: number): Promise<Buffer> {
@@ -82,6 +88,101 @@ test("a sealed session scope verifies from its own files and fails on one flippe
 		status: "failed",
 		mismatch: { kind: "object", name: objectName, detail: "sha256 differs from the seal" },
 	});
+});
+
+test("a record after the seal that this build cannot decode is named in the failure, as a full read names it", async () => {
+	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-seal-after-"));
+	const directory = telemetrySessionDirectory(stateDir, "ses_after");
+	const context: TelemetryContext = { sessionId: "ses_after", agent: { role: "main", id: "ses_after" } };
+	const journal = await openCallJournal({
+		directory,
+		context,
+		writer: { pancodeVersion: "0.0.0-test", piVersion: "test" },
+	});
+	journal.enqueue({
+		kind: "session.opened",
+		data: {},
+		ctx: context,
+		wallMs: Date.now(),
+		mono: performance.now(),
+	} as Parameters<typeof journal.enqueue>[0]);
+	await journal.flush();
+	ok(await journal.seal());
+	await journal.close();
+	// A newer build's record after the seal, with the bundle relisting the grown journal so only the chain walk sees it.
+	const path = join(directory, "journal.jsonl");
+	const grown = Buffer.concat([
+		await readFile(path),
+		frameJsonLine(JSON.stringify({ v: 2, id: "rec_future", k: "future.kind" })),
+	]);
+	await writeFile(path, grown);
+	const bundlePath = join(directory, "bundle.json");
+	const bundle = JSON.parse(await readFile(bundlePath, "utf8")) as {
+		segments: Array<{ name: string; sha256: string; bytes: number }>;
+	};
+	bundle.segments = bundle.segments.map((entry) =>
+		entry.name === "journal.jsonl" ? { ...entry, sha256: sha256Hex(grown), bytes: grown.length } : entry,
+	);
+	await writeFile(bundlePath, JSON.stringify(bundle));
+	deepStrictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)), {
+		status: "failed",
+		mismatch: {
+			kind: "seal",
+			detail: `lines follow the seal; record rec_future (future.kind) is present but does not decode: unknown-version; written by PanCode 0.0.0-test, read by PanCode ${readPancodeVersion()}`,
+		},
+	});
+});
+
+test("a decision sealed after a newer build's segment header authenticates in evidence inspect and list", async () => {
+	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-seal-mixed-"));
+	const runId = "mixed";
+	await writeSettledRun(stateDir, { ...fixtureReceiptDraft(fixtureEnvelope(runId)), runId }, undefined, {
+		assess: false,
+	});
+	const directory = telemetryRunDirectory(stateDir, runId);
+	const digest = readRunRecord(stateDir, runId)?.settled?.digest;
+	ok(digest);
+	// Reopen the run before its seal: a newer build's interior segment.open, then a gate.decided this build decodes.
+	const path = join(directory, "journal.jsonl");
+	const [header, settled] = (await readFile(path, "utf8"))
+		.split("\n")
+		.slice(0, 2)
+		.map((line) => JSON.parse(line.slice(0, -10)));
+	const decision = {
+		...settled,
+		k: "gate.decided",
+		kv: 1,
+		id: newRecordId(),
+		data: {
+			decisionId: "decision-mixed",
+			group: "grp",
+			topology: "review",
+			cycle: 0,
+			outcome: "pass",
+			subjects: [{ runId, digest }],
+			digest: "a".repeat(64),
+		},
+	};
+	await writeFile(
+		path,
+		Buffer.concat([header, settled, { ...header, v: 2 }, decision].map((line) => frameJsonLine(JSON.stringify(line)))),
+	);
+	await rm(join(directory, "bundle.json"));
+	await rm(join(directory, "sealed.json"));
+	const writer = await openCallJournal({
+		directory,
+		context: settled.ctx,
+		writer: { pancodeVersion: "test", piVersion: "test" },
+	});
+	ok(await writer.sealAndClose());
+	strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
+	ok(readSealedScopeRecords(stateDir, { kind: "run", id: runId })?.some((record) => record.k === "gate.decided"));
+	const verdicts = [{ decisionId: "decision-mixed", digest: "a".repeat(64), outcome: "pass", review: "inconclusive" }];
+	deepStrictEqual((await inspectRunEvidence(stateDir, runId)).verdicts, verdicts);
+	deepStrictEqual(
+		(await listRunEvidence(stateDir)).map((run) => run.verdicts),
+		[verdicts],
+	);
 });
 
 test("a run's verified seal is walked once, and an open run's scope read once per view, however many frames ask", async () => {

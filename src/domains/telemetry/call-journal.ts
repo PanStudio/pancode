@@ -487,8 +487,8 @@ export interface CallJournalRead {
 
 /**
  * Read-only readers preserve future records and never repair a writer's file (#434). `wanted` is for a caller that
- * reads only `records` of those kinds: lines `scanTelemetrySegment` proves hold no such record are not decoded, so
- * `records` may lack other kinds and `skipped` undercounts, while `damaged`, `modes`, `writer` and each wanted
+ * reads only `records` whose line holds one of those strings, such as their kinds: lines `scanTelemetrySegment` proves
+ * hold no such record are not decoded, so `records` may lack others and `skipped` undercounts, while `damaged`, `modes`, `writer` and each wanted
  * record with its origin are as an unfiltered read's.
  */
 export async function readCallJournal(directory: string, wanted?: readonly string[]): Promise<CallJournalRead> {

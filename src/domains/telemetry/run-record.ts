@@ -6,12 +6,13 @@
  */
 
 import { readdirSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { assertSafeId } from "../../core/safe-id.js";
 import { withinStateRoot, withinStateRootAsync } from "../../core/state-boundary.js";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import { telemetryJournalFiles, telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
-import { scanTelemetrySegment } from "../../core/telemetry/segment.js";
+import { type SegmentScan, scanTelemetrySegment } from "../../core/telemetry/segment.js";
 import type { CallJournalRead } from "./call-journal.js";
 import { callJournalReadOfScans, readCallJournal, readCallJournalSync } from "./call-journal.js";
 import { runTelemetry } from "./read-model-runs.js";
@@ -26,27 +27,45 @@ function record(runId: string, read: CallJournalRead, scope: TelemetryScopeFiles
 	return runTelemetry(runId, journalSourceFromRead(read, scope.segments.length > 0, runId), {}, scope, sealVerdict);
 }
 
+/** A sealed scope's DTO journal read, its seal verdict, and the segment scans both came from, by segment index. */
+type SealedRead = { read: CallJournalRead; seal: SealVerdict; scans: SegmentScan[] };
+
 /**
  * A sealed scope's journal read and seal verdict from one scan of the segment bytes the scope read already holds.
  * Verifying a sealed scope walks every line, so a second journal read would checksum and decode each line twice. Null
  * keeps the journal's own read: a live scope's verdict walks nothing and its incremental read is cheaper than a
- * scan, and a journal listing that differs from the scope read's means a rotation raced it, which that read retries.
+ * scan, and a journal listing (`names`, read after the scope; null when the directory went away) that differs from
+ * the scope read's means a rotation raced it, which that read retries.
  */
-function sealedRead(
-	directory: string,
-	scope: TelemetryScopeFiles,
-): { read: CallJournalRead; seal: SealVerdict } | null {
+function sealedReadOf(scope: TelemetryScopeFiles, names: readonly string[] | null): SealedRead | null {
+	if (scope.manifest === null || names === null) return null;
+	if (telemetryJournalFiles([...names]).join("\n") !== scope.segments.map(({ name }) => name).join("\n")) return null;
+	const scans = scope.segments.map(({ bytes }) => scanTelemetrySegment(bytes));
+	return { read: callJournalReadOfScans(scans), seal: verifyTelemetryScope(scope, scans), scans };
+}
+
+function sealedRead(directory: string, scope: TelemetryScopeFiles): SealedRead | null {
 	if (scope.manifest === null) return null;
-	let names: string[];
+	let names: string[] | null;
 	try {
 		names = readdirSync(directory);
 	} catch {
 		// The directory went away after the scope read; the journal read reports that as it always has.
-		return null;
+		names = null;
 	}
-	if (telemetryJournalFiles(names).join("\n") !== scope.segments.map(({ name }) => name).join("\n")) return null;
-	const scans = scope.segments.map(({ bytes }) => scanTelemetrySegment(bytes));
-	return { read: callJournalReadOfScans(scans), seal: verifyTelemetryScope(scope, scans) };
+	return sealedReadOf(scope, names);
+}
+
+async function sealedReadAsync(directory: string, scope: TelemetryScopeFiles): Promise<SealedRead | null> {
+	if (scope.manifest === null) return null;
+	let names: string[] | null;
+	try {
+		names = await readdir(directory);
+	} catch {
+		// As in `sealedRead`.
+		names = null;
+	}
+	return sealedReadOf(scope, names);
 }
 
 /**
@@ -84,6 +103,18 @@ export function readRunRecordWithSealedRecords(
 }
 
 export async function readRunRecordAsync(stateDir: string, runId: string): Promise<RunTelemetryV1 | null> {
+	return (await readRunRecordWithScopeRecordsAsync(stateDir, runId))?.run ?? null;
+}
+
+/**
+ * The run's DTO, as `readRunRecordAsync`, beside what `readSealedScopeRecords` returns for the run scope's bytes this
+ * same read holds: the records in chain order when the seal verifies, else null. A reader needing both, such as an
+ * evidence listing that also reads the run's gate decisions, reads and verifies the scope once.
+ */
+export async function readRunRecordWithScopeRecordsAsync(
+	stateDir: string,
+	runId: string,
+): Promise<{ run: RunTelemetryV1; sealed: TelemetryRecord[] | null } | null> {
 	assertSafeId(runId, "run");
 	const directory = telemetryRunDirectory(stateDir, runId);
 	if (!(await withinStateRootAsync(stateDir, directory))) return null;
@@ -94,7 +125,16 @@ export async function readRunRecordAsync(stateDir: string, runId: string): Promi
 		// No run directory: the run never opened a journal on this host.
 		return null;
 	}
-	return record(runId, await readCallJournal(directory), scope);
+	const sealed = await sealedReadAsync(directory, scope);
+	// The gate records are the verified scans' raw rows, as `readSealedScopeRecords` takes them, never the DTO's
+	// clock fold: that fold drops records after an interior header of a future version, which the seal still covers.
+	if (sealed !== null)
+		return {
+			run: record(runId, sealed.read, scope, sealed.seal),
+			sealed: sealed.seal.status === "verified" ? sealedRecordsOf(scope, sealed.scans) : null,
+		};
+	const run = record(runId, await readCallJournal(directory), scope);
+	return { run, sealed: run.seal?.status === "verified" ? sealedRecordsOf(scope) : null };
 }
 
 /**
@@ -143,9 +183,16 @@ export function readSealedScopeRecords(
 		// No readable scope: nothing it holds is authenticated.
 		return null;
 	}
-	if (verifyTelemetryScope(files).status !== "verified") return null;
+	const scans = files.segments.map(({ bytes }) => scanTelemetrySegment(bytes));
+	if (verifyTelemetryScope(files, scans).status !== "verified") return null;
+	return sealedRecordsOf(files, scans);
+}
+
+/** Every record row of a scope's segments in chain order; `scans`, when given, are those segments' scans by index. */
+function sealedRecordsOf(files: TelemetryScopeFiles, scans?: readonly SegmentScan[]): TelemetryRecord[] {
 	const records: TelemetryRecord[] = [];
-	for (const segment of files.segments)
-		for (const row of scanTelemetrySegment(segment.bytes).rows) if (row.kind === "record") records.push(row.record);
+	for (const [index, segment] of files.segments.entries())
+		for (const row of (scans?.[index] ?? scanTelemetrySegment(segment.bytes)).rows)
+			if (row.kind === "record") records.push(row.record);
 	return records;
 }

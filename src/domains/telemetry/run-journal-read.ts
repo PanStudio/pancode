@@ -12,7 +12,7 @@ import { assertSafeId } from "../../core/safe-id.js";
 import { withinStateRoot } from "../../core/state-boundary.js";
 import { telemetryJournalPath, telemetryRunDirectory, telemetrySessionDirectory } from "../../core/telemetry/paths.js";
 import { readCallJournalSync } from "./call-journal.js";
-import { type JournalSource, journalSourceFromRead, withSettledCalls } from "./read-model-sources.js";
+import { type JournalSource, journalSourceFromRead, sessionCallIds, withSettledCalls } from "./read-model-sources.js";
 
 /** A journal directory that is a symlink or leaves the state root reads as an absent journal (#434). */
 function readRunJournalSource(stateDir: string, runId: string): JournalSource {
@@ -32,18 +32,25 @@ function readRunJournalSource(stateDir: string, runId: string): JournalSource {
 /**
  * The run journal with the calls its session journal holds for it, as `loadRunCallsTelemetrySource` reads it: a main
  * run's calls carry its session's context, so without them its journal is one settled aggregate (fleet finding 2).
+ * The session journal is read only when the run takes calls from it, and then only its lines naming those calls are
+ * decoded: `withSettledCalls` reads nothing else of it. Each session is read once per command, so the filtered read's
+ * bypass of the journal fold cache costs nothing here.
  */
 export function readRunCallsJournalSource(stateDir: string, runId: string): JournalSource {
 	const run = readRunJournalSource(stateDir, runId);
 	const sessionId = run.records.find((record) => record.k === "run.settled")?.ctx.sessionId;
-	if (!sessionId) return run;
+	const callIds = sessionCallIds(run);
+	if (!sessionId || callIds.length === 0) return run;
 	try {
 		assertSafeId(sessionId, "session");
 		const directory = telemetrySessionDirectory(stateDir, sessionId);
 		if (!withinStateRoot(stateDir, directory)) return run;
 		return withSettledCalls(
 			run,
-			journalSourceFromRead(readCallJournalSync(directory), withinStateRoot(stateDir, telemetryJournalPath(directory))),
+			journalSourceFromRead(
+				readCallJournalSync(directory, callIds),
+				withinStateRoot(stateDir, telemetryJournalPath(directory)),
+			),
 		);
 	} catch {
 		// An unreadable session journal leaves the run its settled aggregate (#434).
