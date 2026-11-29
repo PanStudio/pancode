@@ -34,16 +34,15 @@ import {
 } from "../core/settings-layers.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
+import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
+import { runDoctorFleetChecks } from "../domains/install/doctor/fleet.js";
+import { runDoctorHarnessChecks } from "../domains/install/doctor/harness.js";
+import { runDoctorInteropChecks } from "../domains/install/doctor/interop.js";
 import {
 	type DoctorFinding,
 	formatDoctorReport,
 	isUninitializedHome,
 	runDoctor,
-	runDoctorFleetChecks,
-	runDoctorHarnessChecks,
-	runDoctorInteropChecks,
-	runDoctorModelChecks,
-	runDoctorRuntimeChecks,
 	withDoctorCommand,
 } from "../domains/install/doctor.js";
 import { describeMissing } from "../domains/install/setup-status.js";

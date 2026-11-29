@@ -9,7 +9,8 @@ import { stringify as stringifyYaml } from "yaml";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import { connectionToolCapability, explicitToolCapability } from "../../src/domains/dispatch/connection-resolution.js";
-import { runDoctorHarnessChecks, withDoctorCommand } from "../../src/domains/install/doctor.js";
+import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
+import { withDoctorCommand } from "../../src/domains/install/doctor.js";
 import {
 	MODEL_CATALOG_DIRS_ENV,
 	resolveModelCatalogOverlayRoots,

@@ -24,7 +24,7 @@ import {
 	workspaceTrustDirectory,
 } from "../../src/core/workspace-trust.js";
 import { disableExtension, installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
-import { runDoctorHarnessChecks } from "../../src/domains/install/doctor.js";
+import { runDoctorHarnessChecks } from "../../src/domains/install/doctor/harness.js";
 import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { loadUserHooks, userHookToRegistration } from "../../src/domains/middleware/hooks.js";
 import { buildUserHookRegistrations, spawnSyncCommandRunner } from "../../src/domains/middleware/hooks-io.js";
