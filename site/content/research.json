@@ -15,7 +15,7 @@
       "Terminal"
     ],
     "guides": [
-      "guide/configuration-and-targets.md"
+      "guide/configuration-and-connections.md"
     ]
   },
   {
@@ -187,7 +187,7 @@
     "source": "fleets-and-local-models.md",
     "guides": [
       "guide/fleet-dispatch.md",
-      "guide/configuration-and-targets.md",
+      "guide/configuration-and-connections.md",
       "guide/research-and-arena.md"
     ]
   },

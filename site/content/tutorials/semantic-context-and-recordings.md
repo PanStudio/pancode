@@ -93,5 +93,5 @@ Capture needs no extra program. For playback, `pancode programs install asciinem
 ::: next
 - [Semantic context beta guide](/docs/guide/semantic-context.html)
 - [Work from a laptop with remote workers](/tutorials/work-from-a-laptop-with-remote-workers.html)
-- [Connect a model](/docs/guide/configuration-and-targets.html)
+- [Connect a model](/docs/guide/configuration-and-connections.html)
 :::

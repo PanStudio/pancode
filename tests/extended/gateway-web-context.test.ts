@@ -149,7 +149,7 @@ describe("pancode_docs and pancode_hub", () => {
 			// A release handoff is a dated record of one cut, not operator guidance.
 			ok(!workerResults.slice(0, 3).some((result) => /handoff/u.test(result.file)), JSON.stringify(workerResults));
 			ok(
-				workerResults.some((result) => result.file === "docs/guide/configuration-and-targets.md"),
+				workerResults.some((result) => result.file === "docs/guide/configuration-and-connections.md"),
 				JSON.stringify(workerResults),
 			);
 		}

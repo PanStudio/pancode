@@ -110,7 +110,7 @@ If you change the settings of a connection a member already has, their import is
 
 ::: next
 - [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
-- [Configuration and connections](/docs/guide/configuration-and-targets.html)
+- [Configuration and connections](/docs/guide/configuration-and-connections.html)
 - [Run on a local model](/tutorials/run-on-a-local-model.html)
 - [How the drivers work](/research/drivers.html)
 :::

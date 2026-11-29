@@ -162,7 +162,7 @@ and makes it the chat and worker model.
 
    The file can only name connections, routes, key variables and notes; it cannot
    hold a key or change safety settings. The format is in
-   [Setup files](configuration-and-targets.md#setup-files).
+   [Setup files](configuration-and-connections.md#setup-files).
 
 2. **One command with flags**, for a gateway or server whose address and model
    you know. The key stays in your environment and is read at call time:

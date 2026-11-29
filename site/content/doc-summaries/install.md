@@ -136,7 +136,7 @@ Follow the [desktop and terminal walkthrough](/tutorials/desktop-and-terminal.ht
 
 ## Keep going
 
-- [Connect a model](/docs/guide/configuration-and-targets.html): setup, model selection, and saved settings.
+- [Connect a model](/docs/guide/configuration-and-connections.html): setup, model selection, and saved settings.
 - [Commands and shortcuts](/docs/guide/commands-and-modes.html): the controls you'll use most.
 - [Tools and permissions](/docs/guide/tool-usage.html): understand changes and review checks.
 - [Check your installation](/docs/guide/doctor.html): diagnose a connection or setup problem.

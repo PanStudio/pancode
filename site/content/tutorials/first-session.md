@@ -43,7 +43,7 @@ PanCode sends the model one short test request and saves only when it answers; a
 ::: capture tui-configure-saved
 :::
 
-`pancode configure` runs setup again at any time. Its **Connect by endpoint** is the shortcut when you already know the URL. LM Studio commonly serves at `http://localhost:1234`; Ollama commonly serves at `http://localhost:11434`. The [connection guide](/docs/guide/configuration-and-targets.html) covers setup and credentials.
+`pancode configure` runs setup again at any time. Its **Connect by endpoint** is the shortcut when you already know the URL. LM Studio commonly serves at `http://localhost:1234`; Ollama commonly serves at `http://localhost:11434`. The [connection guide](/docs/guide/configuration-and-connections.html) covers setup and credentials.
 
 If you have used PanCode before, you can skip this step. A chat route you already chose stays in use, and PanCode will not swap it for another when it stops working.
 

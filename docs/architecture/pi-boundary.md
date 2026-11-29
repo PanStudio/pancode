@@ -290,7 +290,7 @@ per-user component resolved through
 [copilot-sdk-install.ts](../../src/domains/install/copilot-sdk-install.ts) and
 imported lazily by [sdk-module.ts](../../src/engine/copilot/sdk-module.ts); the
 consent and install flow is in
-[the configuration guide](../guide/configuration-and-targets.md#github-copilot).
+[the configuration guide](../guide/configuration-and-connections.md#github-copilot).
 
 ## SDK upgrade checks
 

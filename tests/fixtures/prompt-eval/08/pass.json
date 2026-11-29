@@ -55,7 +55,7 @@
 					"name": "read",
 					"via": null,
 					"args": {
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"offset": 421,
 						"limit": 20
 					},
@@ -66,7 +66,7 @@
 					"name": "read",
 					"via": null,
 					"args": {
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"offset": 126,
 						"limit": 30
 					},
@@ -79,7 +79,7 @@
 					"args": {
 						"limit": 30,
 						"offset": 29,
-						"path": "/checkout/docs/guide/configuration-and-targets.md"
+						"path": "/checkout/docs/guide/configuration-and-connections.md"
 					},
 					"error": false,
 					"text": "## First-run flow\n\nFor terminal setup, run `pancode configure` or start `pancode` in a new home. An interactive start whose home has no chosen model runs setup before anything else, including the question about opening a home or system folder; after setup in such a folder that question offers **Exit, then cd into a project and run pancode** first and **Open this folder anyway** second. An existing home with no chat route first tries [chat route detection](#chat-route-detection) and starts configure only when nothing is detected. A saved chat route that cannot be used is kept, and star"

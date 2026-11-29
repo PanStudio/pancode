@@ -10,7 +10,7 @@
 	"parts": [
 		{
 			"exit": 0,
-			"final": "A target is a stored connection entry in `settings.yaml` under the `targets` list. To add a second one, the docs (`docs/guide/configuration-and-targets.md`) give four entry points, all running the same wizard:\n\n1. **Guided wizard** \u2014 `pancode configure` (or in the TUI, `/settings` \u2192 **Connections \u2192 Add a target**, or `/config` \u2192 Guided setup). It asks *What do you have?* (API key / subscription / model server / setup file), probes the endpoint for a model list, and saves. This is the normal path for adding connections after first run.\n2. **Dedicated command** \u2014 `pancode targets add` runs the same target setup.\n3. **Quick path** \u2014 `pancode configure --quick`, if you already know the endpoint URL; it requires live model discovery.\n4. **Setup file** \u2014 `pancode configure --import <path-or-https-url>` for a lab/team YAML (may hold only `targets`, `chat`, `fleet`, `notes`; never literal keys).\n\nOr edit the user `settings.yaml` directly (or via the validated editor: `pancode configure --settings` \u2192 Connections, or Advanced \u2192 Edit all settings). A minimal second entry:\n\n```yaml\ntargets:\n  - id: my-second\n    runtime: openai-compat        # runtime id required; see `pancode configure --list`\n    url: http://127.0.0.1:8000/v1\n    defaultModel: some-model\n    auth: { apiKeyEnvVar: MY_KEY }\n```\n\nRequired fields are just `id` and `runtime`; ids must be unique, and the schema is strict \u2014 any unknown key stops startup with a path-specific diagnostic.\n\nTwo things to know after saving:\n\n- The **first** connection became your chat and fleet default, so the second target sits unused until a route points at it: `pancode targets use <id>` (sets chat and fleet), or set `fleet.profiles`/`context.memory.target` per role. A running session is not redirected; the change seeds the next session.\n- Verify with `pancode targets` (status per target) and `pancode models --target <id>` (what the endpoint lists).\n\nFor your own machine, `pancode paths --json` shows where the user `settings.yaml` lives.",
+			"final": "A target is a stored connection entry in `settings.yaml` under the `targets` list. To add a second one, the docs (`docs/guide/configuration-and-connections.md`) give four entry points, all running the same wizard:\n\n1. **Guided wizard** \u2014 `pancode configure` (or in the TUI, `/settings` \u2192 **Connections \u2192 Add a target**, or `/config` \u2192 Guided setup). It asks *What do you have?* (API key / subscription / model server / setup file), probes the endpoint for a model list, and saves. This is the normal path for adding connections after first run.\n2. **Dedicated command** \u2014 `pancode targets add` runs the same target setup.\n3. **Quick path** \u2014 `pancode configure --quick`, if you already know the endpoint URL; it requires live model discovery.\n4. **Setup file** \u2014 `pancode configure --import <path-or-https-url>` for a lab/team YAML (may hold only `targets`, `chat`, `fleet`, `notes`; never literal keys).\n\nOr edit the user `settings.yaml` directly (or via the validated editor: `pancode configure --settings` \u2192 Connections, or Advanced \u2192 Edit all settings). A minimal second entry:\n\n```yaml\ntargets:\n  - id: my-second\n    runtime: openai-compat        # runtime id required; see `pancode configure --list`\n    url: http://127.0.0.1:8000/v1\n    defaultModel: some-model\n    auth: { apiKeyEnvVar: MY_KEY }\n```\n\nRequired fields are just `id` and `runtime`; ids must be unique, and the schema is strict \u2014 any unknown key stops startup with a path-specific diagnostic.\n\nTwo things to know after saving:\n\n- The **first** connection became your chat and fleet default, so the second target sits unused until a route points at it: `pancode targets use <id>` (sets chat and fleet), or set `fleet.profiles`/`context.memory.target` per role. A running session is not redirected; the change seeds the next session.\n- Verify with `pancode targets` (status per target) and `pancode models --target <id>` (what the endpoint lists).\n\nFor your own machine, `pancode paths --json` shows where the user `settings.yaml` lives.",
 			"tools": [
 				{
 					"name": "bash",
@@ -30,24 +30,24 @@
 						"limit": 40
 					},
 					"error": false,
-					"text": "configuration-reference.md:5: This page is a map to the implemented configuration surface. Source defines the complete key, flag, and argument contracts; use the linked files when exact schemas or defaults matter. For setup choices, see [Configuration and targets](configuration-and-targets.md). For `PANCODE_*` variables, see the [environment variable reference](environment-variables.md).\nconfiguration-reference.md:9: `pancode configure --settings` and GUI Settings use eight sections: **Connections \u2192 Chat \u2192 Fleet \u2192 Context & Memory \u2192 Permissions & Limits \u2192 Appearance \u2192 Integrations \u2192 Advanced**"
+					"text": "configuration-reference.md:5: This page is a map to the implemented configuration surface. Source defines the complete key, flag, and argument contracts; use the linked files when exact schemas or defaults matter. For setup choices, see [Configuration and targets](configuration-and-connections.md). For `PANCODE_*` variables, see the [environment variable reference](environment-variables.md).\nconfiguration-reference.md:9: `pancode configure --settings` and GUI Settings use eight sections: **Connections \u2192 Chat \u2192 Fleet \u2192 Context & Memory \u2192 Permissions & Limits \u2192 Appearance \u2192 Integrations \u2192 Advanced**"
 				},
 				{
 					"name": "find",
 					"via": "gateway",
 					"args": {
-						"pattern": "configuration-and-targets.md",
+						"pattern": "configuration-and-connections.md",
 						"path": "/checkout/docs",
 						"limit": 10
 					},
 					"error": false,
-					"text": "guide/configuration-and-targets.md\n[Native fd search: skipped symlinked directories are not counted.]"
+					"text": "guide/configuration-and-connections.md\n[Native fd search: skipped symlinked directories are not counted.]"
 				},
 				{
 					"name": "read",
 					"via": "gateway",
 					"args": {
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"limit": 120
 					},
 					"error": true,
@@ -57,7 +57,7 @@
 					"name": "read",
 					"via": null,
 					"args": {
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"limit": 140
 					},
 					"error": false,
@@ -68,17 +68,17 @@
 					"via": "gateway",
 					"args": {
 						"limit": 30,
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"pattern": "target fields|runtime:|auth:|apiKeyEnvVar|## Target"
 					},
 					"error": false,
-					"text": "configuration-and-targets.md:58:     runtime: openai-compat\nconfiguration-and-targets.md:62:     auth: { apiKeyEnvVar: LAB_API_KEY }\nconfiguration-and-targets.md:67: - A file may hold only `targets`, `chat`, `fleet` and `notes`. Each target may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth` with `apiKeyEnvVar` or `oauthProfile`; `chat` and `fleet` hold `target` (a target in the file) and an optional `model`. Any other key, such as a literal key (`auth.apiKey`), request `headers` or `safety` settings, refuses the whole file and names the key"
+					"text": "configuration-and-connections.md:58:     runtime: openai-compat\nconfiguration-and-connections.md:62:     auth: { apiKeyEnvVar: LAB_API_KEY }\nconfiguration-and-connections.md:67: - A file may hold only `targets`, `chat`, `fleet` and `notes`. Each target may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth` with `apiKeyEnvVar` or `oauthProfile`; `chat` and `fleet` hold `target` (a target in the file) and an optional `model`. Any other key, such as a literal key (`auth.apiKey`), request `headers` or `safety` settings, refuses the whole file and names the key"
 				},
 				{
 					"name": "read",
 					"via": null,
 					"args": {
-						"path": "/checkout/docs/guide/configuration-and-targets.md",
+						"path": "/checkout/docs/guide/configuration-and-connections.md",
 						"offset": 421,
 						"limit": 130
 					},

@@ -167,7 +167,7 @@ The server keeps at most 32 parked snapshots. When more than 32 are parked, the 
 
 ### Turn slots
 
-At most 4 turns run at once across all projects by default. The `interface.guiTurnCapacity` setting sets the limit from 1 to 16; see the [settings inventory](configuration-and-targets.md#settings-inventory). A change made in the app's settings applies to the next turn: a raised limit starts waiting turns at once, and a lowered one lets running turns finish and holds new ones. A change made elsewhere applies when the GUI server restarts. A turn submitted while the limit is reached is recorded at once and reads `Waiting for a slot` in its thread, in the top bar status chip, in the Session column's Task state, on its rail row in place of the age, and under `Running now` in the right sidebar. It goes to the model when a running turn ends, oldest first. Replayed turns and waiting turns hold no slot, and neither do side questions, drafts or handoffs, which are not turns.
+At most 4 turns run at once across all projects by default. The `interface.guiTurnCapacity` setting sets the limit from 1 to 16; see the [settings inventory](configuration-and-connections.md#settings-inventory). A change made in the app's settings applies to the next turn: a raised limit starts waiting turns at once, and a lowered one lets running turns finish and holds new ones. A change made elsewhere applies when the GUI server restarts. A turn submitted while the limit is reached is recorded at once and reads `Waiting for a slot` in its thread, in the top bar status chip, in the Session column's Task state, on its rail row in place of the age, and under `Running now` in the right sidebar. It goes to the model when a running turn ends, oldest first. Replayed turns and waiting turns hold no slot, and neither do side questions, drafts or handoffs, which are not turns.
 
 `Stop` cancels a waiting turn without contacting its child. A message sent into a waiting turn (steering, queueing or interrupting) is refused with `This turn is waiting for a slot. It can take a message once it starts.`
 
@@ -603,6 +603,6 @@ The results of `session/new`, `session/load` and `session/resume` carry `_meta["
 ## Related pages
 
 - [Commands and Modes](commands-and-modes.md) for the terminal interface and the CLI table.
-- [Configuration, Connections, Runtimes, and Auth](configuration-and-targets.md) for connections, the settings layers and the guided setup.
+- [Configuration, Connections, Runtimes, and Auth](configuration-and-connections.md) for connections, the settings layers and the guided setup.
 - [Installation and Lifecycle](installation-and-lifecycle.md) for the installer, upgrade and uninstall.
 - [Environment Variables](environment-variables.md) for the directory overrides the background service pins.

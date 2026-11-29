@@ -9,7 +9,7 @@ import "./help.css";
 const GUIDES = [
 	{ path: "gui", title: "Your workspace", detail: "Projects, sessions and working with PanCode", icon: "sessions" },
 	{
-		path: "configuration-and-targets",
+		path: "configuration-and-connections",
 		title: "Connect your models",
 		detail: "Providers, subscriptions and lab servers",
 		icon: "models",

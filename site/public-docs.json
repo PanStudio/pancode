@@ -17,8 +17,8 @@
 		"summary": "hpc.md"
 	},
 	{
-		"path": "guide/configuration-and-targets.md",
-		"source": "docs/guide/configuration-and-targets.md",
+		"path": "guide/configuration-and-connections.md",
+		"source": "docs/guide/configuration-and-connections.md",
 		"title": "Connect a model",
 		"group": "Start",
 		"excerpt": "Set up local models, institutional endpoints, and cloud connections.",
