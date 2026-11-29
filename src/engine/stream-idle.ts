@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+/**
+ * The mid-stream silence bound for model calls that no stall watchdog owns.
+ *
+ * A main turn's watchdog (session-control/turn-runtime/watchdog.ts) and a compaction summary's (CLI-P9) already end a
+ * stream that stops talking. Native worker rounds and side calls had nothing: a provider stream that went quiet after
+ * its first token left the call, and the run that waits on it, open forever. A caller opts in with `streamIdle`, whose
+ * window is `chat.retry.streamStallMs`, the same setting with the same meaning; absent or zero waits forever.
+ *
+ * The bound arms at the call's first generation delta (silence before it is a first-token question, which belongs to
+ * the watchdogs) and every later event or raw provider event pushes the deadline out. When it passes, the inner call is
+ * aborted and this stream settles itself with the watchdog's own words, so a transport that ignores the abort cannot
+ * hang the caller and the retry ladders read it as the transient timeout it is.
+ */
+
+import { performance } from "node:perf_hooks";
+import type {
+	Api,
+	AssistantMessage,
+	AssistantMessageEvent,
+	AssistantMessageEventStream,
+	Model,
+	StreamOptions,
+} from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { hasAssistantGenerationDelta } from "./generation-delta.js";
+import { zeroUsage } from "./types.js";
+
+/** The reason a stalled stream's message carries, read by the call journal as `stall_mid_stream`. */
+export const STREAM_STALL_ABORT_REASON = "stream_stall";
+
+export interface StreamIdleBound {
+	/** Silence allowed between stream events once output has begun; zero or less disables the bound. */
+	ms: number;
+	/** The connection named in the stall message, as the main turn's watchdog names it. */
+	connectionId: string;
+}
+
+/** A PanCode-only stream option; it is removed before the options reach Pi. */
+export interface StreamIdleOption {
+	streamIdle?: StreamIdleBound;
+}
+
+export interface StreamIdleClock {
+	now(): number;
+	setTimeout(callback: () => void, ms: number): unknown;
+	clearTimeout(handle: unknown): void;
+}
+
+const systemClock: StreamIdleClock = {
+	now: () => performance.now(),
+	setTimeout: (callback, ms) => {
+		const handle = setTimeout(callback, ms);
+		// The in-flight request holds the event loop open; this timer must not on its own.
+		handle.unref?.();
+		return handle;
+	},
+	clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/** The words every PanCode stall stop uses for a stream that went quiet, so one retry rule reads them all. */
+export function streamStallMessage(connectionId: string, idleMs: number, awaitingFirstToken: boolean): string {
+	const seconds = Math.round(idleMs / 1000);
+	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
+}
+
+/** Run `invoke` under the caller's idle bound, if it asked for one; the bound option never reaches the provider. */
+export function boundStreamIdle<T extends StreamOptions>(
+	model: Model<Api>,
+	options: (T & StreamIdleOption) | undefined,
+	invoke: (options: T | undefined) => AssistantMessageEventStream,
+	clock: StreamIdleClock = systemClock,
+): AssistantMessageEventStream {
+	if (options === undefined || !("streamIdle" in options)) return invoke(options);
+	const { streamIdle: bound, ...rest } = options;
+	const inner = rest as unknown as T;
+	if (bound === undefined || !(bound.ms > 0)) return invoke(inner);
+
+	const output = createAssistantMessageEventStream();
+	const controller = new AbortController();
+	const signal = inner.signal ? AbortSignal.any([inner.signal, controller.signal]) : controller.signal;
+	let lastPartial: AssistantMessage | undefined;
+	let lastEventAt = clock.now();
+	let armed = false;
+	let settled = false;
+	let timer: unknown = null;
+
+	const basis = (): Omit<AssistantMessage, "stopReason"> =>
+		lastPartial
+			? structuredClone(lastPartial)
+			: {
+					role: "assistant",
+					content: [],
+					api: model.api,
+					provider: model.provider,
+					model: model.id,
+					usage: zeroUsage(),
+					timestamp: Date.now(),
+				};
+	const clear = (): void => {
+		if (timer !== null) clock.clearTimeout(timer);
+		timer = null;
+	};
+	const stall = (idleMs: number): void => {
+		settled = true;
+		const errorMessage = streamStallMessage(bound.connectionId, idleMs, false);
+		const message: AssistantMessage & { pancodeAbortReason: string } = {
+			...basis(),
+			stopReason: "error",
+			errorMessage,
+			pancodeAbortReason: STREAM_STALL_ABORT_REASON,
+		};
+		output.push({ type: "error", reason: "error", error: message });
+		output.end(message);
+		controller.abort(new Error(errorMessage));
+	};
+	const schedule = (delayMs: number): void => {
+		timer = clock.setTimeout(
+			() => {
+				timer = null;
+				if (settled) return;
+				const idleMs = clock.now() - lastEventAt;
+				if (idleMs < bound.ms) schedule(bound.ms - idleMs);
+				else stall(idleMs);
+			},
+			Math.max(1, delayMs),
+		);
+	};
+	const touch = (event?: AssistantMessageEvent): void => {
+		lastEventAt = clock.now();
+		if (!armed && event !== undefined && hasAssistantGenerationDelta(event)) {
+			armed = true;
+			schedule(bound.ms);
+		}
+	};
+
+	void (async () => {
+		try {
+			const source = invoke({
+				...inner,
+				signal,
+				onProviderStreamEvent: async (data, eventModel) => {
+					if (!settled) touch();
+					await inner.onProviderStreamEvent?.(data, eventModel);
+				},
+			} as T);
+			for await (const event of source) {
+				if (settled) return;
+				touch(event);
+				if ("partial" in event) lastPartial = event.partial;
+				output.push(event);
+				if (event.type === "done" || event.type === "error") return;
+			}
+			if (settled) return;
+			const result = await source.result();
+			if (!settled) output.end(result);
+		} catch (cause) {
+			if (settled) return;
+			const message: AssistantMessage = {
+				...basis(),
+				stopReason: signal.aborted ? "aborted" : "error",
+				errorMessage: cause instanceof Error ? cause.message : String(cause),
+			};
+			output.push({ type: "error", reason: message.stopReason as "aborted" | "error", error: message });
+			output.end(message);
+		} finally {
+			clear();
+		}
+	})();
+	return output;
+}

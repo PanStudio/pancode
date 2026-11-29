@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/sdk/extension";
 import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
+import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { samplerTemperature } from "../core/sampler-support.js";
 import { validateBlobName, validateTagName } from "../core/store-paths.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
@@ -60,6 +61,8 @@ export interface ExtensionHostServicesDeps {
 	 * assign, and a refused route asks again; without it, both refusals name the command.
 	 */
 	ask?: ExtensionServiceAsk;
+	/** `chat.retry.streamStallMs`, read per call; absent uses its default. */
+	streamStallMs?: () => number | undefined;
 }
 
 /** The ask_user overlay, as much of it as choosing a model needs. */
@@ -399,6 +402,10 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 					thinkingLevel: refined.effectiveThinkingLevel,
 					signal,
 					timeoutMs: COMPLETION_TIMEOUT_MS,
+					streamIdle: {
+						ms: deps.streamStallMs?.() ?? DEFAULT_SETTINGS.chat.retry.streamStallMs,
+						connectionId: assigned.connection,
+					},
 					onUsage: ({ usage, failure }) => {
 						sent = failure?.invoked !== false;
 						if (usage.unmeteredCalls === undefined)

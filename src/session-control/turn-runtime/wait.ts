@@ -10,6 +10,7 @@ import {
 	modelResidencyForStatus,
 	type ProvidersContract,
 } from "../../domains/providers/index.js";
+import { streamStallMessage } from "../../engine/stream-idle.js";
 import type { ModelRequestSlots } from "../status-types.js";
 import type { ChatLoopConnection, PreInvocationStage } from "../turn-state.js";
 
@@ -36,7 +37,7 @@ export function stallAbortReason(
 	if (stage !== null) {
 		return `request stalled: ${PRE_INVOCATION_STAGE_LABEL[stage]} made no progress for ${seconds}s and nothing was sent to ${connectionId}, aborting (pre-invocation timeout)`;
 	}
-	return `stream stalled: no ${awaitingFirstToken ? "first token" : "output"} from ${connectionId} for ${seconds}s, aborting (stream timeout)`;
+	return streamStallMessage(connectionId, idleMs, awaitingFirstToken);
 }
 
 /**

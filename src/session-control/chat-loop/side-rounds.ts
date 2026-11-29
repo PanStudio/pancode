@@ -66,6 +66,7 @@ export function createChatLoopSideRounds(
 						...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 						...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 						...(options.signal ? { signal: options.signal } : {}),
+						streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
 						...(options.onDelta ? { onDelta: options.onDelta } : {}),
 					}),
 				);
@@ -122,6 +123,7 @@ export function createChatLoopSideRounds(
 										...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 										...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 										...(options.signal ? { signal: options.signal } : {}),
+										streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
 										...(options.onCandidate ? { onDelta: (partial: string) => options.onCandidate?.(index, partial) } : {}),
 									}),
 								options.signal,
@@ -172,6 +174,7 @@ export function createChatLoopSideRounds(
 						...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 						...(prepared.refreshApiKey ? { refreshApiKey: prepared.refreshApiKey } : {}),
 						...(options.signal ? { signal: options.signal } : {}),
+						streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: prepared.runtime.connectionId },
 						...(options.repair ? { repair: options.repair } : {}),
 					}),
 				);
