@@ -35,7 +35,6 @@ import { sha256Hex } from "../core/hash.js";
 import { ensureProjectIgnore } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { removeSessionAtRest, renameSessionAtRest, sessionRemovalRefusal } from "../domains/session/at-rest.js";
-import { formatUnreadableSessionMessage } from "../domains/session/compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
 import { type HeadlessCompactionOutcome, replayedContextSize } from "../domains/session/headless-compact.js";
 import {
@@ -50,7 +49,7 @@ import { renderTranscriptMarkdown, writeTranscriptExport } from "../domains/sess
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { forkSessionAtRest } from "../domains/session/tree/fork.js";
 import { readTreeBundle } from "../domains/session/tree/manager.js";
-import type { PancodeSessionOwner } from "../engine/session.js";
+import { formatUnreadableSessionMessage, type PancodeSessionOwner } from "../engine/session.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { formatColumns } from "./argv.js";
 import { confirmAction } from "./lib/confirm.js";

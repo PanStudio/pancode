@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
@@ -13,6 +15,7 @@ import type { AcpCommandControl } from "../../src/acp/commands.js";
 import { AcpRequestError } from "../../src/acp/errors.js";
 import { compactUsage, createAcpLiveTelemetry } from "../../src/acp/live-telemetry.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
+import { loadFailure } from "../../src/acp/server-tool-updates.js";
 import type { AcpJsonRpcPeerTransport } from "../../src/acp/transport.js";
 import type { AcpUsageMeta } from "../../src/acp/types.js";
 import { ACP_UNREADABLE_SESSIONS_META_KEY, AcpCompactUsageMetaSchema } from "../../src/acp/types.js";
@@ -39,7 +42,8 @@ import { buildContextLedger } from "../../src/domains/session/context-ledger.js"
 import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { IN_RUN_CONTINUATION_ENTRY } from "../../src/domains/session/entries.js";
-import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
+import { listSessionListing } from "../../src/domains/session/history.js";
+import { CURRENT_SESSION_FORMAT_VERSION, cwdHash, openSession } from "../../src/engine/session.js";
 import { budgetAlertNotice } from "../../src/interactive/bus-notices.js";
 import { stdioPeer } from "../harness/acp-fake-transport.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -2748,6 +2752,79 @@ test("ACP session/list reports unreadable sessions under _meta, load/label refus
 		await peer.call("session/close", { sessionId: "session-1" });
 		await peer.call("session/resume", { sessionId: "session-2", cwd: peer.cwd, mcpServers: [] });
 		strictEqual(resetScans(), 1, "session/resume of a readable session scans once");
+	} finally {
+		await peer.stop();
+	}
+});
+
+test("ACP session/list and session/load classify a format-7 session missing pancodeVersion as session_unreadable without leaking paths", async () => {
+	const peer = fixture();
+	const id = "pre090-no-pv";
+	const bucket = join(pancodeStateDir(), "sessions", cwdHash(peer.cwd));
+	const dir = join(bucket, id);
+	mkdirSync(dir, { recursive: true });
+	const metaPath = join(dir, "meta.json");
+	writeFileSync(
+		metaPath,
+		JSON.stringify({
+			id,
+			cwd: peer.cwd,
+			cwdHash: cwdHash(peer.cwd),
+			createdAt: "2026-11-22T02:16:57.427Z",
+			endedAt: "2026-11-22T02:31:16.558Z",
+			model: "gpt-6-luna",
+			target: "copilot-long",
+			clioCoderVersion: "0.8.5-dev",
+			piMonoVersion: "1.5.2",
+			platform: "linux",
+			nodeVersion: process.version,
+			sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+		}),
+	);
+	writeFileSync(
+		join(dir, "current.jsonl"),
+		`${JSON.stringify({ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp: "2026-11-22T02:16:57.427Z", cwd: peer.cwd })}\n${JSON.stringify({ kind: "message", turnId: "t1", parentTurnId: null, timestamp: "2026-11-22T02:17:00.000Z", role: "assistant", payload: { text: "hi" } })}\n`,
+	);
+	(peer.session as unknown as { listing: () => ReturnType<typeof listSessionListing> }).listing = () =>
+		listSessionListing(peer.cwd);
+	try {
+		await peer.call("initialize", { protocolVersion: 1 });
+		const listed = (await peer.call("session/list", { cwd: peer.cwd })) as {
+			sessions: Array<{ sessionId: string }>;
+			_meta?: Record<string, Array<{ sessionId: string; path: string; reason: string; updatedAt: string }>>;
+		};
+		ok(Value.Check(AcpSessionList, listed));
+		strictEqual(
+			listed.sessions.some((row) => row.sessionId === id),
+			false,
+			"missing-pancodeVersion session must not appear in standard loadable rows",
+		);
+		const badRow = listed._meta?.[ACP_UNREADABLE_SESSIONS_META_KEY]?.find((row) => row.sessionId === id);
+		strictEqual(badRow?.reason, "session metadata has no PanCode version");
+		await rejects(
+			peer.call("session/load", { sessionId: id, cwd: peer.cwd, mcpServers: [] }),
+			(err: AcpRequestError) =>
+				err.rpcCode === -32602 &&
+				err.detail.code === "session_unreadable" &&
+				/session metadata has no PanCode version/u.test(err.message) &&
+				/pancode session remove pre090-no-pv/u.test(err.message) &&
+				!err.message.includes(metaPath) &&
+				!JSON.stringify(err.detail).includes(metaPath),
+		);
+		// Even if openSession is reached directly (e.g. race after listing), loadFailure never leaks the path or returns -32603.
+		let caught: unknown;
+		try {
+			openSession(id);
+		} catch (error) {
+			caught = error;
+		}
+		const mapped = loadFailure(caught);
+		strictEqual(mapped.rpcCode, -32602);
+		strictEqual(mapped.detail.code, "session_unreadable");
+		ok(/session metadata has no PanCode version/u.test(mapped.message));
+		ok(/pancode session remove pre090-no-pv/u.test(mapped.message));
+		strictEqual(mapped.message.includes(metaPath), false);
+		strictEqual(JSON.stringify(mapped.detail).includes(metaPath), false);
 	} finally {
 		await peer.stop();
 	}

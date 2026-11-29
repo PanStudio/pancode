@@ -9,7 +9,20 @@ import { runPancodeCommand } from "../../src/cli/pancode.js";
 import { cwdHash } from "../../src/core/cwd-hash.js";
 import { runOverrides } from "../../src/core/run-overrides.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
+
+function validSessionMeta(id: string, cwd: string, createdAt: string): string {
+	return JSON.stringify({
+		id,
+		cwd,
+		cwdHash: cwdHash(cwd),
+		createdAt,
+		endedAt: createdAt,
+		pancodeVersion: "0.9.2",
+		sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+	});
+}
 
 it("awaits the boot runner and returns its exit code with headless options intact", async () => {
 	let release!: () => void;
@@ -82,7 +95,7 @@ it("--resume <id|prefix> resolves as /resume does, and a miss or an ambiguous pr
 		for (const id of ["aaa111", "aaa222"]) {
 			const dir = join(pancodeStateDir(), "sessions", cwdHash(process.cwd()), id);
 			mkdirSync(dir, { recursive: true });
-			writeFileSync(join(dir, "meta.json"), JSON.stringify({ id, cwd: process.cwd(), createdAt: "2026-11-19T00:00:00Z" }));
+			writeFileSync(join(dir, "meta.json"), validSessionMeta(id, process.cwd(), "2026-11-19T00:00:00Z"));
 		}
 		let booted = false;
 		const bootOrchestrator = async () => {
@@ -100,10 +113,7 @@ it("--resume <id|prefix> resolves as /resume does, and a miss or an ambiguous pr
 		] as const) {
 			const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), id);
 			mkdirSync(dir, { recursive: true });
-			writeFileSync(
-				join(dir, "meta.json"),
-				JSON.stringify({ id, cwd, pancodeVersion: "0.0.0", createdAt: "2026-11-19T00:00:00Z" }),
-			);
+			writeFileSync(join(dir, "meta.json"), validSessionMeta(id, cwd, "2026-11-19T00:00:00Z"));
 		}
 		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "bbb" } }, { bootOrchestrator }), 2);
 		strictEqual(await runPancodeCommand({ resume: { kind: "id", id: "ccc111" } }, { bootOrchestrator }), 2);
@@ -147,17 +157,11 @@ it("--resume <prefix> ignores unreadable sessions while an exact unreadable id f
 		const badDir = join(bucket, "pfx-bad");
 		mkdirSync(goodDir, { recursive: true });
 		mkdirSync(badDir, { recursive: true });
-		writeFileSync(
-			join(goodDir, "meta.json"),
-			JSON.stringify({ id: "pfx-good", cwd: process.cwd(), createdAt: "2026-11-19T00:00:00Z" }),
-		);
-		writeFileSync(
-			join(badDir, "meta.json"),
-			JSON.stringify({ id: "pfx-bad", cwd: process.cwd(), createdAt: "2026-11-20T00:00:00Z" }),
-		);
+		writeFileSync(join(goodDir, "meta.json"), validSessionMeta("pfx-good", process.cwd(), "2026-11-19T00:00:00Z"));
+		writeFileSync(join(badDir, "meta.json"), validSessionMeta("pfx-bad", process.cwd(), "2026-11-20T00:00:00Z"));
 		writeFileSync(
 			join(badDir, "current.jsonl"),
-			`${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: "2026-11-20T00:00:00Z", provider: "p", modelId: "m", target: "old" })}\n`,
+			`${JSON.stringify({ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id: "pfx-bad", timestamp: "2026-11-20T00:00:00Z", cwd: process.cwd() })}\n${JSON.stringify({ kind: "modelChange", turnId: "m1", parentTurnId: null, timestamp: "2026-11-20T00:00:00Z", provider: "p", modelId: "m", target: "old" })}\n`,
 		);
 		let resumed: unknown;
 		const code = await runPancodeCommand(

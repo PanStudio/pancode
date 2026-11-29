@@ -14,10 +14,11 @@ import {
 	type PancodeSessionMeta,
 	type PancodeSessionWriter,
 	type PancodeTurnRecord,
-	readSessionMeta,
+	readSessionMetaFile,
 	SESSION_FILE_MODE,
 	type SessionTreeNode,
 	sessionPaths,
+	UnreadableSessionError,
 } from "../../engine/session.js";
 import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
 import {
@@ -26,15 +27,10 @@ import {
 	registeredLiveOwner,
 	SessionLiveError,
 } from "../../lib/heartbeat/live-owner.js";
-import {
-	collectSessionEntries,
-	formatUnreadableSessionMessage,
-	UnreadableSessionError,
-} from "./compaction/session-entries.js";
+import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
-import { checkSessionFormatVersion } from "./format-version.js";
 
 /**
  * Wraps engine/session.ts so the session domain can track the single in-memory
@@ -113,23 +109,14 @@ export function resumeSessionState(sessionId: string): {
 	return withStateFileLockSync(metaPath, () => {
 		// A delete that held the lock first has already taken the record away.
 		if (!existsSync(metaPath)) throw new Error(`session not found: ${sessionId}`);
-		let persistedMeta: SessionMeta;
-		try {
-			persistedMeta = readSessionMeta(sessionId) as SessionMeta;
-		} catch {
-			const reason = "session metadata is malformed";
-			throw new UnreadableSessionError(
-				metaPath,
-				reason,
-				formatUnreadableSessionMessage({ id: sessionId, path: metaPath, reason }),
-			);
-		}
+		const metaRead = readSessionMetaFile(metaPath, sessionId);
+		if (!metaRead.ok) throw new UnreadableSessionError(metaRead.path, metaRead.reason, metaRead.message, metaRead.id);
+		const persistedMeta = metaRead.meta as SessionMeta;
 		// Refuse before reopening can write another process's ledger (#420).
 		// The live registry also names a run that holds the session but has not stamped meta.json (SPEC L3).
 		const owner = liveSessionOwner(persistedMeta) ?? registeredLiveOwner(sessionId);
 		if (owner && owner.pid !== process.pid) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
 		const paths = sessionPaths(persistedMeta);
-		checkSessionFormatVersion(persistedMeta, paths.meta);
 		const candidate = openSession(sessionId);
 		// Use the replay schema before engineResumeSession clears endedAt or
 		// the domain caller parks its current writer. The engine reader retains

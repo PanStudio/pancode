@@ -14,7 +14,14 @@ import { createSessionBundle } from "../../src/domains/session/extension.js";
 import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "../../src/domains/session/history.js";
 import type { SessionEntry, SessionMeta } from "../../src/domains/session/index.js";
 import { resolveSessionTarget, suggestSessionName } from "../../src/domains/session/names.js";
-import { CURRENT_SESSION_FORMAT_VERSION, cwdHash, sessionPaths } from "../../src/engine/session.js";
+import {
+	CURRENT_SESSION_FORMAT_VERSION,
+	cwdHash,
+	openSession,
+	readSessionMeta,
+	sessionPaths,
+	UnreadableSessionError,
+} from "../../src/engine/session.js";
 import type { OverlayHandle, TUI } from "../../src/engine/tui.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
@@ -181,13 +188,24 @@ test("a named resume resolves ids and prefixes from metadata and orders an ambig
 	const write = (id: string, at: string, ledger: boolean) => {
 		const dir = join(pancodeStateDir(), "sessions", cwdHash(cwd), id);
 		mkdirSync(dir, { recursive: true });
-		writeFileSync(join(dir, "meta.json"), JSON.stringify({ id, cwd, createdAt: at, endedAt: at }));
+		writeFileSync(
+			join(dir, "meta.json"),
+			JSON.stringify({
+				id,
+				cwd,
+				cwdHash: cwdHash(cwd),
+				createdAt: at,
+				endedAt: at,
+				pancodeVersion: "0.9.2",
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+			}),
+		);
 		// A directory where the ledger belongs throws on any read, so these lookups prove no ledger is parsed.
 		if (!ledger) mkdirSync(join(dir, "current.jsonl"));
 		else
 			writeFileSync(
 				join(dir, "current.jsonl"),
-				`${JSON.stringify({ type: "session", version: 6, id, timestamp: at, cwd })}\n${JSON.stringify({ ...entries[0], timestamp: at })}\n`,
+				`${JSON.stringify({ type: "session", version: CURRENT_SESSION_FORMAT_VERSION, id, timestamp: at, cwd })}\n${JSON.stringify({ ...entries[0], timestamp: at })}\n`,
 			);
 	};
 	write("def-newer", "2026-11-01T12:00:00Z", true);
@@ -457,6 +475,25 @@ test("unreadable sessions across all failure classes never break listing, obey r
 		JSON.stringify(baseMeta("bad-format", { sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION - 1 })),
 	);
 	writeFileSync(join(oldDir, "current.jsonl.tmp"), `${JSON.stringify(header("bad-format"))}\n`);
+	// 5. Pre-0.9.0 format-7 session missing pancodeVersion (clioCoderVersion only)
+	const { pancodeVersion: _pv, ...withoutPancodeVersion } = baseMeta("bad-no-pv");
+	writeLedger("bad-no-pv", JSON.stringify({ ...withoutPancodeVersion, clioCoderVersion: "0.8.5-dev" }), [
+		header("bad-no-pv"),
+	]);
+	// 6. Missing sessionFormatVersion (must not bypass listing while open refuses it)
+	const { sessionFormatVersion: _sfv, ...withoutFormatVersion } = baseMeta("bad-no-sfv");
+	writeLedger("bad-no-sfv", JSON.stringify(withoutFormatVersion), [header("bad-no-sfv")]);
+	// 7. Ledger without a session header (must agree between listing and opening)
+	writeLedger("bad-no-hdr", JSON.stringify(baseMeta("bad-no-hdr")), [
+		{
+			kind: "message",
+			turnId: "u-1",
+			parentTurnId: null,
+			timestamp: "2026-11-28T10:03:00.000Z",
+			role: "user",
+			payload: { text: "missing header" },
+		},
+	]);
 
 	// listSessionsForCwd returns ONLY readable sessions (so report --last and --resume prefixes ignore unreadable ones).
 	const readableOnly = listSessionsForCwd(cwd);
@@ -470,11 +507,43 @@ test("unreadable sessions across all failure classes never break listing, obey r
 		[good.id],
 	);
 	const byId = new Map(listed.unreadable.map((entry) => [entry.id, entry]));
-	assert.deepEqual([...byId.keys()].sort(), ["bad-eviction", "bad-format", "bad-meta", "bad-modelchange"]);
+	assert.deepEqual([...byId.keys()].sort(), [
+		"bad-eviction",
+		"bad-format",
+		"bad-meta",
+		"bad-modelchange",
+		"bad-no-hdr",
+		"bad-no-pv",
+		"bad-no-sfv",
+	]);
 	assert.match(byId.get("bad-modelchange")?.reason ?? "", /invalid modelChange entry/u);
 	assert.match(byId.get("bad-eviction")?.reason ?? "", /invalid contextEviction entry/u);
 	assert.equal(byId.get("bad-meta")?.reason, "session metadata is malformed");
 	assert.match(byId.get("bad-format")?.reason ?? "", /unsupported format version/u);
+	assert.equal(byId.get("bad-no-pv")?.reason, "session metadata has no PanCode version");
+	assert.match(byId.get("bad-no-sfv")?.reason ?? "", /unsupported format version \(expected 7, got none\)/u);
+	assert.equal(byId.get("bad-no-hdr")?.reason, "session ledger has no session header");
+	assert.throws(
+		() => readSessionMeta("bad-no-pv"),
+		(err: unknown) =>
+			err instanceof UnreadableSessionError &&
+			err.reason === "session metadata has no PanCode version" &&
+			/pancode session remove bad-no-pv/u.test(err.message),
+	);
+	assert.throws(
+		() => openSession("bad-no-sfv"),
+		(err: unknown) =>
+			err instanceof UnreadableSessionError &&
+			/unsupported format version/u.test(err.reason) &&
+			/pancode session remove bad-no-sfv/u.test(err.message),
+	);
+	assert.throws(
+		() => session.resume("bad-no-pv"),
+		(err: unknown) =>
+			err instanceof UnreadableSessionError &&
+			err.reason === "session metadata has no PanCode version" &&
+			/pancode session remove bad-no-pv/u.test(err.message),
+	);
 	assert.equal(
 		readFileSync(join(oldDir, "current.jsonl.tmp"), "utf8").length > 0,
 		true,
@@ -497,7 +566,15 @@ test("unreadable sessions across all failure classes never break listing, obey r
 	const histText = runCli(["session", "history"]);
 	assert.equal(histText.status, 0, histText.stderr);
 	assert.match(histText.stdout, new RegExp(good.id));
-	for (const id of ["bad-modelchange", "bad-eviction", "bad-meta", "bad-format"]) {
+	for (const id of [
+		"bad-modelchange",
+		"bad-eviction",
+		"bad-meta",
+		"bad-format",
+		"bad-no-pv",
+		"bad-no-sfv",
+		"bad-no-hdr",
+	]) {
 		assert.match(histText.stdout, new RegExp(`unreadable ${id}:.*pancode session remove ${id}`));
 	}
 	assert.doesNotMatch(histText.stdout, /Remove or compact/u);
@@ -516,6 +593,9 @@ test("unreadable sessions across all failure classes never break listing, obey r
 		"bad-format",
 		"bad-meta",
 		"bad-modelchange",
+		"bad-no-hdr",
+		"bad-no-pv",
+		"bad-no-sfv",
 	]);
 	const showGood = runCli(["session", "show", good.id, "--json"]);
 	assert.equal(showGood.status, 0, showGood.stderr);
@@ -524,6 +604,10 @@ test("unreadable sessions across all failure classes never break listing, obey r
 	assert.match(showBad.stderr, /session ledger contains an unreadable entry \(invalid contextEviction entry\)/u);
 	assert.match(showBad.stderr, /pancode session remove bad-eviction/u);
 	assert.doesNotMatch(showBad.stderr, /compact/u);
+	const showNoPv = runCli(["session", "show", "bad-no-pv"]);
+	assert.equal(showNoPv.status, 1);
+	assert.match(showNoPv.stderr, /session metadata has no PanCode version/u);
+	assert.match(showNoPv.stderr, /pancode session remove bad-no-pv/u);
 
 	// Removal refusals hold for unreadable sessions: ownerless unended, live owner, and child forks.
 	writeLedger("bad-unended", JSON.stringify(baseMeta("bad-unended", { endedAt: null })), [
@@ -553,7 +637,16 @@ test("unreadable sessions across all failure classes never break listing, obey r
 	// Removing each unreadable class succeeds without parsing current.jsonl (prove with a directory at current.jsonl).
 	const dirLedgerDir = writeLedger("bad-dir-ledger", JSON.stringify(baseMeta("bad-dir-ledger")));
 	mkdirSync(join(dirLedgerDir, "current.jsonl"));
-	for (const id of ["bad-modelchange", "bad-eviction", "bad-meta", "bad-format", "bad-dir-ledger"]) {
+	for (const id of [
+		"bad-modelchange",
+		"bad-eviction",
+		"bad-meta",
+		"bad-format",
+		"bad-no-pv",
+		"bad-no-sfv",
+		"bad-no-hdr",
+		"bad-dir-ledger",
+	]) {
 		const removed = runCli(["session", "remove", id, "--yes", "--json"]);
 		assert.equal(removed.status, 0, `${id}: ${removed.stderr}`);
 		assert.deepEqual(JSON.parse(removed.stdout), { version: 1, sessionId: id, removed: true });

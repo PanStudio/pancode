@@ -6,20 +6,21 @@ import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
 	atomicWrite,
-	CURRENT_SESSION_FORMAT_VERSION,
 	cwdHash,
 	type PancodeSessionOwner,
 	readSessionFileEntries,
 	readSessionMeta,
+	readSessionMetaFile,
 	SESSION_FILE_MODE,
+	sessionHeaderIssue,
 	sessionPaths,
+	UnreadableSessionError,
 } from "../../engine/session.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
-import { collectSessionEntries, UnreadableSessionError } from "./compaction/session-entries.js";
+import { collectSessionEntries } from "./compaction/session-entries.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 import { resolveSessionCwd } from "./cwd-fallback.js";
 import { isSessionHeader, type LabelEntry, type SessionInfoEntry } from "./entries.js";
-import { sessionFormatVersionIssue } from "./format-version.js";
 import { resumedSessionRoute } from "./resumed-route.js";
 
 function ledgerReadFailureReason(error: unknown): string {
@@ -63,10 +64,8 @@ function readListingEntry(
 	const metaPath = join(sessionDir, "meta.json");
 	const currentPath = join(sessionDir, "current.jsonl");
 	if (!existsSync(metaPath)) return { kind: "skip" };
-	let raw: string;
 	try {
 		if (!statSync(metaPath).isFile()) return { kind: "skip" };
-		raw = readFileSync(metaPath, "utf8");
 	} catch {
 		return makeUnreadable(
 			dirName,
@@ -78,42 +77,19 @@ function readListingEntry(
 			metaPath,
 		);
 	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw) as unknown;
-	} catch {
-		return makeUnreadable(dirName, cwd, sessionDir, metaPath, "session metadata is malformed", currentPath, metaPath);
+	const read = readSessionMetaFile(metaPath, dirName);
+	if (!read.ok) {
+		const entryCwd = typeof read.partial?.cwd === "string" && read.partial.cwd.length > 0 ? read.partial.cwd : cwd;
+		return makeUnreadable(read.id, entryCwd, sessionDir, read.path, read.reason, currentPath, metaPath, read.partial);
 	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		return makeUnreadable(dirName, cwd, sessionDir, metaPath, "session metadata is malformed", currentPath, metaPath);
-	}
-	const meta = parsed as SessionMeta;
-	if (typeof meta.id !== "string" || meta.id.length === 0) {
-		return makeUnreadable(
-			dirName,
-			cwd,
-			sessionDir,
-			metaPath,
-			"session metadata is missing a valid session id",
-			currentPath,
-			metaPath,
-			meta,
-		);
-	}
-	const entryCwd = typeof meta.cwd === "string" && meta.cwd.length > 0 ? meta.cwd : cwd;
-	if (meta.sessionFormatVersion !== undefined) {
-		const versionIssue = sessionFormatVersionIssue(meta, metaPath);
-		if (versionIssue !== null) {
-			return makeUnreadable(meta.id, entryCwd, sessionDir, metaPath, versionIssue.reason, currentPath, metaPath, meta);
-		}
-	}
+	const meta = read.meta as SessionMeta;
 	try {
 		enrichMetaForListing(meta, currentPath);
 		return { kind: "session", meta };
 	} catch (error) {
 		return makeUnreadable(
 			meta.id,
-			entryCwd,
+			meta.cwd,
 			sessionDir,
 			error instanceof UnreadableSessionError ? error.path : currentPath,
 			error instanceof UnreadableSessionError ? error.reason : ledgerReadFailureReason(error),
@@ -402,13 +378,17 @@ export function latestPriorSession(
 		if (Date.now() > deadline) return null;
 		if (!entry.isDirectory()) continue;
 		const sessionDir = join(dir, entry.name);
-		let meta: SessionMeta;
-		try {
-			meta = JSON.parse(readFileSync(join(sessionDir, "meta.json"), "utf8")) as SessionMeta;
-		} catch {
-			// A missing or malformed meta.json is not a recorded session.
+		const metaPath = join(sessionDir, "meta.json");
+		if (!existsSync(metaPath)) continue;
+		const read = readSessionMetaFile(metaPath, entry.name);
+		if (!read.ok) {
+			const partial = read.partial as Partial<SessionMeta> | null;
+			if (typeof partial?.id === "string" && typeof partial.parentSessionId === "string") {
+				parents.set(partial.id, partial.parentSessionId);
+			}
 			continue;
 		}
+		const meta = read.meta as SessionMeta;
 		if (meta.parentSessionId) parents.set(meta.id, meta.parentSessionId);
 		if (meta.id === currentSessionId) continue;
 		if (meta.parentSessionId === currentSessionId) continue;
@@ -431,12 +411,6 @@ export function latestPriorSession(
 	for (const candidate of candidates) {
 		if (Date.now() > deadline) return null;
 		if (ancestors.has(candidate.meta.id)) continue;
-		if (
-			candidate.meta.sessionFormatVersion !== undefined &&
-			candidate.meta.sessionFormatVersion !== CURRENT_SESSION_FORMAT_VERSION
-		) {
-			continue;
-		}
 		let scan: ScanResult;
 		try {
 			scan = scanCurrentJsonl(candidate.currentPath, candidate.meta.id);
@@ -612,7 +586,12 @@ function scanCurrentJsonl(currentPath: string, sessionId?: string): ScanResult {
 		route: { connection: null, model: null },
 	};
 	if (!existsSync(currentPath)) return result;
-	const records = readSessionFileEntries(currentPath).filter((entry) => !isSessionHeader(entry));
+	const fileEntries = readSessionFileEntries(currentPath);
+	const headerIssue = sessionHeaderIssue(fileEntries, currentPath, sessionId);
+	if (headerIssue !== null) {
+		throw new UnreadableSessionError(currentPath, headerIssue.reason, headerIssue.message, sessionId);
+	}
+	const records = fileEntries.filter((entry) => !isSessionHeader(entry));
 	const entries = collectSessionEntries(records, currentPath, sessionId);
 	result.route = resumedSessionRoute({ connection: null, model: null }, entries);
 	for (const parsed of entries) {

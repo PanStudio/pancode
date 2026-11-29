@@ -55,7 +55,7 @@ import { renderTaskMemoryHandoffSource } from "../../src/domains/memory/task-mem
 import { runTaskMemoryPolicy, TaskMemoryEndpointPreemptedError } from "../../src/domains/memory/task-memory-policy.js";
 import type { MemoryRecord } from "../../src/domains/memory/types.js";
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
-import { cwdHash } from "../../src/engine/session.js";
+import { CURRENT_SESSION_FORMAT_VERSION, cwdHash } from "../../src/engine/session.js";
 import { closedSessionLessonSource } from "../../src/entry/flow-ledger.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
@@ -92,7 +92,15 @@ test("promote --from-handoff finds the source from any directory and refuses onl
 			mkdirSync(dir, { recursive: true });
 			writeFileSync(
 				join(dir, "meta.json"),
-				JSON.stringify({ id, cwd: project, createdAt: at, endedAt: at, pancodeVersion: "0.6.8" }),
+				JSON.stringify({
+					id,
+					cwd: project,
+					cwdHash: cwdHash(project),
+					createdAt: at,
+					endedAt: at,
+					pancodeVersion: "0.9.2",
+					sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+				}),
 			);
 			writeFileSync(join(dir, "current.jsonl"), `${lines.join("\n")}\n`);
 		};
@@ -267,7 +275,15 @@ test("propose --from-evidence refuses a run or dispatching session that carries 
 		mkdirSync(sessionDir, { recursive: true });
 		writeFileSync(
 			join(sessionDir, "meta.json"),
-			JSON.stringify({ id: "labeled-session", cwd: project, createdAt: at, endedAt: at, pancodeVersion: "0.6.8" }),
+			JSON.stringify({
+				id: "labeled-session",
+				cwd: project,
+				cwdHash: cwdHash(project),
+				createdAt: at,
+				endedAt: at,
+				pancodeVersion: "0.9.2",
+				sessionFormatVersion: CURRENT_SESSION_FORMAT_VERSION,
+			}),
 		);
 		writeFileSync(
 			join(sessionDir, "current.jsonl"),

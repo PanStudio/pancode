@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { basename, resolve as resolvePath } from "node:path";
+import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
 import { ToolNames } from "../core/tool-names.js";
@@ -560,6 +560,13 @@ function assistantTextTail(message: unknown, streamed: number): string {
 	return tail;
 }
 
+function sessionIdFromRecordPath(filePath: string): string | null {
+	const file = basename(filePath);
+	if (file !== "meta.json" && file !== "current.jsonl" && file !== "current.jsonl.tmp") return null;
+	const id = basename(dirname(filePath));
+	return /^[\w-]{1,128}$/u.test(id) ? id : null;
+}
+
 /** A failed load. A format error says how to fix it, less the session's path: an ACP message carries none. */
 export function unreadableLoadFailure(unreadable: { id: string; reason: string }): AcpRequestError {
 	const newer = /newer PanCode/u.test(unreadable.reason);
@@ -572,13 +579,16 @@ export function unreadableLoadFailure(unreadable: { id: string; reason: string }
 }
 
 export function loadFailure(error: unknown): AcpRequestError {
+	if (error instanceof UnreadableSessionError) {
+		return unreadableLoadFailure({
+			id: error.sessionId ?? sessionIdFromRecordPath(error.path) ?? "<id>",
+			reason: error.reason,
+		});
+	}
 	const message = acpErrorMessage(
 		String(error instanceof Error ? error.message : error).replace(/\): .*\. (?=Upgrade|Remove)/su, "). "),
 	);
 	if (/format version/u.test(message)) return new AcpRequestError(-32602, message, { code: "session_format" });
-	if (error instanceof UnreadableSessionError) {
-		return new AcpRequestError(-32602, message, { code: "session_unreadable" });
-	}
 	return new AcpRequestError(-32603, "session could not be loaded", { code: "internal_error" });
 }
 

@@ -100,7 +100,7 @@ export async function runPancodeCommand(
 			await Promise.all([
 				import("../domains/session/names.js"),
 				import("../domains/session/history.js"),
-				import("../domains/session/compaction/session-entries.js"),
+				import("../engine/session.js"),
 			]);
 		const listing = listSessionListing(process.cwd());
 		const match = resolveSessionTarget(listing.sessions, requestedId);

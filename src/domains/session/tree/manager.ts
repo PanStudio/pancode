@@ -13,7 +13,9 @@ import {
 	type PancodeSessionMeta,
 	readSessionMeta,
 	type SessionTreeNode,
+	sessionHeaderIssue,
 	sessionPaths,
+	UnreadableSessionError,
 } from "../../../engine/session.js";
 import { liveSessionOwner, registeredLiveOwner } from "../../../lib/heartbeat/live-owner.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
@@ -55,6 +57,12 @@ export function readTreeBundle(sessionId: string): SessionTreeFileBundle {
 	const reader = openSession(sessionId);
 	const meta = reader.meta() as SessionMeta;
 	const paths = sessionPaths(meta);
+	if (existsSync(paths.current)) {
+		const headerIssue = sessionHeaderIssue(reader.fileEntries(), paths.current, meta.id);
+		if (headerIssue !== null) {
+			throw new UnreadableSessionError(paths.current, headerIssue.reason, headerIssue.message, meta.id);
+		}
+	}
 	const nodes = [...reader.tree()];
 	const entries = collectSessionEntries(reader.turns(), paths.current, meta.id);
 	const labels = resolveLabelMap(entries);
