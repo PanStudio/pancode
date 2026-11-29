@@ -2763,22 +2763,31 @@ describe("dispatch admission boundary", () => {
 	});
 
 	it("keeps a re-granted assignment's plan slot when its earlier release lands late", async () => {
+		const releaseErrors: string[] = [];
 		const controller = createCapacityAdmissionController({
 			limits: () => ({ global: 4, nodes: { local: 4 }, endpoints: {} }),
 			reservedPlanPeak: () => 1,
+			onReleaseError: (leaseId) => releaseErrors.push(leaseId),
 		});
 		const gate = gateNextCapacityStoreWrite();
 		try {
 			await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
 			const releasing = controller.releaseAssignmentAsync("member");
 			await gate.reached;
-			await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
+			const second = await controller.admit({ assignmentId: "member", nodeId: "local", planId: "plan" });
 			const sibling = controller.admit({ assignmentId: "sibling", nodeId: "local", planId: "plan" });
 			gate.open();
 			strictEqual(await releasing, false);
 			strictEqual(await settledWithin(sibling, 4), false, "the plan's one slot stays with the re-granted member");
-			strictEqual(await controller.releaseAssignmentAsync("member"), true);
-			strictEqual((await sibling).lease.assignmentId, "sibling");
+			strictEqual(controller.activePlanCount("plan"), 1);
+			deepStrictEqual(storedLeaseIds(), [second.lease.leaseId]);
+			// Releasing member frees the plan slot before its async delete lands, so sibling's armed pump timer can
+			// admit sibling first and delete member's lease through letGo (making this release resolve false).
+			await controller.releaseAssignmentAsync("member");
+			const granted = await sibling;
+			strictEqual(granted.lease.assignmentId, "sibling");
+			deepStrictEqual(storedLeaseIds(), [granted.lease.leaseId]);
+			deepStrictEqual(releaseErrors, []);
 			strictEqual(controller.releaseAssignment("sibling"), true);
 		} finally {
 			gate.restore();
