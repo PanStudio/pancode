@@ -17,7 +17,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { isSameOrDescendant } from "../../src/core/path-containment.js";
@@ -72,16 +72,9 @@ import type { ToolSpec } from "../../src/tools/tool-spec.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 import { writeTool } from "../../src/tools/write.js";
 import { loopSafety } from "../harness/loop-guard.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-let isolated: IsolatedPancodeEnv | undefined;
-beforeEach(async () => {
-	isolated = await isolatePancodeEnv("pancode-default-containment-");
-});
-afterEach(() => {
-	isolated?.restore();
-	isolated = undefined;
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-default-containment-"));
 
 function workspace(prefix: string): string {
 	return realpathSync(mkdtempSync(join(tmpdir(), prefix)));

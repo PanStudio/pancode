@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { LEASE_CLOCK_SKEW_MS, LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from "../../src/domains/dispatch/lease-clock.js";
 import { joinWriterSet, WriterSetBusyError } from "../../src/domains/dispatch/writer-set.js";
@@ -31,18 +31,9 @@ import { createDispatchAdmissionController } from "../../src/tools/dispatch-admi
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT } from "../../src/tools/dispatch-plan.js";
 import type { DispatchToolDeps } from "../../src/tools/dispatch-types.js";
 
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
-let isolatedEnv: IsolatedPancodeEnv | null = null;
-
-beforeEach(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-dispatch-preservation-");
-});
-
-afterEach(() => {
-	isolatedEnv?.restore();
-	isolatedEnv = null;
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-dispatch-preservation-"));
 
 function git(root: string, ...args: string[]) {
 	return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

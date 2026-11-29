@@ -44,7 +44,7 @@ import { readTool } from "../../src/tools/read.js";
 import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
 
 // The login capture runs once per process, so each case judges its first rg in a fresh process whose login profile
 // exports the ripgrep config variable or leaves it unset.
@@ -112,10 +112,9 @@ describe("safety gate boundary", () => {
 
 	let originalCwd: string;
 	let scratch: string;
-	let isolated: IsolatedPancodeEnv;
 
-	beforeEach(async () => {
-		isolated = await isolatePancodeEnv("pancode-skill-authority-");
+	beforeEach(async (t) => {
+		await isolatePancodeEnvForTest(t, "pancode-skill-authority-");
 		originalCwd = process.cwd();
 		scratch = mkdtempSync(join(tmpdir(), "pancode-safety-contract-"));
 		mkdirSync(join(scratch, ".pancode"), { recursive: true });
@@ -126,7 +125,6 @@ describe("safety gate boundary", () => {
 	afterEach(() => {
 		process.chdir(originalCwd);
 		rmSync(scratch, { recursive: true, force: true });
-		isolated.restore();
 	});
 
 	function engine(): SafetyPolicyEngine {

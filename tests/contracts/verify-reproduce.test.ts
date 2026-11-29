@@ -29,17 +29,12 @@ import {
 	type ReproduceConditions,
 } from "../../src/tools/verify/reproduce.js";
 import { runReproduce } from "../../src/tools/verify/reproduce-run.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
-let isolated: IsolatedPancodeEnv | undefined;
-beforeEach(async () => {
-	isolated = await isolatePancodeEnv("pancode-verify-reproduce-home-");
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-verify-reproduce-home-"));
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-	isolated?.restore();
-	isolated = undefined;
 });
 
 function scratch(): string {

@@ -17,19 +17,10 @@ import {
 } from "../../src/core/safe-exec.js";
 
 import { runVectorTool } from "../../src/tools/safe-exec.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { isolatePancodeEnvForTest } from "../harness/scratch-env.js";
 
 const roots: string[] = [];
-let isolatedEnv: IsolatedPancodeEnv | null = null;
-
-beforeEach(async () => {
-	isolatedEnv = await isolatePancodeEnv("pancode-safe-exec-streaming-env-");
-});
-
-afterEach(() => {
-	isolatedEnv?.restore();
-	isolatedEnv = null;
-});
+beforeEach((t) => isolatePancodeEnvForTest(t, "pancode-safe-exec-streaming-env-"));
 
 function workspace(): string {
 	const root = mkdtempSync(join(tmpdir(), "pancode-safe-exec-streaming-"));
