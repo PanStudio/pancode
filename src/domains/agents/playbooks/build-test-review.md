@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: build-test-review
 description: "Implement the change, run the suite with a bounded fix loop, then hold the green result against an independent reviewer. Registry commands required: test."
 steps:

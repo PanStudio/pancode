@@ -567,7 +567,7 @@ test("a worktree-scoped fleet runs every step in one kept task worktree that fle
 		const playbook = parsePlaybook(
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: wt",
 				"steps:",
 				"  - {kind: code, id: build, command: build, scope: worktree, dependencies: []}",

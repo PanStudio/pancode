@@ -45,7 +45,7 @@ function fixture(root: string, name: string, options: { duplicateSkill?: boolean
 	write(
 		root,
 		`playbooks/${name}-review.md`,
-		`---\nversion: 1\nname: ${name}-review\ndescription: ${name} review\nsteps:\n  - id: review\n    agent: coder\n    scope: readonly\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\nReview.\n`,
+		`---\nversion: 5\nname: ${name}-review\ndescription: ${name} review\nsteps:\n  - id: review\n    agent: coder\n    scope: readonly\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\nReview.\n`,
 	);
 	write(
 		root,

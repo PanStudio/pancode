@@ -357,7 +357,7 @@ describe("fleet cancel requests", () => {
 		const playbook = parsePlaybook(
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: wt",
 				"steps:",
 				"  - {kind: code, id: plan, command: noop, scope: readonly, dependencies: []}",

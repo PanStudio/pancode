@@ -41,19 +41,8 @@ import {
 export type PlaybookStepScope = "readonly" | "workspace" | "worktree";
 export type PlaybookOnFailure = "stop" | "continue";
 
-/**
- * The first playbook version whose steps declare a write boundary, and the
- * version at which boundaries are enforced at all.
- *
- * Enforcement is opt-in by version. A v3 playbook's `workspace` step is the
- * whole checkout, with no boundary check. A v4 playbook asks for boundaries by saying so, and then every
- * one of its steps declares one, including `readonly`, which is the empty
- * allowlist stated out loud.
- */
-const PLAYBOOK_WRITE_BOUNDARY_VERSION = 4;
-const PLAYBOOK_DYNAMIC_STEP_VERSION = 5;
-/** The first version an agent step may declare `expect: red`: the versions whose loops judge the green. */
-const PLAYBOOK_EXPECT_RED_VERSION = 3;
+/** The one playbook schema version this build reads. */
+const PLAYBOOK_VERSION = 5;
 
 /**
  * Upper bound on any declared loop. A loop is bounded in the playbook, and the
@@ -73,7 +62,7 @@ const PLAYBOOK_LOOP_MAX_ATTEMPTS = 5;
  * `docs/` in another. Putting it on the recipe would need a merge rule between
  * the two declarations (widen? intersect? override?), and every answer to that
  * question is a way for a boundary to end up wider than the playbook an
- * operator read. Present only in `PLAYBOOK_WRITE_BOUNDARY_VERSION` playbooks.
+ * operator read. Present only in a bounded playbook (`Playbook.bounded`).
  */
 export interface PlaybookAgentStep {
 	kind: "agent";
@@ -201,25 +190,15 @@ export type PlaybookStep =
 	| PlaybookGateStep
 	| PlaybookPlanStep;
 
-/**
- * Playbook schema version.
- *
- * v1 is an agent-only playbook. v2 is the version
- * that may contain code steps. v3 adds bounded loops and commit steps. v4 adds
- * declared write boundaries and enforces them. Each is a deliberate bump rather
- * than an additive optional discriminant, because the difference is not
- * cosmetic: a reader that does not understand code steps must refuse the whole
- * playbook rather than run a partial DAG whose deterministic gates are absent,
- * a reader that does not understand loops would run one verification where
- * three were declared, and a reader that does not understand `writes` would run
- * a step the playbook says is confined to `docs/` with the whole tree in reach.
- * A version literal gives that reader a clear refusal instead of an obscure
- * unknown-property error deep in a step.
- */
-export type PlaybookVersion = 1 | 2 | 3 | 4 | 5;
-
 export interface Playbook {
-	version: PlaybookVersion;
+	/**
+	 * Write boundaries are opt-in per playbook, all or none. A playbook that declares `writes` on any step, or has a
+	 * gate step (whose `path` is its boundary), is bounded: every `workspace` and `worktree` position then declares a
+	 * non-empty allowlist, and `readonly` is the empty allowlist, enforced. Any other playbook is unbounded: a
+	 * `workspace` step is the whole checkout and no boundary is checked. Mixing the two is refused, because an
+	 * undeclared step beside declared ones reads either as "the whole tree" or as a forgotten boundary.
+	 */
+	bounded: boolean;
 	name: string;
 	description: string;
 	steps: ReadonlyArray<PlaybookStep>;
@@ -256,20 +235,18 @@ export interface PlaybookListing {
 
 const PlaybookScopeSchema = Type.Union([Type.Literal("readonly"), Type.Literal("workspace"), Type.Literal("worktree")]);
 
-/** The `writes` allowlist exists only from `PLAYBOOK_WRITE_BOUNDARY_VERSION`. */
-function writesSchema(version: PlaybookVersion) {
-	return version >= PLAYBOOK_WRITE_BOUNDARY_VERSION
-		? { writes: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: PATH_BOUNDARY_MAX_ENTRIES })) }
-		: {};
+function writesSchema() {
+	return { writes: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: PATH_BOUNDARY_MAX_ENTRIES })) };
 }
 
-function routeSchema(version: PlaybookVersion) {
-	return version >= PLAYBOOK_DYNAMIC_STEP_VERSION
-		? { connection: Type.Optional(Type.String({ minLength: 1 })), profile: Type.Optional(Type.String({ minLength: 1 })) }
-		: {};
+function routeSchema() {
+	return {
+		connection: Type.Optional(Type.String({ minLength: 1 })),
+		profile: Type.Optional(Type.String({ minLength: 1 })),
+	};
 }
 
-function agentStepSchema(version: PlaybookVersion) {
+function agentStepSchema() {
 	return Type.Object(
 		{
 			kind: Type.Optional(Type.Literal("agent")),
@@ -277,9 +254,9 @@ function agentStepSchema(version: PlaybookVersion) {
 			agent: Type.String({ minLength: 1 }),
 			scope: PlaybookScopeSchema,
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
-			...writesSchema(version),
-			...routeSchema(version),
-			...(version >= PLAYBOOK_EXPECT_RED_VERSION ? { expect: Type.Optional(Type.Literal("red")) } : {}),
+			...writesSchema(),
+			...routeSchema(),
+			expect: Type.Optional(Type.Literal("red")),
 		},
 		{ additionalProperties: false },
 	);
@@ -295,7 +272,7 @@ function gateStepSchema() {
 			run: Type.String({ minLength: 1 }),
 			scope: Type.Optional(Type.Union([Type.Literal("workspace"), Type.Literal("worktree")])),
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
-			...routeSchema(5),
+			...routeSchema(),
 		},
 		{ additionalProperties: false },
 	);
@@ -312,14 +289,14 @@ function planStepSchema() {
 			proposals: Type.Optional(Type.Boolean()),
 			scope: PlaybookScopeSchema,
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
-			...writesSchema(5),
-			...routeSchema(5),
+			...writesSchema(),
+			...routeSchema(),
 		},
 		{ additionalProperties: false },
 	);
 }
 
-function codeStepSchema(version: PlaybookVersion) {
+function codeStepSchema() {
 	return Type.Object(
 		{
 			kind: Type.Literal("code"),
@@ -328,14 +305,14 @@ function codeStepSchema(version: PlaybookVersion) {
 			args: Type.Optional(Type.Array(Type.String({ maxLength: 8192, pattern: "^[^\\u0000]*$" }), { maxItems: 64 })),
 			scope: PlaybookScopeSchema,
 			dependencies: Type.Array(Type.String({ minLength: 1 })),
-			...(version >= 3 ? { commitFrom: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })) } : {}),
-			...writesSchema(version),
+			commitFrom: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { minItems: 1 })),
+			...writesSchema(),
 		},
 		{ additionalProperties: false },
 	);
 }
 
-function loopStepSchema(version: PlaybookVersion) {
+function loopStepSchema() {
 	return Type.Object(
 		{
 			kind: Type.Literal("loop"),
@@ -350,25 +327,18 @@ function loopStepSchema(version: PlaybookVersion) {
 						command: Type.String({ minLength: 1 }),
 						args: Type.Optional(Type.Array(Type.String({ maxLength: 8192, pattern: "^[^\\u0000]*$" }), { maxItems: 64 })),
 						scope: PlaybookScopeSchema,
-						...writesSchema(version),
+						...writesSchema(),
 					},
 					{ additionalProperties: false },
 				),
-				...(version >= PLAYBOOK_DYNAMIC_STEP_VERSION
-					? [
-							Type.Object(
-								{ kind: Type.Literal("gate"), gate: Type.String({ minLength: 1 }) },
-								{ additionalProperties: false },
-							),
-						]
-					: []),
+				Type.Object({ kind: Type.Literal("gate"), gate: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
 				Type.Object(
 					{
 						kind: Type.Literal("agent"),
 						agent: Type.String({ minLength: 1 }),
 						scope: PlaybookScopeSchema,
-						...writesSchema(version),
-						...routeSchema(version),
+						...writesSchema(),
+						...routeSchema(),
 						instructions: Type.Optional(Type.String({ minLength: 1, maxLength: PLAYBOOK_CHECK_INSTRUCTIONS_MAX_CHARS })),
 					},
 					{ additionalProperties: false },
@@ -379,8 +349,8 @@ function loopStepSchema(version: PlaybookVersion) {
 					kind: Type.Optional(Type.Literal("agent")),
 					agent: Type.String({ minLength: 1 }),
 					scope: PlaybookScopeSchema,
-					...writesSchema(version),
-					...routeSchema(version),
+					...writesSchema(),
+					...routeSchema(),
 				},
 				{ additionalProperties: false },
 			),
@@ -389,54 +359,30 @@ function loopStepSchema(version: PlaybookVersion) {
 	);
 }
 
-function stepSchema(version: PlaybookVersion) {
-	if (version === 1) return agentStepSchema(1);
-	if (version === 2) return Type.Union([agentStepSchema(2), codeStepSchema(2)]);
-	if (version === 5) {
-		return Type.Union([
-			agentStepSchema(version),
-			codeStepSchema(version),
-			loopStepSchema(version),
-			gateStepSchema(),
-			planStepSchema(),
-		]);
-	}
-	return Type.Union([agentStepSchema(version), codeStepSchema(version), loopStepSchema(version)]);
-}
+const FRONTMATTER_SCHEMA = Type.Object(
+	{
+		version: Type.Literal(PLAYBOOK_VERSION),
+		name: Type.String({ minLength: 1 }),
+		description: Type.Optional(Type.String()),
+		steps: Type.Array(
+			Type.Union([agentStepSchema(), codeStepSchema(), loopStepSchema(), gateStepSchema(), planStepSchema()]),
+			{ minItems: 1 },
+		),
+		maxWorkers: Type.Integer({ minimum: 1 }),
+		budgetUsd: Type.Optional(Type.Number()),
+		onFailure: Type.Union([Type.Literal("stop"), Type.Literal("continue")]),
+		writers: Type.Optional(Type.Literal(1)),
+	},
+	{ additionalProperties: false },
+);
 
-function frontmatterSchema(version: PlaybookVersion) {
-	return Type.Object(
-		{
-			version: Type.Literal(version),
-			name: Type.String({ minLength: 1 }),
-			description: Type.Optional(Type.String()),
-			steps: Type.Array(stepSchema(version), { minItems: 1 }),
-			maxWorkers: Type.Integer({ minimum: 1 }),
-			budgetUsd: Type.Optional(Type.Number()),
-			onFailure: Type.Union([Type.Literal("stop"), Type.Literal("continue")]),
-			...(version >= PLAYBOOK_DYNAMIC_STEP_VERSION ? { writers: Type.Optional(Type.Literal(1)) } : {}),
-		},
-		{ additionalProperties: false },
+function firstSchemaError(frontmatter: Record<string, unknown>): string | null {
+	if (Value.Check(FRONTMATTER_SCHEMA, frontmatter)) return null;
+	return playbookSchemaErrorText(
+		FRONTMATTER_SCHEMA,
+		Value.Errors(FRONTMATTER_SCHEMA, frontmatter),
+		"front matter failed validation",
 	);
-}
-
-const SCHEMAS: Readonly<Record<PlaybookVersion, ReturnType<typeof frontmatterSchema>>> = {
-	1: frontmatterSchema(1),
-	2: frontmatterSchema(2),
-	3: frontmatterSchema(3),
-	4: frontmatterSchema(4),
-	5: frontmatterSchema(5),
-};
-
-function playbookVersion(frontmatter: Record<string, unknown>): PlaybookVersion | null {
-	const value = frontmatter.version;
-	return value === 1 || value === 2 || value === 3 || value === 4 || value === 5 ? value : null;
-}
-
-function firstSchemaError(frontmatter: Record<string, unknown>, version: PlaybookVersion): string | null {
-	const schema = SCHEMAS[version];
-	if (Value.Check(schema, frontmatter)) return null;
-	return playbookSchemaErrorText(schema, Value.Errors(schema, frontmatter), "front matter failed validation");
 }
 
 function projectPlaybooksDir(cwd: string): string {
@@ -482,7 +428,7 @@ type RawStep = {
 	proposals?: boolean;
 } & Pick<PlaybookAgentStep, "scope"> & { dependencies: string[] };
 
-/** Normalized declaration, or nothing when this version declares no boundary. */
+/** Normalized declaration, or nothing when the step declares no boundary. */
 function normalizedWrites(writes: string[] | undefined): { writes?: ReadonlyArray<string> } {
 	return writes === undefined ? {} : { writes: normalizePathBoundary(writes) };
 }
@@ -705,31 +651,30 @@ export interface PlaybookStepBoundary {
 	/** Playbook-level position id: a loop half is named `<loop>.check` / `<loop>.repair`. */
 	id: string;
 	scope: PlaybookStepScope;
-	/** The allowlist, or undefined when this playbook version declares no boundary. */
+	/** The allowlist, or undefined when the playbook is unbounded. */
 	writes: ReadonlyArray<string> | undefined;
 }
 
 /**
  * The boundary of one position. `readonly` is the empty allowlist rather than
  * an absence: a step that declares it changes nothing is making a checkable
- * claim, and that is the claim enforcement checks. Below
- * `PLAYBOOK_WRITE_BOUNDARY_VERSION` there is no claim at all, which is what
- * `undefined` says.
+ * claim, and that is the claim enforcement checks. An unbounded playbook makes
+ * no claim at all, which is what `undefined` says.
  */
 export function playbookStepWriteBoundary(
-	version: PlaybookVersion,
+	bounded: boolean,
 	scope: PlaybookStepScope,
 	writes: ReadonlyArray<string> | undefined,
 ): ReadonlyArray<string> | undefined {
-	if (version < PLAYBOOK_WRITE_BOUNDARY_VERSION) return undefined;
+	if (!bounded) return undefined;
 	return scope === "readonly" ? [] : [...(writes ?? [])];
 }
 
 /** Every position a playbook runs, including both halves of every loop. */
-export function playbookStepBoundaries(playbook: Pick<Playbook, "steps" | "version">): PlaybookStepBoundary[] {
+export function playbookStepBoundaries(playbook: Pick<Playbook, "steps" | "bounded">): PlaybookStepBoundary[] {
 	const boundaries: PlaybookStepBoundary[] = [];
 	const add = (id: string, scope: PlaybookStepScope, writes: ReadonlyArray<string> | undefined): void => {
-		boundaries.push({ id, scope, writes: playbookStepWriteBoundary(playbook.version, scope, writes) });
+		boundaries.push({ id, scope, writes: playbookStepWriteBoundary(playbook.bounded, scope, writes) });
 	};
 	for (const step of playbook.steps) {
 		if (step.kind === "loop") {
@@ -750,21 +695,31 @@ export function playbookStepBoundaries(playbook: Pick<Playbook, "steps" | "versi
 	return boundaries;
 }
 
+/** Whether a playbook is bounded: a position declares `writes`, or a gate declares its `path`. */
+function declaresBoundary(steps: ReadonlyArray<PlaybookStep>): boolean {
+	return steps.some((step) => {
+		if (step.kind === "gate") return true;
+		if (step.kind === "loop")
+			return (step.check.kind !== "gate" && step.check.writes !== undefined) || step.repair.writes !== undefined;
+		return step.writes !== undefined;
+	});
+}
+
 /**
- * Per-position boundary rules for a boundary-enforcing playbook.
+ * Per-position boundary rules for a bounded playbook.
  *
- * A `workspace` step must say what it may change. Leaving it undeclared in a
- * playbook that enforces boundaries is the ambiguous case the version bump
- * exists to remove: the reader cannot tell whether the author meant "the whole
- * tree" or forgot, and one of those two readings silently disables enforcement
- * for every step scheduled beside it.
+ * A `workspace` step must say what it may change. Leaving it undeclared beside
+ * steps that declare theirs is the ambiguous case all-or-none exists to remove:
+ * the reader cannot tell whether the author meant "the whole tree" or forgot,
+ * and one of those two readings silently disables enforcement for every step
+ * scheduled beside it.
  */
-function validateWriteBoundaries(playbook: Pick<Playbook, "steps" | "version" | "path">): void {
-	if (playbook.version < PLAYBOOK_WRITE_BOUNDARY_VERSION) return;
+function validateWriteBoundaries(playbook: Pick<Playbook, "steps" | "bounded" | "path">): void {
+	if (!playbook.bounded) return;
 	for (const position of playbookStepBoundaries(playbook)) {
 		if (position.scope !== "readonly" && (position.writes?.length ?? 0) === 0) {
 			throw new Error(
-				`playbook ${playbook.path}: step '${position.id}' has scope '${position.scope}' and must declare a non-empty 'writes' allowlist at version ${PLAYBOOK_WRITE_BOUNDARY_VERSION}`,
+				`playbook ${playbook.path}: step '${position.id}' has scope '${position.scope}' and must declare a non-empty 'writes' allowlist, because this playbook declares write boundaries on other steps`,
 			);
 		}
 	}
@@ -819,19 +774,15 @@ function playbookStepAncestors(steps: ReadonlyArray<PlaybookStep>): ReadonlyMap<
  */
 export function parsePlaybook(raw: string, sourcePath: string, parseText?: (text: string) => unknown): Playbook {
 	const { frontmatter, body } = parseFrontmatter(raw, sourcePath, parseText);
-	const version = playbookVersion(frontmatter);
-	if (version === null) {
-		throw new Error(`playbook ${sourcePath}: version must be 1, 2, 3, 4, or 5`);
+	if (frontmatter.version !== PLAYBOOK_VERSION) {
+		throw new Error(`playbook ${sourcePath}: version must be ${PLAYBOOK_VERSION}`);
 	}
-	if (version < PLAYBOOK_WRITE_BOUNDARY_VERSION) assertNoWritesBefore(frontmatter, sourcePath, version);
-	if (version < PLAYBOOK_DYNAMIC_STEP_VERSION) assertNoV5FieldsBefore(frontmatter, sourcePath, version);
-	if (version >= PLAYBOOK_DYNAMIC_STEP_VERSION) assertNoGateWrites(frontmatter, sourcePath);
-	const schemaError = firstSchemaError(frontmatter, version);
+	assertNoGateWrites(frontmatter, sourcePath);
+	const schemaError = firstSchemaError(frontmatter);
 	if (schemaError !== null) {
 		throw new Error(`playbook ${sourcePath}: ${schemaError}`);
 	}
 	const fm = frontmatter as {
-		version: PlaybookVersion;
 		name: string;
 		description?: string;
 		steps: RawStep[];
@@ -847,11 +798,12 @@ export function parsePlaybook(raw: string, sourcePath: string, parseText?: (text
 	if (trimmedBody.length === 0) {
 		throw new Error(`playbook ${sourcePath}: prompt body is empty`);
 	}
+	const steps = fm.steps.map(normalizeStep);
 	const playbook: Playbook = {
-		version,
+		bounded: declaresBoundary(steps),
 		name: fm.name,
 		description: fm.description ?? "",
-		steps: fm.steps.map(normalizeStep),
+		steps,
 		maxWorkers: fm.maxWorkers,
 		budgetUsd: fm.budgetUsd ?? null,
 		onFailure: fm.onFailure,
@@ -862,7 +814,7 @@ export function parsePlaybook(raw: string, sourcePath: string, parseText?: (text
 	validatePlaybookGraph(playbook);
 	validateWorktreeScope(playbook);
 	validateWriteBoundaries(playbook);
-	validateV5Declarations(playbook);
+	validateStepDeclarations(playbook);
 	validateCheckInstructions(playbook);
 	return playbook;
 }
@@ -916,8 +868,7 @@ function validateWorktreeScope(playbook: Pick<Playbook, "steps" | "path">): void
 	);
 }
 
-function validateV5Declarations(playbook: Playbook): void {
-	if (playbook.version < PLAYBOOK_DYNAMIC_STEP_VERSION) return;
+function validateStepDeclarations(playbook: Playbook): void {
 	const route = (id: string, value: { connection?: string; profile?: string }): void => {
 		if (value.connection !== undefined && value.profile !== undefined) {
 			throw new Error(`playbook ${playbook.path}: step '${id}' may declare connection or profile, never both`);
@@ -947,25 +898,6 @@ function validateV5Declarations(playbook: Playbook): void {
 	}
 }
 
-/**
- * A `writes` key under a version below {@link PLAYBOOK_WRITE_BOUNDARY_VERSION} is refused by name rather than as an
- * unknown property, because the two readings are far apart: the author wrote a
- * boundary and the runtime would have ignored it.
- */
-function assertNoWritesBefore(frontmatter: Record<string, unknown>, sourcePath: string, version: number): void {
-	const steps = Array.isArray(frontmatter.steps) ? frontmatter.steps : [];
-	const declaresWrites = (value: unknown): boolean =>
-		typeof value === "object" && value !== null && "writes" in (value as Record<string, unknown>);
-	for (const step of steps) {
-		const raw = step as Record<string, unknown>;
-		if (declaresWrites(raw) || declaresWrites(raw.check) || declaresWrites(raw.repair)) {
-			throw new Error(
-				`playbook ${sourcePath}: 'writes' requires playbook version ${PLAYBOOK_WRITE_BOUNDARY_VERSION}; this playbook declares version ${version}, where the declaration would not be enforced`,
-			);
-		}
-	}
-}
-
 function assertNoGateWrites(frontmatter: Record<string, unknown>, sourcePath: string): void {
 	for (const value of Array.isArray(frontmatter.steps) ? frontmatter.steps : []) {
 		if (typeof value !== "object" || value === null) continue;
@@ -974,34 +906,6 @@ function assertNoGateWrites(frontmatter: Record<string, unknown>, sourcePath: st
 		throw new Error(
 			`playbook ${sourcePath}: gate step '${step.id}' must not declare 'writes'; its write boundary is derived from 'path'`,
 		);
-	}
-}
-
-function assertNoV5FieldsBefore(frontmatter: Record<string, unknown>, sourcePath: string, version: number): void {
-	const forbidden = ["connection", "profile"] as const;
-	if ("writers" in frontmatter) {
-		throw new Error(
-			`playbook ${sourcePath}: 'writers' requires playbook version ${PLAYBOOK_DYNAMIC_STEP_VERSION}; this playbook declares version ${version}`,
-		);
-	}
-	for (const value of Array.isArray(frontmatter.steps) ? frontmatter.steps : []) {
-		if (typeof value !== "object" || value === null) continue;
-		const step = value as Record<string, unknown>;
-		if (step.kind === "plan" || step.kind === "gate") {
-			throw new Error(
-				`playbook ${sourcePath}: kind '${String(step.kind)}' requires playbook version ${PLAYBOOK_DYNAMIC_STEP_VERSION}; this playbook declares version ${version}`,
-			);
-		}
-		for (const candidate of [step, step.check, step.repair]) {
-			if (typeof candidate !== "object" || candidate === null) continue;
-			for (const field of forbidden) {
-				if (field in candidate) {
-					throw new Error(
-						`playbook ${sourcePath}: '${field}' requires playbook version ${PLAYBOOK_DYNAMIC_STEP_VERSION}; this playbook declares version ${version}`,
-					);
-				}
-			}
-		}
 	}
 }
 

@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: test-fix
 description: "Run the suite and repair what it reports, up to three repairs, without weakening a test. Registry commands required: test."
 steps:

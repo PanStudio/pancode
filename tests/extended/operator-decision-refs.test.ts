@@ -151,7 +151,7 @@ describe("active decisions on actual operator dispatch paths", () => {
 							loadFleetSources: () => ({
 								commands: null,
 								playbook: {
-									version: 3,
+									bounded: false,
 									name: "decision-fixture",
 									description: "Decision provenance regression",
 									path: join(project, "fleet.md"),

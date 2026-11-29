@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: sdlc
 description: "Plan, build, test with a bounded fix loop, review with a bounded revise loop, then document. Three commits, three authors. Registry commands required: test, commit."
 steps:

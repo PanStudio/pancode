@@ -648,7 +648,7 @@ describe("execution scheduler lifecycle", () => {
 		const raw = (scope: string, onFailure = "stop") =>
 			[
 				"---",
-				"version: 3",
+				"version: 5",
 				"name: wt",
 				"steps:",
 				`  - {kind: agent, id: build, agent: coder, scope: ${scope}, dependencies: []}`,

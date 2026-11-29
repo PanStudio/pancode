@@ -70,7 +70,7 @@ test("a running fleet refuses a second /fleet run until it settles", async () =>
 			loadFleetSources: () => ({
 				commands: null,
 				playbook: {
-					version: 3,
+					bounded: false,
 					name: "survey",
 					description: "Survey fixture",
 					path: join(root, "survey.md"),
@@ -169,7 +169,7 @@ for (const outside of ["bash", "ledger"]) {
 				loadFleetSources: () => ({
 					commands: null,
 					playbook: {
-						version: 3,
+						bounded: false,
 						name: "build",
 						description: "Build",
 						path: join(scratch.dir, "build.md"),
@@ -235,7 +235,7 @@ test("a settled fleet names its loops, and a loop checkpoint or kept work reads 
 			loadFleetSources: () => ({
 				commands: null,
 				playbook: {
-					version: 3,
+					bounded: false,
 					name: "survey",
 					description: "Survey fixture",
 					path: join(root, "survey.md"),
@@ -333,7 +333,7 @@ test("words after the playbook name are its task, refused when given twice or wh
 			loadFleetSources: () => ({
 				commands: null,
 				playbook: {
-					version: 3,
+					bounded: false,
 					name: "survey",
 					description: "Survey fixture",
 					path: join(root, "survey.md"),
@@ -511,7 +511,7 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 			loadFleetSources: () => ({
 				commands: null,
 				playbook: {
-					version: 3,
+					bounded: false,
 					name: "survey",
 					description: "Survey fixture",
 					path: join(root, "survey.md"),
@@ -555,7 +555,7 @@ test("fleet-run overlay refuses drift between card and accept, throwing surfaces
 			load: () => ({
 				commands: null,
 				playbook: {
-					version: 3,
+					bounded: false,
 					name: "survey",
 					description: "Survey fixture",
 					path: join(root, "survey.md"),
