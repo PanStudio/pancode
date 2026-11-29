@@ -529,7 +529,7 @@ offer_gui() {
 		fi
 		gui_warning="$("$node_bin" -e 'try { const w=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).windows; if(w?.status === "failed") process.stdout.write("Windows desktop setup failed: " + String(w.reason || "unknown error") + "; run pancode doctor --fix"); } catch { process.stdout.write("Could not read the desktop setup report; run pancode doctor"); }' "$work/gui.out")"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
-		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <target>"
+		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
 		warn "the desktop app runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
 	else
