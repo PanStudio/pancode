@@ -74,6 +74,7 @@ import { hpcToolchainFindings } from "./doctor-hpc.js";
 import { installRecordFindings } from "./doctor-install-records.js";
 import { installationFindings } from "./doctor-installation.js";
 import { panesFindings } from "./doctor-panes.js";
+import { offlineReadinessFinding } from "./doctor-prepare.js";
 import { pdfAttachmentFinding, programFindings } from "./doctor-programs.js";
 import {
 	homeStorageFinding,
@@ -707,9 +708,9 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// journal directory it is asked about, which is inside the state root doctor
 	// has already agreed not to build on an untouched home.
 	const paneChecks = untouched ? [] : await panesFindings();
-	// The validation contract lives in the workspace, not the home, so it is
-	// checked on every run: a broken contract is why rigor stayed normal.
-	const contractChecks = [validationContractFinding(workspaceRoot)];
+	// The validation contract and offline readiness live in the workspace, not the
+	// home, so they are checked on every run without creating files or spawning.
+	const contractChecks = [validationContractFinding(workspaceRoot), offlineReadinessFinding(workspaceRoot)];
 	const scratchChecks = untouched
 		? []
 		: [
