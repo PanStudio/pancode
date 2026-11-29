@@ -8,10 +8,10 @@
 		"palette": "#000000:#ff6b60:#61e165:#f2b106:#1994f4:#c3affe:#06b28c:#d6d2c7:#837f76:#ff6b60:#61e165:#f2b106:#4aa8ff:#c3affe:#07e4b4:#f1eee6"
 	},
 	"copilot": {
-		"target": "copilot",
+		"connection": "copilot",
 		"runtime": "copilot-sdk",
 		"model": "gpt-6-luna",
-		"source": "GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk)"
+		"source": "GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk)"
 	},
 	"scenarios": [
 		{
@@ -1557,6 +1557,7 @@
 			"title": "Terminal command-line stills",
 			"live": false,
 			"stillsOnly": true,
+			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"],
 			"peers": ["claude", "codex", "opencode", "copilot"],
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -1772,7 +1773,7 @@
 				},
 				"cli-playbook-graph": {
 					"label": "Graph",
-					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, and scope, then the suite and review loops.",
+					"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.",
 					"caption": "validate runs the preflight and graph prints the compiled waves and loops, both without side effects."
 				},
 				"cli-hub-dry-run": {
@@ -2588,7 +2589,7 @@
 				},
 				"cli-diffusion-mercury": {
 					"label": "Mercury connection",
-					"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a configured list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
+					"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a cached list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
 					"caption": "Adding Mercury as a connection. No Inception key was available here, so the refining answer itself is not shown."
 				},
 				"cli-local-runtimes": {
@@ -2598,7 +2599,7 @@
 				},
 				"cli-flow-trust": {
 					"label": "Approve the policy",
-					"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp target at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
+					"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp connection at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
 					"caption": "Review the information-flow policy, then approve exactly those bytes. No model."
 				},
 				"cli-lab-import": {

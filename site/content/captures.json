@@ -99,12 +99,12 @@
 			"width": 2268,
 			"height": 784,
 			"label": "Models",
-			"alt": "Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a target and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.",
+			"alt": "Terminal Settings open on Models: the copilot connection is healthy and used by chat+fleet, with Add a connection and Connect by URL below it; the chat connection is copilot, the chat model gpt-6-luna and the thinking level Low, and the side panel shows copilot's default model gpt-6-luna.",
 			"caption": "Settings: the model answering you, under Models.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"tui-settings-models\" marker, rows 18-35, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-terminal) in a fresh profile: home /home/researcher, host lab, 120x36 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen }. Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk). Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"tui-settings-models\" marker, rows 18-35, rendered by the site's player at 2x."
 		},
 		"tui-settings-fleet": {
 			"image": "assets/guides/tui-settings-fleet.webp",
@@ -235,12 +235,12 @@
 			"width": 2268,
 			"height": 1904,
 			"label": "Graph",
-			"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, and scope, then the suite and review loops.",
+			"alt": "Terminal output: playbook validate sdlc reports 8 declared steps, 6 code steps, 4 agents and 14 plan steps with the plan hash; playbook graph lists waves 1 to 14 with each step's kind, agent or command, the route and model of each agent step, and scope, then the suite and review loops.",
 			"caption": "validate runs the preflight and graph prints the compiled waves and loops, both without side effects.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-cli) in a fresh profile: home /home/researcher, host lab, 120x120 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"cli-playbook-graph\" marker, rows 1-46, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-cli) in a fresh profile: home /home/researcher, host lab, 120x120 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: safety: { sandboxUnconfinedLocalWorkers: true }. No model. Peer agent CLIs (claude, codex, opencode, copilot) bound read-only; the only credential in the home is the Copilot login. Still at the \"cli-playbook-graph\" marker, rows 1-46, rendered by the site's player at 2x."
 		},
 		"cli-telemetry-session": {
 			"image": "assets/guides/cli-telemetry-session.webp",
@@ -484,13 +484,13 @@
 			"original": "assets/guides/cli-diffusion-mercury.png",
 			"width": 2268,
 			"height": 784,
-			"label": "Mercury target",
-			"alt": "Terminal: configure saves a target named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a configured list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
-			"caption": "Adding Mercury as a target. No Inception key was available here, so the refining answer itself is not shown.",
+			"label": "Mercury connection",
+			"alt": "Terminal: configure saves a connection named mercury on the inception runtime with model mercury-3 and its key read from INCEPTION_API_KEY, warns that the variable is not set in this shell, and models --offline lists Inception: Mercury 3 with a 1.0M context window and 131k output, marked as a cached list not verified live. No Inception key was available for this capture, so no Mercury answer is shown.",
+			"caption": "Adding Mercury as a connection. No Inception key was available here, so the refining answer itself is not shown.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-diffusion-mercury\" marker, rows 1-18, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-diffusion-mercury\" marker, rows 1-18, rendered by the site's player at 2x."
 		},
 		"cli-local-runtimes": {
 			"image": "assets/guides/cli-local-runtimes.webp",
@@ -511,12 +511,12 @@
 			"width": 2268,
 			"height": 1064,
 			"label": "Approve the policy",
-			"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp target at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
+			"alt": "Terminal: config trust safety prints the project's .pancode/safety.yaml, whose information-flow rule lets files under secrets/ go only to the local llama.cpp connection at 127.0.0.1:8080, with the file hash, the content hash, the verdict untrusted, and the exact approval command; running that command approves the project safety at that hash for this workspace. No model.",
 			"caption": "Review the information-flow policy, then approve exactly those bytes. No model.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-flow-trust\" marker, rows 1-25, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-flow-trust\" marker, rows 1-25, rendered by the site's player at 2x."
 		},
 		"cli-lab-import": {
 			"image": "assets/guides/cli-lab-import.webp",
@@ -524,12 +524,12 @@
 			"width": 2268,
 			"height": 584,
 			"label": "Import",
-			"alt": "Terminal: configure --import lab-pancode.yaml --yes prints the setup file's note, then what it changes: add target lab on openai-compat, prompts go to http://localhost:4000/v1, model gpt-oss-120b with its key from LAB_API_KEY, chat and fleet use lab. It reports Imported 1 target and that LAB_API_KEY is not set in this shell. The gateway address is a local port here; no gateway answered. No model.",
+			"alt": "Terminal: configure --import lab-pancode.yaml --yes prints the setup file's note, then what it changes: add connection lab on openai-compat, prompts go to http://localhost:4000/v1, model gpt-oss-120b with its key from LAB_API_KEY, chat and fleet use lab. It reports Imported 1 connection and that LAB_API_KEY is not set in this shell. The gateway address is a local port here; no gateway answered. No model.",
 			"caption": "One setup file adds the lab gateway and says what it will change. No model.",
 			"interface": "Terminal",
-			"version": "0.9.1",
-			"capturedAt": "2026-11-26",
-			"source": "PanCode 0.9.1 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-lab-import\" marker, rows 1-13, rendered by the site's player at 2x."
+			"version": "0.9.2",
+			"capturedAt": "2026-11-29",
+			"source": "PanCode 0.9.2 installed with npm install -g, recorded by site/capture/run.mjs (scenario stills-covers-cli) in a fresh profile: home /home/researcher, host lab, 120x80 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. No model. Still at the \"cli-lab-import\" marker, rows 1-13, rendered by the site's player at 2x."
 		},
 		"cli-project-tighten": {
 			"image": "assets/guides/cli-project-tighten.webp",

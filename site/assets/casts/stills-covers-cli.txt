@@ -1,5 +1,5 @@
 Tutorial cover stills
-Recorded with PanCode 0.9.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.2. Each section is the terminal screen at that moment.
 
 == cli-report-preview
 
@@ -33,7 +33,7 @@ nothing listed
 
 ### Environment
 
-- PanCode: 0.9.1
+- PanCode: 0.9.2
 - Platform: linux-x64
 - Node: 24.22
 - Install: npm
@@ -43,11 +43,11 @@ nothing listed
 
 ```pancode-report
 v: 1
-id: rpt_01M8CQCM41EG8SJ2HQQKZGYBMD
+id: rpt_01M8KX4VS31K8SMNNSYF864BBQ
 kind: bug
 area: none
 surface: headless
-version: 0.9.1
+version: 0.9.2
 os: linux
 install: npm
 trigger: operator
@@ -77,19 +77,19 @@ dry run: nothing sent
 
 ~/projects/calibration-lab $ pancode configure --id mercury --runtime inception --model mercury-3 --api-key-env INCEPTION_API_KEY
 
-saved target mercury (runtime=inception)
+saved connection mercury (runtime=inception)
   model      mercury-3
   apiKeyEnv  INCEPTION_API_KEY
   probe ok (6ms) 3 models
 
 settings written to /home/researcher/.config/pancode/settings.yaml
-warning: INCEPTION_API_KEY is not set in this shell; export it before using target mercury
-ok: target mercury saved
-~/projects/calibration-lab $ pancode models --offline --target mercury
-target   runtime    model        label                   source   caps     ctx   max    thinking
-mercury  inception  mercury-3    Inception: Mercury 3    default  CT----F  1.0M  131k   off
-mercury  inception  mercury-2    Inception: Mercury 2    cache    CT----F  260k  65.5k  off
-mercury  inception  mercury-2.5  Inception: Mercury 2.5  cache    CT----F  260k  65.5k  off
+warning: INCEPTION_API_KEY is not set in this shell; export it before using connection mercury
+ok: connection mercury saved
+~/projects/calibration-lab $ pancode models --offline --connection mercury
+connection  runtime    model        label                   source   caps     ctx   max    thinking
+mercury     inception  mercury-3    Inception: Mercury 3    default  CT----F  1.0M  131k   off
+mercury     inception  mercury-2    Inception: Mercury 2    cache    CT----F  260k  65.5k  off
+mercury     inception  mercury-2.5  Inception: Mercury 2.5  cache    CT----F  260k  65.5k  off
 
 mercury: cached list, not verified live
 ~/projects/calibration-lab $
@@ -98,23 +98,23 @@ mercury: cached list, not verified live
 
 ~/projects/calibration-lab $ pancode configure --list | sed -n '/Local HTTP/,$p'
 Local HTTP:
-  anthropic-compat key-optional  targets=0
+  anthropic-compat key-optional  connections=0
     Generic Anthropic-compatible · models=listed once connected
-  openai-compat    key-optional  targets=0
+  openai-compat    key-optional  connections=0
     Generic OpenAI-compatible · models=listed once connected
-  lemonade         key-optional  targets=0
+  lemonade         key-optional  connections=0
     Lemonade (OpenAI-compat) · models=listed once connected
-  litellm          key-optional  targets=0
+  litellm          key-optional  connections=0
     LiteLLM gateway · models=listed once connected
-  llamacpp         key-optional  targets=0
+  llamacpp         key-optional  connections=0
     llama.cpp · models=listed once connected
-  lmstudio         key-optional  targets=0
+  lmstudio         key-optional  connections=0
     LM Studio · models=listed once connected
-  ollama           none          targets=0
+  ollama           none          connections=0
     Ollama (native) · models=listed once connected
-  sglang           key-optional  targets=0
+  sglang           key-optional  connections=0
     SGLang · models=listed once connected
-  vllm             key-optional  targets=0
+  vllm             key-optional  connections=0
     vLLM · models=listed once connected
 every registered runtime. run `pancode auth list` for the ones PanCode
 authenticates itself; the rest authenticate through their own tool (claude-cli,
@@ -130,17 +130,17 @@ copilot login) or need no credential.
   "files": [
     {
       "path": "/home/researcher/projects/calibration-lab/.pancode/safety.yaml",
-      "text": "version: 1\ninformationFlow:\n  targets:\n    local:\n      runtime: llamacpp\n      endpoint: http://127.0.0.1:8080/v1\n  recipients:\n    private-models: [\"target:local\"]\n  sources:\n    - id: secrets-local\n      paths: [secrets/]\n      recipients: [\"group:private-models\"]\n",
-      "hash": "9c1b6077e936b8cee258421473fb1c1bd3e49d60dbde442f58af0e61df69cb39"
+      "text": "version: 1\ninformationFlow:\n  connections:\n    local:\n      runtime: llamacpp\n      endpoint: http://127.0.0.1:8080/v1\n  recipients:\n    private-models: [\"connection:local\"]\n  sources:\n    - id: secrets-local\n      paths: [secrets/]\n      recipients: [\"group:private-models\"]\n",
+      "hash": "b1d60bc0a3e29de720ab862e65436d50dea913f5753e5aed0126797f41dca85f"
     }
   ],
-  "contentHash": "a1b49590b2c1fb20ffc0519152cafcf1c11f38ca1ac3e97acedc83614c4d59c7",
+  "contentHash": "ecd17d91a83d0331cdf28aae5be099f4457570ca36ded8b4ccd6423fed8ea3c7",
   "verdict": "untrusted"
 }
 Review the captured files above. Approve exactly these bytes with:
-pancode config trust safety --hash a1b49590b2c1fb20ffc0519152cafcf1c11f38ca1ac3e97acedc83614c4d59c7
+pancode config trust safety --hash ecd17d91a83d0331cdf28aae5be099f4457570ca36ded8b4ccd6423fed8ea3c7
 ~/projects/calibration-lab $ pancode config trust safety --hash $(pancode config trust safety | grep -o '[0-9a-f]\{64\}' | tail -1)
-Project safety approved for /home/researcher/projects/calibration-lab at a1b49590b2c1fb20ffc0519152cafcf1c11f38ca1ac3e97acedc83614c4d59c7. Restart to reload settings and safety; reload extensions to register newly approved hooks.
+Project safety approved for /home/researcher/projects/calibration-lab at ecd17d91a83d0331cdf28aae5be099f4457570ca36ded8b4ccd6423fed8ea3c7. Restart to reload settings and safety; reload extensions to register newly approved hooks.
 ~/projects/calibration-lab $
 
 == cli-lab-import
@@ -149,13 +149,13 @@ Project safety approved for /home/researcher/projects/calibration-lab at a1b4959
 Setup file lab-pancode.yaml will:
 Lab gateway, forwarded to port 4000. Ask #research-computing for a key; export it as LAB_API_KEY.
 
-  add target lab (openai-compat)
+  add connection lab (openai-compat)
     prompts go to http://localhost:4000/v1
     model gpt-oss-120b; key from $LAB_API_KEY
   chat uses lab / gpt-oss-120b
   fleet uses lab / gpt-oss-120b
-Imported 1 target.
-  target lab reads its key from $LAB_API_KEY, which is not set in this shell.
+Imported 1 connection.
+  connection lab reads its key from $LAB_API_KEY, which is not set in this shell.
 ~/projects/calibration-lab $
 
 == cli-project-tighten
