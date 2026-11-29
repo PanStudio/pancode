@@ -7,6 +7,7 @@ import type { AgentRole } from "./enums.js";
 import { telemetryContext, telemetryContexts } from "./hub.js";
 import type { TelemetryAgent } from "./id-schemas.js";
 import { AttemptIdSchema, CallIdSchema, ExistingId, TelemetryAgentSchema } from "./id-schemas.js";
+import { checkRecordSchema } from "./record-check.js";
 
 export type { TelemetryAgent };
 
@@ -69,7 +70,7 @@ export function asSideAgent(context: TelemetryContext, role: AgentRole): Telemet
 /** A parent passes run identity; each worker request mints its own call and attempt ids (#434). */
 export function isWorkerTelemetryContext(value: unknown): value is WorkerTelemetryContext {
 	return (
-		Value.Check(TelemetryContextSchema, value) &&
+		checkRecordSchema(TelemetryContextSchema, value, 1) &&
 		value.runId !== undefined &&
 		value.agent.role === "worker" &&
 		value.agent.id === value.runId &&
@@ -82,7 +83,7 @@ export function isWorkerTelemetryContext(value: unknown): value is WorkerTelemet
 export function isRunOwnerTelemetryContext(value: unknown): value is RunOwnerTelemetryContext {
 	if (isWorkerTelemetryContext(value)) return true;
 	return (
-		Value.Check(TelemetryContextSchema, value) &&
+		checkRecordSchema(TelemetryContextSchema, value, 1) &&
 		value.runId !== undefined &&
 		value.agent.role === "main" &&
 		value.agent.id === (value.sessionId ?? value.runId) &&
