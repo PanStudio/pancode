@@ -2589,6 +2589,35 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
+	it("admits a fleet's next step on a lease of its own while the previous step's durable release is still landing", async () => {
+		// Fleet steps share their root's assignment id. The settled step's release
+		// is async; a step admitted before it lands would share the doomed lease and
+		// be stopped as "capacity lost" at the next heartbeat.
+		const lost: string[] = [];
+		const controller = createCapacityAdmissionController({
+			limits: () => ({ global: 2, nodes: { local: 2 }, endpoints: {} }),
+			heartbeatMs: 5,
+			onLeaseLost: (lease) => lost.push(lease.leaseId),
+		});
+		try {
+			const build = await controller.admit({ assignmentId: "fleet-root", nodeId: "local" });
+			const releasing = controller.releaseAssignmentAsync("fleet-root");
+			const review = await controller.admit({ assignmentId: "fleet-root", nodeId: "local" });
+			strictEqual(await releasing, true);
+			ok(review.lease.leaseId !== build.lease.leaseId, "the next step holds a fresh lease");
+			deepStrictEqual(
+				readCapacityStateUnsafe().leases.map((lease) => lease.leaseId),
+				[review.lease.leaseId],
+			);
+			await sleep(40);
+			deepStrictEqual(lost, []);
+			strictEqual(controller.lostLeaseDetail(review.lease.leaseId), null);
+			strictEqual(controller.releaseAssignment("fleet-root"), true);
+		} finally {
+			await controller.stop();
+		}
+	});
+
 	it("ends a wait at its epoch deadline and reports monotonic elapsed time across wall-clock jumps", async (t) => {
 		let wallClock = Date.now();
 		let elapsed = 0;

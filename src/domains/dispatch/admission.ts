@@ -684,6 +684,14 @@ export function createCapacityAdmissionController(options: {
 	const controller: CapacityAdmissionController = {
 		async admit(input) {
 			if (draining) throw new Error("dispatch: admission denied: this process is shutting down");
+			// Fleet steps share their root's assignment id. Admitted before the last
+			// step's durable release lands, this one would share the lease that release
+			// then deletes, and the next heartbeat would stop it as capacity lost.
+			const releasing = releases.get(input.assignmentId);
+			if (releasing !== undefined) {
+				await releasing;
+				if (draining) throw new Error("dispatch: admission denied: this process is shutting down");
+			}
 			const queuedAt = now();
 			const startedAt = performance.now();
 			const requestId = `admit-${queuedAt.toString(36)}-${randomBytes(5).toString("hex")}`;
