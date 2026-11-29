@@ -7,6 +7,16 @@
 	"description": "The PanCode hub: curated skills for planning, research, git and scientific software work, plus domain plugins.",
 	"plugins": [
 		{
+			"name": "analytics-classroom",
+			"source": "./hub/packs/plugins/analytics-classroom",
+			"description": "Local Tableau CSV reconciliation and monthly forecasting skills, with an original retail dataset, a runnable Python notebook and four Greek business analytics labs. No Tableau server, MCP credentials or hosted notebook required.",
+			"version": "0.1.0",
+			"license": "LicenseRef-PanCode-1.0",
+			"author": {
+				"name": "PanCode"
+			}
+		},
+		{
 			"name": "architecture",
 			"source": "./hub/packs/skills/planning/architecture",
 			"description": "Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec.",
