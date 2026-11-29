@@ -171,7 +171,7 @@ test("a target named with product vocabulary is not masked in report text; a pri
 		names: [...identity.names, { kind: "connection", value: "copilot" }, { kind: "connection", value: "lab-gpu" }],
 	};
 	const { text } = scrubText("the copilot-sdk runtime on copilot failed, then lab-gpu did", withConnections);
-	strictEqual(text, "the copilot-sdk runtime on copilot failed, then <target> did");
+	strictEqual(text, "the copilot-sdk runtime on copilot failed, then <connection> did");
 });
 
 test("a turn that ended normally names no stage", () => {

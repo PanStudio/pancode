@@ -218,7 +218,7 @@ test("a projected record still matches its event's schema under every report pro
 	const hit = (path: string): CanaryHit => ({ member: "report.json", kind: "connection", event: null, path });
 	match(
 		canaryRefusal([hit("environment.model")], undefined, { modelsKept: true }),
-		/a model id contains this machine's target name, in report\.json\.environment\.model; build it again with --anonymize-models/u,
+		/a model id contains this machine's connection name, in report\.json\.environment\.model; build it again with --anonymize-models/u,
 	);
 	match(canaryRefusal([hit("environment.model")]), /This is a PanCode bug/u);
 	match(
