@@ -10,6 +10,7 @@ import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
+import { parseProviderQuotaExhaustion } from "../../core/quota-exhaustion.js";
 import { requestedThinking } from "../../core/telemetry/call-effort.js";
 import { mainAgent } from "../../core/telemetry/context.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
@@ -393,7 +394,11 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				...(state.repetitionAbortReason !== null ? { pancodeAbortReason: "repetition" } : {}),
 			});
 		// An interrupt (the operator's cancel, triage, autonomy) is no route failure either, so it names no route.
-		else if (harnessCause === undefined || harnessCause === "route_moved")
+		else if (harnessCause === undefined || harnessCause === "route_moved") {
+			const quota =
+				failure.errorClass === "usage_limit_reached"
+					? parseProviderQuotaExhaustion(terminal.errorMessage, scope.callTracking?.rateLimitResetAt())
+					: null;
 			Object.assign(message, {
 				failureRoute: {
 					connectionId: scope.localRuntime.connectionId,
@@ -404,6 +409,9 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					stage: failure.stage,
 					errorClass: failure.errorClass,
 					partialReply: extractText(message).length > 0,
+					...(quota !== null
+						? { quotaKind: quota.kind, ...(quota.resetAt !== undefined ? { quotaResetAt: quota.resetAt } : {}) }
+						: {}),
 					...(failure.stage === "auth" && scope.placeholderKeySent ? { noCredential: true } : {}),
 					...(failure.stage === "auth" && scope.placeholderKeySent
 						? noCredentialRemedy(
@@ -413,6 +421,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						: {}),
 				},
 			});
+		}
 		const retryAfterMs = scope.callTracking?.retryAfterMs();
 		if (retryAfterMs !== null && retryAfterMs !== undefined) Object.assign(message, { retryAfterMs });
 	};

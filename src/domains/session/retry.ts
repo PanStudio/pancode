@@ -33,6 +33,7 @@ import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
 import { isLiteLLMConnectionFailure } from "../../core/model-router-routing.js";
 import { isProviderAuthRejection } from "../../core/provider-auth-error.js";
+import { isProviderQuotaExhausted } from "../../core/quota-exhaustion.js";
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import {
 	engineRetryDelayMs,
@@ -163,7 +164,8 @@ function isModelLoadingErrorMessage(errorMessage: string | null | undefined): bo
  */
 export function isRetryableErrorMessage(errorMessage: string | null | undefined): boolean {
 	if (!errorMessage || errorMessage.length === 0) return false;
-	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return false;
+	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage) || isProviderQuotaExhausted(errorMessage))
+		return false;
 	return (
 		isEngineRetryableAssistantError(errorMessage) ||
 		MODEL_LOADING_PATTERN.test(errorMessage) ||
@@ -207,7 +209,7 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 	// dollar amounts can contain "500", which the provider pattern reads as a
 	// server error, and another attempt meets the same ceiling (#423).
 	else if (input.message.startsWith(`${SESSION_COST_CEILING_REASON}:`)) kind = "terminal-provider";
-	else if (isCopilotRefusal(input.message)) kind = "terminal-provider";
+	else if (isCopilotRefusal(input.message) || isProviderQuotaExhausted(input.message)) kind = "terminal-provider";
 	else if (input.contextOverflow ?? isEngineContextOverflow(input.message)) kind = "context-overflow";
 	// The engine already retried a Harmony server failure once and wrote this
 	// code; its code, not its wording, makes it final here (#435).
@@ -247,7 +249,8 @@ const NAMED_RATE_LIMIT_PATTERN = /rate.?limit|too many requests|(?<![a-z0-9.$])4
 /** The engine reads this failure as one a later attempt may clear: not PanCode's own ceiling, a Harmony final or a refusal. */
 function isTransientProviderMessage(errorMessage: string | null | undefined): errorMessage is string {
 	if (!errorMessage || errorMessage.startsWith(`${SESSION_COST_CEILING_REASON}:`)) return false;
-	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return false;
+	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage) || isProviderQuotaExhausted(errorMessage))
+		return false;
 	return isEngineRetryableAssistantError(errorMessage);
 }
 
