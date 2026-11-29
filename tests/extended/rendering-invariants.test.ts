@@ -3311,6 +3311,24 @@ describe("transcript block grammar", () => {
 		);
 	});
 
+	it("marks a verify that found no check declared as that fact, not as a failure", () => {
+		const call = {
+			toolCallId: "v",
+			toolName: "verify",
+			args: { check: "d11" },
+			result: {
+				content: [{ type: "text", text: "verify: no check named d11. No checks declared is a fact about this workspace." }],
+				details: { unresolved: true, noChecksDeclared: true },
+			},
+			isError: true,
+		};
+		for (const rows of [renderToolExecution(call, 100), renderToolPreview(call, 100, transcriptDetail("detailed"))]) {
+			const text = stripTerminalSequences(rows.join("\n"));
+			match(text, /no checks declared/u);
+			doesNotMatch(text, /✗|failed/u);
+		}
+	});
+
 	it("hangs a wrapped diff row under its content, past the sign and line number", () => {
 		const edit = {
 			toolCallId: "e",
