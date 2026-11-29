@@ -820,7 +820,7 @@ A parallel dispatch may declare `writers: 1`. One is the only accepted value, th
 mode must be parallel, and omission retains ordinary parallel admission. Through the
 dispatch tool every recipe that is not read-only counts as a writer: writers start
 one at a time in request order while read-only recipes run concurrently. A
-playbook declares the same token as `writers: 1` (version 5). There the scheduler
+playbook declares the same token as `writers: 1`. There the scheduler
 admits at most one write-scope step at a time: an agent step with a nonempty
 `writes` allowlist is a writer, as is a workspace-scope step that may mutate
 the checkout. Read-scope steps and agent steps with `writes: []` remain
@@ -853,12 +853,12 @@ runs never acquire it.
 
 ### Declared step scope
 
-In a version 4 or newer playbook, a step's `writes:` declaration is enforced
+In a playbook that declares write boundaries, a step's `writes:` declaration is enforced
 afterwards by the write-boundary enforcer (see
-[Per-step write boundaries](#per-step-write-boundaries-playbook-v4)); declared commands run on the host
+[Per-step write boundaries](#per-step-write-boundaries)); declared commands run on the host
 outside the worker sandbox, so nothing confines them ahead of the check. The same
 declaration also compiles into the step's typed dispatch intent as
-`relevant_paths`, never as `write_roots`. A playbook older than version 4 and every
+`relevant_paths`, never as `write_roots`. A playbook without write boundaries and every
 readonly step declare no scope. The producer table and the refusal
 reason codes are in [dispatch-typed-intent.md](../architecture/dispatch-typed-intent.md).
 
@@ -1700,37 +1700,32 @@ Each task on the plan card carries a `limits:` line with the bounds that stop th
 
 ### Shipped playbooks and playbook versions
 
-The fleet is the coordinator and its workers; a playbook is what the fleet runs. Playbooks load from four sources, lowest precedence first: the builtin playbooks shipped in the package (the sixteen files in `src/domains/agents/playbooks/`, among them `build-test`, `build-review`, `sdlc`, `seat-stretch` and `tdd`), playbooks shipped by enabled plugins under their `playbooks/` directory, `<configDir>/playbooks/<name>.md` for the user, and `.pancode/playbooks/<name>.md` for the project. A file in a later source shadows a file of the same name in an earlier one, and `pancode playbook list` shows each playbook's source. An interactive session that starts in a project whose playbook shadows a built-in, plugin or user one says so once after it starts, and `pancode doctor` names both files. Every builtin is a version 3 playbook. `sdlc` needs the registry commands `test` and `commit`; `build-test`, `build-test-review`, `debug-fix`, `tdd`, `test-fix` and `tests-add` need `test`; the others need none. `seat-stretch` is an example quota policy for a subscription seat, described in [Stretching a subscription seat](seat-stretch.md). A repository that has not yet declared the commands sees those playbooks as `setup` in `playbook list` and cannot run them.
+The fleet is the coordinator and its workers; a playbook is what the fleet runs. Playbooks load from four sources, lowest precedence first: the builtin playbooks shipped in the package (the sixteen files in `src/domains/agents/playbooks/`, among them `build-test`, `build-review`, `sdlc`, `seat-stretch` and `tdd`), playbooks shipped by enabled plugins under their `playbooks/` directory, `<configDir>/playbooks/<name>.md` for the user, and `.pancode/playbooks/<name>.md` for the project. A file in a later source shadows a file of the same name in an earlier one, and `pancode playbook list` shows each playbook's source. An interactive session that starts in a project whose playbook shadows a built-in, plugin or user one says so once after it starts, and `pancode doctor` names both files. Every builtin is a version 5 playbook that declares no write boundary. `sdlc` needs the registry commands `test` and `commit`; `build-test`, `build-test-review`, `debug-fix`, `tdd`, `test-fix` and `tests-add` need `test`; the others need none. `seat-stretch` is an example quota policy for a subscription seat, described in [Stretching a subscription seat](seat-stretch.md). A repository that has not yet declared the commands sees those playbooks as `setup` in `playbook list` and cannot run them.
 
 A playbook is a Markdown file. Its YAML front matter holds these keys. Its body is a template: every `{{name}}` must resolve from a `--var name=value`, and an unresolved name fails the run. The shipped playbooks use `{{task}}`, so a run passes the task as the argument after the playbook name (`pancode fleet run build-review "Fix the pager"`) or as `--var task="..."`. An unresolved variable error names each missing one as `--var <name>="..."`.
 
 | Key | Meaning |
 | --- | --- |
-| `version` | Schema version, 1 through 5. |
+| `version` | Schema version: `5`. Any other value fails with `version must be 5`. |
 | `name` | Playbook name; `playbook new` rewrites it to the new file stem. |
 | `description` | Optional text shown by `playbook list`. |
 | `steps` | Non-empty list of steps. |
 | `maxWorkers` | Integer of at least 1: how many agent steps of this plan may run at once. |
 | `budgetUsd` | Optional positive number. `fleet run` refuses a playbook whose budget exceeds the remaining session budget. With `safety.limits.sessionCostUsd: 0` there is no session ceiling, so the check is skipped. |
 | `onFailure` | `stop` cancels the remaining steps after a failure; `continue` lets independent steps finish. |
-| `writers` | Version 5 only. The literal `1` serializes write steps (see [Single-writer token](#single-writer-token)). |
+| `writers` | Optional. The literal `1` serializes write steps (see [Single-writer token](#single-writer-token)). |
 
-Playbooks support schema versions 1 through 5:
-- Version 1: Supports agent steps only.
-- Version 2: Introduces deterministic code steps.
-- Version 3: Adds bounded check/repair loops, commit steps with `commitFrom` message sources, and the agent step's `expect: red` ([Test-first steps](#test-first-steps)).
-- Version 4 (`PLAYBOOK_WRITE_BOUNDARY_VERSION = 4`): Introduces per-step declared write boundaries (`writes`) and orchestrator post-step enforcement.
-- Version 5 (`PLAYBOOK_DYNAMIC_STEP_VERSION = 5`): Adds plan steps, executable gate steps, per-step connection or worker-profile defaults, and the optional single-writer declaration.
+This build reads one playbook schema version, `5`. A playbook may hold agent steps, deterministic code steps, bounded check/repair loops, commit steps with `commitFrom` message sources, the agent step's `expect: red` ([Test-first steps](#test-first-steps)), plan and gate steps, per-step connection or worker-profile defaults, and the optional single-writer declaration. Declared write boundaries (`writes`) are opt-in per playbook ([Per-step write boundaries](#per-step-write-boundaries)).
 
 #### Test-first steps
 
-From version 3 an agent step may declare `expect: red`: it writes a test that must fail, and a later step turns it green. The step is refused on a `readonly` scope and when no later step depends on it. The compiled plan carries the field, and the step's task gains a test-first directive telling the worker to write the test, run it last through the verify tool or the repository's test command, and stop before making it pass ([fleet-node-prompt.ts](../../src/domains/dispatch/fleet-node-prompt.ts)). The step's grade accepts a `compromised` assurance only when the host observed a check fail on the final tree; a failure the worker only claims does not count ([attempt-verify.ts](../../src/domains/dispatch/attempt-verify.ts)). When no failure was observed, the fleet run fails the step as `expected_red_not_observed` ([fleet-gate.ts](../../src/domains/dispatch/fleet-gate.ts)). The builtin `tdd` playbook runs a test-first step, then a build step, then a bounded suite loop. `pancode playbook graph` marks the step `expect=red`, and its `--json` step carries `expect: "red"`.
+An agent step may declare `expect: red`: it writes a test that must fail, and a later step turns it green. The step is refused on a `readonly` scope and when no later step depends on it. The compiled plan carries the field, and the step's task gains a test-first directive telling the worker to write the test, run it last through the verify tool or the repository's test command, and stop before making it pass ([fleet-node-prompt.ts](../../src/domains/dispatch/fleet-node-prompt.ts)). The step's grade accepts a `compromised` assurance only when the host observed a check fail on the final tree; a failure the worker only claims does not count ([attempt-verify.ts](../../src/domains/dispatch/attempt-verify.ts)). When no failure was observed, the fleet run fails the step as `expected_red_not_observed` ([fleet-gate.ts](../../src/domains/dispatch/fleet-gate.ts)). The builtin `tdd` playbook runs a test-first step, then a build step, then a bounded suite loop. `pancode playbook graph` marks the step `expect=red`, and its `--json` step carries `expect: "red"`.
 
-#### Playbook v5: plan, gate, and per-step connection
+#### Plan, gate, and per-step connection
 
-A version 5 agent step, including an agent loop check or repair, may declare either `connection: <connectionId>` or `profile: <fleet.profiles key>`. It may never declare both. Playbook preflight resolves these values through the same worker routing used by `/run --connection` and `/run --agent-profile`. An unknown value refuses before approval and names the connection or profile. Versions 1 through 4 continue to refuse both fields.
+An agent step, including an agent loop check or repair, may declare either `connection: <connectionId>` or `profile: <fleet.profiles key>`. It may never declare both. Playbook preflight resolves these values through the same worker routing used by `/run --connection` and `/run --agent-profile`. An unknown value refuses before approval and names the connection or profile.
 
-A `kind: gate` step asks its validator agent to write exactly one repository-relative `path`. The playbook derives the step's write boundary from that path, so a separate `writes` property is refused. Its `run` property names a command whose argv contains one whole-token `{{path}}` placeholder. After the agent writes the executable acceptance check, the coordinator runs it without a shell against the otherwise untouched tree. A red result admits the gate. A green result refuses the run as `gate_not_discriminating`. The fleet ledger records `gatePathHash`, the SHA-256 of the gate file's content. A loop may use `check: {kind: gate, gate: <stepId>}`. Only the bounded output lines beginning with `FAIL` cross that failed check edge into the repair agent.
+A `kind: gate` step asks its validator agent to write exactly one repository-relative `path`. The playbook derives the step's write boundary from that path, so a separate `writes` property is refused, and a playbook with a gate step declares write boundaries. Its `run` property names a command whose argv contains one whole-token `{{path}}` placeholder. After the agent writes the executable acceptance check, the coordinator runs it without a shell against the otherwise untouched tree. A red result admits the gate. A green result refuses the run as `gate_not_discriminating`. The fleet ledger records `gatePathHash`, the SHA-256 of the gate file's content. A loop may use `check: {kind: gate, gate: <stepId>}`. Only the bounded output lines beginning with `FAIL` cross that failed check edge into the repair agent.
 
 A `kind: plan` step defaults to the builtin `architect`. It declares `roster` (1 to 16 agents), `maxTasks` from 1 through 16, an optional `proposals: true`, its own scope and write boundary, and an optional connection or profile default. The architect returns a `delegation-plan` object whose tasks contain `id`, `agent`, `description`, `depends_on`, `writes`, and an optional `mode` of `sequential` or `parallel`. The coordinator admits only roster agents, unique and acyclic task ids, resolvable dependencies, at most the declared task count, and task writes contained by the plan step boundary. Successful tasks carry lineage to the plan step and inherit its connection or profile. A playbook with `writers: 1` serializes write tasks through the existing single-writer token.
 
@@ -1798,9 +1793,9 @@ owners are taken over. A record from another host is taken over once this host's
 clock is 60 seconds past its expiry; owners renew every 10 seconds for 30. The set is scoped
 to one user's state directory. Source: `src/domains/dispatch/writer-set.ts`.
 
-### Per-step write boundaries (Playbook v4)
+### Per-step write boundaries
 
-Playbook v4 gives every step a write boundary through the `writes` allowlist property. A `workspace` step must declare a non-empty allowlist. A `readonly` step is the empty allowlist and is refused if it declares `writes`.
+Write boundaries are opt-in per playbook, all or none. A playbook that declares a `writes` allowlist on any step, or has a gate step, declares write boundaries: every `workspace` and `worktree` step, loop check and loop repair must then declare a non-empty allowlist, and a `readonly` step is the empty allowlist, enforced, and is refused if it declares `writes`. A playbook that declares neither runs without boundaries: a `workspace` step may change the whole checkout, and no step is checked. The builtin playbooks declare none.
 
 The grammar for declared write boundary entries requires repository-relative POSIX paths:
 - Trailing `/` indicates a directory subtree allowlist.
@@ -1822,7 +1817,7 @@ Write boundary enforcement is detect-and-rollback, never OS or filesystem sandbo
 
 ### Bounded check/repair loops
 
-Playbook versions 3 through 5 support declared check/repair loops (`kind: loop`). A loop declares `id`, `maxAttempts` (an integer between 1 and `PLAYBOOK_LOOP_MAX_ATTEMPTS = 5`), `check` (a code command or agent reviewer), and `repair` (an agent coder).
+A playbook may declare check/repair loops (`kind: loop`). A loop declares `id`, `maxAttempts` (an integer between 1 and `PLAYBOOK_LOOP_MAX_ATTEMPTS = 5`), `check` (a code command or agent reviewer), and `repair` (an agent coder).
 
 At plan compilation, the orchestrator unrolls each loop statically into a deterministic hashed DAG containing `maxAttempts` verification check steps (`<loopId>.check.<n>`) and `maxAttempts - 1` repair steps (`<loopId>.repair.<n>`).
 - Run record per attempt: Every attempt in an unrolled loop executes as an independent plan node and produces its own run record.
@@ -1838,7 +1833,7 @@ At plan compilation, the orchestrator unrolls each loop statically into a determ
 
 #### Changed tests in a loop check
 
-When a loop's check is a code step and not a version 5 `gate` check, the registered command is not the only thing it runs. The check collects the paths that its workspace ancestors changed: each ancestor's mutation-report `mutatedPaths` plus the changed paths its task worktree or checkout recorded, for ancestors whose run records' seals verified ([fleet-run.ts](../../src/domains/dispatch/fleet-run.ts), [code-step.ts](../../src/domains/dispatch/code-step.ts)). It keeps the paths that look like test files, resolves a runner for each through the project's own declarations ([verify-test-files.ts](../../src/domains/dispatch/verify-test-files.ts)), and runs those after the registered command. A failure of any of them fails the check and feeds the repair loop, so a reproduction test the builder adds gates the result even when the registered command names only existing test files. Each extra command appears as a `changed tests (<check id>)` entry on the step's report, with its own exit code and duration.
+When a loop's check is a code step and not a `gate` check, the registered command is not the only thing it runs. The check collects the paths that its workspace ancestors changed: each ancestor's mutation-report `mutatedPaths` plus the changed paths its task worktree or checkout recorded, for ancestors whose run records' seals verified ([fleet-run.ts](../../src/domains/dispatch/fleet-run.ts), [code-step.ts](../../src/domains/dispatch/code-step.ts)). It keeps the paths that look like test files, resolves a runner for each through the project's own declarations ([verify-test-files.ts](../../src/domains/dispatch/verify-test-files.ts)), and runs those after the registered command. A failure of any of them fails the check and feeds the repair loop, so a reproduction test the builder adds gates the result even when the registered command names only existing test files. Each extra command appears as a `changed tests (<check id>)` entry on the step's report, with its own exit code and duration.
 
 The recognized runners are `node --test`, `tsx --test`, jest, vitest, pytest, unittest, `go test` and `cargo test`. A changed test with no recognizable runner yields a note on the report, and only the registered command runs for it. A loop whose check is a version 5 `gate` step runs only that acceptance command, and a code step outside a loop check runs its registered command alone. The `build-test` playbook and the check note tell the builder the exact argument vector the check step runs.
 
@@ -1892,7 +1887,7 @@ The `commands` map needs at least one entry. A command id matches `[a-z0-9][a-z0
 - `env` (optional): Array of extra environment variable names (uppercase letters, digits and `_`) to pass through on top of `PLAYBOOK_COMMAND_BASE_ENV` (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TZ`, `TMPDIR`).
 - `description` (optional): Human-readable description.
 
-The whole-token `{{commitMessage}}` substitution is available to commit steps. The whole-token `{{path}}` substitution is available to version 5 gate commands. Each substitution becomes exactly one argv element and never passes through a shell.
+The whole-token `{{commitMessage}}` substitution is available to commit steps. The whole-token `{{path}}` substitution is available to gate commands. Each substitution becomes exactly one argv element and never passes through a shell.
 
 A playbook may supply per-task data only when the operator explicitly declares slots in the repository registry. Keep the executable, script path, and fixed flags in `argv`; the playbook cannot replace them. Use a fixed `--` separator where the registered program supports it. For example:
 
