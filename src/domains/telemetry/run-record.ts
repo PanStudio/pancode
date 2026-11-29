@@ -27,6 +27,9 @@ function record(runId: string, read: CallJournalRead, scope: TelemetryScopeFiles
 	return runTelemetry(runId, journalSourceFromRead(read, scope.segments.length > 0, runId), {}, scope, sealVerdict);
 }
 
+/** A sealed scope's DTO journal read, its seal verdict, and the segment scans both came from, by segment index. */
+type SealedRead = { read: CallJournalRead; seal: SealVerdict; scans: SegmentScan[] };
+
 /**
  * A sealed scope's journal read and seal verdict from one scan of the segment bytes the scope read already holds.
  * Verifying a sealed scope walks every line, so a second journal read would checksum and decode each line twice. Null
@@ -34,20 +37,14 @@ function record(runId: string, read: CallJournalRead, scope: TelemetryScopeFiles
  * scan, and a journal listing (`names`, read after the scope; null when the directory went away) that differs from
  * the scope read's means a rotation raced it, which that read retries.
  */
-function sealedReadOf(
-	scope: TelemetryScopeFiles,
-	names: readonly string[] | null,
-): { read: CallJournalRead; seal: SealVerdict } | null {
+function sealedReadOf(scope: TelemetryScopeFiles, names: readonly string[] | null): SealedRead | null {
 	if (scope.manifest === null || names === null) return null;
 	if (telemetryJournalFiles([...names]).join("\n") !== scope.segments.map(({ name }) => name).join("\n")) return null;
 	const scans = scope.segments.map(({ bytes }) => scanTelemetrySegment(bytes));
-	return { read: callJournalReadOfScans(scans), seal: verifyTelemetryScope(scope, scans) };
+	return { read: callJournalReadOfScans(scans), seal: verifyTelemetryScope(scope, scans), scans };
 }
 
-function sealedRead(
-	directory: string,
-	scope: TelemetryScopeFiles,
-): { read: CallJournalRead; seal: SealVerdict } | null {
+function sealedRead(directory: string, scope: TelemetryScopeFiles): SealedRead | null {
 	if (scope.manifest === null) return null;
 	let names: string[] | null;
 	try {
@@ -59,10 +56,7 @@ function sealedRead(
 	return sealedReadOf(scope, names);
 }
 
-async function sealedReadAsync(
-	directory: string,
-	scope: TelemetryScopeFiles,
-): Promise<{ read: CallJournalRead; seal: SealVerdict } | null> {
+async function sealedReadAsync(directory: string, scope: TelemetryScopeFiles): Promise<SealedRead | null> {
 	if (scope.manifest === null) return null;
 	let names: string[] | null;
 	try {
@@ -132,10 +126,12 @@ export async function readRunRecordWithScopeRecordsAsync(
 		return null;
 	}
 	const sealed = await sealedReadAsync(directory, scope);
+	// The gate records are the verified scans' raw rows, as `readSealedScopeRecords` takes them, never the DTO's
+	// clock fold: that fold drops records after an interior header of a future version, which the seal still covers.
 	if (sealed !== null)
 		return {
 			run: record(runId, sealed.read, scope, sealed.seal),
-			sealed: sealed.seal.status === "verified" ? sealed.read.records.map(({ record }) => record) : null,
+			sealed: sealed.seal.status === "verified" ? sealedRecordsOf(scope, sealed.scans) : null,
 		};
 	const run = record(runId, await readCallJournal(directory), scope);
 	return { run, sealed: run.seal?.status === "verified" ? sealedRecordsOf(scope) : null };

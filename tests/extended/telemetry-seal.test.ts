@@ -18,14 +18,17 @@ import {
 	telemetrySessionDirectory,
 } from "../../src/core/telemetry/paths.js";
 import { frameJsonLine } from "../../src/core/telemetry/segment.js";
+import { inspectRunEvidence, listRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { inspectRunTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { openCallJournal, readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { storeTelemetryObject } from "../../src/domains/telemetry/objects.js";
 import { type JournalSource, journalSourceFromRead } from "../../src/domains/telemetry/read-model-sources.js";
-import { readRunRecord } from "../../src/domains/telemetry/run-record.js";
+import { readRunRecord, readSealedScopeRecords } from "../../src/domains/telemetry/run-record.js";
 import { readTelemetryScopeFiles, verifyTelemetryScope } from "../../src/domains/telemetry/seal.js";
 import { telemetryView } from "../../src/domains/telemetry/telemetry-live.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { writeSettledRun } from "../harness/settled-run.js";
 import { telemetryCall } from "../harness/telemetry-view.js";
 
 async function flipByte(path: string, offset: number): Promise<Buffer> {
@@ -128,6 +131,58 @@ test("a record after the seal that this build cannot decode is named in the fail
 			detail: `lines follow the seal; record rec_future (future.kind) is present but does not decode: unknown-version; written by PanCode 0.0.0-test, read by PanCode ${readPancodeVersion()}`,
 		},
 	});
+});
+
+test("a decision sealed after a newer build's segment header authenticates in evidence inspect and list", async () => {
+	const stateDir = await mkdtemp(join(tmpdir(), "telemetry-seal-mixed-"));
+	const runId = "mixed";
+	await writeSettledRun(stateDir, { ...fixtureReceiptDraft(fixtureEnvelope(runId)), runId }, undefined, {
+		assess: false,
+	});
+	const directory = telemetryRunDirectory(stateDir, runId);
+	const digest = readRunRecord(stateDir, runId)?.settled?.digest;
+	ok(digest);
+	// Reopen the run before its seal: a newer build's interior segment.open, then a gate.decided this build decodes.
+	const path = join(directory, "journal.jsonl");
+	const [header, settled] = (await readFile(path, "utf8"))
+		.split("\n")
+		.slice(0, 2)
+		.map((line) => JSON.parse(line.slice(0, -10)));
+	const decision = {
+		...settled,
+		k: "gate.decided",
+		kv: 1,
+		id: newRecordId(),
+		data: {
+			decisionId: "decision-mixed",
+			group: "grp",
+			topology: "review",
+			cycle: 0,
+			outcome: "pass",
+			subjects: [{ runId, digest }],
+			digest: "a".repeat(64),
+		},
+	};
+	await writeFile(
+		path,
+		Buffer.concat([header, settled, { ...header, v: 2 }, decision].map((line) => frameJsonLine(JSON.stringify(line)))),
+	);
+	await rm(join(directory, "bundle.json"));
+	await rm(join(directory, "sealed.json"));
+	const writer = await openCallJournal({
+		directory,
+		context: settled.ctx,
+		writer: { pancodeVersion: "test", piVersion: "test" },
+	});
+	ok(await writer.sealAndClose());
+	strictEqual(verifyTelemetryScope(await readTelemetryScopeFiles(directory)).status, "verified");
+	ok(readSealedScopeRecords(stateDir, { kind: "run", id: runId })?.some((record) => record.k === "gate.decided"));
+	const verdicts = [{ decisionId: "decision-mixed", digest: "a".repeat(64), outcome: "pass", review: "inconclusive" }];
+	deepStrictEqual((await inspectRunEvidence(stateDir, runId)).verdicts, verdicts);
+	deepStrictEqual(
+		(await listRunEvidence(stateDir)).map((run) => run.verdicts),
+		[verdicts],
+	);
 });
 
 test("a run's verified seal is walked once, and an open run's scope read once per view, however many frames ask", async () => {
