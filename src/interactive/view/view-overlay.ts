@@ -473,6 +473,8 @@ function viewFooterHint(focus: ViewPaneFocus, canVerify: boolean, filtered: bool
 
 export class ViewOverlayView implements Component {
 	private artifacts: ViewArtifact[] = [];
+	/** The children each loaded artifact listed under it, so a reload replaces them and their own children. */
+	private childKeys = new Map<string, string[]>();
 	private filterText = "";
 	private readonly filterInput = new Input();
 	get keyboardScope(): "edit" | "review" {
@@ -521,6 +523,7 @@ export class ViewOverlayView implements Component {
 				const artifacts = await listViewArtifacts(this.options.providers);
 				if (refreshToken !== this.refreshToken) return;
 				this.artifacts = artifacts;
+				this.childKeys.clear();
 				const retainedIndex = selected
 					? this.filteredArtifacts().findIndex((artifact) => artifactKey(artifact) === artifactKey(selected))
 					: -1;
@@ -610,6 +613,7 @@ export class ViewOverlayView implements Component {
 							: artifact.category === "compaction" && loaded.format === "markdown"
 								? (width: number) => renderSummaryMarkdown(loaded.lines.join("\n"), width)
 								: undefined;
+				if (loaded.children !== undefined) this.listChildren(artifact, loaded.children);
 				this.content = {
 					key,
 					status: "loaded",
@@ -633,6 +637,28 @@ export class ViewOverlayView implements Component {
 				if (token === this.loadToken) this.options.requestRender?.();
 			}
 		})();
+	}
+
+	/**
+	 * Put what an artifact opens right under it, replacing what its last load listed. The selection keeps its row: the
+	 * children land below the parent, which is the selected row.
+	 */
+	private listChildren(parent: ViewArtifact, children: ReadonlyArray<ViewArtifact>): void {
+		const parentKey = artifactKey(parent);
+		const previous = new Set<string>();
+		const collect = (key: string): void => {
+			for (const child of this.childKeys.get(key) ?? []) {
+				previous.add(child);
+				collect(child);
+				this.childKeys.delete(child);
+			}
+		};
+		collect(parentKey);
+		const remaining = this.artifacts.filter((artifact) => !previous.has(artifactKey(artifact)));
+		const at = remaining.findIndex((artifact) => artifactKey(artifact) === parentKey);
+		if (at < 0) return;
+		this.artifacts = [...remaining.slice(0, at + 1), ...children, ...remaining.slice(at + 1)];
+		this.childKeys.set(parentKey, children.map(artifactKey));
 	}
 
 	/** Lay out selected content after the paint call, including on resize. */

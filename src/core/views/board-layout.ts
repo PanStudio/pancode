@@ -16,7 +16,7 @@ export interface BoardSpan {
 
 export interface BoardRow {
 	spans: BoardSpan[];
-	/** Set on the first row of a status row that drills down; the cursor stops only on these. */
+	/** Set on the first row of a status or table row that drills down; the cursor stops only on these. */
 	open?: string;
 }
 
@@ -145,6 +145,8 @@ function tableRows(section: Extract<BoardSection, { kind: "table" }>, options: B
 	const { width, measure, glyphs } = options;
 	const cells = section.rows.map((row) => row.map(cellText));
 	const marker = section.highlight === undefined ? 0 : measure.cells(glyphs.highlight) + 1;
+	const opens = section.open?.some((word) => word !== null) === true;
+	const trailing = opens ? measure.cells(glyphs.opens) + 1 : 0;
 	const natural = section.columns.map((column, index) =>
 		Math.min(COLUMN_MAX_CELLS, Math.max(measure.cells(column), ...cells.map((row) => measure.cells(row[index] ?? "")))),
 	);
@@ -153,7 +155,7 @@ function tableRows(section: Extract<BoardSection, { kind: "table" }>, options: B
 	const total = (list: number[]): number => list.reduce((sum, cells) => sum + cells, 0) + (list.length - 1) * 2;
 	for (;;) {
 		widths = natural.slice(0, shown);
-		const room = width - marker;
+		const room = width - marker - trailing;
 		while (total(widths) > room) {
 			const widest = widths.indexOf(Math.max(...widths));
 			if ((widths[widest] ?? 0) <= COLUMN_MIN_CELLS) break;
@@ -181,13 +183,14 @@ function tableRows(section: Extract<BoardSection, { kind: "table" }>, options: B
 	];
 	cells.forEach((values, index) => {
 		const marked = index === section.highlight;
-		rows.push({
-			spans: line(
-				values,
-				(column) => (marked ? "selectedOption" : numeric[column] ? "metricValue" : "body"),
-				marked ? glyphs.highlight : "",
-			),
-		});
+		const open = section.open?.[index] ?? null;
+		const spans = line(
+			values,
+			(column) => (marked ? "selectedOption" : numeric[column] ? "metricValue" : "body"),
+			marked ? glyphs.highlight : "",
+		);
+		if (open !== null) spans.push(span(` ${glyphs.opens}`, "commandHint"));
+		rows.push({ spans, ...(open !== null ? { open } : {}) });
 	});
 	if (shown < section.columns.length) {
 		const hidden = section.columns.length - shown;
