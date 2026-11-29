@@ -10,10 +10,10 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: a9498bde99ee0c57ca743fef89f9cd06e9660911ae8544d67b777e5ab38710de
+    sha256: 2abd073d325c7c54407a08714b90e719104d1c9627c263ba73e3bebacd17496d
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: c98eb463c24da2013579b35ec69019f608a70b36e5e0ed8440e90c4a5033fe78
+    mcpDigest: 990c84db71a8d838027fe49946566093f0664170675b95434e3d6dfa874ceffa
     provides:
       - kind: skill
         name: chart-check
