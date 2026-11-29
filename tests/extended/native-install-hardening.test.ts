@@ -319,6 +319,32 @@ test("activation moves a POSIX launcher to the new version's Node and collects t
 	assert.equal(JSON.parse(readFileSync(join(f.root, "install.json"), "utf8")).node, join(second, "bin/node"));
 });
 
+test("activation removes only this root's marked launchers for commands the version does not ship", {
+	skip: process.platform === "win32",
+}, (t) => {
+	const f = fixture(t);
+	const bin = join(f.root, "bin");
+	mkdirSync(bin);
+	const marked = (root: string) =>
+		`#!/bin/sh\n# pancode-installer launcher\nexec '${f.node(f.record.current)}' '${join(root, "launchers/old.cjs")}' bin '${root}' pankit "$@"\n`;
+	writeFileSync(join(bin, "pankit"), marked(f.root), { mode: 0o755 });
+	writeFileSync(
+		join(bin, "pankit.cmd"),
+		`@echo off\r\nrem # pancode-installer launcher\r\n"node.exe" "${join(f.root, "launchers/old.cjs")}" bin "${f.root}" pankit %*\r\n`,
+	);
+	writeFileSync(join(bin, "pantool"), marked(join(f.root, "other-root")), { mode: 0o755 });
+	writeFileSync(join(bin, "notes"), `#!/bin/sh\nexec '${join(f.root, "versions")}' "$@"\n`);
+	symlinkSync(join(bin, "pankit"), join(bin, "pankit-link"));
+	const candidate = f.prefix("0.6.2");
+	f.node(candidate);
+	mkdirSync(join(candidate, suffix, "dist/cli"), { recursive: true });
+	writeFileSync(join(candidate, suffix, "dist/cli/index.js"), 'console.log("0.6.2");');
+	const activated = f.run("activate", candidate, f.record.launcher, "latest", "-", "0", "0");
+	assert.equal(activated.status, 0, activated.stderr);
+	assert.match(activated.stdout, /removed .*\/bin\/pankit, a launcher this version does not ship/);
+	assert.deepEqual(readdirSync(bin).sort(), ["notes", "pancode", "pankit-link", "pantool"]);
+});
+
 test("probe accepts a kept prefix only when its CLI passes the --version check activation runs", {
 	skip: process.platform === "win32",
 }, (t) => {
