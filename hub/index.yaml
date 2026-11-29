@@ -10,7 +10,7 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: 0d297289260ca0e1936596cc24942333309ef6ed19c617aaf911de265a90e890
+    sha256: 953798a6b2abc4abc88e3cda89eb5da6d34a7a36ed467460c45f7f0aac763d5d
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
