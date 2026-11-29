@@ -307,12 +307,19 @@ function checkCiScripts(): void {
 		})
 	)
 		fail("ci-scripts", "publish holds read-only contents and actions plus the OIDC identity for npm and attestations");
-	// The one install allowed is the pinned npm CLI that `npm dist-tag` needs under trusted publishing.
-	const releaseSteps = JSON.stringify([tested?.steps, publish?.steps]).replace(
-		/npm install --global npm@\d+\.\d+\.\d+"/gu,
-		"",
-	);
-	if (/pnpm|npm (?:install|pack|ci)\b|build\.mjs/u.test(releaseSteps))
+	// The one install allowed is a single publish step running the pinned npm CLI that `npm dist-tag` needs.
+	const pinnedNpmInstall = /^npm install --global npm@\d+\.\d+\.\d+$/u;
+	const publishSteps = publish?.steps ?? [];
+	const pinnedIndex = publishSteps.findIndex((step) => typeof step.run === "string" && pinnedNpmInstall.test(step.run));
+	const checkedPublishSteps =
+		pinnedIndex >= 0
+			? publishSteps.map((step, index) => {
+					if (index !== pinnedIndex) return step;
+					const { run: _run, ...rest } = step;
+					return rest;
+				})
+			: publishSteps;
+	if (/pnpm|npm (?:install|pack|ci)\b|build\.mjs/u.test(JSON.stringify([tested?.steps, checkedPublishSteps])))
 		fail("ci-scripts", "a release ships the files the push run tested; it installs and builds nothing");
 	if (/NPM_TOKEN|NODE_AUTH_TOKEN/u.test(readRoot(".github/workflows/ci.yml")))
 		fail("ci-scripts", "npm is published through trusted publishing; no workflow holds an npm token");

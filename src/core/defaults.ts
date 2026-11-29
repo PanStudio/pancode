@@ -445,8 +445,8 @@ interface GitIntegrationSettings {
 
 export type GitCommitAuthorSetting = "auto" | "human";
 
-/** The release the hub-index workflow publishes signing.json, index.envelope.json and index.yaml to. */
-const DEFAULT_HUB_INDEX_URL = "https://github.com/PanStudio/pancode/releases/download/hub-index/";
+/** The gh-pages path the hub-index workflow publishes signing.json, index.envelope.json and index.yaml to. */
+const DEFAULT_HUB_INDEX_URL = "https://pancode.dev/hub-index/";
 
 export type DelegationToolGovernance = "pancode-policy" | "agent-managed" | "deny-all";
 
@@ -1008,7 +1008,7 @@ interface IntegrationsSettings {
 		remote: string | null;
 		confirmedRemote: string | null;
 		sync: boolean;
-		/** Base URL of the signed hub index release; "" turns remote index refresh off. */
+		/** Base URL of the signed hub index; "" turns remote index refresh off. */
 		index: string;
 		/** Admit explicitly imported foreign skills/prompts at either scope; loose compatibility roots stay inactive. */
 		trustProjectImports: boolean;

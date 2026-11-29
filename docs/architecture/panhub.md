@@ -45,7 +45,7 @@ The bundled index is trusted because it ships inside the published npm package. 
 ### Keys
 
 - **The root key.** Its private half is held offline by the maintainer. Its public half is compiled into PanCode as a base64 raw Ed25519 key in `HUB_ROOT_PUBLIC_KEYS`. The root signs only key certificates, issued with `node scripts/hub-root.mjs certify`.
-- **CI signing keys.** A key certificate names the keys allowed to sign the index. The CI key exists only as the `HUB_SIGNING_KEY` secret of the protected `hub-signing` GitHub environment.
+- **CI signing keys.** A key certificate names the keys allowed to sign the index. The CI key exists only as the `HUB_SIGNING_KEY` secret of the protected `hub-signing` GitHub environment, which requires the owner as reviewer, admits only `v[0-9][0-9][0-9]*` and `main`, and also holds `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` for `pancode-agent`.
 - **The key certificate** is tracked at `hub/keys/signing.json` and checked with `node scripts/hub-root.mjs verify --certificate hub/keys/signing.json`.
 
 A key id is the first 16 hex characters of the SHA-256 of the raw 32-byte public key.
@@ -69,17 +69,17 @@ A signature covers the bytes `payloadType`, a newline, then the decoded payload.
 
 ### Publication
 
-The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on` (it is off in this build, which compiles no root key). It treats the checked-out tree as data: it runs `pnpm hub:check`, signs `hub/index.yaml` with `node scripts/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and uploads the three assets to the `hub-index` GitHub release:
+The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on` (it is off in this build, which compiles no root key). It treats the checked-out tree as data across two jobs: `check` installs dependencies with no secrets and runs `pnpm hub:check`; `publish` runs in the protected `hub-signing` environment with no dependency install, signs `hub/index.yaml` with `node scripts/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and commits the three files under `/hub-index/` on `gh-pages` in one commit (pushed with the `pancode-agent` GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
 
-| Asset | Content |
+| File | Content |
 | --- | --- |
 | `signing.json` | The key certificate |
 | `index.yaml` | The index |
-| `index.envelope.json` | The index statement, uploaded last so a client reading mid-upload sees a hash mismatch and refuses |
+| `index.envelope.json` | The index statement, committed with the certificate and index so Pages publishes a matching triple |
 
 ### What a client accepts
 
-`refreshRemoteIndex` reads `integrations.hub.index` (default `https://github.com/PanStudio/pancode/releases/download/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no root key it stops at `no-root-key`. Otherwise it fetches the three assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
+`refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no root key it stops at `no-root-key`. Otherwise it fetches the three assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
 
 1. The certificate carries at least one valid signature by a compiled root key; signatures by other keys are ignored, so a root rotation can dual-sign (`bad-root-signature`).
 2. The certificate sequence is not lower than the one kept (`certificate-rollback`).

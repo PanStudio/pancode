@@ -205,9 +205,10 @@ function promoteMain(release, remote) {
 }
 
 /**
- * gh-pages holds the website and `channel/<latest|beta>`, one line each naming a version. A stable release
- * replaces the site and moves both channels, since it is newer than every pre-release before it; a
- * pre-release moves only `channel/beta` and leaves the site as it is.
+ * gh-pages holds the website, `channel/<latest|beta>` (one line each naming a version) and `hub-index/`
+ * (the signed hub index hub-index.yml publishes). A stable release replaces the site, keeps `hub-index/`
+ * and moves both channels, since it is newer than every pre-release before it; a pre-release moves only
+ * `channel/beta` and leaves the site and `hub-index/` as they are.
  */
 function deployPages(release, directory, remote) {
 	const scratch = mkdtempSync(join(tmpdir(), "pancode-pages-"));
@@ -221,7 +222,7 @@ function deployPages(release, directory, remote) {
 		const stable = release.channel === "latest";
 		if (stable) {
 			for (const name of readdirSync(scratch))
-				if (name !== ".git") rmSync(join(scratch, name), { recursive: true, force: true });
+				if (name !== ".git" && name !== "hub-index") rmSync(join(scratch, name), { recursive: true, force: true });
 			cpSync(join(directory, "site"), scratch, { recursive: true });
 		}
 		mkdirSync(join(scratch, "channel"), { recursive: true });
