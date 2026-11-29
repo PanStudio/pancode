@@ -8,6 +8,7 @@ import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
 import { motionEnabled } from "../../core/terminal-preferences.js";
+import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextState } from "../../domains/context/index.js";
 import type { TaskMemoryOperatorStatus } from "../../domains/memory/index.js";
@@ -517,7 +518,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 	refresh();
 	const resolveBranch = deps.resolveCurrentBranch ?? getCurrentBranch;
-	void resolveBranch(process.cwd()).then((name) => {
+	// Starting a Git child blocks for milliseconds in a large process; it starts in a loop turn of its own, not the one composing.
+	const branchCwd = process.cwd();
+	void runInOwnTurn(() => (disposed ? null : resolveBranch(branchCwd))).then((name) => {
 		if (disposed) return;
 		if (name === null) return;
 		branchSlot = name;
