@@ -4,7 +4,7 @@ import { defineCommandSpec, type LeafFlagsSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["session"],
-	summary: "list, attach, inspect, export, fork, compact, rename, remove or terminate sessions",
+	summary: "list, attach, inspect, export, list prompts, fork, compact, rename, remove or terminate sessions",
 	hidden: false,
 });
 
