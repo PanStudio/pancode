@@ -5,6 +5,7 @@ import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
+import { StringEnum } from "../engine/ai.js";
 import {
 	applyEditsToNormalizedContent,
 	type Edit,
@@ -15,6 +16,14 @@ import {
 } from "./edit-diff.js";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
+import {
+	CELL_OPERATIONS,
+	editNotebook,
+	isNotebookPath,
+	NOTEBOOK_CELL_TYPES,
+	NOTEBOOK_MAX_BYTES,
+	readCellOperations,
+} from "./notebook-edit.js";
 import { resolveMutationTarget } from "./path-utils.js";
 import { hookLandingRefusal, publishTargetAdmission } from "./tool-landing.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
@@ -113,6 +122,18 @@ function parseEditEntry(value: unknown): Edit | null {
 	return { oldText, newText };
 }
 
+const cellOperationSchema = Type.Object({
+	op: StringEnum(CELL_OPERATIONS),
+	cell: Type.Union([Type.Integer(), Type.String()], {
+		description: "Cell number as read shows it, or its id; insert goes after it, 0 at the top.",
+	}),
+	source: Type.Optional(Type.String({ description: "Whole cell source." })),
+	type: Type.Optional(StringEnum(NOTEBOOK_CELL_TYPES, { description: "Default code on insert." })),
+});
+
+const CELLS_SHAPE_REFUSAL =
+	'edit: nothing changed. cells must be an array of objects: [{"op":"replace"|"insert"|"delete","cell":<number as read shows it, or the cell id>,"source":"<whole cell source>","type":"code"|"markdown"|"raw"}]. Example: {"path":"lab.ipynb","cells":[{"op":"insert","cell":3,"source":"df.describe()"}]}.';
+
 function parseEditsArray(value: unknown): Edit[] | null {
 	if (!Array.isArray(value)) return null;
 	const edits = value.map(parseEditEntry);
@@ -157,9 +178,10 @@ function prepareEditArguments(args: Record<string, unknown>): Record<string, unk
 	if (!args || typeof args !== "object" || Array.isArray(args)) return args;
 	const next: Record<string, unknown> = { ...args };
 	if (next[UNREADABLE_EDITS] === true) return next;
-	if (typeof next.edits === "string") {
+	for (const key of ["edits", "cells"] as const) {
+		if (typeof next[key] !== "string") continue;
 		try {
-			next.edits = JSON.parse(next.edits) as unknown;
+			next[key] = JSON.parse(next[key]) as unknown;
 		} catch {
 			// Not JSON: refused below with the shape, never repaired.
 		}
@@ -184,10 +206,11 @@ function prepareEditArguments(args: Record<string, unknown>): Record<string, unk
 export const editTool: ToolSpec = {
 	name: ToolNames.Edit,
 	description:
-		"Edit one file with exact text replacements. Each oldText must match a unique region of the original file; matching tries exact text first, then quote/dash/NFKC and trailing-space normalization, then indentation relaxation. Several non-overlapping edits to one file go in one call. Files above 1 MiB require exact matches and skip diffs to bound allocation. Refuses NUL bytes, invalid UTF-8, and mixed or bare-CR line endings. LF replacement text adopts the file's LF or CRLF endings; the UTF-8 BOM is preserved. Publishes atomically through symlinks with mode bits preserved. External writers are not locked; the last rename wins. Returned file identities describe publication, not a precondition on an earlier model read.",
+		"Edit one file with exact text replacements. Each oldText must match a unique region of the original file; matching tries exact text first, then quote/dash/NFKC and trailing-space normalization, then indentation relaxation. Several non-overlapping edits to one file go in one call. Files above 1 MiB require exact matches and skip diffs to bound allocation. Refuses NUL bytes, invalid UTF-8, and mixed or bare-CR line endings. LF replacement text adopts the file's LF or CRLF endings; the UTF-8 BOM is preserved. On a .ipynb notebook oldText matches cell source as read shows it, cells replaces, inserts or deletes whole cells, and a changed code cell loses its stale outputs. Publishes atomically through symlinks with mode bits preserved. External writers are not locked; the last rename wins. Returned file identities describe publication, not a precondition on an earlier model read.",
 	parameters: Type.Object({
 		path: Type.String({ description: "File path (relative or absolute)." }),
-		edits: Type.Array(editEntrySchema, { description: "One or more targeted replacements." }),
+		edits: Type.Optional(Type.Array(editEntrySchema, { description: "One or more targeted replacements." })),
+		cells: Type.Optional(Type.Array(cellOperationSchema, { description: "Notebook cell changes." })),
 	}),
 	baseActionClass: "write",
 	executionMode: "sequential",
@@ -198,10 +221,15 @@ export const editTool: ToolSpec = {
 		const args = prepareEditArguments(rawArgs);
 		const pathArg = typeof args.path === "string" ? args.path : null;
 		if (!pathArg) return { kind: "error", message: "edit: missing path argument" };
-		const edits = parseEditsArray(args.edits);
-		if (args[UNREADABLE_EDITS] === true || !edits || edits.length === 0) {
-			return { kind: "error", message: EDITS_SHAPE_REFUSAL };
+		const edits = args.edits === undefined ? [] : parseEditsArray(args.edits);
+		if (args[UNREADABLE_EDITS] === true || !edits) return { kind: "error", message: EDITS_SHAPE_REFUSAL };
+		const cells = args.cells === undefined ? [] : readCellOperations(args.cells);
+		if (!cells) return { kind: "error", message: CELLS_SHAPE_REFUSAL };
+		const notebook = isNotebookPath(pathArg);
+		if (cells.length > 0 && !notebook) {
+			return { kind: "error", message: "edit: nothing changed. cells applies to a Jupyter notebook (.ipynb); use edits." };
 		}
+		if (edits.length === 0 && cells.length === 0) return { kind: "error", message: EDITS_SHAPE_REFUSAL };
 		const { path: filePath, physical } = resolveMutationTarget(pathArg);
 		const moved = hookLandingRefusal("edit", options?.hookLanding, filePath);
 		if (moved !== null) return { kind: "error", message: moved };
@@ -213,6 +241,9 @@ export const editTool: ToolSpec = {
 				async () => {
 					const info = await stat(filePath);
 					if (!info.isFile()) throw new Error("Refusing directory or non-file target");
+					if (notebook && info.size > NOTEBOOK_MAX_BYTES) {
+						throw new Error(`notebook is above the ${NOTEBOOK_MAX_BYTES / 1024 / 1024} MiB parse limit`);
+					}
 					const bytes = await readFile(filePath);
 					const originalEnding = await classifyEndings(bytes);
 					let rawContent: string;
@@ -224,7 +255,13 @@ export const editTool: ToolSpec = {
 					const { bom, text: content } = stripBom(rawContent);
 					let finalContent: string;
 					let diff: ReturnType<typeof generateDiffString> | undefined;
-					if (bytes.length > DIFF_LIMIT) {
+					let summary = `${edits.length} replacement(s)`;
+					if (notebook) {
+						const result = editNotebook(normalizeToLF(content), edits, cells, pathArg);
+						finalContent = bom + restoreLineEndings(result.content, originalEnding);
+						diff = result.diff;
+						summary = result.summary;
+					} else if (bytes.length > DIFF_LIMIT) {
 						finalContent = bom + applyLargeExactEdits(content, edits, originalEnding);
 					} else {
 						const applied = applyEditsToNormalizedContent(normalizeToLF(content), edits, pathArg);
@@ -243,7 +280,9 @@ export const editTool: ToolSpec = {
 					// every agent sees at exactly the moment it matters.
 					return {
 						kind: "ok",
-						output: `edited ${pathArg}: ${edits.length} replacement(s). Validate now: rerun the failing test or verify; navigation tools do not validate edits.${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
+						output: `edited ${pathArg}: ${summary}. Validate now: ${
+							notebook ? "run the notebook" : "rerun the failing test or verify"
+						}; navigation tools do not validate edits.${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
 						details: {
 							file: { before: file.before, after: file.after },
 							diff: diff?.diff,

@@ -188,7 +188,8 @@ describe("gateway in the session prompt", () => {
 			// 13,646: the product name PanCode is three bytes longer than the old name in six tool descriptions.
 			// 13,962: bash and verify declare unsandboxed_reason, the operator-shown reason an escape now requires (sandbox D9).
 			// 13,966: dispatch names its route field connection, four bytes longer than target.
-			ok(total <= 13_966, `ten attached tools must stay within 13,966 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+			// 14,621: edit takes notebook cell operations (lead23 APPROVE 2026-11-29 18:17Z), instead of a new tool.
+			ok(total <= 14_621, `ten attached tools must stay within 14,621 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 			const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 			ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 			doesNotMatch(
