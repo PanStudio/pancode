@@ -63,24 +63,29 @@ const httpModules = new Map([
 	// A file preview withholds what the engine treats as secret, content checks included.
 	["src/core/sandbox/secret-files.ts", new Set(["isSecretPath"])],
 ]);
-// The read-model DTO schemas and types cross into the browser contract through wire-shims (#434). dto.ts keeps a
-// typebox-only value-import closure, which the closure test below holds for the whole contract directory.
-const wireDtoNames = new Set([
-	"CacheReportV1",
-	"CallFilter",
-	"CostReportV1",
-	"ExplanationV1",
-	"Quantity",
-	"RunEvidenceV1",
-	"RunTelemetryV1",
-	"RunTimelineEntry",
-	"SessionTelemetryV1",
-	"TelemetryUpdateV1",
-	"TimelineEntry",
-	"CallFilterSchema",
-	"FactRefSchema",
-	"parseFactRef",
-	"TELEMETRY_DTO_SCHEMAS",
+// The read-model DTO schemas and types cross into the browser contract through wire-shims (#434). dto.ts and its
+// leaf modules keep a typebox-only value-import closure, which the closure test below holds for the whole contract
+// directory.
+const wireDtoModules = new Map([
+	[
+		"src/core/telemetry/dto.ts",
+		new Set([
+			"CacheReportV1",
+			"CallFilter",
+			"CostReportV1",
+			"ExplanationV1",
+			"RunEvidenceV1",
+			"RunTelemetryV1",
+			"RunTimelineEntry",
+			"SessionTelemetryV1",
+			"TelemetryUpdateV1",
+			"TimelineEntry",
+			"CallFilterSchema",
+			"TELEMETRY_DTO_SCHEMAS",
+		]),
+	],
+	["src/core/telemetry/dto-quantities.ts", new Set(["FactRefSchema", "Quantity"])],
+	["src/core/telemetry/dto-refs.ts", new Set(["parseFactRef"])],
 ]);
 const adapters = new Set([
 	"src/domains/interop/index.ts",
@@ -228,7 +233,7 @@ function violations(file: string, source: string): string[] {
 					["src/core/telemetry/live-events.ts", new Set(["ContextActivityPayload"])],
 				]);
 				const contextTypes = sharedContextTypes.get(rootTarget);
-				const dtoNames = rootTarget === "src/core/telemetry/dto.ts" ? wireDtoNames : undefined;
+				const dtoNames = wireDtoModules.get(rootTarget);
 				if (
 					!(
 						(acpWireTypes.includes(rootTarget) && names.every((symbol) => symbol === "*")) ||
