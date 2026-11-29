@@ -2475,6 +2475,152 @@ describe("Pi TUI compatibility", () => {
 		strictEqual(build(true), expected, "coldTail skips empty entries' zero row height and matches the eager frame");
 	});
 
+	it("joins a deferred cold tail on layout change, full render, and post-ready invalidation", () => {
+		const startSession = (deferRelayout: boolean, columns: number, rows: number) => {
+			const terminal = new RenderingTerminal();
+			terminal.columns = columns;
+			terminal.rows = rows;
+			const tui = new TuiAltScreen(terminal);
+			const idle: Array<() => boolean> = [];
+			const panel = createChatPanel({
+				now: () => 0,
+				getTerminalRows: () => terminal.rows,
+				copyMarks: true,
+				deferRelayout,
+				scheduleIdle: (step) => idle.push(step),
+			});
+			for (let turn = 0; turn < 120; turn += 1) {
+				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(6)}END`;
+				panel.appendUser(`Question ${turn}`);
+				streamAnswer(panel, text);
+				settleAnswer(panel, text);
+			}
+			const root = buildLayout(
+				{
+					banner: new Text("banner", 0, 0),
+					chat: panel,
+					editor: new Text("editor", 0, 0),
+					footer: new Text("footer", 0, 0),
+				},
+				{ mode: "fullscreen" },
+			);
+			ok(root instanceof VStack);
+			const scroll = root.children[0];
+			ok(scroll instanceof ScrollView);
+			tui.setLayoutRoot(root);
+			tui.start();
+			tui.renderNow(true);
+			const screen = () => tui.getScreenLines().map(stripTerminalSequences).join("\n");
+			const drain = (): void => {
+				for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
+			};
+			return { terminal, tui, panel, scroll, screen, drain };
+		};
+
+		// 1. Widening + growing the terminal before idle finishes must fill the full screen instead of leaving blank top rows.
+		const eagerResize = startSession(false, 60, 24);
+		eagerResize.terminal.columns = 180;
+		eagerResize.terminal.rows = 48;
+		eagerResize.tui.renderNow(true);
+		const expectedResized = eagerResize.screen();
+		eagerResize.tui.stop();
+
+		const coldResize = startSession(true, 60, 24);
+		try {
+			coldResize.terminal.columns = 180;
+			coldResize.terminal.rows = 48;
+			coldResize.tui.renderNow(true);
+			strictEqual(coldResize.screen(), expectedResized, "resizing before idle fills the wider/taller screen");
+		} finally {
+			coldResize.tui.stop();
+		}
+
+		// 2. Full-transcript render(width) (without a viewport) before idle finishes must return the entire history.
+		const coldFull = startSession(true, 100, 30);
+		try {
+			const lines = coldFull.panel.render(100).map(stripTerminalSequences);
+			ok(
+				lines.some((line) => line.includes("Row-0000")),
+				"panel.render(width) before idle includes the start of history",
+			);
+		} finally {
+			coldFull.tui.stop();
+		}
+
+		// 3. Invalidating an entry inside the deferred cold range after idle completes (ready=true) and before the swap frame.
+		const terminal = new RenderingTerminal();
+		terminal.columns = 100;
+		terminal.rows = 30;
+		const tui = new TuiAltScreen(terminal);
+		const idle: Array<() => boolean> = [];
+		const panel = createChatPanel({
+			now: () => 0,
+			getTerminalRows: () => terminal.rows,
+			copyMarks: true,
+			deferRelayout: true,
+			scheduleIdle: (step) => idle.push(step),
+		});
+		panel.appendUser("Question 0");
+		streamAnswer(panel, "Row-0000 start");
+		settleAnswer(panel, "Row-0000 start");
+		panel.applyEvent({
+			type: "tool_execution_start",
+			toolCallId: "call-early",
+			toolName: "read",
+			args: { path: "a.ts" },
+		} as never);
+		panel.applyEvent({
+			type: "tool_execution_end",
+			toolCallId: "call-early",
+			toolName: "read",
+			result: "ok",
+			isError: false,
+			durationMs: 5,
+		} as never);
+		for (let turn = 1; turn < 120; turn += 1) {
+			const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(5)}END`;
+			panel.appendUser(`Question ${turn}`);
+			streamAnswer(panel, text);
+			settleAnswer(panel, text);
+		}
+		const root = buildLayout(
+			{
+				banner: new Text("banner", 0, 0),
+				chat: panel,
+				editor: new Text("editor", 0, 0),
+				footer: new Text("footer", 0, 0),
+			},
+			{ mode: "fullscreen" },
+		);
+		ok(root instanceof VStack);
+		const scroll = root.children[0];
+		ok(scroll instanceof ScrollView);
+		tui.setLayoutRoot(root);
+		tui.start();
+		try {
+			tui.renderNow(true);
+			// Drain idle so relayout.ready becomes true while COLD_KEY is still in runs.list.
+			for (let step = idle[0]; step !== undefined; step = idle[0]) if (!step()) idle.shift();
+			// Mutate an entry inside [0, tail) before the swap frame runs, splitting the COLD_KEY run.
+			ok(panel.markToolReplayed, "panel exposes markToolReplayed");
+			panel.markToolReplayed("call-early");
+			tui.renderNow(true);
+			const fullLines = panel.render(100).map(stripTerminalSequences);
+			ok(
+				fullLines.some((line) => line.includes("Row-0000")),
+				"post-ready invalidation inside the cold range still joins earlier history on the swap frame",
+			);
+			scroll.scrollTo(0, { disableFollow: true });
+			tui.renderNow(true);
+			ok(
+				/Row-0000/u.test(tui.getScreenLines().map(stripTerminalSequences).join("\n")),
+				"scrolling to top reaches Row-0000",
+			);
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("renders every entry in a regular-mode first frame, where history above the screen is terminal scrollback", () => {
 		const fill = () => {
 			const rendered: number[] = [];

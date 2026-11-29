@@ -96,27 +96,24 @@ export function createChatFrame(scope: ChatPanelScope) {
 			liveReplayBlocks.delete(live);
 			scope.dirty = true;
 		}
-		// History a first layout left for idle steps is laid out at once when the transcript changes or the reader
-		// scrolls toward it, and the viewport stays on its rows.
+		// History a first layout left for idle steps is laid out at once when the transcript or layout changes, a
+		// full-transcript render is asked for, the reader scrolls toward it, or a cold run splits after idle finished.
+		const layoutChanged =
+			cachedWidth !== width || cachedTerminalRows !== terminalRows || cachedDetail !== detail || cachedDay !== day;
 		let holdViewport = false;
 		if (
 			scope.relayout?.cold === true &&
-			!scope.relayout.ready &&
-			(scope.dirty || (viewport !== undefined && viewport.fromEnd > 0))
+			(layoutChanged ||
+				(!scope.relayout.ready
+					? scope.dirty || viewport === undefined || viewport.fromEnd > 0
+					: runs.list.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run))))
 		) {
 			scope.relayout = null;
-			runs.replace(runs.list.filter((run) => run.key !== COLD_KEY));
+			runs.replace(layoutChanged ? [] : runs.list.filter((run) => run.key !== COLD_KEY));
 			scope.dirty = true;
 			holdViewport = true;
 		}
-		if (
-			!scope.dirty &&
-			cachedWidth === width &&
-			cachedTerminalRows === terminalRows &&
-			cachedDetail === detail &&
-			cachedTick === tick &&
-			cachedDay === day
-		) {
+		if (!scope.dirty && !layoutChanged && cachedTick === tick) {
 			options.onRenderMetrics?.({
 				durationMs: performance.now() - startedAt,
 				cacheHit: true,
@@ -167,7 +164,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 			freshTo = window.hi;
 			runs.splitAt(freshFrom);
 			runs.splitAt(freshTo);
-			startRelayout(runs.list.some((run) => run.key === COLD_KEY));
+			startRelayout(false);
 		} else if (scope.relayout?.ready === true || holdViewport) {
 			// The swap: every row above the viewport takes its new layout at once.
 			anchor = around().anchor;
