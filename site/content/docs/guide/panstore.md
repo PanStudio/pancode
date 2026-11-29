@@ -13,7 +13,7 @@ A tag is a named container, classed input, output, cache or archive. A blob is a
 ```sh
 pancode store put results out/summary.parquet --note "baseline run"
 pancode store tags
-pancode store ls results
+pancode store list results
 pancode store stat results:summary.parquet
 ```
 

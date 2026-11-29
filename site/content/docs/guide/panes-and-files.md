@@ -12,7 +12,7 @@ After an npm or bun install, add the pane host yourself. The file browser is a s
 
 ```sh
 pancode panes install
-pancode tools install yazi
+pancode programs install yazi
 ```
 
 To join a Herdr session of your own as a guest, open a pane in your project, then run:

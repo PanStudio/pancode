@@ -14,7 +14,7 @@ A useful sequence is **inspect → change → verify → review**. Inspect the a
 
 Unconfined yolo is the skip-permissions mode for a container or another disposable environment. Commands run unsandboxed as you, and only a short floor, your project rules, and the run's ceilings block. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. See [the containment tutorial](/tutorials/let-it-work-with-containment-and-rewind.html).
 
-When a card reaches you, read the command and its working directory before approving it. A card nobody answers within `safety.unattendedAfterSeconds` (300 by default) is denied and the turn continues. In the terminal, a shell approval card also shows an **Effect** line that says in plain words what the command would do. It is a reading aid; admission does not depend on it.
+When a card reaches you, read the command and its working directory before approving it. A card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied and the turn continues. In the terminal, a shell approval card also shows an **Effect** line that says in plain words what the command would do. It is a reading aid; admission does not depend on it.
 
 Asking for a plan or saying “do not edit” guides the task; it does not establish a technical read-only boundary. Use the explicit tool restrictions or read-only dispatch options when you need that boundary.
 

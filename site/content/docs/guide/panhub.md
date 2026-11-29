@@ -29,11 +29,11 @@ Then activate it in the terminal:
 
 A file such as `.pancode/prompts/bugfix.md` runs as `/bugfix`. A `SKILL.md` with a `description` in `.pancode/skills/<name>/` loads with `/skill <name>`. Prompts and skills that Claude Code, Codex or OpenCode keep in your home folder are found without copying; copies inside a project wait until you trust them.
 
-Move your prompts, skills and settings to another machine with a share archive:
+Move your prompts, skills and settings to another machine with an archive:
 
 ```sh
-pancode share export --out project.pancode-share.json --project
-pancode share import project.pancode-share.json --dry-run
+pancode archive export --out project.pancode-share.json --project
+pancode archive import project.pancode-share.json --dry-run
 ```
 
 ## Command reference

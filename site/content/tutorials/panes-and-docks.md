@@ -6,7 +6,7 @@ Bare `pancode` in an interactive terminal opens its own private pane host, with 
 
 ::: needs
 - The pane host. The installer provisions it and a launch after an upgrade installs the new pin. After an npm or bun install, or when the installer could not fetch it, run `pancode panes install`; until then PanCode starts in the plain terminal and says so once.
-- Yazi for the files dock: `pancode tools install yazi`.
+- Yazi for the files dock: `pancode programs install yazi`.
 :::
 
 ## Turn panes on

@@ -54,7 +54,7 @@ In `/settings`, under **Context and memory**, then **Proactive memory**, **Memor
 ### Capture more when you need it
 
 ```sh
-pancode telemetry consent --workspace <dir>
+pancode telemetry consent --project <dir>
 ```
 
 With `telemetry.mode: research`, consent for that workspace, and `telemetry.research.content` on, PanCode also records memory traces in the session's journal. This stores redacted content, so use a repository you may study.
