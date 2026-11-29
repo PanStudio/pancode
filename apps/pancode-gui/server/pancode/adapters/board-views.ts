@@ -7,7 +7,7 @@
  */
 import { open, stat } from "node:fs/promises";
 import { extname } from "node:path";
-import { inspectCsv } from "@pancode/scidata";
+import { inspectCsv, inspectXlsx } from "@pancode/scidata";
 import { boardFailureDocument } from "../../../../../src/core/views/board-source.js";
 import { type BoardViewDocument, validateBoardView } from "../../../../../src/core/views/board-view.js";
 import { resolvePancodeDirs } from "../../../../../src/core/xdg.js";
@@ -186,7 +186,8 @@ function clipCell(value: string): string {
 
 /**
  * The first rows of dataset `index` in the session's board facts (the Data view's `d<index>` row), with the column
- * types and null counts the session's profile recorded. Reads at most DATASET_PREVIEW_LIMITS rows, never the file.
+ * types and null counts the session's profile recorded. CSV and TSV through the data tool's reader, the first sheet
+ * of an .xlsx workbook through scidata's workbook reader; at most DATASET_PREVIEW_LIMITS rows, never the file.
  */
 export async function previewBoardDataset(session: BoardSession, index: number): Promise<DatasetPreview> {
 	const file = boardFactsFile(session.sessionId);
@@ -196,20 +197,22 @@ export async function previewBoardDataset(session: BoardSession, index: number):
 	const found = await resolveWorkspaceFile(session.cwd, dataset.path);
 	if ("status" in found) return found;
 	const extension = extname(found.path).toLowerCase();
-	if (extension !== ".csv" && extension !== ".tsv")
+	if (extension !== ".csv" && extension !== ".tsv" && extension !== ".xlsx")
 		return {
 			status: "unsupported",
 			path: found.path,
-			reason: `The board previews CSV and TSV files; this is ${extension.slice(1) || "a file without an extension"}.`,
+			reason: `The board previews CSV, TSV and XLSX files; this is ${extension.slice(1) || "a file without an extension"}.`,
 		};
-	const format = extension === ".tsv" ? "tsv" : "csv";
-	const read = await inspectCsv(found.real, {
-		format,
+	const format = extension === ".xlsx" ? "xlsx" : extension === ".tsv" ? "tsv" : "csv";
+	const bounds = {
 		maxRows: DATASET_PREVIEW_LIMITS.rows,
 		sampleRows: DATASET_PREVIEW_LIMITS.rows,
-		highWaterMark: 16 * 1024,
 		signal: AbortSignal.timeout(PREVIEW_READ_MS),
-	});
+	};
+	const read =
+		format === "xlsx"
+			? await inspectXlsx(found.real, bounds)
+			: await inspectCsv(found.real, { format, highWaterMark: 16 * 1024, ...bounds });
 	if (!read.ok) return { status: "unreadable", path: found.path, reason: read.message.slice(0, 400) };
 	const names = read.header ?? read.columns.map((column) => column.name);
 	const shown = names.slice(0, DATASET_PREVIEW_LIMITS.columns);
@@ -219,6 +222,7 @@ export async function previewBoardDataset(session: BoardSession, index: number):
 		status: "table",
 		path: found.path,
 		format,
+		...("sheet" in read ? { sheet: read.sheet.slice(0, 200) } : {}),
 		columns: shown.map((name, column) => {
 			const profiled = profile?.columns[column];
 			return {
@@ -230,7 +234,7 @@ export async function previewBoardDataset(session: BoardSession, index: number):
 		rows: read.sample.map((row) =>
 			shown.map((_, column) => {
 				const value = row[column];
-				return value === undefined ? null : clipCell(value);
+				return value == null ? null : clipCell(value);
 			}),
 		),
 		...(profile !== undefined ? { rowsTotal: profile.rows } : read.rowCount !== null ? { rowsTotal: read.rowCount } : {}),
