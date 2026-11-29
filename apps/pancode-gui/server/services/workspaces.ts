@@ -27,6 +27,8 @@ const RECENT_LIMIT = 40;
 /** Task opens, `@` completions and history reads each look a workspace up; a burst of them shares one merged list. */
 const LIST_REUSE_MS = 2_000;
 const workspaceId = (path: string) => createHash("sha256").update(path).digest("hex").slice(0, 32);
+const invalidWorkspacesMessage = (file: string) =>
+	`Recent workspace state in ${file} is invalid. Stop any running PanCode desktop app, delete ${file}, then start PanCode again.`;
 /**
  * A workspace is a canonical directory, the same identity the terminal interface and the session ledger use.
  * The recents file only remembers what this app opened; the ledger remembers every project any interface
@@ -142,7 +144,8 @@ export class WorkspaceService {
 	}
 	private async mergeList(): Promise<Workspace[]> {
 		const value = await this.files.read("workspaces");
-		if (!Value.Check(Workspaces, value)) throw new AppProblem("unavailable", "Recent workspace state is invalid.");
+		if (!Value.Check(Workspaces, value))
+			throw new AppProblem("unavailable", invalidWorkspacesMessage(await this.files.filePath("workspaces")));
 		const merged = new Map<string, Workspace>();
 		for (const row of [...value, ...(await this.fromLedger())]) {
 			const known = merged.get(row.id);
@@ -194,8 +197,8 @@ export class WorkspaceService {
 			name: basename(canonical) || canonical,
 			openedAt: new Date().toISOString(),
 		};
-		const opened = await this.files.update("workspaces", (current) => {
-			if (!Value.Check(Workspaces, current)) throw new AppProblem("unavailable", "Recent workspace state is invalid.");
+		const opened = await this.files.update("workspaces", (current, file) => {
+			if (!Value.Check(Workspaces, current)) throw new AppProblem("unavailable", invalidWorkspacesMessage(file));
 			return { value: [row, ...current.filter((item) => item.id !== row.id)].slice(0, RECENT_LIMIT), result: row };
 		});
 		this.invalidate();

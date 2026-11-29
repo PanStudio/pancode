@@ -2,14 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { routes } from "../contracts/routes.js";
 import { ChildrenFile } from "../server/acp/children-file.js";
-import { ownerIdentity } from "../server/pancode/http-shims.js";
+import { ownerIdentity, processBirthToken } from "../server/pancode/http-shims.js";
 import { childRunning } from "../server/process-policy.js";
+import { WorkspaceService } from "../server/services/workspaces.js";
 import { AppFiles } from "../server/state/files.js";
 import { json } from "./harness/app.js";
 import { processServer } from "./harness/process-server.js";
@@ -138,4 +139,195 @@ test("foreign-host ownership rows are never judged dead or reaped", async (t) =>
 	};
 	assert.equal(children.orphan({ ...base, ownerHost: `${identity.host}.other` }), false);
 	assert.equal(children.orphan({ ...base, ownerHost: identity.host }), true);
+});
+
+test("invalid 0.9.1 ownership rows refuse startup without signalling and name the file, pids, command and remedy", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const marker = "pancode-invalid-children-marker";
+	const sleeper = spawn(process.execPath, ["-e", `/* ${marker} */ setInterval(() => {}, 1000)`], { stdio: "ignore" });
+	t.after(() => {
+		sleeper.kill("SIGKILL");
+	});
+	assert.ok(sleeper.pid);
+	const state = join(home.path, "state");
+	const guiDir = join(state, "gui");
+	await mkdir(guiDir, { recursive: true });
+	const childrenPath = join(await realpath(guiDir), "children.json");
+	await writeFile(
+		childrenPath,
+		JSON.stringify([
+			{
+				ownerId: "legacy-server",
+				ownerPid: 999999999,
+				ownerBirthToken: "old-owner",
+				pid: sleeper.pid,
+				birthToken: processBirthToken(sleeper.pid),
+				sessionId: "legacy-session",
+				workspaceId: "legacy-workspace",
+			},
+		]),
+	);
+	await assert.rejects(processServer(home.env), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(childrenPath), message);
+		assert.ok(message.includes("no process was signalled"), message);
+		assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+		assert.ok(message.includes("pid 999999999"), message);
+		if (process.platform === "linux") assert.ok(message.includes(marker), message);
+		assert.ok(message.includes(`delete ${childrenPath}`), message);
+		assert.ok(message.includes("pancode acp"), message);
+		return true;
+	});
+	assert.equal(await childRunning(sleeper.pid), true);
+
+	// A mismatched birth token proves PID reuse: list the recorded pid, never the unrelated process's command.
+	const children = new ChildrenFile(new AppFiles(state));
+	await writeFile(
+		childrenPath,
+		JSON.stringify([
+			{
+				ownerId: "legacy-server",
+				ownerPid: 999999999,
+				ownerBirthToken: "old-owner",
+				pid: sleeper.pid,
+				birthToken: "mismatched-birth-token",
+				sessionId: "legacy-session",
+				workspaceId: "legacy-workspace",
+			},
+		]),
+	);
+	await assert.rejects(children.rows(), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(childrenPath), message);
+		assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+		assert.equal(message.includes(marker), false, message);
+		return true;
+	});
+
+	// Truncated JSON fails closed with the file path and remedy.
+	await writeFile(childrenPath, "{not-json");
+	await assert.rejects(children.rows(), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(childrenPath), message);
+		assert.ok(message.includes("no process was signalled"), message);
+		assert.ok(message.includes(`delete ${childrenPath}`), message);
+		return true;
+	});
+	assert.equal(await childRunning(sleeper.pid), true);
+});
+
+test("invalid 0.9.1 bakery lock claim and workspaces state name the absolute file path and remedy", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const marker = "pancode-invalid-lock-marker";
+	const sleeper = spawn(process.execPath, ["-e", `/* ${marker} */ setInterval(() => {}, 1000)`], { stdio: "ignore" });
+	t.after(() => {
+		sleeper.kill("SIGKILL");
+	});
+	assert.ok(sleeper.pid);
+	const state = join(home.path, "state");
+	const locksDir = join(state, "gui", "children.locks");
+	await mkdir(locksDir, { recursive: true });
+	const lockPath = join(await realpath(locksDir), "11111111-1111-4111-8111-111111111111.json");
+	await writeFile(
+		lockPath,
+		JSON.stringify({
+			id: "11111111-1111-4111-8111-111111111111",
+			pid: sleeper.pid,
+			birth: processBirthToken(sleeper.pid),
+			choosing: false,
+			ticket: 1,
+		}),
+	);
+	const files = new AppFiles(state);
+	await assert.rejects(
+		files.update("children", () => ({ value: [], result: undefined })),
+		(error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+			assert.ok(message.includes(lockPath), message);
+			assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+			if (process.platform === "linux") assert.ok(message.includes(marker), message);
+			assert.ok(message.includes(`delete ${lockPath}`), message);
+			return true;
+		},
+	);
+	assert.equal(await childRunning(sleeper.pid), true);
+	assert.ok((await stat(lockPath)).isFile());
+
+	const workspacesPath = join(await realpath(join(state, "gui")), "workspaces.json");
+	await writeFile(workspacesPath, JSON.stringify([{ bad: true }]));
+	const workspaces = new WorkspaceService(files);
+	await assert.rejects(workspaces.list(), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(workspacesPath), message);
+		assert.ok(message.includes(`delete ${workspacesPath}`), message);
+		return true;
+	});
+});
+
+test("invalid records never expose argv for null or pid-* birth tokens and redact verified commands", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const secretShort = "sk-test-123";
+	const secretLong = "sk-proj-1234567890abcdefghij";
+	const sleeper = spawn(process.execPath, ["-e", `/* ${secretShort} ${secretLong} */ setInterval(() => {}, 1000)`], {
+		stdio: "ignore",
+	});
+	t.after(() => {
+		sleeper.kill("SIGKILL");
+	});
+	assert.ok(sleeper.pid);
+	const state = join(home.path, "state");
+	const guiDir = join(state, "gui");
+	await mkdir(guiDir, { recursive: true });
+	const childrenPath = join(await realpath(guiDir), "children.json");
+	const children = new ChildrenFile(new AppFiles(state));
+
+	for (const birthToken of [null, `pid-${sleeper.pid}`]) {
+		await writeFile(
+			childrenPath,
+			JSON.stringify([
+				{
+					ownerId: "legacy-server",
+					ownerPid: 999999999,
+					ownerBirthToken: null,
+					pid: sleeper.pid,
+					birthToken,
+					sessionId: "legacy-session",
+					workspaceId: "legacy-workspace",
+				},
+			]),
+		);
+		await assert.rejects(children.rows(), (error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+			assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+			assert.equal(message.includes(secretShort), false, message);
+			assert.equal(message.includes(secretLong), false, message);
+			assert.equal(message.includes("setInterval"), false, message);
+			return true;
+		});
+	}
+
+	await writeFile(
+		childrenPath,
+		JSON.stringify([
+			{
+				ownerId: "legacy-server",
+				ownerPid: 999999999,
+				ownerBirthToken: null,
+				pid: sleeper.pid,
+				birthToken: processBirthToken(sleeper.pid),
+				sessionId: "legacy-session",
+				workspaceId: "legacy-workspace",
+			},
+		]),
+	);
+	await assert.rejects(children.rows(), (error: unknown) => {
+		const message = error instanceof Error ? error.message : String(error);
+		assert.ok(message.includes(`pid ${sleeper.pid}`), message);
+		assert.equal(message.includes(secretLong), false, message);
+		if (process.platform === "linux") assert.ok(message.includes("[redacted"), message);
+		return true;
+	});
 });

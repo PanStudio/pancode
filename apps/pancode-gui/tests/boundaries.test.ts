@@ -60,6 +60,8 @@ const httpModules = new Map([
 	["src/domains/safety/escape-scope.ts", new Set(["ESCAPE_SCOPE_OPTION_PREFIX"])],
 	// A file preview withholds the same secret names the agent's read tool and shell sandbox refuse.
 	["src/lib/secrets/secret-paths.ts", new Set(["WORKSPACE_SECRET_PATHS"])],
+	// Invalid-state recovery messages scrub verified /proc command lines through PanCode's redaction.
+	["src/lib/secrets/redact.ts", new Set(["redactCommandOutputSecrets"])],
 	// A file preview withholds what the engine treats as secret, content checks included.
 	["src/core/sandbox/secret-files.ts", new Set(["isSecretPath"])],
 ]);

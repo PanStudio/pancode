@@ -180,7 +180,7 @@ async function ownedOnce(directory: string) {
 		return { status: "installed" as const, files, config, unit, outdated };
 	} catch {
 		throw new Error(
-			"Background files are incomplete, modified or not private; ownership could not be verified. No files were changed.",
+			`Background files in ${directory} are incomplete, modified or not private; ownership could not be verified. No files were changed. Stop the PanCode background app if running, inspect or delete ${directory}, then run pancode gui background install.`,
 		);
 	}
 }
@@ -193,7 +193,9 @@ export async function rotateBackgroundToken(configFile: string): Promise<Backgro
 	const directory = dirname(resolve(configFile));
 	const state = await owned(directory);
 	if (state.status !== "installed" || state.files.config !== resolve(configFile))
-		throw new Error("Persistent mode starts only from a verified background setup. No files were changed.");
+		throw new Error(
+			`Persistent mode starts only from a verified background setup (${resolve(configFile)}). No files were changed.`,
+		);
 	const config = { ...state.config, token: randomBytes(32).toString("base64url") };
 	// The token is not in the unit; leaving its file alone keeps the service manager from seeing a change, and the
 	// manifest blesses the verified text on disk, which an outdated unit keeps until a repair rewrites it.

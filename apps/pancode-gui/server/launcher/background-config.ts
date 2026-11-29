@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { Token } from "../../contracts/auth.js";
@@ -50,7 +50,7 @@ export async function readBackgroundConfig(file: string): Promise<BackgroundConf
 			(process.platform !== "win32" && (stat.mode & 0o077) !== 0) ||
 			(process.getuid && stat.uid !== process.getuid())
 		)
-			throw new Error("Background credentials must be a private regular file owned by this user.");
+			throw new Error(`Background credentials at ${file} must be a private regular file owned by this user.`);
 		const value: unknown = JSON.parse(await handle.readFile("utf8"));
 		if (
 			!Value.Check(BackgroundConfig, value) ||
@@ -58,7 +58,9 @@ export async function readBackgroundConfig(file: string): Promise<BackgroundConf
 				isAbsolute,
 			)
 		)
-			throw new Error("Background configuration is invalid. No settings were applied.");
+			throw new Error(
+				`Background configuration at ${file} is invalid. No settings were applied. Stop the PanCode background app if running, delete ${dirname(file)}, then run pancode gui background install.`,
+			);
 		return value;
 	} finally {
 		await handle.close();
