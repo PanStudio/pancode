@@ -685,6 +685,8 @@ interface ChatSettings extends WorkerConnection {
 	cacheKeepalive: boolean;
 	/** Loops and jobs created without a count or duration run until the operator stops them (#450). */
 	loopsUntilStopped: boolean;
+	/** BCP 47 language tag for main-session prose replies; null matches the user's language. */
+	replyLanguage: string | null;
 	retry: RetrySettings;
 	steering: SteeringSettings;
 }
@@ -1036,6 +1038,7 @@ export const DEFAULT_SETTINGS = {
 		prewarm: false,
 		cacheKeepalive: true,
 		loopsUntilStopped: false,
+		replyLanguage: null as string | null,
 		retry: {
 			enabled: true,
 			maxRetries: 3,

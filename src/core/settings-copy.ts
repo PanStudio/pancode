@@ -814,6 +814,10 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Loops run until canceled",
 		"A /loop or job created without --count or --for keeps running until you run /loop cancel, or its --until condition matches. The cost ceiling and loop guard still apply.",
 	],
+	"chat.replyLanguage": [
+		"Reply language",
+		"BCP 47 language tag for prose replies (such as el, en, or pt-BR); code, commands, file names, column names and quoted output stay literal. Leave blank to match the language you write in.",
+	],
 	"systemOne.use": [
 		"Decision engine",
 		"Experimental opt-in. Off until chosen. Names what answers the consult tool, the judge screen and steering triage, one route or an ordered list: jev, memory, main, a declared engine or a connection. Applies on the next start. A hosted route receives web and MCP result text at judge time.",

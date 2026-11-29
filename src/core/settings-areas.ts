@@ -149,6 +149,7 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 			return place("chat", "Recovery");
 		case "chat.loopsUntilStopped":
 			return place("workers", "Loops");
+		case "chat.replyLanguage":
 		case "interface.outputDetail":
 		case "interface.smoothStreaming":
 			return place("chat", "Replies");

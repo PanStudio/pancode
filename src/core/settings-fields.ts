@@ -225,6 +225,7 @@ export const SETTINGS_FIELD_NAMES = [
 	"recentLimit",
 	"region",
 	"remote",
+	"replyLanguage",
 	"report",
 	"request",
 	"rerank",
