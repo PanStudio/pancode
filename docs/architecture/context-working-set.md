@@ -58,7 +58,7 @@ Three triggers reach the eviction stage. Threshold pressure checkpoints run it, 
 
 ### Why eviction waits for pressure
 
-Eviction does not run after every model round. An eager per-round variant reduced message bytes by 4.3% and raised reprocessed cached bytes by 59%: each event freed 0.1K to 4.7K tokens and invalidated 10K to 34K tokens of cached history. The pressure threshold, the `target` stop and the rearm band all encode the same rule, that an event must free enough to pay for the cold prefix it causes. A per-round or per-step eviction trigger is not part of this layer.
+Eviction does not run after every model round. An eager per-round variant freed little message space and made the provider reprocess more cached bytes: each event freed a few thousand tokens at most and invalidated a cached history many times that size. The pressure threshold, the `target` stop and the rearm band all encode the same rule, that an event must free enough to pay for the cold prefix it causes. A per-round or per-step eviction trigger is not part of this layer.
 
 ## The marker contract
 
