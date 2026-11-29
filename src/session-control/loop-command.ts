@@ -19,7 +19,7 @@ import type { NoticeLevel } from "./notice-source.js";
  *   /loop <every> [--count N | --for DUR | --until-stopped] [--timeout DUR] <task...>
  *   /loop <every> [--count N | --for DUR | --until-stopped] [--timeout DUR] [--until PRED]
  *         [--on-match notice|main_turn] [--follow-up TEXT] --command <program> [args...]
- *   /loop | status [id] | pause <id> | resume <id> | stop <id> [--now]
+ *   /loop | status [id] | pause <id> | resume <id> | cancel <id> [--now]
  *
  * Three rules keep the grammar honest:
  *

@@ -10,12 +10,13 @@ const ANTHROPIC_AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN";
 const ANTHROPIC_OAUTH_TOKEN_ENV = "ANTHROPIC_OAUTH_TOKEN";
 const ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY";
 
-const ENV_KEYS: Readonly<Record<string, string>> = {
+const ENV_KEYS: Readonly<Record<string, string | readonly string[]>> = {
 	"ant-ling": "ANT_LING_API_KEY",
-	"qwen-token-plan": "QWEN_TOKEN_PLAN_API_KEY",
-	"qwen-token-plan-cn": "QWEN_TOKEN_PLAN_CN_API_KEY",
-	"qwen-token-plan-individual": "QWEN_TOKEN_PLAN_API_KEY",
-	"qwen-token-plan-individual-cn": "QWEN_TOKEN_PLAN_CN_API_KEY",
+	// Qwen Token Plan: per-plan variable first, then the region variable both plans used to share.
+	"qwen-token-plan": ["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],
+	"qwen-token-plan-cn": ["QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"],
+	"qwen-token-plan-individual": ["QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],
+	"qwen-token-plan-individual-cn": ["QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"],
 	openai: "OPENAI_API_KEY",
 	meta: "META_API_KEY",
 	nvidia: "NVIDIA_API_KEY",
@@ -60,17 +61,17 @@ function apiKeyEnvVars(provider: string): readonly string[] | undefined {
 	if (provider === "anthropic") {
 		return [ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_OAUTH_TOKEN_ENV, ANTHROPIC_API_KEY_ENV];
 	}
-	const name = ENV_KEYS[provider];
-	return name ? [name] : undefined;
+	const entry = ENV_KEYS[provider];
+	return typeof entry === "string" ? [entry] : entry;
 }
 
 /**
- * Synchronous provider-key discovery. Pi 1.5.2 exports `findEnvKeys` and
+ * Synchronous provider-key discovery. Pi 1.7.0 exports `findEnvKeys` and
  * `getEnvApiKey` only from `pi-ai/compat`, an import that costs roughly 0.2 s
  * and tens of MB of RSS and would land on the synchronous pre-TUI preflight
  * (`bootAuthStatus`). Pi's own provider auth is async (`AuthContext.env`
  * returns a Promise), so this module loads no Pi code at runtime until the sync
- * callers can go async. The table holds Pi 1.5.2's env entries except `azure`
+ * callers can go async. The table holds Pi 1.7.0's env entries except `azure`
  * and `github-copilot`, which PanCode does not route, plus PanCode's
  * `inception` row.
  */
