@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn, spawnSync } from "node:child_process";
+import { type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { endianness, homedir, machine, tmpdir } from "node:os";
 import path from "node:path";
@@ -110,8 +110,21 @@ export function wslKind(osrelease?: string): "wsl1" | "wsl2" | null {
  * input and a hard timeout. A timed-out probe is retried once and says nothing
  * about the host, so callers must not cache it.
  */
+type ProbeSpawn = (
+	file: string,
+	args: readonly string[],
+	options: SpawnSyncOptionsWithStringEncoding,
+) => SpawnSyncReturns<string>;
+
+let probeSpawn: ProbeSpawn = spawnSync;
+
+/** Tests script the synchronous probe launches; null restores the real `spawnSync`. */
+export function setProbeSpawnForTesting(spawn: ProbeSpawn | null): void {
+	probeSpawn = spawn ?? spawnSync;
+}
+
 function probeOnce(invocation: SandboxInvocation, input?: Buffer): { failure: string | null; timedOut: boolean } {
-	const result = spawnSync(invocation.file, invocation.args, {
+	const result = probeSpawn(invocation.file, invocation.args, {
 		stdio: [input === undefined ? "ignore" : "pipe", "ignore", "pipe"],
 		...(input !== undefined ? { input } : {}),
 		timeout: PROBE_TIMEOUT_MS,
@@ -140,8 +153,6 @@ function bwrapProbe(bwrap: string, network: boolean): SandboxInvocation {
 	);
 }
 
-type Detected = { availability: SandboxAvailability; timedOut: boolean };
-
 /** A backend whose probes all passed, as {@link detect} and an adopted probe both state it. */
 function fullBackend(backend: SandboxBackend, executable: string): SandboxAvailability {
 	return {
@@ -153,11 +164,11 @@ function fullBackend(backend: SandboxBackend, executable: string): SandboxAvaila
 }
 
 /**
- * Null when bubblewrap loads the full seccomp program here, which proves the
- * kernel accepts it; else why not. The program travels on stdin, so the probe
- * writes no file.
+ * The probe that bubblewrap loads the full seccomp program here, which proves the kernel accepts it; null where no
+ * program covers this machine. The program travels on stdin, so the probe writes no file. With `network` false it
+ * also unshares the network, the one extra requirement a network-off sandbox adds.
  */
-function seccompProbe(bwrap: string): { invocation: SandboxInvocation; program: Buffer } | null {
+function seccompProbe(bwrap: string, network = true): { invocation: SandboxInvocation; program: Buffer } | null {
 	const program = sandboxFilterProgram({ unixSockets: true });
 	if (program === null || !SECCOMP_COVERED_MACHINES.has(machine())) return null;
 	const invocation = buildBwrapInvocation(
@@ -165,7 +176,7 @@ function seccompProbe(bwrap: string): { invocation: SandboxInvocation; program: 
 			command: { argv: ["/bin/true"] },
 			cwd: "/",
 			writableRoots: [],
-			network: true,
+			network,
 			maskedPaths: [],
 			seccompFilter: SECCOMP_FILTER_STDIN,
 		},
@@ -174,20 +185,81 @@ function seccompProbe(bwrap: string): { invocation: SandboxInvocation; program: 
 	return { invocation, program };
 }
 
-function seccompFailure(bwrap: string): { failure: string | null; timedOut: boolean } {
-	const seccomp = seccompProbe(bwrap);
-	if (seccomp === null) {
-		return { failure: `no seccomp filter for ${machine()} (${endianness()})`, timedOut: false };
+type Detected = {
+	availability: SandboxAvailability;
+	timedOut: boolean;
+	/** Null when a passing probe already proved network isolation; absent leaves it to its own probe. */
+	networkIsolation?: null;
+};
+
+/**
+ * The bwrap verdict. The combined probe (the seccomp filter loaded and the network unshared, on top of the namespaces
+ * every sandbox uses) proves all three at once, so on a host where the sandbox fully works one launch answers. It is
+ * only a shortcut: when it fails or times out, the probes run exactly as they always did (base with its retry, which
+ * alone decides unavailable, then the seccomp filter once base passed), so every verdict and reason is the one they
+ * gave. A hung host pays the combined probe's one timeout on top.
+ */
+function bwrapVerdict(bwrap: string): Detected {
+	const combined = seccompProbe(bwrap, false);
+	if (combined !== null && probeOnce(combined.invocation, combined.program).failure === null)
+		return { availability: fullBackend("bwrap", bwrap), timedOut: false, networkIsolation: null };
+	// The probe uses the namespaces every sandbox does, so a kernel that
+	// forbids unprivileged user namespaces (or an outer container that
+	// strips them) reports unavailable here instead of failing every call.
+	// The network namespace only a network-off sandbox needs is probed
+	// separately (sandboxNetworkIsolation), so a main session, whose network
+	// stays on, does not lose its sandbox to it.
+	const base = bwrapProbe(bwrap, true);
+	const { failure, timedOut } = probe(base);
+	if (failure !== null) {
+		if (timedOut) {
+			return {
+				availability: {
+					available: false,
+					backend: null,
+					executable: null,
+					reason: `sandbox probe timed out: ${failure}`,
+					found: bwrap,
+					timedOut: true,
+				},
+				timedOut: true,
+			};
+		}
+		// EPERM is policy, not a broken install: bwrap's own line (often
+		// `pivot_root: Operation not permitted` in a container) does not say so.
+		const cause = /Operation not permitted/u.test(failure)
+			? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
+			: "";
+		return {
+			availability: {
+				available: false,
+				backend: null,
+				executable: null,
+				reason: `bubblewrap cannot create a sandbox here: ${failure}${cause}`,
+				found: bwrap,
+			},
+			timedOut: false,
+		};
 	}
-	const { failure, timedOut } = probe(seccomp.invocation, seccomp.program);
+	const filter = seccompProbe(bwrap);
+	const seccomp =
+		filter === null
+			? { failure: `no seccomp filter for ${machine()} (${endianness()})`, timedOut: false }
+			: probe(filter.invocation, filter.program);
+	if (seccomp.failure === null) return { availability: fullBackend("bwrap", bwrap), timedOut: false };
+	const degraded =
+		filter === null
+			? seccomp.failure
+			: seccomp.timedOut
+				? `sandbox probe timed out: ${seccomp.failure}`
+				: `bubblewrap did not load the seccomp filter: ${seccomp.failure}`;
 	return {
-		failure:
-			failure === null
-				? null
-				: timedOut
-					? `sandbox probe timed out: ${failure}`
-					: `bubblewrap did not load the seccomp filter: ${failure}`,
-		timedOut,
+		availability: {
+			...fullBackend("bwrap", bwrap),
+			degraded,
+			...(seccomp.timedOut ? { timedOut: true } : {}),
+		},
+		timedOut: seccomp.timedOut,
 	};
 }
 
@@ -212,53 +284,7 @@ function detect(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, osrelease?: s
 					: `no trusted bubblewrap (bwrap): ${found.skipped.join("; ")}`;
 			return { availability: { available: false, backend: null, executable: null, reason }, timedOut: false };
 		}
-		const bwrap = found.path;
-		// The probe uses the namespaces every sandbox does, so a kernel that
-		// forbids unprivileged user namespaces (or an outer container that
-		// strips them) reports unavailable here instead of failing every call.
-		// The network namespace only a network-off sandbox needs is probed
-		// separately (sandboxNetworkIsolation), so a main session, whose network
-		// stays on, does not lose its sandbox to it.
-		const { failure, timedOut } = probe(bwrapProbe(bwrap, true));
-		if (failure !== null) {
-			if (timedOut) {
-				return {
-					availability: {
-						available: false,
-						backend: null,
-						executable: null,
-						reason: `sandbox probe timed out: ${failure}`,
-						found: bwrap,
-						timedOut: true,
-					},
-					timedOut: true,
-				};
-			}
-			// EPERM is policy, not a broken install: bwrap's own line (often
-			// `pivot_root: Operation not permitted` in a container) does not say so.
-			const cause = /Operation not permitted/u.test(failure)
-				? " (the kernel or an enclosing container forbids the namespaces or mounts bubblewrap needs)"
-				: "";
-			return {
-				availability: {
-					available: false,
-					backend: null,
-					executable: null,
-					reason: `bubblewrap cannot create a sandbox here: ${failure}${cause}`,
-					found: bwrap,
-				},
-				timedOut: false,
-			};
-		}
-		const seccomp = seccompFailure(bwrap);
-		return {
-			availability: {
-				...fullBackend("bwrap", bwrap),
-				...(seccomp.failure !== null ? { degraded: seccomp.failure } : {}),
-				...(seccomp.timedOut ? { timedOut: true } : {}),
-			},
-			timedOut: seccomp.timedOut,
-		};
+		return bwrapVerdict(found.path);
 	}
 	if (platform === "darwin") {
 		if (!executable(SEATBELT_EXECUTABLE)) {
@@ -328,11 +354,15 @@ export function sandboxAvailability(
 		const found = findBwrap(env);
 		if ("path" in found && found.path === early.executable) {
 			cached = early;
+			cachedNetIsolation = null;
 			return early;
 		}
 	}
 	const detected = detect(platform, env);
-	if (!detected.timedOut) cached = detected.availability;
+	if (!detected.timedOut) {
+		cached = detected.availability;
+		if (detected.networkIsolation === null) cachedNetIsolation = null;
+	}
 	return detected.availability;
 }
 
@@ -359,23 +389,21 @@ function passesAsync(invocation: SandboxInvocation, input?: Buffer): Promise<boo
 }
 
 /**
- * Run the host's bwrap probes off the event loop ahead of their first reader, so a headless run's first prompt
- * does not wait on two synchronous launches. Only a full pass is kept, the answer {@link detect} gives when both
- * probes pass; the first host read takes it if the trusted lookup still finds the same binary. Anything else
- * leaves that read to probe as before, so every other verdict and reason is unchanged. Linux only.
+ * Run the host's combined bwrap probe off the event loop ahead of its first reader, so a headless run's first prompt
+ * does not wait on a synchronous launch. Only a pass is kept, the answer {@link bwrapVerdict} gives when that probe
+ * passes (a full backend that can isolate the network); the first host read takes it if the trusted lookup still
+ * finds the same binary. Anything else leaves that read to probe as before, so every other verdict and reason is
+ * unchanged. Linux only.
  */
 export function prewarmSandboxAvailability(): Promise<void> {
 	if (prewarming !== null) return prewarming;
 	if (process.platform !== "linux" || cached !== null || wslKind() === "wsl1") return Promise.resolve();
 	const found = findBwrap(process.env);
-	const seccomp = "path" in found ? seccompProbe(found.path) : null;
-	if (!("path" in found) || seccomp === null) return Promise.resolve();
+	const all = "path" in found ? seccompProbe(found.path, false) : null;
+	if (!("path" in found) || all === null) return Promise.resolve();
 	const bwrap = found.path;
-	prewarming = Promise.all([
-		passesAsync(bwrapProbe(bwrap, true)),
-		passesAsync(seccomp.invocation, seccomp.program),
-	]).then(([base, filter]) => {
-		if (base && filter && cached === null) prewarmed = fullBackend("bwrap", bwrap);
+	prewarming = passesAsync(all.invocation, all.program).then((passed) => {
+		if (passed && cached === null) prewarmed = fullBackend("bwrap", bwrap);
 	});
 	return prewarming;
 }

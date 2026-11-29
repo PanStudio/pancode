@@ -27,6 +27,7 @@ import { runCommandVector } from "../../src/core/safe-exec.js";
 import {
 	prewarmSandboxAvailability,
 	probedSandboxAvailability,
+	probedSandboxBackend,
 	sandboxAvailability,
 	sandboxNetworkIsolation,
 } from "../../src/core/sandbox/availability.js";
@@ -146,7 +147,7 @@ function envelopeOf(tools: ToolName[], overrides: Partial<EnvelopeInput> = {}) {
 }
 
 // First in this file: the host probe is process-wide, and this one must run before any read caches it.
-test("a prewarmed bwrap probe is no answer until the first host read, which takes detect's own answer", async (t) => {
+test("a prewarmed bwrap probe is no answer until the first host read, which takes detect's own answer and isolation", async (t) => {
 	const fresh = sandboxAvailability(process.platform, { ...process.env });
 	if (fresh.backend !== "bwrap" || !fresh.available || fresh.degraded !== undefined) {
 		t.skip("needs a full bwrap backend on this host");
@@ -157,6 +158,19 @@ test("a prewarmed bwrap probe is no answer until the first host read, which take
 	equal(probedSandboxAvailability(), null);
 	deepEqual(sandboxAvailability(), fresh);
 	deepEqual(probedSandboxAvailability(), fresh);
+	// Asked of bwrap itself, not through the probes under test: a full backend can still lack network namespaces.
+	const isolates =
+		spawnSync(fresh.executable ?? "", ["--unshare-net", "--ro-bind", "/", "/", "/bin/true"], {
+			stdio: "ignore",
+			timeout: 5000,
+		}).status === 0;
+	// Where it can, the one prewarmed probe proved that too, so a worker's spec carries isolation with no further probe;
+	// where it cannot, the prewarm publishes nothing and isolation is left to its own probe.
+	deepEqual(probedSandboxBackend(), {
+		backend: "bwrap",
+		executable: fresh.executable,
+		...(isolates ? { networkIsolation: true } : {}),
+	});
 });
 
 test("a worker's shell network follows safety.egress.workers, not its web tools (P3)", () => {
