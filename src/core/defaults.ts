@@ -307,6 +307,8 @@ export interface PanesSettings {
 	 * `cockpit` opens workers and files both.
 	 */
 	layout: "off" | "workers" | "cockpit";
+	/** Open PanCode's private pane host even inside an editor's integrated terminal. */
+	inEditorTerminal: boolean;
 	/** Workers dock: the live run viewer split right of the PanCode pane. */
 	workers: {
 		/** Share of the width the dock takes, clamped to at most half. */
@@ -1207,6 +1209,7 @@ export const DEFAULT_SETTINGS = {
 		panes: {
 			notifications: "failures",
 			layout: "off",
+			inEditorTerminal: false,
 			workers: { ratio: 0.34 },
 			files: {
 				enabled: false,

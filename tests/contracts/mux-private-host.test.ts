@@ -24,6 +24,7 @@ import { after, before, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
+import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
@@ -52,6 +53,7 @@ import {
 } from "../../src/domains/panes/workspace/platform-posix.js";
 import { installPinnedProgram, mirroredSources } from "../../src/lib/programs/install.js";
 import { findPinnedProgram } from "../../src/lib/programs/registry.js";
+import { panesInactiveWords } from "../../src/session-control/slash-commands.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
 let isolatedEnv: IsolatedPancodeEnv | null = null;
@@ -1083,6 +1085,58 @@ describe("launcher eligibility", () => {
 			panesModeFinding({ TMUX: "/x/tmux" }, null).detail,
 			/^plain; bare `pancode` stays in this terminal \(already inside a terminal multiplexer \(TMUX\)\)/,
 		);
+	});
+	it("detects editor terminals, stays plain by default, honors the setting override, and explains /view", () => {
+		deepStrictEqual(detectEditorTerminal({ TERM_PROGRAM: "vscode" }), {
+			id: "vscode",
+			name: "VS Code",
+			signal: "TERM_PROGRAM=vscode",
+		});
+		deepStrictEqual(detectEditorTerminal({ TERMINAL_EMULATOR: "JetBrains-JediTerm" }), {
+			id: "jetbrains",
+			name: "JetBrains",
+			signal: "TERMINAL_EMULATOR=JetBrains-JediTerm",
+		});
+		deepStrictEqual(detectEditorTerminal({ ZED_TERM: "true" }), {
+			id: "zed",
+			name: "Zed",
+			signal: "ZED_TERM",
+		});
+		equal(detectEditorTerminal({ ZED_TERM: "false" }), null);
+		equal(detectEditorTerminal({ ZED_TERM: "0" }), null);
+		equal(detectEditorTerminal({ TERM: "xterm-256color" }), null);
+
+		for (const [env, name] of [
+			[{ TERM_PROGRAM: "vscode" }, "VS Code"],
+			[{ TERMINAL_EMULATOR: "JetBrains-JediTerm" }, "JetBrains"],
+			[{ ZED_TERM: "true" }, "Zed"],
+		] as const) {
+			const plain = workspaceEligibility({ ...base, env });
+			equal(plain.kind, "plain");
+			match(plain.reason, new RegExp(name));
+			deepStrictEqual(workspaceEligibility({ ...base, env, allowEditorTerminal: true }), {
+				kind: "open",
+				nested: false,
+			});
+			// --with-panes keeps its guest-only meaning even in an editor terminal.
+			equal(workspaceEligibility({ ...base, env, options: { panes: "with" } }).kind, "plain");
+
+			const doctor = panesModeFinding(env, null);
+			match(doctor.detail, new RegExp(`plain; bare \`pancode\` stays in this terminal \\(${name}`));
+			ok(doctor.detail.includes(EDITOR_TERMINAL_PANES_SETTING), doctor.detail);
+			ok(doctor.detail.includes("/view"), doctor.detail);
+
+			const overridden = panesModeFinding(env, null, { allowEditorTerminal: true });
+			match(
+				overridden.detail,
+				new RegExp(`enabled in ${name} integrated terminal by \`${EDITOR_TERMINAL_PANES_SETTING}\``),
+			);
+
+			const notice = panesInactiveWords("the files pane is inactive", env);
+			ok(notice.includes(name), notice);
+			ok(notice.includes(EDITOR_TERMINAL_PANES_SETTING), notice);
+			ok(notice.includes("/view"), notice);
+		}
 	});
 });
 
