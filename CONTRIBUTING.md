@@ -58,7 +58,7 @@ Tests live in `tests/contracts/` (behavior contracts), `tests/extended/` (slower
    docs: clarify worker permission scope
    feat(cli): add connection inspection option
    ```
-4. Before requesting review, run `pnpm run typecheck`, `pnpm run lint`, focused `pnpm run test:file` runs for the behavior you changed, and `pnpm run test`. `pnpm run ci` is the whole gate CI runs and takes several minutes; it is not a routine check.
+4. Before requesting review, run `pnpm run typecheck`, `pnpm run lint`, focused `pnpm run test:file` runs for the behavior you changed, and `pnpm run test`. `pnpm run ci` is the whole gate CI runs; it is slow and not a routine check.
 
 Every source file opens with two SPDX lines naming its license (`LicenseRef-PanCode-1.0`, or `Apache-2.0` under `packages/sdk/`) and the copyright holder. For a new file, run `node scripts/license-headers.mjs --write`; `pnpm run lint` fails on a file without them.
 
@@ -70,7 +70,7 @@ Contributions are accepted under the [Contributor License Agreement](CLA.md): yo
 | --- | --- |
 | `pnpm run doctor:dev` | Check the local toolchain and installed dependencies. |
 | `pnpm run test:file -- <files>` | Run focused test files under the isolated state harness. |
-| `pnpm run check` | Fast loop (a few seconds): `typecheck` and Biome errors at once. Run `lint` as well before you report. |
+| `pnpm run check` | Fast loop: `typecheck` and Biome errors at once. Run `lint` as well before you report. |
 | `pnpm run typecheck` | Check TypeScript across source, tests and scripts with `tsrs --fast`, falling back to `tsc` where tsrs cannot run. See [Typechecking](#typechecking). |
 | `pnpm run typecheck:compare` | Check with TypeScript's own `tsc` and with tsrs, and fail if their diagnostics differ. Use it, or `PANCODE_TYPECHECK=tsc pnpm run typecheck` for `tsc` alone, when `typecheck` reports something surprising or stays silent about an error you expect. |
 | `pnpm run lint` | Check formatting and Biome rules (any warning fails), source boundaries, license headers, catalog pins and repository hygiene. |
@@ -88,7 +88,7 @@ Contributions are accepted under the [Contributor License Agreement](CLA.md): yo
 
 ## Typechecking
 
-`pnpm run typecheck` runs [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript 7 checker, in `--fast` mode: about a second where `tsc` takes several. tsrs is a development dependency only and is not in the published package. Where tsrs cannot run, such as on win32-arm64 (no native package), after an install without optional dependencies, or when it crashes, the command prints `typecheck: using tsc, the slower reference compiler, because ...` and checks with `tsc` instead. `PANCODE_TYPECHECK=tsc` forces that path. The exit code is the checker's: tsrs exits 2 and `tsc` exits 1 or 2 on type errors.
+`pnpm run typecheck` runs [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript 7 checker, in `--fast` mode, much faster than `tsc`. tsrs is a development dependency only and is not in the published package. Where tsrs cannot run, such as on win32-arm64 (no native package), after an install without optional dependencies, or when it crashes, the command prints `typecheck: using tsc, the slower reference compiler, because ...` and checks with `tsc` instead. `PANCODE_TYPECHECK=tsc` forces that path. The exit code is the checker's: tsrs exits 2 and `tsc` exits 1 or 2 on type errors.
 
 `tsc` stays authoritative:
 
@@ -139,7 +139,7 @@ See [architecture invariants](docs/architecture/architecture.md#boundary-invaria
 
 ## Hub packs and skills
 
-`hub/packs/` holds six pack kinds: plugin, extension, skill, agent, prompt and playbook (see the [hub guide](hub/README.md)).
+`hub/packs/` holds the three pack kinds: `skill`, `plugin` and `extension`. A plugin carries components: skills, agents, prompts, playbooks and MCP servers (see the [hub guide](hub/README.md)).
 
 ```bash
 pancode hub validate <pack-path> --json
@@ -159,32 +159,31 @@ Source code, TypeScript types and schemas are authoritative. [PANCODE-DEV.md](PA
 
 ## README contract
 
-The README is the GitHub and npm landing page. Keep installation, capabilities,
-interface captures, model choices, and references easy to scan. Details belong
-in the guides; command-heavy material and agent orientation use foldable blocks.
+The README is the GitHub and npm landing page. Keep installation, a first
+task, capabilities and references easy to scan. Details belong in the guides;
+the less common install routes sit in a foldable block.
 
-- Open with a hero: the banner, what PanCode is in one sentence, one
-  supporting line, the one-line install, and a capture of PanCode working.
-  Use absolute HTTPS image URLs so npm can render them.
-- Sections, in order: What is PanCode, Why PanCode, Get started (Install,
-  Your first session), What you can do, Interfaces, Models and providers,
-  HPC and science, Safety and control, For AI agents, Documentation,
-  Contribute and get help, License, Author.
-- Each image sits under a `<!-- Media slot: ... -->` comment. To change a
-  capture, replace the file under `assets/` and keep its path and alt text
-  accurate.
+- Open with a hero: the banner, the `# PanCode` heading, a bold one-line
+  tagline, one paragraph on what PanCode is, the license and website badges,
+  and a row of links to the main sections. Every image uses an absolute HTTPS
+  URL so npm can render it.
+- Sections, in order: Get started, Your first task, What you get, For AI
+  agents: installing PanCode, Documentation, Contribute and get help, License,
+  Author.
 - The tagline, the descriptions and the license summary match `package.json`,
   `.github/repository-metadata.json` and the website. Change them together.
-- Keep the source installation under Get started, including launcher path
-  verification. It clones `main` until the first dated release and the latest
-  release tag after that; `readme-install-block` in `pnpm run lint` checks it.
+- Get started holds the one-line install, the native Windows command and the
+  launcher path check. The npm, source and HPC routes sit in its foldable
+  block; the source installation keeps its launcher path verification and
+  clones `main` until the first dated release and the latest release tag
+  after that; `readme-install-block` in `pnpm run lint` checks it.
   Release chronology belongs in `CHANGELOG.md`. While a
   release candidate is out, a note under the install commands says which
   version they install and how to get the candidate; drop it at the stable
   release.
 - Keep the **For AI agents** section exact and machine-friendly: commands that
-  run as written, the `run` flags and exit codes, the files to read, and what
-  to leave to the human.
+  run as written without a prompt, where the `run` flags and exit codes are
+  documented, and what to leave to the human.
 - Update this layout contract when changing the landing page structure.
   Routine hygiene checks installation correctness and links, not editorial layout.
 
