@@ -122,7 +122,7 @@ export interface ChatPanel extends Component {
 	/** The newest layout of the reply's open text segment; null once it settles or before its first frame. */
 	liveTextRender(): LiveTextRender | null;
 	/** The frame `render` would return, as the row pieces it is made of, laid out first around `viewport`. */
-	renderRegions(width: number, viewport?: TranscriptViewport): ChatPanelRegions;
+	renderRegions(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
 	/** Clears the visible transcript. /new uses this after rotating the session. */
 	reset(): void;
 }
@@ -474,6 +474,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			scope.runColdReasons = [];
 			workerEntries.clear();
 			dispatchGroups.clear();
+			receipts.reset();
 			clearRenderCaches();
 			markDirty();
 		},

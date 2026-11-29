@@ -108,17 +108,17 @@ pancode hub remove plugin:hpc --project
 
 ### Packs that ship with PanCode
 
-A few first-party packs are installed with PanCode. [`hub/defaults.yaml`](../../hub/defaults.yaml) names them (today `extension:music` and `extension:arena`), and their bundled rows carry `default: true`. `pancode upgrade --post-install`, which every installer and `upgrade` run, installs each into the user scope the first time a release offers it, without a prompt: it stages the pinned tree, and writes nothing unless the tree's sha256 and envelope digest match the row the release was reviewed with. It prints the envelope and the command that removes the pack, then downloads the pinned programs; a download that fails warns and never fails the install.
+A few first-party packs are installed with PanCode. [`hub/defaults.yaml`](../../hub/defaults.yaml) names them (today `extension:music`, `extension:arena`, `extension:research` and `extension:campaign`), and their bundled rows carry `default: true`. `pancode upgrade --post-install`, which every installer and `upgrade` run, installs each into the user scope the first time a release offers it, without a prompt: it stages the pinned tree, and writes nothing unless the tree's sha256 and envelope digest match the row the release was reviewed with. It prints the envelope and the command that removes the pack, then downloads the pinned programs; a download that fails warns and never fails the install.
 
 Each pack given is recorded in `<config>/extensions/defaults.json`, and a recorded pack is never installed by default again, so `pancode hub remove extension:music` stays removed across upgrades and `pancode hub install extension:music` brings it back. A later post-install moves an installed default pack to the release's row when its envelope reaches no further than the installed copy; when it does, the copy stays as it is and the post-install prints the `pancode hub update` command that shows the growth. A disabled copy is left alone. `upgrade --post-install --dry-run` names the packs it would install.
 
-A foreign pack (from `hub import` or `interop adopt`) cannot be updated or force-replaced: remove it and review a new adoption. Its skills and prompts load only while `integrations.projectResources.trustProjectImports` is true; see [interoperability](interop.md).
+A foreign pack (from `hub import` or `interop adopt`) cannot be updated or force-replaced: remove it and review a new adoption. Its skills and prompts load only while `integrations.hub.trustProjectImports` is true; see [interoperability](interop.md).
 
 ### Import
 
 `hub import <path|github-tree-url>` reviews a portable, Claude Code or Codex plugin, or a bare skill directory, from a directory or a `https://github.com/owner/repo/tree/ref/path` URL. Skills keep their text and frontmatter names, command Markdown becomes prompts, and Claude agents become read-only PanCode agents. A bare skill whose instructions use a script the import cannot copy is refused; `hub package` keeps it instead. Hooks, MCP, LSP, scripts and host settings are reported and never activated, and the source is never changed. `--format claude|codex` picks between two hidden manifests. Import defaults to user scope.
 
-On a terminal the command asks `Import this plan? [y/N]`; `--yes` approves, and without a terminal or approval nothing is installed. The pack installs with `trust: foreign`, so `integrations.projectResources.trustProjectImports` decides whether its skills and prompts load. An import never approves workspace trust. In a session, `/hub import <path-or-url>` opens the same review.
+On a terminal the command asks `Import this plan? [y/N]`; `--yes` approves, and without a terminal or approval nothing is installed. The pack installs with `trust: foreign`, so `integrations.hub.trustProjectImports` decides whether its skills and prompts load. An import never approves workspace trust. In a session, `/hub import <path-or-url>` opens the same review.
 
 ### Register a local pack
 
@@ -213,7 +213,7 @@ PanCode's own indexes, the bundled one and the verified remote one, hold a stric
 | --- | --- | --- |
 | `core` | First-party packs, publisher `pancode` | `trusted` |
 | `verified` | Community packs that passed the full review, licence on the allowlist (MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, CC-BY-4.0, CC0-1.0) | `trusted` |
-| `listed` | Community packs with a valid row, a reachable commit and a matching digest | `foreign`: skills and prompts load only while `integrations.projectResources.trustProjectImports` is true |
+| `listed` | Community packs with a valid row, a reachable commit and a matching digest | `foreign`: skills and prompts load only while `integrations.hub.trustProjectImports` is true |
 
 A licence outside the allowlist on a non-core row reads `licence: <id>` in `hub list` and the review, so it reads as a fact to check. A listing at any tier is not an endorsement.
 

@@ -719,6 +719,160 @@ test("a resume's replayed receipts read their spend in idle steps, newest first,
 	assert.ok(!idle.includes(backlogStep));
 });
 
+test("regular-mode scrollback receipts stage pre-renders across idle steps and commit in one redraw", (t) => {
+	pinZone(t, "UTC");
+	let tick = 0;
+	t.mock.method(performance, "now", () => (tick += 1));
+	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };
+	const turns = 16;
+	const ledger = Array.from({ length: turns }, (_, turn) => [
+		{
+			turnId: `u${turn}`,
+			parentTurnId: turn === 0 ? null : `a${turn - 1}`,
+			timestamp: `2026-09-17T10:${String(turn).padStart(2, "0")}:00.000Z`,
+			kind: "message",
+			role: "user",
+			payload: { text: `Question ${turn}` },
+		},
+		{
+			turnId: `a${turn}`,
+			parentTurnId: `u${turn}`,
+			timestamp: `2026-09-17T10:${String(turn).padStart(2, "0")}:05.000Z`,
+			kind: "message",
+			role: "assistant",
+			payload: final,
+		},
+	]).flat() as SessionEntry[];
+	const turnCalls = Array.from({ length: turns }, (_, turn) =>
+		telemetryCall("scrollback-receipts", { turnId: `u${turn}`, usage: { input: 7, output: 200 + turn }, usd: null }),
+	).flat();
+	const merged = telemetryViewOf("scrollback-receipts", turnCalls);
+	const seedingView: TelemetryView = Object.defineProperty(Object.create(merged), "seeding", { value: true });
+	const now = () => Date.parse("2026-09-17T12:00:00Z");
+	const receiptsOf = (lines: readonly string[]) =>
+		lines.map(stripTerminalSequences).filter((line) => line.startsWith("✓ Done"));
+	const syncAt = (width: number) => {
+		const p = createChatPanel({
+			now,
+			getOutputStyle: () => "detailed",
+			getTerminalRows: () => 20,
+			getTelemetry: () => merged,
+		});
+		rehydrateChatPanelFromTurns(p, ledger);
+		return p.render(width);
+	};
+
+	const setup = () => {
+		let current: TelemetryView = seedingView;
+		const idle: Array<() => boolean> = [];
+		let renders = 0;
+		let lastRendered = -1;
+		const panel = createChatPanel({
+			now,
+			getOutputStyle: () => "detailed",
+			getTerminalRows: () => 20,
+			getTelemetry: () => current,
+			scheduleIdle: (step) => idle.push(step),
+			requestRender: () => {
+				renders += 1;
+			},
+			onRenderMetrics: (metrics) => {
+				lastRendered = metrics.entriesRendered;
+			},
+		});
+		rehydrateChatPanelFromTurns(panel, ledger);
+		// Initial regular-mode render with belowRows=4 so upper turns sit strictly above prevViewportTop.
+		panel.renderRegions(120, undefined, 4);
+		current = merged;
+		const before = new Set(idle);
+		panel.renderRegions(120, undefined, 4);
+		const step = idle.find((fn) => !before.has(fn)) as () => boolean;
+		assert.ok(step, "merged view queues the receipt backlog");
+		return {
+			panel,
+			step,
+			setView: (v: TelemetryView) => {
+				current = v;
+			},
+			renders: () => renders,
+			lastRendered: () => lastRendered,
+			renderRegular: (width = 120) => panel.renderRegions(width, undefined, 4),
+		};
+	};
+
+	// 1. Visible receipts paint slice-by-slice; scrollback drains without per-slice requestRender and commits in one cached frame.
+	{
+		const s = setup();
+		let visibleFrames = 0;
+		let scrollbackIdleSteps = 0;
+		while (true) {
+			const beforeRenders = s.renders();
+			const more = s.step();
+			if (more) {
+				scrollbackIdleSteps += 1;
+				assert.equal(s.renders(), beforeRenders, "offscreen scrollback step does not request a frame");
+				// A mid-drain frame keeps painted runs as one layout truth until the flush.
+				const midRows = receiptsOf(s.panel.render(120));
+				assert.ok(!midRows[0]?.includes("out 200"), "deferred scrollback receipt waits for flush");
+				continue;
+			}
+			if (s.renders() === beforeRenders) break;
+			if (scrollbackIdleSteps === 0) {
+				visibleFrames += 1;
+				s.renderRegular(120);
+			} else {
+				// Single final commit frame hits entryRenderCache for every staged scrollback entry.
+				s.renderRegular(120);
+				assert.equal(s.lastRendered(), 0, "scrollback commit frame reuses pre-rendered cache entries");
+				break;
+			}
+		}
+		assert.ok(visibleFrames >= 1, "visible viewport receipts painted first");
+		assert.ok(scrollbackIdleSteps >= 2, "scrollback drained across multiple bounded idle steps");
+		assert.deepEqual(s.panel.render(120), syncAt(120), "final transcript is byte-identical to synchronous read");
+	}
+
+	// 2. Seeding mid-scrollback flushes already-staged entries so none strand, and restarts cleanly on the next merged view.
+	{
+		const s = setup();
+		while (!s.step()) s.renderRegular(120); // finish visible slices, run first scrollback step
+		const rendersBefore = s.renders();
+		s.setView(seedingView);
+		assert.equal(s.step(), false);
+		assert.ok(s.renders() > rendersBefore, "view change to seeding requests a flush frame");
+		const afterSeeding = receiptsOf(s.panel.render(120));
+		assert.ok(
+			afterSeeding.filter((row) => row.includes("out ")).length > 3,
+			"staged scrollback entries flushed on seeding",
+		);
+		s.setView(merged);
+		s.renderRegular(120);
+		while (s.step()) {}
+		assert.deepEqual(s.panel.render(120), syncAt(120));
+	}
+
+	// 3. Resize mid-scrollback flushes deferred entries and never serves old-width pre-renders.
+	{
+		const s = setup();
+		while (!s.step()) s.renderRegular(120);
+		s.renderRegular(80);
+		while (s.step()) {}
+		s.renderRegular(80);
+		assert.deepEqual(s.panel.render(80), syncAt(80));
+	}
+
+	// 4. Submit (appendUser + agent_start) mid-scrollback flushes deferred entries onto the submit frame.
+	{
+		const s = setup();
+		while (!s.step()) s.renderRegular(120);
+		const beforeSubmit = receiptsOf(s.panel.render(120)).filter((row) => row.includes("out ")).length;
+		s.panel.appendUser("Next prompt");
+		s.panel.applyEvent({ type: "agent_start", turnId: "u-next" } as ChatLoopEvent);
+		const onSubmit = receiptsOf(s.panel.render(120)).filter((row) => row.includes("out ")).length;
+		assert.ok(onSubmit > beforeSubmit, "staged scrollback entries commit on submit before streaming");
+	}
+});
+
 test("a resumed receipt states the duration the live run measured, not the gap between its ledger rows (bt-deep 8)", (t) => {
 	pinZone(t, "UTC");
 	const final = { role: "assistant" as const, content: [{ type: "text", text: "Answer" }], stopReason: "stop", usage };

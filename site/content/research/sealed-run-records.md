@@ -78,7 +78,7 @@ Nothing is uploaded. Read the `--dry-run` output before you send an archive to a
 ### Capture more, deliberately
 
 ```sh
-pancode telemetry consent --workspace <dir>
+pancode telemetry consent --project <dir>
 ```
 
 Set `telemetry.mode: research` and turn on the `telemetry.research` flags you need. Content capture also needs consent for that workspace. Research capture is capped at 256 MiB per session, and a refusal leaves a gap record.

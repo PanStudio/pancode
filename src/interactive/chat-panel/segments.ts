@@ -77,6 +77,8 @@ export function createChatSegments(scope: ChatPanelScope) {
 	};
 
 	const insertEntryAt = (at: number, entry: TranscriptEntry): void => {
+		// Commit any deferred scrollback receipts before shifting indices or growing the transcript.
+		scope.receipts.flushDeferred();
 		transcript.splice(at, 0, entry);
 		if (scope.runStartIndex !== undefined && at <= scope.runStartIndex) scope.runStartIndex += 1;
 		// Runs are stretches of indices: the ones behind the cut move up by one, and one it lands inside splits there.
@@ -101,6 +103,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			insertEntryAt(transcript.length - 1, entry);
 			return;
 		}
+		scope.receipts.flushDeferred();
 		transcript.push(entry);
 	};
 
@@ -138,6 +141,7 @@ export function createChatSegments(scope: ChatPanelScope) {
 			pending: false,
 			isError: false,
 		};
+		scope.receipts.flushDeferred();
 		transcript.push(entry);
 		return entry;
 	};

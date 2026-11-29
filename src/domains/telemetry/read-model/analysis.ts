@@ -18,6 +18,7 @@ import {
 	BOOKKEEPING_TOOLS,
 	byStart,
 	EPOCH,
+	edit,
 	invoked,
 	type LifecycleRecord,
 	modelKey,
@@ -44,6 +45,8 @@ export interface Analysis {
 	/** Every attempt in the read model's order; the same array as the whole selection's members. */
 	attempts: Attempt[];
 	byAttempt: Map<string, Attempt>;
+	/** Attempts grouped by their raw `ctx?.turnId`, each bucket kept in `byStart` order. */
+	byTurn: Map<string | undefined, Attempt[]>;
 	fold: Pick<JournalFold, "coverage">;
 	/** Unknown contributions added to every whole-scope sum: an incomplete read and unattributed aggregates. */
 	gap: number;
@@ -302,10 +305,18 @@ function buildAnalysis(
 		.attempts()
 		.map((attempt) => attemptOf(attempt, growth.meta.get(attempt.started.attemptId), growth.tools))
 		.sort(byStart);
+	const byTurn = new Map<string | undefined, Attempt[]>();
+	for (const attempt of attempts) {
+		const key = attempt.ctx?.turnId;
+		const bucket = byTurn.get(key);
+		if (bucket) bucket.push(attempt);
+		else byTurn.set(key, [attempt]);
+	}
 	const analysis: Analysis = {
 		sessionId,
 		attempts,
 		byAttempt: new Map(attempts.map((attempt) => [attempt.started.attemptId, attempt])),
+		byTurn,
 		fold: { coverage: growth.folder.coverage },
 		gap: 0,
 		runs: new Map(),
@@ -318,6 +329,117 @@ function buildAnalysis(
 	for (const attempt of attempts) noteAttempt(analysis, undefined, attempt);
 	settleRuns(analysis, runSources, gap);
 	return analysis;
+}
+
+/** Keep `byTurn` in `byStart` order as one attempt is inserted, updated or removed, dropping empty buckets. */
+function noteTurn(
+	byTurn: Map<string | undefined, Attempt[]>,
+	before: Attempt | undefined,
+	after: Attempt | undefined,
+): void {
+	const beforeKey = before?.ctx?.turnId;
+	const afterKey = after?.ctx?.turnId;
+	if (before && after && beforeKey === afterKey) {
+		const bucket = byTurn.get(afterKey);
+		if (bucket) edit(bucket, byStart, before, after);
+		else byTurn.set(afterKey, [after]);
+		return;
+	}
+	if (before) {
+		const bucket = byTurn.get(beforeKey);
+		if (bucket) {
+			edit(bucket, byStart, before, undefined);
+			if (bucket.length === 0) byTurn.delete(beforeKey);
+		}
+	}
+	if (after) {
+		const bucket = byTurn.get(afterKey);
+		if (bucket) edit(bucket, byStart, undefined, after);
+		else byTurn.set(afterKey, [after]);
+	}
+}
+
+const EMPTY_ATTEMPTS: readonly Attempt[] = [];
+
+/** Merge two or more `byStart`-sorted buckets into one new `byStart`-sorted array. */
+function mergeBuckets(buckets: readonly (readonly Attempt[])[]): Attempt[] {
+	if (buckets.length === 2) {
+		const left = buckets[0] as readonly Attempt[];
+		const right = buckets[1] as readonly Attempt[];
+		const merged: Attempt[] = [];
+		let i = 0;
+		let j = 0;
+		while (i < left.length && j < right.length) {
+			const a = left[i] as Attempt;
+			const b = right[j] as Attempt;
+			if (byStart(a, b) <= 0) {
+				merged.push(a);
+				i += 1;
+			} else {
+				merged.push(b);
+				j += 1;
+			}
+		}
+		while (i < left.length) merged.push(left[i++] as Attempt);
+		while (j < right.length) merged.push(right[j++] as Attempt);
+		return merged;
+	}
+	let total = 0;
+	for (const bucket of buckets) total += bucket.length;
+	const merged = new Array<Attempt>(total);
+	let offset = 0;
+	for (const bucket of buckets) {
+		for (let index = 0; index < bucket.length; index += 1) merged[offset++] = bucket[index] as Attempt;
+	}
+	return merged.sort(byStart);
+}
+
+function collectTurnBuckets(
+	byTurn: ReadonlyMap<string | undefined, readonly Attempt[]>,
+	keys: readonly string[],
+	missingAlias: "" | "-",
+): readonly Attempt[] {
+	if (keys.length === 0) return EMPTY_ATTEMPTS;
+	if (keys.length === 1) {
+		const only = keys[0] as string;
+		if (only !== missingAlias) return byTurn.get(only) ?? EMPTY_ATTEMPTS;
+		const literal = byTurn.get(missingAlias);
+		const missing = byTurn.get(undefined);
+		if (!literal) return missing ?? EMPTY_ATTEMPTS;
+		if (!missing) return literal;
+		return mergeBuckets([literal, missing]);
+	}
+	const seen = new Set<string | undefined>();
+	const buckets: (readonly Attempt[])[] = [];
+	const take = (key: string | undefined): void => {
+		if (seen.has(key)) return;
+		seen.add(key);
+		const bucket = byTurn.get(key);
+		if (bucket) buckets.push(bucket);
+	};
+	for (const key of keys) {
+		take(key);
+		if (key === missingAlias) take(undefined);
+	}
+	if (buckets.length === 0) return EMPTY_ATTEMPTS;
+	if (buckets.length === 1) return buckets[0] as readonly Attempt[];
+	return mergeBuckets(buckets);
+}
+
+/**
+ * Attempts whose `ctx?.turnId ?? ""` is in `turnIds`, in `byStart` order (matching `matches()`).
+ * Callers must treat the returned array as read-only.
+ */
+export function attemptsForTurnIds(analysis: Analysis, turnIds: readonly string[]): readonly Attempt[] {
+	return collectTurnBuckets(analysis.byTurn, turnIds, "");
+}
+
+/**
+ * Attempts whose `ctx?.turnId ?? "-"` is in `keys`, in `byStart` order (matching `attemptInGroup("turn")`).
+ * Callers must treat the returned array as read-only.
+ */
+export function attemptsForTurnKeys(analysis: Analysis, keys: readonly string[]): readonly Attempt[] {
+	return collectTurnBuckets(analysis.byTurn, keys, "-");
 }
 
 /** Move the per-role counts and the main loop's latest call by one attempt changing. */
@@ -411,6 +533,7 @@ function extendAnalysis(
 		const after = folded ? attemptOf(folded, growth.meta.get(attemptId), growth.tools) : undefined;
 		if (after) analysis.byAttempt.set(attemptId, after);
 		else analysis.byAttempt.delete(attemptId);
+		noteTurn(analysis.byTurn, before, after);
 		for (const selection of analysis.selections.values()) updateSelection(selection, before, after);
 		noteCache(analysis.cache, before, after);
 		noteAttempt(analysis, before, after);
@@ -519,10 +642,13 @@ export function selectionOf(analysis: Analysis, group: { by: FactGroup; key: str
 		return selection;
 	}
 	const matches = (attempt: Attempt) => (group ? attemptInGroup(attempt, group) : true);
-	selection = selectionState(
-		group ? groupAttempts(analysis.attempts, group, analysis.cache) : analysis.attempts,
-		matches,
-	);
+	const members =
+		group === undefined
+			? analysis.attempts
+			: group.by === "turn"
+				? [...attemptsForTurnKeys(analysis, [group.key])]
+				: groupAttempts(analysis.attempts, group, analysis.cache);
+	selection = selectionState(members, matches);
 	selections.set(key, selection);
 	if (selections.size > SELECTION_CACHE_LIMIT + 1)
 		for (const oldest of selections.keys())

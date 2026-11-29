@@ -45,7 +45,7 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 | `lifecycle migrations` | Migrations are pending after an update | `pancode upgrade --post-install` |
 | `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |
 | `model <id>` | The role model is missing from a live list | Pick a listed model |
-| `external tool <id>` | A pinned helper is missing | `pancode tools install <id>` |
+| `external tool <id>` | A pinned helper is missing | `pancode programs install <id>` |
 
 ## HPC toolchain rows
 

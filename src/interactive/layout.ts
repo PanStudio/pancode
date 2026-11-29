@@ -11,7 +11,7 @@ import type { TranscriptViewport } from "./transcript-runs.js";
 
 /** A transcript that can hand over its rows as pieces it promises never to mutate. */
 export interface TranscriptComponent extends Component {
-	renderRegions?(width: number, viewport?: TranscriptViewport): ChatPanelRegions;
+	renderRegions?(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
 }
 
 export interface LayoutParts {
@@ -422,7 +422,7 @@ class RegularRoot implements Component {
 			for (let index = from; index < lines.length; index += 1) put(lines[index] as string);
 		};
 		write(this.parts.banner.render(width));
-		const regions = this.parts.chat.renderRegions?.(width);
+		const regions = this.parts.chat.renderRegions?.(width, undefined, this.bottomRows > 0 ? this.bottomRows + 1 : 0);
 		let holds: Map<number, { rows: readonly string[]; fitsAt: number }> | undefined;
 		if (regions !== undefined) {
 			if (regions.rows > 0) {
