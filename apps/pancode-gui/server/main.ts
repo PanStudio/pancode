@@ -367,6 +367,7 @@ export async function main(args = process.argv.slice(2)) {
 		process.removeListener("SIGHUP", stop);
 		server.close();
 		if ("closeAllConnections" in server) server.closeAllConnections();
+		sessions.board.close();
 		await Promise.all([
 			supervisor.shutdown(),
 			arena.close(),

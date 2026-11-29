@@ -39,6 +39,7 @@ import { sessionCapabilitiesQuery } from "../api/queries.js";
 
 // Opening a conversation needs the chat, not every inspector's rendering code.
 const ArtifactsPanel = lazy(() => import("./ArtifactsPanel.js").then((view) => ({ default: view.ArtifactsPanel })));
+const BoardViewsPanel = lazy(() => import("./BoardViewsPanel.js").then((view) => ({ default: view.BoardViewsPanel })));
 const ChangesView = lazy(() => import("./ChangesView.js").then((view) => ({ default: view.ChangesView })));
 const ContextPanel = lazy(() => import("./ContextPanel.js").then((view) => ({ default: view.ContextPanel })));
 const SessionBoardPanel = lazy(() => import("./SessionBoard.js").then((view) => ({ default: view.SessionBoardPanel })));
@@ -256,6 +257,8 @@ export const SessionPane = memo(function SessionPane({
 						settled={settledTurns(pane.turns)}
 					/>
 				);
+			case "boardViews":
+				return <BoardViewsPanel client={client} sessionId={pane.id} active={open && view === "boardViews"} />;
 			case "changes":
 				return <ChangesView session={pane} workspaceRoot={workspaceRoot} />;
 			case "timeline":

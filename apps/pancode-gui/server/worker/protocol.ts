@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Static } from "typebox";
+import type { BoardImageQuery } from "../../contracts/board-views.js";
 import type { CollectivesReadRequest } from "../../contracts/collectives.js";
 import type { Problem } from "../../contracts/common.js";
 import type { EvidenceRequest } from "../../contracts/evidence.js";
@@ -62,6 +63,12 @@ export interface Methods {
 	"sessions.workspaces": { params: Record<string, never>; result: unknown };
 	"sessions.list": { params: { cwd: string }; result: unknown };
 	"workspace.files": { params: { cwd: string; input: string }; result: unknown };
+	"board.views": { params: { cwd: string; sessionId: string }; result: unknown };
+	"board.load": { params: { cwd: string; sessionId: string; view: string; open?: string }; result: unknown };
+	"board.store": { params: { cwd: string; sessionId: string }; result: string | null };
+	"board.figures": { params: { cwd: string; sessionId: string }; result: unknown };
+	"board.image": { params: { cwd: string; sessionId: string; query: BoardImageQuery }; result: unknown };
+	"board.dataset": { params: { cwd: string; sessionId: string; index: number }; result: unknown };
 	"sessions.recover": {
 		params: { cwd: string; sessionId: string; pid: number; birth: string | null };
 		result: boolean;

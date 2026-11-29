@@ -68,6 +68,13 @@ export function sessionRoutes(
 		),
 	);
 	register(app, hub, routes.sessionBoard, ({ params }) => supervisor.board(params.id));
+	register(app, hub, routes.sessionBoardViews, ({ params }) => sessions.board.views(params.id));
+	register(app, hub, routes.loadSessionBoardView, ({ params, body }) =>
+		sessions.board.load(params.id, body.view, body.open),
+	);
+	register(app, hub, routes.sessionBoardImage, ({ params, query }) => sessions.board.image(params.id, query));
+	register(app, hub, routes.sessionBoardFigures, ({ params }) => sessions.board.figures(params.id));
+	register(app, hub, routes.sessionBoardDataset, ({ params }) => sessions.board.dataset(params.id, Number(params.n)));
 	// A retried supersede or proposal answers from the ledger; the agent also finds an already
 	// superseded decision or an existing candidate rather than writing a second.
 	register(app, hub, routes.supersedeDecision, ({ params, body }, context) =>

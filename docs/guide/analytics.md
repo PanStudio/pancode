@@ -66,11 +66,14 @@ are.
 
 In a terminal with panes, `Alt+K` or `/board` opens the
 [board dock](panes-and-files.md#the-board-dock) to the right of the session.
-It shows views: documents of checks, tables, key facts and image references
-that a pack declares. `Tab` in the pane cycles views, `Enter`
+It shows views: documents of checks, tables, key facts and image references.
+PanCode's own views are Data, Chart and Experiment, built from the
+[board facts](#board-facts) below; a pack can add more, such as the classroom
+kit's Lab view. `Tab` in the pane cycles views, `Enter`
 opens a row one level down, `r` runs the view again, and a view marked to
 refresh on turns runs again by itself after a turn that changed files. Without
-panes, `/view board` lists the same views and previews each one.
+panes, `/view board` lists the same views, previews each one, and lists the
+rows that open below the view you open.
 
 A pack adds a view by declaring a command that prints one
 [`pancode.board.view/v1`](../architecture/board-views.md#the-view-document-pancodeboardviewv1)
@@ -94,6 +97,13 @@ columns, the grain it tested and how many keys repeat), and the `ml-baseline`
 skill ends each evaluation by writing an experiment fact (model, target,
 features, split, metric, baseline and leakage notes); a rerun replaces its
 fact. A fact whose source or data file changed later reads as stale.
+
+The Data view lists each dataset the session touched with its shape and grain
+and opens to its columns; the Chart view shows the newest figure and lists the
+others; the Experiment view lists every model run in the project, marks the
+best per target and metric with `★`, and shows a run that does not beat its
+baseline, or has leakage flags, as failed. See
+[The core views](../architecture/board-views.md#the-core-views).
 
 ## In VS Code and other editor terminals
 
@@ -160,8 +170,9 @@ The course folder holds an original, fictional retail dataset shaped like
 Tableau's Superstore sample so the same numbers can be checked in Tableau and in
 pandas, Greek labs with starter notebooks, reference numbers in `controls/`,
 and `tools/check.py`, which recomputes a lab's numbers and prints OK or DIFF for
-each. `uv run python tools/check.py --json` prints the course overview as a
-board view document whose rows open one lab's checks. Its full contents are in
+each. The kit declares a board view, Lab, that runs `uv run python tools/check.py
+--json`: the course overview, whose rows open one lab's checks, refreshed after
+every turn that changed files. Its full contents are in
 [Data analytics packs](panhub.md#data-analytics-packs).
 
 For a class, `node scripts/build-classroom-zip.mjs --out course.zip` in a
