@@ -562,6 +562,8 @@ export const EVENTS = {
 	"autonomy.resumed": journal(AutonomyResumedSchema, { tier: "accountability", cc: "content-free", scope: "session" }),
 	"autonomy.ended": journal(AutonomyEndedSchema, { tier: "accountability", cc: "content-free", scope: "session" }),
 	"session.eggs_changed": live<{ sessionId: string | null; active: readonly string[] }>(),
+	/** The board-facts collector stored a turn's figures, datasets or queries; the board reruns its core views. */
+	"board.facts_stored": live<{ sessionId: string }>(),
 	"session.started": live<SessionStartPayload>(),
 	"session.ended": live<SessionEndPayload>(),
 	"session.created": live<SessionOpenedPayload>(),

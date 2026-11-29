@@ -60,6 +60,8 @@ interface ViewState {
 export interface BoardDockController extends PanesBoardController {
 	/** A turn wrote workspace files: rerun the shown view if it reruns on turns; mark the others stale. */
 	turnChangedFiles(): void;
+	/** The session's board facts were stored: rerun the shown view if it is a core view; mark the other core views stale. */
+	factsStored(): void;
 	/** Plugins changed: read the source list again and tell the pane. */
 	reloadViews(): void;
 }
@@ -160,6 +162,16 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 				}
 			});
 		return state.running;
+	};
+
+	/** Reruns the shown view when `which` takes it, and marks the other loaded views it takes stale. */
+	const rerun = (which: (source: BoardViewSource) => boolean): void => {
+		if (disposed || record() === null) return;
+		for (const source of sources) {
+			if (!which(source)) continue;
+			if (source.id === shown) void load(source.id);
+			else if (states.has(source.id)) stateFor(source.id).stale = true;
+		}
 	};
 
 	let taps: TapFileWatcher | null = null;
@@ -318,12 +330,12 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			return deps.sources().map((source) => ({ id: source.id, title: source.title }));
 		},
 		turnChangedFiles(): void {
-			if (disposed || record() === null) return;
-			for (const source of sources) {
-				if (source.refresh !== "turn") continue;
-				if (source.id === shown) void load(source.id);
-				else if (states.has(source.id)) stateFor(source.id).stale = true;
-			}
+			rerun((source) => source.refresh === "turn");
+		},
+		factsStored(): void {
+			// The dock can open before the session's first message creates the session; the core views read it now.
+			if (!disposed && record() !== null) sources = deps.sources();
+			rerun((source) => source.origin === "core");
 		},
 		reloadViews(): void {
 			if (disposed || record() === null) return;

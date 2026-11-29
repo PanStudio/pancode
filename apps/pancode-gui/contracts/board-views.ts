@@ -199,7 +199,9 @@ export const DatasetPreview = Type.Union([
 		{
 			status: Type.Literal("table"),
 			path: text(4096),
-			format: Type.Union([Type.Literal("csv"), Type.Literal("tsv")]),
+			format: Type.Union([Type.Literal("csv"), Type.Literal("tsv"), Type.Literal("xlsx")]),
+			/** The workbook sheet shown: always its first. */
+			sheet: Type.Optional(text(200)),
 			columns: Type.Array(
 				Type.Object(
 					{
