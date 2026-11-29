@@ -738,6 +738,117 @@
 						"wrapTextWithAnsi": "3f07852e36dede48da1d4d1aa2d473bfa0a040654a222dc4179c29caf9bf9b1d"
 					}
 				},
+				"./dist/autocomplete.js": {
+					"declaration": "dist/autocomplete.d.ts",
+					"exports": {
+						"AutocompleteItem": "82fab540ad6ea17a63775eb46e4741316ef33f4c3f4e06436dc75fe4da7bb416",
+						"AutocompleteProvider": "a0cc2b023fb41f798dc82be279825f114aa40ecb126e005af186b615b438f61e",
+						"AutocompleteSuggestions": "76efaaa6e973598addf4898a9e7b782dd6710c96d65a3b3cf65874feb7a2065e",
+						"CombinedAutocompleteProvider": "268b4a4a69ed828dd766c4e6aefb013a9b79b8a2aeecf317633ce7adf933710f",
+						"SlashCommand": "95aa4c6777b921031ae1e10a94722e48965bf5525faddfd85ee6f47133b78f25"
+					}
+				},
+				"./dist/components/box.js": {
+					"declaration": "dist/components/box.d.ts",
+					"exports": {
+						"Box": "91385d5ceb98ce60a07fd84df8c42d1ba53e155c9a9db4b16f65c56bf59969c5"
+					}
+				},
+				"./dist/components/editor.js": {
+					"declaration": "dist/components/editor.d.ts",
+					"exports": {
+						"Editor": "11c0a8a0cc0edca252dc05ba5926c9da752304b80e21c87261ebcdc7e6308919",
+						"EditorOptions": "49018820036fa3ba4d1b645f66590a56963c081b7361b51acdcea6effdf4f520",
+						"EditorTheme": "df051254961cc9719766eee7bcb77884db983def7a433ff87fae147b210e2aaa",
+						"TextChunk": "ba452c5b956478ec2dcc9d3abfcc09ac71d1ffe69abb50353f8cedc3ba82af25",
+						"wordWrapLine": "9e6d425492ce406ff01c1ec73c98aaafd2a1dd5302074f9868453faf68bbd86a"
+					}
+				},
+				"./dist/components/image.js": {
+					"declaration": "dist/components/image.d.ts",
+					"exports": {
+						"Image": "0c71c9d15f3a4a1bd328b1a40ebaacba574d86114e7b6220b29c38e1fb32c18a",
+						"ImageOptions": "e5f22dbb095ac2384804c335e63659f210c7eba6b3281d92650e304ddd6d2268",
+						"ImageTheme": "468cbb1d9f265beaa86bd69f8a17159f2cc557b1cacbef14a108d4ee629de9b1",
+						"ImageTranscoder": "3eb1d8accbab16c6195a4abab9ecd46cbcf9791b2e6ee3d27929cd5ac2b5361a",
+						"setImageTranscoder": "3c5433b10a44bf26f58c74565fa48bddddb7fbff12164ea104cee6c5efd17a7a"
+					}
+				},
+				"./dist/components/input.js": {
+					"declaration": "dist/components/input.d.ts",
+					"exports": {
+						"Input": "f1e10289811ad3a3892289224918153575414aa9643a17e799ba5ca277583a3c",
+						"InputOptions": "ecc69a246fc489eb5c87be169c201f71f6934a8242a6508cf4688dad6d27455a"
+					}
+				},
+				"./dist/components/markdown.js": {
+					"declaration": "dist/components/markdown.d.ts",
+					"exports": {
+						"DefaultTextStyle": "e09b045a9b95237dd9f9d157480c2ba9c77c057ce1ce4ddb3259c5743bf70ffa",
+						"Markdown": "5db19185eab3b79682d0da72bb25b18164ee28d4af4055f653464dd6a9f7b9a0",
+						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
+						"MarkdownTheme": "b8ad2935f1f349d655c52d3b5466dd9b009685851337d430094a25c527d9163a"
+					}
+				},
+				"./dist/components/scroll-view.js": {
+					"declaration": "dist/components/scroll-view.d.ts",
+					"exports": {
+						"ScrollView": "96dd14b8de61d45afaf9b663a86f623b65fa9fb6f4c5e310869029c6de5de3cc",
+						"ScrollViewOptions": "83d47750af3a5820747002d549d537e65635ae7551b39f6a2e08c3d31adcd170",
+						"ScrollViewScrollbar": "dae837ee56b1be82e7d03b2fb1c3e54dd3b720eb33601c4c9780d90310e579c2",
+						"ScrollViewScrollToOptions": "745063fadbeaf792790ea7fcfd334d1e339f64a34c6470f8ad1944a83fadad27"
+					}
+				},
+				"./dist/components/select-list.js": {
+					"declaration": "dist/components/select-list.d.ts",
+					"exports": {
+						"SelectItem": "cc25721a18c04a843c7503d3ba45ac9c95ba830c1c46cfe2d6b0212efc426c7c",
+						"SelectList": "46ea90d739772bc68fc50cf5fc407cf4679720b4ed0afdfe119c951dfa0a2c15",
+						"SelectListLayoutOptions": "2a07457d9f4d45b2b7a959a2d81981877adb5c7a6e4929c846adf6f7a8087ad6",
+						"SelectListTheme": "5c3e4093e0bf8a7a31911af407f141f63e098649ce9149d3ecc616fb33f06c36",
+						"SelectListTruncatePrimaryContext": "acbb735458c135f94709f602c4ea591328611fa2fc5f62c9f3d64afbe4099605"
+					}
+				},
+				"./dist/components/text.js": {
+					"declaration": "dist/components/text.d.ts",
+					"exports": {
+						"Text": "c80118f49873d43d210cc0abec6f967e528a3ad3ecd3c2d3bda5ad9e687ef403"
+					}
+				},
+				"./dist/components/v-stack.js": {
+					"declaration": "dist/components/v-stack.d.ts",
+					"exports": {
+						"StackChild": "6f6429ef55596c231a4cb9d9d3c4550bd908c80398c86397a918d2e8559fb3d7",
+						"StackEntry": "6425e4f1177e63cc160ee6efae24a8d4bcf613d2488a01120d5001e8525ee3cf",
+						"StackEntryOptions": "b96bc9434419734c88d024e3e3710f69f600de8e55a76b264369a06dcc9edcdb",
+						"StackOptions": "0a13c9f7a41b013ad5eae40fbef8d7ead1f0a751253540448d151da340a8a6bb",
+						"VStack": "dcaabfd4b5f4092c7175c36ce8b33ede840e6d5f070788ccd44d11516b1bb011"
+					}
+				},
+				"./dist/fuzzy.js": {
+					"declaration": "dist/fuzzy.d.ts",
+					"exports": {
+						"fuzzyFilter": "1a78d0dc2b2406090bb70bd50bd441412c9ae91c6c252bee32f5ccbf081f4ad5",
+						"fuzzyMatch": "b54f2fb848b6d8a864137fed36849231bfe5fa16ad54b038b53f9a941f7b448a",
+						"FuzzyMatch": "606fcc80191f84e7c93fd9d4a85247a85f28eebc59231ed86d948bfabf662fed"
+					}
+				},
+				"./dist/keybindings.js": {
+					"declaration": "dist/keybindings.d.ts",
+					"exports": {
+						"getKeybindings": "540fe822ef452a15f4916653043912b298923816d816dc5c7e8d388143939b8a",
+						"getSelectPageIndex": "910893f655d6d7af717b9ab1885ed3a475c1c8432437f0597a96c8b004be0023",
+						"Keybinding": "898e7925dbe76b28305694eb49b92fe989032f7e83d7a2b8788fe4e656ca417c",
+						"KeybindingConflict": "c8a0d652c1907e6c8745450629bd7f94fc1356d808d027e2501a2a1d389c0f15",
+						"KeybindingDefinition": "c89c4ea1cf5ed56ae19b837d233f3079b7f7d9d6bb3bb61ff67a73b9cf9d7be5",
+						"KeybindingDefinitions": "2efa1d82dfd67a8345926a21c99ccea6b648d5a980210de4c6725092a387501b",
+						"Keybindings": "4726e5b4a813de805fe8818fc64f57675a6754bf62ee47d25448a544e31440e5",
+						"KeybindingsConfig": "49776b8236bb5e3eeb7b740cb91104ef6eeee4b865dbc0a0cab0d9c01a596ba5",
+						"KeybindingsManager": "1715a79cdcbf0c00069fd705c39d2a87836681a9f0151c438cd7b0fb68bb74ce",
+						"setKeybindings": "649a2a45c88ec5e7a0abe2755e20dfb297e5f945155e2467265d35eceefb804c",
+						"TUI_KEYBINDINGS": "4568b71432f3324ca239b4f107ce2289db968579de43586cad686b73c020c2a4"
+					}
+				},
 				"./dist/keys.js": {
 					"declaration": "dist/keys.d.ts",
 					"exports": {
@@ -752,6 +863,130 @@
 						"matchesKey": "9d8f9863dc76fe4ae9bd7553368062c7498729314a9745c93aed6f236e824c2d",
 						"parseKey": "6f12d4bee61a0aec1146b6ac47342b3567d605bb3d791eb56a678263f9915d8c",
 						"setKittyProtocolActive": "af6bc4a3ed7e6ba8dfa5a197f341390316b333210d89a96ea03c09fd93b94ec1"
+					}
+				},
+				"./dist/latex.js": {
+					"declaration": "dist/latex.d.ts",
+					"exports": {
+						"renderLatex": "767d68d90fd25a5cc729a2f1c469956cfda73f70fdd89c38438cd0989b8991b4",
+						"RenderLatexOptions": "99d7028ffaa8fe06e5afebe32c9d5124808afd92e2085e5ffd50670befc7d07c"
+					}
+				},
+				"./dist/terminal-image.js": {
+					"declaration": "dist/terminal-image.d.ts",
+					"exports": {
+						"allocateImageId": "b9922f3a87920d5b7df7dcaf13b17bc8a911cfc33f91750501d06c763adeb503",
+						"calculateImageCellSize": "199d8e9363ec7a6a00145d92e34a256e027c0fb3b61cef7f2832682e6dbf597a",
+						"calculateImageRows": "50f82ab1a68dc120dc88259a5322a848a9ad3b90af64b7c773fedaacdfbd8fa4",
+						"CellDimensions": "32c57f7b31f7e1036333848976e323c3002afb66ba7591694c5236eb21df5673",
+						"cropKittyImageLine": "d6549eea01a46acda2787d8f58d4e8c53673c576fe66834cd014d00d23a563b9",
+						"deleteAllKittyImages": "d58dc7ab39348bbf80c7bcdc19d967e722cc9db744e09e7437fa320b414034a8",
+						"deleteAllKittyPlacements": "4d5d3238efd71696be595324126cee1149e5eb6214ccc8ec2975111f4b8fbc5f",
+						"deleteKittyImage": "d4f70e1e33e919b88b2c91a8668811217758e8f0d0b340e5ebda802b465c854e",
+						"detectCapabilities": "39c9f9eb4ebf3a60d74d49aac64483859d2ce2452ccf77cff77acc8889548593",
+						"encodeITerm2": "01057092d14aa6aaa368842b9628ba30e47388ff368687f625d5ed45f6fede45",
+						"encodeKitty": "31fa59520628149a05e8c4b4aaa92541bf70cb9e8812fcf1a40c227952b86534",
+						"getCapabilities": "70533a05a640932430c13cb65c14199bc7d575e58bcfced1bac63bf078d603fd",
+						"getCellDimensions": "30ff1ebe67b1dc74fcf3a6d047cec10a82126358b07d149a5b69888d2b4b445c",
+						"getGifDimensions": "16b36f93ab53a43485a790d7bd317ae428d6623ef58de9960bcf7f0bca334219",
+						"getImageDimensions": "6bf362fc4170eddc618e1b5151a04fa95181bfccf93635fb92dfaacb69f658e1",
+						"getImageLineExtent": "19b1ba06d921df47868408488f9254df5c368c119eadd860bca5063db8b0bb74",
+						"getJpegDimensions": "095730c5d21c4f6b32871cfecc85800445985d6b3844168c47c1302e7593a406",
+						"getKittyImageMetadata": "1691cd0e63b68e5cb57f694ea00039fa158fa16c690643919c4206fda73ae7bf",
+						"getKittyImagePlacement": "0cc166f60d91d6b2d0428e5358ce75ded56d56f1ebe1fd34bd23b42d3e25209d",
+						"getKittyImagePlacementRows": "b926163e82aedbbdfd519014734fb8d9e0f59e0a78f0f6bc2f041ee5f54720ae",
+						"getMaxKittyImageRows": "b1163ac96a1d0046e47ca8bc6e3c00c234b45137c036957c1e8a521c845dd71b",
+						"getPngDimensions": "0d41c932b00f68883c41bf30c790d99835cb4daed7a3b13fbb7ca557a4f13bd7",
+						"getTerminalColorMode": "620c79a7c7066a01cdd29eb62f4dc096aa7e6c7707c8d5c7edfc42f49ddeb46b",
+						"getWebpDimensions": "17d82c54ea733478a6548828061439eab84fc888ee50eb35a4f55bdb2bfa4bff",
+						"hyperlink": "d7ef1a4ecca51ee7ce6509ed5969718df6ca7900b3e95b0d949d749c7c230ceb",
+						"ImageCellSize": "a049a47460bd3362a2c995083ae40957a69038bac87a4997ce5c976efebcebf1",
+						"ImageDimensions": "be59cf08e34e0e8a7f7b658fa9e68a7f9336970782dd50deff60e1b115bf1b45",
+						"imageFallback": "86715cd72f04a39f00fb79a530050152306534d09cc017daa98205d33b00051d",
+						"ImageLineExtent": "e4afdae3b6a0a5945bc201eeec7685859a17ae23da6e7bfc9c825bc4d9fee7b3",
+						"ImageProtocol": "79b1490e907fbc47fa0402f6cb89818c9d9be445d71733359564213840cb5246",
+						"ImageRenderOptions": "8d28611c128c8e95afadbb075a22875f782b293bceaff4909ae731efc7611378",
+						"isImageLine": "4e71ebe20321f0cb5fbfcc4c19a925426dee603d50cf8adccc07a1afba929a3a",
+						"KittyImageMetadata": "179cdfd9e2220958a115a2e0088add330d9307ea32879243ff67b25bb3d4a444",
+						"KittyImagePlacement": "fce347d8017854a9e9ac570da1f0ccddf03806f5eac387dc73b8fb0b0ed3eb2b",
+						"registerKittyImageMetadata": "01d5378e05ef6d9d7aa4062235cbf1f764fdb0fd54b7b13c189a770e3cb7a3e5",
+						"renderImage": "7de9ab9b097acffb24ede4d165176fceb2658e0b4c4e13e99d9f1eaba17355d4",
+						"resetCapabilitiesCache": "4b1837a1eb05fd928fbd46df4fdcc22dab584520a07c192c6f700f9b5cdbc4f8",
+						"setCapabilities": "1b1811f3731a1acb96e64da100d1ea8af06302c7a5f1d8689fb43c9cc4d9f94f",
+						"setCapabilityOverrides": "fec9cdd5f49dc89d53f0629296fe378c2634273d0f658f0a9e65a9380d422dcd",
+						"setCellDimensions": "d4a58d9690cc823a4a520d9d6ad545ada2616a1663eb0fe75e7ff1bb5ba1904d",
+						"stripImageSequences": "73057331b15f2458d7e6724a670d423b481dd8466511cfc5595e2fd5f510e4b0",
+						"TerminalCapabilities": "080099ffeb8005ab70690bbba90ec319713844afb8c24702cd910a261f76001f"
+					}
+				},
+				"./dist/terminal.js": {
+					"declaration": "dist/terminal.d.ts",
+					"exports": {
+						"isAppleTerminalSession": "b04f89f6c17fcdfe9fe19e16c4b2bc3d128cb3add806004aea9e9db8666a30c2",
+						"KeyboardProtocolNegotiationSequence": "fc7558abd6b5bdcb3cf4573434db25866b8e6fcd0398c3d2549ec361bac4e269",
+						"normalizeAppleTerminalInput": "c7b0940685bb2862160b357848868e5720e6c53939656a0bbc9d43c2e5bf6b91",
+						"normalizeNativeShiftEnterInput": "106422d95ea4706ae4b96db5cf6c0dc0c8bd25b03d1df9a6560cd51d95c595d7",
+						"parseKeyboardProtocolNegotiationSequence": "d03e486d9741f3e66c8325ca5b53ddb6b1cf5ab6ae4652d7284e46e768a96612",
+						"ProcessTerminal": "8179796055e6a0385e9616a3084357c9ca03ea64705c1901a3a3be9b789e1f64",
+						"refreshTerminalDimensions": "7a5b92acf38bd821828d1fc9876645e95bbb3873110da9c4030c53c66bb70f06",
+						"resolveEscapeTimeoutMs": "154947d4db6be4baadda2ed49dbd7e33f2f854aa368cdcfd338f32570bedc910",
+						"Terminal": "7c4595862548daa07ad738287414b2b6ad34953def185d0144bbff8d20c89e11"
+					}
+				},
+				"./dist/tui-alt-screen.js": {
+					"declaration": "dist/tui-alt-screen.d.ts",
+					"exports": {
+						"TuiAltScreen": "ed119bb5a0b9d8796652d0271b8b164ed49d6cc71d1d245a6e524360659b5e2e",
+						"TuiAltScreenOptions": "6715783523d00c7ed08bdc77c2420e800440974ce71a78448b4bdaa90a7d6455"
+					}
+				},
+				"./dist/tui-main-screen.js": {
+					"declaration": "dist/tui-main-screen.d.ts",
+					"exports": {
+						"TuiMainScreen": "7c94ddc6c415a128b9fdf6bd6360915eb4dd03b391f68bf34c92e2aa1d8441e7",
+						"TuiMainScreenRenderState": "ec4a5729b71c88bd31ad53b8e1bb6886acb446660ba1769bc91ab8dfadcec2b1"
+					}
+				},
+				"./dist/tui.js": {
+					"declaration": "dist/tui.d.ts",
+					"exports": {
+						"ChildLines": "c0d667054bce89fcb7d41ba4bb7f44aded24e89c5cc8f3db7467579557374f61",
+						"Component": "e85568be9863aae58b2601935de328dfe5da188581d177dd804c1eac2aebda6c",
+						"compositeTuiLine": "43f2ae5910ec99c52e18597eefcb34cceb1b0812ed3a644510d801cfaba86cf9",
+						"Container": "eb1364fc431ebf94740ad99fb5bb04cfd9c8a0fa0a58dd53b9d6e3a7923e4898",
+						"CURSOR_MARKER": "4b8222ae24f4056e7095ecb36cdd4b85f204bb67d5b55ad7236bbcb5f2101ac5",
+						"dispatchMouseEvent": "1a9ccc7342780c9e217323164c4beb4c834bc1cd57a6daab9bbde6e9f9008b5e",
+						"dispatchMouseToChildLines": "80739778b2760935502072697f45647749c344183d57806a043a11b0bb9bc1af",
+						"FAKE_CURSOR_END": "0d0acc0e9d60663790cbebd33778adeba1a1d83bd577ab19d6f64d530013840f",
+						"FAKE_CURSOR_START": "7665862de52f61e959e072c9aeb797cd44871ad1866f3c31b81aa80e63e63ec9",
+						"Focusable": "9b4ac58e3279e450163cd95df9d1862bcbfc533e342501b22126e577979ab0a4",
+						"isFocusable": "7b3fba0214d127d6937f91f6fbc430308a0c133980298ba618e9b472e3ce5830",
+						"isViewportTUI": "43a8b75f00351a47c684f86e0c02b0abf3d39a417664ab561a6e6b834bd04f53",
+						"OverlayAnchor": "feb276f3efc6d7f832bbf9d2b57fb3262d90ed25dddfc4b88c10b04f946a394b",
+						"OverlayBounds": "486342e42170fd01cdac998f7edd7313b03bff0d53bf1a50d69f4ed18875ab4a",
+						"OverlayHandle": "c84d8bf62552b62256c269fd57d15227e3a9823ec69912d96d985ae5db7d6432",
+						"OverlayMargin": "c7e532073b8e0193730477601c4c772dae05beb2a9863166312c63315f48d9d3",
+						"OverlayOptions": "c283d7d9fc31e6efeb86299973e6a417f5f6ba54206a4f97feda66d86019268a",
+						"OverlayUnfocusOptions": "50a8ace591067193229d48ae29aa6e27f08d5920418be770c1288618eb4c5e1a",
+						"renderChildLines": "c4fe4c268fa2a3dba7adb5794c2dbf2838863b7866231cfa9e87b9e1e1bf3c13",
+						"renderFakeCursor": "a76c9e4e6132f588ff74e2ca669af14da5a6008d06c4d887e67a9d6974ea10f8",
+						"retargetMouseEvent": "763cce4416efb819a46b78513a49769c7bf6411fc0a6230b428a18d1e5a3f466",
+						"SizeValue": "8d4424f8d67491a5b964ee851c49b2d81144c7a234df6550076963a98651d7eb",
+						"TUI": "6ad575be3ec3bae4a8a0e7d42d298bc509c29ad40c979d404b228f9ec38113a9",
+						"TuiBase": "7549771a153b600a048d482904775097b12df993e23049af1836f3eeaed4bc90",
+						"TuiInputListener": "efc182cee2cc5dd33fc13abd27a297fad6f7220e53663c18e467a330d6450d9a",
+						"TuiInputListenerResult": "0a0dc1ac87f31d852110d5682d827f04dba2b4e56c146fd4462d21ae975e5f9f",
+						"TuiMode": "568125bdd3e63a04c2b42e3669a8076caf15c092ff3623a9424670728fa3bed4",
+						"TuiMouseButton": "f0534dbdd07ac984e3b8cd957228b3d43d8a3ec812ebec47f30360780b80e406",
+						"TuiMouseDispatchResult": "54f1123b39c9a8bd8b9f001a5e0be3d7aebf1430311c701c7753dd04b371ae0a",
+						"TuiMouseDispatchTarget": "2f4456b951d8a3cbf419a369038fdc445bfe0e3d303370bc9e1610a9cee00081",
+						"TuiMouseEvent": "675951c486b04c005c091ba092ec0d36c51421366f7021156605277064e177f5",
+						"TuiMouseEventResult": "11136acf1add55b44932f9d3cf91a7ea53d8297eed9d67be06af8332fff3dca8",
+						"TuiMouseEventType": "1b557af57cf2a857f19eb0e7d36ac9010ae6c3073ca74ccfd82e3cdb80c8908f",
+						"TuiStopOptions": "5c37e3c19860700668c846b6a9198f10b7f3e0425c7dc797386ff0a79ccade66",
+						"VIEWPORT_TUI": "85d996555e9ae4ad4e85fa22b4bb41b4ec1e3947fb1df5b23fd4bb65f6a4f157",
+						"ViewportTUI": "c8c0dc683d620a718ed97232bdace2b37e9ebb9231c19d678bf6171d4fc997fb",
+						"visibleWidth": "1994c39effd5e94b9ac1b4ae9b340360afcb65346357d5c2d432d0c0e0487478"
 					}
 				},
 				"./dist/utils.js": {

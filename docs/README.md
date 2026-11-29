@@ -27,12 +27,12 @@ and the source disagree, the source in `src/` is authoritative.
 
 | Goal | Guide |
 | --- | --- |
-| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Targets](guide/configuration-and-connections.md) |
+| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
 | Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
 | Diagnose a problem by its exact message | [Troubleshooting](guide/troubleshooting.md) |
-| Run the read-only install check: core install, targets, HPC toolchain, task worktrees, System One rows, and the deep checks | [Doctor](guide/doctor.md) |
+| Run the read-only install check: core install, connections, HPC toolchain, task worktrees, System One rows, and the deep checks | [Doctor](guide/doctor.md) |
 | Bring a decision model in one setting: the `consult` tool, the judge screen, steering triage and their limits | [System One](guide/system-one.md) |
 
 ## Your first hour
@@ -41,8 +41,8 @@ and the source disagree, the source in `src/` is authoritative.
    Until a model is chosen, the first launch runs setup. It lists any key,
    sign-in or model server it found for you to choose, or asks what you have,
    then sends one short test request before saving. A model server on a local
-   port is used only after you say yes. The first connection you save (a
-   *target*) serves chat and workers.
+   port is used only after you say yes. The first connection you save serves
+   chat and workers.
    Read [First-run flow](guide/configuration-and-connections.md#first-run-flow);
    if it fails, see [Install and startup](guide/troubleshooting.md#install-and-startup).
 2. **Check the install.** `pancode doctor` lists problems first and
@@ -58,7 +58,7 @@ and the source disagree, the source in `src/` is authoritative.
    `/view` shows the evidence it kept.
 5. **Write the finish line down.** `.pancode/quality.yaml` names the checks
    each changed path needs. See [Project quality policies](guide/quality-policy.md).
-6. **Use a second model.** Add another target with `/config` → **Guided setup**, switch chat with
+6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
    `/model`, or send workers elsewhere: see
    [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
 7. **Add your field's tools.** `pancode hub search <topic>` finds packs
@@ -74,10 +74,10 @@ in your browser.
 
 | Topic | Guide |
 | --- | --- |
-| Connecting a model: targets, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Targets](guide/configuration-and-connections.md) |
+| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
-| Argonne ALCF Sophia and Metis targets over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
+| Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
 | Context windows, output reserves and request fit, compaction against a window threshold and a token ceiling, fold stages, small-window rules and step checkpoints, prefix caching, project handbooks, and the codemap | [Context Engine](architecture/context-engine.md) |
 | Codemap, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
 | Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |
@@ -222,8 +222,8 @@ A project's `PANCODE.md` is different: PanCode loads it as workspace
 handbook context, not as packaged documentation. `pancode_docs` does not add it,
 and the npm package does not ship an arbitrary project's handbook.
 
-`scripts/check-hygiene.ts` requires every other Markdown file under `docs/` to
-appear in the listing. A search returns sections, one per heading, ranked by
+`scripts/check-hygiene.ts` requires every Markdown file under `docs/` to
+appear in that corpus listing. A search returns sections, one per heading, ranked by
 BM25 over headings and bodies with PanCode vocabulary aliases and phrase
 boosts. The index is deterministic and needs no network or embedding service.
 
@@ -263,7 +263,7 @@ counts) instead of searching it.
 ### Read documentation in a browser or offline
 
 Read the user guides at
-<https://pancode.dev/docs.html>. The desktop app's Shortcuts & help dialog links
+<https://pancode.dev/docs.html>. The desktop app's Help and shortcuts dialog links
 to that site and shows the installed `docs/` directory. Use an editor to read
 those Markdown files offline, or ask PanCode to retrieve them with `pancode_docs`.
 There is no documentation command or separate documentation server.
