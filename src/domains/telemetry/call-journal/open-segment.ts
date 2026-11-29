@@ -112,15 +112,26 @@ export async function openJournalSegment(deps: OpenJournalSegmentDeps): Promise<
 	// A sealed scope must still verify before this writer makes it live, so reopening never launders an edit; a
 	// scope that lost its bundle is held to the seal its marker names (RL-7).
 	if (existsSync(bundlePath) || existsSync(markerPath)) {
-		const verdict = verifyTelemetryScope(await readTelemetryScopeFiles(deps.directory));
+		const files = await readTelemetryScopeFiles(deps.directory);
+		// A scan is a function of the bytes alone, so a segment read back unchanged reuses the scan made above.
+		const known = [{ name: TELEMETRY_JOURNAL_FILE, bytes }, ...rotated];
+		const knownScans = [scan, ...rotatedScans];
+		const scans = files.segments.map((segment) => {
+			const index = known.findIndex((file) => file.name === segment.name && file.bytes.equals(segment.bytes));
+			return knownScans[index] ?? scanTelemetrySegment(segment.bytes);
+		});
+		const verdict = verifyTelemetryScope(files, scans);
 		if (verdict.status === "failed")
 			throw new Error(`sealed telemetry scope does not verify: ${describeSealMismatch(verdict.mismatch)}`);
 	}
 	const damaged = scan.corruptOffset !== null;
 	const prefix = damaged ? Buffer.alloc(0) : bytes.subarray(0, scan.validBytes);
 	// Every earlier seal must still match the history it covers, with or without a manifest (#434).
+	// A prefix that is the whole file was scanned above; one cut before a torn tail is scanned again.
 	const walk = intact
-		? walkTelemetryChain([...rotated, ...(prefix.length > 0 ? [{ name: TELEMETRY_JOURNAL_FILE, bytes: prefix }] : [])])
+		? walkTelemetryChain([...rotated, ...(prefix.length > 0 ? [{ name: TELEMETRY_JOURNAL_FILE, bytes: prefix }] : [])], {
+				scans: prefix.length === bytes.length ? [...rotatedScans, scan] : rotatedScans,
+			})
 		: null;
 	if (walk && "mismatch" in walk)
 		throw new Error(`telemetry chain does not verify: ${describeSealMismatch(walk.mismatch)}`);
