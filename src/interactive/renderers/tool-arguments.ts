@@ -63,7 +63,7 @@ function factConsumedFields(row: ResolvedToolRow, finished: ToolExecutionFinishe
  * inspection material. A failed mutation keeps its payload visible, bounded,
  * because the text that did not match is the diagnosis.
  */
-const MUTATION_PAYLOAD_FIELDS = ["edits", "oldText", "newText", "content"] as const;
+const MUTATION_PAYLOAD_FIELDS = ["edits", "cells", "oldText", "newText", "content"] as const;
 
 /** Scalar arguments the row states inline, as `key value`, in argument order. */
 function inlineArgs(row: ResolvedToolRow, finished: ToolExecutionFinished | null): string[] {
