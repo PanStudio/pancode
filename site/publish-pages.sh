@@ -48,11 +48,11 @@ elif git -C "$repo_dir" show-ref --verify --quiet "refs/remotes/origin/$branch";
 else
   git -C "$repo_dir" worktree add --quiet --orphan -b "$branch" "$scratch/branch"
 fi
-# Dotfiles other than .nojekyll are nginx and builder leftovers, not site content.
+# Exclude the builder's .pancode-site-build ownership marker; it holds a local path and is not site content.
 # --checksum: a changed file with the same size and an mtime in the same second
 # as the checkout would otherwise be skipped and stay stale on the branch.
 # /channel holds the version files the installers and update checks read; a release writes them, not the site build.
-rsync -a --checksum --delete --exclude='/.git' --exclude='/.pancode-*' --exclude='/channel' "$scratch/public/" "$scratch/branch/"
+rsync -a --checksum --delete --exclude='/.git' --exclude='/.pancode-site-build' --exclude='/channel' "$scratch/public/" "$scratch/branch/"
 git -C "$scratch/branch" add -A
 if git -C "$scratch/branch" diff --cached --quiet; then
   printf '%s\n' 'The published branch already matches this build.'
