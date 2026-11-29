@@ -30,6 +30,7 @@ pancode hub components [query] [--kind skill|agent|prompt|playbook] [--source co
 pancode hub register <path> [--user|--project] [--force] [--json]
 pancode hub inspect <path|kind:name|name> [--user|--project] [--json]
 pancode hub install <path|kind:name|name> [--user|--project] [--force] [--with-requirements] [--dry-run] [--json]
+pancode hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--json]
 pancode hub import <path|github-tree-url> [--user|--project] [--format claude|codex] [--dry-run] [--json] [--yes]
 pancode hub update <kind:name|name>|--all [--user|--project] [--force] [--dry-run] [--json]
 pancode hub enable <kind:name|name> [--user|--project] [--dry-run] [--json]
@@ -79,6 +80,16 @@ extension:wtfp                  0.9.0    available  bundled  panstudio verified 
 An existing local directory wins over an indexed name with the same spelling. A source that is neither fails with ``<source> is not a hub pack or a local pack directory; find the name with `pancode hub search` ``. Pack names share one namespace per scope, and a replacement cannot change a pack's kind. A GitHub URL that no index row names cannot be installed: use `hub import` for a reviewed import, or add a pinned row to your own index.
 
 `--with-requirements` adds missing dependencies to the plan and installs them in dependency order. Each pack is atomic, so a later failure does not undo a dependency already installed.
+
+### Start a project from a plugin
+
+```bash
+pancode hub new plugin:analytics-classroom my-course
+cd my-course
+pancode
+```
+
+A plugin may carry a project folder, such as a course kit or a starter project, that it declares in its manifest (see [the PanCode namespace](authoring-plugins.md#the-pancode-namespace)). `hub new` copies that folder into a new or empty directory, checks the copy against the sha256 the manifest pins, and then installs the plugin into that directory at project scope, approving the plugin state it wrote. The folder is copied as it is, so files the pack keeps as templates stay templates. It prints `created <dir> from the <folder> folder of <ref>`; a project configuration file the folder carries, such as `.pancode/settings.yaml`, is reviewed once through `/trust` on the first start. `hub new` refuses a directory that holds anything, a pack that is not a plugin, a plugin without a project folder (install it with `hub install <ref> --project` instead), a folder that does not match its pin, and `--user`. When the install fails, the copy is removed again. The installed plugin copy never holds the project folder, and the plugin's content digest leaves that folder out, so editing a project file such as a data file never marks the plugin `damaged`. Source: `copyHubProject` in [hub.ts](../../src/domains/hub/hub.ts).
 
 ### Install an extension
 
@@ -158,7 +169,7 @@ The review shows dependencies, affected dependents, fallback behaviour and recov
 
 ## Scopes and installed state
 
-Content packs install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
+Content packs install beneath `<configDir>/plugins/<name>/` at user scope or `<cwd>/.pancode/plugins/<name>/` at project scope, and each scope's `plugins/state.json` records kind, source, origin, trust, publisher, install time and verified digest. A catalog install records its catalog reference (`plugin:<name>`) as the source, even when the index row resolved to a directory on this machine, so an update resolves the catalog again and a project's state file holds no path of the machine that installed it; a URL source is recorded as given. An extension installs beneath `<configDir>/extensions/<id>/` or `.pancode/extensions/<id>/`, with its own `extensions/state.json` that also records its approved envelope digest.
 
 `hub list --json` returns `{entries, diagnostics}`. Each entry carries the index row, an `installed` array with the `enabled`, `valid`, `compatible`, `effective` and `loadable` flags of every installed scope, a `copies` array of `{scope, state}`, and the `provenance`, `format` and `provides` hints. Copy states are `loadable`, `disabled`, `shadowed`, `invalid`, `incompatible` and `damaged`; broken and disabled copies stay listed for repair or removal. When both scopes hold a valid copy, the project copy wins, and a disabled project copy still suppresses the user copy.
 
@@ -295,6 +306,18 @@ Run `/reload hub` in a running session afterwards.
 
 **Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from cite-nexus-mcp==0.2.5`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
 
+## Course packs
+
+`plugin:analytics-classroom`, published by `pancode` at tier `core`, is a business-analytics course kit for students who do not program. Its project folder, `classroom/`, is what [`pancode hub new`](#start-a-project-from-a-plugin) copies into a new course folder:
+
+- `data/`: an original, fictional retail dataset with the column names and grain of Tableau's Superstore sample (order lines with Greek cities and amounts in EUR, a Returns table and regional managers), so the same CSV files load in Tableau and in pandas. `tools/make_data.py` regenerates them with the Python standard library and a fixed seed, byte for byte on every system, and `--check` compares them with the shipped files.
+- A pinned [uv](https://docs.astral.sh/uv/) Python project (`pyproject.toml`, `uv.lock`, `.python-version`) with pandas, scikit-learn, statsmodels, matplotlib and Jupyter; uv provisions Python itself.
+- `labs/<lab>/`: Greek student labs, each a `STUDENT.el.md` and a starter `lab.ipynb`, with Greek instructor notes and solution notebooks under `instructor/`: a first prompt and the habit of checking a result against Tableau, descriptive analysis with pandas, regression and classification with scikit-learn against a baseline, customer clustering with a project notebook template, and time series (smoothing, seasonality, a forecast with intervals and a holdout, cohorts, Pareto and RFM).
+- `controls/<lab>.json` and `tools/check.py`: `uv run python tools/check.py <lab>` recomputes every reference number of a lab from `data/` and prints OK or DIFF for each, so a student checks a notebook's numbers, and the instructor checks the Tableau ones, against the same values.
+- `guide/`: Greek setup guides for Windows, macOS and Linux, provider, VS Code, FAQ and troubleshooting pages; `PANCODE.md`, the project handbook; and `templates/settings.yaml` and `templates/safety.yaml`, project settings that keep workers off (`fleet.permissions.mode: deny`), cap the session cost and make `data/`, `controls/` and `tools/` read-only.
+
+The plugin itself ships skills for the lab work (`pandas-descriptive`, `chart-check`, `grain-check`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm` and `sql-excel`), each with Greek and English triggers, and two MCP servers started through `uvx` in the project root: `duckdb` (`mcp-server-motherduck`, an in-memory database for SQL over the CSV files) and `excel` (`excel-mcp-server`, confined to the project root with `--allow-dir ${WORKSPACE_ROOT}`). Both carry `toolActionClasses`, so their read tools run without a question and the others go through the usual approval; as a `core` pack whose files match its pin, its servers are trusted on install. `node scripts/build-classroom-zip.mjs --out <file>.zip` builds a deterministic ZIP of the course folder through `pancode hub new`, so the plugin is already installed at project scope, and writes the two templates to `.pancode/settings.yaml` and `.pancode/safety.yaml`; the first start in it asks once, through `/trust`, for the project's configuration.
+
 ## Community packs
 
 A community pack lives in its owner's public repository and enters the hub as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact commit, the subdirectory, the tree digest, the licence and a tier. `pnpm hub:pin` fetches that commit, refuses a tree whose digest differs, and writes the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Submissions start at `listed`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
@@ -345,7 +368,7 @@ Every distributable byte is pinned by SHA-256, and the pins are generated, never
 | `hub/packs/skills/skill-marketplace.json` | Published by `hub:skill:pin` for authoring and provenance inspection; not an installation authority. |
 | `.claude-plugin/marketplace.json` | A projection of the pins for Claude Code, so another agent can install the packs from the repository. |
 
-`pnpm hub:pin` validates every pack under `hub/packs/<kind>/` and the authoring templates, requiring each pack's kind to match its directory and identities to be unique. It refuses a pack whose bytes changed since the last release tag under the same version: bump the version in both `plugin.json` and `SKILL.md`. It refreshes the normalized skill evidence (the work of `pnpm hub:skill:pin`), fetches each community row's commit and regenerates its row, writes `hub/index.yaml` with the revoked list, and regenerates `.claude-plugin/marketplace.json`. A community row that fails to fetch keeps its committed row and fails the run. `pnpm hub:check` repeats every stage as a check without fetching, fails on a stale pin, and runs inside `pnpm lint`.
+`pnpm hub:pin` validates every pack under `hub/packs/<kind>/` and the authoring templates, requiring each pack's kind to match its directory and identities to be unique. It refuses a pack whose bytes changed since the last release tag under the same version: bump the version in both `plugin.json` and `SKILL.md`. It also refuses a pack that holds a directory with no file under it, because Git does not carry such a directory and a clean clone would not match the pin, and it writes the `sha256` of a plugin's declared project folder. It refreshes the normalized skill evidence (the work of `pnpm hub:skill:pin`), fetches each community row's commit and regenerates its row, writes `hub/index.yaml` with the revoked list, and regenerates `.claude-plugin/marketplace.json`. A community row that fails to fetch keeps its committed row and fails the run. `pnpm hub:check` repeats every stage as a check without fetching, fails on a stale pin, and runs inside `pnpm lint`.
 
 `hub validate` and `hub:pin` also check skill authoring: a missing linked local file is an error; missing bare companion paths, unknown skills in routing clauses and a body over 120 lines are warnings. An optional `pancode.verified-at` must be a valid date; a future date or one older than 180 days warns. A catalog skill carries `name`, `description`, `version` and `license` frontmatter and a `pancode:` block with `registry-id`, `source-url` and `audit: pass`. Every bundled skill also declares `triggers`, a list of the requests it serves: the skill reminder offers a skill with triggers only when the operator names it or reaches two thirds of one trigger's terms, and offers a skill without them on lexical rank alone.
 
@@ -367,7 +390,7 @@ For an explicit operator request, the route is `pancode hub install kind:name --
 
 A marketplace offer is the unsolicited path, and it is local: the matcher in [promotion.ts](../../src/domains/hub/skills/promotion.ts) scores the operator's request against the pinned index with no model call and no network access.
 
-- A whole-phrase match on an authored `triggers` entry (at least 4 characters), or an overlap of at least 3 distinctive name and description tokens, produces a `[Marketplace]` reminder. The model then asks with `ask_user` (header "Install skill"), offering exactly "Install for this project", "Install globally", "Not now" and "Never offer this skill". PanCode acts only on an answer bound to the offer and performs the install itself.
+- A whole-phrase match on an authored `triggers` entry (at least 4 characters), or an overlap of at least 3 distinctive name and description tokens, produces a `[Marketplace]` reminder. Both comparisons ignore case and accents and read a final sigma as σ, so Greek triggers match with or without tonos. The model then asks with `ask_user` (header "Install skill"), offering exactly "Install for this project", "Install globally", "Not now" and "Never offer this skill". PanCode acts only on an answer bound to the offer and performs the install itself.
 - Each skill is offered at most once per session. "Not now" pauses offers for the session; "Never offer this skill" persists in `<configDir>/skill-promotion-declines.json`, keyed by name and catalog version. A turn with narrowed tools, disabled skills, or `answer` or `proposal` mode gets no offer.
 - A consented install passes `assertPromotionInstallSource`, which accepts only PanCode's own packs: the shipped index or `https://github.com/PanStudio/pancode/` URLs.
 - Headless runs and ACP sessions get passive guidance (`install with pancode hub install <name>`) and no question. Workers never see offers.

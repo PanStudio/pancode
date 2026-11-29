@@ -65,6 +65,7 @@ Plain `doctor` is read-only and sends no model generation request (passive endpo
 | `dispatch reservations`, `dispatch capacity leases`, `dispatch cache lanes` | Valid records in the dispatch admission store, with the live owners of prompt cache lanes. A live record no current reader accepts is `!!` and refuses dispatch until `--fix` drops it; a settled one is `WARN` and is dropped at the next start (a cache lane at the next store write) or by `--fix`. An unreadable store shows as `dispatch admission store`, which `--fix` resets. |
 | `model catalog overlays`, `model catalog file` | Shown when an overlay directory exists: its entry count and model families. A file that fails to parse is a `WARN` `model catalog file` row naming it; the other overlay files still apply. |
 | `connection <id>`, `cache <id>` | `WARN` if an OpenAI/Anthropic-compat connection behaves like native LM Studio/Ollama (suggests `pancode connections convert`) or has cache advisories; `!!` on unknown runtime. |
+| `project root` | `INFO` `<root> (from <cwd>)`, shown only when the project root differs from the working directory: the repository root, or outside a repository the nearest marked folder above it (see [Where does settings.yaml live?](configuration-and-connections.md#where-does-settingsyaml-live)). The TUI launchpad shows the same `project` line. |
 | `proxy`, `scheduler commands` | `proxy` shown when `HTTP_PROXY`/`HTTPS_PROXY` set; `scheduler commands` shown when sandbox active and Slurm/PBS/LSF/Flux CLI found on `PATH`. |
 
 Conditional rows:

@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Notebooks and Python
+
+- `edit` changes Jupyter notebooks cell by cell. On an `.ipynb` file its `oldText` matches cell sources, and a new `cells` argument replaces, inserts or deletes cells by number or cell id; one of `edits` and `cells` is required. The result is valid nbformat 4: new cells get ids, a changed code cell loses its outputs and execution count, and the file keeps its other bytes, indentation, BOM and line endings. `read` headings name each cell's id.
+- The approval card, the live diff, the safety judge and hooks see notebook edits as cell changes. A Claude Code hook receives `NotebookEdit` for a cell operation, and a Codex hook sees the cell sources as added lines of its patch.
+- A turn that runs every file it changed after its last edit, and gets exit 0 from each run, counts those runs as its check. Running a notebook with `jupyter nbconvert --execute`, `jupyter execute` or `papermill`, also through `python -m` or `uv run`, runs the notebooks it names. A partial run still names the files that ran and leaves the change unverified.
+- In a Python project, the main session's workspace facts and a worker's `# Workspace` message name how to run Python there: `uv run` for a uv project (`pyproject.toml` and `uv.lock`), else the project's `.venv` interpreter, found in the working directory or its project root. The model no longer starts with a bare `python3` that lacks the project's packages.
+- An `edit` whose `oldText` holds the heading `read` shows above a notebook cell is refused with the `cells` call that would do it, `read` says cell numbers count from 1 and the id is the safer handle, and the result names every cell the edit touched.
+- Inside the main-session sandbox, Jupyter, IPython and matplotlib get their own directories in the sandbox cache (`JUPYTER_CONFIG_DIR`, `IPYTHONDIR`, `MPLCONFIGDIR`), so a contained `jupyter nbconvert --execute` no longer exits 1 trying to create `~/.jupyter`, and matplotlib keeps its font cache between runs.
+
+### Sessions and the CLI
+
+- `/export --prompts [path]` and `pancode session prompts [<session>] [--out <path>] [--all-projects] [--json]` write only your prompts as Markdown, numbered P1, P2 and on across sessions, each with its local time, the model that answered and the files its turn changed. Without a session, `pancode session prompts` takes every session of this directory, oldest first. The default file is `.pancode/exports/<session>-<date>-prompts.md`, or `prompts-<date>.md` for several sessions.
+- Outside a Git repository, a session started in a subfolder of a folder that holds `.pancode/` or `PANCODE.md` uses that folder's settings, safety policy, plugins and handbooks. The walk stops below the home directory, stays inside the user profile on Windows, and on Linux and macOS passes over a marked folder another user owns or can write. `pancode doctor --verbose` shows a `project root` row and the TUI launchpad a `project` line when the root is not the working directory.
+- The notice for untrusted project plugins names `/trust` in a session as well as `pancode config trust plugins` in a shell.
+- `verify` in a workspace with no declared or derived check shows `no checks declared` in the TUI and `No checks declared` in the desktop app, instead of a failure.
+- While `fleet.permissions.mode` is `deny`, the TUI footer's tips and Capabilities list stop suggesting `/run`, `/loop` and `/tasks`.
+
+### Models and providers
+
+- A provider's daily, monthly or credit limit stops the turn at once. OpenRouter's `free-models-per-day`, a Gemini free-tier daily quota, `insufficient_quota`, exhausted credits and similar answers are no longer retried and never switch to another connection, in a session, `pancode run` or a dispatched worker. PanCode says the route's quota is used up, when it resets if the provider says so, and that you can keep working locally or pick another route with `/model`. A per-minute rate limit is still retried.
+- An OpenRouter error relayed from the provider behind it shows that provider's name and message, redacted and clipped, instead of OpenRouter's generic `Provider returned error`.
+
+### Skills, hub and MCP
+
+- Skill triggers and marketplace offers match regardless of accents and of a Greek final sigma, so `παλινδρόμηση` and `παλινδρομηση` match the same trigger.
+- A plugin may declare a project folder (`extensions["dev.pancode"].project`, a path and its sha256), such as a course kit or a starter project. `pancode hub new <ref> <dir>` copies it into a new or empty directory, checks it against the pin and installs the plugin there at project scope. The installed copy and the plugin's content digest leave that folder out, so editing a project file never marks the plugin damaged.
+- A catalog install records its catalog reference, not the directory it resolved to, so a project's plugin state holds no path of the machine that installed it.
+- `${WORKSPACE_ROOT}`, the session's project root, expands in a plugin `mcp.json` server's `args`, `env` values and `cwd`, beside `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. The marketplace `.mcp.json` writes it as `.`.
+- New first-party pack `plugin:analytics-classroom`, a business-analytics course kit for students who do not program: an original Superstore-shaped retail dataset (Greek cities, EUR) generated with a fixed seed so it reconciles with Tableau, a pinned uv Python project, Greek labs with starter notebooks, instructor notes, solutions and a number checker (`tools/check.py`) for a first prompt, pandas descriptive analysis, regression and classification, customer clustering with a project notebook, and time series, setup guides for Windows, macOS and Linux, and skills for pandas analysis, charts, data grain, Tableau reconciliation and calculations, baselines for machine learning, customer clustering, the project notebook and its prompt appendix, time series forecasting, cohort retention, Pareto and RFM, and SQL and Excel through bundled DuckDB and Excel MCP servers. `node scripts/build-classroom-zip.mjs` builds a deterministic ZIP of the course folder through `pancode hub new`, with the plugin installed and the course's project settings and safety policy in place.
+- `pnpm hub:pin` refuses a pack that holds a directory with no file under it, because Git does not carry it and a clean clone would not match the pin.
+
+### Windows
+
+- Commands run by `bash`, `run_script` and other tool launches get `PYTHONUTF8=1` unless `PYTHONUTF8` or `PYTHONIOENCODING` is set, so Python prints Greek and other non-ASCII text instead of failing on the ANSI code page.
+- Program lookup honors `PATHEXT` and skips the Microsoft Store `python*.exe` redirects under `WindowsApps`; other App Execution Aliases there, such as `winget.exe`, still resolve. `run_script` and `pancode doctor` resolve `python3` to `python.exe` or the Python Launcher (`py -3`) when no real `python3` is on `PATH`.
+- The installer's next step reads `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts.
+- The desktop launcher's icon file is named after its content hash, so the Start Menu and Explorer show a new icon after an update; a reinstall deletes the old file.
+- `install.ps1` no longer ends the console host of the shell that ran it, which made the next command in that window fail after `irm https://pancode.dev/install.ps1 | iex`.
+
 ## 0.9.3 - 2026-11-29
 
 PanCode 0.9.3 fixes a Linux sandbox failure in 0.9.2, makes `pancode doctor --fix` say what it repaired, and moves the signed hub index to pancode.dev. A stable release now also moves the npm `beta` tag.

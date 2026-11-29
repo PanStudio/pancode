@@ -673,7 +673,8 @@ The write mode is `none`, `roots` (writes only under its write roots), `worktree
 
 A worker has no operator by default, so `fleet.permissions.mode` (`/settings safety`, Worker
 approvals; `judge` by default, `deny`, `fail`, `escalate` or `main`) decides what happens to a call that needs an
-approval; [built-in-agents.md](built-in-agents.md) describes each posture. Under `judge`, while
+approval; [built-in-agents.md](built-in-agents.md) describes each posture. While the effective mode is
+`deny`, the TUI footer's tips and Capabilities list stop suggesting `/run`, `/loop` and `/tasks`. Under `judge`, while
 the main session runs at autonomy `default`, the main session's safety judge reviews a native
 local worker's ordinary ask against the operator's messages: an allow runs the call once inside
 the worker's permit and sandbox, and anything else denies it. Elsewhere `judge` behaves as `deny`.

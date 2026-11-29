@@ -344,7 +344,7 @@ Replaces disjoint exact text regions in an existing file. Sources: [edit.ts](../
 
 Files up to 1 MiB try exact match, then Unicode punctuation/nonbreaking-space/trailing-whitespace normalization, then indentation-relaxed line matching that preserves file indentation. Ambiguous or absent matches error. Above 1 MiB only exact matching applies. NUL, invalid UTF-8, mixed LF/CRLF, and bare CR are refused; BOM and uniform line endings are preserved. JSON-string edits and a top-level `oldText`/`newText` pair sent beside `path` instead of inside `edits` are normalized. An `edits` entry sent as a string of JSON in the exact shape is read the same way. Any other shape is refused with the accepted shape and an example, `[{"oldText":"...","newText":"..."}]`, and nothing changes.
 
-On a Jupyter notebook (`.ipynb`, nbformat 4), `oldText` matches a cell's source as `read` shows it, not the JSON that escapes it, and each match stays inside one cell. The file stays valid nbformat: sources are written as line lists, a new cell gets an id when the notebook carries ids, a code cell whose source changes loses its outputs and execution count until the notebook runs again, and the rest of the JSON (outputs, metadata, key order, indentation) is kept. The diff covers cell sources.
+On a Jupyter notebook (`.ipynb`, nbformat 4), `oldText` matches a cell's source as `read` shows it, not the JSON that escapes it, and each match stays inside one cell. The file stays valid nbformat: sources are written as line lists, a new cell gets an id when the notebook carries ids, a code cell whose source changes loses its outputs and execution count until the notebook runs again, and the rest of the JSON (outputs, metadata, key order, indentation) is kept. The diff covers cell sources. An `oldText` that holds the heading `read` puts above a cell (`## [N] code id=...`) is refused with the `cells` replacement that would do the same, because the heading is not part of the cell. Cell numbers count from 1 as `read` shows them; the id is the safer handle. The result names the type and id of every cell the call touched.
 
 Edit and write serialize same-target changes and publish through a temporary file, fsync, and rename. Symlink paths update their target; mode bits are preserved. Ownership/ACL/xattrs/timestamps are not copied, external writers are not locked, and the last rename wins. A post-rename directory-fsync failure reports publication with a durability warning.
 
@@ -433,7 +433,7 @@ Runs one workspace script through safe-exec, with stdout/stderr logs and a prove
 
 | Argument | Contract |
 | --- | --- |
-| `interpreter` | Required PATH name: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby`, or `octave`; paths refused. |
+| `interpreter` | Required PATH name: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby`, or `octave`; paths refused. On Windows `python3` falls back to `python.exe` and then the Python Launcher (`py -3`) when no real `python3` is on `PATH`. |
 | `script` | Required regular file inside workspace; symlink escapes refused. A contained call at `default` and a call at `yolo` may name a script outside it. |
 | `args`, `interpreter_args` | Optional string arrays, max 64 items/4096 UTF-8 bytes each, no NUL. Interpreter args precede script. Omission defaults Python to `-u`; explicit `[]` suppresses it. |
 | `cwd` | Workspace-relative directory, default root; symlink escapes refused, except in a contained call at `default` or at `yolo`. |
@@ -701,6 +701,8 @@ Projects can declare [quality policies](quality-policy.md) in `.pancode/quality.
 | `unsandboxed` | Optional boolean. At `default`, run the check outside the main-session sandbox, only after it failed because of the sandbox; the call is reviewed like `bash` with `unsandboxed: true`. |
 
 Listing groups package and catalog providers under `{id, description, command, cwd, timeoutMs, tags, source}`. Package scripts must match `test`, `lint`, `build`, `typecheck`, `check`, `format`, or `ci`, optionally followed by `:`, `.`, or `-` plus a suffix. They run as `npm run <script>` without a shell. Script execution follows the [bash safety policy](#bash-run-a-shell-command). A check's command runs project code, so at `default` the main session runs every check that runs a command inside the main-session sandbox when the host has a backend, exactly as it runs `bash`; see [Containment at default](../architecture/safety-model.md#containment-at-default).
+
+In a workspace that declares and derives no check and where no task gate applies, `verify` returns an error marked `noChecksDeclared`, so it never reads as a pass; the TUI row ends on `no checks declared` and the desktop card says `No checks declared` in a neutral tone rather than as a failure.
 
 ### Derived checks
 

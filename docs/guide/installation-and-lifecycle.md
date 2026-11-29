@@ -257,7 +257,7 @@ parameter and no forced target; it needs `tar.exe`, which Windows 10 1803 and la
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
 `-Version 0.9.0`. Both installers end with the next step for this home, then `Desktop app: pancode gui`
 (`install.sh` leaves that line out under `--no-gui`).
-The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` and one line
+The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
 about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
 directory is not on `PATH`, a closing line names the launcher's full path to run until it is.
@@ -402,7 +402,7 @@ is to start model setup over, and `reset --state` to clear sessions. Project
 `.pancode/` directories survive these user-level operations.
 
 The installers prepare the launcher and directory structure, then end with
-`Next:  cd <your project> && pancode`. A new home starts `pancode configure` by itself on that
+`Next:  cd <your project> && pancode`, or `cd <your project>; pancode` on Windows. A new home starts `pancode configure` by itself on that
 first launch. Neither installer asks you to configure delegation peers
 before your primary model is set up. Upgrading preserves settings and
 credentials; reinstalling the package alone does not reset them.

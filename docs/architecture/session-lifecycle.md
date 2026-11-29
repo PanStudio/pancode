@@ -282,6 +282,8 @@ PanCode provides distinct lifecycle operations for managing conversation continu
 
 `/export` replays the active branch through the same transcript projection used by the live TUI and `/resume`. With no path, it writes `.pancode/exports/<sessionId>-<local-date>.html`. The HTML document is self-contained, carries the active PanCode theme through converted ANSI styles, renders tool calls as semantic tool rows, references no external assets, and is capped at 2 MiB. If the transcript exceeds that limit, the export ends at a complete rendered row and states that later rows were omitted.
 
+`/export --prompts` and `pancode session prompts` write only the operator's requests on each session's active branch, as Markdown numbered P1, P2 and on across sessions. Each prompt carries its local time, the model that answered it and the files its turn wrote or edited, shown relative to the working directory; replies, tool output and reasoning stay out. With no path the file goes to `.pancode/exports/<sessionId>-<local-date>-prompts.md` for one session or `prompts-<local-date>.md` for several, and `pancode session prompts` without a session takes every session of this directory, oldest first. The file is written with mode 0600, as private as the session files it comes from. See [transcript-export.ts](../../src/domains/session/transcript-export.ts).
+
 An explicit path ending in `.md` keeps the plain Markdown form: a heading, UTC export instant, and a terminal-control-free fenced transcript. Export never changes the ledger or the active tree pin. Both formats follow the pinned active leaf and omit abandoned sibling turns.
 
 ---
