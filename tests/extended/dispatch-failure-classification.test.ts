@@ -308,6 +308,8 @@ describe("dispatch failure classification", () => {
 		strictEqual(classifyTail(geminiFree), "policy");
 		const transientUpstream = `${WORKER_PROVIDER_HTTP_STATUS_MARKER}429\n[worker] provider error: 429: {"message":"Provider returned error","code":429,"metadata":{"raw":"google/gemma-4-31b-it:free is temporarily rate-limited upstream. Please retry shortly.","provider_name":"Google AI Studio"}}`;
 		strictEqual(classifyTail(transientUpstream), "connection-rate-limit");
+		const perMinuteQuota = `${WORKER_PROVIDER_HTTP_STATUS_MARKER}429\n[worker] provider error: 429 Quota exceeded for quota metric 'Generate Content API requests per minute' and limit 'GenerateContent request limit per minute'`;
+		strictEqual(classifyTail(perMinuteQuota), "connection-rate-limit");
 	});
 
 	it("keeps a provider context overflow off the target breaker and out of retry", () => {

@@ -1092,6 +1092,10 @@ test("terminal provider quota exhaustion skips retries, reports reset and local 
 		parseProviderQuotaExhaustion("Antigravity quota exhausted for gemini-x-high; resets at 2026-11-21T01:00:00.000Z"),
 		null,
 	);
+	const perMinute =
+		"429 Quota exceeded for quota metric 'Generate Content API requests per minute' and limit 'GenerateContent request limit per minute'";
+	strictEqual(parseProviderQuotaExhaustion(perMinute), null);
+	strictEqual(classifyCallFailure(perMinute, { invoked: true, httpStatus: 429 }).errorClass, "http_429");
 	const quotaRoute = {
 		connectionId: "openrouter",
 		stage: "provider",

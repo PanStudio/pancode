@@ -18,7 +18,7 @@ const FREE_DAILY_QUOTA_PATTERN =
 	/\bfree-models-per-day\b|add\s+\d+\s+credits?\s+to\s+unlock\b[^\n]{0,80}\bper\s+day\b|GenerateRequestsPerDay[\w-]*FreeTier/i;
 
 const TERMINAL_PROVIDER_QUOTA_PATTERN =
-	/\binsufficient_quota\b|\bexceeded\s+your\s+current\s+quota\b|\binsufficient\s+credits\b|\b(?:credit|key)\s+limit\s+exceeded\b|\bmonthly\s+usage\s+limit\s+reached\b|\bquota\s+exceeded\b|\bout\s+of\s+budget\b|\b(?:GoUsageLimitError|FreeUsageLimitError|subscription_sharing_usage_limit_exceeded|subscription_sharing_workplace_individual_usage_limit_exceeded)\b|"code"\s*:\s*"?1308(?![0-9])/i;
+	/\binsufficient_quota\b|\bexceeded\s+your\s+current\s+quota\b|\binsufficient\s+credits\b|\b(?:credit|key)\s+limit\s+exceeded\b|\bmonthly\s+usage\s+limit\s+reached\b|\bquota\s+exceeded\b[^\n]{0,80}\b(?:per\s+day|daily|monthly)\b|\bout\s+of\s+budget\b|\b(?:GoUsageLimitError|FreeUsageLimitError|subscription_sharing_usage_limit_exceeded|subscription_sharing_workplace_individual_usage_limit_exceeded)\b|"code"\s*:\s*"?1308(?![0-9])/i;
 
 function formatUtcTimestamp(ms: number): string | null {
 	const date = new Date(ms);
