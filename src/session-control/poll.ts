@@ -24,7 +24,7 @@ const POLL_MIN_PARTICIPANTS = 2;
 const POLL_MAX_PARTICIPANTS = 5;
 
 interface PollSeat {
-	target: string;
+	connection: string;
 	model?: string;
 }
 
@@ -43,11 +43,11 @@ function parsePollSeat(entry: string): PollSeat | undefined {
 	const trimmed = entry.trim();
 	if (trimmed.length === 0) return undefined;
 	const slash = trimmed.indexOf("/");
-	if (slash < 0) return { target: trimmed };
-	const target = trimmed.slice(0, slash).trim();
+	if (slash < 0) return { connection: trimmed };
+	const connection = trimmed.slice(0, slash).trim();
 	const model = trimmed.slice(slash + 1).trim();
-	if (target.length === 0 || model.length === 0) return undefined;
-	return { target, model };
+	if (connection.length === 0 || model.length === 0) return undefined;
+	return { connection, model };
 }
 
 /**
@@ -107,18 +107,18 @@ export function buildPollDispatchArgs(options: PollCommandOptions, chat: Partial
 			seats.push(seat);
 		}
 	} else {
-		if (chat.target === undefined || chat.target.length === 0) {
+		if (chat.connection === undefined || chat.connection.length === 0) {
 			return { ok: false, reason: "no chat connection is set; name participants with --models <connection[/model]>" };
 		}
 		seats = [
-			{ target: chat.target, ...(chat.model !== undefined && chat.model.length > 0 ? { model: chat.model } : {}) },
+			{ connection: chat.connection, ...(chat.model !== undefined && chat.model.length > 0 ? { model: chat.model } : {}) },
 		];
 	}
 	const members = Array.from({ length: n }, (_, index) => {
 		const seat = seats[index % seats.length] as PollSeat;
 		return {
 			label: `p${index + 1}`,
-			connection: seat.target,
+			connection: seat.connection,
 			...(seat.model !== undefined ? { model: seat.model } : {}),
 		};
 	});

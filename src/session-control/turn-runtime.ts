@@ -84,7 +84,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		middlewareToolChoice,
 		disposed: false,
 		coldAtProbe: null,
-		runtimeTargetSettings: null,
+		runtimeConnectionSettings: null,
 		toolOutcomes,
 		cutOffToolCalls,
 		protocolRetryCalls,
@@ -105,8 +105,8 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		get ensureRuntime() {
 			return ensureRuntime;
 		},
-		get readTarget() {
-			return readTarget;
+		get readConnection() {
+			return readConnection;
 		},
 		get modelOfferRefusal() {
 			return modelOfferRefusal;
@@ -122,7 +122,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		},
 	};
 	const {
-		readTarget,
+		readConnection,
 		ensureLiveCapabilitiesForSelectedModel,
 		modelOfferRefusal,
 		synthesizeModel,

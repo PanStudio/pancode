@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { runFlywheelCommand } from "../../src/cli/flywheel.js";
 import { runTelemetryShare } from "../../src/cli/telemetry-share.js";
 import type { TelemetryContext } from "../../src/core/telemetry/context.js";
+import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import {
 	bundleDeletionComment,
@@ -21,6 +22,7 @@ import {
 	sealShare,
 	telemetryShareDigest,
 } from "../../src/domains/report/index.js";
+import { callSettlementFromMessage } from "../../src/domains/telemetry/call-facts.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { packShare, planShare, resolveShareScopes, telemetryShareSource } from "../../src/domains/telemetry/share.js";
 
@@ -53,6 +55,31 @@ async function sealedSession(stateDir: string, sessionId: string): Promise<void>
 		journal.enqueue({ kind, data, ctx: context, wallMs: Date.now(), mono: performance.now() } as Parameters<
 			typeof journal.enqueue
 		>[0]);
+	const callId = newCallId();
+	const attemptId = newAttemptId();
+	const usage = { input: 3, output: 1, cacheRead: 0, cacheWrite: 0 };
+	journal.enqueue({
+		kind: "call.settled",
+		ctx: { ...context, callId, attemptId },
+		wallMs: Date.now(),
+		mono: performance.now(),
+		data: {
+			...callSettlementFromMessage({ stopReason: "stop", usage }, "none"),
+			callId,
+			attemptId,
+			attempt: 0,
+			stages: { settle: 1 },
+			roundKind: "normal",
+			toolChoice: "auto",
+			connection: {
+				connectionId: "fixture",
+				runtimeId: "fixture",
+				api: "fixture",
+				requestedModel: "qwen3-coder",
+				reportedModel: { kind: "unknown", reason: "not-observed" },
+			},
+		},
+	});
 	await journal.flush();
 	ok(await journal.seal());
 	await journal.close();
@@ -98,7 +125,7 @@ test("an altered envelope does not open", () => {
 	throws(() => openShare({ ...vector.envelope, v: 2 }, pem), /not a version 1/u);
 });
 
-test("the digest counts events and tools by closed names only, collapsing operator tools into other", async () => {
+test("the digest counts events, tools and requested models by closed names only, collapsing operator tools into other", async () => {
 	const root = await mkdtemp(join(tmpdir(), "report-share-"));
 	try {
 		const stateDir = join(root, "operator");
@@ -120,6 +147,7 @@ test("the digest counts events and tools by closed names only, collapsing operat
 		deepStrictEqual(digest.tools, { read: { ok: 1, error: 0, denied: 1 }, other: { ok: 0, error: 1, denied: 0 } });
 		strictEqual(digest.events["tool.settled"], 3);
 		strictEqual(digest.events["turn.settled"], 1);
+		deepStrictEqual(digest.models, { "qwen3-coder": 1 });
 		ok(digest.records >= 5);
 		ok(!JSON.stringify(digest).includes("ledger"));
 		throws(() => telemetryShareDigest(Buffer.from("nope"), { platform: "linux", install: "npm", profile: "x" }));

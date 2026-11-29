@@ -286,7 +286,7 @@ export function section(settings: SettingsDocument, key: string): Section {
 	return created;
 }
 
-function mockChatTarget(url: string, capabilities: Section): Section {
+function mockChatConnection(url: string, capabilities: Section): Section {
 	return {
 		id: "mock-chat",
 		runtime: "openai-compat",
@@ -309,7 +309,7 @@ const TOOL_CAPABILITIES: Section = {
 
 export function seedOpenAICompatOrchestrator(configDir: string, url: string): void {
 	editSettings(configDir, (settings) => {
-		settings.connections = [mockChatTarget(url, { vision: true })];
+		settings.connections = [mockChatConnection(url, { vision: true })];
 		Object.assign(section(settings, "chat"), { connection: "mock-chat", model: "mock-model" });
 	});
 }
@@ -321,7 +321,7 @@ export function seedOpenAICompatOrchestrator(configDir: string, url: string): vo
  */
 export function seedOpenAICompatToolOrchestrator(configDir: string, url: string, autonomy?: string): void {
 	editSettings(configDir, (settings) => {
-		settings.connections = [mockChatTarget(url, { ...TOOL_CAPABILITIES })];
+		settings.connections = [mockChatConnection(url, { ...TOOL_CAPABILITIES })];
 		Object.assign(section(settings, "chat"), { connection: "mock-chat", model: "mock-model" });
 		if (autonomy !== undefined) section(settings, "safety").autonomy = autonomy;
 	});
@@ -331,8 +331,8 @@ export function seedOpenAICompatFleetDefault(configDir: string): void {
 	editSettings(configDir, (settings) => {
 		const fleet = section(settings, "fleet");
 		Object.assign(section(fleet, "default"), { connection: "mock-chat", model: "mock-model" });
-		const targets = Array.isArray(settings.connections) ? (settings.connections as Section[]) : [];
-		const chat = targets.find((target) => target.id === "mock-chat");
+		const connections = Array.isArray(settings.connections) ? (settings.connections as Section[]) : [];
+		const chat = connections.find((connection) => connection.id === "mock-chat");
 		if (chat)
 			chat.capabilities = { chat: true, tools: true, toolCallFormat: "openai", ...(chat.capabilities as Section) };
 	});

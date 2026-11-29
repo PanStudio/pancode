@@ -13,13 +13,13 @@ import { probeCapabilitiesForModel, resolveModelCapabilities } from "./model-cap
  * model that cannot use any.
  */
 export function agentRoleToolWarnings(providers: ProvidersContract, settings: Readonly<PancodeSettings>): string[] {
-	const roles: ReadonlyArray<{ label: string; target: string | null; model: string | null }> = [
-		{ label: "orchestrator", target: settings.chat.connection, model: settings.chat.model },
-		{ label: "workers.default", target: settings.fleet.default.connection, model: settings.fleet.default.model },
+	const roles: ReadonlyArray<{ label: string; connection: string | null; model: string | null }> = [
+		{ label: "orchestrator", connection: settings.chat.connection, model: settings.chat.model },
+		{ label: "workers.default", connection: settings.fleet.default.connection, model: settings.fleet.default.model },
 	];
 	const warnings: string[] = [];
 	for (const role of roles) {
-		const connectionId = role.target?.trim();
+		const connectionId = role.connection?.trim();
 		const wireModelId = role.model?.trim();
 		if (!connectionId || !wireModelId) continue;
 		try {

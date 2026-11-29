@@ -281,7 +281,7 @@ export interface RunCommandOptions {
 	readOnly?: boolean;
 	workerProfile?: string;
 	workerRuntime?: string;
-	target?: string;
+	connection?: string;
 	/** Place this run in a PanCode-created task worktree and retain it for review. */
 	worktree?: boolean;
 	model?: string;
@@ -303,7 +303,7 @@ export interface HandleRunDeps {
 	 */
 	onAdmission?: (admission: DispatchAdmission) => void;
 	/** Resolve a named target before the external workspace warning is shown. */
-	runtimeForTarget?: (connectionId: string) => string | null;
+	runtimeForConnection?: (connectionId: string) => string | null;
 	/** Live session board, snapshotted before operator run admission. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
 	/** Strict recipe facts the run's execution role is derived from. */
@@ -618,7 +618,7 @@ interface SessionCommandContext {
 	openModel?: () => void;
 	/** Live providers contract used by `/model <pattern>` to resolve directly. */
 	providers: ProvidersContract;
-	getChatTarget?: () => string | null | undefined;
+	getChatConnection?: () => string | null | undefined;
 	/** The live chat model, including a session-scoped `/model` switch. */
 	getChatModel?: () => string | null | undefined;
 	/** `fleet.agentProfiles`: recipes the operator bound to a worker profile. */

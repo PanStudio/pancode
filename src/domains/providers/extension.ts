@@ -843,10 +843,10 @@ export function createProvidersBundle(
 	): Promise<boolean | null> {
 		if (stopped) return null;
 		const settings = readConfig();
-		const configuredTarget = settings.connections.find((ep) => ep.id === connectionId);
-		if (!configuredTarget) return null;
-		const connection = structuredClone(configuredTarget);
-		keepConnectionOrigins([configuredTarget], [connection]);
+		const configuredConnection = settings.connections.find((ep) => ep.id === connectionId);
+		if (!configuredConnection) return null;
+		const connection = structuredClone(configuredConnection);
+		keepConnectionOrigins([configuredConnection], [connection]);
 		const desc = registry.get(connection.runtime);
 		if (!desc || typeof desc.probeReasoning !== "function") return null;
 		const cached = reasoningCache.get(reasoningCacheKey(connectionId, modelId)) ?? null;

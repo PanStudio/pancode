@@ -56,14 +56,14 @@ const SMALL = `small body\n${"s".repeat(2_000)}`;
 /** Small enough that the post-tool guard compacts after each further record read. */
 const WINDOW = 40_000;
 
-const targetA = {
+const connectionA = {
 	id: "aging-a",
 	runtime: "litellm",
 	url: "http://fixture.invalid:4000",
 	cache: { retention: "none" as const },
 };
-const targetB = { ...targetA, id: "aging-b" };
-const model = litellm.synthesizeModel(targetA, "aging-model", null) as Model<"openai-completions">;
+const connectionB = { ...connectionA, id: "aging-b" };
+const model = litellm.synthesizeModel(connectionA, "aging-model", null) as Model<"openai-completions">;
 
 /**
  * One read per scripted path (a parallel batch of reads per path list), then an answer for every later request; every
@@ -128,13 +128,13 @@ function harness(
 ) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.chat.connection = targetA.id;
+	settings.chat.connection = connectionA.id;
 	settings.chat.model = model.id;
 	settings.chat.thinkingLevel = "off";
 	const contextWindow = window ?? 131072;
 	settings.connections = [
-		{ ...targetA, defaultModel: model.id, ...(window ? { capabilities: { contextWindow } } : {}) },
-		{ ...targetB, defaultModel: model.id },
+		{ ...connectionA, defaultModel: model.id, ...(window ? { capabilities: { contextWindow } } : {}) },
+		{ ...connectionB, defaultModel: model.id },
 	] as typeof settings.connections;
 	const runtime: RuntimeDescriptor = {
 		...litellm,
@@ -176,7 +176,7 @@ function harness(
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([targetA.id, targetB.id]),
+		knownConnections: () => new Set([connectionA.id, connectionB.id]),
 		session,
 		readSessionEntries: () => (session.current() ? session.readEntries() : []),
 		toolRegistry: registry,
@@ -248,7 +248,7 @@ it("a model switch that rebuilds the agent keeps the marker and writes no second
 		const built = counter.agents;
 
 		// Another target with the same model rebuilds the agent rather than hot-swapping it.
-		settings.chat.connection = targetB.id;
+		settings.chat.connection = connectionB.id;
 		await loop.submit("Now answer.");
 		await loop.whenSettled();
 		strictEqual(counter.agents, built + 1, "the switch built a new agent");

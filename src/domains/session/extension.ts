@@ -208,9 +208,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		readEntries: () => (state ? readCurrentEntries(state) : []),
 		create(input) {
 			const cwd = input?.cwd ?? process.cwd();
-			const startInput: { cwd: string; model?: string | null; target?: string | null } = { cwd };
+			const startInput: { cwd: string; model?: string | null; connection?: string | null } = { cwd };
 			if (input?.model !== undefined) startInput.model = input.model;
-			if (input?.target !== undefined) startInput.target = input.target;
+			if (input?.connection !== undefined) startInput.connection = input.connection;
 			// Close any prior writer first so tree.json + meta.json get the
 			// endedAt + final-tree flush. Without this, the old session leaks
 			// its in-memory tree to disk and /tree on a resume would miss

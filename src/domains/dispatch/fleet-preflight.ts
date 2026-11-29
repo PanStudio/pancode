@@ -51,7 +51,7 @@ export interface FleetPreflightChecks {
 	stateDirWritable: boolean;
 }
 
-/** Targets to probe from the node, resolved from settings by the caller. */
+/** Connections to probe from the node, resolved from settings by the caller. */
 export interface FleetPreflightConnection {
 	id: string;
 	url?: string;
@@ -121,11 +121,11 @@ export interface FleetPreflightRecord {
 	note?: string;
 	checks: FleetPreflightChecks;
 	/**
-	 * Per-target facts observed from this node. A `localhost` endpoint means a
+	 * Per-connection facts observed from this node. A `localhost` endpoint means a
 	 * different machine on every node, so these are the only endpoint facts that
-	 * may decide whether this node can serve that target.
+	 * may decide whether this node can serve that connection.
 	 */
-	targets: NodeConnectionFact[];
+	connections: NodeConnectionFact[];
 	/** Bounded resource facts for this node; unknown values stay null. */
 	resources: NodeResourceFact | null;
 	/** The node's OS sandbox; null when the node was not reached. */
@@ -133,7 +133,7 @@ export interface FleetPreflightRecord {
 }
 
 interface FleetPreflightStoreFile {
-	version: 5;
+	version: 6;
 	records: FleetPreflightRecord[];
 }
 
@@ -141,12 +141,12 @@ function storePath(): string {
 	return join(resolvePancodeDirs().state, "fleet-preflight.json");
 }
 
-function hasValidTargetFacts(record: unknown): record is FleetPreflightRecord {
+function hasValidConnectionFacts(record: unknown): record is FleetPreflightRecord {
 	if (typeof record !== "object" || record === null) return false;
-	const targets = (record as { targets?: unknown }).targets;
+	const connections = (record as { connections?: unknown }).connections;
 	return (
-		Array.isArray(targets) &&
-		targets.every(
+		Array.isArray(connections) &&
+		connections.every(
 			(entry) =>
 				typeof entry === "object" &&
 				entry !== null &&
@@ -161,8 +161,8 @@ export function readFleetPreflightRecords(): FleetPreflightRecord[] {
 	try {
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as FleetPreflightStoreFile;
 		// One current version; a store at any other version or shape is discarded and re-probed.
-		if (parsed?.version !== 5 || !Array.isArray(parsed.records)) return [];
-		if (!parsed.records.every(hasValidTargetFacts)) return [];
+		if (parsed?.version !== 6 || !Array.isArray(parsed.records)) return [];
+		if (!parsed.records.every(hasValidConnectionFacts)) return [];
 		return parsed.records;
 	} catch {
 		return [];
@@ -180,7 +180,7 @@ export function recordFleetPreflight(records: ReadonlyArray<FleetPreflightRecord
 		for (const record of [...readFleetPreflightRecords(), ...records]) {
 			merged.set(`${record.nodeId}\0${record.projectRoot}`, record);
 		}
-		const file: FleetPreflightStoreFile = { version: 5, records: [...merged.values()] };
+		const file: FleetPreflightStoreFile = { version: 6, records: [...merged.values()] };
 		safeResourceWrite(storePath(), JSON.stringify(file, null, 2), { mode: 0o600 });
 	});
 }
@@ -287,7 +287,7 @@ export function routeFactVerdict(
 	const connections: NodeConnectionFact[] = [];
 	const resources: NodeResourceFact[] = [];
 	for (const record of records) {
-		connections.push(...record.targets);
+		connections.push(...record.connections);
 		if (record.resources !== null) resources.push(record.resources);
 	}
 	return evaluateRouteFacts(connections, resources, requirement, options);
@@ -493,7 +493,7 @@ export interface FleetPreflightRunOptions {
 	sshBinary?: string;
 	timeoutMs?: number;
 	now?: () => Date;
-	/** Targets to probe from this node; omitted means node health only. */
+	/** Connections to probe from this node; omitted means node health only. */
 	connections?: ReadonlyArray<FleetPreflightConnection>;
 }
 
@@ -514,8 +514,8 @@ function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, sc
 const CONNECTION_PROBE_SCRIPT = String.raw`
 const fs = require('node:fs');
 (async () => {
- const targets = JSON.parse(fs.readFileSync(0, 'utf8'));
- const facts = await Promise.all(targets.map(async t => {
+ const connections = JSON.parse(fs.readFileSync(0, 'utf8'));
+ const facts = await Promise.all(connections.map(async t => {
   const out = {id:t.id, reachable:'unknown', modelAvailable:'unknown', runtimeCompatible:'unknown'};
   if (!t.url) return out;
   let url;
@@ -539,7 +539,7 @@ const fs = require('node:fs');
   } catch { if (out.reachable === 'unknown') out.reachable = 'false'; }
   return out;
  }));
- console.log('pancode-targets=' + JSON.stringify(facts));
+ console.log('pancode-connections=' + JSON.stringify(facts));
 })().catch(() => process.exitCode = 1);
 `;
 
@@ -568,9 +568,9 @@ async function probeConnections(
 		httpStatus?: number;
 	}> = [];
 	try {
-		const line = result.stdout.split("\n").find((line) => line.startsWith("pancode-targets="));
+		const line = result.stdout.split("\n").find((line) => line.startsWith("pancode-connections="));
 		if (line) {
-			const parsed: unknown = JSON.parse(line.slice("pancode-targets=".length));
+			const parsed: unknown = JSON.parse(line.slice("pancode-connections=".length));
 			if (Array.isArray(parsed)) observations = parsed.filter((item) => item && typeof item.id === "string");
 		}
 	} catch {
@@ -629,7 +629,7 @@ export async function runFleetNodePreflight(
 		remoteWorkerSpecs: null,
 		detail: null,
 		checks,
-		targets: [],
+		connections: [],
 		resources: null,
 		sandbox: null,
 	};
@@ -642,7 +642,7 @@ export async function runFleetNodePreflight(
 	}
 	checks.reachable = true;
 	const lines = result.stdout.split("\n").map((line) => line.trim());
-	record.targets = await probeConnections(node, connections, sshBinary, checkedAt);
+	record.connections = await probeConnections(node, connections, sshBinary, checkedAt);
 	record.resources = {
 		nodeId: node.id,
 		labels: [...(node.labels ?? [])],

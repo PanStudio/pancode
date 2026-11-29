@@ -57,7 +57,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				connections.workerDefault,
 				connections.workerProfiles,
 				connections.agentBindings,
-				connections.targetOrder,
+				connections.connectionOrder,
 				providers,
 			);
 			return placedInWorktree(

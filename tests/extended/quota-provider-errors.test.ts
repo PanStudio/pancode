@@ -515,7 +515,7 @@ test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfig
 	// Without a configured copilot-sdk target, detect/credentialScope/fetch do zero discovery and zero RPCs.
 	let unconfiguredReads = 0;
 	const unconfigured = createCopilotQuotaProvider({
-		hasConfiguredTarget: () => false,
+		hasConfiguredConnection: () => false,
 		readQuota: async () => {
 			unconfiguredReads += 1;
 			return {
@@ -537,7 +537,7 @@ test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfig
 	let clock = NOW.getTime();
 	let process1Reads = 0;
 	const provider1 = createCopilotQuotaProvider({
-		hasConfiguredTarget: () => true,
+		hasConfiguredConnection: () => true,
 		readQuota: async () => {
 			process1Reads += 1;
 			return {
@@ -586,7 +586,7 @@ test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfig
 	// Fresh provider + fresh cache simulating a second process: shared-state hit with zero readQuota calls.
 	let process2Reads = 0;
 	const provider2 = createCopilotQuotaProvider({
-		hasConfiguredTarget: () => true,
+		hasConfiguredConnection: () => true,
 		readQuota: async () => {
 			process2Reads += 1;
 			throw new Error("shared-state cache hit must not invoke readQuota");
@@ -604,7 +604,7 @@ test("copilot quota detect/credentialScope avoid spawning daemons, skip unconfig
 	// Repeated no_credentials with unchanged local stamp does not re-trigger fetch via detect().
 	let missReads = 0;
 	const signedOutProvider = createCopilotQuotaProvider({
-		hasConfiguredTarget: () => true,
+		hasConfiguredConnection: () => true,
 		readQuota: async () => {
 			missReads += 1;
 			return { kind: "no_credentials", message: "Not logged in" };

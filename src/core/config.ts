@@ -36,7 +36,7 @@ export type PancodeSettings = typeof DEFAULT_SETTINGS;
 
 export function semanticUsable(
 	semantic: PancodeSettings["context"]["semantic"] | undefined,
-): semantic is PancodeSettings["context"]["semantic"] & { target: string; model: string; assetIdentity: string } {
+): semantic is PancodeSettings["context"]["semantic"] & { connection: string; model: string; assetIdentity: string } {
 	return (
 		semantic?.enabled === true &&
 		Boolean(semantic.connection?.trim() && semantic.model?.trim() && semantic.assetIdentity?.trim())
@@ -422,11 +422,11 @@ export function useConnectionInSettings(
 	const connection = settings.connections.find((entry) => entry.id === connectionId);
 	if (!connection) return null;
 	// A worker target of its own is the split topology; its model defaults to that node's own default.
-	const workerTarget =
+	const workerConnection =
 		options.workerConnectionId !== undefined && options.workerConnectionId !== connection.id
 			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
 			: connection;
-	if (!workerTarget) return null;
+	if (!workerConnection) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
 		options.workerModel !== undefined ||
@@ -440,18 +440,19 @@ export function useConnectionInSettings(
 	const sharedModel = options.model ?? connection.defaultModel ?? null;
 	for (const role of roles) {
 		const current = role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
-		const nextTarget = role === "fleet" ? workerTarget.id : connection.id;
+		const nextConnection = role === "fleet" ? workerConnection.id : connection.id;
 		const nextModel =
 			role === "chat"
 				? (options.orchestratorModel ?? sharedModel)
 				: role === "fleet"
-					? (options.workerModel ?? (workerTarget === connection ? sharedModel : (workerTarget.defaultModel ?? null)))
+					? (options.workerModel ??
+						(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)))
 					: (options.backgroundModel ?? null);
-		if (current.connection !== nextTarget || current.model !== nextModel) changedRoles.push(role);
-		current.connection = nextTarget;
+		if (current.connection !== nextConnection || current.model !== nextModel) changedRoles.push(role);
+		current.connection = nextConnection;
 		current.model = nextModel;
 	}
-	return { workerConnectionId: workerTarget.id, roles, changedRoles };
+	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
 /** Drop a target and every routing field, profile, and scope entry that named it. */

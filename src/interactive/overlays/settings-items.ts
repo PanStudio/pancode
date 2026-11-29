@@ -158,7 +158,7 @@ export function buildSettingItems(
 			editValue: settings.chat.model ?? "",
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
-		settingItem("context.memory.connection", `${memoryRouteNote}${memoryRoute.target ?? "(unset)"}`, {
+		settingItem("context.memory.connection", `${memoryRouteNote}${memoryRoute.connection ?? "(unset)"}`, {
 			submenu: backgroundConnectionSubmenu,
 			editValue: settings.context.memory.connection ?? "",
 			affordance: options?.providers ? "opens picker" : "free text",

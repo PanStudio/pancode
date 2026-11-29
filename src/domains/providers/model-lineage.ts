@@ -96,7 +96,7 @@ export function secondOpinionIndependence(
 }
 
 export interface SecondOpinionCandidate {
-	target: string;
+	connection: string;
 	model: string;
 	/** Probe health; a `down` or unavailable target is never chosen. */
 	health: ConnectionHealthStatus;
@@ -104,7 +104,7 @@ export interface SecondOpinionCandidate {
 }
 
 export interface SecondOpinionRoute {
-	target: string;
+	connection: string;
 	model: string;
 	lineage: ModelLineage;
 	mainLineage: ModelLineage;
@@ -119,7 +119,7 @@ export interface SecondOpinionRoute {
  * to differ from) or when every reachable model shares it.
  */
 export function chooseSecondOpinionRoute(
-	main: { target: string | null | undefined; model: string | null | undefined },
+	main: { connection: string | null | undefined; model: string | null | undefined },
 	candidates: ReadonlyArray<SecondOpinionCandidate>,
 ): SecondOpinionRoute | null {
 	const mainLineage = modelLineage(main.model);
@@ -134,10 +134,15 @@ export function chooseSecondOpinionRoute(
 		.sort(
 			(a, b) =>
 				healthRank(a.candidate.health) - healthRank(b.candidate.health) ||
-				Number(a.candidate.target === main.target) - Number(b.candidate.target === main.target) ||
+				Number(a.candidate.connection === main.connection) - Number(b.candidate.connection === main.connection) ||
 				a.order - b.order,
 		);
 	const chosen = ranked[0];
 	if (!chosen) return null;
-	return { target: chosen.candidate.target, model: chosen.candidate.model, lineage: chosen.lineage, mainLineage };
+	return {
+		connection: chosen.candidate.connection,
+		model: chosen.candidate.model,
+		lineage: chosen.lineage,
+		mainLineage,
+	};
 }

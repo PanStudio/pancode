@@ -67,9 +67,9 @@ interface RuntimeResolutionView {
  * so the two surfaces name the same missing piece and the same next command.
  */
 export function notConfiguredNotice(chat: { connection?: string | null; model?: string | null } = {}): string {
-	const target = chat.connection?.trim();
-	if (target && !chat.model?.trim()) {
-		return `[PanCode] ${describeMissing({ kind: "model", target }).sentence}`;
+	const connection = chat.connection?.trim();
+	if (connection && !chat.model?.trim()) {
+		return `[PanCode] ${describeMissing({ kind: "model", connection }).sentence}`;
 	}
 	return [
 		"[PanCode] No model connection is configured; run `pancode configure` to choose one.",
@@ -79,23 +79,23 @@ export function notConfiguredNotice(chat: { connection?: string | null; model?: 
 }
 
 /**
- * Pi's failure for a route with no credential names the provider but not the way out. A target that reads its key
+ * Pi's failure for a route with no credential names the provider but not the way out. A connection that reads its key
  * from an environment variable is fixed by setting that variable, not by a stored sign-in (CLI audit 11).
  */
 export function nameMissingCredentialRemedy(
 	message: AgentMessage,
-	target?: { id: string; auth?: { apiKeyEnvVar?: string } },
+	connection?: { id: string; auth?: { apiKeyEnvVar?: string } },
 ): void {
 	if (message.role !== "assistant") return;
 	const failure = message as { stopReason?: unknown; errorMessage?: unknown };
 	if (failure.stopReason !== "error" || typeof failure.errorMessage !== "string") return;
 	const missing = /^No API key for provider: (\S+)$/u.exec(failure.errorMessage.trim());
 	if (!missing?.[1]) return;
-	const variable = target?.auth?.apiKeyEnvVar?.trim();
+	const variable = connection?.auth?.apiKeyEnvVar?.trim();
 	failure.errorMessage =
-		target !== undefined && variable
-			? `${missing[0]}. ${describeMissing({ kind: "env", target: target.id, variable }).sentence.replace(/\.$/u, "")}; set it with \`export ${variable}=<key>\`, or reconfigure the connection with \`pancode configure\`.`
-			: `${missing[0]}. ${describeMissing({ kind: "credential", target: missing[1], provider: missing[1] }).sentence}`;
+		connection !== undefined && variable
+			? `${missing[0]}. ${describeMissing({ kind: "env", connection: connection.id, variable }).sentence.replace(/\.$/u, "")}; set it with \`export ${variable}=<key>\`, or reconfigure the connection with \`pancode configure\`.`
+			: `${missing[0]}. ${describeMissing({ kind: "credential", connection: missing[1], provider: missing[1] }).sentence}`;
 }
 
 export function extractText(message: AgentMessage | undefined): string {

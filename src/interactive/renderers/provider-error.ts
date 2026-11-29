@@ -340,7 +340,7 @@ export function providerFailureAdvice(route: ProviderFailureRoute, text?: string
 		// The setup status's sentence for a route with no credential, so the banner, `run` and `doctor` read the same.
 		const provider = /No API key for provider: (\S+?)\.?(?:\s|$)/u.exec(text ?? "")?.[1];
 		if (provider !== undefined && errorClass !== "credential_expired" && httpStatusOf(errorClass) === null)
-			return `${describeMissing({ kind: "credential", target: route.connectionId, provider }, { inSession: true }).sentence} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
+			return `${describeMissing({ kind: "credential", connection: route.connectionId, provider }, { inSession: true }).sentence} ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 		return `${configure} replaces it ${GLYPH.sep} ${SWITCH_ROUTE}.`;
 	}
 	const unanswered = missingFromFailedCall(route);

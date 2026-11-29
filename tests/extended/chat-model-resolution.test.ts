@@ -35,7 +35,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 	const expected = { connection: subscription.connection.id, model };
 	strictEqual(resolveModelReference(model, providers).ref?.connection, worker.connection.id);
 	deepStrictEqual(resolveModelReference(model, providers, { use: "chat" }), { ref: expected });
-	deepStrictEqual(resolveModelReference(model, providers, { use: "chat", preferTarget: worker.connection.id }), {
+	deepStrictEqual(resolveModelReference(model, providers, { use: "chat", preferConnection: worker.connection.id }), {
 		ref: expected,
 	});
 	for (const pattern of ["claude-opus*", "opus-5-5", "claude-sub/claude-opus-5-5"]) {
@@ -47,7 +47,7 @@ test("chat model resolution excludes worker runtimes and prefers the active elig
 	strictEqual(resolveModelReference(model, providers, { use: "chat" }).ref?.connection, subscription.connection.id);
 	const preferred = resolveModelReference(`${model}:high`, providers, {
 		use: "chat",
-		preferTarget: active.connection.id,
+		preferConnection: active.connection.id,
 	});
 	deepStrictEqual(preferred.ref, { connection: active.connection.id, model, thinkingLevel: "high" });
 	match(preferred.warning ?? "", /active-sub\/claude-opus-5-5 and claude-sub\/claude-opus-5-5; using active-sub/u);

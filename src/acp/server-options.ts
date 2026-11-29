@@ -219,7 +219,7 @@ export interface AcpDispatchControl {
 }
 
 export interface AcpRoutingSnapshot {
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 }
 
@@ -399,7 +399,7 @@ export interface PancodeAcpServerOptions {
 	) => ReadonlyArray<AgentMessage>;
 	/** Apply a route change only to this hosted session, leaving saved defaults alone. */
 	setSessionRouting?: (
-		patch: { target?: string; model?: string; thinkingLevel?: ThinkingLevel },
+		patch: { connection?: string; model?: string; thinkingLevel?: ThinkingLevel },
 		source: AcpClientSurface,
 	) => void;
 	onActiveSessionAutonomyChange?: (level: AutonomyLevel | null) => void;

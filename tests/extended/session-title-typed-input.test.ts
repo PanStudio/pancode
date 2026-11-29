@@ -63,7 +63,7 @@ it("titles a session from the typed input when a prompt template expanded it", a
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: entries,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
@@ -226,7 +226,7 @@ it("persists and replays machine origin after the real engine injects a busy fol
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set(["peer-target"]),
+		knownConnections: () => new Set(["peer-target"]),
 		session,
 		readSessionEntries: entries,
 	});

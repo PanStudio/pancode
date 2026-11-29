@@ -79,8 +79,8 @@ test("a model without a long-context tier keeps its default budget and prices un
 	);
 });
 
-function settingsWith(target: Record<string, unknown>): unknown {
-	return { version: 2, connections: [target] };
+function settingsWith(connection: Record<string, unknown>): unknown {
+	return { version: 2, connections: [connection] };
 }
 
 test("connections[].contextTier round-trips through validateSettings for a copilot-sdk target", () => {

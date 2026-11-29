@@ -107,7 +107,7 @@ for (const continuation of [false, true])
 			const loop = createChatLoop({
 				getSettings: () => settings,
 				providers: context.getContract("providers") as ProvidersContract,
-				knownTargets: () => new Set([connection.id]),
+				knownConnections: () => new Set([connection.id]),
 				session,
 				readSessionEntries: () => entries,
 				middleware,
@@ -237,7 +237,7 @@ it("the worker honesty rail exempts detached collection but still warns on ordin
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		middleware: createMiddlewareBundle({ registrations: [createUnbackedWorkerClaimRegistration()] }).contract,
 		turnControl: {
 			async run({ userTurnId }) {
@@ -358,7 +358,7 @@ async function cancelBeforeAdmission(sealAfterMs: number, check: (run: Cancelled
 		outcomeDispatch: { getRun: () => ({ id: "scout-1" }) as unknown as ReturnType<DispatchContract["getRun"]> },
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		turnControl: {

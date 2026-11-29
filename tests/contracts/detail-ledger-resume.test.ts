@@ -43,7 +43,7 @@ it("resuming a session whose detail store holds entries makes detail reachable b
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set(),
+		knownConnections: () => new Set(),
 		session,
 		toolRegistry: registry,
 		bus: context.bus,

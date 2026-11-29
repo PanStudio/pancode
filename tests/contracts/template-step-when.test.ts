@@ -170,7 +170,7 @@ async function drive(
 		getSettings: () => settings,
 		getAutonomy: () => "yolo",
 		providers,
-		knownTargets: () => new Set(routes.map((entry) => `route-${entry.model}`)),
+		knownConnections: () => new Set(routes.map((entry) => `route-${entry.model}`)),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

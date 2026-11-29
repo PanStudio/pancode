@@ -35,20 +35,20 @@ test("model ids resolve to their training family through gateway prefixes and al
 });
 
 test("a second opinion takes a reachable model of another family, never one of the main family", () => {
-	const main = { target: "gw", model: "qwen3-27b" };
+	const main = { connection: "gw", model: "qwen3-27b" };
 	const route = chooseSecondOpinionRoute(main, [
-		{ target: "gw", model: "qwen3-coder", health: "healthy", available: true },
-		{ target: "down", model: "claude-sonnet-4-5", health: "down", available: true },
-		{ target: "gw", model: "gemma-3-27b", health: "healthy", available: true },
-		{ target: "other", model: "gpt-5", health: "healthy", available: true },
-		{ target: "alias", model: "smart", health: "healthy", available: true },
+		{ connection: "gw", model: "qwen3-coder", health: "healthy", available: true },
+		{ connection: "down", model: "claude-sonnet-4-5", health: "down", available: true },
+		{ connection: "gw", model: "gemma-3-27b", health: "healthy", available: true },
+		{ connection: "other", model: "gpt-5", health: "healthy", available: true },
+		{ connection: "alias", model: "smart", health: "healthy", available: true },
 	]);
-	assert.deepEqual(route, { target: "other", model: "gpt-5", lineage: "openai", mainLineage: "alibaba" });
+	assert.deepEqual(route, { connection: "other", model: "gpt-5", lineage: "openai", mainLineage: "alibaba" });
 	assert.equal(
-		chooseSecondOpinionRoute(main, [{ target: "gw", model: "qwq-32b", health: "healthy", available: true }]),
+		chooseSecondOpinionRoute(main, [{ connection: "gw", model: "qwq-32b", health: "healthy", available: true }]),
 		null,
 	);
-	assert.equal(chooseSecondOpinionRoute({ target: "gw", model: "smart" }, []), null);
+	assert.equal(chooseSecondOpinionRoute({ connection: "gw", model: "smart" }, []), null);
 });
 
 const ANSWER = {
@@ -103,7 +103,7 @@ function oracleHost(options: { refusePinned?: boolean; profiles?: Record<string,
 		submitOperatorNote: (text) => notes.push(text),
 		isTurnInFlight: () => false,
 		oracleBriefing: () => ({ decisions: [], tasks: [], compactionSummary: null }),
-		getChatTarget: () => "gw",
+		getChatConnection: () => "gw",
 		getChatModel: () => options.chatModel,
 		getFleetAgentProfiles: () => options.profiles ?? {},
 	};

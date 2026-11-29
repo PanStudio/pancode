@@ -46,8 +46,8 @@ export interface RouteProvenance {
 /** A route's own fields, under the names the settings projection shows. */
 export function routeFields(route: RouteName, settings: Readonly<PancodeSettings>): Record<string, unknown> {
 	if (route === "memory") {
-		const { target, model } = resolveMemoryRoute(settings);
-		return { connection: target, model };
+		const { connection, model } = resolveMemoryRoute(settings);
+		return { connection: connection, model };
 	}
 	const fields: Record<string, unknown> = {};
 	for (const path of ROUTE_PATHS[route])

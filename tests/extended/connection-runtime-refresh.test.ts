@@ -29,7 +29,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		capabilities: { reasoning: false, tools: true },
 		auth: { apiKeyRef: "first-fixture-key" },
 	};
-	const authTargets: string[] = [];
+	const authConnections: string[] = [];
 	const providers = {
 		getConnection: () => connection,
 		getRuntime: () => litellm,
@@ -47,7 +47,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		],
 		auth: {
 			resolveForConnection: async (current: ConnectionDescriptor) => {
-				authTargets.push(current.auth?.apiKeyRef ?? "");
+				authConnections.push(current.auth?.apiKeyRef ?? "");
 				return { apiKey: current.auth?.apiKeyRef };
 			},
 		},
@@ -67,7 +67,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		} as unknown as MiddlewareContract,
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		createAgent: (options) => {
 			const handle = createEngineAgent(options);
 			agents.push(handle);
@@ -125,7 +125,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		strictEqual(first.requests.length, 2);
 		strictEqual(second.requests.length, 1, "next turn reaches the edited endpoint");
 		ok(JSON.stringify(second.requests[0]?.messages).includes("First authorized task"));
-		strictEqual(authTargets.at(-1), "second-fixture-key");
+		strictEqual(authConnections.at(-1), "second-fixture-key");
 		strictEqual(
 			(agents.at(-1)?.agent.state.model as { pancode?: { cache?: { retention?: string } } }).pancode?.cache?.retention,
 			"none",

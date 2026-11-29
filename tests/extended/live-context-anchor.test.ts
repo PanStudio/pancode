@@ -301,14 +301,14 @@ describe("live measured context anchor", () => {
 		strictEqual(dropped.tokens, anchored.tokens, "the measured usage is not priced at the route ratio a second time");
 	});
 
-	for (const change of ["shorter", "replaced", "runtime", "target", "model", "endpoint", "reset"] as const) {
+	for (const change of ["shorter", "replaced", "runtime", "connection", "model", "endpoint", "reset"] as const) {
 		it(`declines a stale measured anchor after ${change}`, () => {
 			const f = fixture();
 			f.context.reconcileUsage(usage());
 			if (change === "shorter") f.runtime.agent.state.messages = [];
 			if (change === "replaced") f.runtime.agent.state.messages = [assistant(usage(100, 5))];
 			if (change === "runtime") f.state.runtime = { ...f.runtime };
-			if (change === "target") f.runtime.connectionId = "mini";
+			if (change === "connection") f.runtime.connectionId = "mini";
 			const model = f.runtime.agent.state.model;
 			ok(model);
 			if (change === "model") f.runtime.agent.state.model = { ...model, id: "other" };

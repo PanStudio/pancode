@@ -20,7 +20,7 @@ test("an OAuth target that also names apiKeyEnvVar resolves through its OAuth lo
 		auth: { apiKeyEnvVar: "CODEX_KEY" },
 	} as unknown as ConnectionDescriptor;
 	const authConnection = resolveAuthConnection(connection, runtime);
-	strictEqual(authConnection.targetEnvVar, undefined);
+	strictEqual(authConnection.connectionEnvVar, undefined);
 	strictEqual(authConnection.explicitEnvVar, undefined);
 	strictEqual(authConnection.providerId, "openai-codex");
 });
@@ -29,7 +29,7 @@ test("an api-key target keeps its apiKeyEnvVar", () => {
 	const runtime: RuntimeAuthMetadata = { id: "openai", tier: "cloud", auth: "api-key" };
 	const connection = { id: "o", runtime: "openai", auth: { apiKeyEnvVar: "MY_KEY" } } as unknown as ConnectionDescriptor;
 	const authConnection = resolveAuthConnection(connection, runtime);
-	strictEqual(authConnection.targetEnvVar, "MY_KEY");
+	strictEqual(authConnection.connectionEnvVar, "MY_KEY");
 	strictEqual(authConnection.explicitEnvVar, "MY_KEY");
 });
 

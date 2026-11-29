@@ -47,14 +47,14 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 		await closeServer(fixture.server);
 	});
 	initializePancodeHome();
-	const targets = [
+	const connections = [
 		"connections:",
 		"  - { id: user-route, runtime: openai-compat, url: 'http://127.0.0.1:1/v1', defaultModel: user-model }",
 		`  - { id: project-route, runtime: openai-compat, url: '${fixture.url}', defaultModel: mock-model, auth: { apiKeyEnvVar: PANCODE_TEST_OPENAI_KEY } }`,
 	].join("\n");
 	writeFileSync(
 		settingsPath(),
-		`version: 2\n${targets}\nchat: { connection: user-route, model: user-model, thinkingLevel: low }\n`,
+		`version: 2\n${connections}\nchat: { connection: user-route, model: user-model, thinkingLevel: low }\n`,
 	);
 	const repo = join(home.dir, "repo");
 	mkdirSync(join(repo, ".pancode"), { recursive: true });
@@ -75,7 +75,7 @@ test("headless run plans and preflights a trusted project's chat route, not the 
 	});
 
 	// Only the project names a chat route: the v2 not-configured preflight must see it too.
-	writeFileSync(settingsPath(), `version: 2\n${targets}\n`);
+	writeFileSync(settingsPath(), `version: 2\n${connections}\n`);
 	const run = await runCli([...cli, "--output-format", "json", "--no-delegate", "PROJECT_ROUTE_RUN"], {
 		env,
 		cwd: repo,

@@ -92,7 +92,7 @@ async function stoppedTurn(
 		getSettings: () => settings,
 		getAutonomy: () => "yolo",
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

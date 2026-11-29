@@ -515,15 +515,15 @@ export function validateSystemOne(issues: Issues, raw: unknown, settings: Pancod
 				}
 				issues.unknownKeys(path, value, ["kind", "connection", "model", "profile"]);
 				const kind = expectEnum(issues, `${path}.kind`, value.kind, SYSTEM_ONE_ENGINE_KINDS);
-				const target = expectString(issues, `${path}.connection`, value.connection);
-				if (kind === undefined || target === undefined) continue;
+				const connection = expectString(issues, `${path}.connection`, value.connection);
+				if (kind === undefined || connection === undefined) continue;
 				// A binding to a connection nobody configured would fail at the call site,
 				// where nothing connects the failure back to this line.
-				if (!settings.connections.some((entry) => entry.id === target)) {
-					issues.add(`${path}.connection`, `connection '${target}' is not defined in connections`);
+				if (!settings.connections.some((entry) => entry.id === connection)) {
+					issues.add(`${path}.connection`, `connection '${connection}' is not defined in connections`);
 					continue;
 				}
-				const engine: PancodeSettings["systemOne"]["engines"][string] = { kind, connection: target };
+				const engine: PancodeSettings["systemOne"]["engines"][string] = { kind, connection: connection };
 				if ("model" in value) {
 					const model = expectString(issues, `${path}.model`, value.model);
 					if (model !== undefined) engine.model = model;

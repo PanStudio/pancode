@@ -64,7 +64,14 @@ afterEach(() => {
 	isolated = undefined;
 });
 
-const CONFIG: SafetyJudgeConfig = { enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] };
+const CONFIG: SafetyJudgeConfig = {
+	enabled: true,
+	connection: "local",
+	model: "m",
+	environment: [],
+	allow: [],
+	deny: [],
+};
 const UNRECOGNIZED = "./scripts/sync-assets --all";
 
 /**

@@ -280,7 +280,7 @@ test("the receipt leads with the binding window, keeps sub-cent digits and leave
 			period: month,
 		},
 	};
-	const cut = { role: "main", model: "agy/gemini-pro", target: "agy" };
+	const cut = { role: "main", model: "agy/gemini-pro", connection: "agy" };
 	const economy = foldEconomy(
 		[
 			{

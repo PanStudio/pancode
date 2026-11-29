@@ -89,7 +89,7 @@ export interface SessionContract {
 	current(): SessionMeta | null;
 	/** Immutable entries from the current ledger, reconciled with external writes. */
 	readEntries(): ReadonlyArray<SessionEntry>;
-	create(input?: { cwd?: string; model?: string; target?: string }): SessionMeta;
+	create(input?: { cwd?: string; model?: string; connection?: string }): SessionMeta;
 	append(turn: TurnInput): PancodeTurnRecord;
 	/**
 	 * Append a structured entry (compactionSummary, branchSummary,

@@ -67,7 +67,7 @@ test("every surface prints the setup status's sentence for a missing credential 
 		settings.chat.connection = "oa";
 		settings.chat.model = "gpt-x";
 	});
-	const credential = describeMissing({ kind: "credential", target: "oa", provider: "openai" }).sentence;
+	const credential = describeMissing({ kind: "credential", connection: "oa", provider: "openai" }).sentence;
 	assert.equal(credential, "openai has no key or sign-in stored. Run: pancode auth login openai");
 	const failed = (text: string) =>
 		({ role: "assistant", stopReason: "error", errorMessage: text }) as unknown as AgentMessage;
@@ -163,7 +163,7 @@ test("a chat route at an address a project chose says to define it in user setti
 		},
 	});
 	assert.deepEqual(pure.stage === "needs" && pure.missing, [
-		{ kind: "credential", target: "t", provider: "openai", projectUrl: url },
+		{ kind: "credential", connection: "t", provider: "openai", projectUrl: url },
 	]);
 });
 

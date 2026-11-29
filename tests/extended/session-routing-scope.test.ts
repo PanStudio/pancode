@@ -67,13 +67,13 @@ test("a model-only settings save carries the target the model was picked on", ()
 	// A global save merges only the patched fields into settings.yaml, so a
 	// model without its target paired the file's target with a model it never had.
 	assert.deepEqual(routingPatchForId("chat.model", settings), {
-		orchestrator: { target: "beta", model: "beta-large" },
+		orchestrator: { connection: "beta", model: "beta-large" },
 	});
 	assert.deepEqual(routingPatchForId("context.memory.model", settings), {
-		background: { target: "beta", model: "beta-small" },
+		background: { connection: "beta", model: "beta-small" },
 	});
 	assert.deepEqual(routingPatchForId("fleet.default.model", settings), {
-		workersDefault: { target: "beta", model: "beta-worker" },
+		workersDefault: { connection: "beta", model: "beta-worker" },
 	});
 	assert.deepEqual(
 		routingPatchForId("chat.thinkingLevel", { ...settings, chat: { ...settings.chat, thinkingLevel: "high" } }),
@@ -87,17 +87,17 @@ test("a global save that fails leaves the live route where it was", () => {
 	const routing = seedSessionRouting(twoTargetSettings());
 	const before = structuredClone(routing);
 	const changes: string[] = [];
-	const patch: RoutingPatch = { orchestrator: { target: "beta", model: "beta-default", thinkingLevel: "high" } };
+	const patch: RoutingPatch = { orchestrator: { connection: "beta", model: "beta-default", thinkingLevel: "high" } };
 	assert.throws(
 		() =>
 			commitRoutingPatch(
 				routing,
 				patch,
 				() => {
-					changes.push(`persist:${routing.orchestrator.target}`);
+					changes.push(`persist:${routing.orchestrator.connection}`);
 					throw new Error("a higher-precedence project setting prevents this settings update");
 				},
-				() => changes.push(`change:${routing.orchestrator.target}`),
+				() => changes.push(`change:${routing.orchestrator.connection}`),
 			),
 		/higher-precedence project setting/,
 	);
@@ -112,7 +112,7 @@ test("a global save that fails leaves the live route where it was", () => {
 		() => {},
 		() => {},
 	);
-	assert.equal(routing.orchestrator.target, "beta");
+	assert.equal(routing.orchestrator.connection, "beta");
 	assert.equal(routing.orchestrator.thinkingLevel, "high");
 });
 
@@ -129,8 +129,8 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 	assert.equal(gestures.cycleScopedModel("backward"), true);
 	assert.deepEqual(applied, [
 		{ patch: { orchestrator: { thinkingLevel: "high" } }, scope: "session" },
-		{ patch: { orchestrator: { target: "beta", model: "beta-default" } }, scope: "session" },
-		{ patch: { orchestrator: { target: "alpha", model: null } }, scope: "session" },
+		{ patch: { orchestrator: { connection: "beta", model: "beta-default" } }, scope: "session" },
+		{ patch: { orchestrator: { connection: "alpha", model: null } }, scope: "session" },
 	]);
 
 	const empty = createRoutingGestures({
@@ -143,7 +143,7 @@ test("keyboard routing gestures move only the session that pressed them", () => 
 
 test("a resumed session's route is the last one it recorded", () => {
 	const meta = { connection: "alpha", model: "alpha-default" };
-	assert.deepEqual(resumedSessionRoute(meta, []), { target: "alpha", model: "alpha-default" });
+	assert.deepEqual(resumedSessionRoute(meta, []), { connection: "alpha", model: "alpha-default" });
 	assert.deepEqual(
 		resumedSessionRoute(meta, [
 			entry({ kind: "message", role: "user", payload: { text: "hi" } }),
@@ -152,33 +152,38 @@ test("a resumed session's route is the last one it recorded", () => {
 			entry({ kind: "modelChange", provider: "openai-compat", modelId: "beta-default", connection: "beta" }),
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "high" }),
 		]),
-		{ target: "beta", model: "beta-default", thinkingLevel: "high" },
+		{ connection: "beta", model: "beta-default", thinkingLevel: "high" },
 	);
 	assert.deepEqual(resumedSessionRoute(meta, [entry({ kind: "thinkingLevelChange", thinkingLevel: "not-a-level" })]), {
-		target: "alpha",
+		connection: "alpha",
 		model: "alpha-default",
 	});
-	assert.deepEqual(resumedSessionRoute({ connection: null, model: null }, []), { target: null, model: null });
+	assert.deepEqual(resumedSessionRoute({ connection: null, model: null }, []), { connection: null, model: null });
 });
 
 test("resume plans a session-only route change and names a target that is gone", () => {
 	const settings = twoTargetSettings();
-	assert.deepEqual(planResumedRouting({ target: "beta", model: "beta-default", thinkingLevel: "high" }, settings), {
-		patch: { orchestrator: { target: "beta", model: "beta-default", thinkingLevel: "high" } },
+	assert.deepEqual(planResumedRouting({ connection: "beta", model: "beta-default", thinkingLevel: "high" }, settings), {
+		patch: { orchestrator: { connection: "beta", model: "beta-default", thinkingLevel: "high" } },
 		notice: null,
 	});
-	assert.deepEqual(planResumedRouting({ target: "alpha", model: "alpha-default" }, settings), {
+	assert.deepEqual(planResumedRouting({ connection: "alpha", model: "alpha-default" }, settings), {
 		patch: null,
 		notice: null,
 	});
-	assert.deepEqual(planResumedRouting({ target: null, model: null }, settings), { patch: null, notice: null });
+	assert.deepEqual(planResumedRouting({ connection: null, model: null }, settings), { patch: null, notice: null });
 
 	// A first row the route clamped (bt-37) carries the selection; when the live selection is that one, the same
 	// route clamps it the same way, so nothing moves and the route keeps its saved source.
 	const clamped = resumedSessionRoute({ connection: "alpha", model: "alpha-default" }, [
 		entry({ kind: "thinkingLevelChange", thinkingLevel: "off", requestedThinkingLevel: "low" }),
 	]);
-	assert.deepEqual(clamped, { target: "alpha", model: "alpha-default", thinkingLevel: "off", thinkingSelection: "low" });
+	assert.deepEqual(clamped, {
+		connection: "alpha",
+		model: "alpha-default",
+		thinkingLevel: "off",
+		thinkingSelection: "low",
+	});
 	const lowSettings = twoTargetSettings();
 	lowSettings.chat.thinkingLevel = "low";
 	assert.deepEqual(planResumedRouting(clamped, lowSettings), { patch: null, notice: null });
@@ -193,26 +198,26 @@ test("resume plans a session-only route change and names a target that is gone",
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "off", requestedThinkingLevel: "low" }),
 			entry({ kind: "thinkingLevelChange", thinkingLevel: "medium" }),
 		]),
-		{ target: "alpha", model: "alpha-default", thinkingLevel: "medium" },
+		{ connection: "alpha", model: "alpha-default", thinkingLevel: "medium" },
 	);
 
-	const gone = planResumedRouting({ target: "gamma", model: "gamma-model", thinkingLevel: "low" }, settings);
+	const gone = planResumedRouting({ connection: "gamma", model: "gamma-model", thinkingLevel: "low" }, settings);
 	assert.deepEqual(gone.patch, { orchestrator: { thinkingLevel: "low" } });
 	assert.match(gone.notice ?? "", /gamma\/gamma-model/);
 	assert.match(gone.notice ?? "", /alpha\/alpha-default/);
 
 	// Explicit CLI flags beat the recorded route, field by field.
 	assert.deepEqual(
-		planResumedRouting({ target: "beta", model: "beta-default", thinkingLevel: "high" }, settings, {
+		planResumedRouting({ connection: "beta", model: "beta-default", thinkingLevel: "high" }, settings, {
 			route: true,
 		}),
 		{ patch: { orchestrator: { thinkingLevel: "high" } }, notice: null },
 	);
 	assert.deepEqual(
-		planResumedRouting({ target: "beta", model: "beta-default", thinkingLevel: "high" }, settings, {
+		planResumedRouting({ connection: "beta", model: "beta-default", thinkingLevel: "high" }, settings, {
 			thinking: true,
 		}),
-		{ patch: { orchestrator: { target: "beta", model: "beta-default" } }, notice: null },
+		{ patch: { orchestrator: { connection: "beta", model: "beta-default" } }, notice: null },
 	);
 });
 
@@ -235,8 +240,8 @@ test("restoring a resumed route patches the session and records a route the sess
 				currentSettings: () => live,
 				defaultThinkingLevel: () => "off",
 				applyPatch: (patch) => {
-					const { target, ...rest } = patch.orchestrator ?? {};
-					Object.assign(live.chat, rest, target === undefined ? {} : { connection: target });
+					const { connection, ...rest } = patch.orchestrator ?? {};
+					Object.assign(live.chat, rest, connection === undefined ? {} : { connection: connection });
 				},
 				persistThinkingLevel: () => {
 					thinkingPersisted += 1;
@@ -334,7 +339,7 @@ test("a thinking change is recorded in the session it took effect in", async () 
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {

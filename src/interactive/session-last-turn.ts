@@ -79,7 +79,7 @@ interface BranchTurn {
  * the tool rows between them.
  */
 function newestTurnOnBranch(entries: ReadonlyArray<SessionEntry>, defaults: SessionUsageDefaults): BranchTurn | null {
-	let connection = defaults.target ?? null;
+	let connection = defaults.connection ?? null;
 	let model = defaults.model ?? null;
 	let turn: BranchTurn | null = null;
 	for (const entry of entries) {

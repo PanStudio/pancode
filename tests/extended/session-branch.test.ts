@@ -94,7 +94,7 @@ describe("/fork session isolation", () => {
 
 	for (const name of [undefined, "alternate approach"]) {
 		it(`forks ${name ? "with a saved name" : "without a name"} and keeps the parent transcript resumable and unchanged`, async () => {
-			const parent = session.create({ cwd: scratch.dir, model: "model", target: "target" });
+			const parent = session.create({ cwd: scratch.dir, model: "model", connection: "connection" });
 			append("u1", null, "user");
 			append("a1", "u1", "assistant");
 			const transcript = sessionPaths(parent).current;

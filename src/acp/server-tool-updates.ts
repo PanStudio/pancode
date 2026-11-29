@@ -79,7 +79,7 @@ export interface AcpServerSession {
 	cwd: string;
 	autonomy: AutonomyLevel;
 	autonomySource: "settings" | "session";
-	target: string | null;
+	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
 	createdAt: string;
@@ -129,7 +129,7 @@ export interface ActivePrompt {
 	settledUsage?: PromptUsage | null;
 	model?: string;
 	/** The target that served the turn's newest assistant call. */
-	target?: string;
+	connection?: string;
 	generationMs?: number;
 	timedOutputTokens?: number;
 	ttftMs?: number;
@@ -1198,8 +1198,8 @@ export function handleChatEvent(
 			const model = safeStoredIdentifier(message.model, ACP_MAX_MODEL_ID_BYTES);
 			if (model) active.model = model;
 			const accounting = isRecord(message.callAccounting) ? message.callAccounting : undefined;
-			const target = safeStoredIdentifier(accounting?.connectionId, ACP_MAX_CONNECTION_ID_BYTES);
-			if (target) active.target = target;
+			const connection = safeStoredIdentifier(accounting?.connectionId, ACP_MAX_CONNECTION_ID_BYTES);
+			if (connection) active.connection = connection;
 			const apiMs = event.modelTimeMs;
 			const ttftMs = event.ttftMs;
 			const output = isRecord(message.usage) ? message.usage.output : undefined;

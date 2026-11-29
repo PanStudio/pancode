@@ -41,7 +41,7 @@ export interface LmStudioInstanceResolution {
 	wireModelId: string;
 	model?: LmStudioModelInfo;
 	instance?: LmStudioLoadedInstance;
-	peerTargets: string[];
+	peerConnections: string[];
 	state: "instance" | "jit" | "unknown";
 }
 
@@ -263,30 +263,30 @@ export function resolveLmStudioInstance(
 				wireModelId: explicit.id,
 				model,
 				instance: explicit,
-				peerTargets: peerConnectionsFor(connection, explicit.id),
+				peerConnections: peerConnectionsFor(connection, explicit.id),
 				state: "instance",
 			};
 		}
 		if (model.key !== requestedId) continue;
 		if (model.loadedInstances.length === 0) {
-			return { requestedId, wireModelId: requestedId, model, peerTargets: [], state: "jit" };
+			return { requestedId, wireModelId: requestedId, model, peerConnections: [], state: "jit" };
 		}
 		const preferred = configuredDefault
 			? model.loadedInstances.find((instance) => instance.id === configuredDefault)
 			: undefined;
 		const local = model.loadedInstances.find((instance) => peerConnectionsFor(connection, instance.id).length === 0);
 		const instance = preferred ?? local ?? model.loadedInstances[0];
-		if (!instance) return { requestedId, wireModelId: requestedId, model, peerTargets: [], state: "jit" };
+		if (!instance) return { requestedId, wireModelId: requestedId, model, peerConnections: [], state: "jit" };
 		return {
 			requestedId,
 			wireModelId: instance.id,
 			model,
 			instance,
-			peerTargets: peerConnectionsFor(connection, instance.id),
+			peerConnections: peerConnectionsFor(connection, instance.id),
 			state: "instance",
 		};
 	}
-	return { requestedId, wireModelId: requestedId, peerTargets: [], state: "unknown" };
+	return { requestedId, wireModelId: requestedId, peerConnections: [], state: "unknown" };
 }
 
 export function lmStudioReasoningLevels(options: ReadonlyArray<string> | undefined): ThinkingLevel[] {

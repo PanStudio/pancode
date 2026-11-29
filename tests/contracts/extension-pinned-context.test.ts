@@ -135,7 +135,7 @@ test("the pinned block rides the message tail once, is replaced, and returns ver
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		middleware: createMiddlewareBundle({ registrations: hooks.registrations }).contract,
 		pinnedContext: () => bridge.pinned(),

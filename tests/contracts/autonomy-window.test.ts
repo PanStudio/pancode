@@ -654,7 +654,7 @@ function gatedLoop(halt: { current: AutonomyHalt | null }) {
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		autonomy: {

@@ -228,7 +228,7 @@ test("real submit distinguishes rejected preflight, admitted turn, synthetic con
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set(["local"]),
+		knownConnections: () => new Set(["local"]),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
 				state: options?.initialState,

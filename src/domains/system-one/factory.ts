@@ -204,7 +204,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 							name,
 							problem: route.problem,
 							...(route.cfg !== undefined
-								? { kind: route.cfg.kind, target: route.cfg.connection, model: route.cfg.model ?? null }
+								? { kind: route.cfg.kind, connection: route.cfg.connection, model: route.cfg.model ?? null }
 								: {}),
 						};
 					}
@@ -213,7 +213,7 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 						name,
 						kind: engine.kind,
 						profile: engine.profile,
-						target: route.usable.cfg.connection,
+						connection: route.usable.cfg.connection,
 						model: route.usable.cfg.model ?? null,
 						windowTokens: engine.capabilities.windowTokens,
 						windowCounts: engine.capabilities.windowCounts,

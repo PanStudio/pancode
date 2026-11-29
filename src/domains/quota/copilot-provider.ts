@@ -52,7 +52,7 @@ export interface CopilotQuotaOptions {
 	readQuota?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaReadResult>;
 	readAccount?: (options?: CopilotQuotaReadOptions) => Promise<CopilotQuotaAccount | null>;
 	/** Override whether a `copilot-sdk` target is configured; defaults to checking settings. */
-	hasConfiguredTarget?: () => boolean;
+	hasConfiguredConnection?: () => boolean;
 	timeoutMs?: number;
 	now?: () => Date;
 }
@@ -466,8 +466,8 @@ function copilotLocalSignal(): CopilotLocalSignal {
 export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): QuotaProvider {
 	const now = options.now ?? (() => new Date());
 	const readOptions: CopilotQuotaReadOptions = options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
-	const hasTarget =
-		options.hasConfiguredTarget ??
+	const hasConnection =
+		options.hasConfiguredConnection ??
 		(options.readQuota !== undefined || options.readAccount !== undefined ? () => true : hasConfiguredCopilotConnection);
 	const readQuota =
 		options.readQuota ??
@@ -502,7 +502,7 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 		id: COPILOT_QUOTA_PROVIDER_ID,
 		displayName: "GitHub Copilot",
 		async detect(): Promise<boolean> {
-			if (!hasTarget()) return false;
+			if (!hasConnection()) return false;
 			if (options.readAccount) return (await options.readAccount(readOptions)) !== null;
 			if (!copilotDiscoveryAllowed()) return false;
 			const signal = copilotLocalSignal();
@@ -511,7 +511,7 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 			return (await copilotSdkSignedInAccount(readOptions)) !== null;
 		},
 		async credentialScope(): Promise<string | null> {
-			if (!hasTarget()) return null;
+			if (!hasConnection()) return null;
 			if (options.readAccount) {
 				const account = await options.readAccount(readOptions);
 				if (!account) return null;
@@ -525,7 +525,7 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 			return credentialFingerprint(COPILOT_QUOTA_PROVIDER_ID, `${held.host}\0${held.login}`);
 		},
 		async fetch(): Promise<UsageSnapshot> {
-			if (!hasTarget()) return snapshot("no_credentials", "No GitHub Copilot connection is configured");
+			if (!hasConnection()) return snapshot("no_credentials", "No GitHub Copilot connection is configured");
 			const signal = options.readAccount ? null : copilotLocalSignal();
 			if (!options.readQuota) {
 				if (!copilotDiscoveryAllowed()) {

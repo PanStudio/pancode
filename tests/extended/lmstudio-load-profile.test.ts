@@ -532,14 +532,14 @@ async function killed(child: ChildProcess): Promise<void> {
 }
 
 describe("LM Studio load ownership across PanCode processes", () => {
-	const directTarget = (url: string): ConnectionDescriptor => ({
+	const directConnection = (url: string): ConnectionDescriptor => ({
 		id: "dynamo",
 		runtime: "lmstudio",
 		url,
 		lmstudio: { load: PROFILE },
 	});
 	const synth = (url: string, id: string) =>
-		lmstudio.synthesizeModel(directTarget(url), id, null) as Model<"openai-completions">;
+		lmstudio.synthesizeModel(directConnection(url), id, null) as Model<"openai-completions">;
 
 	it("a load releases a model an earlier PanCode process loaded on the same server", async () => {
 		const server = await startLmStudio({ a: [{ id: "a", config: PROFILE_WIRE }], b: [] });

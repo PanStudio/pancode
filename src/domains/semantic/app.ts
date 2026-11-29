@@ -50,7 +50,7 @@ export interface SemanticAppOptions {
 
 function configured(
 	settings: PancodeSettings,
-): PancodeSettings["context"]["semantic"] & { target: string; model: string; assetIdentity: string } {
+): PancodeSettings["context"]["semantic"] & { connection: string; model: string; assetIdentity: string } {
 	const config = settings.context.semantic;
 	if (!config.enabled) throw new Error("Semantic indexing is disabled. Configure it explicitly first.");
 	if (!semanticUsable(config))
@@ -412,7 +412,7 @@ export async function statusSemantic(options: SemanticAppOptions) {
 	const app = await openSemanticApp({ ...options, offline: true });
 	return {
 		...app.index.status(),
-		target: app.connection.id,
+		connection: app.connection.id,
 		model: app.profile.model,
 		profileIdentity: app.profileIdentity,
 	};

@@ -104,7 +104,7 @@ export interface AuthConnection {
 	connectionId?: string;
 	explicitEnvVar?: string;
 	/** Variable the target itself names (`auth.apiKeyEnvVar`); when set it outranks the runtime-wide stored key. */
-	targetEnvVar?: string;
+	connectionEnvVar?: string;
 	runtimeAuth: RuntimeAuth;
 	/** Why no stored or environment credential may be sent for this target; only a per-target `--api-key` still applies. */
 	credentialRefusal?: string;
@@ -316,8 +316,8 @@ function envKeyCopyDetail(envVar: string): string {
 	return `${envVar} is not set; using its stored copy`;
 }
 
-function storedKeyDetail(providerId: string, targetEnvVar: string | undefined): string {
-	return targetEnvVar ? `${targetEnvVar} is not set; using the stored ${providerId} key` : providerId;
+function storedKeyDetail(providerId: string, connectionEnvVar: string | undefined): string {
+	return connectionEnvVar ? `${connectionEnvVar} is not set; using the stored ${providerId} key` : providerId;
 }
 
 /** A resolved key or token is masked in captured shell output from here on (env-scrub.ts). */
@@ -344,19 +344,19 @@ export function resolveAuthConnection(connection: ConnectionDescriptor, runtime:
 			: {}),
 	};
 	// An OAuth runtime refuses an API key, so a target's key variable would outrank its login and break it.
-	const targetKeyEnvVar = runtime.auth === "oauth" ? undefined : connection.auth?.apiKeyEnvVar;
-	const explicitEnvVar = targetKeyEnvVar ?? runtime.credentialsEnvVar;
+	const connectionKeyEnvVar = runtime.auth === "oauth" ? undefined : connection.auth?.apiKeyEnvVar;
+	const explicitEnvVar = connectionKeyEnvVar ?? runtime.credentialsEnvVar;
 	if (explicitEnvVar) authConnection.explicitEnvVar = explicitEnvVar;
-	const targetEnvVar = connection.auth?.apiKeyRef?.trim() ? undefined : targetKeyEnvVar?.trim();
-	if (targetEnvVar) authConnection.targetEnvVar = targetEnvVar;
+	const connectionEnvVar = connection.auth?.apiKeyRef?.trim() ? undefined : connectionKeyEnvVar?.trim();
+	if (connectionEnvVar) authConnection.connectionEnvVar = connectionEnvVar;
 	const redeclared = redeclaredUserConnection(connection, runtime.auth);
 	if (redeclared !== null) {
 		authConnection.credentialRefusal = redeclaredConnectionSentence(connection.id, redeclared.file, redeclared.signIn);
 		return authConnection;
 	}
 	const projectUrl = projectChosenConnectionUrl(connection, connectionRequiresAuth(connection, runtime));
-	const projectKey = projectUrl && targetEnvVar !== undefined ? projectConnectionKeyVariable(connection) : null;
-	if (projectKey !== null && projectKey === targetEnvVar) {
+	const projectKey = projectUrl && connectionEnvVar !== undefined ? projectConnectionKeyVariable(connection) : null;
+	if (projectKey !== null && projectKey === connectionEnvVar) {
 		authConnection.projectKeyEnvVar = projectKey;
 	} else if (projectUrl) {
 		authConnection.credentialRefusal = `project settings point connection ${connection.id} at ${projectUrl}; PanCode does not send your stored or environment ${providerId} credential to a URL a project chose. Define this connection in your user settings to use it.`;
@@ -544,8 +544,8 @@ export class AuthStorage {
 	 * when the target names no variable of its own (its key is then the provider id's and is left alone).
 	 */
 	storeEnvKeyCopy(connection: AuthConnection, key: string): string | null {
-		if (!connection.targetEnvVar) return null;
-		const ref = envKeyCopyRef(connection.targetEnvVar);
+		if (!connection.connectionEnvVar) return null;
+		const ref = envKeyCopyRef(connection.connectionEnvVar);
 		this.setApiKey(ref, key);
 		return ref;
 	}
@@ -599,7 +599,7 @@ export class AuthStorage {
 
 	status(
 		providerId: string,
-		opts?: { connectionId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean },
+		opts?: { connectionId?: string; explicitEnvVar?: string; connectionEnvVar?: string; includeFallback?: boolean },
 	): AuthStatus {
 		this.reload();
 		if (opts?.connectionId && this.runtimeOverrides.has(opts.connectionId)) {
@@ -612,18 +612,18 @@ export class AuthStorage {
 			};
 		}
 
-		const targetEnv = connectionEnvApiKey(opts?.targetEnvVar);
-		if (targetEnv) {
+		const connectionEnv = connectionEnvApiKey(opts?.connectionEnvVar);
+		if (connectionEnv) {
 			return {
 				providerId,
 				available: true,
 				credentialType: "api_key",
 				source: "environment",
-				detail: targetEnv.envVar,
+				detail: connectionEnv.envVar,
 			};
 		}
 
-		const copy = this.envKeyCopy(opts?.targetEnvVar);
+		const copy = this.envKeyCopy(opts?.connectionEnvVar);
 		if (copy) {
 			return {
 				providerId,
@@ -642,7 +642,7 @@ export class AuthStorage {
 				available: true,
 				credentialType: "api_key",
 				source: "stored-api-key",
-				detail: storedKeyDetail(providerId, opts?.targetEnvVar),
+				detail: storedKeyDetail(providerId, opts?.connectionEnvVar),
 			};
 		}
 		if (stored?.type === "oauth") {
@@ -715,12 +715,13 @@ export class AuthStorage {
 	statusForConnection(connection: AuthConnection, opts?: { includeFallback?: boolean }): AuthStatus {
 		const refused = this.refusedFor(connection);
 		if (refused) return refused;
-		const args: { connectionId?: string; explicitEnvVar?: string; targetEnvVar?: string; includeFallback?: boolean } = {};
+		const args: { connectionId?: string; explicitEnvVar?: string; connectionEnvVar?: string; includeFallback?: boolean } =
+			{};
 		if (opts?.includeFallback !== undefined) args.includeFallback = opts.includeFallback;
 		if (connection.explicitEnvVar) args.explicitEnvVar = connection.explicitEnvVar;
-		if (connection.targetEnvVar) args.targetEnvVar = connection.targetEnvVar;
+		if (connection.connectionEnvVar) args.connectionEnvVar = connection.connectionEnvVar;
 		if (connection.connectionId) args.connectionId = connection.connectionId;
-		return this.forAuthTarget(connection, this.status(connection.providerId, args));
+		return this.forAuthConnection(connection, this.status(connection.providerId, args));
 	}
 
 	private oauthFailureDetail(providerId: string): string {
@@ -735,7 +736,7 @@ export class AuthStorage {
 		else this.networkFailedOAuth.delete(providerId);
 	}
 
-	private forAuthTarget<T extends AuthStatus>(connection: AuthConnection, resolution: T): T {
+	private forAuthConnection<T extends AuthStatus>(connection: AuthConnection, resolution: T): T {
 		// The kind check guards stored logins (08e75f205). An explicit per-target
 		// `--api-key` is the operator's choice for that target and always wins.
 		if (resolution.source === "runtime-override") return resolution;
@@ -900,7 +901,7 @@ export class AuthStorage {
 		opts?: {
 			connectionId?: string;
 			explicitEnvVar?: string;
-			targetEnvVar?: string;
+			connectionEnvVar?: string;
 			includeFallback?: boolean;
 			signal?: AbortSignal;
 			refresh?: false;
@@ -914,7 +915,7 @@ export class AuthStorage {
 		opts?: {
 			connectionId?: string;
 			explicitEnvVar?: string;
-			targetEnvVar?: string;
+			connectionEnvVar?: string;
 			includeFallback?: boolean;
 			signal?: AbortSignal;
 			refresh?: false;
@@ -935,19 +936,19 @@ export class AuthStorage {
 			}
 		}
 
-		const targetEnv = connectionEnvApiKey(opts?.targetEnvVar);
-		if (targetEnv) {
+		const connectionEnv = connectionEnvApiKey(opts?.connectionEnvVar);
+		if (connectionEnv) {
 			return {
 				providerId,
 				available: true,
 				credentialType: "api_key",
 				source: "environment",
-				detail: targetEnv.envVar,
-				apiKey: targetEnv.apiKey,
+				detail: connectionEnv.envVar,
+				apiKey: connectionEnv.apiKey,
 			};
 		}
 
-		const copy = this.envKeyCopy(opts?.targetEnvVar);
+		const copy = this.envKeyCopy(opts?.connectionEnvVar);
 		if (copy) {
 			const apiKey = resolveStoredApiKey(copy.key, providerId);
 			return {
@@ -969,7 +970,7 @@ export class AuthStorage {
 				available: true,
 				credentialType: "api_key",
 				source: "stored-api-key",
-				detail: storedKeyDetail(providerId, opts?.targetEnvVar),
+				detail: storedKeyDetail(providerId, opts?.connectionEnvVar),
 				...(apiKey ? { apiKey } : {}),
 			};
 		}
@@ -1104,7 +1105,7 @@ export class AuthStorage {
 		const refused = this.refusedFor(connection);
 		if (refused) return refused;
 		if (opts?.rejectedApiKey !== undefined) {
-			return this.forAuthTarget(
+			return this.forAuthConnection(
 				connection,
 				await this.forceRefreshApiKey(connection.providerId, opts.rejectedApiKey, opts.signal),
 			);
@@ -1112,7 +1113,7 @@ export class AuthStorage {
 		const args: {
 			connectionId?: string;
 			explicitEnvVar?: string;
-			targetEnvVar?: string;
+			connectionEnvVar?: string;
 			includeFallback?: boolean;
 			signal?: AbortSignal;
 			refresh?: false;
@@ -1121,9 +1122,9 @@ export class AuthStorage {
 		if (opts?.signal !== undefined) args.signal = opts.signal;
 		if (opts?.refresh === false) args.refresh = false;
 		if (connection.explicitEnvVar) args.explicitEnvVar = connection.explicitEnvVar;
-		if (connection.targetEnvVar) args.targetEnvVar = connection.targetEnvVar;
+		if (connection.connectionEnvVar) args.connectionEnvVar = connection.connectionEnvVar;
 		if (connection.connectionId) args.connectionId = connection.connectionId;
-		return this.forAuthTarget(connection, await this.resolveApiKey(connection.providerId, args));
+		return this.forAuthConnection(connection, await this.resolveApiKey(connection.providerId, args));
 	}
 
 	async login(providerId: string, callbacks: OAuthLoginCallbacks): Promise<void> {

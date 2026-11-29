@@ -510,7 +510,7 @@ export function chatHarness(options: ChatHarnessOptions) {
 	settings.chat.model = CAPTURE_MODEL;
 	settings.chat.thinkingLevel = "off";
 	const factsFor = (id: string): RouteFacts => (id === CAPTURE_TARGET_B ? { ...route, ...options.routeB } : route);
-	const target = (id: string) => {
+	const connection = (id: string) => {
 		const facts = factsFor(id);
 		return {
 			id,
@@ -524,10 +524,10 @@ export function chatHarness(options: ChatHarnessOptions) {
 			},
 		};
 	};
-	settings.connections = [target(CAPTURE_TARGET_A), target(CAPTURE_TARGET_B)] as typeof settings.connections;
+	settings.connections = [connection(CAPTURE_TARGET_A), connection(CAPTURE_TARGET_B)] as typeof settings.connections;
 	if (route.tier)
 		settings.models = { ...settings.models, [CAPTURE_MODEL]: { tier: route.tier } } as typeof settings.models;
-	const base = litellm.synthesizeModel(target(CAPTURE_TARGET_A), CAPTURE_MODEL, null) as Model<"openai-completions">;
+	const base = litellm.synthesizeModel(connection(CAPTURE_TARGET_A), CAPTURE_MODEL, null) as Model<"openai-completions">;
 	const runtime: RuntimeDescriptor = {
 		...litellm,
 		auth: "none",
@@ -578,7 +578,7 @@ export function chatHarness(options: ChatHarnessOptions) {
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([CAPTURE_TARGET_A, CAPTURE_TARGET_B]),
+		knownConnections: () => new Set([CAPTURE_TARGET_A, CAPTURE_TARGET_B]),
 		session,
 		readSessionEntries: () => (session.current() ? session.readEntries() : []),
 		toolRegistry: registry,

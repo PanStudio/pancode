@@ -202,7 +202,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				connections.workerDefault,
 				connections.workerProfiles,
 				connections.agentBindings,
-				connections.targetOrder,
+				connections.connectionOrder,
 				providers,
 			);
 		// The route the listing serves is the one resolution would pick now, else the named target.

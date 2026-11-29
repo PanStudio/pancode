@@ -187,7 +187,7 @@ async function stepDrive(route: Drive): Promise<Run> {
 		getSettings: () => settings,
 		getAutonomy: () => "yolo",
 		providers,
-		knownTargets: () => new Set([`route-${route.model}`]),
+		knownConnections: () => new Set([`route-${route.model}`]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

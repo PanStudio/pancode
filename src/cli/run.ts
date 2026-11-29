@@ -1085,7 +1085,7 @@ async function runDispatch(
 			settings: effectiveSettings,
 			route: {
 				agentId: parsed.agentId,
-				...(parsed.connection !== undefined ? { target: parsed.connection } : {}),
+				...(parsed.connection !== undefined ? { connection: parsed.connection } : {}),
 				...(parsed.agentProfile !== undefined ? { workerProfile: parsed.agentProfile } : {}),
 				...(parsed.agentRuntime !== undefined ? { workerRuntime: parsed.agentRuntime } : {}),
 			},

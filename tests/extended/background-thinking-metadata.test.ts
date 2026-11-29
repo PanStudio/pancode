@@ -78,7 +78,7 @@ for (const role of ["memory", "compaction"] as const) {
 				strictEqual(result.text, "323");
 				deepStrictEqual(result.usage?.reasoning, { kind: "measured", value: 0, source: "provider" });
 			} else {
-				const state = startSession({ cwd: f.env.dir, target: "chat", model: f.settings.chat.model });
+				const state = startSession({ cwd: f.env.dir, connection: "chat", model: f.settings.chat.model });
 				let leaf: string | null = null;
 				for (let i = 0; i < 6; i++)
 					leaf = appendTurn(state, {
@@ -245,7 +245,7 @@ test("compaction rechecks its origin after cold metadata preparation before spen
 		await gate;
 	});
 	try {
-		const state = startSession({ cwd: f.env.dir, target: "chat", model: f.settings.chat.model });
+		const state = startSession({ cwd: f.env.dir, connection: "chat", model: f.settings.chat.model });
 		let leaf: string | null = null;
 		for (let i = 0; i < 6; i++)
 			leaf = appendTurn(state, { parentId: leaf, kind: "user", payload: { text: "x".repeat(24000) } }).id;

@@ -19,7 +19,14 @@ import type { PermissionRequiredMeta } from "../../src/tools/registry/contract.j
 import { createRegistry } from "../../src/tools/registry.js";
 import type { ToolSpec } from "../../src/tools/tool-spec.js";
 
-const CONFIG: SafetyJudgeConfig = { enabled: true, target: "local", model: "m", environment: [], allow: [], deny: [] };
+const CONFIG: SafetyJudgeConfig = {
+	enabled: true,
+	connection: "local",
+	model: "m",
+	environment: [],
+	allow: [],
+	deny: [],
+};
 const SOURCE = "web_fetch https://x.test/a";
 const COMMAND = "./scripts/sync-assets --all";
 

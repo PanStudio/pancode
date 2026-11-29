@@ -40,9 +40,9 @@ const SHUTDOWN_STOP_REASON = "[PanCode] stopped the request because PanCode shut
  * What can give a target with no credential one: nothing for a runtime that reads no key, else the project file its
  * entry came from when configure (user settings) cannot reach it.
  */
-function noCredentialRemedy(target: object, runtimeAuth: string): { keyless?: true; projectFile?: string } {
+function noCredentialRemedy(connection: object, runtimeAuth: string): { keyless?: true; projectFile?: string } {
 	if (runtimeAuth !== "api-key") return { keyless: true };
-	const file = projectConnectionOrigin(target)?.file;
+	const file = projectConnectionOrigin(connection)?.file;
 	return file !== undefined ? { projectFile: file } : {};
 }
 

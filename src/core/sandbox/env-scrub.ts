@@ -161,11 +161,11 @@ export function sandboxEnvPolicy(settings: {
 	safety: { sandboxPassEnv: ReadonlyArray<string> };
 	connections: ReadonlyArray<{ auth?: { apiKeyEnvVar?: string; headers?: Readonly<Record<string, string>> } }>;
 }): SandboxEnvPolicy {
-	const secretNames = settings.connections.flatMap((target) => {
-		const name = target.auth?.apiKeyEnvVar?.trim();
+	const secretNames = settings.connections.flatMap((connection) => {
+		const name = connection.auth?.apiKeyEnvVar?.trim();
 		return name === undefined || name.length === 0 ? [] : [name];
 	});
-	const maskSettings = settings.connections.some((target) => Object.keys(target.auth?.headers ?? {}).length > 0);
+	const maskSettings = settings.connections.some((connection) => Object.keys(connection.auth?.headers ?? {}).length > 0);
 	return {
 		passEnv: [...settings.safety.sandboxPassEnv],
 		secretNames: [...new Set(secretNames)],

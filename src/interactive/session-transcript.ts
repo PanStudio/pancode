@@ -76,10 +76,10 @@ export function createSessionTranscript(deps: SessionTranscriptDeps): SessionTra
 	const ensureSessionForLocalEntry = (): void => {
 		if (!deps.session || deps.session.current()) return;
 		const settings = deps.getSettings?.();
-		const input: { cwd: string; target?: string; model?: string } = {
+		const input: { cwd: string; connection?: string; model?: string } = {
 			cwd: deps.getCwd?.() ?? process.cwd(),
 		};
-		if (settings?.chat.connection) input.target = settings.chat.connection;
+		if (settings?.chat.connection) input.connection = settings.chat.connection;
 		if (settings?.chat.model) input.model = settings.chat.model;
 		deps.session.create(input);
 	};

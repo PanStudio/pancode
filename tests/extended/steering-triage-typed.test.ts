@@ -271,7 +271,7 @@ test("a steer through the chat api, as the headless steer channel and ACP send i
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
@@ -325,7 +325,7 @@ test("a constrained turn queued while a run streams is triaged, and its pinned c
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
@@ -397,7 +397,7 @@ for (const [level, enableThinking] of [
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers: bundle.contract,
-			knownTargets: () => new Set(["gw"]),
+			knownConnections: () => new Set(["gw"]),
 			createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 				agent: {
 					state: options?.initialState as { messages: AgentMessage[] },
@@ -472,7 +472,7 @@ test("a steer triage reads as a stop redirects a headless run to answer it; only
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		systemOne: over(typed),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			let listener: (event: unknown) => unknown = () => {};

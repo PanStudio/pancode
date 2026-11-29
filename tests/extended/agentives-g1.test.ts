@@ -1075,7 +1075,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 				let n = 0;
 				return {
 					dispatch: {
-						dispatch: async (req: { council?: { label: string; round?: number }; target?: string; model?: string }) => {
+						dispatch: async (req: { council?: { label: string; round?: number }; connection?: string; model?: string }) => {
 							const runId = `council-run-${++n}`;
 							const label = req.council?.label ?? "member";
 							const outcome = outcomes[label] ?? "succeeded";
@@ -1085,7 +1085,7 @@ describe("G1 file masking, D7 blinded judge digest, and D15 isolation: unenforce
 								finalPromise: Promise.resolve({
 									runId,
 									agentId: "scout",
-									connectionId: req.target ?? "openai-codex",
+									connectionId: req.connection ?? "openai-codex",
 									wireModelId: req.model ?? "gpt-6-luna",
 									outcome,
 									exitCode: outcome === "succeeded" ? 0 : 1,

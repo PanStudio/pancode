@@ -333,7 +333,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 			| "getAgentRoleFacts"
 			| "getAutonomy"
 			| "getChatModel"
-			| "getChatTarget"
+			| "getChatConnection"
 			| "getDecisionBoard"
 			| "getFleetAgentProfiles"
 			| "importShareArchive"
@@ -744,7 +744,7 @@ function sessionCommandContext(
 		...(host.runDoctor ? { runDoctor: host.runDoctor } : {}),
 		...(host.oracleBriefing ? { oracleBriefing: host.oracleBriefing } : {}),
 		...(host.operatorMemory ? { operatorMemory: host.operatorMemory } : {}),
-		...(host.getChatTarget ? { getChatTarget: host.getChatTarget } : {}),
+		...(host.getChatConnection ? { getChatConnection: host.getChatConnection } : {}),
 		...(host.getChatModel ? { getChatModel: host.getChatModel } : {}),
 		...(host.getFleetAgentProfiles ? { getFleetAgentProfiles: host.getFleetAgentProfiles } : {}),
 		...(host.getAutonomy ? { getAutonomy: host.getAutonomy } : {}),

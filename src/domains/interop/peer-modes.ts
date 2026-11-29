@@ -19,7 +19,7 @@ export interface PeerModeCapability {
 
 export interface PeerModeContext {
 	configuredAcp: boolean;
-	configuredTargets: ReadonlyArray<{ id: string; runtime: string }>;
+	configuredConnections: ReadonlyArray<{ id: string; runtime: string }>;
 	/** null means a static inspector cannot observe the current interactive pane host. */
 	paneAvailable: boolean | null;
 }
@@ -79,7 +79,7 @@ export function peerModeCapabilities(
 		});
 	}
 	if (kind.headlessRuntimeId) {
-		const connectionIds = context.configuredTargets
+		const connectionIds = context.configuredConnections
 			.filter((connection) => connection.runtime === kind.headlessRuntimeId)
 			.map((connection) => connection.id);
 		const status: PeerModeStatus = !binaryPresent || connectionIds.length === 0 ? "unavailable" : "experimental";

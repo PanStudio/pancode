@@ -60,7 +60,7 @@ for (const outcome of ["recovered", "exhausted", "usable-prose", "cancelled"] as
 			getSettings: () => settings,
 			providers,
 			bus,
-			knownTargets: () => new Set([connection.id]),
+			knownConnections: () => new Set([connection.id]),
 			createAgent: (options) => {
 				handle = createEngineAgent(options);
 				return handle;

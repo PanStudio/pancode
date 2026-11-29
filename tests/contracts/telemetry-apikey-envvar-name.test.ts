@@ -16,8 +16,8 @@ it("a settings snapshot keeps the apiKeyEnvVar name and still withholds credenti
 		],
 	};
 	const out = redactTelemetryValue(settings, createRedactionTally(), true);
-	const target = out.connections[0];
-	strictEqual(target?.auth.apiKeyEnvVar, "OPENAI_API_KEY");
-	ok(target?.auth.apiKey.startsWith("[redacted:"));
-	strictEqual(target?.headers.Authorization, "[redacted:headers]");
+	const connection = out.connections[0];
+	strictEqual(connection?.auth.apiKeyEnvVar, "OPENAI_API_KEY");
+	ok(connection?.auth.apiKey.startsWith("[redacted:"));
+	strictEqual(connection?.headers.Authorization, "[redacted:headers]");
 });

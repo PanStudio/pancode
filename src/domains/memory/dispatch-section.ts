@@ -14,7 +14,7 @@ const DISPATCH_MEMORY_SCOPES: ReadonlyArray<MemoryScope> = ["global", "repo", "r
 /** The request fields that decide which routes a dispatch may take. */
 export interface DispatchMemoryRoute {
 	agentId: string;
-	target?: string;
+	connection?: string;
 	workerProfile?: string;
 	workerRuntime?: string;
 }
@@ -33,7 +33,7 @@ function dispatchMemoryRuntimeId(
 	const boundProfile = boundProfileName ? settings.fleet.profiles[boundProfileName] : undefined;
 	const configuredRuntime = (connectionId: string | null | undefined): string | undefined =>
 		settings.connections.find((connection) => connection.id === connectionId)?.runtime;
-	if (route.target !== undefined) return configuredRuntime(route.target);
+	if (route.connection !== undefined) return configuredRuntime(route.connection);
 	if (boundProfileName === undefined) return route.workerRuntime;
 	const profileRuntimeId = configuredRuntime(boundProfile?.connection);
 	return route.workerRuntime === profileRuntimeId ? profileRuntimeId : undefined;
@@ -92,7 +92,7 @@ export function withDispatchMemory(
 				settings,
 				route: {
 					agentId: request.agentId,
-					...(request.connection !== undefined ? { target: request.connection } : {}),
+					...(request.connection !== undefined ? { connection: request.connection } : {}),
 					...(request.workerProfile !== undefined ? { workerProfile: request.workerProfile } : {}),
 					...(request.workerRuntime !== undefined ? { workerRuntime: request.workerRuntime } : {}),
 				},

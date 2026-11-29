@@ -357,7 +357,7 @@ test("use names routes: a list keeps its order, off ends it, and nothing unnamed
 	const jev = resolveChoice(settings, "jev");
 	ok(jev.kind === "engine");
 	strictEqual(jev.engine.profile, "jev");
-	strictEqual(jev.impliedTarget?.runtime, "typesafe-jev");
+	strictEqual(jev.impliedConnection?.runtime, "typesafe-jev");
 	strictEqual(resolveChoice(settings, "main").kind, "unavailable");
 });
 

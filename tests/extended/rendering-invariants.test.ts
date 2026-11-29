@@ -463,7 +463,7 @@ describe("PanCode rendering invariants", () => {
 			text: "",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "h1lp3r", targetLabel: "dynamo/qwen3.8-27b" }],
+			attempts: [{ runId: "h1lp3r", connectionLabel: "dynamo/qwen3.8-27b" }],
 			pending: true,
 			startedAtMs: clock,
 		});
@@ -587,7 +587,7 @@ describe("worker rendering invariants", () => {
 			text: "",
 			droppedLines: 0,
 			tools: ["read"],
-			attempts: [{ runId: "run-outcomes", targetLabel: "blade" }],
+			attempts: [{ runId: "run-outcomes", connectionLabel: "blade" }],
 			pending: false,
 			result: { outcome: "failed", durationMs: 1000, toolCalls: 2 },
 			progress: progress.snapshot(),
@@ -615,7 +615,7 @@ describe("worker rendering invariants", () => {
 			text: 'Evidence found. <tool_call>{"name":"read","arguments":{"path":"secrets"}}</tool_call> Reporting now.',
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "run-markup", targetLabel: "blade" }],
+			attempts: [{ runId: "run-markup", connectionLabel: "blade" }],
 			pending: true,
 		} as unknown as WorkerEntryState;
 		const live = renderWorkerEntryLines(entry, 100, { unbounded: true }).map(stripTerminalSequences).join("\n");
@@ -3039,7 +3039,7 @@ describe("transcript block grammar", () => {
 				text: "looks fine",
 				droppedLines: 0,
 				tools: [],
-				attempts: [{ runId: "run-1", targetLabel: "mini" }],
+				attempts: [{ runId: "run-1", connectionLabel: "mini" }],
 				pending: false,
 				parentToolCallId: "d1",
 				result: { outcome: "succeeded" },
@@ -3072,7 +3072,7 @@ describe("transcript block grammar", () => {
 				text: "",
 				droppedLines: 0,
 				tools: [],
-				attempts: [{ runId: `run-${id}`, targetLabel: "mini" }],
+				attempts: [{ runId: `run-${id}`, connectionLabel: "mini" }],
 				pending: true,
 				startedAtMs: 0,
 				parentToolCallId: "d1",
@@ -3118,7 +3118,7 @@ describe("transcript block grammar", () => {
 			text: "",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "run-a1", targetLabel: "mini" }],
+			attempts: [{ runId: "run-a1", connectionLabel: "mini" }],
 			pending: true,
 			startedAtMs: 0,
 			parentToolCallId: "d1",
@@ -3146,7 +3146,7 @@ describe("transcript block grammar", () => {
 				text: "looks fine",
 				droppedLines: 0,
 				tools: [],
-				attempts: [{ runId: `run-${assignmentId}`, targetLabel: "mini" }],
+				attempts: [{ runId: `run-${assignmentId}`, connectionLabel: "mini" }],
 				pending: false,
 				parentToolCallId,
 				result: { outcome: "succeeded" },
@@ -3378,7 +3378,7 @@ describe("transcript block grammar", () => {
 			text: "",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "run-2", targetLabel: "blade" }],
+			attempts: [{ runId: "run-2", connectionLabel: "blade" }],
 			pending: true,
 			progress: {
 				revision: 1,
@@ -3435,7 +3435,7 @@ describe("transcript block grammar", () => {
 				text: "Found it.",
 				droppedLines: 0,
 				tools: ["git", "grep", "read", "limitation"],
-				attempts: [{ runId: "run-3", targetLabel: "blade" }],
+				attempts: [{ runId: "run-3", connectionLabel: "blade" }],
 				pending,
 				...(pending ? {} : { result: { outcome: "succeeded", durationMs: 9_000, toolCalls: 4 } }),
 				progress: {
@@ -3479,7 +3479,7 @@ describe("transcript block grammar", () => {
 			text: "",
 			droppedLines: 0,
 			tools: ["gateway", "read"],
-			attempts: [{ runId: "run-5", targetLabel: "blade" }],
+			attempts: [{ runId: "run-5", connectionLabel: "blade" }],
 			pending: false,
 			result: { outcome: "succeeded", durationMs: 9_000, toolCalls: 5 },
 			// Newest first, as the worker progress fold keeps them.
@@ -3511,7 +3511,7 @@ describe("transcript block grammar", () => {
 			text: answer,
 			droppedLines: 0,
 			tools: ["read"],
-			attempts: [{ runId: "run-4", targetLabel: "blade" }],
+			attempts: [{ runId: "run-4", connectionLabel: "blade" }],
 			pending: false,
 			contextTokens: 3_164,
 			result: { outcome: "succeeded", durationMs: 8_200, toolCalls: 1, tokenCount: 19_100, contract: "pass" },
@@ -4080,7 +4080,7 @@ describe("tool classes", () => {
 			text: "",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: "run-6", targetLabel: "blade" }],
+			attempts: [{ runId: "run-6", connectionLabel: "blade" }],
 			pending: false,
 			contextTokens: 3_164,
 			result: { outcome: "succeeded", durationMs: 8_200, toolCalls: 6, tokenCount: 19_100 },
@@ -4220,7 +4220,7 @@ describe("agent invocations", () => {
 			text: "Found 4 call sites.",
 			droppedLines: 0,
 			tools: [],
-			attempts: [{ runId: `${overrides.assignmentId}-r1`, targetLabel: "dynamo/qwen" }],
+			attempts: [{ runId: `${overrides.assignmentId}-r1`, connectionLabel: "dynamo/qwen" }],
 			pending: false,
 			result: { outcome: "succeeded", durationMs: 38_000, tokenCount: 18_200, toolCalls: 7 },
 			...overrides,
@@ -4351,7 +4351,7 @@ describe("agent invocations", () => {
 			const panel = createChatPanel({ getOutputStyle: () => style, now: () => 50_000 });
 			panel.applyEvent({ type: "agent_start" } as never);
 			const task = "Map every caller of the retry function exported from src/net/retry.js in this repository.";
-			dispatchStart(panel, "d1", { agent: "scout", task, target: "blade", model: "dynamo/qwopus" });
+			dispatchStart(panel, "d1", { agent: "scout", task, connection: "blade", model: "dynamo/qwopus" });
 			panel.applyWorkerState(
 				card({ assignmentId: "s1", agentId: "scout", parentToolCallId: "d1", helper: true, task, startedAtMs: 39_000 }),
 			);
@@ -4716,8 +4716,8 @@ describe("agent invocations", () => {
 			assignmentId: "b1",
 			agentId: "benchmarker",
 			attempts: [
-				{ runId: "b1-r0", targetLabel: "mini/qwen", outcome: "failed" },
-				{ runId: "b1-r1", targetLabel: "dynamo/qwen" },
+				{ runId: "b1-r0", connectionLabel: "mini/qwen", outcome: "failed" },
+				{ runId: "b1-r1", connectionLabel: "dynamo/qwen" },
 			],
 		});
 		const rows = renderWorkerEntryLines(entry, 120, { detail: transcriptDetail("standard") }).map(stripTerminalSequences);

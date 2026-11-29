@@ -113,11 +113,11 @@ function remoteEnvAssignments(node: SshNodeEndpoint): string {
 
 type ConnectionLifecycle = NonNullable<WorkerSpec["connection"]["lifecycle"]>;
 
-export function resolveSshTargetLifecycle(
+export function resolveSshConnectionLifecycle(
 	residency: SshNodeEndpoint["residency"],
-	targetLifecycle: WorkerSpec["connection"]["lifecycle"],
+	connectionLifecycle: WorkerSpec["connection"]["lifecycle"],
 ): ConnectionLifecycle {
-	if (targetLifecycle === "user-managed" || residency !== "manage") return "user-managed";
+	if (connectionLifecycle === "user-managed" || residency !== "manage") return "user-managed";
 	return "pancode-managed";
 }
 
@@ -128,7 +128,7 @@ function workerSpecForSshNode(node: SshNodeEndpoint, spec: WorkerSpec): WorkerSp
 		...portable,
 		connection: {
 			...spec.connection,
-			lifecycle: resolveSshTargetLifecycle(node.residency, spec.connection.lifecycle),
+			lifecycle: resolveSshConnectionLifecycle(node.residency, spec.connection.lifecycle),
 		},
 	};
 }

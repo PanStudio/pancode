@@ -135,7 +135,7 @@ export interface SafetyJudgementInput {
 	/** The rule the judge named; its reason prose goes to the transcript note, never the journal. */
 	rule?: string;
 	latencyMs: number;
-	target?: string;
+	connection?: string;
 	model?: string;
 	noVerdict?: string;
 	/** Operator messages the judge's prompt carried; absent when no prompt was built (escalated, no route). */
@@ -159,7 +159,7 @@ export function safetyJudgedPayload(input: SafetyJudgementInput): EventPayload<"
 		...(input.toolDescriptionChars !== undefined ? { toolDescriptionChars: input.toolDescriptionChars } : {}),
 		// The judge writes the rule name; a bounded slice keeps an overlong answer from voiding the record.
 		...(input.rule ? { rule: input.rule.slice(0, 128) } : {}),
-		...(input.target !== undefined ? { connection: input.target } : {}),
+		...(input.connection !== undefined ? { connection: input.connection } : {}),
 		...(input.model !== undefined ? { model: input.model } : {}),
 		...(input.noVerdict !== undefined ? { noVerdict: input.noVerdict } : {}),
 		...(input.operatorMessages !== undefined ? { operatorMessages: input.operatorMessages } : {}),

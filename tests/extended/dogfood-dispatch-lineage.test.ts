@@ -181,7 +181,7 @@ it("a worker admitted during main submit points to its eventual receipt; indepen
 	const loop = createChatLoop({
 		getSettings: () => f.settings,
 		providers: f.context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set(["fixture"]),
+		knownConnections: () => new Set(["fixture"]),
 		toolRegistry: f.registry,
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			const handle = createEngineAgent(options);

@@ -109,7 +109,7 @@ function unpricedLoop(
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		isLatencySurface: () => prewarm,
 		createAgent: (options) => createEngineAgent(options),
 		prompts: {
@@ -326,7 +326,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	}
 
 	// The vision sidecar: one journaled call with the server's usage; no image, no call.
-	const visionTarget = {
+	const visionConnection = {
 		id: "mini-vision",
 		runtime: "llamacpp",
 		url: "http://127.0.0.1:8081",
@@ -334,21 +334,21 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 		capabilities: { chat: true, vision: true, contextWindow: 8192, maxTokens: 1024 },
 	};
 	const visionSettings = structuredClone(DEFAULT_SETTINGS);
-	visionSettings.connections.push(visionTarget);
-	visionSettings.fleet.profiles.vision = { connection: visionTarget.id, model: "minicpm", thinkingLevel: "off" };
+	visionSettings.connections.push(visionConnection);
+	visionSettings.fleet.profiles.vision = { connection: visionConnection.id, model: "minicpm", thinkingLevel: "off" };
 	const visionProviders = {
-		getConnection: (id: string) => (id === visionTarget.id ? visionTarget : null),
+		getConnection: (id: string) => (id === visionConnection.id ? visionConnection : null),
 		getRuntime: (id: string) => (id === "llamacpp" ? llamacpp : null),
 		getDetectedReasoning: () => null,
 		knowledgeBase: null,
 		list: () => [
 			{
-				connection: visionTarget,
+				connection: visionConnection,
 				runtime: llamacpp,
 				available: true,
 				reason: "fixture",
 				health: { status: "healthy", lastCheckAt: "2026-11-20T00:00:00.000Z", lastError: null, latencyMs: 1 },
-				capabilities: { ...llamacpp.defaultCapabilities, ...visionTarget.capabilities },
+				capabilities: { ...llamacpp.defaultCapabilities, ...visionConnection.capabilities },
 				discoveredModels: ["minicpm"],
 			},
 		],

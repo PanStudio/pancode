@@ -170,7 +170,7 @@ describe("session prompt source snapshot", { concurrency: false }, () => {
 					createdAt: "2026-09-01T00:00:00.000Z",
 					endedAt: null,
 					model: "model-one",
-					target: "local",
+					connection: "local",
 					pancodeVersion: "0.4.2",
 					piMonoVersion: "0.84.0",
 					platform: "test",

@@ -105,7 +105,7 @@ test("chat-loop turn hooks are told who started the turn and name it by the user
 		getSettings: () => settings,
 		getAutonomy: () => "yolo",
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

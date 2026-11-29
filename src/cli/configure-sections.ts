@@ -445,7 +445,7 @@ const CONTENT_PARTS = {
 				["Tool result cap (bytes)", String(settings.context.toolResultMaxBytes)],
 				[
 					"Memory connection",
-					`${memoryRoute.source === "chat" ? "Chat route (no memory model set): " : ""}${memoryRoute.target ?? "(unset)"}`,
+					`${memoryRoute.source === "chat" ? "Chat route (no memory model set): " : ""}${memoryRoute.connection ?? "(unset)"}`,
 				],
 				["Memory model", memoryRoute.model ?? (memoryRoute.source === "chat" ? "(unset)" : "(connection default)")],
 				["Proactive memory", onOff(settings.context.memory.enabled)],

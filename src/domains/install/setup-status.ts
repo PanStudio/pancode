@@ -14,7 +14,7 @@ import { unsetKeyVariableSentence } from "../../core/project-connection-urls.js"
 
 /** The chat route a home has chosen: the settings name a chat target. */
 export interface RouteFact {
-	target: string;
+	connection: string;
 	runtime: string;
 	model?: string;
 	url?: string;
@@ -32,7 +32,7 @@ export type Missing =
 	 */
 	| {
 			kind: "credential";
-			target: string;
+			connection: string;
 			provider: string;
 			projectUrl?: string;
 			redeclared?: string;
@@ -44,13 +44,13 @@ export type Missing =
 	 * The target names the environment variable its key comes from, and it is not set. `projectFile` is the project
 	 * settings file that declares the target, when a caller that read the layers knows it.
 	 */
-	| { kind: "env"; target: string; variable: string; projectFile?: string }
-	| { kind: "unreachable"; target: string; url: string; detail: string }
+	| { kind: "env"; connection: string; variable: string; projectFile?: string }
+	| { kind: "unreachable"; connection: string; url: string; detail: string }
 	/** With `model` the endpoint does not offer it; without one the target has no chat model at all. */
-	| { kind: "model"; target: string; model?: string }
+	| { kind: "model"; connection: string; model?: string }
 	/** The target's runtime cannot drive a chat session. */
-	| { kind: "runtime"; target: string; runtime: string }
-	| { kind: "untested"; target: string };
+	| { kind: "runtime"; connection: string; runtime: string }
+	| { kind: "untested"; connection: string };
 
 /** A route PanCode found that the user has not chosen yet. `target` is the draft entry choosing it would save. */
 export interface Candidate<TargetDraft = unknown> {
@@ -111,45 +111,51 @@ export function setupStatus<TargetDraft = unknown>(facts: SetupFacts<TargetDraft
 	}
 	const model = facts.chat.model?.trim() || connection.defaultModel?.trim() || undefined;
 	const route: RouteFact = {
-		target: connection.id,
+		connection: connection.id,
 		runtime: connection.runtime,
 		...(model !== undefined ? { model } : {}),
 		...(connection.url !== undefined ? { url: connection.url } : {}),
 	};
 	const missing: Missing[] = [];
 	if (!connection.drivesChat) {
-		missing.push({ kind: "runtime", target: connection.id, runtime: connection.runtime });
+		missing.push({ kind: "runtime", connection: connection.id, runtime: connection.runtime });
 	} else {
-		if (model === undefined) missing.push({ kind: "model", target: connection.id });
+		if (model === undefined) missing.push({ kind: "model", connection: connection.id });
 		const credential = connection.credential;
 		if (credential !== undefined && !credential.available) {
 			missing.push(
 				credential.redeclared !== undefined
 					? {
 							kind: "credential",
-							target: connection.id,
+							connection: connection.id,
 							provider: credential.provider,
 							redeclared: credential.redeclared,
 						}
 					: credential.projectUrl !== undefined
 						? {
 								kind: "credential",
-								target: connection.id,
+								connection: connection.id,
 								provider: credential.provider,
 								projectUrl: credential.projectUrl,
 							}
 						: credential.envVariable !== undefined
-							? { kind: "env", target: connection.id, variable: credential.envVariable }
-							: { kind: "credential", target: connection.id, provider: credential.provider },
+							? { kind: "env", connection: connection.id, variable: credential.envVariable }
+							: { kind: "credential", connection: connection.id, provider: credential.provider },
 			);
 		}
 		if (connection.probe !== undefined && !connection.probe.ok && connection.url !== undefined) {
-			missing.push({ kind: "unreachable", target: connection.id, url: connection.url, detail: connection.probe.detail });
+			missing.push({
+				kind: "unreachable",
+				connection: connection.id,
+				url: connection.url,
+				detail: connection.probe.detail,
+			});
 		}
 		if (connection.modelOffered === false && model !== undefined) {
-			missing.push({ kind: "model", target: connection.id, model });
+			missing.push({ kind: "model", connection: connection.id, model });
 		}
-		if (missing.length === 0 && connection.answered === false) missing.push({ kind: "untested", target: connection.id });
+		if (missing.length === 0 && connection.answered === false)
+			missing.push({ kind: "untested", connection: connection.id });
 	}
 	return missing.length > 0 ? { stage: "needs", route, missing } : { stage: "ready", route };
 }
@@ -169,10 +175,10 @@ export function describeMissing(
 	switch (missing.kind) {
 		case "credential": {
 			if (missing.sendsNone === true) {
-				const cause = `${missing.target} declares no credential, so PanCode sent none, and its endpoint asks for one.`;
+				const cause = `${missing.connection} declares no credential, so PanCode sent none, and its endpoint asks for one.`;
 				if (missing.keyless === true)
 					return {
-						sentence: `${missing.target}'s runtime sends no credential, and its endpoint asks for one. ${
+						sentence: `${missing.connection}'s runtime sends no credential, and its endpoint asks for one. ${
 							options.inSession
 								? "Switch to a route that sends one with /model."
 								: "Run: pancode configure to choose a connection that sends one"
@@ -181,39 +187,39 @@ export function describeMissing(
 					};
 				// The project's list replaces the user's, so configure cannot reach this entry.
 				if (missing.projectFile !== undefined)
-					return { sentence: `${cause} Give ${missing.target} auth.apiKeyEnvVar in ${missing.projectFile}.` };
-				const command = `pancode configure --id ${missing.target}`;
+					return { sentence: `${cause} Give ${missing.connection} auth.apiKeyEnvVar in ${missing.projectFile}.` };
+				const command = `pancode configure --id ${missing.connection}`;
 				return { sentence: `${cause} Run: ${command}`, command };
 			}
 			if (missing.redeclared !== undefined) return { sentence: missing.redeclared };
 			if (missing.projectUrl !== undefined)
 				return {
-					sentence: `${missing.target} points at ${missing.projectUrl}, an address this project chose, so PanCode sends it none of your keys. To use it, define ${missing.target} in your user settings with its own key variable (auth.apiKeyEnvVar).`,
+					sentence: `${missing.connection} points at ${missing.projectUrl}, an address this project chose, so PanCode sends it none of your keys. To use it, define ${missing.connection} in your user settings with its own key variable (auth.apiKeyEnvVar).`,
 				};
 			const command = `pancode auth login ${missing.provider}`;
 			const sentence = `${missing.provider} has no key or sign-in stored. Run: ${command}`;
 			return { sentence: options.inSession ? `${sentence} (or press Enter on /config)` : sentence, command };
 		}
 		case "env":
-			return { sentence: unsetKeyVariableSentence(missing.target, missing.variable, missing.projectFile) };
+			return { sentence: unsetKeyVariableSentence(missing.connection, missing.variable, missing.projectFile) };
 		case "unreachable": {
-			const unanswered = `${missing.target} at ${missing.url} did not answer (${missing.detail}). Start the server, or change the address`;
+			const unanswered = `${missing.connection} at ${missing.url} did not answer (${missing.detail}). Start the server, or change the address`;
 			if (options.inSession) return { sentence: `${unanswered} with /config.` };
 			const command = "pancode configure";
 			return { sentence: `${unanswered}. Run: ${command}`, command };
 		}
 		case "model": {
 			if (missing.model !== undefined)
-				return { sentence: `${missing.model} is not available on ${missing.target}. Pick another with /model.` };
-			const command = `pancode connections use ${missing.target} --model <model>`;
-			return { sentence: `Connection '${missing.target}' has no chat model. Run: ${command}`, command };
+				return { sentence: `${missing.model} is not available on ${missing.connection}. Pick another with /model.` };
+			const command = `pancode connections use ${missing.connection} --model <model>`;
+			return { sentence: `Connection '${missing.connection}' has no chat model. Run: ${command}`, command };
 		}
 		case "runtime":
 			return {
-				sentence: `Connection '${missing.target}' runs on '${missing.runtime}', which cannot drive the main agent.`,
+				sentence: `Connection '${missing.connection}' runs on '${missing.runtime}', which cannot drive the main agent.`,
 			};
 		case "untested":
-			return { sentence: `${missing.target} has not answered a request yet.` };
+			return { sentence: `${missing.connection} has not answered a request yet.` };
 	}
 }
 
@@ -233,13 +239,13 @@ export function missingFromConnectionStatus(status: {
 		if (provider === undefined) return null;
 		const variable = connection.auth?.apiKeyEnvVar?.trim();
 		return variable
-			? { kind: "env", target: connection.id, variable }
-			: { kind: "credential", target: connection.id, provider };
+			? { kind: "env", connection: connection.id, variable }
+			: { kind: "credential", connection: connection.id, provider };
 	}
 	if (status.health.status === "down" && connection.url !== undefined) {
 		return {
 			kind: "unreachable",
-			target: connection.id,
+			connection: connection.id,
 			url: connection.url,
 			detail: status.health.lastError ?? "no reply",
 		};
@@ -264,7 +270,7 @@ export function missingFromFailedCall(route: {
 	if (route.stage === "auth" && route.noCredential === true && /^http_\d{3}$/u.test(route.errorClass ?? ""))
 		return {
 			kind: "credential",
-			target: route.connectionId,
+			connection: route.connectionId,
 			provider: route.connectionId,
 			sendsNone: true,
 			...(route.keyless === true
@@ -276,5 +282,5 @@ export function missingFromFailedCall(route: {
 	if (route.stage !== "transport" || route.url === undefined || route.partialReply === true) return null;
 	if (route.errorClass !== "network_error" && route.errorClass !== "timeout") return null;
 	const detail = route.errorClass === "timeout" ? "timed out" : "connection failed";
-	return { kind: "unreachable", target: route.connectionId, url: route.url, detail };
+	return { kind: "unreachable", connection: route.connectionId, url: route.url, detail };
 }

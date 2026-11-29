@@ -181,7 +181,7 @@ const runContribution = (run: Run, economics: EconomyContribution["economics"]):
 	at: run.settled?.data.endedAt ?? run.lastAt,
 	settled: run.settled !== undefined,
 	economics,
-	cut: { role: "worker", model: runModelKey(run), target: runConnectionKey(run) },
+	cut: { role: "worker", model: runModelKey(run), connection: runConnectionKey(run) },
 });
 
 function attemptContribution(attempt: Attempt): EconomyContribution {
@@ -192,7 +192,7 @@ function attemptContribution(attempt: Attempt): EconomyContribution {
 		settled: attempt.settled !== null,
 		economics: callEconomicsOf(attempt.settled),
 		...(attempt.settled?.billing ? { reportedNanoAiu: attempt.settled.billing.nanoAiu } : {}),
-		cut: { role: attempt.agent.role, model: modelKey(connection), target: connection.connectionId },
+		cut: { role: attempt.agent.role, model: modelKey(connection), connection: connection.connectionId },
 	};
 }
 
@@ -216,7 +216,7 @@ function economyContributions(parts: readonly Part[]): EconomyContribution[] {
 				at: null,
 				settled: false,
 				economics: callEconomicsOf(null),
-				cut: { role: "unknown", model: "unknown", target: "unknown" },
+				cut: { role: "unknown", model: "unknown", connection: "unknown" },
 			});
 		const run = part.run;
 		if (!run) {

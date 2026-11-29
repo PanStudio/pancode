@@ -93,7 +93,7 @@ function fixture(
 	let resets = 0;
 	const routingChanges: Array<{ model?: string; thinkingLevel?: string }> = [];
 	let safeSettings = {
-		target: "target-a",
+		connection: "target-a",
 		model: "model-a",
 		thinkingLevel: "medium" as "medium" | "high",
 		autonomy: "default" as const,
@@ -157,7 +157,7 @@ function fixture(
 		session,
 		cwd,
 		autonomy: () => "default",
-		routing: () => ({ target: "target-a", model: "model-a" }),
+		routing: () => ({ connection: "target-a", model: "model-a" }),
 		settings: {
 			read: () => safeSettings,
 			commit: (patch) => {
@@ -339,12 +339,12 @@ test("ACP re-sends the thinking option once the live probe finds the reasoning a
 		autonomy: () => "default",
 		providers: providers.contract,
 		settings: {
-			read: () => ({ target: "litellm", model: "fake/m", thinkingLevel: "low", autonomy: "default" }),
+			read: () => ({ connection: "litellm", model: "fake/m", thinkingLevel: "low", autonomy: "default" }),
 			commit: () => {
 				throw new Error("unused");
 			},
 		},
-		routing: () => ({ target: "litellm", model: "fake/m" }),
+		routing: () => ({ connection: "litellm", model: "fake/m" }),
 		setSessionRouting: () => {},
 		chat: {
 			submit: async () => {},

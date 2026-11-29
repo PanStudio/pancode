@@ -9,12 +9,14 @@ import type { ThinkingLevel } from "../domains/providers/types/capability-flags.
 
 export function clampThinkingLevel(
 	providers: ProvidersContract | undefined,
-	target: string | null,
+	connection: string | null,
 	model: string | null,
 	level: ThinkingLevel,
 ): ThinkingLevel {
 	if (providers === undefined) return level;
-	return resolveModelRuntimeCapabilitiesForProviders(providers, target, model, level)?.thinking.effectiveLevel ?? "off";
+	return (
+		resolveModelRuntimeCapabilitiesForProviders(providers, connection, model, level)?.thinking.effectiveLevel ?? "off"
+	);
 }
 
 export function selectModel(

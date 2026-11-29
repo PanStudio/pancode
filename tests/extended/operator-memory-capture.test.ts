@@ -75,7 +75,7 @@ async function harness(
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

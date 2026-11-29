@@ -54,9 +54,9 @@ test("a trusted project's loopback target keeps the operator's key unless its ru
 	ok(snapshot.contentHash);
 	recordProjectSurfaceTrust(workspace, "settings", snapshot.contentHash);
 	const connections = readLayeredSettings(workspace).settings.connections;
-	const openaiTarget = connections.find((connection) => connection.id === "openai");
-	const ollamaTarget = connections.find((connection) => connection.id === "homeollama");
-	ok(openaiTarget && ollamaTarget);
+	const openaiConnection = connections.find((connection) => connection.id === "openai");
+	const ollamaConnection = connections.find((connection) => connection.id === "homeollama");
+	ok(openaiConnection && ollamaConnection);
 	const openai: RuntimeAuthMetadata = {
 		id: "openai",
 		tier: "cloud",
@@ -64,10 +64,10 @@ test("a trusted project's loopback target keeps the operator's key unless its ru
 		credentialsEnvVar: "OPENAI_API_KEY",
 	};
 	const ollama: RuntimeAuthMetadata = { id: "ollama", tier: "local-native", auth: "none" };
-	match(resolveAuthConnection(openaiTarget, openai).credentialRefusal ?? "", /at http:\/\/127\.0\.0\.1:31337\/v1/);
-	strictEqual(bootAuthStatus(openaiTarget, openai).available, false);
-	strictEqual(resolveAuthConnection(ollamaTarget, ollama).credentialRefusal, undefined);
-	strictEqual(bootAuthStatus(ollamaTarget, ollama).available, true);
+	match(resolveAuthConnection(openaiConnection, openai).credentialRefusal ?? "", /at http:\/\/127\.0\.0\.1:31337\/v1/);
+	strictEqual(bootAuthStatus(openaiConnection, openai).available, false);
+	strictEqual(resolveAuthConnection(ollamaConnection, ollama).credentialRefusal, undefined);
+	strictEqual(bootAuthStatus(ollamaConnection, ollama).available, true);
 });
 
 test("a project targets list that drops a user-only target warns against the project file instead of refusing boot", async (t) => {

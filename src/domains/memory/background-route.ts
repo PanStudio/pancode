@@ -253,15 +253,15 @@ export function createBackgroundMemoryModelClient(
 		...(sideShare === undefined ? {} : { sideShare }),
 	};
 	const memoryRoute = resolveMemoryRoute(settings);
-	const configuredTarget = memoryRoute.target?.trim();
+	const configuredConnection = memoryRoute.connection?.trim();
 	const configuredModel = memoryRoute.model?.trim();
-	if (!configuredTarget || !configuredModel) return null;
+	if (!configuredConnection || !configuredModel) return null;
 	const thinkingLevel = settings.context.memory.thinkingLevel;
 	if (memoryRoute.source === "chat") {
 		if (fallbackOnly) return null;
 		return prepareBackgroundMemoryRoute(
 			providers,
-			configuredTarget,
+			configuredConnection,
 			configuredModel,
 			timeoutMs,
 			bus,
@@ -272,16 +272,16 @@ export function createBackgroundMemoryModelClient(
 			thinkingLevel,
 		);
 	}
-	const chatTarget = settings.chat.connection?.trim();
+	const chatConnection = settings.chat.connection?.trim();
 	const chatModel = settings.chat.model?.trim();
-	const sameRoute = configuredTarget === chatTarget && configuredModel === chatModel;
+	const sameRoute = configuredConnection === chatConnection && configuredModel === chatModel;
 	if (fallbackOnly && sameRoute) return null;
 	let fallbackReason: string | undefined;
 	if (!fallbackOnly) {
 		try {
 			return prepareBackgroundMemoryRoute(
 				providers,
-				configuredTarget,
+				configuredConnection,
 				configuredModel,
 				timeoutMs,
 				bus,
@@ -295,7 +295,7 @@ export function createBackgroundMemoryModelClient(
 			fallbackReason = `configured route unavailable: ${memoryRouteFailureCause(error)}`;
 		}
 	} else fallbackReason = "configured route client error";
-	if (!chatTarget || !chatModel || sameRoute) {
+	if (!chatConnection || !chatModel || sameRoute) {
 		if (fallbackOnly) return null;
 		throw new Error("configured memory route is unavailable and no distinct chat fallback can run");
 	}
@@ -303,7 +303,7 @@ export function createBackgroundMemoryModelClient(
 		return {
 			...prepareBackgroundMemoryRoute(
 				providers,
-				chatTarget,
+				chatConnection,
 				chatModel,
 				timeoutMs,
 				bus,
@@ -378,9 +378,9 @@ function leastThinkingLevel(refined: ResolvedRuntimeConnection): ThinkingLevel {
 /** A bounded preparation capacity when no foreground actor budget exists. Never activates actor context. */
 export function memoryObservationCapacity(providers: ProvidersContract, settings: Readonly<PancodeSettings>): number {
 	const route = resolveMemoryRoute(settings);
-	if (!route.target || !route.model) return 0;
+	if (!route.connection || !route.model) return 0;
 	try {
-		const { model } = prepareBackgroundMemoryModel(providers, route.target, route.model);
+		const { model } = prepareBackgroundMemoryModel(providers, route.connection, route.model);
 		return Math.max(
 			0,
 			model.contextWindow -
@@ -946,5 +946,5 @@ export function createBackgroundMemoryRouting(
 /** Memory is on and its route names both a target and a model. */
 export function memoryRouteConfigured(settings: Readonly<PancodeSettings>): boolean {
 	const route = resolveMemoryRoute(settings);
-	return settings.context.memory.enabled && Boolean(route.target?.trim()) && Boolean(route.model?.trim());
+	return settings.context.memory.enabled && Boolean(route.connection?.trim()) && Boolean(route.model?.trim());
 }

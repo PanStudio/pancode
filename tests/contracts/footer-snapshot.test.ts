@@ -319,7 +319,7 @@ it("repeated idle renders and busy clock ticks reuse cached footer facts without
 		providers: {
 			list: () => [
 				{
-					target: { id: "t1", defaultModel: "m1" },
+					connection: { id: "t1", defaultModel: "m1" },
 					available: true,
 					reason: undefined,
 					health: { status: "healthy" },

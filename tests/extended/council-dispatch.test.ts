@@ -191,7 +191,7 @@ test("/poll seats n independent vote members cycling over --models and tallies t
 			options: ["tabs", "spaces"],
 			models: ["copilot/gpt-6-luna", "litellm/mini/q"],
 		},
-		{ target: "chat" },
+		{ connection: "chat" },
 	);
 	ok(built.ok);
 	deepStrictEqual(built.args.members, [
@@ -202,7 +202,7 @@ test("/poll seats n independent vote members cycling over --models and tallies t
 	strictEqual(built.args.synthesis, "vote");
 	strictEqual(built.args.rounds, undefined);
 	match(String(built.args.task), /exactly one of these options: tabs, spaces/);
-	strictEqual(buildPollDispatchArgs({ participants: 6, question: "q" }, { target: "chat" }).ok, false);
+	strictEqual(buildPollDispatchArgs({ participants: 6, question: "q" }, { connection: "chat" }).ok, false);
 	match(formatPollTally({ tabs: 2, spaces: 1 }, 3), /^poll: 3 of 3 voted; majority: tabs\n {2}tabs {4}## 2 \(67%\)/);
 });
 
@@ -266,7 +266,7 @@ test("a poll seat votes under the bounded voter prompt and no ballot example car
 		getAgentSpecs: () => [{ id: "scout", resultContract: { kind: "scout-report" } }] as never,
 		getAutonomy: () => "yolo",
 	});
-	const built = buildPollDispatchArgs({ participants: 2, question: "Tabs or spaces?" }, { target: "mini" });
+	const built = buildPollDispatchArgs({ participants: 2, question: "Tabs or spaces?" }, { connection: "mini" });
 	if (!built.ok) throw new Error(built.reason);
 	const result = await tool.run(built.args, {} as never);
 	strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");

@@ -381,7 +381,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const readAcpSafeSettings = (): AcpSafeSettingsSnapshot => {
 		const settings = getCurrentSettings();
 		return {
-			target: settings.chat.connection,
+			connection: settings.chat.connection,
 			model: settings.chat.model,
 			thinkingLevel: settings.chat.thinkingLevel ?? "off",
 			autonomy: settings.safety.autonomy,
@@ -395,7 +395,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	 */
 	const commitAcpSafeSettings = (patch: AcpSafeSettingsPatch, source: "acp" | "gui"): AcpSafeSettingsSnapshot => {
 		const orchestrator: NonNullable<RoutingPatch["orchestrator"]> = {};
-		if (patch["chat.connection"] !== undefined) orchestrator.target = patch["chat.connection"];
+		if (patch["chat.connection"] !== undefined) orchestrator.connection = patch["chat.connection"];
 		if (patch["chat.model"] !== undefined) orchestrator.model = patch["chat.model"];
 		if (patch["chat.thinkingLevel"] !== undefined) {
 			orchestrator.thinkingLevel = patch["chat.thinkingLevel"];
@@ -535,7 +535,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		const settings = getCurrentSettings();
 		session?.create({
 			cwd: process.cwd(),
-			...(settings.chat.connection ? { target: settings.chat.connection } : {}),
+			...(settings.chat.connection ? { connection: settings.chat.connection } : {}),
 			...(settings.chat.model ? { model: settings.chat.model } : {}),
 		});
 		persistCurrentThinkingLevel();

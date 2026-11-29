@@ -35,7 +35,7 @@ it("sends images only to the bound sidecar and validates its structured answer",
 	const messages = request.messages as Array<{ content: Array<{ type: string; image_url?: { url: string } }> }>;
 	strictEqual(messages[1]?.content[1]?.image_url?.url, "data:image/png;base64,aGVsbG8=");
 	deepStrictEqual(result, {
-		target: "vision",
+		connection: "vision",
 		model: "MiniCPM-V-4.6-Q4_K_M",
 		images: [{ index: 1, description: "A red square" }],
 		answer: "red",

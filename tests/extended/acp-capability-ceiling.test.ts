@@ -80,7 +80,7 @@ test("an ACP client's session and prompt ceilings narrow the operator's limits a
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		// The operator started `pancode acp --allow-tools read,write,bash`.
 		sessionToolLimits: { allowedTools: ["read", "write", "bash"] },

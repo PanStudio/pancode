@@ -69,14 +69,14 @@ export function readSetupStatus(cwd?: string): SetupStatus {
 	if (first !== undefined)
 		return {
 			state: "needs-credentials",
-			connectionId: status.route.target,
+			connectionId: status.route.connection,
 			model,
 			thinkingLevel,
 			message: describeMissing(first).sentence,
 		};
 	return {
 		state: model ? "ready" : "needs-model",
-		connectionId: status.route.target,
+		connectionId: status.route.connection,
 		model,
 		thinkingLevel,
 		message: model

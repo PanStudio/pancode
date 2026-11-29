@@ -598,7 +598,7 @@ test("an ACP shell line hides URL passwords in its echo, its live output and its
 		createdAt: "2026-11-04T00:00:00.000Z",
 		endedAt: null,
 		model: null,
-		target: null,
+		connection: null,
 	};
 	const session = {
 		current: () => meta,
@@ -831,7 +831,7 @@ test("ACP replay holds what a stored message that stopped short left open, and k
 		createdAt: stamp,
 		endedAt: null,
 		model: null,
-		target: null,
+		connection: null,
 	};
 	const turn = (id: string, stopReason: string, text: string, parent: string | null): object[] => [
 		{ kind: "message", role: "user", turnId: `u-${id}`, parentTurnId: parent, timestamp: stamp, payload: "go" },

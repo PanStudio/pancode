@@ -75,10 +75,10 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					const msg = err instanceof Error ? err.message : String(err);
 					ctx.notice("warn", `model refresh failed; resolving cached catalog: ${msg}`);
 				}
-				const chatTarget = ctx.getChatTarget?.();
+				const chatConnection = ctx.getChatConnection?.();
 				const result = resolveModelReference(command.pattern, ctx.providers, {
 					use: "chat",
-					...(chatTarget != null ? { preferTarget: chatTarget } : {}),
+					...(chatConnection != null ? { preferConnection: chatConnection } : {}),
 				});
 				if (!result.ref) {
 					ctx.notice("error", result.error ?? `no match for "${command.pattern}"`);

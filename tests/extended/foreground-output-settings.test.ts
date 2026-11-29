@@ -52,7 +52,7 @@ test("foreground requests use the effective output budget when the existing sess
 		loaded = await loadDomains([createConfigDomainModule(settings), ProvidersDomainModule]);
 		const providers = loaded.getContract("providers");
 		ok(providers);
-		loop = createChatLoop({ getSettings: () => settings, providers, knownTargets: () => new Set(["fixture"]) });
+		loop = createChatLoop({ getSettings: () => settings, providers, knownConnections: () => new Set(["fixture"]) });
 		const notices: string[] = [];
 		loop.onEvent((event) => {
 			if (event.type === "notice") notices.push(event.text);

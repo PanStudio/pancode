@@ -206,11 +206,11 @@ export function configurePancodeRunner(
 }
 
 function changePath(change: ConfigurePancodeChange): string {
-	return change.kind === "target" ? `connections.${change.id}` : change.path;
+	return change.kind === "connection" ? `connections.${change.id}` : change.path;
 }
 
 function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeChange): unknown {
-	return change.kind === "target"
+	return change.kind === "connection"
 		? settings.connections.find((connection) => connection.id === change.id)
 		: getAtPath(settings, change.path);
 }
@@ -250,7 +250,7 @@ function buildChange(
 			value,
 		);
 		if ("error" in merged) return merged;
-		const change: ConfigurePancodeChange = { kind: "target", id: connectionId.id, connection: merged.connection };
+		const change: ConfigurePancodeChange = { kind: "connection", id: connectionId.id, connection: merged.connection };
 		const candidate = structuredClone(saved);
 		applyChange(candidate, change);
 		return { change, candidate };
@@ -381,7 +381,7 @@ function mergeConnection(
 
 /** What the operator runs when PanCode may only propose. */
 function operatorSteps(change: ConfigurePancodeChange): string {
-	if (change.kind === "target") {
+	if (change.kind === "connection") {
 		const connection = change.connection;
 		const flags = [
 			`--id ${connection.id}`,

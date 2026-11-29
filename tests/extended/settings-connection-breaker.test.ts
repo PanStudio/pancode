@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { RouteBreakerView } from "../../src/domains/dispatch/contract.js";
 import { connectionRows } from "../../src/interactive/overlays/settings-connection-rows.js";
 
-function settingsWithTargets() {
+function settingsWithConnections() {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.connections = [
 		{ id: "mini", runtime: "openai-compat", url: "http://mini:8080", defaultModel: "qwen" },
@@ -36,7 +36,7 @@ describe("settings targets rows show the in-session breaker", () => {
 			route({ wireModelId: "coder", state: "closed", remainingMs: 0, reason: "target-overloaded" }),
 			route({ connectionId: "dragon", wireModelId: "llama", state: "probing", remainingMs: 0 }),
 		];
-		const [mini, dragon] = connectionRows(settingsWithTargets(), { getRouteBreakers: () => routes });
+		const [mini, dragon] = connectionRows(settingsWithConnections(), { getRouteBreakers: () => routes });
 		strictEqual(mini?.connectionConsole?.health.text, "○ paused 42s");
 		strictEqual(mini?.connectionConsole?.health.tone, "unhealthy");
 		strictEqual(
@@ -48,7 +48,7 @@ describe("settings targets rows show the in-session breaker", () => {
 	});
 
 	it("keeps probe health when no route on the target carries breaker state", () => {
-		const [mini] = connectionRows(settingsWithTargets(), { getRouteBreakers: () => [] });
+		const [mini] = connectionRows(settingsWithConnections(), { getRouteBreakers: () => [] });
 		strictEqual(mini?.connectionConsole?.health.text, "? unknown");
 		strictEqual(mini?.help, "Last probe: never");
 	});

@@ -359,7 +359,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		receipt.exitCode,
 		failureClass,
 	);
-	attempt.targetOutcomeRecorded = true;
+	attempt.connectionOutcomeRecorded = true;
 	rt.heartbeat.recordNodeChannelOutcome(activeRun, settling.finalOutcome, failureClass, settling.finalDetail);
 	rt.runs.accumulateFinalizedTotals(receipt);
 	// A terminal event's readers show the sealed record, so the seal lands first with the feed's last rows in it.

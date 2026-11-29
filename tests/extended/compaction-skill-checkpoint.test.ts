@@ -383,7 +383,7 @@ describe("mandatory request-fit compaction", () => {
 				const loop = createChatLoop({
 					getSettings: () => settings,
 					providers,
-					knownTargets: () => new Set(["source"]),
+					knownConnections: () => new Set(["source"]),
 					readSessionEntries: () => entries,
 					createAgent: (options) =>
 						createEngineAgent({

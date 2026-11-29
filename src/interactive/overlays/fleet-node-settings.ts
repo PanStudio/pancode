@@ -30,7 +30,7 @@ function evidence(item: FleetNodeInspection): string {
 			? [
 					`Project: ${record.project?.kind ?? "unknown"}. Remote PanCode: ${record.remoteVersion ?? "unknown"}.`,
 					`Observed resources: ${JSON.stringify(record.resources ?? "unknown")}.`,
-					...record.targets
+					...record.connections
 						.slice(0, 4)
 						.map(
 							(connection) =>

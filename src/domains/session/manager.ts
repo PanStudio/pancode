@@ -55,7 +55,7 @@ export function newTurnId(): string {
 export function startSession(input: {
 	cwd: string;
 	model?: string | null;
-	target?: string | null;
+	connection?: string | null;
 	initialEntries?: ReadonlyArray<unknown>;
 	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;
@@ -64,7 +64,7 @@ export function startSession(input: {
 	const { meta, writer } = engineCreateSession({
 		cwd: input.cwd,
 		model: input.model ?? null,
-		target: input.target ?? null,
+		connection: input.connection ?? null,
 		...(input.initialEntries !== undefined ? { initialEntries: input.initialEntries } : {}),
 		...(input.initialTree !== undefined ? { initialTree: input.initialTree } : {}),
 		...(input.parentSession !== undefined ? { parentSession: input.parentSession } : {}),

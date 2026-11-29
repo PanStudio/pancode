@@ -333,7 +333,7 @@ async function resolveInitialBootRoute(params: {
 					},
 			{
 				use: "chat",
-				...(initialRoutingSettings.chat.connection ? { preferTarget: initialRoutingSettings.chat.connection } : {}),
+				...(initialRoutingSettings.chat.connection ? { preferConnection: initialRoutingSettings.chat.connection } : {}),
 			},
 		);
 		if (selected.ref) {

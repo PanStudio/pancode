@@ -380,8 +380,8 @@ async function ensureLmStudioResidencyUnlocked(
 			detail: { requestedModel: model.id, wireModel: resolution.wireModelId },
 		});
 	}
-	if (resolution.peerTargets.length > 0) {
-		const peers = resolution.peerTargets.join(", ");
+	if (resolution.peerConnections.length > 0) {
+		const peers = resolution.peerConnections.join(", ");
 		const requested = resolution.wireModelId === model.id ? "" : ` (requested '${model.id}')`;
 		emitResidencyNoticeOnce(`peer|${info.connectionId}|${model.id}|${resolution.wireModelId}|${peers}`, {
 			kind: "co-resident",
@@ -390,7 +390,7 @@ async function ensureLmStudioResidencyUnlocked(
 			runtimeId: "lmstudio",
 			model: resolution.wireModelId,
 			message: `LM Studio instance '${resolution.wireModelId}'${requested} is also loaded on ${peers}; a request may be served by that LM Link peer, and the footer and usage ledger name the id that answered when it differs.`,
-			detail: { requestedModel: model.id, wireModel: resolution.wireModelId, peerTargets: peers },
+			detail: { requestedModel: model.id, wireModel: resolution.wireModelId, peerConnections: peers },
 		});
 	}
 	const keepLoaded = (): string => {

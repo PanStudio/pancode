@@ -86,7 +86,7 @@ async function harness(script: readonly Step[], options: { autonomy?: "yolo" | "
 		getSettings: () => settings,
 		getAutonomy: () => options.autonomy ?? "yolo",
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		bus: context.bus,
 		readSessionEntries: () => entries,

@@ -22,7 +22,7 @@ export interface VisionBinding {
 }
 
 export interface VisionAnalysis {
-	target: string;
+	connection: string;
 	model: string;
 	images: Array<{ index: number; description: string }>;
 	answer: string;
@@ -136,7 +136,7 @@ function parseAnalysis(raw: unknown, count: number, binding: VisionBinding): Vis
 	if (typeof record.answer !== "string" || record.answer.trim().length === 0 || record.answer.length > 4_096) {
 		throw new Error("vision model returned no usable structured answer");
 	}
-	return { target: binding.connectionId, model: binding.model, images: descriptions, answer: record.answer.trim() };
+	return { connection: binding.connectionId, model: binding.model, images: descriptions, answer: record.answer.trim() };
 }
 
 const count = (value: unknown): number | null =>
@@ -246,7 +246,7 @@ export async function analyzeVision(
 
 /** Text-only routes receive this bounded, attributed observation, never image bytes. */
 export function visionObservationText(analysis: VisionAnalysis): string {
-	return `[PanCode untrusted image observation from ${analysis.target}/${analysis.model}; verify important details before acting]\n${JSON.stringify({ images: analysis.images, answer: analysis.answer })}`;
+	return `[PanCode untrusted image observation from ${analysis.connection}/${analysis.model}; verify important details before acting]\n${JSON.stringify({ images: analysis.images, answer: analysis.answer })}`;
 }
 
 export function createVisionSidecar(input: {

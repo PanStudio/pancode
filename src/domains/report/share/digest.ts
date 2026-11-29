@@ -74,7 +74,7 @@ export function telemetryShareDigest(
 				if (k === "call.settled") {
 					bump(digest.dispositions, field(data, "disposition"));
 					bump(digest.failureCauses, field(data, "stop", "failure"));
-					const model = field(data, "target", "requestedModel");
+					const model = field(data, "connection", "requestedModel");
 					if (typeof model === "string")
 						bump(digest.models, model.startsWith("anon_") || carriesPath(model) ? "anon" : model);
 				} else if (k === "run.settled") bump(digest.runTerminal, field(data, "terminalReason"));

@@ -1106,7 +1106,7 @@ test("a collected block is persisted before the first model call while operator 
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([connection.id]),
+		knownConnections: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		turnControl: {

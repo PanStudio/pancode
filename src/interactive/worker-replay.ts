@@ -201,7 +201,7 @@ export function workerEntriesFromRunEntries(
 		const contextTokens = settled?.contextTokens;
 		const trail: WorkerAttempt[] = attempts.map((attempt) => ({
 			runId: attempt.runId,
-			targetLabel: workerConnectionLabel(attempt.runtime),
+			connectionLabel: workerConnectionLabel(attempt.runtime),
 			...(attempt.runId === last.runId && facts !== null ? { outcome: facts.outcome } : {}),
 		}));
 		states.set(assignmentId, {

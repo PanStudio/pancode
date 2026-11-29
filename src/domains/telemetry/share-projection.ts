@@ -861,9 +861,9 @@ function withoutFunding(value: unknown): unknown {
 	if (!Array.isArray(rest.connections)) return rest;
 	return {
 		...rest,
-		connections: rest.connections.map((target: unknown) => {
-			if (target === null || typeof target !== "object" || Array.isArray(target)) return target;
-			const { funding: _binding, ...kept } = target as Record<string, unknown>;
+		connections: rest.connections.map((connection: unknown) => {
+			if (connection === null || typeof connection !== "object" || Array.isArray(connection)) return connection;
+			const { funding: _binding, ...kept } = connection as Record<string, unknown>;
 			return kept;
 		}),
 	};

@@ -249,7 +249,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		const connectionId = deps.getSettings().chat.connection;
 		const connection = connectionId ? deps.providers.getConnection(connectionId) : null;
 		if (!connection) return { ran: false, reason: "unresolved" };
-		const targetSettings = JSON.stringify(connection);
+		const connectionSettings = JSON.stringify(connection);
 		const started = Date.now();
 		if (connection.cache?.deployment?.backend === "lmstudio" && connection.cache.warm?.startup !== true)
 			return { ran: false, reason: "disabled", detail: "local-warming-not-enabled" };
@@ -269,7 +269,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		};
 		const selectedModel = deps.getSettings().chat.model ?? connection.defaultModel ?? "";
 		const stillSelected = () =>
-			JSON.stringify(deps.providers.getConnection(connection.id)) === targetSettings &&
+			JSON.stringify(deps.providers.getConnection(connection.id)) === connectionSettings &&
 			deps.getSettings().chat.connection === connection.id &&
 			(deps.getSettings().chat.model ?? connection.defaultModel ?? "") === selectedModel;
 		const canSend = () =>
@@ -539,11 +539,11 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		)
 			.then((outcome) => {
 				if (deps.isLatencySurface()) {
-					const { connection: target, model } = deps.getSettings().chat;
+					const { connection, model } = deps.getSettings().chat;
 					telemetryHub().emit("prewarm.decided", {
 						round: "prompt",
 						trigger,
-						...(target ? { connectionId: target } : {}),
+						...(connection ? { connectionId: connection } : {}),
 						...(model ? { model } : {}),
 						durationMs: Math.round(performance.now() - diagnosticStart),
 						ran: outcome.ran,

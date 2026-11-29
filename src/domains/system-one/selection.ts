@@ -27,7 +27,7 @@ export type ChoiceResolution =
 			readonly name: string;
 			readonly engine: EngineSettings;
 			/** A target the choice brings with it: a hosted decision service needs only its key, not a `connections` entry. */
-			readonly impliedTarget?: PancodeSettings["connections"][number];
+			readonly impliedConnection?: PancodeSettings["connections"][number];
 	  }
 	| { readonly kind: "unavailable"; readonly name: string; readonly problem: string };
 
@@ -81,23 +81,23 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 		};
 		return connection !== undefined
 			? { kind: "engine", name, engine }
-			: { kind: "engine", name, engine, impliedTarget: { id: name, runtime: aliased.id } };
+			: { kind: "engine", name, engine, impliedConnection: { id: name, runtime: aliased.id } };
 	}
 	if (name === "main") {
-		const { connection: target, model } = settings.chat;
-		if (!target) return { kind: "unavailable", name, problem: "no chat route is configured" };
-		return { kind: "engine", name, engine: { kind: "llm", connection: target, ...(model ? { model } : {}) } };
+		const { connection, model } = settings.chat;
+		if (!connection) return { kind: "unavailable", name, problem: "no chat route is configured" };
+		return { kind: "engine", name, engine: { kind: "llm", connection: connection, ...(model ? { model } : {}) } };
 	}
 	if (name === "memory") {
-		const { connection: target, model } = settings.context.memory;
-		if (!target || !model) {
+		const { connection, model } = settings.context.memory;
+		if (!connection || !model) {
 			return {
 				kind: "unavailable",
 				name,
 				problem: "context.memory names no connection and model, and memory never falls back to the chat route",
 			};
 		}
-		return { kind: "engine", name, engine: { kind: "llm", connection: target, model } };
+		return { kind: "engine", name, engine: { kind: "llm", connection: connection, model } };
 	}
 	const connection = settings.connections.find((entry) => entry.id === name);
 	if (connection === undefined) {
@@ -123,7 +123,7 @@ export function effectiveSystemOne(
 		const resolved = resolveChoice(settings, name);
 		if (resolved.kind !== "engine") continue;
 		engines[resolved.name] = resolved.engine;
-		if (resolved.impliedTarget !== undefined) connections.push(resolved.impliedTarget);
+		if (resolved.impliedConnection !== undefined) connections.push(resolved.impliedConnection);
 	}
 	return { ...settings, connections: connections, systemOne: { ...settings.systemOne, engines } };
 }

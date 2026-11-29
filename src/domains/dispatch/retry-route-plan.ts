@@ -57,7 +57,7 @@ function resolveConnectionIdentity(
 		connections.workerDefault,
 		connections.workerProfiles,
 		connections.agentBindings,
-		connections.targetOrder,
+		connections.connectionOrder,
 		providers,
 	);
 	return {

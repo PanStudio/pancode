@@ -31,10 +31,10 @@ export function pancodePaneEnv(
 	for (const name of Object.keys(env)) {
 		if (name.startsWith("PANCODE_")) names.add(name);
 	}
-	for (const target of targets) {
-		const declared = target.auth?.apiKeyEnvVar?.trim();
+	for (const connection of targets) {
+		const declared = connection.auth?.apiKeyEnvVar?.trim();
 		if (declared) names.add(declared);
-		const runtimeDefault = findBuiltinRuntimeBootMetadata(target.runtime)?.credentialsEnvVar;
+		const runtimeDefault = findBuiltinRuntimeBootMetadata(connection.runtime)?.credentialsEnvVar;
 		if (runtimeDefault) names.add(runtimeDefault);
 	}
 	const out: Record<string, string> = {};

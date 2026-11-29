@@ -60,7 +60,7 @@ export interface TurnRuntimeDeps {
 	gatewayCapabilityNames?: (() => ReadonlyArray<string>) | undefined;
 	getSettings: () => Readonly<PancodeSettings>;
 	providers: ProvidersContract;
-	knownTargets: () => ReadonlySet<string>;
+	knownConnections: () => ReadonlySet<string>;
 	telemetry?: TelemetryContract | undefined;
 	scheduling?: SchedulingContract | undefined;
 	headless?: boolean | undefined;

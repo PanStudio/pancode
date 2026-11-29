@@ -128,7 +128,7 @@ describe("template-option advisory presentation", () => {
 		const loop = createChatLoop({
 			getSettings: () => settings,
 			providers,
-			knownTargets: () => new Set(["fleet"]),
+			knownConnections: () => new Set(["fleet"]),
 			toolRegistry: createWorkerToolRegistry(),
 			middleware: {
 				registerHook() {},
