@@ -201,6 +201,7 @@ it("says an undeclared member of an unapproved project plugin needs trust, not t
 		ok(result.kind === "error");
 		match(result.message, /requires trust/);
 		match(result.message, /config trust plugins/);
+		match(result.message, /\/trust in the session/);
 		strictEqual((result.details?.refusal as { kind?: string } | undefined)?.kind, "not-ready");
 		ok(!result.message.includes("unknown skill") && !result.message.includes("PRIVATE MEMBER BODY"));
 	} finally {
