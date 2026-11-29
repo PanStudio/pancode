@@ -36,7 +36,7 @@ Fragments are Markdown files under `src/domains/prompts/fragments/`, loaded by `
 
 ## Fragment inventory by tier
 
-There are 42 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
+There are 43 fragment files. Five of them (`identity.pancode-v2`, `operating.work`, `operating.harness`, `operating.delegating` and `operating.attended`) render only under `prompts.profile: v2`, described under [Prompt profile v2](#prompt-profile-v2); the table below is the default `v1` profile. Sections that are not fragments (`tool-contract`, `retrieval-hints`, `runtime`, `project-context`, `memory`, and the one-line header of the safety section) are rendered inline from typed inputs. The current task scope is not a compiled section at all; it rides in the turn's reminder, as described under [Task scope](#task-scope).
 
 | Fragment | Attended main | Headless main | Worker | Renders when |
 | --- | --- | --- | --- | --- |
@@ -66,6 +66,7 @@ There are 42 fragment files. Five of them (`identity.pancode-v2`, `operating.wor
 | `model.anthropic-5-5` | yes, in the runtime section | yes, in the runtime section | no | The provider supports tools and the wire model id names a Claude 5.5 model (`modelGuidanceFragmentId` in `src/domains/prompts/model-guidance.ts`). |
 | `model.copilot-claude` | yes, in the runtime section | yes, in the runtime section | no | The provider supports tools, the runtime is `copilot-sdk` and the wire model id names a Claude model (`copilotRouteFragmentId` in `src/domains/prompts/model-guidance.ts`). |
 | `operating.full-window` | yes, in the runtime section | yes, in the runtime section | no | `v1` only. The wire model id is exactly `claude-opus-5.5`, the provider supports tools, the context window is known and at least 48,000 tokens, and the turn mode is neither `answer` nor `proposal`. |
+| `operating.reply-language` | yes, at the end of the runtime section | yes, at the end of the runtime section | no | `chat.replyLanguage` is set. It names the language as `<English name> (<tag>)`, such as `Greek (el)`, and keeps code, commands, file names, column names, identifiers and quoted output literal. The same line rides the turn's reminder, so a change applies from the next turn without moving the shared prefix. Workers never get it: the main session writes the reply. |
 | `wiki.page`, `wiki.plan`, `wiki.repair` | no | no | no | Never part of a system prompt. See [Wiki generation fragments](#wiki-generation-fragments). |
 
 For a given autonomy level and sandbox state the attended and headless tiers read the same safety fragment; the lines above it and the rows its conditions keep differ. A worker reads its own.
