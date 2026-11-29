@@ -9,7 +9,6 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { isRecord } from "./type-guards.js";
 
 export const OFFLINE_READINESS_VERSION = 1 as const;
-export const OFFLINE_READINESS_RELATIVE_PATH = ".pancode/offline-ready.json";
 const OFFLINE_READINESS_MAX_BYTES = 256 * 1024;
 const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
@@ -236,7 +235,7 @@ export function parseUvToolCommand(command: string, args: ReadonlyArray<string>)
 	return { kind, spec, commandToken, uvFlags, prefetchArgs, specDigest };
 }
 
-export function offlineReadinessPath(projectRoot: string): string {
+function offlineReadinessPath(projectRoot: string): string {
 	return join(resolve(projectRoot), ".pancode", "offline-ready.json");
 }
 
