@@ -13,6 +13,7 @@ import {
 	type HandoffServiceDeps,
 	prepareHandoff,
 } from "../domains/session/handoff-service.js";
+import { sessionWithMissingCwd } from "../domains/session/history.js";
 import type { SessionContract, SessionEntry } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
 import type { TelemetryContract } from "../domains/telemetry/index.js";
@@ -91,6 +92,8 @@ export interface OverlaySessionLifecycleDeps {
 export interface OverlaySessionLifecycle {
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume(target?: string): void;
+	/** A session resumed at boot whose directory is gone offers Continue / Fork here, as `/resume` does (C199). */
+	probeBootResumeCwd(): void;
 	openTree(): void;
 	openMessagePicker(name?: string): void;
 	/** `/handoff <goal>`: extract, review, and seed a successor session. */
@@ -159,7 +162,10 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	async function resumeSession(session: SessionContract, sessionId: string, preResumeSessionId: string | null) {
 		// Two processes appending to one ledger corrupt it. Refuse only a session whose
 		// owner is still running; a crashed one never ended and must stay resumable (#420).
-		const target = sessionId === preResumeSessionId ? undefined : session.history().find((meta) => meta.id === sessionId);
+		const target =
+			sessionId === preResumeSessionId
+				? undefined
+				: (session.history().find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
 		const owner = target ? liveSessionOwner(target) : null;
 		if (owner && owner.pid !== process.pid) {
 			emitCommandNotice(
@@ -231,11 +237,13 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const preResumeSessionId = session.current()?.id ?? null;
 		if (target !== undefined) {
 			const match = resolveSessionTarget(session.history(), target);
-			if ("id" in match) {
-				void resumeSession(session, match.id, preResumeSessionId).then(() => probeResumedCwd(session, preResumeSessionId));
+			// No selector lists a session whose directory is gone; its exact id still resumes it (C199).
+			const id = "id" in match ? match.id : sessionWithMissingCwd(target)?.id;
+			if (id !== undefined) {
+				void resumeSession(session, id, preResumeSessionId).then(() => probeResumedCwd(session, preResumeSessionId));
 				return;
 			}
-			emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);
+			if ("miss" in match) emitCommandNotice(deps.getSlashNotice(), "warn", "resume", match.miss);
 		}
 		deps.transitions.state = "resume";
 		deps.transitions.handle = openResumeOverlay(deps.tui, {
@@ -567,5 +575,13 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.requestRender();
 	}
 
-	return { openResume, openTree, openMessagePicker: openMessagePickerState, startHandoff };
+	return {
+		openResume,
+		probeBootResumeCwd: () => {
+			if (deps.session) probeResumedCwd(deps.session, null);
+		},
+		openTree,
+		openMessagePicker: openMessagePickerState,
+		startHandoff,
+	};
 }

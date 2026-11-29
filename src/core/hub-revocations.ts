@@ -8,8 +8,8 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { resolvePackageRoot } from "./package-root.js";
+import { parsePackagedYaml } from "./packaged-yaml.js";
 import { pancodeStateDir } from "./xdg.js";
 
 export interface HubRevocation {
@@ -67,7 +67,7 @@ function cachedRead(file: string, parse: (bytes: string) => unknown): HubRevocat
 
 function bundledRevocations(): HubRevocation[] {
 	try {
-		return cachedRead(path.join(resolvePackageRoot(), "hub", "index.yaml"), (bytes) => parseYaml(bytes));
+		return cachedRead(path.join(resolvePackageRoot(), "hub", "index.yaml"), parsePackagedYaml);
 	} catch {
 		return [];
 	}

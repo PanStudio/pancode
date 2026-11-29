@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { gitVia } from "../../core/internal-git-run.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
+import { parsePackagedYaml } from "../../core/packaged-yaml.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
 import { runStagingCommandSync } from "../../core/safe-exec.js";
@@ -447,8 +448,10 @@ export function readPluginCatalog(
 	options: HubCatalogReadOptions = {},
 ): HubPackEntry[] {
 	if (!existsSync(file)) return [];
+	// The bundled index is package bytes, so its parse comes from the build (src/core/packaged-yaml.ts).
+	const parse = options.mode === "bundled" ? parsePackagedYaml : parseYaml;
 	try {
-		return parseHubIndexRows(parseYaml(readFileSync(file, "utf8")), file, diagnostics, options);
+		return parseHubIndexRows(parse(readFileSync(file, "utf8")), file, diagnostics, options);
 	} catch (error) {
 		diagnostics.push(`The hub index unreadable: ${error instanceof Error ? error.message : String(error)}`);
 		return [];

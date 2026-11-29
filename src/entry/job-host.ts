@@ -117,7 +117,17 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		if (create && !deps.session.current() && hostRefusal() === null) deps.createSession();
 		const meta = deps.session.current();
 		if (!meta || parkedSession === meta.id) return null;
-		const canonical = realpathSync(meta.cwd);
+		let canonical: string;
+		try {
+			canonical = realpathSync(meta.cwd);
+		} catch {
+			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
+			if (create)
+				throw new Error(
+					"job: the current conversation's directory no longer exists; fork it here to own jobs in this workspace.",
+				);
+			return null;
+		}
 		if (canonical !== cwd)
 			throw new Error(
 				"job: the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.",
