@@ -760,6 +760,49 @@ describe("dispatch member controls", () => {
 		});
 	}
 
+	it("static loop repairs consume their held reservation members at full reserved capacity", async () => {
+		const f = await fixture(0, undefined, (settings) => {
+			settings.fleet.concurrency = 2;
+		});
+		try {
+			const resolution = f.contract.preview?.(f.request);
+			const reservations = f.contract.reservations;
+			ok(resolution);
+			ok(reservations);
+			const reservation = reservations.prepare({
+				topology: "parallel",
+				tasks: ["repair-a", "repair-b"].map((memberId) => ({ memberId, wave: 0, resolution })),
+			});
+			const repairReq = (memberId: string): DispatchRequest => ({
+				...f.request,
+				lineage: { ...lineage, attempt: 1 },
+				reservation: { ownerId: reservation.ownerId, memberId },
+				assignmentDeadlineAt: Date.now() + 500,
+			});
+			const a = await f.contract.dispatch(repairReq("repair-a"));
+			const b = await f.contract.dispatch(repairReq("repair-b"));
+			deepStrictEqual(
+				storedLeases().map((lease) => [lease.assignmentId, lease.reservationMemberId]),
+				[
+					[a.runId, "repair-a"],
+					[b.runId, "repair-b"],
+				],
+			);
+			strictEqual(capacityLeaseUsage().global, 2);
+			deepStrictEqual(
+				getDispatchReservation(reservation.ownerId)?.members.map((entry) => entry.status),
+				["consumed", "consumed"],
+			);
+			f.workers[0]?.finish();
+			f.workers[1]?.finish();
+			await Promise.all([a.finalPromise, b.finalPromise]);
+			await f.contract.assignments?.flushWrites?.();
+			strictEqual(capacityLeaseUsage().global, 0);
+		} finally {
+			await f.stop();
+		}
+	});
+
 	it("canceling one repair's queued retry preserves its sibling's continuation", async (context) => {
 		const timers = holdRetries(context);
 		const f = await fixture(2);
