@@ -278,13 +278,8 @@ function loadedContextFromEntry(row: Record<string, unknown>): number | undefine
 function modelMaximumFromEntry(row: Record<string, unknown>): number | undefined {
 	const meta = nestedRecord(row, "meta");
 	const reported =
-		firstPositiveNumber(row, [
-			"max_context_length",
-			"max_context_window",
-			"maxContextLength",
-			"context_length",
-			"contextLength",
-		]) ?? (meta ? firstPositiveNumber(meta, ["n_ctx_train", "max_context_length", "context_length"]) : undefined);
+		firstPositiveNumber(row, ["max_context_length", "max_context_window", "maxContextLength"]) ??
+		(meta ? firstPositiveNumber(meta, ["n_ctx_train", "max_context_length", "context_length"]) : undefined);
 	return reported === undefined ? undefined : Math.floor(reported);
 }
 
@@ -304,7 +299,17 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 	const contextWindow =
 		loadedContextFromEntry(row) ??
 		llamaCppRequestContextWindow(flags)?.contextWindow ??
-		firstPositiveNumber(row, ["context_window", "contextWindow", "n_ctx"]) ??
+		// `max_model_len` is the window vLLM and SGLang enforce. A bare `context_length` is the
+		// window OpenAI-compatible gateways (OpenRouter, Together, Lemonade) serve; the model's own
+		// maximum travels separately as `max_context_length` or `max_context_window`.
+		firstPositiveNumber(row, [
+			"context_window",
+			"contextWindow",
+			"n_ctx",
+			"max_model_len",
+			"context_length",
+			"contextLength",
+		]) ??
 		(meta ? firstPositiveNumber(meta, ["n_ctx", "contextWindow"]) : undefined);
 	if (contextWindow !== undefined) caps.contextWindow = Math.floor(contextWindow);
 	const maxTokens =

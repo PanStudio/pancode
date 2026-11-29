@@ -191,6 +191,9 @@ export function safeConnectionProjection(
 	const allModels = connectionModelCandidates(status);
 	const models = allModels.slice(0, ACP_CONNECTION_MODEL_LIMIT);
 	const window = status.capabilities?.contextWindow;
+	// A runtime-default window is the runtime descriptor's placeholder: nothing reported it, so it reads as unknown.
+	const known =
+		window !== undefined && status.contextWindowProvenance !== "runtime-default" && Number.isFinite(window) && window > 0;
 	return {
 		id,
 		runtime,
@@ -203,7 +206,7 @@ export function safeConnectionProjection(
 		...(typeof status.available === "boolean" ? { available: status.available } : {}),
 		...(status.health?.status !== undefined ? { health: status.health.status } : {}),
 		...(status.runtime?.tier !== undefined ? { tier: status.runtime.tier } : {}),
-		...(window !== undefined ? { contextWindow: Number.isFinite(window) && window > 0 ? window : null } : {}),
+		...(window !== undefined ? { contextWindow: known ? window : null } : {}),
 		modelsTruncated: allModels.length > models.length,
 	};
 }

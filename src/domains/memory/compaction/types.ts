@@ -186,6 +186,11 @@ export interface LivePrefixSummary {
 	inputCost(tail: string): number;
 	/** Estimated input tokens of the whole request, for the window fit check. */
 	inputTokens(tail: string): number;
+	/**
+	 * The same request's input as the wire's output clamp counts it (Pi: the newest usage plus chars/3.5 past it). A
+	 * capped fit takes the larger of the two, the A4 count.
+	 */
+	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
 		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },

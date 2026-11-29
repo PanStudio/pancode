@@ -8,7 +8,7 @@ import { type AcpRequestError, AcpTimeoutError } from "../../src/acp/errors.js";
 import { createAcpInterviewChannel } from "../../src/acp/host-members.js";
 import { servePancodeAcpAgent } from "../../src/acp/server.js";
 import { createAcpHandshake } from "../../src/acp/server-handshake.js";
-import { safeProbeReason } from "../../src/acp/server-models.js";
+import { safeConnectionProjection, safeProbeReason } from "../../src/acp/server-models.js";
 import { type AcpJsonRpcPeerTransport, createStdioServerTransport } from "../../src/acp/transport.js";
 import { readDispatchScopeNotice } from "../../src/core/dispatch-scope-notice.js";
 import type { StartupHint } from "../../src/domains/context/contract.js";
@@ -455,4 +455,17 @@ test("ACP connection probe counts a serving-window probe as a probe, as the prov
 	strictEqual(safeProbeReason(providers, status({ probe: async () => ({ ok: true }) })), null);
 	strictEqual(safeProbeReason(providers, status({})), "unsupported");
 	strictEqual(safeProbeReason(providers, status(null)), "unsupported");
+});
+
+test("ACP connection inventory reports a runtime's placeholder window as unknown", () => {
+	const status = (contextWindowProvenance: string) =>
+		({
+			connection: { id: "compat", runtime: "openai-compat", defaultModel: "model-a" },
+			runtime: null,
+			capabilities: { contextWindow: 131_072 },
+			contextWindowProvenance,
+			discoveredModels: [],
+		}) as unknown as ReturnType<ProvidersContract["list"]>[number];
+	strictEqual(safeConnectionProjection(status("runtime-default"))?.contextWindow, null);
+	strictEqual(safeConnectionProjection(status("discovered"))?.contextWindow, 131_072);
 });

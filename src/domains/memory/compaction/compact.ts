@@ -361,9 +361,11 @@ async function compactWithCalls(input: CompactInput): Promise<CompactResult> {
 		);
 		const cost = port.inputCost(tail);
 		const window = input.model.contextWindow;
-		// Under a cap the wire's clamp keeps its margin past the input too, so the output the request names is sent.
+		// Under a cap the wire's clamp keeps its margin past the input too, and counts that input its own way (chars/3.5
+		// past the newest usage), so the fit takes the larger count (A4) and the output the request names is sent.
 		const margin = capped ? outputClampMargin(input.model.api) : 0;
-		const fits = !(window > 0) || port.inputTokens(tail) + (budget.maxTokens ?? budget.summaryRoom) + margin <= window;
+		const inputTokens = capped ? Math.max(port.inputTokens(tail), port.clampInputTokens(tail)) : port.inputTokens(tail);
+		const fits = !(window > 0) || inputTokens + (budget.maxTokens ?? budget.summaryRoom) + margin <= window;
 		if (observationTracing())
 			traceObservation("compaction-route", {
 				portable,

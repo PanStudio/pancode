@@ -23,6 +23,7 @@
 
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
@@ -70,6 +71,8 @@ interface InPrefixSummary {
 	inputCost(tail: string): number;
 	/** Estimated input tokens of the whole request, for the window fit check. */
 	inputTokens(tail: string): number;
+	/** The same request's input as Pi's output clamp counts it: the newest usage plus chars/3.5 past it. */
+	clampInputTokens(tail: string): number;
 	stream(
 		tail: string,
 		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
@@ -193,6 +196,7 @@ export async function prepareInPrefixSummary(
 		model: { id: last.request.model.id, provider: last.request.model.provider },
 		inputCost: (tail) => read * cached + slack + write * appended(tail),
 		inputTokens: (tail) => cached + appended(tail),
+		clampInputTokens: (tail) => estimateContextTokens(context(tail).messages).tokens,
 		stream: (tail, options) => {
 			// The turn's signal, output cap and transport hooks belong to that turn; everything that shapes the
 			// prompt bytes is kept.
