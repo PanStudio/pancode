@@ -6,6 +6,7 @@ import { readSettings } from "../core/config.js";
 import { DEFAULT_SETTINGS, type EgressSettings, type HomeReadsSettings } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
 import { canonicalizePath } from "../core/path-canonical.js";
+import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
 import { sandboxAvailability, sandboxNetworkIsolation } from "../core/sandbox/availability.js";
 import { egressGrants, redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
@@ -651,6 +652,11 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	}
 	const proxy = proxyEnvSummary();
 	const proxyChecks: DoctorFinding[] = proxy === null ? [] : [{ ok: true, level: "info", name: "proxy", detail: proxy }];
+	const projectRoot = pancodeWorkspaceRoot(workspaceRoot);
+	const projectRootChecks: DoctorFinding[] =
+		projectRoot === path.resolve(workspaceRoot)
+			? []
+			: [{ ok: true, level: "info", name: "project root", detail: `${projectRoot} (from ${workspaceRoot})` }];
 	const installRoot = installRootFinding();
 	const storageChecks = untouched
 		? []
@@ -730,6 +736,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		...findings,
 		...installChecks,
 		localCapacity,
+		...projectRootChecks,
 		...proxyChecks,
 		...storageChecks,
 		...runtimeChecks,

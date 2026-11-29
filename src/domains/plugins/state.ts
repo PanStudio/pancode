@@ -525,8 +525,8 @@ function blockUntrustedProjectPlugins(entries: ReadonlyArray<InstalledPlugin>, c
 				type: "warning",
 				message:
 					trust.verdict === "trusted"
-						? `project plugin ${entry.id} is not approved for this workspace, so it neither loads nor shadows a user copy; review with pancode config trust plugins, then run /reload hub`
-						: "project plugins are not trusted for this workspace and are not loaded; review with pancode config trust plugins, then run /reload hub",
+						? `project plugin ${entry.id} is not approved for this workspace, so it neither loads nor shadows a user copy; review it with /trust in a session, or pancode config trust plugins in a shell and then /reload hub`
+						: "project plugins are not trusted for this workspace and are not loaded; review them with /trust in a session, or pancode config trust plugins in a shell and then /reload hub",
 				path: pluginStatePath("project", cwd),
 			});
 		}
@@ -668,7 +668,15 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 		}
 		try {
-			cpSync(source, staging, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+			// A declared project folder is a template for `hub new`, never part of the installed copy.
+			const project = manifest.pancode.project ? path.join(source, manifest.pancode.project.path) : undefined;
+			cpSync(source, staging, {
+				recursive: true,
+				verbatimSymlinks: true,
+				errorOnExist: true,
+				force: false,
+				...(project ? { filter: (file: string) => file !== project && !file.startsWith(`${project}${path.sep}`) } : {}),
+			});
 			const staged = readPluginManifest(staging);
 			if (!staged.valid || staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
 				throw new Error("staged plugin differs from the verified source tree");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isCopilotRefusal } from "../../core/copilot-refusal.js";
+import { isProviderQuotaExhausted } from "../../core/quota-exhaustion.js";
 import { isResponseSchemaRejection } from "../../core/response-schema.js";
 import { isEngineContextOverflow, isProviderContentFilter } from "../../engine/ai.js";
 import { WORKER_STDOUT_UNDRAINED_REASON } from "../../lib/worker-wire/ndjson.js";
@@ -290,6 +291,10 @@ export function classifyFailure(
 	// engine's detector carries pi-ai's per-provider patterns, including the
 	// llama.cpp and Ollama "exceeds the available context size" wording.
 	if (diagnostic !== "" && isEngineContextOverflow(diagnostic)) return "deterministic-task";
+	const message = providerMessageText(result, providerError);
+	// Terminal provider quota or credit exhaustion (such as OpenRouter free-models-per-day) is a route/account limit,
+	// not a transient throttle: stop without retrying or failing over to another connection.
+	if (isProviderQuotaExhausted(message)) return "policy";
 	// The server rejected the request itself. Resending the identical bytes earns
 	// the identical answer: a coder worker sent one 400 three times in 0.6 s while
 	// the main agent sent it once. 408 and 429 stay retryable, and 401/403 keep
@@ -308,7 +313,6 @@ export function classifyFailure(
 	if (httpStatus === 401 || httpStatus === 403) return "connection-auth";
 	if (httpStatus === 429) return "connection-rate-limit";
 	if (httpStatus !== null && httpStatus >= 500 && httpStatus < 600) return "connection-transient";
-	const message = providerMessageText(result, providerError);
 	if (/\b(?:401|403)\b|unauthorized|forbidden|invalid api key|authentication/.test(message)) return "connection-auth";
 	if (/\b429\b|rate[ -]?limit|too many requests|^antigravity quota exhausted\b/m.test(message))
 		return "connection-rate-limit";

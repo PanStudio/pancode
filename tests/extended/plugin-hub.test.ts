@@ -12,6 +12,7 @@ import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
 	classifyHubRequirements,
+	copyHubProject,
 	discoverHub,
 	type HubEntry,
 	hubEntryDrift,
@@ -39,6 +40,7 @@ import {
 	installHubPack,
 	listInstalledPlugins,
 	pluginContentDigest,
+	projectFolderDigest,
 	removePlugin,
 } from "../../src/domains/plugins/index.js";
 import { HUB_TABS } from "../../src/interactive/overlays/hub-tabs.js";
@@ -204,6 +206,34 @@ describe("plugin hub lifecycle", () => {
 		writeFileSync(path.join(changed.path, "assets", "evidence.txt"), "edit during review");
 		throws(() => installHubPlan(changed), /plugin_destination_changed/);
 		equal(listInstalledPlugins(root)[0]?.version, "2.0.0");
+	});
+
+	it("hub new copies a pinned project folder, installs the plugin without it, and records the catalog ref", () => {
+		const source = bundle("kit");
+		mkdirSync(path.join(source, "course", "data"), { recursive: true });
+		writeFileSync(path.join(source, "course", "data", "orders.csv"), "Order ID\nA-1\n");
+		const manifestFile = path.join(source, "plugin.json");
+		const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
+		manifest.extensions = {
+			"dev.pancode": {
+				manifestVersion: 1,
+				project: { path: "course", sha256: projectFolderDigest(path.join(source, "course")) },
+			},
+		};
+		writeFileSync(manifestFile, JSON.stringify(manifest));
+		catalog([entry(source)]);
+		const copy = copyHubProject("plugin:kit", "class", { cwd: root });
+		const target = path.join(root, "class");
+		equal(readFileSync(path.join(target, "data", "orders.csv"), "utf8"), "Order ID\nA-1\n");
+		installHubPlan(planHubInstall(resolveHubPack(copy.ref, { cwd: target }), { cwd: target, scope: "project" }));
+		equal(existsSync(path.join(target, ".pancode", "plugins", "kit", "course")), false);
+		const record = JSON.parse(readFileSync(path.join(target, ".pancode", "plugins", "state.json"), "utf8")).installed.kit;
+		deepStrictEqual([record.source, record.origin], ["plugin:kit", { kind: "catalog", source: "plugin:kit" }]);
+		equal(hubEntryDrift({ kind: "plugin", name: "kit" }, { cwd: target, scope: "project" }).status, "clean");
+		throws(() => copyHubProject("plugin:kit", "class", { cwd: root }), /not empty/);
+		writeFileSync(path.join(source, "course", "data", "orders.csv"), "Order ID\nB-2\n");
+		throws(() => copyHubProject("plugin:kit", "other", { cwd: root }), /project course does not match its pinned sha256/);
+		equal(existsSync(path.join(root, "other")), false);
 	});
 
 	it("updates from the latest catalog pin and refuses a changed upstream even with force", () => {

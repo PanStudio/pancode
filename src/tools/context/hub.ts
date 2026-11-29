@@ -211,7 +211,10 @@ function projectInstalledCopy(copy: HubPackRecord["copies"][number]): Record<str
 		state: copy.state,
 		...(copy.update ? { update: copy.update } : {}),
 		...(copy.state === "untrusted"
-			? { remedy: "The operator must run pancode config trust plugins, then /reload hub." }
+			? {
+					remedy:
+						"The operator must approve it with /trust in the session, or pancode config trust plugins and then /reload hub.",
+				}
 			: {}),
 	};
 }

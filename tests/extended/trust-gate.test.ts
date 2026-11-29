@@ -134,9 +134,14 @@ test("S3-01: trust survives a fresh process and canonical aliases without extend
 		symlinkSync(workspace, alias, "dir");
 		strictEqual(projectSurfaceTrust(alias, "hooks", hash), "trusted");
 		strictEqual(projectSurfaceTrust(workspace, "settings", hash), "untrusted");
+		// A folder inside the marked workspace is that workspace; a sibling is another one.
 		const child = join(workspace, "nested");
 		mkdirSync(child);
-		strictEqual(projectSurfaceTrust(child, "hooks", hash), "untrusted");
+		strictEqual(projectSurfaceTrust(child, "hooks", hash), "trusted");
+		const sibling = join(home.dir, "sibling");
+		mkdirSync(join(sibling, ".pancode"), { recursive: true });
+		writeFileSync(join(sibling, ".pancode", "hooks.yaml"), "[]\n");
+		strictEqual(projectSurfaceTrust(sibling, "hooks", hash), "untrusted");
 		const moduleUrl = new URL("../../src/domains/safety/workspace-trust.ts", import.meta.url).href;
 		const restarted = spawnSync(
 			process.execPath,
