@@ -34,7 +34,7 @@ Markdown.
 | Codemap index | `.pancode/codemap.json` | Agent-to-agent |
 | Markdown wiki | `.pancode/wiki/` | Human transient |
 | Codebase maps: native `context map` HTML | `.pancode/artifacts/maps/` | Human transient |
-| Session exports from `/export` | `.pancode/exports/<sessionId>-<date>.html` unless a path is named | Human transient |
+| Session exports from `/export` | `.pancode/exports/<sessionId>-<date>.html`, and `<sessionId>-<date>-prompts.md` or `prompts-<date>.md` for `/export --prompts` and `pancode session prompts`, unless a path is named | Human transient |
 | Session context state | `.pancode/state.json` | Agent-to-agent |
 | Handbook ledger from `context init` and `context init --verify` | `.pancode/state/handbook-ledger.json`: under `entries`, every sibling handbook unit `context init` judged, with its source file and line, citations, verdict (`verified`, `stale`, `unverifiable`, `contradicted`), reason and commit; under `verification`, `verifiedCommit` and `verifiedAt`, the last `--verify` verdicts for the effective handbook, which `pancode context` and the session hint read and a later `context init` keeps. Written atomically. | Agent-to-agent and provenance |
 | Compiled handbook for a repository without `PANCODE.md` | `.pancode/state/compiled-handbook.md` and `compiled-handbook.json` (inputs fingerprint, the size and mtime of each file compiled from, source files, rule count), written by a background compile | Agent-to-agent |
@@ -188,8 +188,10 @@ writes and may commit deliberately. Inside a Git repository each authored entry
 comes from the nearest `.pancode/` that has it, from the working directory up
 to the repository root, and a new one is written at the root (`pancodeProjectRoot`
 in `src/core/project-root.ts`). A `.pancode/` holding only generated files never
-hides the root's configuration. Outside a repository only the working directory
-counts. `verifiers.yaml` stays with the working directory because its commands run there:
+hides the root's configuration. Outside a repository the project root is the
+nearest ancestor holding a `.pancode/` directory or a `PANCODE.md` file, below the
+home directory and owned by this user and writable by no one else on POSIX
+(`projectLookupDirs`); with none, only the working directory counts. `verifiers.yaml` stays with the working directory because its commands run there:
 
 | Path | Contents |
 | --- | --- |
