@@ -273,6 +273,7 @@ export function createChatLoopSteering(loop: ChatLoopScope, state: ChatLoopSteer
 						responseSchema: { name: TRIAGE_SCHEMA_NAME, schema: TRIAGE_RESPONSE_SCHEMA },
 						runtimeId: resolved.runtimeId,
 						signal: controller.signal,
+						streamIdle: { ms: loop.retrySettings().streamStallMs, connectionId: resolved.connectionId },
 						...(resolved.apiKey !== undefined ? { apiKey: resolved.apiKey } : {}),
 						...(resolved.refreshApiKey ? { refreshApiKey: resolved.refreshApiKey } : {}),
 					}),

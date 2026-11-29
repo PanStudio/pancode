@@ -16,13 +16,13 @@
 import { formatWaitClock } from "../../core/format-time.js";
 import {
 	isKeyRelease,
-	Markdown,
 	matchesKey,
 	type OverlayHandle,
 	type TUI,
 	truncateToWidth,
 	wrapTextWithAnsi,
 } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import {
 	buildResponsiveHint,
 	createCachedBody,

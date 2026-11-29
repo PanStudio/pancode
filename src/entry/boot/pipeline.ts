@@ -690,7 +690,8 @@ async function runBootRuntime(
 	seams: BootPipelineSeams,
 	cells: BootPipelineCells,
 ): Promise<{ kind: "exit"; result: BootResult } | { kind: "surface"; surface: BootSurfaceInput }> {
-	const { bootStderr, bus, capabilityGate, recordBoot, termination, timer, worktreeRecovery } = preamble;
+	const { bootPhaseBoundary, bootStderr, bus, capabilityGate, recordBoot, termination, timer, worktreeRecovery } =
+		preamble;
 	const {
 		acpMode,
 		autonomy,
@@ -711,6 +712,8 @@ async function runBootRuntime(
 		telemetry,
 	} = foundation;
 
+	// The runtime wiring starts on its own loop turn, after the foundation's.
+	await bootPhaseBoundary?.();
 	// The effective view has to exist before anything below composes against it.
 	// `systemOne.bound()` reads it while the tool registry is assembled.
 	const routeOutcome = await resolveInitialBootRoute({ options, config, providers, bootStderr, termination, timer });
@@ -873,6 +876,9 @@ async function runBootRuntime(
 		},
 	});
 
+	// The last boundary before the application. Once the chat loop starts, its producers' notices reach only the
+	// built application, so the loop and the application are built in the same turn.
+	await bootPhaseBoundary?.();
 	const chatBoot = startBootChat({
 		acpInterviews: domains.acpInterviews,
 		acpMode,

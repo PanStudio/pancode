@@ -3,7 +3,8 @@
 
 import { render, type Span } from "grok-mermaid";
 import { MARKER } from "../../core/glyphs.js";
-import { Marked, type Tokens } from "../../engine/tui.js";
+import type { Tokens } from "../../engine/tui.js";
+import { Marked } from "../../engine/tui-markdown.js";
 import type { PancodeTheme } from "../theme/index.js";
 import { MERMAID_LINE_ART } from "../theme/line-art.js";
 

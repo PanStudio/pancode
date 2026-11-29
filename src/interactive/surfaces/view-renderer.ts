@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { View, ViewBox, ViewTableCell, ViewTone, ViewTreeNode } from "@pancode/sdk/extension";
 import { VIEW_LIMITS } from "@pancode/sdk/pack";
-import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { Markdown } from "../../engine/tui-markdown.js";
 import { markdownTheme } from "../theme/components.js";
 import { GLYPH } from "../theme/glyphs.js";
 import { pancodeTheme } from "../theme/index.js";

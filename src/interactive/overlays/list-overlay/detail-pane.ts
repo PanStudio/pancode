@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierRevision } from "../../../core/presentation-tier.js";
-import { Markdown, stripTerminalSequences, truncateToWidth, visibleWidth } from "../../../engine/tui.js";
+import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../../engine/tui.js";
+import { Markdown } from "../../../engine/tui-markdown.js";
 import { GLYPH, markdownTheme, pancodeTheme, positionRow, wrapPaths } from "../../theme/index.js";
 import { skinEpoch } from "../../theme/tokens.js";
 import type { ListOverlayItem } from "../list-overlay-model.js";

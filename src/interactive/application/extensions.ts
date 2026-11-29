@@ -79,6 +79,7 @@ export function createAppExtensions(scope: ApplicationScope) {
 					telemetry: deps.telemetry,
 					session: deps.session,
 					ask: (questions) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions),
+					streamStallMs: () => deps.getSettings?.().chat.retry.streamStallMs,
 				}),
 				sandboxUnixSockets: () => deps.getSettings?.().safety.sandboxUnixSockets ?? "block",
 				readOnly: () => isChatReadOnly(deps.chat),
