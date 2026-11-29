@@ -4,7 +4,7 @@
 /*
  * Publishes what scripts/release/build.mjs wrote, in this order, and nothing else:
  *
- *   1. npm: the tarball, under the version's dist-tag
+ *   1. npm: the tarball, under the version's dist-tag; a stable release also moves `beta` to it
  *   2. GitHub: the tag and a release holding every asset
  *   3. main: fast-forwarded to the released commit (stable only)
  *   4. gh-pages: the website (stable only) and the channel file the installers read
@@ -29,6 +29,8 @@ import { releaseVersionErrors } from "../release-version-policy.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const REPOSITORY = "PanStudio/pancode";
 const REGISTRY = "https://registry.npmjs.org/";
+/** The pancode-agent App's bot; matches `PANCODE_COMMIT_IDENTITY` in src/core/commit-attribution.ts. */
+const COMMITTER = { name: "PanCode", email: "361236557+pancode-agent[bot]@users.noreply.github.com" };
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -82,10 +84,21 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 
 async function publishNpm(release, directory, registry) {
 	const spec = `${release.name}@${release.version}`;
+	if (release.channel === "latest") {
+		const npm = capture("npm", ["--version"]);
+		const [major, minor] = npm.split(".").map(Number);
+		if (major < 11 || (major === 11 && minor < 21))
+			throw new Error(
+				`npm ${npm} cannot move the beta dist-tag through trusted publishing; a stable release needs npm 11.21.0 or later`,
+			);
+	}
 	const served = () =>
 		captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", registry]);
 	const before = served();
-	if (before === release.integrity) return console.log(`npm: ${spec} is already published with these bytes`);
+	if (before === release.integrity) {
+		console.log(`npm: ${spec} is already published with these bytes`);
+		return moveNpmBeta(release, registry);
+	}
 	if (before) throw new Error(`npm serves ${spec} with integrity ${before}, not the ${release.integrity} built here`);
 	execFileSync(
 		"npm",
@@ -103,10 +116,33 @@ async function publishNpm(release, directory, registry) {
 	);
 	// npm took 13 minutes to serve 0.9.0 and 16 to serve 0.9.1 after accepting them.
 	for (let attempt = 0; attempt < 180; attempt++) {
-		if (served() === release.integrity) return console.log(`npm: published ${spec} under ${release.channel}`);
+		if (served() === release.integrity) {
+			console.log(`npm: published ${spec} under ${release.channel}`);
+			return moveNpmBeta(release, registry);
+		}
 		await sleep(10_000);
 	}
 	throw new Error(`npm accepted ${spec} but does not serve it after 30 minutes; rerun the job to continue`);
+}
+
+/**
+ * A stable release is newer than every pre-release before it, so npm `beta` follows it as `channel/beta` does.
+ * `npm dist-tag` reads the registry's uncached dist-tags endpoint, where `npm view` can answer from a stale cache.
+ */
+function moveNpmBeta(release, registry) {
+	if (release.channel !== "latest") return;
+	const beta = () =>
+		capture("npm", ["dist-tag", "ls", release.name, "--registry", registry])
+			.split("\n")
+			.find((line) => line.startsWith("beta: "))
+			?.slice("beta: ".length);
+	const previous = beta();
+	if (previous === release.version) return console.log(`npm: beta already names ${release.version}`);
+	capture("npm", ["dist-tag", "add", `${release.name}@${release.version}`, "beta", "--registry", registry]);
+	const moved = beta();
+	if (moved !== release.version)
+		throw new Error(`npm accepted beta for ${release.version} but its beta dist-tag names ${moved ?? "nothing"}`);
+	console.log(`npm: moved beta from ${previous ?? "nothing"} to ${release.version}`);
 }
 
 function publishGitHubRelease(release, directory) {
@@ -195,9 +231,9 @@ function deployPages(release, directory, remote) {
 		if (!git("status", "--porcelain")) return console.log("gh-pages: already serves this release");
 		git(
 			"-c",
-			"user.name=pancode-release[bot]",
+			`user.name=${COMMITTER.name}`,
 			"-c",
-			"user.email=pancode-release[bot]@users.noreply.github.com",
+			`user.email=${COMMITTER.email}`,
 			"commit",
 			"--quiet",
 			"-m",
