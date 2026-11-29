@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatCount } from "../core/format-time.js";
-import type { FactMetric, FactScope, Quantity } from "../core/telemetry/dto.js";
-import { factRef } from "../core/telemetry/dto.js";
+import type { Quantity } from "../core/telemetry/dto-quantities.js";
+import { type FactMetric, type FactScope, factRef } from "../core/telemetry/dto-refs.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { COST_NOT_MEASURED } from "../core/telemetry/render.js";
 import { usageCoverageLabel } from "../domains/session/usage.js";

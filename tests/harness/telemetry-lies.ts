@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Quantity } from "../../src/core/telemetry/dto.js";
-import { parseFactRef } from "../../src/core/telemetry/dto.js";
+import type { Quantity } from "../../src/core/telemetry/dto-quantities.js";
+import { parseFactRef } from "../../src/core/telemetry/dto-refs.js";
 import { Disposition, FailureCause, RoundKind, RunTerminalReason, StopReason } from "../../src/core/telemetry/enums.js";
 import { EVENTS } from "../../src/core/telemetry/events.js";
 import type { FactSum } from "../../src/core/telemetry/fact.js";

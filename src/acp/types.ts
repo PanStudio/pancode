@@ -3,7 +3,7 @@
 
 import type { Static } from "typebox";
 import { Type } from "typebox";
-import { PricedByCountsSchema, QuantitySchema, TurnQuantitiesSchema } from "../core/telemetry/dto.js";
+import { PricedByCountsSchema, QuantitySchema, TurnQuantitiesSchema } from "../core/telemetry/dto-quantities.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { ACP_V1_TOOL_CALL_STATUSES } from "./upstream-schema.js";
 
