@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { stat } from "node:fs/promises";
-import { dirname, extname, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename, dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
 import { ensureProjectIgnore } from "../../core/project-root.js";
 import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
@@ -27,6 +27,8 @@ const NO_EFFECTS: ReadonlyArray<MiddlewareEffect> = [];
 /** Datasets one turn profiles; more touched files keep their earlier profile or none. */
 const PROFILES_PER_TURN = 20;
 const QUERY_TEXT_MAX = 500;
+/** A script larger than this is not read to see whether it names an image. */
+const SCRIPT_TEXT_MAX_BYTES = 1024 * 1024;
 /** File times can trail the clock that stamped the turn start; a write this close before it still belongs to the turn. */
 const MTIME_SLACK_MS = 1000;
 /** A DuckDB MCP server's query tool, whatever id the plugin gave the server. */
@@ -214,10 +216,48 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		const factsDir = factsDirectory(root);
 		if (await exists(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
-		const madeBy = (mtimeMs: number): string | undefined => {
-			const run = turn.runs.find((candidate) => candidate.endMs + MTIME_SLACK_MS >= mtimeMs);
-			const ran = run?.files[0];
-			return ran === undefined ? undefined : shown(ran);
+		const notebooks = new Map<string, NotebookCells | null>();
+		const notebookCells = async (path: string): Promise<NotebookCells | null> => {
+			if (!notebooks.has(path)) notebooks.set(path, await readNotebookCells(path));
+			return notebooks.get(path) ?? null;
+		};
+		const sourceText = async (path: string): Promise<string> => {
+			if (path.toLowerCase().endsWith(".ipynb")) return (await notebookCells(path))?.code.join("\n") ?? "";
+			try {
+				return (await stat(path)).size > SCRIPT_TEXT_MAX_BYTES ? "" : await readFile(path, "utf8");
+			} catch {
+				return "";
+			}
+		};
+		/**
+		 * The script or notebook behind an image file: among the runs whose return covers its write time (a parallel
+		 * batch returns together), the one whose source names the file, else the earliest.
+		 */
+		const imageMadeBy = async (path: string, mtimeMs: number): Promise<string | undefined> => {
+			const covering = turn.runs.filter((run) => run.endMs + MTIME_SLACK_MS >= mtimeMs);
+			const name = basename(path);
+			for (const run of covering)
+				for (const ran of run.files) if ((await sourceText(ran)).includes(name)) return shown(ran);
+			const first = covering[0]?.files[0];
+			return first === undefined ? undefined : shown(first);
+		};
+		/**
+		 * The notebook behind a notebook's image outputs: the run that executed it, or executed the notebook it was
+		 * written from (`lab.ipynb` for nbconvert's `lab.nbconvert.ipynb`), else a notebook run covering its write time,
+		 * else the notebook itself.
+		 */
+		const notebookMadeBy = (path: string, mtimeMs: number): string => {
+			const ranNotebooks = turn.runs.flatMap((run) => run.files.filter((file) => file.toLowerCase().endsWith(".ipynb")));
+			const stem = basename(path).replace(/\.ipynb$/iu, "");
+			const ran =
+				ranNotebooks.find((file) => file === path) ??
+				ranNotebooks.find(
+					(file) => dirname(file) === dirname(path) && stem.startsWith(`${basename(file).replace(/\.ipynb$/iu, "")}.`),
+				) ??
+				turn.runs
+					.find((run) => run.endMs + MTIME_SLACK_MS >= mtimeMs && run.files.some((file) => file.endsWith(".ipynb")))
+					?.files.find((file) => file.endsWith(".ipynb"));
+			return shown(ran ?? path);
 		};
 		const changedFiles = new Map<string, ChangedFile>();
 		if (turn.acted)
@@ -233,16 +273,14 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			}
 		}
 		const figures: BoardFigure[] = [];
-		const notebooks = new Map<string, NotebookCells | null>();
 		for (const changed of changedFiles.values()) {
 			const at = new Date(changed.mtimeMs).toISOString();
 			if (hasExtension(changed.path, IMAGE_EXTENSIONS)) {
-				const by = madeBy(changed.mtimeMs);
+				const by = await imageMadeBy(changed.path, changed.mtimeMs);
 				figures.push({ path: shown(changed.path), turn: turn.turn, at, ...(by !== undefined ? { madeBy: by } : {}) });
 			} else if (changed.path.toLowerCase().endsWith(".ipynb")) {
-				const by = madeBy(changed.mtimeMs) ?? shown(changed.path);
-				const notebook = await readNotebookCells(changed.path);
-				notebooks.set(changed.path, notebook);
+				const by = notebookMadeBy(changed.path, changed.mtimeMs);
+				const notebook = await notebookCells(changed.path);
 				for (const output of notebook?.images ?? [])
 					figures.push({
 						path: shown(changed.path),
