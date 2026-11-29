@@ -493,7 +493,7 @@ export function createTurnContextAutoCompact(
 			if (shared.boundBatchToFit(agentRuntime).kind === "fit") {
 				const cutAfter = liveContextEstimate(agentRuntime).tokens;
 				decision.stage({ stage: "batch_cut", outcome: "committed", reason: "fit" });
-				decision.measure(cutAfter);
+				decision.committed({ tokensBefore: cutBefore, tokensAfter: cutAfter });
 				compaction.compactionConclusion = "latest tool results cut to fit the window; no summary needed";
 				compaction.compactionTokens = { before: cutBefore, after: cutAfter, basis: "runtime-estimate" };
 				shared.pinOverflowFit(agentRuntime);

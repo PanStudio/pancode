@@ -775,6 +775,24 @@ export function planQueueSlot(
 	}
 }
 
+/** True while `memberId` in active plan `ownerId` has not been consumed or released yet. */
+export function isReservationMemberHeld(
+	ownerId: string,
+	memberId: string,
+	onError?: (error: unknown) => void,
+): boolean {
+	try {
+		const record = getDispatchReservation(ownerId);
+		return (
+			record?.status === "active" &&
+			record.members.some((member) => member.memberId === memberId && member.status === "held")
+		);
+	} catch (error) {
+		onError?.(error);
+		return false;
+	}
+}
+
 export function getDispatchReservation(ownerId: string): DispatchReservationRecord | null {
 	const record = readStore().find((entry) => entry.ownerId === ownerId);
 	return record ? copyRecord(record) : null;

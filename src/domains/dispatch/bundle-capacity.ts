@@ -23,6 +23,7 @@ import { fleetPreflightVerdict } from "./fleet-preflight.js";
 import { acquireLaunch, type LaunchAcquisition } from "./launch-acquisition.js";
 import {
 	createDispatchReservation,
+	isReservationMemberHeld,
 	planQueueSlot,
 	type ReservationCapacitySnapshot,
 	rebindDispatchReservationMember,
@@ -232,12 +233,18 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		// One lease per member: a top-level run's chain or a fleet member's chain holds one slot under its control
 		// root, so siblings never share a lease that one of them releases.
 		const assignmentId = capacityKey(req) ?? `pending-${queuedAt.toString(36)}-${randomBytes(6).toString("hex")}`;
-		// A retry whose earlier attempt this process never ran consumed its member wherever that attempt ran.
+		// A retry whose earlier attempt this process never ran already consumed its member; a static loop repair
+		// starts at attempt >= 1 with the fleet root as parent while its plan member is still held.
 		const parentRunId = req.lineage?.parentRunId ?? null;
 		const consumesMember =
 			req.lineage === undefined ||
 			(assignmentId === req.runIdHint &&
-				(req.lineage.attempt === 0 || (parentRunId !== null && rt.control.controlAttempts.has(parentRunId))));
+				(req.lineage.attempt === 0 ||
+					(parentRunId !== null && rt.control.controlAttempts.has(parentRunId)) ||
+					(req.reservation !== undefined &&
+						isReservationMemberHeld(req.reservation.ownerId, req.reservation.memberId, (error) =>
+							reportDispatchDiagnostic("read reservation member state", error),
+						))));
 		const requestedAt = Date.parse(timing.requestedAt ?? timing.queuedAt);
 		const deadlineAt =
 			req.assignmentDeadlineAt ??

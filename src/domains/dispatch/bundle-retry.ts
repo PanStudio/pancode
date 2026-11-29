@@ -358,13 +358,11 @@ export function createRetryMachine(rt: DispatchRuntime) {
 		entry.settleCanceled();
 		retryQueue.delete(finishedRunId);
 		suppressRetrySeat(entry.ledgerSeat, "canceled", reason);
+		const controlRoot = rt.control.controlRootOf(finishedRunId, entry.rootRunId);
 		if (settleAssignment) {
-			rt.runs.settleAssignmentDurably(
-				asAssignmentId(entry.rootRunId),
-				rt.control.controlRootOf(finishedRunId),
-				entry.terminalCandidate,
-				"canceled",
-			);
+			rt.runs.settleAssignmentDurably(asAssignmentId(entry.rootRunId), controlRoot, entry.terminalCandidate, "canceled");
+		} else {
+			rt.runs.releaseMemberCapacityDurably(controlRoot);
 		}
 		if (emitAborted) {
 			context.bus.emit(

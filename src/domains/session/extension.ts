@@ -10,9 +10,9 @@ import type {
 	SessionParkReason as ParkReason,
 	SessionResumeVia as ResumeVia,
 } from "../../core/telemetry/live-events.js";
-import { stateRootRemoved } from "../../core/xdg.js";
 import { cwdHash, noteSessionDeleted } from "../../engine/session.js";
-import { performCheckpoint } from "./checkpoint.js";
+import type { CheckpointMetaUpdates } from "./checkpoint.js";
+import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type { DeleteSessionOptions, SessionContract, SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
 import type { LabelEntry, SessionEntry, SessionInfoEntry } from "./entries.js";
 import { listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
@@ -563,15 +563,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			unsubscribeScopeNotices?.();
 			unsubscribeScopeNotices = null;
 			if (!state) return;
-			let checkpointUpdates: { lastCheckpointAt: string; lastCheckpointReason: string } | undefined;
+			let checkpointUpdates: CheckpointMetaUpdates | undefined;
 			try {
-				await state.writer.persistTree();
-				if (!stateRootRemoved() && !state.writer.fenced) {
-					checkpointUpdates = {
-						lastCheckpointAt: new Date().toISOString(),
-						lastCheckpointReason: "shutdown",
-					};
-				}
+				checkpointUpdates = await prepareCheckpoint(state, "shutdown");
 			} catch (err) {
 				process.stderr.write(
 					`[pancode:session] shutdown checkpoint failed: ${err instanceof Error ? err.message : String(err)}\n`,

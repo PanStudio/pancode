@@ -69,6 +69,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 	): Promise<void> {
 		if (rt.drain.draining || !rt.retry.retryChainIsLive(run)) {
 			suppressRetrySeat(heldSeat, "canceled", `retry attempt ${attempt} no longer runs: its chain ended`);
+			rt.runs.releaseMemberCapacityDurably(rt.control.controlRootOf(run.runId, run.lineage.rootRunId));
 			return;
 		}
 		const excludesNode = decision.excludedRouteParts.includes("node");
