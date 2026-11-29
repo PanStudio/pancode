@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { pancodeProjectRoot } from "../../core/project-root.js";
+import { pancodeWorkspaceRoot, projectLookupDirs } from "../../core/project-root.js";
+import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import {
 	BOARD_FACT_SCHEMA,
@@ -27,11 +29,41 @@ const FACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
 const STALE_TOLERANCE_MS = 2000;
 
 /**
- * Where analysis code writes its facts for the session at `cwd`: `.pancode/facts/` under the nearest project folder
- * that already holds one, else under the project root.
+ * The folder analysis code writes facts into. Not under `.pancode/`, which the main sandbox binds read-only, so a
+ * script a sandboxed command runs can still write its facts.
+ */
+const FACTS_FOLDER = ".pancode-board";
+
+function isDirectory(path: string): boolean {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Where analysis code writes its facts for the session at `cwd`: `.pancode-board/facts/` under the nearest project
+ * folder that already holds `.pancode-board/`, else under the project root.
  */
 export function factsDirectory(cwd: string): string {
-	return join(pancodeProjectRoot(cwd, "facts"), ".pancode", "facts");
+	const held = projectLookupDirs(cwd).find((dir) => isDirectory(join(dir, FACTS_FOLDER)));
+	return join(held ?? pancodeWorkspaceRoot(cwd), FACTS_FOLDER, "facts");
+}
+
+/**
+ * Keeps `.pancode-board/` out of Git with a `.gitignore` of its own holding `*`, written once when the folder exists
+ * and has none, so the project's own `.gitignore` is never touched. A failure leaves the files visible to Git only.
+ */
+export function ensureFactsIgnore(directory: string): void {
+	const folder = dirname(directory);
+	const ignore = join(folder, ".gitignore");
+	try {
+		if (!isDirectory(folder) || existsSync(ignore)) return;
+		safeResourceWrite(ignore, "*\n");
+	} catch {
+		// Hygiene only: the facts stay readable either way.
+	}
 }
 
 function text(value: unknown): string | null {
@@ -143,7 +175,7 @@ async function changedAfter(path: string, at: number): Promise<boolean> {
 
 /**
  * One fact file's record, or null when it does not validate. Paths inside it resolve against the folder holding
- * `.pancode/`, which is where the scripts that write facts run from.
+ * `.pancode-board/`, the project root the scripts that write facts resolve.
  */
 async function parseFactFile(file: string, raw: string): Promise<BoardFact | null> {
 	let value: unknown;
