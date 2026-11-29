@@ -2383,7 +2383,7 @@
 				"PANCODE_REDUCE_MOTION": "1"
 			},
 			"homeFiles": {
-				"projects/calibration-lab/.pancode/safety.yaml": "version: 1\ninformationFlow:\n  targets:\n    local:\n      runtime: llamacpp\n      endpoint: http://127.0.0.1:8080/v1\n  recipients:\n    private-models: [\"target:local\"]\n  sources:\n    - id: secrets-local\n      paths: [secrets/]\n      recipients: [\"group:private-models\"]\n",
+				"projects/calibration-lab/.pancode/safety.yaml": "version: 1\ninformationFlow:\n  connections:\n    local:\n      runtime: llamacpp\n      endpoint: http://127.0.0.1:8080/v1\n  recipients:\n    private-models: [\"connection:local\"]\n  sources:\n    - id: secrets-local\n      paths: [secrets/]\n      recipients: [\"group:private-models\"]\n",
 				"projects/calibration-lab/.pancode/settings.yaml": "version: 2\nsafety:\n  autonomy: yolo\n  limits:\n    sessionCostUsd: 2\n    chatToolCallsPerTurn: 200\n",
 				"projects/calibration-lab/lab-pancode.yaml": "notes: \"Lab gateway, forwarded to port 4000. Ask #research-computing for a key; export it as LAB_API_KEY.\"\ntargets:\n  - id: lab\n    runtime: openai-compat\n    url: http://localhost:4000/v1\n    defaultModel: gpt-oss-120b\n    capabilities: { contextWindow: 131072 }\n    auth: { apiKeyEnvVar: LAB_API_KEY }\nchat: { target: lab }\nfleet: { target: lab, model: gpt-oss-120b }\n",
 				"projects/calibration-lab/notes.txt": "The footer flickers when I resize the terminal on host lab, in /home/researcher/projects/calibration-lab.\n"

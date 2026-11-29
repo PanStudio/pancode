@@ -254,7 +254,7 @@ test("handoff commit carries the source session's flow restrictions into the suc
 	const set = {
 		version: 1,
 		restrictions: [
-			{ ruleId: "secrets-local", policyHash: "h", sourceRef: "/repo/secrets/notes.txt", recipients: ["target:stub"] },
+			{ ruleId: "secrets-local", policyHash: "h", sourceRef: "/repo/secrets/notes.txt", recipients: ["connection:stub"] },
 		],
 	};
 	const restriction = { kind: "custom", customType: FLOW_RESTRICTION_ENTRY_TYPE, parentTurnId: "u1", data: { set } };

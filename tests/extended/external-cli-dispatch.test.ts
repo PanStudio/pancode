@@ -96,7 +96,7 @@ test("managed Codex CLI dispatch seals success and cancellation receipts", { tim
 						policyHash: "ledger-flow",
 						paths: { root, sources: ["private"] },
 						tools: [],
-						recipients: [`target:${JSON.stringify(["codex-test", "codex-cli", null])}`],
+						recipients: [`connection:${JSON.stringify(["codex-test", "codex-cli", null])}`],
 						dangling: [],
 					},
 				],

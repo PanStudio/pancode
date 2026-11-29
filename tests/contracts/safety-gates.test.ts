@@ -28,7 +28,12 @@ import {
 } from "../../src/domains/safety/command-path-walks.js";
 import type { SafetyContract, SafetyDecision } from "../../src/domains/safety/contract.js";
 import { recallApprovedFlowPolicy, rememberApprovedFlowPolicy } from "../../src/domains/safety/flow-policy-snapshot.js";
-import { EMPTY_INFORMATION_FLOW_INPUT } from "../../src/domains/safety/information-flow.js";
+import {
+	compileInformationFlowPolicy,
+	EMPTY_INFORMATION_FLOW_INPUT,
+	flowTransferRefusal,
+	resolveModelDestination,
+} from "../../src/domains/safety/information-flow.js";
 import { createSafetyPolicyEngine, type SafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { loadProjectSafetyPolicy } from "../../src/domains/safety/project-policy.js";
 import { protectedArtifactMutationBlockReason } from "../../src/domains/safety/protected-artifacts.js";
@@ -1943,5 +1948,46 @@ describe("safety gate boundary", () => {
 		const recalled = recallApprovedFlowPolicy(scratch);
 		strictEqual(recalled.kind, "approved");
 		deepStrictEqual(recalled.approved.informationFlow.mcp.docs, { url: "https://mcp.example.invalid/mcp" });
+	});
+
+	it("pins a connection:<id> recipient through informationFlow.connections and refuses the old targets key", () => {
+		const policyFile = join(scratch, ".pancode", "safety.yaml");
+		const policyText = (bindings: string, recipient: string): string =>
+			[
+				"version: 1",
+				"informationFlow:",
+				`  ${bindings}:`,
+				"    local:",
+				"      runtime: llamacpp",
+				"      endpoint: http://127.0.0.1:8080/v1",
+				"  sources:",
+				"    - id: secrets",
+				"      paths: [secrets/]",
+				`      recipients: ["${recipient}"]`,
+			].join("\n");
+		writeFileSync(policyFile, policyText("connections", "connection:local"));
+		const loaded = loadProjectSafetyPolicy(scratch);
+		strictEqual(loaded.valid, true, JSON.stringify(loaded.errors));
+		const policy = compileInformationFlowPolicy(loaded.informationFlow, scratch, "h", true);
+		const pinned = `connection:${JSON.stringify(["local", "llamacpp", "http://127.0.0.1:8080/v1"])}`;
+		deepStrictEqual(policy.rules[0]?.recipients, [pinned]);
+		const carried = {
+			version: 1 as const,
+			restrictions: [{ ruleId: "secrets", policyHash: "h", sourceRef: "secrets/notes.txt", recipients: [pinned] }],
+		};
+		const destination = (connectionId: string, url: string) =>
+			resolveModelDestination({ connectionId, runtimeId: "llamacpp", url, model: null });
+		strictEqual(flowTransferRefusal(policy, carried, destination("local", "http://127.0.0.1:8080/v1")), null);
+		strictEqual(
+			flowTransferRefusal(policy, carried, destination("local", "http://127.0.0.1:9090/v1"))?.includes(
+				"connection local (llamacpp, http://127.0.0.1:8080/v1)",
+			),
+			true,
+		);
+
+		writeFileSync(policyFile, policyText("targets", "target:local"));
+		const old = loadProjectSafetyPolicy(scratch);
+		strictEqual(old.valid, false);
+		strictEqual(old.errors.includes("informationFlow: unknown key 'targets'"), true, JSON.stringify(old.errors));
 	});
 });
