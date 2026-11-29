@@ -722,7 +722,7 @@ export function sessionCurrentPath(id: string): string {
 	return join(findSessionDir(id), "current.jsonl");
 }
 
-function findSessionDir(id: string): string {
+export function findSessionDir(id: string): string {
 	// Session ids are identifiers, not paths. Reject a traversal id before any
 	// filesystem read so it can never resolve a directory outside the sessions
 	// root (`join(sessionsRoot, entry, id)` would otherwise escape).

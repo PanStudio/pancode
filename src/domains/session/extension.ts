@@ -13,9 +13,16 @@ import type {
 import { cwdHash, noteSessionDeleted } from "../../engine/session.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
-import type { DeleteSessionOptions, SessionContract, SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
+import type {
+	DeleteSessionOptions,
+	SessionContract,
+	SessionEntryInput,
+	SessionListing,
+	SessionMeta,
+	TurnInput,
+} from "./contract.js";
 import type { LabelEntry, SessionEntry, SessionInfoEntry } from "./entries.js";
-import { listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
+import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
 import {
 	appendEntry,
 	appendTurn,
@@ -525,6 +532,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		},
 		history(): ReadonlyArray<SessionMeta> {
 			return listSessionsForCwd(contract.current()?.cwd ?? process.cwd());
+		},
+		listing(): SessionListing {
+			return listSessionListing(contract.current()?.cwd ?? process.cwd());
 		},
 		resolveId(idOrPrefix) {
 			return resolveSessionIdForCwd(contract.current()?.cwd ?? process.cwd(), idOrPrefix);

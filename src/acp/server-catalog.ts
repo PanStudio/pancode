@@ -5,16 +5,23 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { isRecord } from "../core/type-guards.js";
+import { sessionRemovalRefusal } from "../domains/session/index.js";
 import { AcpRequestError } from "./errors.js";
-import { requireBoundedClientString, safeIso, utf8Bytes } from "./server-bounds.js";
+import { requireBoundedClientString, safeIso, safeStoredString, utf8Bytes } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import { ACP_MAX_SESSION_LIST_RESULT_BYTES } from "./server-models.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
+import { unreadableLoadFailure } from "./server-tool-updates.js";
 import { ACP_MAX_LABEL_BYTES, sessionListFields } from "./session-list-row.js";
 import type { AcpEmptyResult } from "./types.js";
-import { ACP_SESSION_LABEL_METHOD, ACP_SESSION_LIST_METHOD, ACP_SESSION_META_KEY } from "./types.js";
-import type { AcpSessionList, AcpSessionListRow } from "./types-session.js";
+import {
+	ACP_SESSION_LABEL_METHOD,
+	ACP_SESSION_LIST_METHOD,
+	ACP_SESSION_META_KEY,
+	ACP_UNREADABLE_SESSIONS_META_KEY,
+} from "./types.js";
+import type { AcpSessionList, AcpSessionListRow, AcpUnreadableSession } from "./types-session.js";
 
 /** How long teardown waits for accepted work to finish after cancellation. */
 const ACP_PROMPT_SETTLE_BOUND_MS = 5000;
@@ -123,6 +130,23 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			projected.push(item);
 			budgetBytes += separatorBytes + itemBytes;
 		}
+		const unreadable: AcpUnreadableSession[] = [];
+		if (start === 0) {
+			const overhead = utf8Bytes(JSON.stringify({ _meta: { [ACP_UNREADABLE_SESSIONS_META_KEY]: [] } }));
+			let used = budgetBytes + overhead;
+			for (const entry of scope.guards.workspaceUnreadableSessions().slice(0, 50)) {
+				const item: AcpUnreadableSession = {
+					sessionId: entry.id,
+					path: safeStoredString(entry.path, 4096),
+					reason: safeStoredString(entry.reason, 512),
+					updatedAt: safeIso(entry.lastActivityAt),
+				};
+				const itemBytes = utf8Bytes(JSON.stringify(item)) + (unreadable.length > 0 ? 1 : 0);
+				if (used + itemBytes > ACP_MAX_SESSION_LIST_RESULT_BYTES) break;
+				unreadable.push(item);
+				used += itemBytes;
+			}
+		}
 		return {
 			sessions: projected,
 			...(start + projected.length < history.length
@@ -132,6 +156,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 						).toString("base64url"),
 					}
 				: {}),
+			...(unreadable.length > 0 ? { _meta: { [ACP_UNREADABLE_SESSIONS_META_KEY]: unreadable } } : {}),
 		};
 	});
 
@@ -139,6 +164,8 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "label"]));
 		const id = sessionIdOf(request);
+		const unreadable = scope.guards.workspaceUnreadable(id);
+		if (unreadable !== null) throw unreadableLoadFailure(unreadable);
 		scope.guards.workspaceMeta(id);
 		const label = requireBoundedClientString(request.label, "label", ACP_MAX_LABEL_BYTES, { allowEmpty: true });
 		if (options.session === undefined) {
@@ -162,12 +189,33 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId"]));
 		const id = sessionIdOf(request);
-		const meta = scope.guards.workspaceMeta(id);
 		// Delete never closes a session for the client: the refusal names the step that comes first (bt-12).
 		const stillOpen =
 			"session is still open; close it first (session/close, or the close action in the client that has it open), then delete it";
-		if (scope.sessions.has(id) || meta.endedAt === null) {
+		const readable = scope.guards.workspaceHistory().find((candidate) => candidate.id === id);
+		const unreadable = readable ? null : scope.guards.workspaceUnreadable(id);
+		if (!readable && !unreadable) {
+			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		}
+		if (scope.sessions.has(id) || (readable && readable.endedAt === null)) {
 			throw new AcpRequestError(-32602, stillOpen, { code: "session_open" });
+		}
+		if (unreadable) {
+			let refusal: ReturnType<typeof sessionRemovalRefusal> = null;
+			try {
+				refusal = sessionRemovalRefusal(id);
+			} catch (error) {
+				// Pure in-memory fixtures have no on-disk directory; real directories still enforce refusal checks.
+				if (!(error instanceof Error && error.message.startsWith("session not found:"))) throw error;
+			}
+			if (refusal?.kind === "live" || refusal?.kind === "unended") {
+				throw new AcpRequestError(-32602, stillOpen, { code: "session_open" });
+			}
+			if (refusal?.kind === "children") {
+				throw new AcpRequestError(-32602, `session has forks (${refusal.children.join(", ")}); delete them first`, {
+					code: "session_has_children",
+				});
+			}
 		}
 		if (options.session === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });

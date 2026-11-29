@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { SessionContract, SessionMeta } from "../../src/domains/session/contract.js";
+import type { SessionContract, SessionMeta, UnreadableSession } from "../../src/domains/session/contract.js";
 import { listSessionsForCwd } from "../../src/domains/session/history.js";
 import { appendEntry, startSession } from "../../src/domains/session/manager.js";
 import { CURRENT_SESSION_FORMAT_VERSION } from "../../src/engine/session.js";
@@ -45,7 +45,12 @@ function session(id: string, fields: Partial<SessionMeta> = {}): SessionMeta {
 	};
 }
 
-function picker(t: TestContext, sessions: SessionMeta[], overrides: Record<string, string | string[]> = {}) {
+function picker(
+	t: TestContext,
+	sessions: SessionMeta[],
+	overrides: Record<string, string | string[]> = {},
+	unreadable: UnreadableSession[] = [],
+) {
 	const previous = getKeybindings();
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.interface.keybindings = overrides;
@@ -76,7 +81,10 @@ function picker(t: TestContext, sessions: SessionMeta[], overrides: Record<strin
 	const resumed: string[] = [];
 	let closed = 0;
 	const handle = openSessionOverlay(tui, {
-		session: { history: () => sessions } as unknown as SessionContract,
+		session: {
+			history: () => sessions,
+			listing: () => ({ sessions, unreadable }),
+		} as unknown as SessionContract,
 		onResume: (id) => {
 			resumed.push(id);
 		},
@@ -416,4 +424,31 @@ it("matches session ids and previews by substring only while keeping fuzzy searc
 		firstMessagePreview: "plain text",
 	});
 	assert.deepEqual(filterSessions([bareSession], "/"), []);
+});
+
+it("lists unreadable sessions beside readable ones with id, reason and path, and filters them", (t) => {
+	const readable = session("good-1", {
+		firstMessagePreview: "Readable session",
+		lastActivityAt: "2026-11-28T10:00:00.000Z",
+	});
+	const broken: UnreadableSession = {
+		id: "bad-091",
+		cwd: "/workspace/science",
+		dir: "/state/sessions/hash/bad-091",
+		path: "/state/sessions/hash/bad-091/current.jsonl",
+		reason: "session ledger contains an unreadable entry (invalid contextEviction entry)",
+		lastActivityAt: "2026-11-28T11:00:00.000Z",
+	};
+	const f = picker(t, [readable], {}, [broken]);
+	const full = f.lines(120).join("\n");
+	assert.match(full, /bad-091 · unreadable/u);
+	assert.match(full, /invalid contextEviction entry/u);
+	assert.match(full, /Readable session/u);
+	assert.match(full, /! unreadable/u);
+	f.input("unreadable");
+	const filtered = f.lines(120).join("\n");
+	assert.match(filtered, /bad-091/u);
+	assert.doesNotMatch(filtered, /Readable session/u);
+	f.input("\r");
+	assert.deepEqual(f.resumed, ["bad-091"]);
 });

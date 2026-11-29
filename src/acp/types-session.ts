@@ -13,6 +13,7 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
 	ACP_SESSION_META_KEY,
+	ACP_UNREADABLE_SESSIONS_META_KEY,
 	closed,
 	queuedKind,
 	sessionId,
@@ -48,11 +49,30 @@ export const AcpSessionListRow = Type.Object(
 	closed,
 );
 export type AcpSessionListRow = Static<typeof AcpSessionListRow>;
+/** One unreadable session record reported under `session/list` `_meta["pancode/unreadableSessions"]`. */
+export const AcpUnreadableSession = Type.Object(
+	{
+		sessionId: Type.String({ minLength: 1, maxLength: 128 }),
+		path: Type.String({ maxLength: 4096 }),
+		reason: Type.String({ maxLength: 512 }),
+		updatedAt: Type.String({ maxLength: 64 }),
+	},
+	closed,
+);
+export type AcpUnreadableSession = Static<typeof AcpUnreadableSession>;
 /** The result of `session/list`: one page of workspace history, newest first. */
 export const AcpSessionList = Type.Object(
 	{
 		sessions: Type.Array(AcpSessionListRow, { maxItems: 50 }),
 		nextCursor: Type.Optional(Type.String({ maxLength: 512 })),
+		_meta: Type.Optional(
+			Type.Object(
+				{
+					[ACP_UNREADABLE_SESSIONS_META_KEY]: Type.Array(AcpUnreadableSession, { maxItems: 50 }),
+				},
+				closed,
+			),
+		),
 	},
 	closed,
 );

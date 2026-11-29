@@ -205,6 +205,18 @@ export function acpProblem(error: unknown) {
 				"upstream_acp",
 				"That command does not run from a message in PanCode on the desktop. Use the command list, or start the line with \\/ to send it as text.",
 			);
+		if (code === "session_format")
+			return new AppProblem(
+				"conflict",
+				"This session uses a different PanCode format version and cannot be opened by this build.",
+			);
+		if (code === "session_unreadable")
+			return new AppProblem(
+				"conflict",
+				"This session's ledger is unreadable in this build. Delete it here or run `pancode session remove <id>`.",
+			);
+		if (code === "session_has_children")
+			return new AppProblem("conflict", "This session has forked child sessions. Delete those forks first.");
 		return new AppProblem(
 			"upstream_acp",
 			`PanCode ACP refused the request (${typeof code === "string" && /^[a-z_]{1,80}$/.test(code) ? code : "protocol_error"}).`,
