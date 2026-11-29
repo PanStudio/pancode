@@ -1099,11 +1099,14 @@ export function createSession(input: {
 	initialTree?: ReadonlyArray<SessionTreeNode>;
 	parentSession?: string;
 	parentTurnId?: string;
+	/** Domain-level metadata (e.g. initial workspace snapshot) persisted in the initial meta.json write. */
+	metaExtras?: Record<string, unknown>;
 }): {
 	meta: PancodeSessionMeta;
 	writer: PancodeSessionWriter;
 } {
-	const meta = buildMeta(input);
+	const coreMeta = buildMeta(input);
+	const meta: PancodeSessionMeta = input.metaExtras ? { ...input.metaExtras, ...coreMeta } : coreMeta;
 	const paths = sessionPaths(meta);
 	atomicWrite(paths.meta, JSON.stringify(meta, null, 2), SESSION_FILE_MODE);
 	const headerOptions: { parentSession?: string; parentTurnId?: string } = {};

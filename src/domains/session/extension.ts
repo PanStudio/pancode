@@ -234,9 +234,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				state = null;
 				void prior.writer.close();
 			}
-			const next = startSession(startInput);
-			next.meta.workspace = probeWorkspace(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
-			persistSessionMeta(next);
+			const workspace = probeWorkspace(cwd, { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS });
+			const next = startSession({ ...startInput, workspace });
 			state = next;
 			binding = null;
 			currentTurnId = null;

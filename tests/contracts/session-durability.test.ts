@@ -96,6 +96,23 @@ describe("session durability boundary", () => {
 		strictEqual(typeof canonical.pancodeVersion, "string");
 	});
 
+	it("persists initial metaExtras in the first meta.json write without overriding engine fields", async () => {
+		const { meta, writer } = createSession({
+			cwd: scratch.dir,
+			metaExtras: {
+				id: "forged-id",
+				sessionFormatVersion: 0,
+				workspace: { cwd: scratch.dir, git: null },
+			},
+		});
+		const persisted = JSON.parse(readFileSync(sessionPaths(meta).meta, "utf8")) as Record<string, unknown>;
+		strictEqual(persisted.id, meta.id);
+		ok(persisted.id !== "forged-id");
+		strictEqual(persisted.sessionFormatVersion, meta.sessionFormatVersion);
+		deepStrictEqual(persisted.workspace, { cwd: scratch.dir, git: null });
+		await writer.close();
+	});
+
 	it("writes canonical protected-artifact seals and reconciles them", () => {
 		const handle = stagePendingProtectedArtifact("protection-session", {
 			kind: "protect",
