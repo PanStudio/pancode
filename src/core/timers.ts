@@ -65,6 +65,27 @@ export function immediateSequence(): (task: () => void) => void {
 	};
 }
 
+let ownTurnSequence: ((task: () => void) => void) | null = null;
+
+/**
+ * Runs `task` in an event-loop iteration of its own, after every task handed here before it, and settles with its
+ * result. For work that starts a child, syncs a file or links a module while the application is still being built:
+ * started with a plain `yieldToEventLoop()` each, they would all land in the same check phase as one block.
+ */
+export function runInOwnTurn<T>(task: () => T | PromiseLike<T>): Promise<T> {
+	ownTurnSequence ??= immediateSequence();
+	const sequence = ownTurnSequence;
+	return new Promise<T>((resolve, reject) => {
+		sequence(() => {
+			try {
+				resolve(task());
+			} catch (error) {
+				reject(error);
+			}
+		});
+	});
+}
+
 /**
  * Elapsed between two reads of the same clock, signed.
  *
