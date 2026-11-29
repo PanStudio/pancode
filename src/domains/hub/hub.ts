@@ -596,6 +596,8 @@ export interface HubProjectCopy {
 	ref: string;
 	target: string;
 	folder: string;
+	/** The `.pancode/` files written from the project's `pancode` folder, relative to `target`. */
+	settings: string[];
 	/** Undo the copy: removes the folder when `hub new` created it, else empties it again. */
 	discard: () => void;
 }
@@ -629,6 +631,7 @@ export function copyHubProject(
 		if (!existsSync(source) || projectFolderDigest(source) !== project.sha256)
 			throw new Error(`${hubEntryRef(entry)}: project ${project.path} is missing or does not match its pin`);
 		makeDirectorySync(target);
+		let settings: string[] = [];
 		const discard = (): void => {
 			if (created) rmSync(target, { recursive: true, force: true });
 			else for (const item of readdirSync(target)) rmSync(path.join(target, item), { recursive: true, force: true });
@@ -643,14 +646,32 @@ export function copyHubProject(
 				});
 			if (projectFolderDigest(target) !== project.sha256)
 				throw new Error(`the copy of ${project.path} differs from its pin`);
+			if (project.pancode !== undefined) settings = writeProjectPancodeFiles(target, project.pancode);
 		} catch (error) {
 			discard();
 			throw error;
 		}
-		return { ref: installRef, target, folder: project.path, discard };
+		return { ref: installRef, target, folder: project.path, settings, discard };
 	} finally {
 		releaseHubPlan(plan);
 	}
+}
+
+/**
+ * The project-scope settings a pack ships for its project: only `settings.yaml` and `safety.yaml` from the declared
+ * folder, written to `.pancode/` as a pack's ZIP carries them. They take effect after the operator's /trust review,
+ * like any project settings PanCode did not write itself.
+ */
+function writeProjectPancodeFiles(target: string, folder: string): string[] {
+	const written: string[] = [];
+	for (const name of ["settings.yaml", "safety.yaml"]) {
+		const source = path.join(target, folder, name);
+		if (!existsSync(source)) continue;
+		makeDirectorySync(path.join(target, ".pancode"));
+		cpSync(source, path.join(target, ".pancode", name), { errorOnExist: true, force: false });
+		written.push(path.join(".pancode", name));
+	}
+	return written;
 }
 
 export function resolveHubPack(
