@@ -1304,7 +1304,7 @@ test("/export reports a workspace file by its relative path, after a notice that
 			requestRender() {},
 			now: () => new Date("2026-09-23T12:00:00Z"),
 		} as unknown as InteractiveSlashRuntimeDeps);
-		const pending = runtime.context.exportTranscript?.(target);
+		const pending = runtime.context.exportTranscript?.({ path: target, prompts: false });
 		const shown = () =>
 			blocks
 				.flatMap((block) => block(100))

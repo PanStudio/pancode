@@ -57,12 +57,14 @@ const USAGE = `usage: pancode session list [--json] [--stale]
        pancode session history [--all-projects] [--limit N] [--json]
        pancode session show <session> [--all-projects] [--transcript] [--json]
        pancode session export <session> [--format md|html|jsonl] [--out <path>] [--all-projects] [--json]
+       pancode session prompts [<session>] [--out <path>] [--all-projects] [--json]
        pancode session artifacts <session> [read <id>] [--all-projects] [--json]
        pancode session rename <session> <name> [--json]
        pancode session fork <session> [--at <turnId>] [--name <name>] [--json]
        pancode session remove <session> [--yes|-y] [--json]
        pancode session compact <session> [--instructions <text>] [--json]
 <session> is an id, a unique id prefix or a session name in this directory; --all-projects widens reads only.
+prompts writes only your prompts as Markdown; without <session> it takes every session in this directory.
 remove asks first; --yes skips the question and never removes a session open elsewhere or one with forks.
 compact summarizes older history with the /context compact route and refuses a session open elsewhere.
 `;
@@ -71,6 +73,7 @@ const HISTORY_VERBS: ReadonlySet<string> = new Set([
 	"history",
 	"show",
 	"export",
+	"prompts",
 	"artifacts",
 	"rename",
 	"fork",

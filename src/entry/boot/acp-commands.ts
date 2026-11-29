@@ -6,10 +6,11 @@ import { runOperatorRecall } from "../../domains/context/working-set/operator-re
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
 import { lazyReportTextHost } from "../../domains/report/wiring.js";
-import { writeTranscriptExport } from "../../domains/session/transcript-export.js";
+import { writePromptExport, writeTranscriptExport } from "../../domains/session/transcript-export.js";
 import { archiveCommandHost, shareArchiver } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
+import type { ExportRequest } from "../../session-control/slash-command-types.js";
 import type { createSessionExtensionHosting } from "../session-extension-hosting.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
@@ -134,14 +135,29 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		},
 		...(session
 			? {
-					exportTranscript: (path?: string): AcpHostReport =>
-						writeTranscriptExport({
-							sessionId: chat.getSessionId(),
+					exportTranscript: ({ path, prompts }: ExportRequest): AcpHostReport => {
+						const sessionId = chat.getSessionId();
+						if (prompts && sessionId !== null)
+							return writePromptExport({
+								sessions: [
+									{
+										sessionId,
+										name: session.current()?.name ?? null,
+										entries: readSessionEntriesForCompact(sessionId),
+										leafTurnId: session.leafId(sessionId),
+									},
+								],
+								cwd: process.cwd(),
+								...(path === undefined ? {} : { path }),
+							});
+						return writeTranscriptExport({
+							sessionId,
 							leafTurnId: (id) => session.leafId(id),
 							readEntries: readSessionEntriesForCompact,
 							cwd: process.cwd(),
 							...(path === undefined ? {} : { path }),
-						}),
+						});
+					},
 				}
 			: {}),
 		...archiveCommandHost(shareArchiver),

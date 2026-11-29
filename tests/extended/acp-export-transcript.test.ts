@@ -13,7 +13,11 @@ import { collectSessionEntries } from "../../src/domains/session/compaction/sess
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import { createSessionBundle } from "../../src/domains/session/extension.js";
-import { renderTranscriptMarkdown, writeTranscriptExport } from "../../src/domains/session/transcript-export.js";
+import {
+	renderTranscriptMarkdown,
+	writePromptExport,
+	writeTranscriptExport,
+} from "../../src/domains/session/transcript-export.js";
 import { openSession, sessionPaths } from "../../src/engine/session.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -84,7 +88,7 @@ test("export writes the branch the session is on as escaped HTML with no script,
 			dispatch: refuse("dispatch") as AcpCommandHost["dispatch"],
 			bus: createTelemetryHub(),
 			providers: refuse("providers") as AcpCommandHost["providers"],
-			exportTranscript: (path?: string) =>
+			exportTranscript: ({ path }) =>
 				writeTranscriptExport({
 					sessionId,
 					leafTurnId: (id) => contract.tree(id).leafId,
@@ -180,6 +184,66 @@ test("Markdown and HTML exports retain each assistant model and the switch divid
 	} finally {
 		scratch.restore();
 	}
+});
+
+test("/export --prompts lists only the operator's prompts on the active branch, each with its model and changed files", async () => {
+	await withSession(async (root, _contract, sessionId) => {
+		const requests: unknown[] = [];
+		const control = acpCommandControl({
+			dispatch: refuse("dispatch") as AcpCommandHost["dispatch"],
+			bus: createTelemetryHub(),
+			providers: refuse("providers") as AcpCommandHost["providers"],
+			exportTranscript: (request) => {
+				requests.push(request);
+				return { level: "success", text: "ok" };
+			},
+		});
+		await control.invoke({ command: "export", argv: ["--prompts", "appendix.md"] });
+		assert.deepEqual(requests, [{ path: "appendix.md", prompts: true }]);
+
+		const extra = [
+			{
+				kind: "message",
+				role: "tool_call",
+				payload: { toolCallId: "w1", name: "write", args: { path: join(root, "labs", "lab.ipynb"), content: "{}" } },
+			},
+			{
+				kind: "message",
+				role: "tool_call",
+				payload: { toolCallId: "e1", name: "edit", args: { path: "out/notes.md", edits: [] } },
+			},
+			{ kind: "message", role: "user", payload: { text: "continue", synthetic: true } },
+		].map((entry, i) => ({
+			...entry,
+			turnId: `x${i}`,
+			parentTurnId: i === 0 ? "a3" : `x${i - 1}`,
+			timestamp: at(8),
+		})) as SessionEntry[];
+		const report = writePromptExport({
+			sessions: [{ sessionId, name: "d11", entries: [...readEntries(sessionId), ...extra], leafTurnId: null }],
+			cwd: root,
+			path: "appendix.md",
+		});
+		assert.equal(report.text, "wrote 2 prompts from 1 session to appendix.md");
+		const markdown = readFileSync(join(root, "appendix.md"), "utf8");
+		assert.match(markdown, /^# PanCode prompts\n/u);
+		assert.match(markdown, /## Session d11 · /u);
+		assert.match(markdown, /### P1 · [^\n]+\n\n```text\nCompare <b>A<\/b> & B\n```/u);
+		assert.match(
+			markdown,
+			/### P2 · [^\n]+\n\n```text\nwhich is higher\?\n```\n\nFiles changed: `labs\/lab\.ipynb`, `out\/notes\.md`/u,
+		);
+		assert.doesNotMatch(
+			markdown,
+			/A reads 3\.1|README\.md|abandoned question|continue|private/u,
+			"replies, tool calls that change nothing, continuations and reasoning stay out",
+		);
+		assert.doesNotMatch(
+			markdown,
+			new RegExp(root.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"),
+			"a path inside the project shows relative to it",
+		);
+	});
 });
 
 test("a transcript pairs parallel tool results with their calls by id, and a default jsonl export stays out of Git (row 362)", async () => {
