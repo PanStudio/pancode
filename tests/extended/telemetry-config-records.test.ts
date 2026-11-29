@@ -380,6 +380,30 @@ it("shutdown waits for a research trace still preparing its writer", async () =>
 	}
 });
 
+it("shutdown detaches bus listeners before draining so a concurrent session.parked cannot double-close a session", async () => {
+	const env = await isolatePancodeEnv("pancode-stop-park-race-");
+	const bus = createTelemetryHub();
+	const { extension } = createTelemetryBundle({ bus, getContract: () => undefined } as unknown as DomainContext);
+	const origin = { id: "stop-park-race", cwdHash: "stop-park-repo" };
+	try {
+		await extension.start();
+		bus.emit("session.created", { sessionId: origin.id, cwdHash: origin.cwdHash, at: Date.now() });
+		const stopping = extension.stop?.();
+		// Emitted while stop() is awaiting pendingRecords from session.opened.
+		bus.emit("session.parked", { sessionId: origin.id, cwdHash: origin.cwdHash, reason: "close", at: Date.now() });
+		await stopping;
+		const records = (await readCallJournal(telemetrySessionDirectory(pancodeStateDir(), origin.id))).records.map(
+			({ record }) => record,
+		);
+		const closed = records.filter((record) => record.k === "session.closed");
+		strictEqual(closed.length, 1, "shutdown must record session.closed exactly once");
+		strictEqual(closed[0]?.data.reason, "shutdown");
+	} finally {
+		await extension.stop?.();
+		env.restore();
+	}
+});
+
 it("shutdown seals the live session and process journals together without losing records", async () => {
 	const env = await isolatePancodeEnv("pancode-parallel-seal-");
 	const bus = createTelemetryHub();
