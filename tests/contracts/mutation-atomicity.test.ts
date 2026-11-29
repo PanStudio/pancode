@@ -221,6 +221,45 @@ describe("atomic file mutations", () => {
 		strictEqual(readFileSync(target, "utf8"), "fuzzy\n");
 	});
 
+	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
+		const notebook = join(scratch.dir, "lab.ipynb");
+		const output = { output_type: "stream", name: "stdout", text: ["MAE 35.67\n"] };
+		const cell = (id: string, source: string[]) => ({
+			cell_type: "code",
+			execution_count: 4,
+			id,
+			metadata: {},
+			outputs: [output],
+			source,
+		});
+		const original = {
+			cells: [cell("load", ["print('ok')"]), cell("holdout", ["r = run(holdout=6)\n", "print('\\nMAE (EUR):')"])],
+			metadata: { kernelspec: { name: "python3" } },
+			nbformat: 4,
+			nbformat_minor: 5,
+		};
+		writeFileSync(notebook, `${JSON.stringify(original, null, 1)}\n`);
+		const result = await editTool.run({
+			path: notebook,
+			edits: [{ oldText: "r = run(holdout=6)\nprint('\\nMAE (EUR):')", newText: 'r = run(holdout=3)\nprint("\\nMAE:")' }],
+			cells: [{ op: "insert", cell: "holdout", type: "markdown", source: "## Note" }],
+		});
+		strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");
+		const written = JSON.parse(readFileSync(notebook, "utf8"));
+		deepStrictEqual(written.cells[0], original.cells[0]);
+		deepStrictEqual(written.cells[1], {
+			cell_type: "code",
+			execution_count: null,
+			id: "holdout",
+			metadata: {},
+			outputs: [],
+			source: ["r = run(holdout=3)\n", 'print("\\nMAE:")'],
+		});
+		strictEqual(written.cells[2].cell_type, "markdown");
+		match(written.cells[2].id, /^[0-9a-f]{8}$/);
+		deepStrictEqual(written.cells[2].source, ["## Note"]);
+	});
+
 	it("serializes read/modify/write transactions through real paths and symlinks", async () => {
 		writeFileSync(target, "0");
 		const alias = join(scratch.dir, "alias.txt");

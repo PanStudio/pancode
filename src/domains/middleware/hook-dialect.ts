@@ -5,8 +5,8 @@
  * declares `dialect`. One table per dialect names the agent's tools as PanCode's,
  * so the adopter's matcher translation and the stdin payload agree: a ported
  * script reads `tool_name` and `tool_input` in the shapes its agent sends
- * (Claude Code `Edit {file_path, old_string, new_string}`, Codex
- * `apply_patch {command}`), and its JSON answer on stdout decides like exit 2
+ * (Claude Code `Edit {file_path, old_string, new_string}`, a notebook's cell
+ * operations as `NotebookEdit`, Codex `apply_patch {command}`), and its JSON answer on stdout decides like exit 2
  * does. Tools a dialect has no name for keep PanCode's name and arguments, as both
  * agents do for MCP tools.
  */
@@ -31,6 +31,7 @@ const DIALECT_TOOLS: Readonly<Record<UserHookDialect, Readonly<Record<string, st
 		Write: ToolNames.Write,
 		Edit: ToolNames.Edit,
 		MultiEdit: ToolNames.Edit,
+		NotebookEdit: ToolNames.Edit,
 		Glob: ToolNames.Find,
 		Grep: ToolNames.Grep,
 		LS: ToolNames.Ls,
@@ -73,6 +74,17 @@ const GREP_MODES: Readonly<Record<string, string>> = {
 	count: "count",
 };
 
+/** An edit's notebook cell operations in Claude Code's NotebookEdit fields. */
+function notebookCells(args: Record<string, unknown>): Array<Record<string, unknown>> {
+	if (!Array.isArray(args.cells)) return [];
+	return args.cells.filter(isRecord).map((cell) => ({
+		cell_id: String(cell.cell),
+		...(typeof cell.source === "string" ? { new_source: cell.source } : {}),
+		...(typeof cell.type === "string" ? { cell_type: cell.type } : {}),
+		edit_mode: cell.op,
+	}));
+}
+
 function claudeToolCall(toolName: string, args: Record<string, unknown>): { name: string; input: unknown } {
 	switch (toolName) {
 		case ToolNames.Bash:
@@ -83,6 +95,20 @@ function claudeToolCall(toolName: string, args: Record<string, unknown>): { name
 			return { name: "Write", input: pick(args, { path: "file_path", content: "content" }) };
 		case ToolNames.Edit: {
 			const edits = editPairs(args);
+			const cells = notebookCells(args);
+			if (cells.length > 0) {
+				const notebook = pick(args, { path: "notebook_path" });
+				// One cell operation is exactly Claude Code's NotebookEdit; several, or text edits beside them, list each.
+				if (cells.length === 1 && edits.length === 0) return { name: "NotebookEdit", input: { ...notebook, ...cells[0] } };
+				return {
+					name: "NotebookEdit",
+					input: {
+						...notebook,
+						edits: edits.map((edit) => ({ old_string: edit.oldText, new_string: edit.newText })),
+						cells,
+					},
+				};
+			}
 			const [only] = edits;
 			if (edits.length === 1 && only !== undefined)
 				return {
@@ -129,6 +155,10 @@ function codexPatch(toolName: string, args: Record<string, unknown>): string {
 			: [
 					`*** Update File: ${file}`,
 					...editPairs(args).flatMap((edit) => ["@@", ...patchLines("-", edit.oldText), ...patchLines("+", edit.newText)]),
+					...notebookCells(args).flatMap((cell) => [
+						`@@ cell ${String(cell.cell_id)} ${String(cell.edit_mode)}`,
+						...(typeof cell.new_source === "string" ? patchLines("+", cell.new_source) : []),
+					]),
 				];
 	return ["*** Begin Patch", ...body, "*** End Patch", ""].join("\n");
 }
