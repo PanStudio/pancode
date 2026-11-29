@@ -276,7 +276,13 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				runKeyFlow(() => enterApiKey("API key required before PanCode can connect to this connection."));
 				return;
 			}
-			authDialogDismiss = dialog.controller.dismiss;
+			// Closing the dialog aborts the login, so the flow's callback listener (openai-codex binds 127.0.0.1:1455)
+			// is closed now rather than at exit; a dismissed prompt alone never settles a login waiting on that callback.
+			const loginAbort = new AbortController();
+			authDialogDismiss = () => {
+				loginAbort.abort();
+				dialog.controller.dismiss();
+			};
 			dialog.controller.setLines([
 				`Connection: ${connectionId}`,
 				`Runtime: ${runtime.id}`,
@@ -286,6 +292,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 				let manualCodeTimer: NodeJS.Timeout | null = null;
 				try {
 					await deps.providers.auth.login(authConnection.providerId, {
+						signal: loginAbort.signal,
 						onAuth: ({ url, instructions }) => {
 							const safeUrl = sanitizeAuthUrl(url);
 							const safeInstructions = instructions ? sanitizeAuthText(instructions) : undefined;
@@ -338,7 +345,7 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 					await probeConnection();
 				} catch (error) {
 					const message = error instanceof Error ? error.message : String(error);
-					if (message !== "dismissed" && message !== "cancelled") {
+					if (!loginAbort.signal.aborted && message !== "dismissed" && message !== "cancelled") {
 						deps.notify("error", `connect ${connectionId}: ${message}`, `connect:${connectionId}`);
 					}
 				} finally {
