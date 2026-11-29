@@ -10,7 +10,7 @@ import {
 	TOOL_RESULT_NOTES_SEPARATOR,
 	toolResultNote,
 } from "../../core/reminder-framing.js";
-import { ToolNames } from "../../core/tool-names.js";
+import { isMcpToolName, ToolNames } from "../../core/tool-names.js";
 import { containsInstructionMarkers, INSTRUCTION_SHAPED_NOTE } from "../../core/untrusted-content.js";
 import type {
 	MiddlewareEffect,
@@ -86,6 +86,18 @@ export function buildToolHookInput(
 			metadata.validationExitCode = 0;
 	}
 	if (call.tool !== spec.name) metadata.requestedToolName = call.tool;
+	// The host files an MCP call names through its server's declared path and file arguments, resolved where the
+	// server runs, so an observer (board facts) knows what the call read or wrote without guessing from argument text.
+	if (hook === "after_tool" && isMcpToolName(spec.name) && spec.hostEffectCalls !== undefined) {
+		const files = spec
+			.hostEffectCalls(call.args ?? {})
+			.flatMap(({ call: effect }) =>
+				(effect.tool === ToolNames.Read || effect.tool === ToolNames.Write) && typeof effect.args?.path === "string"
+					? [{ access: effect.tool === ToolNames.Read ? "read" : "write", path: effect.args.path }]
+					: [],
+			);
+		if (files.length > 0) metadata.hostFiles = JSON.stringify(files);
+	}
 	if (result !== undefined) {
 		if (
 			hook === "after_tool" &&

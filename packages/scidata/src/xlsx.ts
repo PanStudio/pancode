@@ -28,8 +28,10 @@ import {
 
 /** The largest workbook file this reader opens. */
 export const XLSX_MAX_BYTES = 8 * 1024 * 1024;
-/** The most one member inflates to; a sheet past it is read up to there, shared strings are refused. */
+/** The most the sheet or the shared strings inflate to; a sheet past it is read up to there, shared strings are refused. */
 const MEMBER_MAX_BYTES = 64 * 1024 * 1024;
+/** The most the workbook, its relationships and its styles inflate to, read up to there: they only name parts and formats. */
+const PART_MAX_BYTES = 8 * 1024 * 1024;
 /** Columns tracked per row, as the CSV reader caps its own. */
 const COLUMN_TRACK_CAP = 1_000;
 const SAMPLE_TEXT_CAP = 512;
@@ -119,11 +121,12 @@ function zipMembers(buffer: Buffer): Map<string, ZipMember> {
 	return members;
 }
 
-/** A member's text, inflated up to MEMBER_MAX_BYTES; `truncated` when it holds more. */
+/** A member's text, inflated up to `ceiling` bytes; `truncated` when it holds more. */
 async function memberText(
 	buffer: Buffer,
 	member: ZipMember,
 	name: string,
+	ceiling: number,
 ): Promise<{ text: string; truncated: boolean }> {
 	if (member.flags & 0x1) fail(`${name} is encrypted`);
 	if (member.compressedSize === 0xffffffff || member.localOffset === 0xffffffff) fail(`${name} needs zip64`);
@@ -133,8 +136,8 @@ async function memberText(
 	const data = buffer.subarray(start, start + member.compressedSize);
 	if (data.length !== member.compressedSize) fail(`${name} runs past the end of the file`);
 	if (member.method === 0) {
-		const truncated = data.length > MEMBER_MAX_BYTES;
-		return { text: data.subarray(0, MEMBER_MAX_BYTES).toString("utf8"), truncated };
+		const truncated = data.length > ceiling;
+		return { text: data.subarray(0, ceiling).toString("utf8"), truncated };
 	}
 	if (member.method !== 8) fail(`${name} uses zip compression method ${member.method}`);
 	const { bytes, truncated } = await new Promise<{ bytes: Buffer; truncated: boolean }>((resolve, reject) => {
@@ -144,8 +147,8 @@ async function memberText(
 		let settled = false;
 		inflate.on("data", (chunk: Buffer) => {
 			if (settled) return;
-			if (size + chunk.length >= MEMBER_MAX_BYTES) {
-				chunks.push(chunk.subarray(0, MEMBER_MAX_BYTES - size));
+			if (size + chunk.length >= ceiling) {
+				chunks.push(chunk.subarray(0, ceiling - size));
 				settled = true;
 				inflate.destroy();
 				resolve({ bytes: Buffer.concat(chunks), truncated: true });
@@ -184,16 +187,71 @@ function unescapeXml(text: string): string {
 		.replace(OOXML_ESCAPE, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
 }
 
+const attributePatterns = new Map<string, RegExp>();
+
 function attribute(tag: string, name: string): string | undefined {
-	const match = new RegExp(`\\s${name}="([^"]*)"`, "u").exec(tag);
+	let pattern = attributePatterns.get(name);
+	if (pattern === undefined) {
+		pattern = new RegExp(`\\s${name}="([^"]*)"`, "u");
+		attributePatterns.set(name, pattern);
+	}
+	const match = pattern.exec(tag);
 	return match?.[1] === undefined ? undefined : unescapeXml(match[1]);
+}
+
+interface XmlElement {
+	attributes: string;
+	/** Undefined for a self-closing tag. */
+	body: string | undefined;
+	start: number;
+	end: number;
+}
+
+/**
+ * Each `name` element in document order, namespace prefix allowed. The workbook is untrusted, so the scan stays
+ * linear: attributes stop at the next `<`, and each closing tag is searched once from its opening tag. Backtracking
+ * patterns over the same input held the event loop for seconds on a kilobyte of unclosed tags.
+ */
+function* elements(xml: string, name: string): Generator<XmlElement> {
+	const open = new RegExp(`<(?:\\w+:)?${name}\\b([^<>]*?)(/?)>`, "gu");
+	const close = new RegExp(`</(?:\\w+:)?${name}>`, "gu");
+	// Once a tag is left unclosed no later one can close, but later self-closing tags still count.
+	let unclosed = false;
+	for (let tag = open.exec(xml); tag !== null; tag = open.exec(xml)) {
+		const attributes = tag[1] ?? "";
+		if (tag[2] === "/") {
+			yield { attributes, body: undefined, start: tag.index, end: open.lastIndex };
+			continue;
+		}
+		if (unclosed) continue;
+		close.lastIndex = open.lastIndex;
+		const end = close.exec(xml);
+		if (end === null) {
+			unclosed = true;
+			continue;
+		}
+		yield { attributes, body: xml.slice(open.lastIndex, end.index), start: tag.index, end: close.lastIndex };
+		open.lastIndex = close.lastIndex;
+	}
+}
+
+/** The body of the first `name` element that has one. */
+function firstBody(xml: string, name: string): string | undefined {
+	for (const element of elements(xml, name)) if (element.body !== undefined) return element.body;
+	return undefined;
 }
 
 /** The text of a rich or plain string item: its `<t>` runs, phonetic guides left out. */
 function itemText(xml: string): string {
-	const runs = xml.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/gu, "");
+	let runs = "";
+	let from = 0;
+	for (const guide of elements(xml, "rPh")) {
+		runs += xml.slice(from, guide.start);
+		from = guide.end;
+	}
+	runs += xml.slice(from);
 	let text = "";
-	for (const match of runs.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?t>/gu)) text += match[1] ?? "";
+	for (const run of elements(runs, "t")) text += run.body ?? "";
 	return unescapeXml(text);
 }
 
@@ -205,7 +263,7 @@ function isDateFormat(code: string): boolean {
 	const bare = code
 		.replace(/"[^"]*"/gu, "")
 		.replace(/\\./gu, "")
-		.replace(/\[(?!h\]|m\]|s\])[^\]]*\]/giu, "");
+		.replace(/\[(?!h\]|m\]|s\])[^[\]]*\]/giu, "");
 	return /[dmyhs]/iu.test(bare) && !/^general$/iu.test(bare.trim());
 }
 
@@ -213,14 +271,13 @@ function isDateFormat(code: string): boolean {
 function dateStyles(styles: string | null): boolean[] {
 	if (styles === null) return [];
 	const custom = new Map<number, string>();
-	for (const match of styles.matchAll(/<(?:\w+:)?numFmt\b[^>]*\/?>/gu)) {
-		const id = Number(attribute(match[0], "numFmtId"));
-		const code = attribute(match[0], "formatCode");
+	for (const format of elements(styles, "numFmt")) {
+		const id = Number(attribute(format.attributes, "numFmtId"));
+		const code = attribute(format.attributes, "formatCode");
 		if (Number.isInteger(id) && code !== undefined) custom.set(id, code);
 	}
-	const xfs = /<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/u.exec(styles)?.[1] ?? "";
-	return [...xfs.matchAll(/<(?:\w+:)?xf\b[^>]*\/?>/gu)].map((match) => {
-		const id = Number(attribute(match[0], "numFmtId") ?? "0");
+	return [...elements(firstBody(styles, "cellXfs") ?? "", "xf")].map((xf) => {
+		const id = Number(attribute(xf.attributes, "numFmtId") ?? "0");
 		const code = custom.get(id);
 		return code !== undefined ? isDateFormat(code) : DATE_FORMAT_IDS.has(id);
 	});
@@ -253,14 +310,14 @@ interface Cell {
 
 function cellOf(attributes: string, body: string, shared: readonly string[], dates: readonly boolean[]): Cell {
 	const type = attribute(attributes, "t") ?? "n";
-	const value = /<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/u.exec(body)?.[1];
+	const value = firstBody(body, "v");
 	switch (type) {
 		case "s": {
 			const text = shared[Number(value)] ?? "";
 			return { text, cls: classifyText(text), dateSerial: false };
 		}
 		case "inlineStr": {
-			const text = itemText(/<(?:\w+:)?is>([\s\S]*?)<\/(?:\w+:)?is>/u.exec(body)?.[1] ?? "");
+			const text = itemText(firstBody(body, "is") ?? "");
 			return { text, cls: classifyText(text), dateSerial: false };
 		}
 		case "str":
@@ -289,8 +346,8 @@ function classifyText(text: string): CellClass {
 	return classifyCell(text) === "sentinel" ? "sentinel" : "string";
 }
 
-/** Rows and shared strings parsed between yields, so a large sheet never holds the caller's event loop for long. */
-const STEP_ROWS = 1_000;
+/** Cells and shared strings handled between yields, so a large sheet never holds the caller's event loop for long. */
+const STEP_CELLS = 20_000;
 const STEP_STRINGS = 5_000;
 
 async function breathe(signal: AbortSignal | undefined): Promise<void> {
@@ -309,39 +366,42 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 		});
 	const buffer = await readFile(path);
 	const members = zipMembers(buffer);
-	const text = async (name: string): Promise<{ text: string; truncated: boolean } | null> => {
+	const text = async (name: string, ceiling = PART_MAX_BYTES): Promise<{ text: string; truncated: boolean } | null> => {
 		const member = members.get(name);
-		return member === undefined ? null : memberText(buffer, member, name);
+		return member === undefined ? null : memberText(buffer, member, name, ceiling);
 	};
 	const workbook = await text("xl/workbook.xml");
 	if (workbook === null) fail("not an xlsx workbook: no xl/workbook.xml");
-	const sheets = [...workbook.text.matchAll(/<(?:\w+:)?sheet\b[^>]*\/?>/gu)].map((match) => ({
-		name: attribute(match[0], "name") ?? "",
-		id: attribute(match[0], "r:id"),
+	const sheets = [...elements(workbook.text, "sheet")].map((sheet) => ({
+		name: attribute(sheet.attributes, "name") ?? "",
+		id: attribute(sheet.attributes, "r:id"),
 	}));
 	const first = sheets[0];
 	if (first === undefined) fail("the workbook holds no sheet");
 	const rels = (await text("xl/_rels/workbook.xml.rels"))?.text ?? "";
-	const relationships = [...rels.matchAll(/<Relationship\b[^>]*\/?>/gu)].map((match) => ({
-		id: attribute(match[0], "Id"),
-		type: attribute(match[0], "Type") ?? "",
-		target: attribute(match[0], "Target") ?? "",
+	const relationships = [...elements(rels, "Relationship")].map((relationship) => ({
+		id: attribute(relationship.attributes, "Id"),
+		type: attribute(relationship.attributes, "Type") ?? "",
+		target: attribute(relationship.attributes, "Target") ?? "",
 	}));
 	const sheetTarget = relationships.find((relationship) => relationship.id === first.id)?.target;
 	const sheetPath = sheetTarget === undefined ? "xl/worksheets/sheet1.xml" : packagePath(sheetTarget);
 	const sharedTarget = relationships.find((relationship) => relationship.type.endsWith("/sharedStrings"))?.target;
 	const stylesTarget = relationships.find((relationship) => relationship.type.endsWith("/styles"))?.target;
-	const sharedXml = await text(sharedTarget === undefined ? "xl/sharedStrings.xml" : packagePath(sharedTarget));
+	const sharedXml = await text(
+		sharedTarget === undefined ? "xl/sharedStrings.xml" : packagePath(sharedTarget),
+		MEMBER_MAX_BYTES,
+	);
 	if (sharedXml?.truncated) fail(`the shared strings inflate past ${MEMBER_MAX_BYTES / (1024 * 1024)} MiB`);
 	const shared: string[] = [];
-	for (const match of (sharedXml?.text ?? "").matchAll(/<(?:\w+:)?si>([\s\S]*?)<\/(?:\w+:)?si>|<(?:\w+:)?si\/>/gu)) {
+	for (const item of elements(sharedXml?.text ?? "", "si")) {
 		if (shared.length % STEP_STRINGS === 0) await breathe(options.signal);
-		shared.push(itemText(match[1] ?? ""));
+		shared.push(itemText(item.body ?? ""));
 	}
 	const dates = dateStyles(
 		(await text(stylesTarget === undefined ? "xl/styles.xml" : packagePath(stylesTarget)))?.text ?? null,
 	);
-	const sheet = await text(sheetPath);
+	const sheet = await text(sheetPath, MEMBER_MAX_BYTES);
 	if (sheet === null) fail(`the workbook names ${sheetPath} for its first sheet, which it does not hold`);
 	// A cut sheet is read up to its last whole row; a cut opening tag left at the end matches no row.
 	const data = sheet.truncated ? sheet.text.slice(0, sheet.text.lastIndexOf("row>") + "row>".length) : sheet.text;
@@ -377,17 +437,26 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : cap(cell.text))));
 		rowsScanned += 1;
 	};
+	let work = 0;
+	/** Whether a step of cells has been handled since the last yield, counting `units` more. */
+	const due = (units: number): boolean => {
+		work += units;
+		if (work < STEP_CELLS) return false;
+		work = 0;
+		return true;
+	};
 	let headerRead = false;
-	for (const row of data.matchAll(/<(?:\w+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/gu)) {
-		if (rowsScanned % STEP_ROWS === 0) await breathe(options.signal);
-		const number = Number(attribute(row[1] ?? "", "r") ?? expected);
+	for (const row of elements(data, "row")) {
+		if (due(width + 1)) await breathe(options.signal);
+		const number = Number(attribute(row.attributes, "r") ?? expected);
 		const cells: Array<Cell | undefined> = [];
 		let next = 0;
-		for (const match of (row[2] ?? "").matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/gu)) {
-			const column = columnOf(attribute(match[1] ?? "", "r")) ?? next;
+		for (const cell of elements(row.body ?? "", "c")) {
+			if (due(1)) await breathe(options.signal);
+			const column = columnOf(attribute(cell.attributes, "r")) ?? next;
 			next = column + 1;
 			if (column >= COLUMN_TRACK_CAP) continue;
-			cells[column] = cellOf(match[1] ?? "", match[2] ?? "", shared, dates);
+			cells[column] = cellOf(cell.attributes, cell.body ?? "", shared, dates);
 		}
 		if (!headerRead) {
 			headerRead = true;
@@ -402,7 +471,10 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 			}
 		}
 		// Rows the sheet leaves out between two it holds are blank rows.
-		for (let gap = expected; gap < number && rowsScanned < maxRows; gap += 1) record([]);
+		for (let gap = expected; gap < number && rowsScanned < maxRows; gap += 1) {
+			record([]);
+			if (due(width)) await breathe(options.signal);
+		}
 		expected = number + 1;
 		if (rowsScanned >= maxRows) {
 			stopped = true;
