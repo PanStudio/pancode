@@ -66,6 +66,8 @@ const ENV_ALLOWLIST = [
 	"WINDIR",
 	"COMSPEC",
 	"PATHEXT",
+	"PYTHONUTF8",
+	"PYTHONIOENCODING",
 ] as const;
 
 export interface SafeCommandResult {
@@ -434,15 +436,44 @@ export function createProcessGroupCleanup(hooks: ProcessGroupCleanupHooks): Proc
 	};
 }
 
+function hasNonEmptyEnvKey(env: NodeJS.ProcessEnv, name: string): boolean {
+	const upper = name.toUpperCase();
+	return Object.keys(env).some((key) => {
+		if (key.toUpperCase() !== upper) return false;
+		const value = env[key];
+		return typeof value === "string" && value.length > 0;
+	});
+}
+
+/**
+ * Piped Windows Python defaults to the ANSI codepage (cp1252/cp1253) while PanCode decodes child
+ * stdout/stderr as UTF-8, crashing non-ASCII output. Enable UTF-8 mode unless the operator set an override.
+ */
+export function applyWin32PythonUtf8(
+	env: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+	if (platform !== "win32") return env;
+	if (hasNonEmptyEnvKey(env, "PYTHONUTF8") || hasNonEmptyEnvKey(env, "PYTHONIOENCODING")) return env;
+	return { ...env, PYTHONUTF8: "1" };
+}
+
 export function buildSafeToolEnv(
 	extra: Record<string, string> = {},
 	source: NodeJS.ProcessEnv = process.env,
 	base?: NodeJS.ProcessEnv,
+	platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...base };
 	if (base === undefined)
 		for (const key of ENV_ALLOWLIST) {
-			const value = source[key];
+			const direct = source[key];
+			const value =
+				direct !== undefined
+					? direct
+					: platform === "win32"
+						? source[Object.keys(source).find((candidate) => candidate.toUpperCase() === key.toUpperCase()) ?? ""]
+						: undefined;
 			if (value !== undefined) env[key] = value;
 		}
 	for (const [key, value] of Object.entries(extra)) {
@@ -453,7 +484,7 @@ export function buildSafeToolEnv(
 	// Applied after the caller's keys so a run_script `env` or an MCP server's
 	// config cannot set BASH_ENV past the script admission read, nor lift the
 	// autonomy ceiling or contained-yolo pin a bash command would carry.
-	return applyToolEnvControls(env);
+	return applyToolEnvControls(applyWin32PythonUtf8(env, platform));
 }
 
 interface LaunchDetachedOptions {

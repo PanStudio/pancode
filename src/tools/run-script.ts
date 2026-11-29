@@ -38,7 +38,7 @@ import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-re
 import type { StoreBackend } from "../domains/store/backend.js";
 import { StringEnum } from "../engine/ai.js";
 import { CommandOutputMask, maskCommandOutput } from "../lib/output-mask/output-mask.js";
-import { findExecutableOnPath } from "../lib/programs/resolve.js";
+import { findExecutableOnPath, resolvePython3Command } from "../lib/programs/resolve.js";
 import { isSecretArgKey } from "../lib/secrets/redaction.js";
 import type { ToolSurface } from "./lazy-tool.js";
 import { runScriptCwd } from "./path-utils.js";
@@ -344,8 +344,15 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 		);
 	}
 	const interpreter = interpreterArg;
-	const interpreterPath = findExecutableOnPath(interpreter);
-	if (interpreterPath === null) return invalid(`interpreter '${interpreter}' was not found on PATH`);
+	const resolvedInterpreter =
+		interpreter === "python3"
+			? resolvePython3Command()
+			: (() => {
+					const found = findExecutableOnPath(interpreter);
+					return found === null ? null : { file: found, prefixArgs: [] };
+				})();
+	if (resolvedInterpreter === null) return invalid(`interpreter '${interpreter}' was not found on PATH`);
+	const interpreterPath = resolvedInterpreter.file;
 
 	const scriptArg = typeof args.script === "string" ? args.script.trim() : "";
 	if (scriptArg.length === 0) return invalid("missing script argument");
@@ -383,11 +390,11 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 	if (typeof scriptArgs === "string") return invalid(scriptArgs);
 	let interpreterArgs: string[];
 	if (args.interpreter_args === undefined || args.interpreter_args === null) {
-		interpreterArgs = [...RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS[interpreter]];
+		interpreterArgs = [...resolvedInterpreter.prefixArgs, ...RUN_SCRIPT_DEFAULT_INTERPRETER_ARGS[interpreter]];
 	} else {
 		const explicit = validateArgVector(args.interpreter_args, "interpreter_args");
 		if (typeof explicit === "string") return invalid(explicit);
-		interpreterArgs = explicit;
+		interpreterArgs = [...resolvedInterpreter.prefixArgs, ...explicit];
 	}
 
 	const cwdArg = runScriptCwd(args.cwd);

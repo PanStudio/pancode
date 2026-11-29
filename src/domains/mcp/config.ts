@@ -650,30 +650,42 @@ function resolveCwd(raw: string | null, scope: McpServerScope, root: string, loc
 	return { cwd: real, cwdRoot: realRoot };
 }
 
-const PLUGIN_VARIABLE = /\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}/gu;
-const PLUGIN_ENV_KEYS = new Set(["PLUGIN_ROOT", "PLUGIN_DATA"]);
-const NAMES_PLUGIN_VARIABLE = /\$\{PLUGIN_(?:ROOT|DATA)\}/u;
-const ANCHORED_PLUGIN_CWD = /^\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}(?:\/(.*))?$/su;
+const PLUGIN_VARIABLE = /\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}/gu;
+const PLUGIN_ENV_KEYS = new Set(["PLUGIN_ROOT", "PLUGIN_DATA", "WORKSPACE_ROOT"]);
+const NAMES_PLUGIN_VARIABLE = /\$\{(?:PLUGIN_(?:ROOT|DATA)|WORKSPACE_ROOT)\}/u;
+const ANCHORED_PLUGIN_CWD = /^\$\{(PLUGIN_ROOT|PLUGIN_DATA|WORKSPACE_ROOT)\}(?:\/(.*))?$/su;
 
-/** `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` replaced in one pass; any other `${...}` text stays as written. */
-function expandPluginVariables(value: string, root: string, dataDir: string): string {
-	return value.replace(PLUGIN_VARIABLE, (_match, name: string) => (name === "PLUGIN_ROOT" ? root : dataDir));
+/** `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` and `${WORKSPACE_ROOT}` replaced in one pass; any other `${...}` stays as written. */
+function expandPluginVariables(value: string, root: string, dataDir: string, workspaceRoot: string): string {
+	return value.replace(PLUGIN_VARIABLE, (_match, name: string) =>
+		name === "PLUGIN_ROOT" ? root : name === "PLUGIN_DATA" ? dataDir : workspaceRoot,
+	);
 }
 
 /**
- * A plugin server's cwd: relative to the plugin root, or `${PLUGIN_ROOT}` or
- * `${PLUGIN_DATA}` alone or followed by a relative path that stays inside that
- * directory. The data directory is created at launch, so a cwd under it is
- * resolved here only by its text; the spawn checks the real path.
+ * A plugin server's cwd: relative to the plugin root, or `${PLUGIN_ROOT}`,
+ * `${PLUGIN_DATA}` or `${WORKSPACE_ROOT}` alone or followed by a relative path
+ * that stays inside that directory. The data directory is created at launch,
+ * so a cwd under it is resolved here only by its text; the spawn checks the
+ * real path.
  */
-function resolvePluginCwd(raw: string | null, root: string, dataDir: string, location: string): ResolvedCwd | Error {
+function resolvePluginCwd(
+	raw: string | null,
+	root: string,
+	dataDir: string,
+	workspaceRoot: string,
+	location: string,
+): ResolvedCwd | Error {
 	const refused = cwdTextRefusal(raw, location);
 	if (refused !== null) return refused;
 	const anchored = raw === null ? null : ANCHORED_PLUGIN_CWD.exec(raw);
 	const rest = anchored === null ? raw : anchored[2] !== undefined && anchored[2].length > 0 ? anchored[2] : null;
 	if (rest !== null && NAMES_PLUGIN_VARIABLE.test(rest)) {
-		return new Error(`${location} may name \${PLUGIN_ROOT} or \${PLUGIN_DATA} only at its start: '${raw}'`);
+		return new Error(
+			`${location} may name \${PLUGIN_ROOT}, \${PLUGIN_DATA} or \${WORKSPACE_ROOT} only at its start: '${raw}'`,
+		);
 	}
+	if (anchored?.[1] === "WORKSPACE_ROOT") return resolveCwd(rest, "project", workspaceRoot, location);
 	if (anchored?.[1] !== "PLUGIN_DATA") return resolveCwd(rest, "plugin", root, location);
 	if (rest !== null && (path.isAbsolute(rest) || path.win32.isAbsolute(rest))) {
 		return new Error(`${location} escapes the plugin data directory: '${raw}'`);
@@ -1279,11 +1291,13 @@ function loadFile(filePath: string, scope: McpServerScope, root: string): McpCon
  * environment; the declaration digest covers them (variable names, never
  * values), so the operator's trust names what it approved.
  * Each server keeps the id it declares and runs in the plugin root unless its
- * cwd names another directory there or in the plugin's data directory.
- * `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expand in args, env values and cwd,
- * never in command, and the process gets both as environment variables; the
- * digest covers the text as written, so it does not depend on where the
- * plugin is installed. A server of type `http` (or `streamable-http`) is reached at its `url`, and its
+ * cwd names another directory there, in the plugin's data directory, or in the
+ * session's workspace root.
+ * `${PLUGIN_ROOT}`, `${PLUGIN_DATA}` and `${WORKSPACE_ROOT}` expand in args,
+ * env values and cwd, never in command, and the process gets all three as
+ * environment variables; the digest covers the text as written, so it does not
+ * depend on where the plugin is installed or which workspace opened it. A
+ * server of type `http` (or `streamable-http`) is reached at its `url`, and its
  * `headers` name stored credential keys as in mcp.yaml. The 2024 HTTP+SSE
  * transport (`sse`) and any other type are reported and skipped; a malformed
  * file contributes nothing (fail closed).
@@ -1293,10 +1307,18 @@ export function loadPluginMcpFile(plugin: {
 	scope: "user" | "project";
 	rootPath: string;
 	contentDigest: string;
+	workspaceRoot?: string;
 	core?: boolean;
 }): McpConfigLoadResult {
 	const filePath = path.join(plugin.rootPath, MCP_PLUGIN_CONFIG_FILENAME);
 	const dataDir = pluginDataDir(plugin.scope, plugin.rootPath);
+	const rawWorkspaceRoot = plugin.workspaceRoot ?? plugin.rootPath;
+	let workspaceRoot = path.resolve(rawWorkspaceRoot);
+	try {
+		workspaceRoot = realpathSync(workspaceRoot);
+	} catch {
+		// Unresolvable workspace path falls back to resolved text; resolvePluginCwd enforces directory checks when used as cwd.
+	}
 	const diagnostic = (message: string): McpConfigDiagnostic => ({ scope: "plugin", path: filePath, message });
 	const read = readBoundedFileText(filePath, MCP_CONFIG_CAPS.fileBytes);
 	if (!read.ok) return { servers: [], diagnostics: read.reason === "missing" ? [] : [diagnostic(read.message)] };
@@ -1376,7 +1398,7 @@ export function loadPluginMcpFile(plugin: {
 				servers: [],
 				diagnostics: [diagnostic(`${location}.env.${reserved} is set by PanCode for every plugin server; remove it`)],
 			};
-		const resolved = resolvePluginCwd(declaredCwd, plugin.rootPath, dataDir, `${location}.cwd`);
+		const resolved = resolvePluginCwd(declaredCwd, plugin.rootPath, dataDir, workspaceRoot, `${location}.cwd`);
 		if (resolved instanceof Error) return { servers: [], diagnostics: [diagnostic(resolved.message)] };
 		const shared = {
 			id: fields.id,
@@ -1398,7 +1420,7 @@ export function loadPluginMcpFile(plugin: {
 				...(plugin.core === true ? { core: true as const } : {}),
 			},
 		};
-		const expand = (value: string): string => expandPluginVariables(value, plugin.rootPath, dataDir);
+		const expand = (value: string): string => expandPluginVariables(value, plugin.rootPath, dataDir, workspaceRoot);
 		servers.push(
 			"url" in fields
 				? { ...shared, url: fields.url, headers: fields.headers }
@@ -1410,6 +1432,7 @@ export function loadPluginMcpFile(plugin: {
 							...Object.fromEntries(Object.entries(fields.env).map(([key, value]) => [key, expand(value)])),
 							PLUGIN_ROOT: plugin.rootPath,
 							PLUGIN_DATA: dataDir,
+							WORKSPACE_ROOT: workspaceRoot,
 						},
 						...(envVars.length > 0 ? { envVars } : {}),
 					},
@@ -1491,6 +1514,13 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 		);
 		return corePins.get(name);
 	};
+	const workspaceRoot = pancodeProjectRoot(
+		cwd,
+		path.join("plugins", "state.json"),
+		"settings.yaml",
+		"safety.yaml",
+		"mcp.yaml",
+	);
 	for (const item of installed) {
 		if (!item.loadable || item.provenance === undefined) continue;
 		if (item.trust === "foreign" && !trustImports) {
@@ -1506,6 +1536,7 @@ function loadPluginServers(cwd: string): McpConfigLoadResult {
 			scope: item.scope,
 			rootPath: item.provenance.canonicalRoot,
 			contentDigest: item.provenance.contentDigest,
+			workspaceRoot,
 			core:
 				item.kind === "plugin" &&
 				item.trust === "trusted" &&

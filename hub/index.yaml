@@ -10,9 +10,10 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: cdb54fc5b1b62db769a874a9d94613065d6f2585fb27e0610d5f2f446fdf473d
+    sha256: 5679df818c7fd4d6f4658e6f9bccda665c6c1eadd04f9f6dd534217f0d1f9438
     license: LicenseRef-PanCode-1.0
     tier: core
+    mcpDigest: 24dfa30b0359f2ba2fa8f5dd4ccc9fdbcd4fde56e5d33210c3d1265019e8ecfc
     provides:
       - kind: skill
         name: chart-check
@@ -20,6 +21,12 @@ entries:
           the table behind the chart first, pick the chart that fits the
           question and the grain, label it with units, save it under out/, and
           check it against the totals, the Tableau view and two…"
+      - kind: skill
+        name: cohort-retention
+        description: Builds New vs Returning customer counts and acquisition cohort
+          retention tables from transaction CSVs, enforcing distinct-customer
+          grain, Table-Across denominators, and left-censoring checks. Not for
+          customer value concentration or RFM segments; use…
       - kind: skill
         name: customer-clustering
         description: "Segments customers with k-means for a non-programmer: one row per
@@ -45,17 +52,41 @@ entries:
           groupby, pivot tables, joins with returns and managers, percent of
           total, running totals, aggregate margins and order-value…"
       - kind: skill
+        name: pareto-rfm
+        description: Computes Profit and Sales Pareto (80/20) concentration curves and
+          Recency-Frequency-Monetary (RFM) customer segments from transaction
+          CSVs, guarding distinct-order Frequency and negative-profit Pareto
+          overshoot. Not for cohort retention tables; use…
+      - kind: skill
         name: project-notebook
         description: "Helps a business student build the course project notebook
           (deliverable B): one question, the data and its grain, the method, the
           result, an independent check, the interpretation and its limits, plus
           the prompt appendix (which prompts were used, what the…"
       - kind: skill
+        name: sql-excel
+        description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP
+          tools instead of pandas: ad-hoc SQL queries over local CSVs without
+          writing a script, or reading and writing formatted .xlsx workbooks
+          with formulas, charts, or PivotTables. Not for…"
+      - kind: skill
+        name: tableau-calcs
+        description: Translates Tableau FIXED/INCLUDE/EXCLUDE LOD expressions, Running
+          Totals, Percent of Total, Moving Average, YoY Growth, LOOKUP/FIRST,
+          and Table Across vs Table Down calculations into exact pandas code and
+          reconciles the result. Not for raw export grain…
+      - kind: skill
         name: tableau-reconcile
         description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
           the classroom's data/orders.csv, returns.csv and managers.csv, reads
           Tableau's CSV and Excel exports (UTF-16, tabs, euro signs, decimal
           commas, Grand Total rows, wide crosstabs), and…
+      - kind: skill
+        name: time-series-forecast
+        description: Builds a completed monthly series from transaction CSVs, checks
+          moving-average smoothing and seasonal decomposition, and evaluates
+          Holt-Winters / ETS with 95% prediction intervals on a chronological
+          holdout against a seasonal-naive baseline and a linear…
   - kind: skill
     publisher: pancode
     name: architecture
