@@ -350,3 +350,12 @@ the session prompt snapshot. They identify the process environment, not a verifi
 person or the remote inference server. They are sent to the selected model as
 prompt context; configure does not persist a new personal profile or machine field.
 A new session on another machine captures that machine’s identity.
+
+When the working directory is a Python project, the same fragment, and a
+worker's `# Workspace` message ahead of its top-level listing, carries one line
+naming how to run Python there ([project-python.ts](../../src/core/project-python.ts)):
+`uv run python ...` and `uv run <tool>` when `pyproject.toml` and `uv.lock` are
+present, else the project's `.venv` interpreter (`.venv/bin/python`, or
+`.venv\Scripts\python.exe` on Windows). Bare `python3` and `pip install`
+miss the project's packages, so the model is told before it reaches for them.
+Neither case adds a line to a directory without a project environment.
