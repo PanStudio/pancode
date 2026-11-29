@@ -67,11 +67,25 @@ export interface BoardFactsDeps {
 	now?: () => number;
 	/** The store file for a session; defaults to `board-facts.json` beside its transcript. */
 	storeFile?: (sessionId: string) => string | null;
+	/** Called after a pass wrote a session's store, so a board shows that turn's facts rather than the turn before's. */
+	onStored?: (sessionId: string) => void;
 }
 
 export interface BoardFactsRegistration extends MiddlewareHookRegistration {
 	/** Settles once the passes turn ends started have written the store. */
 	whenIdle(): Promise<void>;
+}
+
+/** `folder` and each folder above it up to `root`, nearest first; only `folder` when it is outside `root`. */
+function foldersUpTo(folder: string, root: string): string[] {
+	const folders = [folder];
+	if (relativeWithin(folder, root) === null) return folders;
+	let at = folder;
+	while (at !== root && dirname(at) !== at) {
+		at = dirname(at);
+		folders.push(at);
+	}
+	return folders;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -192,12 +206,18 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 	 * The datasets a run read: the paths its command names, and those its scripts or notebooks name, each resolved
 	 * against where it ran, then the script's own folder. Notebooks already read for figures are not read again.
 	 */
-	const touchRunDatasets = async (turn: TurnFacts, notebooks: ReadonlyMap<string, NotebookCells | null>) => {
+	const touchRunDatasets = async (
+		turn: TurnFacts,
+		notebooks: ReadonlyMap<string, NotebookCells | null>,
+		root: string,
+	) => {
 		for (const run of turn.runs) {
 			for (const named of run.named) if (await exists(named)) touch(turn, named, "read");
 			for (const file of run.files) {
+				// A path a script builds from its project root (`ROOT / "data" / ...`) resolves from a folder above it.
+				const bases = [run.cwd, ...foldersUpTo(dirname(file), root)];
 				for (const named of await datasetPathsNamedIn(file, notebooks.get(file))) {
-					for (const candidate of [resolve(run.cwd, named), resolve(dirname(file), named)]) {
+					for (const candidate of bases.map((base) => resolve(base, named))) {
 						if (!(await exists(candidate))) continue;
 						touch(turn, candidate, "read");
 						break;
@@ -296,7 +316,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 					});
 			} else if (hasExtension(changed.path, DATASET_EXTENSIONS)) touch(turn, changed.path, "written");
 		}
-		await touchRunDatasets(turn, notebooks);
+		await touchRunDatasets(turn, notebooks, root);
 		const datasets: BoardDataset[] = [];
 		for (const [index, [path, kinds]] of [...turn.touches].entries()) {
 			const outcome = index < PROFILES_PER_TURN ? await profileDataset(path) : null;
@@ -322,6 +342,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			datasets: mergeDatasets(store.datasets, datasets),
 			...(lastQuery !== undefined ? { lastQuery } : {}),
 		});
+		deps.onStored?.(turn.sessionId);
 	};
 
 	return {

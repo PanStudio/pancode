@@ -299,7 +299,12 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		}),
 	);
 	// The board's Chart and Data views read what this records; it emits no effects and never holds a turn.
-	middlewareRegistrar.registerHook(createBoardFactsRegistration({ cwd: () => process.cwd() }));
+	middlewareRegistrar.registerHook(
+		createBoardFactsRegistration({
+			cwd: () => process.cwd(),
+			onStored: (sessionId) => bus.publish("board.facts_stored", { sessionId }),
+		}),
+	);
 	// `run --verify` checks the last finish decision credited to the agent's own run after its last edit.
 	const runVerifyChecks = options.headless?.verify?.checks ?? [];
 	let creditedRunChecks: ReadonlySet<string> = new Set();
