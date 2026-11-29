@@ -203,8 +203,17 @@ export function detectProjectProfile(cwd: string): ProjectTypeProfile {
 }
 
 /** `detectProjectType` with the workspace enumerated off the event loop. */
-export async function detectProjectTypeAsync(cwd: string): Promise<ProjectType> {
-	return profileFromFiles(cwd, await enumerateWorkspaceFilesAsync(cwd)).projectType;
+export async function detectProjectTypeAsync(cwd: string, options?: { skipGit?: boolean }): Promise<ProjectType> {
+	return profileFromFiles(
+		cwd,
+		await enumerateWorkspaceFilesAsync(
+			cwd,
+			undefined,
+			undefined,
+			undefined,
+			options?.skipGit ? { skipGit: true } : undefined,
+		),
+	).projectType;
 }
 
 function profileFromFiles(cwd: string, files: ReadonlyArray<string>): ProjectTypeProfile {

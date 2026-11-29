@@ -59,7 +59,7 @@ import {
 	untrackedPaths,
 	untrackedState,
 } from "./worktree-commit.js";
-import { git, gitBytes, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, gitAsync, gitBytes, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { mergeWorktreeBranch } from "./worktree-merge.js";
 import { diskWorktreeParent } from "./worktree-root.js";
 
@@ -168,6 +168,14 @@ function validateRunId(runId: string): void {
 export function gitCheckoutRoot(cwd: string): string | null {
 	try {
 		return realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]));
+	} catch {
+		return null;
+	}
+}
+
+export async function gitCheckoutRootAsync(cwd: string): Promise<string | null> {
+	try {
+		return realpathSync(await gitAsync(cwd, ["rev-parse", "--show-toplevel"]));
 	} catch {
 		return null;
 	}

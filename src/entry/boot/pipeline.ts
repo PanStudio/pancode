@@ -272,6 +272,9 @@ async function initBootPreamble(options: BootOptions, wrapText: typeof wrapTextW
 	}
 	timer.mark("install check");
 
+	// A headless run's first prompt and ACP's session/new autonomyPosture both read the sandbox probe right after boot;
+	// starting it here overlaps the bwrap probe with domain loading so neither blocks synchronously.
+	if (options.headless || options.acp !== undefined) void prewarmSandboxAvailability();
 	// A hard-killed coordinator leaves compete groups and task worktrees behind.
 	// Their recovery starts once the first frame is up; dispatch holds its ledger
 	// scan and every admission until it settles.
@@ -737,8 +740,6 @@ async function runBootRuntime(
 	cells.getCurrentSettings = settings.getCurrentSettings;
 	cells.effectiveSettingsForDispatch = settings.getCurrentSettings;
 	void startLoginEnvCapture(); // after getCurrentSettings: building the capture's env reads unattendedYolo
-	// A run's first prompt reads the sandbox probe right after boot; its two bwrap launches run beside the boot work.
-	if (options.headless) void prewarmSandboxAvailability();
 	settings.startSessionSettings((hook) => termination.onDrain(hook));
 
 	const systemOneBoot = buildBootSystemOne({

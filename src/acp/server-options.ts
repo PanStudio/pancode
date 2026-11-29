@@ -320,7 +320,7 @@ export interface PancodeAcpServerOptions {
 	 * session responses and on `session_info_update` when they change. Absent
 	 * means the capability is not announced and no workspace view is sent.
 	 */
-	workspace?: (cwd: string) => Promise<WorkspaceSnapshot>;
+	workspace?: (cwd: string, options?: { reuse?: boolean }) => Promise<WorkspaceSnapshot>;
 	/**
 	 * The `/view` overlay's provider inputs for the bound session, read for
 	 * `_pancode/artifacts/*`. Absent means both methods are not announced
