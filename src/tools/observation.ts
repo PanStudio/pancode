@@ -160,23 +160,13 @@ export interface ObservationReservation {
 	 * marks the pool spent, so it rolls at the next tool batch while the turn runs on (CLI-P42).
 	 */
 	roll?: () => void;
-	/**
-	 * A headless run's tracker for this call (CLI-P42): told when the call returns and when that drains the pool. On an
-	 * exhausted reservation it is present only when it did the rolling, and it counts that tool call's refusals.
-	 */
+	/** A headless run's tracker for a granted call (CLI-P42): told when the call returns and when that drains the pool. */
 	poolEvent?: (event: ObservationPoolEvent) => void;
 	/** The model response this call belongs to (`ToolInvokeOptions.correlationId`); its siblings share one refusal count. */
 	batch?: string;
 	/** The model tool call this belongs to (`ToolInvokeOptions.observationCall`), shared by a gateway chain's steps. */
 	call?: object;
 }
-
-/**
- * Refusals per headless tool call (CLI-P42). Each model tool call gets its own pool tracker, which a gateway chain passes
- * to every step it runs in turn, so a chain's sequential refusals escalate as one call's would; parallel siblings each
- * hold their own and are refused once.
- */
-const callRefusals = new WeakMap<(event: ObservationPoolEvent) => void, number>();
 
 // A `next` continuation is a compact call fragment (`limit=200`, `offset=451`).
 // A tool that folds an input argument into it (`mode=path query=<arg>`) can grow
@@ -434,7 +424,6 @@ export function reserveObservation(
 			settled: false,
 			...bound,
 			...(roll === undefined ? {} : { roll }),
-			...(pooled ? { poolEvent } : {}),
 			...(batch === undefined ? {} : { batch }),
 			...(call === undefined ? {} : { call }),
 		};
@@ -630,12 +619,6 @@ function bumpExhaustedStreak(
 	return { streak: state.exhaustedStreak, batchRefusals: state.batchRefusals, unit };
 }
 
-function bumpCallRefusals(poolEvent: (event: ObservationPoolEvent) => void): number {
-	const count = (callRefusals.get(poolEvent) ?? 0) + 1;
-	callRefusals.set(poolEvent, count);
-	return count;
-}
-
 /**
  * Structured result for a call that found the turn pool already spent.
  * `subject` names what the call was about (a path, a pattern); `hint` names
@@ -657,17 +640,13 @@ export function observationBudgetExhausted(input: {
 }): ToolResult {
 	const { tool, unit, reservation, subject, hint } = input;
 	const spent = `${poolSpent(reservation)} of ${formatSize(reservation.limitBytes)}${templateBound(reservation)}`;
-	// A continuation follows: the turn rolls at this batch's tool boundary and the next turn has a fresh pool, so
-	// the model is told the call waits for it instead of being asked to re-plan or summarize (XR-6).
+	// A rolling pool refills at this batch's tool boundary (XR-6) or at the run's next tool batch (CLI-P42), so the model
+	// is told the call waits for it, never asked to re-plan: a refusal there cannot repeat within one pool.
 	const rolled = reservation.roll !== undefined;
 	reservation.roll?.();
 	const counted = !rolled
 		? bumpExhaustedStreak(reservation.key, reservation.batch, reservation.call)
-		: {
-				streak: reservation.poolEvent !== undefined ? bumpCallRefusals(reservation.poolEvent) : 1,
-				batchRefusals: 1,
-				unit: "call" as const,
-			};
+		: { streak: 1, batchRefusals: 1, unit: "call" as const };
 	const { streak, batchRefusals } = counted;
 	// A worker's pool is its run's, so no later turn refills it (DESIGN 4.5).
 	const scope = reservation.key?.startsWith("run:") === true ? "this run" : "this turn";
@@ -804,8 +783,6 @@ function jsonStubBudgetNote(reservation: ObservationReservation): string {
 export function reportPoolDelivery(reservation: ObservationReservation): void {
 	const poolEvent = reservation.poolEvent;
 	if (poolEvent === undefined || reservation.exhausted) return;
-	// A call that got its result breaks the run of refusals, as a granted slice resets a turn's streak.
-	callRefusals.delete(poolEvent);
 	poolEvent("delivered");
 	if (reservation.key === null) return;
 	const state = turnBudgets.get(reservation.key);

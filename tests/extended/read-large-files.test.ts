@@ -524,7 +524,7 @@ describe("read windowed reader", () => {
 		strictEqual((second.details?.observation as Observation).totalCount, null);
 	});
 
-	it("rolls a headless run's spent pool at its next tool batch, escalates an unbatched call and keeps the attended refusal (CLI-P42)", async () => {
+	it("rolls a headless run's spent pool at its next tool batch, never escalates a rolled refusal, escalates an unbatched call and keeps the attended refusal (CLI-P42)", async () => {
 		configureGuardrails({ readMaxBytes: 1024, observationTurnBudgetBytes: 1024 });
 		const path = join(scratch.dir, "headless.txt");
 		writeFileSync(path, "alpha\nbeta\n");
@@ -582,22 +582,23 @@ describe("read windowed reader", () => {
 		const settings = await createContextTool().run({ scope: "settings" }, invalid.options("batch-1"));
 		ok(settings.kind === "error" && /settings snapshot is unavailable/.test(settings.message), JSON.stringify(settings));
 		strictEqual(invalid.run.stopped(), false);
-		// A gateway chain's sequential steps share their call's tracker, so its fourth refusal fails and ends the chain.
+		// A gateway chain's sequential steps share their call's tracker; every refusal waits for the roll, none re-plans.
 		const chained = await drained(`${scratch.dir}#chain`);
-		const kinds: string[] = [];
+		const steps: string[] = [];
 		await runGatewayChain(
 			Array.from({ length: 6 }, (_, n) => ({ id: `s${n}`, capability: "read", args: { path } })),
 			{
 				getSpec: () => undefined,
 				call: async (_name, args, options) => {
 					const result = await readTool.run(args, options);
-					kinds.push(result.kind);
+					steps.push(result.kind === "ok" ? result.output : `error: ${result.message}`);
 					return result;
 				},
 			},
 			chained.options("batch-1"),
 		);
-		deepStrictEqual(kinds, ["ok", "ok", "ok", "error"]);
+		strictEqual(steps.length, 6);
+		for (const step of steps) match(step, /^\[observation budget for this turn is spent before read .* did not run\./);
 		// A steer or triage submit names no host run; the run's later --output-schema repair turn keeps its fact.
 		const steered = await drained(`${scratch.dir}#steer`);
 		steered.run.reset("run_1");
