@@ -1,6 +1,6 @@
 {
 	"name": "@pancode/store",
-	"version": "0.9.2",
+	"version": "0.9.3-dev",
 	"private": true,
 	"description": "The PanCode project store, usable as a library without the harness.",
 	"type": "module",

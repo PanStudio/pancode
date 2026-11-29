@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.9.2 - 2026-11-29
 
 PanCode 0.9.2 changes what a model endpoint is called, turns fleet work into one shared record, and moves four commands out of the core into first-party packs. A configured endpoint is now a connection on every surface. Workers talk to each other, plans can be edited while they run, and the main agent can start a playbook. MCP servers can be remote and ask you for input. On Linux, sandboxed commands reach the network only through PanCode. PanKit is removed. Nothing reads the 0.9.1 spellings, so read Upgrading from 0.9.1 before your first run.
