@@ -458,6 +458,10 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			stopping = true;
 			clearTimeout(sweepTimer);
 			healthWindows.stop();
+			// Detach listeners before draining so bus/settings events arriving mid-shutdown cannot open
+			// new journals, add pending writes after the drain, or double-close the live session.
+			for (const off of unsubscribes) off();
+			unsubscribes.length = 0;
 			const closingSession = liveSession;
 			liveSession = null;
 			// Drain pre-existing pending records (such as an in-flight session.opened carrying a pre-bind hold) and
@@ -477,8 +481,6 @@ export function createTelemetryBundle(context: DomainContext, options: Telemetry
 			await Promise.all([closeSessions(), processJournal?.close(processExitStatus())]);
 			processJournal = undefined;
 			telemetry.stop();
-			for (const off of unsubscribes) off();
-			unsubscribes.length = 0;
 			projection.stop();
 		},
 	};
