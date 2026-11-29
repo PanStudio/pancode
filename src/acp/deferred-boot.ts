@@ -2,10 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation.js";
 import { isRecord } from "../core/type-guards.js";
-import { AcpRequestError } from "./errors.js";
+import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import type { AcpHandshake } from "./server-options.js";
-import type { AcpBootablePeerTransport } from "./transport.js";
+import type { AcpBootablePeerTransport, AcpRequestGate } from "./transport.js";
+import { ACP_CONTEXT_META_KEY, ACP_SESSION_CANCEL_METHOD } from "./types.js";
 
 interface DeferredAcpOptions {
 	transport: AcpBootablePeerTransport;
@@ -17,8 +19,31 @@ interface DeferredAcpOptions {
 	 * request chooses the root.
 	 */
 	pinned?: boolean;
-	/** The normal orchestrator installs every handler before calling ready. */
-	boot(cwd: string, ready: () => void): Promise<number>;
+	/**
+	 * The normal orchestrator installs every handler before calling ready. A boot that deferred its dispatch engine
+	 * hands ready the engine load: it starts once the binding request is answered, and every request after that
+	 * binding waits for it.
+	 */
+	boot(cwd: string, ready: (loadDispatchEngine?: () => Promise<void>) => void): Promise<number>;
+	/** Where the cause of a failed engine load goes; the wire carries only host text. */
+	diagnostic?: (line: string) => void;
+}
+
+/** A session/cancel that stops a whole prompt turn, not one context operation (server-control.ts). */
+function plainCancelSessionId(params: unknown): string | undefined {
+	if (!isRecord(params) || typeof params.sessionId !== "string") return undefined;
+	if (params._meta === undefined) return params.sessionId;
+	if (!isRecord(params._meta) || Object.hasOwn(params._meta, ACP_CONTEXT_META_KEY)) return undefined;
+	return params.sessionId;
+}
+
+function engineLoadFailure(error: unknown): AcpRequestError {
+	const advice = incompleteInstallationAcpAdvice(error);
+	if (advice)
+		return new AcpRequestError(-32603, advice.message, { code: "incomplete_installation", reason: advice.reason });
+	return new AcpRequestError(-32603, "the dispatch engine failed to load; restart the agent from your editor", {
+		code: "dispatch_engine_failed",
+	});
 }
 
 function canonicalDirectory(value: unknown): string {
@@ -48,6 +73,53 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		readyResolve = resolveReady;
 		readyReject = rejectReady;
 	});
+	// The deferred dispatch engine: null until ready hands over its load, then settled once that load does.
+	let engine: Promise<void> | null = null;
+	let startEngine: (() => void) | null = null;
+	// Prompts held for the engine, by session: a plain session/cancel answers them `cancelled` and they never run.
+	const heldPrompts = new Map<string, Set<() => void>>();
+	const cancelHeldPrompts = (params: unknown): void => {
+		const sessionId = plainCancelSessionId(params);
+		if (sessionId === undefined) return;
+		for (const cancel of heldPrompts.get(sessionId) ?? []) cancel();
+		heldPrompts.delete(sessionId);
+	};
+	transport.onNotification("session/cancel", cancelHeldPrompts);
+	// Every held request races the engine against the same kind of promise, so they resume in arrival order.
+	const engineGate = async (
+		pending: Promise<void>,
+		method: string,
+		params: unknown,
+	): Promise<{ result: unknown } | undefined> => {
+		if (method === ACP_SESSION_CANCEL_METHOD) cancelHeldPrompts(params);
+		const sessionId =
+			method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
+		if (sessionId === null) {
+			await Promise.race([pending]);
+			return undefined;
+		}
+		let cancel = (): void => {};
+		const cancelled = new Promise<"cancelled">((resolveCancelled) => {
+			cancel = () => resolveCancelled("cancelled");
+		});
+		const held = heldPrompts.get(sessionId) ?? new Set<() => void>();
+		held.add(cancel);
+		heldPrompts.set(sessionId, held);
+		try {
+			return (await Promise.race([pending, cancelled])) === "cancelled"
+				? { result: { stopReason: "cancelled" } }
+				: undefined;
+		} finally {
+			held.delete(cancel);
+			if (held.size === 0 && heldPrompts.get(sessionId) === held) heldPrompts.delete(sessionId);
+		}
+	};
+	const bootGate: AcpRequestGate = async (method, params) => {
+		await ready;
+		return engine === null ? undefined : await engineGate(engine, method, params);
+	};
+	const loadedGate: AcpRequestGate = async (method, params) =>
+		engine === null ? undefined : await engineGate(engine, method, params);
 	transport.setRequestGuard((method, params) => {
 		if (boundRoot === null) return;
 		if (!["session/new", "session/load", "session/resume", "session/list"].includes(method)) return;
@@ -66,7 +138,7 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		if (bootStarted) return;
 		bootStarted = true;
 		boundRoot = root;
-		transport.setRequestGate(() => ready);
+		transport.setRequestGate(bootGate);
 		try {
 			process.chdir(root);
 		} catch {
@@ -74,10 +146,32 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 			return;
 		}
 		bootResult = options
-			.boot(root, () => {
+			.boot(root, (loadDispatchEngine) => {
 				bootReady = true;
 				transport.setFallbackRequestHandler(null);
-				transport.setRequestGate(null);
+				if (loadDispatchEngine === undefined) transport.setRequestGate(null);
+				else {
+					let settle: { resolve(): void; reject(error: unknown): void } | null = null;
+					engine = new Promise<void>((resolveEngine, rejectEngine) => {
+						settle = { resolve: resolveEngine, reject: rejectEngine };
+					});
+					// Held and later requests observe the failure through the gate; nothing else awaits it.
+					void engine.catch(() => undefined);
+					startEngine = () => {
+						startEngine = null;
+						loadDispatchEngine().then(
+							() => {
+								transport.setRequestGate(null);
+								settle?.resolve();
+							},
+							(error: unknown) => {
+								options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
+								settle?.reject(engineLoadFailure(error));
+							},
+						);
+					};
+					transport.setRequestGate(loadedGate);
+				}
 				readyResolve?.();
 			})
 			.then((code) => {
@@ -112,7 +206,12 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		}
 		beginBoot(root);
 		await ready;
-		return await transport.invokeRegistered(method, params);
+		try {
+			return await transport.invokeRegistered(method, params);
+		} finally {
+			// The transport writes this answer synchronously once the handler settles; the load starts after it.
+			if (startEngine !== null) setImmediate(() => startEngine?.());
+		}
 	};
 	transport.onRequest("initialize", (params) => handshake.initialize(params));
 	transport.onRequest("authenticate", (params) => handshake.authenticate(params));

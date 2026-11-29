@@ -19,6 +19,8 @@ const SLICES: ReadonlyArray<() => Promise<unknown>> = [
 		Promise.all([
 			import("../domains/telemetry/index.js"),
 			import("../domains/dispatch/index.js"),
+			// The dispatch engine, which the dispatch domain module imports when the domain loads.
+			import("../domains/dispatch/extension.js"),
 			import("../domains/memory/index.js"),
 			import("../domains/context/index.js"),
 			import("../domains/hub/index.js"),

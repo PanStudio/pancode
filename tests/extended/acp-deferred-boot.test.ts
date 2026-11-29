@@ -337,3 +337,160 @@ test("ACP failed deferred boot answers the first and subsequent workspace reques
 		}
 	}
 });
+
+/**
+ * A deferred boot whose dispatch engine loads by hand. Its session/prompt and session/set_model handlers record each
+ * run; `events` interleaves those runs with each answer the client reads and the moment the engine load starts.
+ */
+function deferredEngine(load: () => Promise<void>) {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const rows = new Map<number, { result?: unknown; error?: { code: number; message: string; data?: unknown } }>();
+	const events: string[] = [];
+	const diagnostics: string[] = [];
+	output.setEncoding("utf8");
+	output.on("data", (chunk: string) => {
+		for (const line of chunk.trim().split("\n")) {
+			const row = JSON.parse(line) as { id: number; result?: unknown; error?: { code: number; message: string } };
+			rows.set(row.id, row);
+			events.push(`answer:${row.id}`);
+		}
+	});
+	const transport = createStdioServerTransport({ input, output });
+	const done = serveDeferredAcp({
+		transport,
+		handshake: createAcpHandshake({
+			session: true,
+			loadSession: false,
+			settings: false,
+			providers: false,
+			steer: false,
+			dispatch: true,
+			toolRegistry: false,
+			bus: false,
+		}),
+		launchCwd: process.cwd(),
+		diagnostic: (line) => diagnostics.push(line),
+		boot: async (_cwd, ready) => {
+			transport.onRequest("session/new", () => ({ sessionId: "s1" }));
+			transport.onRequest("session/prompt", (params) => {
+				events.push(`prompt:${(params as { sessionId: string }).sessionId}`);
+				return { stopReason: "end_turn" };
+			});
+			transport.onRequest("session/set_model", () => {
+				events.push("set_model");
+				return {};
+			});
+			ready(async () => {
+				events.push("load");
+				await load();
+			});
+			return 0;
+		},
+	});
+	const send = (id: number | null, method: string, params: unknown) =>
+		input.write(`${JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params })}\n`);
+	const response = async (id: number) => {
+		for (let tries = 0; tries < 300; tries += 1) {
+			const row = rows.get(id);
+			if (row) return row;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		throw new Error(`missing ACP response ${id}`);
+	};
+	const bind = async () => {
+		send(1, "initialize", { protocolVersion: 1 });
+		await response(1);
+		send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		await response(2);
+		for (let tries = 0; tries < 300 && !events.includes("load"); tries += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	};
+	const close = async () => {
+		transport.close();
+		await done;
+	};
+	return { rows, events, diagnostics, send, response, bind, close };
+}
+
+function heldLoad() {
+	let release!: () => void;
+	let fail!: (error: unknown) => void;
+	const loaded = new Promise<void>((resolve, reject) => {
+		release = resolve;
+		fail = reject;
+	});
+	return { load: () => loaded, release, fail };
+}
+
+test("ACP binds before the deferred dispatch engine loads and holds later requests for it in order", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		deepStrictEqual(acp.events, ["answer:1", "answer:2", "load"]);
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		acp.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		ok(!acp.rows.has(3) && !acp.rows.has(4));
+		engine.release();
+		deepStrictEqual((await acp.response(3)).result, { stopReason: "end_turn" });
+		await acp.response(4);
+		deepStrictEqual(acp.events.slice(3), ["prompt:s1", "set_model", "answer:3", "answer:4"]);
+		acp.send(5, "session/prompt", { sessionId: "s1", prompt: [] });
+		deepStrictEqual((await acp.response(5)).result, { stopReason: "end_turn" });
+	} finally {
+		engine.release();
+		await acp.close();
+	}
+});
+
+test("ACP session/cancel ends a prompt held for the dispatch engine before it ever runs", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		acp.send(4, "session/prompt", { sessionId: "s2", prompt: [] });
+		acp.send(5, "session/prompt", { sessionId: "s3", prompt: [] });
+		// Another session's cancel, and a context operation's cancel, leave these prompts held.
+		acp.send(null, "session/cancel", { sessionId: "s2", _meta: { "pancode/context": { operationId: "op" } } });
+		acp.send(null, "session/cancel", { sessionId: "s1" });
+		acp.send(6, "_pancode/session/cancel", { sessionId: "s3" });
+		deepStrictEqual((await acp.response(3)).result, { stopReason: "cancelled" });
+		deepStrictEqual((await acp.response(5)).result, { stopReason: "cancelled" });
+		ok(!acp.rows.has(4));
+		engine.release();
+		deepStrictEqual((await acp.response(4)).result, { stopReason: "end_turn" });
+		deepStrictEqual(
+			acp.events.filter((event) => event.startsWith("prompt:")),
+			["prompt:s2"],
+		);
+	} finally {
+		engine.release();
+		await acp.close();
+	}
+});
+
+test("ACP fails closed when the deferred dispatch engine does not load", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		engine.fail(new Error("engine fixture failure at /private/path"));
+		acp.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		for (const id of [3, 4]) {
+			const { error } = await acp.response(id);
+			strictEqual(error?.code, -32603);
+			ok(error?.message.includes("dispatch engine failed to load"), error?.message);
+			ok(!JSON.stringify(error).includes("/private/path"));
+			ok(JSON.stringify(error).includes("dispatch_engine_failed"));
+		}
+		ok(!acp.events.some((event) => event.startsWith("prompt:") || event === "set_model"));
+		deepStrictEqual(acp.diagnostics, ["dispatch engine failed to load: engine fixture failure at /private/path"]);
+	} finally {
+		await acp.close();
+	}
+});

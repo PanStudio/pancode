@@ -39,7 +39,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		scheduling,
 		connectionBreaker,
 	} = rt.core;
-	const contract: DispatchContract = {
+	// Every member is built, so the deferred contract (deferred-contract.ts) can answer each one from this surface.
+	const contract: Required<DispatchContract> = {
 		awaitStartupRecovery: rt.recovery.awaitStartupRecovery,
 		agentTraits: (agentId) => agents.getSpec(agentId)?.traits ?? [],
 		warmRouteHistory: rt.host.warmRouteHistory,
