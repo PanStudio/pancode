@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { runInOwnTurn } from "../core/timers.js";
 import type { GitStatusProbeResult, WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import {
 	emptyWorkspaceSnapshot,
@@ -107,7 +108,8 @@ export function createWorkspaceFacts(deps: WorkspaceFactsDeps): WorkspaceFacts {
 		return inFlight;
 	};
 
-	const bootReady = workspaceProbe(deps.cwd)
+	// The probe's Git child starts in a loop turn of its own, not the one building the application.
+	const bootReady = runInOwnTurn(() => workspaceProbe(deps.cwd))
 		.then((snapshot) => {
 			bootWorkspace = snapshot;
 			if (deps.getSessionWorkspace() === null) liveWorkspaceSnapshot = snapshot;

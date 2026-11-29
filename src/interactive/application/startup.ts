@@ -10,7 +10,7 @@
 import { hydrateHarnessProfile } from "../../core/harness-profile.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
-import { immediateSequence } from "../../core/timers.js";
+import { immediateSequence, runInOwnTurn } from "../../core/timers.js";
 import { subscribeExtensionObservations } from "../../tools/extension-observations.js";
 import { warmTranscriptRender } from "../chat-panel.js";
 import { appendNotice } from "../command-output.js";
@@ -84,7 +84,8 @@ export function createAppStartup(scope: ApplicationScope) {
 		tui.requestRender();
 	});
 	if (unregisterReportReview) getTerminationCoordinator().onDrain(unregisterReportReview);
-	void import("../../domains/report/extension.js")
+	// On its own loop turn: the watcher's first ledger write syncs to disk, and this is the turn that builds the application.
+	void runInOwnTurn(() => import("../../domains/report/extension.js"))
 		.then(({ startReportOfferWatcher }) => {
 			if (getTerminationCoordinator().getPhase() !== "idle") return;
 			scope.reportOffers = startReportOfferWatcher({
