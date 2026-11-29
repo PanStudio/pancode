@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { FundingDefinitions } from "../../core/funding-config.js";
-import type { FactMetric, ParsedFactRef, RunTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { FactMetric, ParsedFactRef } from "../../core/telemetry/dto-refs.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { freeRuleAgreement, sumFactSums, sumFacts } from "../../core/telemetry/pricing.js";

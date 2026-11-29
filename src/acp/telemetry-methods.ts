@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
 import type { CallFilter, CostReportV1, TelemetryUpdateV1 } from "../core/telemetry/dto.js";
-import { CallFilterSchema, parseFactRef, TELEMETRY_TOPICS } from "../core/telemetry/dto.js";
+import { CallFilterSchema } from "../core/telemetry/dto.js";
+import { parseFactRef, TELEMETRY_TOPICS } from "../core/telemetry/dto-refs.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
 import { AcpRequestError } from "./errors.js";
 import { ACP_TELEMETRY_METHODS } from "./types.js";

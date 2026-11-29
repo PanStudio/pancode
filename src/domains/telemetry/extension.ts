@@ -16,7 +16,8 @@ import type { TelemetryCapture, TelemetrySettings } from "../../core/telemetry/c
 import { effectiveTelemetryCapture, STANDARD_CAPTURE } from "../../core/telemetry/capture.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { mainAgent } from "../../core/telemetry/context.js";
-import { factRef, type Quantity } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
+import { factRef } from "../../core/telemetry/dto-refs.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { settingsFingerprintCommitment } from "../../core/telemetry/host-schemas.js";

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Value } from "typebox/value";
 import { sha256Hex } from "../../core/hash.js";
-import type { Quantity, RunRowV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { RunRowV1, RunTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
 import { runEconomicsOf } from "../../core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { EventPayload, JournalEventName } from "../../core/telemetry/events.js";

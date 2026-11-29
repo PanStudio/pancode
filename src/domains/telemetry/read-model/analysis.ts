@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../../../core/telemetry/context.js";
-import type { FactGroup } from "../../../core/telemetry/dto.js";
+import type { FactGroup } from "../../../core/telemetry/dto-refs.js";
 import type { TelemetryRecord } from "../../../core/telemetry/envelope.js";
 import { countsAsToolCall } from "../../../core/telemetry/tool-schemas.js";
 import {

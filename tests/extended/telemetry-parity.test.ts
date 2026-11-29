@@ -19,7 +19,7 @@ import { sessionUsageTotals, turnUsageMeta } from "../../src/acp/live-telemetry.
 import { telemetryRequestHandlers } from "../../src/acp/telemetry-methods.js";
 import { ACP_TELEMETRY_METHODS } from "../../src/acp/types.js";
 import { setPresentationTier } from "../../src/core/presentation-tier.js";
-import type { Quantity } from "../../src/core/telemetry/dto.js";
+import type { Quantity } from "../../src/core/telemetry/dto-quantities.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
 import { renderCompactCount } from "../../src/core/telemetry/render.js";
 import { usageFigure, usageLineFigure } from "../../src/core/views/usage-words.js";

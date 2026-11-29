@@ -4,6 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createAssistantMessageEventStream, type StreamOptions } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { Value } from "typebox/value";
 import {
 	claimWireEffort,
@@ -37,6 +38,7 @@ import {
 	registerTelemetrySink,
 	telemetryCallInContext,
 } from "../../src/core/telemetry/producer.js";
+import { checkRecordSchema } from "../../src/core/telemetry/record-check.js";
 import type { CallSettled } from "../../src/core/telemetry/schemas.js";
 import { crc32, encodeTelemetryLine, scanTelemetrySegment } from "../../src/core/telemetry/segment.js";
 import type { SchedulingContract } from "../../src/domains/scheduling/contract.js";
@@ -900,4 +902,31 @@ test("message facts preserve unknown placeholders, explicit zero, terminal error
 		"sent_unsettled",
 		"a legacy prose classifier is not proof of a terminal provider response",
 	);
+});
+
+test("checkRecordSchema with compileAfter=1 matches Value.Check on first and subsequent calls", () => {
+	const schema = Type.Object(
+		{ id: Type.String({ minLength: 1 }), n: Type.Integer({ minimum: 0 }) },
+		{ additionalProperties: false },
+	);
+	for (const candidate of [
+		{ id: "a", n: 0 },
+		{ id: "b", n: 5 },
+		{ id: "", n: 0 },
+		{ id: "a", n: -1 },
+		{ id: "a", n: 1.5 },
+		{ id: "a", n: 0, extra: true },
+		null,
+	]) {
+		strictEqual(checkRecordSchema(schema, candidate, 1), Value.Check(schema, candidate));
+	}
+	for (const ctx of [
+		{ sessionId: "sess_1", agent: { role: "main", id: "sess_1" } },
+		{ sessionId: null, runId: "run_1", agent: { role: "worker", id: "run_1" } },
+		{ sessionId: null, processId: "proc_1", agent: { role: "main", id: "proc_1" } },
+		{ sessionId: "sess_1", agent: { role: "main", id: "sess_1" }, extra: 1 },
+		{ sessionId: null, agent: { role: "main", id: "x" } },
+	]) {
+		strictEqual(checkRecordSchema(TelemetryContextSchema, ctx, 1), Value.Check(TelemetryContextSchema, ctx));
+	}
 });

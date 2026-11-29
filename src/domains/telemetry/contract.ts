@@ -10,19 +10,17 @@ import type {
 	CallsReportV1,
 	CostReportV1,
 	ExplanationV1,
-	FactMetric,
-	FactRef,
 	HealthV1,
-	Quantity,
 	QuotaStateV1,
 	RunRowV1,
 	RunTelemetryV1,
 	SessionTelemetryV1,
-	TelemetryTopic,
 	TelemetryUpdateV1,
 	TimelineV1,
 	WhyStoppedV1,
 } from "../../core/telemetry/dto.js";
+import type { Quantity } from "../../core/telemetry/dto-quantities.js";
+import type { FactMetric, FactRef, TelemetryTopic } from "../../core/telemetry/dto-refs.js";
 import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { PreimageData, PreimageEventName } from "../../core/telemetry/events.js";

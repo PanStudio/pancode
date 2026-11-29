@@ -23,7 +23,6 @@ export type {
 	CallFilter,
 	CostReportV1,
 	ExplanationV1,
-	Quantity,
 	RunEvidenceV1,
 	RunTelemetryV1,
 	RunTimelineEntry,
@@ -33,8 +32,8 @@ export type {
 } from "../../../../src/core/telemetry/dto.js";
 export {
 	CallFilterSchema,
-	FactRefSchema,
-	parseFactRef,
 	TELEMETRY_DTO_SCHEMAS,
 } from "../../../../src/core/telemetry/dto.js";
+export { FactRefSchema, type Quantity } from "../../../../src/core/telemetry/dto-quantities.js";
+export { parseFactRef } from "../../../../src/core/telemetry/dto-refs.js";
 export type { ContextActivityPayload } from "../../../../src/core/telemetry/live-events.js";

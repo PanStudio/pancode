@@ -49,7 +49,7 @@ import {
  * The frame types these rules produce are declared in `run-json-schema.ts`.
  */
 
-import type { FactMetric } from "../../core/telemetry/dto.js";
+import type { FactMetric } from "../../core/telemetry/dto-refs.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { AgentMessage } from "../../engine/types.js";

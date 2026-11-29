@@ -61,7 +61,8 @@ export const ContextFoldSchema = Type.Object(
 		stages: Type.Array(
 			Type.Object(
 				{
-					stage: vocabulary(["superseded", "working_set", "step_checkpoint", "llm_summary", "stop"]),
+					/** `batch_cut`: an overflow cut the newest tool batch to fit before any summary, since none could spare it. */
+					stage: vocabulary(["superseded", "working_set", "batch_cut", "step_checkpoint", "llm_summary", "stop"]),
 					outcome: vocabulary(["committed", "held", "none", "failed"]),
 					/**
 					 * A worker commit that took a protected read names it: `unseen_overflow` when any read the
@@ -71,6 +72,7 @@ export const ContextFoldSchema = Type.Object(
 						"evicted",
 						"step_overflow",
 						"unseen_overflow",
+						"fit",
 						"summarized",
 						"step_boundary",
 						"rearm_band",
