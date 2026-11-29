@@ -6,9 +6,12 @@ import { Value } from "typebox/value";
 
 /**
  * Compiling a schema costs about as much as this many interpreted checks of a journal record, so a writer that
- * checks a handful of records never pays for a compile it would not earn back.
+ * checks a handful of records never pays for a compile it would not earn back, and a reader of many pays at most
+ * twice what it would had it known its count. Measured over 200 runs' and sessions' journals, compile over
+ * interpreted check is 34 to 59 for the costly payloads (call.settled, run.settled, evidence.assessed) and about 41
+ * weighted by check time.
  */
-const COMPILE_AFTER = 80;
+const COMPILE_AFTER = 40;
 
 interface CheckState {
 	seen: number;
