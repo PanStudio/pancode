@@ -639,7 +639,7 @@ entries:
       - work a PanCode lane brief or spec
     version: 0.7.5
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 1a6da4fe2f5d5e0b1093cae3e5dd4dd63943f68ee06f7baf88e38168009a387f
+    sha256: 473762c36cf275b31df2c263d596d3595eabb11273b420036db6b9a980f7b0ae
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
