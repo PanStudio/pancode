@@ -31,7 +31,7 @@ import { createContextTool } from "../../src/tools/context/index.js";
 import { runGatewayChain } from "../../src/tools/gateway/chain.js";
 import { createDataTool } from "../../src/tools/gateway/data-tool.js";
 import type { Observation } from "../../src/tools/observation.js";
-import { createHeadlessObservationPool } from "../../src/tools/observation.js";
+import { createHeadlessObservationPool, finalizeObservation, reserveObservation } from "../../src/tools/observation.js";
 import {
 	READ_LINE_COUNT_BUDGET_BYTES,
 	READ_SCAN_CHUNK_BYTES,
@@ -959,5 +959,59 @@ describe("read windowed reader", () => {
 		} finally {
 			process.chdir(previous);
 		}
+	});
+
+	it("words a pool-limited note and JSON stub for the roll when the pool rolls, as before when it does not", () => {
+		configureGuardrails({ observationTurnBudgetBytes: 16 * 1024 });
+		// 12 KB returned of a 16 KB pool whose last 2 KB is the source reserve leaves the next call 2 KB.
+		const limitedCall = (rolls: boolean, label: string) => {
+			const turn = { sessionId: "limited-notes", turnId: `${scratch.dir}:${label}:${rolls}` };
+			const options = rolls ? { ...turn, ...createHeadlessObservationPool().invokeOptions("batch-1") } : turn;
+			finalizeObservation({
+				tool: "grep",
+				unit: "matches",
+				output: "m".repeat(12 * 1024),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: reserveObservation(16 * 1024, options, 12 * 1024),
+			});
+			const reservation = reserveObservation(16 * 1024, options);
+			strictEqual(reservation.callCapBytes, 2048);
+			return reservation;
+		};
+		const notes = (rolls: boolean) => {
+			const text = finalizeObservation({
+				tool: "grep",
+				unit: "matches",
+				output: "n".repeat(1024),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: limitedCall(rolls, "text"),
+			});
+			const json = finalizeObservation({
+				tool: "code_nav",
+				unit: "results",
+				format: "json",
+				output: JSON.stringify({ rows: "r".repeat(4 * 1024) }),
+				shownCount: 1,
+				totalCount: 1,
+				truncated: false,
+				reservation: limitedCall(rolls, "json"),
+			});
+			ok(text.kind === "ok" && json.kind === "ok");
+			return { note: text.output.slice(text.output.lastIndexOf("\n\n") + 2), stub: JSON.parse(json.output).budget };
+		};
+		const spent = "12.0KB already returned of 16.0KB";
+		const reserve = "; the last 2.0KB is kept for reads of workspace source and test files";
+		deepStrictEqual(notes(false), {
+			note: `[Per-turn observation budget: ${spent}${reserve} before this call. Use narrower arguments or continue in a follow-up turn for more content.]`,
+			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.`,
+		});
+		deepStrictEqual(notes(true), {
+			note: `[Per-turn observation budget: ${spent}${reserve} before this call. The turn continues automatically after this batch with a fresh budget: continue there with narrower arguments (offset/limit) for more content.]`,
+			stub: `per-turn observation budget nearly exhausted: ${spent} this turn${reserve}. The turn continues automatically after this batch with a fresh budget: make this call again there with narrower arguments.`,
+		});
 	});
 });

@@ -186,6 +186,8 @@ export interface ObservationReservation {
 	call?: object;
 	/** Bytes of the pool this call may not draw on: the source reserve, for any call that is not a source read. */
 	heldBackBytes: number;
+	/** True when a spent pool refills for this call's next batch (XR-6, CLI-P42), so its notes say so. */
+	rolls?: true;
 }
 
 // A `next` continuation is a compact call fragment (`limit=200`, `offset=451`).
@@ -413,6 +415,9 @@ export function reserveObservation(
 		};
 	}
 	const heldBackBytes = scope?.source === true ? 0 : sourceReserveBytes(limitBytes);
+	const rolls =
+		options?.turnBudgetContinues === true ? options.observationBudgetRoll !== undefined : poolEvent !== undefined;
+	const rolling = rolls ? { rolls: true as const } : {};
 	const state = turnBudgets.get(key) ?? {
 		usedBytes: 0,
 		reservedBytes: 0,
@@ -447,6 +452,7 @@ export function reserveObservation(
 			settled: false,
 			heldBackBytes,
 			...bound,
+			...rolling,
 			...(roll === undefined ? {} : { roll }),
 			...(batch === undefined ? {} : { batch }),
 			...(call === undefined ? {} : { call }),
@@ -472,6 +478,7 @@ export function reserveObservation(
 		settled: false,
 		heldBackBytes,
 		...bound,
+		...rolling,
 		...tracked,
 	};
 }
@@ -694,7 +701,8 @@ export function observationBudgetExhausted(input: {
 	}
 	const message = rolled
 		? `observation budget for this turn is spent before ${tool} ${subject} (${spent}), so this call did not run. ` +
-			`The turn continues automatically after this batch with a fresh budget; make this call again there.`
+			`${ROLL_NEXT} make this call again there and keep working on the task. Reading more than one budget ` +
+			`takes several batches, so narrow each read (offset/limit) and continue.`
 		: `observation budget exhausted for ${scope} before ${tool} ${subject}: ${spent}. ${hint}`;
 	const output =
 		input.format === "json"
@@ -782,6 +790,9 @@ function poolSpent(reservation: ObservationReservation): string {
 		: returned;
 }
 
+/** What a refusal or a limited call is told when its pool rolls: the next batch refills it, so no follow-up turn is needed. */
+const ROLL_NEXT = "The turn continues automatically after this batch with a fresh budget:";
+
 /** The source reserve a call could not draw on, so a model knows a read of workspace code still fits. */
 function reserveClause(reservation: ObservationReservation): string {
 	return reservation.heldBackBytes > 0
@@ -790,9 +801,13 @@ function reserveClause(reservation: ObservationReservation): string {
 }
 
 function limitedBudgetNote(reservation: ObservationReservation): string {
+	const next =
+		reservation.rolls === true
+			? `${ROLL_NEXT} continue there with narrower arguments (offset/limit) for more content.`
+			: "Use narrower arguments or continue in a follow-up turn for more content.";
 	return `[Per-turn observation budget: ${poolSpent(reservation)} of ${formatSize(
 		reservation.limitBytes,
-	)}${templateBound(reservation)}${reserveClause(reservation)} before this call. Use narrower arguments or continue in a follow-up turn for more content.]`;
+	)}${templateBound(reservation)}${reserveClause(reservation)} before this call. ${next}]`;
 }
 
 /**
@@ -800,13 +815,17 @@ function limitedBudgetNote(reservation: ObservationReservation): string {
  * the tool's self cap) bounded this call. Retrying cannot succeed: every
  * further call this turn gets an equal or smaller cap, so the only productive
  * moves are answering from gathered content or continuing next turn. Without
- * this the stub reads as a transient size error and invites a retry spiral.
+ * this the stub reads as a transient size error and invites a retry spiral. A
+ * pool that rolls refills at the next batch, so there the call is to be made again.
  */
 function jsonStubBudgetNote(reservation: ObservationReservation): string {
+	const next =
+		reservation.rolls === true
+			? `${ROLL_NEXT} make this call again there with narrower arguments.`
+			: "Do not retry this call; answer from what you have gathered, or continue in a follow-up turn.";
 	return (
 		`per-turn observation budget nearly exhausted: ${poolSpent(reservation)} of ` +
-		`${formatSize(reservation.limitBytes)} this turn${reserveClause(reservation)}. Do not retry this call; answer ` +
-		"from what you have gathered, or continue in a follow-up turn."
+		`${formatSize(reservation.limitBytes)} this turn${reserveClause(reservation)}. ${next}`
 	);
 }
 
