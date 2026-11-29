@@ -204,6 +204,9 @@
 			"source": {
 				"path": "hub/packs/plugins/literature"
 			},
+			"requires": [
+				"skill:arxiv-literature"
+			],
 			"sha256": "e8235be849e8df58b2289b70b14718eed06a7f69f0cf7737b19b397f01749482",
 			"install": "pancode hub install plugin:literature"
 		},

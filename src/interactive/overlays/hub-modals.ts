@@ -38,7 +38,6 @@ export interface HubModalFlows {
 	manage: (operation: HubOperation, item: ListOverlayItem | undefined) => void;
 	importSource: (source: string) => boolean;
 	openNotices: () => void;
-	clearPendingRequirements: () => void;
 	releaseChild: () => void;
 }
 
@@ -71,8 +70,6 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 	 * child here is what lets `hide()` release the one and close the other.
 	 */
 	let child: { hide: () => void; release: () => void } | null = null;
-	/** The row whose install was refused for missing requirements; a second `i` includes them. */
-	let pendingWithRequirements: string | null = null;
 
 	/**
 	 * Review one managed change and, only if the operator accepts it, apply it.
@@ -112,31 +109,13 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 			ctx.notice("warn", reason ?? actions.reasons[0] ?? fallback);
 			return;
 		}
-		const withRequirements = operation === "install" && pendingWithRequirements === ref;
 		let plan: HubActionPlan;
 		try {
-			plan = ctx.lifecycle.plan({
-				operation,
-				ref,
-				scope: ctx.view.scope,
-				cwd: ctx.cwd,
-				...(withRequirements ? { withRequirements: true } : {}),
-			});
+			plan = ctx.lifecycle.plan({ operation, ref, scope: ctx.view.scope, cwd: ctx.cwd });
 		} catch (error) {
 			ctx.notice("error", `${refWords(ref)}: ${error instanceof Error ? error.message : String(error)}`);
 			return;
 		}
-		const missing = plan.steps.flatMap((step) => step.dependencies.missing);
-		if (operation === "install" && !plan.applicable && missing.length > 0 && !withRequirements) {
-			ctx.lifecycle.release(plan);
-			pendingWithRequirements = ref;
-			ctx.notice(
-				"info",
-				`The ${refWords(ref)} needs the ${missing.map(refWords).join(", the ")}, which ${missing.length === 1 ? "is" : "are"} not installed. Press i again to review installing ${missing.length === 1 ? "both" : "them all"}; nothing is written until you confirm.`,
-			);
-			return;
-		}
-		pendingWithRequirements = null;
 		busy = true;
 		const handle = ctx.getHandle();
 		const selectionId = item?.id;
@@ -294,9 +273,6 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		manage,
 		importSource,
 		openNotices,
-		clearPendingRequirements: () => {
-			pendingWithRequirements = null;
-		},
 		releaseChild: () => {
 			const pending = child;
 			child = null;

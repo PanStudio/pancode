@@ -164,7 +164,6 @@ export const HubPlanRequest = Type.Object(
 		ref: packageRef,
 		scope: Type.Optional(scope),
 		force: Type.Optional(Type.Boolean()),
-		withRequirements: Type.Optional(Type.Boolean()),
 	},
 	closed,
 );
@@ -195,6 +194,7 @@ export const HubPlan = Type.Object(
 						),
 					),
 					dependencies: Type.Object({ requires: strings, missing: strings, inactive: strings }, closed),
+					requiredBy: Type.Optional(strings),
 					dependents: Type.Object(
 						{ newlyBroken: Type.Array(dependentBreak), preexisting: Type.Array(dependentBreak) },
 						closed,

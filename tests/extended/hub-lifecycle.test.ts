@@ -105,8 +105,8 @@ function catalog(sources: string[]): void {
 	);
 }
 
-function install(ref: string, scope: PluginScope = "user", withRequirements = false) {
-	const plan = planHubAction({ operation: "install", ref, scope, cwd: root, withRequirements });
+function install(ref: string, scope: PluginScope = "user") {
+	const plan = planHubAction({ operation: "install", ref, scope, cwd: root });
 	const result = applyHubAction(plan);
 	equal(
 		result.failed,
@@ -483,13 +483,7 @@ describe("The hub lifecycle plans", () => {
 		const second = source({ name: "second", kind: "skill" });
 		const target = source({ name: "target", requires: ["skill:first", "skill:second"] });
 		catalog([first, second, target]);
-		const plan = planHubAction({
-			operation: "install",
-			ref: "plugin:target",
-			scope: "user",
-			cwd: root,
-			withRequirements: true,
-		});
+		const plan = planHubAction({ operation: "install", ref: "plugin:target", scope: "user", cwd: root });
 		deepStrictEqual(
 			plan.steps.map((step) => step.identity.ref),
 			["skill:first", "skill:second", "plugin:target"],
