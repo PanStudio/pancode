@@ -130,7 +130,7 @@ describe("board view document", () => {
 					pendingResolve = null;
 				},
 			});
-			const row = { spans: [{ role: "body" as const, text: "alt" }], image: { path: "tiny.png" } };
+			const row = { spans: [{ role: "body" as const, text: "alt" }], image: { path: "tiny.png", captionRows: 1 } };
 
 			const firstReady = waitReady();
 			images.expand([row], 40);
