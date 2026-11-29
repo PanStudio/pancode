@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: build-review
 description: Implement the change, then hold it against an independent reviewer with a bounded revise loop.
 steps:

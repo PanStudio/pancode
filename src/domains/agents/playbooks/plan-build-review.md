@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: plan-build-review
 description: "Plan the change as a written artifact, implement it, then hold it against an independent reviewer with a bounded revise loop."
 steps:

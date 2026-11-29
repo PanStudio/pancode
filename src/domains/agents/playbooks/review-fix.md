@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: review-fix
 description: "Hold a change already in this checkout against an independent reviewer and fix what it finds, up to three revisions."
 steps:

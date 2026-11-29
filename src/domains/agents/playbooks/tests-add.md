@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: tests-add
 description: "Add focused tests for behaviour that exists, then run the suite with a bounded fix loop; product code does not change. Registry commands required: test."
 steps:

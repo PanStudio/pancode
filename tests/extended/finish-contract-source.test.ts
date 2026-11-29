@@ -103,7 +103,7 @@ it("accepts a catalog's declared subdirectory and distinguishes another workspac
 			writeFileSync(
 				join(directory, ".pancode/verifiers.yaml"),
 				[
-					"version: 1",
+					"version: 2",
 					"checks:",
 					"  - id: solver-oracle",
 					"    description: Solver oracle",
@@ -193,7 +193,7 @@ for (const outcome of ["passed", "failed", "absent"] as const) {
 			mkdirSync(".pancode", { recursive: true });
 			writeFileSync(
 				".pancode/verifiers.yaml",
-				"version: 1\nchecks:\n" +
+				"version: 2\nchecks:\n" +
 					["numeric", "perf"]
 						.map(
 							(name) =>

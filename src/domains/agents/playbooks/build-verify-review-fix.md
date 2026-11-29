@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: build-verify-review-fix
 description: "Implement the change, have an independent verifier run the declared checks, then an independent reviewer judge the result; the coder fixes what each one finds, within bounded loops."
 steps:

@@ -32,7 +32,7 @@ import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 function playbook(root: string, stepIds: string[], agent = "coder"): Playbook {
 	return {
-		version: 3,
+		bounded: false,
 		name: "survey",
 		description: "Survey fixture",
 		path: join(root, "survey.md"),

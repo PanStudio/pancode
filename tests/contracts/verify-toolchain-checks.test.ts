@@ -389,7 +389,7 @@ describe("verify admission under headless autonomy", () => {
 			".env": "SECRET=value\n",
 			"nested/keep": "",
 			".pancode/verifiers.yaml": JSON.stringify({
-				version: 1,
+				version: 2,
 				checks: [
 					{
 						id: "read-env",
