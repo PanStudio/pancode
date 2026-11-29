@@ -79,9 +79,9 @@ export function startSession(input: {
 function withHeartbeat(meta: PancodeSessionMeta, writer: PancodeSessionWriter): PancodeSessionWriter {
 	const stop = startSessionHeartbeat({ meta, writer });
 	const close = writer.close;
-	writer.close = async () => {
+	writer.close = async (options) => {
 		try {
-			await close();
+			await close(options);
 		} finally {
 			stop();
 		}

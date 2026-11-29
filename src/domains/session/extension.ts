@@ -10,6 +10,7 @@ import type {
 	SessionParkReason as ParkReason,
 	SessionResumeVia as ResumeVia,
 } from "../../core/telemetry/live-events.js";
+import { stateRootRemoved } from "../../core/xdg.js";
 import { cwdHash, noteSessionDeleted } from "../../engine/session.js";
 import { performCheckpoint } from "./checkpoint.js";
 import type { DeleteSessionOptions, SessionContract, SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
@@ -197,14 +198,14 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		context.bus.emit("session.turn_switched", { sessionId, turnId, at: Date.now() });
 	}
 
-	async function closeCurrent(reason: ParkReason = "close"): Promise<void> {
+	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
 		if (!state) return;
 		const s = state;
 		emitPark(s.meta.id, reason, s.meta);
 		state = null;
 		binding = null;
 		currentTurnId = null;
-		await s.writer.close();
+		await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
 	}
 
 	async function flushIfCurrent(sessionId: string): Promise<void> {
@@ -561,14 +562,21 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			unsubscribeScopeNotices?.();
 			unsubscribeScopeNotices = null;
 			if (!state) return;
+			let checkpointUpdates: { lastCheckpointAt: string; lastCheckpointReason: string } | undefined;
 			try {
-				await performCheckpoint(state, "shutdown");
+				await state.writer.persistTree();
+				if (!stateRootRemoved() && !state.writer.fenced) {
+					checkpointUpdates = {
+						lastCheckpointAt: new Date().toISOString(),
+						lastCheckpointReason: "shutdown",
+					};
+				}
 			} catch (err) {
 				process.stderr.write(
 					`[pancode:session] shutdown checkpoint failed: ${err instanceof Error ? err.message : String(err)}\n`,
 				);
 			}
-			await closeCurrent("shutdown");
+			await closeCurrent("shutdown", checkpointUpdates);
 		},
 	};
 

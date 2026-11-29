@@ -157,7 +157,7 @@ export interface PancodeSessionWriter {
 	persistTree(): Promise<void>;
 	/** Synchronously fsync append-only transcript bytes without rewriting tree/meta. */
 	flushAppends(): void;
-	close(): Promise<void>;
+	close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void>;
 	/**
 	 * Stop writing this ledger for good. A forced release on another host
 	 * (#439) handed the session to whoever resumes it next, so every later
@@ -1066,7 +1066,7 @@ function createWriter(
 			if (isFenced()) return;
 			flushPendingAppends();
 		},
-		async close(): Promise<void> {
+		async close(options?: { metaUpdates?: Record<string, unknown> }): Promise<void> {
 			if (closed) return;
 			const fencedAtClose = isFenced();
 			closeAppendFd({ flush: !fencedAtClose });
@@ -1075,9 +1075,13 @@ function createWriter(
 			closed = true;
 			if (fencedAtClose || stateRootRemoved()) return;
 			persistPendingTree();
-			const ended: PancodeSessionMeta = { ...meta, endedAt: new Date().toISOString() };
+			const ended: PancodeSessionMeta = {
+				...meta,
+				...(options?.metaUpdates ?? {}),
+				endedAt: new Date().toISOString(),
+			};
 			atomicWrite(paths.meta, JSON.stringify(ended, null, 2), SESSION_FILE_MODE);
-			meta.endedAt = ended.endedAt;
+			Object.assign(meta, ended);
 		},
 		fence(): void {
 			fenced = true;

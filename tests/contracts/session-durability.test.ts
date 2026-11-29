@@ -113,6 +113,30 @@ describe("session durability boundary", () => {
 		await writer.close();
 	});
 
+	it("persists shutdown checkpoint fields and endedAt together in meta.json on extension stop", async () => {
+		const { createSessionBundle } = await import("../../src/domains/session/extension.js");
+		const bundle = createSessionBundle({
+			bus: {
+				emit: () => {},
+				subscribe: () => () => {},
+			} as unknown as Parameters<typeof createSessionBundle>[0]["bus"],
+			getContract: () => undefined,
+		});
+		const meta = bundle.contract.create({ cwd: scratch.dir });
+		bundle.contract.append({ parentId: null, kind: "user", payload: { text: "hello" } });
+		await bundle.extension.stop?.();
+		const paths = sessionPaths(meta);
+		const persisted = JSON.parse(readFileSync(paths.meta, "utf8")) as Record<string, unknown>;
+		strictEqual(typeof persisted.endedAt, "string");
+		strictEqual(typeof persisted.lastCheckpointAt, "string");
+		strictEqual(persisted.lastCheckpointReason, "shutdown");
+		strictEqual(meta.endedAt, persisted.endedAt);
+		strictEqual(meta.lastCheckpointAt, persisted.lastCheckpointAt);
+		strictEqual(meta.lastCheckpointReason, "shutdown");
+		const tree = JSON.parse(readFileSync(paths.tree, "utf8")) as Array<{ kind?: string }>;
+		strictEqual(tree.length, 1);
+	});
+
 	it("writes canonical protected-artifact seals and reconciles them", () => {
 		const handle = stagePendingProtectedArtifact("protection-session", {
 			kind: "protect",
