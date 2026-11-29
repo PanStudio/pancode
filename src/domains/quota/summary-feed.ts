@@ -11,6 +11,7 @@
  * rule: a read happens because a surface was looked at, never on a timer.
  */
 
+import { runInOwnTurn } from "../../core/timers.js";
 import { withAnthropicStreamSnapshot } from "./observed.js";
 import { quotaSummaryLine } from "./presentation.js";
 import { createQuotaService, type QuotaService } from "./service.js";
@@ -48,8 +49,9 @@ export function createQuotaSummaryFeed(options: QuotaSummaryFeedOptions = {}): Q
 	const refresh = (): void => {
 		if (inFlight || disposed) return;
 		inFlight = true;
-		void Promise.resolve()
-			.then(() => (disposed ? snapshots : service.read()))
+		// The read runs in a loop turn of its own. A provider that answers without I/O (no credential) would otherwise
+		// finish, shared quota file write and fsyncs included, inside the frame that asked.
+		void runInOwnTurn(() => (disposed ? snapshots : service.read()))
 			.then((nextSnapshots) => {
 				if (disposed) return;
 				const next = quotaSummaryLine(nextSnapshots);

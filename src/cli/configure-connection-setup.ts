@@ -239,7 +239,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 	const apiKeyRef =
 		runtime.auth === "api-key" && (args.apiKey || existing?.auth?.apiKeyRef || authStatus.source === "stored-api-key")
 			? args.apiKey
-				? connectionApiKeyRef(args.id, settings.connections)
+				? connectionApiKeyRef(args.id, settings.connections, runtime, existing)
 				: (existing?.auth?.apiKeyRef ?? runtime.id)
 			: undefined;
 	const oauthProfile =
@@ -678,7 +678,7 @@ export async function runConnectionSetupInteractive(
 			);
 			if (literal !== null && literal.length > 0) {
 				apiKeyLiteral = literal;
-				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections);
+				apiKeyRef = connectionApiKeyRef(connectionId, settings.connections, runtime, existing ?? undefined);
 			}
 		} else if (normalized === "env") {
 			const envDefault = defaults.apiKeyEnv ?? existing?.auth?.apiKeyEnvVar ?? runtime.credentialsEnvVar ?? "";

@@ -6,7 +6,7 @@ import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import type { AssistantProseProjection } from "../core/assistant-prose.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../core/message-accounting.js";
 import { SKILL_SUGGESTION_PREFIX } from "../core/skill-activation.js";
-import type { Markdown } from "../engine/tui.js";
+import type { Markdown } from "../engine/tui-markdown.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { RedactedStringProjection } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";

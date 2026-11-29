@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { renderLatex } from "../../engine/tui.js";
+import { renderLatex } from "../../engine/tui-markdown.js";
 
 /**
  * Inline math (`$x_i - \mu$`) set as one unbreakable run before Markdown wraps the paragraph.

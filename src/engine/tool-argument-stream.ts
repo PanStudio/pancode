@@ -53,6 +53,60 @@ class RepeatedArgumentRun {
 	}
 }
 
+// Pi's argument parser stops reading at the end of the first complete JSON value, so a model that keeps decoding
+// after it closed the object streams text nobody reads; one ran 190 KB past a 1.9 KB call for 23 minutes, under the
+// repeat and byte bounds. Whitespace or a stray newline after the value fits well inside this slack.
+const TRAILING_ARGUMENT_SLACK_BYTES = 4 * 1024;
+
+/**
+ * Bytes a tool call's arguments streamed after they already formed one complete JSON object or array. The value ends
+ * where its outermost bracket closes outside a string, the point where Pi's streaming parser stops reading. One linear
+ * scan, nothing buffered and nothing re-parsed.
+ */
+class TrailingArguments {
+	private depth = 0;
+	private inString = false;
+	private escaped = false;
+	private state: "before" | "open" | "complete" | "unchecked" = "before";
+	private trailing = 0;
+
+	observe(delta: string): number {
+		if (this.state === "unchecked") return 0;
+		let tail = delta;
+		if (this.state !== "complete") {
+			const end = this.closingIndex(delta);
+			if (end < 0) return 0;
+			this.state = "complete";
+			tail = delta.slice(end);
+		}
+		this.trailing += Buffer.byteLength(tail, "utf8");
+		return this.trailing;
+	}
+
+	/** The index just past the character that closes the top-level value, or -1 while none has closed. */
+	private closingIndex(delta: string): number {
+		for (let index = 0; index < delta.length; index++) {
+			const char = delta[index];
+			if (this.state === "before") {
+				if (char === " " || char === "\t" || char === "\n" || char === "\r") continue;
+				if (char !== "{" && char !== "[") {
+					this.state = "unchecked";
+					return -1;
+				}
+				this.state = "open";
+				this.depth = 1;
+			} else if (this.inString) {
+				if (this.escaped) this.escaped = false;
+				else if (char === "\\") this.escaped = true;
+				else if (char === '"') this.inString = false;
+			} else if (char === '"') this.inString = true;
+			else if (char === "{" || char === "[") this.depth++;
+			else if ((char === "}" || char === "]") && --this.depth === 0) return index + 1;
+		}
+		return -1;
+	}
+}
+
 function argumentBytes(message: AssistantMessage): number {
 	return message.content.reduce((sum, block) => {
 		if (block.type !== "toolCall") return sum;
@@ -74,6 +128,7 @@ export function guardToolArgumentStream<T extends StreamOptions>(
 	const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
 	const byteLimit = remainingContextMaxTokens(model, context, options) * ARGUMENT_BYTES_PER_OUTPUT_TOKEN;
 	const repeats = new Map<number, RepeatedArgumentRun>();
+	const trailing = new Map<number, TrailingArguments>();
 	const generatedChars = new Map<number, number>();
 	let totalChars = 0;
 	let bytes = 0;
@@ -147,8 +202,18 @@ export function guardToolArgumentStream<T extends StreamOptions>(
 						);
 						return;
 					}
+					const tail = trailing.get(event.contentIndex) ?? new TrailingArguments();
+					trailing.set(event.contentIndex, tail);
+					const trailingBytes = tail.observe(event.delta);
+					if (trailingBytes > TRAILING_ARGUMENT_SLACK_BYTES) {
+						stop(`arguments kept streaming ${trailingBytes} bytes after they formed a complete JSON value`);
+						return;
+					}
 				}
-				if (event.type === "toolcall_end") repeats.delete(event.contentIndex);
+				if (event.type === "toolcall_end") {
+					repeats.delete(event.contentIndex);
+					trailing.delete(event.contentIndex);
+				}
 				if (event.type === "done" || event.type === "error") {
 					lastPartial = event.type === "done" ? event.message : event.error;
 					if (argumentBytes(lastPartial) > byteLimit) {

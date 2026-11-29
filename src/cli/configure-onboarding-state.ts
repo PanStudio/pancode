@@ -191,7 +191,7 @@ export function draftDescriptor(
 	}
 	const apiKeyRef =
 		answers.credential === "stored"
-			? connectionApiKeyRef(answers.connectionId ?? runtime.id, readSettings().connections)
+			? connectionApiKeyRef(answers.connectionId ?? runtime.id, readSettings().connections, runtime, answers.existing)
 			: answers.credential === "keep" && runtime.auth === "api-key"
 				? (answers.existing?.auth?.apiKeyRef ?? runtime.id)
 				: undefined;

@@ -460,6 +460,8 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 						(boundedOptions) =>
 							engineStreamSimple(currentModel, attemptContext, {
 								...boundedOptions,
+								// No turn watchdog runs in a worker: the engine bounds a stream that goes quiet mid-answer.
+								streamIdle: { ms: workerSettings.chat.retry.streamStallMs, connectionId: input.connection.id },
 								fetch: async (url, init) => {
 									const response = await tracking.fetch(url, init);
 									scope.lastProviderHttpStatus = response.status;

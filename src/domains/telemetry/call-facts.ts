@@ -189,6 +189,8 @@ export function abortReasonCause(message: unknown): FailureCause | undefined {
 			return "turn_timeout";
 		case "worker_output_cap_exhausted":
 			return "output_cap";
+		case "stream_stall":
+			return "stall_mid_stream";
 	}
 	return undefined;
 }

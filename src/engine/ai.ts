@@ -53,6 +53,7 @@ import { answerOutputCap } from "./apis/output-budget.js";
 import type { CopilotQuotaReadOptions } from "./copilot/quota.js";
 import { engineModels } from "./models.js";
 import { deterministicSampling } from "./provider-payload.js";
+import type { StreamIdleBound } from "./stream-idle.js";
 import { type EngineModel, zeroUsage } from "./types.js";
 
 // Dispatch registers the admission store's cross-process cache lanes for main sessions here (M-11).
@@ -157,6 +158,8 @@ interface EngineTextCompletionInput extends SideCallAuth {
 	thinkingLevel: ModelThinkingLevel;
 	signal: AbortSignal;
 	timeoutMs: number;
+	/** The mid-stream silence bound; `timeoutMs` is the SDK request timeout, not a deadline on a live stream. */
+	streamIdle?: StreamIdleBound;
 	apiKey?: string;
 	headers?: Record<string, string>;
 	fetch?: typeof globalThis.fetch;
@@ -255,6 +258,7 @@ async function completeEngineTextAttempt(input: EngineTextCompletionInput): Prom
 				maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens),
 				signal: input.signal,
 				timeoutMs: input.timeoutMs,
+				...(input.streamIdle === undefined ? {} : { streamIdle: input.streamIdle }),
 				...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),
 				...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
 				...(input.temperature === undefined ? {} : { temperature: input.temperature }),

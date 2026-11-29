@@ -41,6 +41,7 @@ import { mainStreamSimple, streamSimple } from "../engine/ai.js";
 import { readDiffusionFrame } from "../engine/apis/diffusion-frames.js";
 import { answerOutputCap } from "../engine/apis/output-budget.js";
 import { stripDeadToolCallMarkup } from "../engine/loop-guard.js";
+import type { StreamIdleBound } from "../engine/stream-idle.js";
 import type { AgentMessage, EngineModel, Usage } from "../engine/types.js";
 
 /**
@@ -103,6 +104,8 @@ export interface SideQuestionInput extends SideCallAuth {
 	question: string;
 	apiKey?: string;
 	signal?: AbortSignal;
+	/** The mid-stream silence bound (`chat.retry.streamStallMs`); no turn watchdog watches a round. */
+	streamIdle?: StreamIdleBound;
 	maxTokens?: number;
 	/**
 	 * The reasoning level this round asks for. The engine's bare `stream` infers
@@ -446,6 +449,7 @@ async function runRound(
 		};
 		if (input.apiKey !== undefined) options.apiKey = input.apiKey;
 		if (input.signal !== undefined) options.signal = input.signal;
+		if (input.streamIdle !== undefined) options.streamIdle = input.streamIdle;
 		if (input.temperature !== undefined) options.temperature = input.temperature;
 		if (input.cacheRetention !== undefined) options.cacheRetention = input.cacheRetention;
 		// The agent loop's convention: "off" sends no reasoning option, which the

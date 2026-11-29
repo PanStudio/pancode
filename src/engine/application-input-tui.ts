@@ -13,7 +13,9 @@
  */
 
 import type { TUI, TuiInputListener, TuiInputListenerResult, WheelScrollLines } from "@earendil-works/pi-tui";
-import { isKeyRelease, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
+import { isKeyRelease } from "@earendil-works/pi-tui/dist/keys.js";
+import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
+import { TuiMainScreen } from "@earendil-works/pi-tui/dist/tui-main-screen.js";
 import { WheelScrollAccelerator } from "@earendil-works/pi-tui/dist/wheel-scroll.js";
 
 type ApplicationInputPolicy = (data: string) => TuiInputListenerResult;
