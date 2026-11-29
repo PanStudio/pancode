@@ -43,6 +43,7 @@ import {
 	BODY_INDENT_VISIBLE_WIDTH,
 	CONTENT_INDENT,
 	CONTENT_INDENT_WIDTH,
+	detailsOf,
 	isChainCall,
 	presentedCall,
 	RAIL_ERROR,
@@ -112,10 +113,14 @@ const TEST_TALLY_LINE =
 
 /**
  * A call the output limit cut off settles with the engine's refusal as an error result, but it never ran, so its
- * body reads as that note rather than as a failure's output. Its status still comes from `notRunCause`.
+ * body reads as that note rather than as a failure's output; so does a verify that found no check declared. Its status
+ * still comes from `notRunCause` or `noChecksDeclared`.
  */
 function asNotFailed<T extends ToolExecutionFinished>(finished: T): T {
-	return finished.notRunCause === undefined || !finished.isError ? finished : { ...finished, isError: false };
+	const noChecks = detailsOf(finished.result)?.noChecksDeclared === true;
+	return (finished.notRunCause === undefined && !noChecks) || !finished.isError
+		? finished
+		: { ...finished, isError: false };
 }
 
 /**

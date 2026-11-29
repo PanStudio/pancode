@@ -140,8 +140,21 @@ function resolveCell(cells: ReadonlyArray<Cell>, ref: number | string, op: CellO
 	return number;
 }
 
+/** The heading `read` puts above each cell, which is not part of the cell's source. */
+const READ_HEADING = /^## \[\d+\] (?:code|markdown|raw|unknown)(?: id=\S+)?(?: \[exec \d+\])?$/u;
+
 /** Apply text edits to cell sources; returns the 0-based indexes of the cells they changed. */
 function applyTextEdits(cells: Cell[], edits: ReadonlyArray<Edit>, path: string): number[] {
+	edits.forEach((edit, index) => {
+		const heading = normalizeToLF(edit.oldText)
+			.split("\n")
+			.find((line) => READ_HEADING.test(line));
+		if (heading === undefined) return;
+		const id = /id=(\S+)/u.exec(heading)?.[1];
+		throw new Error(
+			`edits[${index}].oldText holds the heading read shows ("${heading}"), which is not in the cell; match the cell's source alone, or replace the whole cell with cells: [{"op":"replace","cell":${JSON.stringify(id ?? Number(/\[(\d+)\]/u.exec(heading)?.[1]))},"source":"..."}]`,
+		);
+	});
 	const sources = cells.map((cell) => normalizeToLF(joinSource(cell.source)));
 	const nul = sources.findIndex((source) => source.includes("\u0000"));
 	if (nul >= 0) throw new Error(`cell ${nul + 1} holds a NUL character; replace that cell with cells`);
@@ -246,21 +259,30 @@ export function editNotebook(
 	notebook.cells = result;
 
 	const number = (cell: Cell): number => result.indexOf(cell) + 1;
-	const changedNumbers = [...changed].map(number).sort((a, b) => a - b);
+	// Each touched cell is named with its type and id, so a call aimed at the wrong cell (a 0-based count, say) shows it.
+	const named = (cell: Cell, at: number): string =>
+		`${at} (${cellType(cell)}${typeof cell.id === "string" ? `, id ${cell.id}` : ""})`;
+	const byNumber = (list: Cell[]) =>
+		list
+			.map((cell) => ({ cell, at: number(cell) }))
+			.sort((a, b) => a.at - b.at)
+			.map(({ cell, at }) => named(cell, at))
+			.join(", ");
 	const cleared = [...changed]
 		.filter((cell) => cellType(cell) === "code")
 		.map(number)
 		.sort((a, b) => a - b);
 	const parts = [
-		...(changedNumbers.length > 0 ? [`changed cell ${changedNumbers.join(", ")}`] : []),
-		...(inserted.length > 0
+		...(changed.size > 0 ? [`changed cell ${byNumber([...changed])}`] : []),
+		...(inserted.length > 0 ? [`inserted cell ${byNumber(inserted)}`] : []),
+		...(deleted.size > 0
 			? [
-					`inserted cell ${inserted
-						.map((cell) => `${number(cell)} (${cellType(cell)}${typeof cell.id === "string" ? `, id ${cell.id}` : ""})`)
-						.join(", ")}`,
+					`deleted cell ${[...deleted]
+						.sort((a, b) => a - b)
+						.map((index) => named(cells[index] as Cell, index + 1))
+						.join(", ")} (numbers before this call)`,
 				]
 			: []),
-		...(deleted.size > 0 ? [`deleted ${deleted.size} cell(s)`] : []),
 	];
 	const summary = `${parts.join("; ")}; the notebook now has ${result.length} cells${
 		cleared.length > 0 ? `. Code cell ${cleared.join(", ")} lost its stale outputs: run the notebook to refresh them` : ""

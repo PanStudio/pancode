@@ -137,6 +137,7 @@ type HeaderStatus =
 	| "unfinished"
 	| "cancelled"
 	| "not_run"
+	| "no_checks"
 	| "error"
 	| undefined;
 
@@ -211,6 +212,7 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
 	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
 	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
+	if (status === "no_checks") return `${durationSuffix} ${toolMeta("no checks declared")}`;
 	// A failed row ends on its state, glyph and word, in the error role: `✗ failed`, or the outcome that stands for it
 	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix.
 	const word = meta.outcome ?? "failed";
@@ -473,7 +475,12 @@ export function sublineParts(
 		return { lead, tail: statusGlyph(status, meta) };
 	}
 	const settled =
-		status === "ok" || status === "unfinished" || status === "cancelled" || status === "not_run" || status === "error";
+		status === "ok" ||
+		status === "unfinished" ||
+		status === "cancelled" ||
+		status === "not_run" ||
+		status === "no_checks" ||
+		status === "error";
 	const notRun = didNotRun(finished);
 	// A change the tool refused or failed to apply never landed, so the row
 	// must not read "edited" beside its error glyph.
@@ -555,6 +562,9 @@ export function sublineParts(
 /** A question the operator dismissed finished cleanly, but nothing was answered, so its mark is not a success. */
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.notRunCause !== undefined) return "not_run";
+	// verify in a workspace that declares and derives no check ran nothing and failed nothing (its result stays an error
+	// so it never reads as a pass); a red `✗ failed` told a student something broke.
+	if (detailsOf(finished.result)?.noChecksDeclared === true) return "no_checks";
 	// A delegation whose worker was cancelled did not fail; its card under the row already says who stopped it.
 	if (finished.isError) {
 		const details = detailsOf(finished.result);
@@ -660,7 +670,12 @@ function chainSublineParts(
 	meta: StatusMeta,
 ): SublineParts {
 	const settled =
-		status === "ok" || status === "unfinished" || status === "cancelled" || status === "not_run" || status === "error";
+		status === "ok" ||
+		status === "unfinished" ||
+		status === "cancelled" ||
+		status === "not_run" ||
+		status === "no_checks" ||
+		status === "error";
 	const verb =
 		status === "forming" || status === "ready"
 			? sanitizeCallTargetText(call.toolName)

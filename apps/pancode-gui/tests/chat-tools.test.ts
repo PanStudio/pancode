@@ -477,6 +477,23 @@ test("a failed tool's text comes from message, because an error result has no ou
 	assert.equal(card.output.text, "bash: command not found");
 });
 
+test("a verify that found no check declared reads as that fact, never as a failure", () => {
+	const card = presentTool(
+		toolItem({
+			text: "verify",
+			title: "verify",
+			status: "failed",
+			rawOutput: {
+				result: { kind: "error", message: "verify: no checks declared", details: { noChecksDeclared: true } },
+				isError: true,
+			},
+		}),
+	);
+	assert.equal(card.failed, false);
+	assert.equal(card.tone, "neutral");
+	assert.equal(card.statusLabel, "No checks declared");
+});
+
 test("bash facts come from the real details keys and name the stopping reason", () => {
 	const card = presentTool(
 		toolItem({

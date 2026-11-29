@@ -401,6 +401,9 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 				(spec.name === ToolNames.Verify &&
 					isRecord(verdict.result.details?.judgement) &&
 					verdict.result.details.judgement.execution === "unavailable") ||
+				// A workspace with no check is a fact the finish contract, the headless observed line and the row read off
+				// noChecksDeclared; a thrown error dropped it, so the row said `✗ failed` where nothing ran.
+				(spec.name === ToolNames.Verify && verdict.result.details?.noChecksDeclared === true) ||
 				(spec.name === ToolNames.Gateway && verdict.result.details?.op === "chain") ||
 				// A batch with a failed run keeps its run tally, so the row counts its runs instead of `✗ failed` alone.
 				(spec.name === ToolNames.Dispatch && typeof verdict.result.details?.runCount === "number") ||

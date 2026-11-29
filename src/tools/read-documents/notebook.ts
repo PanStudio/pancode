@@ -70,7 +70,7 @@ export async function renderNotebook(handle: FileHandle, size: number): Promise<
 	const lines: string[] = [
 		`# Notebook (nbformat 4.${String(notebook.nbformat_minor ?? 0)}, ${notebook.cells.length} cells${
 			typeof kernel === "string" ? `, kernel ${kernel}` : ""
-		}${typeof language === "string" ? `, ${language}` : ""}); image and binary outputs are omitted. edit matches cell source as shown here; its cells argument replaces, inserts or deletes cells by number or id`,
+		}${typeof language === "string" ? `, ${language}` : ""}); image and binary outputs are omitted. edit matches cell source as shown here, without these headings; its cells argument replaces, inserts or deletes cells by the [N] number shown here (counted from 1) or, safer, the id`,
 	];
 	notebook.cells.forEach((raw, index) => {
 		const cell = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
