@@ -10,15 +10,22 @@ entries:
       with skills that check every number against Tableau and the data's grain."
     version: 0.4.0
     sourceUrl: packs/plugins/analytics-classroom
-    sha256: b5fcef16a081fecbf3c534e208f46eef0de7778ddec84e2e3c4ec67c0848e253
+    sha256: cb3700f0fd7b81474e0320c485ec63ec862ffa1260389657886f0fa103420a85
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
+        name: grain-check
+        description: "Establishes what one row of a table is (order line, order,
+          customer, product, month) before anything is counted, summed, averaged
+          or joined, and catches the classic grain errors: counting lines as
+          orders, adding distinct counts across groups, averaging…"
+      - kind: skill
         name: tableau-reconcile
-        description: Reproduces an aggregate Tableau CSV view in local Python and
-          diagnoses differences in grain, filters and measures. For classroom
-          labs and local exports, not Tableau site access or publishing.
+        description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
+          the classroom's data/orders.csv, returns.csv and managers.csv, reads
+          Tableau's CSV and Excel exports (UTF-16, tabs, euro signs, decimal
+          commas, Grand Total rows, wide crosstabs), and…
   - kind: skill
     publisher: pancode
     name: architecture
