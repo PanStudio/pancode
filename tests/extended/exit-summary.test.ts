@@ -512,9 +512,14 @@ test("a fork's exit card counts only the compactions the fork ran, not its paren
 });
 
 test("the session report states the cached share of the prompt, for the session and its last turn", () => {
+	// Distinct start times make t2 the last turn; on a tie the read model orders attempts by their random ids.
 	const view = telemetryViewOf("session-1", [
-		...telemetryCall("session-1", { turnId: "t1", usage: { input: 1000, output: 10 } }),
-		...telemetryCall("session-1", { turnId: "t2", usage: { input: 100, output: 10, cacheRead: 900 } }),
+		...telemetryCall("session-1", { turnId: "t1", at: "2026-09-25T12:00:00.000Z", usage: { input: 1000, output: 10 } }),
+		...telemetryCall("session-1", {
+			turnId: "t2",
+			at: "2026-09-25T12:00:01.000Z",
+			usage: { input: 100, output: 10, cacheRead: 900 },
+		}),
 	]);
 	const collector = createExitSummaryCollector({
 		bus: createTelemetryHub(),
