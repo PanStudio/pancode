@@ -127,6 +127,8 @@ export interface HubPlanStep {
 		inactive: HubRequirementRef[];
 	};
 	dependents: { newlyBroken: PluginDependentBreak[]; preexisting: PluginDependentBreak[] };
+	/** Install only: the packs of this plan whose `requires` brought this step in. */
+	requiredBy?: HubRequirementRef[];
 	effectiveAfter?: { scope: PluginScope; loadable: boolean; state: HubCopyState };
 	fallbackNote: string;
 	recovery: string;
@@ -420,10 +422,13 @@ function hubTrustFacts(entry: HubPackEntry): { publisher: string; tier?: HubTier
 	};
 }
 
-function requirementRefs(status: ReturnType<typeof classifyHubRequirements>): HubPlanStep["dependencies"] {
+function requirementRefs(
+	status: ReturnType<typeof classifyHubRequirements>,
+	planned: ReadonlySet<HubRequirementRef> = new Set(),
+): HubPlanStep["dependencies"] {
 	return {
 		requires: status.ordered.map(hubEntryRef),
-		missing: status.unsatisfied.map(hubEntryRef),
+		missing: status.unsatisfied.map(hubEntryRef).filter((ref) => !planned.has(ref)),
 		inactive: (status.inactive ?? []).map(hubEntryRef),
 	};
 }
@@ -442,19 +447,21 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 				...discoveryOptions,
 				...(request.catalogOnly ? { catalogOnly: true } : {}),
 			});
+			const catalog = discoverHub(discoveryOptions).entries;
 			let status: ReturnType<typeof classifyHubRequirements> = { ordered: [], satisfied: [], unsatisfied: [] };
 			let refusal: string | undefined;
 			try {
-				status = classifyHubRequirements(entry, discoverHub(discoveryOptions).entries, { cwd });
+				// Judged in the target scope only: a project carries its requirements, and a user copy never leans on a project's.
+				status = classifyHubRequirements(entry, catalog, { cwd, scope });
 			} catch (error) {
 				// A requirement absent from every index, or a cycle: refuse, do not throw.
 				refusal = error instanceof Error ? error.message : String(error);
 			}
-			const dependencies = requirementRefs(status);
 			if (!refusal && status.inactive?.length)
-				refusal = `hub_requirement_inactive: ${dependencies.inactive.join(", ")}; enable or repair those packs first`;
-			else if (!refusal && status.unsatisfied.length && !request.withRequirements)
-				refusal = `hub_requirement_missing: ${dependencies.missing.join(", ")}; plan with requirements`;
+				refusal = `hub_requirement_inactive: ${status.inactive.map(hubEntryRef).join(", ")}; enable or repair those packs in ${scope} scope first`;
+			// Every missing requirement is planned as an earlier step, so only a refused plan reports one missing.
+			const planned = new Set(refusal ? [] : status.unsatisfied.map(hubEntryRef));
+			const dependencies = requirementRefs(status, planned);
 			const identity = identityOf(entry.kind, entry.name, scope);
 			if (refusal) {
 				// Refused before staging: nothing is fetched for a plan that cannot apply.
@@ -472,19 +479,31 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 				});
 			} else {
 				const earlier: HubPackIdentity[] = [];
+				const members = [...status.unsatisfied, entry];
 				for (const dependency of status.unsatisfied) {
+					const ref = hubEntryRef(dependency);
+					const requiredBy = members.filter((member) => member.requires?.includes(ref)).map(hubEntryRef);
+					let dependencyPlan: HubInstallPlan;
+					try {
+						dependencyPlan = planHubInstall(dependency, { cwd, scope });
+					} catch (error) {
+						throw new Error(
+							`${ref}, required by ${requiredBy.join(", ")}: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					}
+					dependencyPlan.requiredBy = requiredBy;
 					const step = installStep(
 						id,
 						cwd,
 						scope,
-						planHubInstall(dependency, { cwd, scope }),
+						dependencyPlan,
 						"install",
 						entries,
 						earlier,
-						requirementRefs(classifyHubRequirements(dependency, discoverHub(discoveryOptions).entries, { cwd })),
+						requirementRefs(classifyHubRequirements(dependency, catalog, { cwd, scope }), planned),
 						diagnostics,
 					);
-					steps.push(step);
+					steps.push({ ...step, requiredBy });
 					earlier.push(step.identity);
 				}
 				steps.push(

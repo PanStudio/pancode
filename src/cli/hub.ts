@@ -572,17 +572,18 @@ function runLifecycleStep(
 				(item) => item.identity.ref === outcome.identity.ref && item.identity.scope === outcome.identity.scope,
 			);
 			const where = `${outcome.identity.ref} (${outcome.identity.scope})`;
+			const because = step?.requiredBy?.length ? `; required by ${step.requiredBy.join(", ")}` : "";
 			if (outcome.status === "committed")
 				printOk(
 					`${verb(operation)} ${where}${step?.source ? ` at ${step.destination} (sha256 ${step.source.sha256})` : ""}${
 						outcome.recovery?.packageBackup ? `; recovery ${outcome.recovery.packageBackup}` : ""
-					}${outcome.error ? `; verification: ${outcome.error.message}` : ""}`,
+					}${because}${outcome.error ? `; verification: ${outcome.error.message}` : ""}`,
 				);
 			else if (outcome.status === "unattempted") {
 				// A dry run of a refused step says it would be refused, in the same CLI words as the real run.
 				const state = !parsed.dryRun ? "unattempted" : step?.refusal ? "would refuse" : "planned";
 				process.stdout.write(
-					`${state} ${operation} ${where}${step?.refusal ? `: ${cliRefusal(step.refusal, operation, parsed, step)}` : ""}\n`,
+					`${state} ${operation} ${where}${step?.refusal ? `: ${cliRefusal(step.refusal, operation, parsed, step)}` : because}\n`,
 				);
 			} else {
 				// A refusal already names its fix; the generic next step is the TUI review's wording.
