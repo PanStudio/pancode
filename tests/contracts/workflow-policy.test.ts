@@ -123,7 +123,7 @@ describe("workflow policy", () => {
 			],
 			[
 				"if-present",
-				(w) => job(w, "hub-index.yml", "sign").steps.push({ run: "pnpm run --if-present hub:check" }),
+				(w) => job(w, "hub-index.yml", "check").steps.push({ run: "pnpm run --if-present hub:check" }),
 				/--if-present/u,
 			],
 			["floating action", (w) => job(w, "ci.yml", "test").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],

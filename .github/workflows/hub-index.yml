@@ -1,10 +1,10 @@
 name: hub index
 
 # Signs and publishes the hub index under /hub-index/ on gh-pages after a change to hub/ lands on the version branch
-# or main. The signing key exists only as the HUB_SIGNING_KEY secret of the protected hub-signing environment, which
-# also holds the release App credentials (vars.RELEASE_APP_ID, secrets.RELEASE_APP_PRIVATE_KEY) so the push starts
-# the GitHub Pages build. The checked-out tree is data: this job runs the index check and scripts/hub-sign.mjs, never
-# a script from hub/.
+# or main. `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
+# hub-signing environment (owner required reviewer, v[0-9][0-9][0-9]* and main branch policy) with no dependency
+# install, signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
+# The checked-out tree is data: this workflow runs hub:check and scripts/hub-sign.mjs, never a script from hub/.
 on:
   push:
     branches: ['v[0-9][0-9][0-9]*', main]
@@ -20,15 +20,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sign:
-    name: sign hub index
+  check:
+    name: check hub index
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Off until the repository variable HUB_SIGNING is 'on': 0.9.0 compiles no hub root key, so no client could
     # verify a signed index, and the hub-signing environment and its key do not exist yet.
     if: vars.HUB_SIGNING == 'on'
-    environment: hub-signing
-    # Pushes to gh-pages through the release App token below; GITHUB_TOKEN stays read-only.
+    # No environment and no secrets: installs dependencies only to check that hub/index.yaml matches its packs.
     permissions:
       contents: read
     steps:
@@ -40,11 +39,31 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 22
+          node-version: 24
       - run: pnpm install --frozen-lockfile
-      # Before the key exists on disk: the index must match the pinned pack trees it describes.
+      # Before any secret is exposed: the index must match the pinned pack trees it describes.
       - name: Check the index
         run: pnpm run hub:check
+
+  publish:
+    name: sign and publish hub index
+    if: vars.HUB_SIGNING == 'on'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: hub-signing
+    # No dependency install: signs and verifies on plain Node, then pushes gh-pages through the App token.
+    permissions:
+      contents: read
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
       - name: Write the signing key to runner scratch
         env:
           HUB_SIGNING_KEY: ${{ secrets.HUB_SIGNING_KEY }}
@@ -62,6 +81,9 @@ jobs:
           --sequence ${{ github.run_number }}
           --expires-days 30
           --out "$RUNNER_TEMP/hub-index"
+      - name: Delete the signing key
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem"
       # Against the tracked certificate and the root keys compiled into PanCode, through the verification PanCode runs.
       - name: Verify the signed index
         run: >-
@@ -117,6 +139,3 @@ jobs:
             commit --quiet -m "deploy: hub index sequence ${RUN_NUMBER} from ${GITHUB_SHA:0:12}"
           git -C "$pages" push --quiet "$remote" HEAD:refs/heads/gh-pages
           echo "gh-pages: published /hub-index/ sequence ${RUN_NUMBER} from ${GITHUB_SHA:0:12}"
-      - name: Delete the signing key
-        if: ${{ always() }}
-        run: rm -f "$RUNNER_TEMP/hub-signing.key.pem"
