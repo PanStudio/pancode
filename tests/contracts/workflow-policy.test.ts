@@ -9,8 +9,8 @@ import { parse } from "yaml";
 type Workflow = Record<string, unknown> & { permissions?: unknown; jobs?: Record<string, Record<string, unknown>> };
 
 const directory = ".github/workflows";
-/** The only job whose token may write repository contents: the signed hub index. A release writes with the App's token. */
-const CONTENTS_WRITERS = ["hub-index.yml#sign"];
+/** No workflow job's GITHUB_TOKEN may write repository contents; releases and the signed hub index write with the App's token. */
+const CONTENTS_WRITERS: readonly string[] = [];
 /** The ci.yml job name that expands to the branch-protection checks ci (22) and ci (24). */
 const CI_TEST_JOB = `ci (\${{ matrix.node }})`;
 const PINNED = /^[^@\s]+@[0-9a-f]{40}$/u;
@@ -59,7 +59,7 @@ function workflowPolicyProblems(workflows: Record<string, Workflow>): string[] {
 				problems.push(`${file} uses ${ref}, not pinned by a full commit SHA`);
 	}
 	if (JSON.stringify(writers.sort()) !== JSON.stringify(CONTENTS_WRITERS))
-		problems.push(`contents: write is granted to ${writers.join(", ") || "no job"}; only ${CONTENTS_WRITERS.join(", ")}`);
+		problems.push(`contents: write is granted to ${writers.join(", ")}; no job may hold it`);
 	const test = workflows["ci.yml"]?.jobs?.test as
 		| { name?: unknown; strategy?: { matrix?: { node?: unknown } } }
 		| undefined;
@@ -97,7 +97,7 @@ describe("workflow policy", () => {
 				/continue-on-error/u,
 			],
 			[
-				"second writer",
+				"contents writer",
 				(w) => Object.assign(job(w, "ci.yml", "build"), { permissions: { contents: "write" } }),
 				/contents: write/u,
 			],

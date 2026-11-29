@@ -229,7 +229,7 @@ The bundled index is fixed at release time.
 
 **0.9.0 ships no root key.** The root key list `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts) is empty and no key certificate or remote index is published, so `pancode hub refresh` refuses with `no-root-key` without a network request, `hub status` reads `root key: none in this build`, and the bundled index is the index every client uses. The rest of this section describes the planned remote refresh, whose verification code ships in this build.
 
-A newer index is to be published as the assets of the `hub-index` GitHub release, at `integrations.hub.index` (default `https://github.com/PanStudio/pancode/releases/download/hub-index/`; blank turns the remote index off). The base URL serves three files:
+A newer index is to be published under `/hub-index/` on `gh-pages`, at `integrations.hub.index` (default `https://pancode.dev/hub-index/`; blank turns the remote index off). The base URL serves three files:
 
 - `signing.json`, a key certificate signed by the hub root key compiled into PanCode, naming the CI keys allowed to sign;
 - `index.envelope.json`, a statement signed by a certified key that pins the index's SHA-256, its sequence, its commit and its expiry;

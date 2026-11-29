@@ -69,17 +69,17 @@ A signature covers the bytes `payloadType`, a newline, then the decoded payload.
 
 ### Publication
 
-The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on` (it is off in this build, which compiles no root key). It treats the checked-out tree as data: it runs `pnpm hub:check`, signs `hub/index.yaml` with `node scripts/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and uploads the three assets to the `hub-index` GitHub release:
+The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/blob/main/.github/workflows/hub-index.yml)) runs on a push to `main` or a version branch that changes `hub/` outside Markdown, once the repository variable `HUB_SIGNING` is `on` (it is off in this build, which compiles no root key). It treats the checked-out tree as data: it runs `pnpm hub:check`, signs `hub/index.yaml` with `node scripts/hub-sign.mjs sign` (sequence from the run number, expiry 30 days, commit from the push), verifies the result against `hub/keys/signing.json` and the compiled root keys, and commits the three files under `/hub-index/` on `gh-pages` in one commit (pushed with the release GitHub App token so GitHub Pages rebuilds `https://pancode.dev/hub-index/`):
 
-| Asset | Content |
+| File | Content |
 | --- | --- |
 | `signing.json` | The key certificate |
 | `index.yaml` | The index |
-| `index.envelope.json` | The index statement, uploaded last so a client reading mid-upload sees a hash mismatch and refuses |
+| `index.envelope.json` | The index statement, committed with the certificate and index so Pages publishes a matching triple |
 
 ### What a client accepts
 
-`refreshRemoteIndex` reads `integrations.hub.index` (default `https://github.com/PanStudio/pancode/releases/download/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no root key it stops at `no-root-key`. Otherwise it fetches the three assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
+`refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no root key it stops at `no-root-key`. Otherwise it fetches the three assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
 
 1. The certificate carries at least one valid signature by a compiled root key; signatures by other keys are ignored, so a root rotation can dual-sign (`bad-root-signature`).
 2. The certificate sequence is not lower than the one kept (`certificate-rollback`).
