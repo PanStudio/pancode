@@ -561,6 +561,7 @@ function coldTail(
 		tail -= 1;
 		const entry = transcript[tail] as TranscriptEntry;
 		if (!entryIsStable(entry) || tail < transcript.length - capacity) continue;
+		const previous = tail > 0 ? transcript[tail - 1] : undefined;
 		const key = entry.role === "replayBlock" ? heightKey : baseKey;
 		let lines = entryRenderCache.get(entry)?.get(key);
 		if (lines === undefined) {
@@ -574,7 +575,7 @@ function coldTail(
 				options.copyMarks === true && options.bareCodeFences !== true,
 				detail,
 				terminalRows,
-				tail > 0 ? transcript[tail - 1] : undefined,
+				previous,
 				workerRenderOptions(entry),
 				options.getStopRequestedAt?.() ?? null,
 				split,
@@ -583,7 +584,7 @@ function coldTail(
 			rendered += 1;
 			if (split.heads === undefined) rememberRender(entry, key, lines);
 		}
-		rows += lines.length + 1;
+		if (lines.length > 0) rows += lines.length + (tail > 0 && !stacksUnder(entry, previous, detail) ? 1 : 0);
 	}
 	for (let index = 0; index < tail; index += 1)
 		if (!entryIsStable(transcript[index] as TranscriptEntry)) return { tail: 0, rendered };

@@ -2432,6 +2432,49 @@ describe("Pi TUI compatibility", () => {
 		}
 	});
 
+	it("counts actual rendered rows in coldTail so empty trailing entries still fill the first fullscreen frame", () => {
+		const build = (deferRelayout: boolean) => {
+			const terminal = new RenderingTerminal();
+			terminal.columns = 100;
+			terminal.rows = 30;
+			const tui = new TuiAltScreen(terminal);
+			const idle: Array<() => boolean> = [];
+			const panel = createChatPanel({
+				now: () => 0,
+				getTerminalRows: () => terminal.rows,
+				copyMarks: true,
+				deferRelayout,
+				scheduleIdle: (step) => idle.push(step),
+			});
+			for (let turn = 0; turn < 60; turn += 1) {
+				const text = `Row-${String(turn).padStart(4, "0")} ${"lorem ipsum dolor sit amet ".repeat(3)}END`;
+				panel.appendUser(`Question ${turn}`);
+				streamAnswer(panel, text);
+				settleAnswer(panel, text);
+			}
+			// Settled empty entries emit 0 rows and 0 gaps; counting +1 each stops coldTail before any visible row.
+			for (let i = 0; i < 65; i += 1) panel.appendReplayBlock(() => []);
+			const root = buildLayout(
+				{
+					banner: new Text("banner", 0, 0),
+					chat: panel,
+					editor: new Text("editor", 0, 0),
+					footer: new Text("footer", 0, 0),
+				},
+				{ mode: "fullscreen" },
+			);
+			tui.setLayoutRoot(root);
+			tui.start();
+			tui.renderNow(true);
+			const screen = tui.getScreenLines().map(stripTerminalSequences).join("\n");
+			tui.stop();
+			return screen;
+		};
+		const expected = build(false);
+		ok(/Row-0059/u.test(expected), "eager layout shows the last visible turn above empty trailing entries");
+		strictEqual(build(true), expected, "coldTail skips empty entries' zero row height and matches the eager frame");
+	});
+
 	it("renders every entry in a regular-mode first frame, where history above the screen is terminal scrollback", () => {
 		const fill = () => {
 			const rendered: number[] = [];
