@@ -1,0 +1,26 @@
+# Data Analytics Project (PanCode)
+
+This folder is a pinned Python data-analytics workspace scaffolded from `plugin:data-analytics`. Follow the working rules below in every session.
+
+## Working rule
+
+Follow **Prompt -> Code -> Result -> Check -> Interpret** on every analytical question:
+
+1. **Confirm grain first.** Before aggregating, joining, plotting or modeling any table, state explicitly what one row represents (for example order line, order, customer, product or calendar month) and verify key uniqueness.
+2. **Code and execute.** Write short, readable Python or SQL and run it through the pinned `uv` environment (`uv run python ...`, `uv run jupyter nbconvert --to notebook --execute ...`). Never run bare `python`, `python3`, `pip install` or `python -m venv`, and never add packages without explicit user approval.
+3. **Quote observed results only.** Every number, table cell, model score or forecast reported in chat or Markdown must come from code executed in the current session. State explicitly anything that was not verified.
+4. **Verify independently.** Check totals, row counts before and after every join (`validate=`) or filter, train vs test splits, baselines, and any external BI or spreadsheet numbers before interpreting.
+5. **Interpret with limits.** Distinguish what the data shows from causal claims. Name caveats, missing variables, partial periods, sample splits or stability limits.
+
+## Workspace layout and safety
+
+- `data/`: place raw input datasets here (CSV, Parquet, Excel). Treat `data/` as read-only; never edit raw input files in place.
+- `out/`: write all generated artifacts here (charts, cleaned tables, exported spreadsheets, executed notebooks, reports).
+- Do not modify `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` or files under `.pancode/` without explicit user approval.
+- Never include API keys, credentials or personal data in notebooks, scripts or reports.
+
+## Skills, agents and MCP servers (`plugin:data-analytics`)
+
+- **Skills** (`/skill <name>` or `/hub`): `grain-check`, `pandas-descriptive`, `chart-check`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm`, `sql-excel`.
+- **Agents** (`pancode agents` / dispatch): `data-analyst` (plans and executes analyses under this working rule), `chart-reviewer` (read-only check of a saved chart against its numbers), `data-quality` (read-only audit of grain, nulls, duplicates and joins).
+- **Local MCP servers** (`mcp.json`, launched through `uvx` once trusted): `duckdb` (in-memory SQL over local files) and `excel` (read/write `.xlsx` workbooks scoped to this workspace).
