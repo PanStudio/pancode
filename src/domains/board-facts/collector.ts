@@ -3,11 +3,13 @@
 import { existsSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
+import { ensureProjectIgnore } from "../../core/project-root.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { MiddlewareHookRegistration } from "../middleware/runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../middleware/types.js";
 import { executedFiles } from "../safety/index.js";
+import { factsDirectory } from "./fact-files.js";
 import { profileDataset } from "./profile.js";
 import {
 	changedWorkspaceFiles,
@@ -168,6 +170,9 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		const file = storeFile(turn.sessionId);
 		if (file === null) return;
 		const root = resolve(deps.cwd());
+		// Analysis code creates .pancode/facts/ itself; PanCode's generated-entries ignore file keeps it out of Git.
+		const factsDir = factsDirectory(root);
+		if (existsSync(factsDir)) ensureProjectIgnore(dirname(dirname(factsDir)));
 		const shown = (path: string): string => relativeWithin(path, root) ?? path;
 		const madeBy = (mtimeMs: number): string | undefined => {
 			const run = turn.runs.find((candidate) => candidate.endMs + MTIME_SLACK_MS >= mtimeMs);

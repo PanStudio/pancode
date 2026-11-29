@@ -116,6 +116,34 @@ function readNotebook(path: string): NotebookCells | null {
 	}
 }
 
+/**
+ * The image one notebook output holds, by 1-based cell number and output index, decoded from the notebook itself so
+ * the board never keeps a copy. Null when the notebook, the cell or an image in that output is missing.
+ */
+export function notebookOutputImage(
+	path: string,
+	cell: number,
+	output: number,
+): { mimeType: string; bytes: Uint8Array } | null {
+	try {
+		if (statSync(path).size > NOTEBOOK_MAX_BYTES) return null;
+		const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+		const cells = isRecord(value) && Array.isArray(value.cells) ? value.cells : [];
+		const entry: unknown = cells[cell - 1];
+		const outputs = isRecord(entry) && Array.isArray(entry.outputs) ? entry.outputs : [];
+		const held: unknown = outputs[output];
+		const data = isRecord(held) && isRecord(held.data) ? held.data : null;
+		const mimeType = data === null ? undefined : NOTEBOOK_IMAGE_TYPES.find((type) => data[type] !== undefined);
+		if (data === null || mimeType === undefined) return null;
+		const raw = data[mimeType];
+		const text = Array.isArray(raw) ? raw.join("") : raw;
+		if (typeof text !== "string") return null;
+		return { mimeType, bytes: mimeType === "image/svg+xml" ? Buffer.from(text, "utf8") : Buffer.from(text, "base64") };
+	} catch {
+		return null;
+	}
+}
+
 /** The image outputs a notebook holds, in cell order; none when it cannot be read or is over NOTEBOOK_MAX_BYTES. */
 export function notebookImageOutputs(path: string): NotebookImageOutput[] {
 	return readNotebook(path)?.images ?? [];
