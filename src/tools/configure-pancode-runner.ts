@@ -225,7 +225,7 @@ function applyChange(settings: PancodeSettings, change: ConfigurePancodeChange):
 	else settings.connections[index] = structuredClone(change.connection);
 }
 
-/** The target a `connections.<id>` path names: a saved id as written, or a new id without dots. */
+/** The connection a `connections.<id>` path names: a saved id as written, or a new id without dots. */
 function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | { error: string } | null {
 	if (!path.startsWith("connections.")) return null;
 	const id = path.slice("connections.".length);
@@ -268,8 +268,8 @@ function buildChange(
 }
 
 /**
- * The target a `connections.<id>` proposal saves: the model's fields over the
- * saved target, so fields it may not touch (pricing, cache, lifecycle,
+ * The connection a `connections.<id>` proposal saves: the model's fields over the
+ * saved connection, so fields it may not touch (pricing, cache, lifecycle,
  * concurrency, trust, runtime sub-config) survive unchanged.
  */
 function mergeConnection(

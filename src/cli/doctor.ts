@@ -141,7 +141,7 @@ function configuredAutonomy(): AutonomyLevel {
 }
 
 /**
- * One info row per copilot-sdk target that opted into the long-context tier, so the larger prompt budget and
+ * One info row per copilot-sdk connection that opted into the long-context tier, so the larger prompt budget and
  * its prices are visible. The default tier, the common case, adds no row.
  */
 function copilotTierFindings(): DoctorFinding[] {
@@ -434,8 +434,8 @@ async function deepFindings(
 	if (deep.providers) {
 		toolRows = await deepToolProbeFindings(deep.providers, probeOptions);
 	} else if (!untouched) {
-		// The providers domain is loaded only when there is a target to probe:
-		// loading it on a home with no targets would cost a domain boot for
+		// The providers domain is loaded only when there is a connection to probe:
+		// loading it on a home with no connections would cost a domain boot for
 		// nothing, and on an untouched home there are no settings to read.
 		let connectionCount = 0;
 		try {
@@ -475,13 +475,13 @@ const SETUP_COMMAND = "run `pancode configure` to choose one";
 const UNCONFIGURED = `cannot run yet: no model connection is configured; ${SETUP_COMMAND}`;
 
 /**
- * Whether chat can run: a target, a model, and a credential where one is
+ * Whether chat can run: a connection, a model, and a credential where one is
  * needed. It leads the report because a fresh home read healthy from top to
  * bottom while `pancode run` could not answer; no row named the missing
- * target. The verdict is the one the bare launch acts on (default-target.ts),
+ * connection. The verdict is the one the bare launch acts on (default-connection.ts),
  * so doctor and startup never disagree about what is missing. An unconfigured
  * home gets a WARN, because it is not a broken one and `doctor --fix` on a fresh
- * home still exits 0. A home that names a chat target its route cannot reach
+ * home still exits 0. A home that names a chat connection its route cannot reach
  * gets an error, so a script sees exit 1.
  */
 export function chatReadinessFinding(untouched: boolean, connectionRows: ReadonlyArray<DoctorFinding>): DoctorFinding {
@@ -492,7 +492,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	if (untouched) return warn(UNCONFIGURED);
 	let layered: LayeredSettings;
 	try {
-		// The chat route a session here runs: a trusted project's route and targets count, an untrusted one's do not.
+		// The chat route a session here runs: a trusted project's route and connections count, an untrusted one's do not.
 		layered = readLayeredSettings(process.cwd());
 	} catch {
 		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
@@ -509,7 +509,7 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	const route = `connection '${connectionId}', model '${model}'`;
 	if (verdict.kind === "missing-credential") {
 		const missing = firstMissing(settings) ?? { kind: "credential", connection: connectionId, provider: verdict.store };
-		// A key variable a project target names is fixed in the shell or in that project file, never by configure.
+		// A key variable a project connection names is fixed in the shell or in that project file, never by configure.
 		const connectionsOrigin = settingsSourceFor(layered.sources, "connections");
 		const projectFile =
 			missing.kind === "env" && (connectionsOrigin === "project" || connectionsOrigin === "project.local")
@@ -574,7 +574,7 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>): string {
 /**
  * Every doctor check in report order. The CLI prints these; the TUI's
  * `/doctor` renders the same list in-session and passes its own providers
- * contract so the deep probe runs against the session's targets.
+ * contract so the deep probe runs against the session's connections.
  */
 export async function collectDoctorFindings(options: DoctorCollectOptions = {}): Promise<DoctorFinding[]> {
 	if (options.fix === true) return collectFindings(options);
@@ -614,9 +614,9 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 				await sandboxCacheFinding({ fix }),
 			];
 	const runtimeChecks = await runDoctorRuntimeChecks();
-	// Every model pointer is checked against what its target advertises, so a
+	// Every model pointer is checked against what its connection advertises, so a
 	// placeholder id saved by configure is reported here and not on the first turn.
-	// A copilot-sdk target's login lives in the official runtime, so only that runtime can say which one it sees.
+	// A copilot-sdk connection's login lives in the official runtime, so only that runtime can say which one it sees.
 	// It runs first: a login only the keychain holds turns the Copilot connection row into the same warning.
 	const copilot = untouched ? null : await copilotSignInReport();
 	const modelChecks = await runDoctorModelChecks({

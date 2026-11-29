@@ -92,7 +92,7 @@ const STRICT_USER_ISSUES = Symbol("strict-user-issues");
 type InternalLayeredSettings = LayeredSettings & { [STRICT_USER_ISSUES]: SettingsIssue[] };
 
 // Keys whose presence in a project layer means a credential leaked into a
-// committed file. `auth` carries target headers and api keys; the rest cover
+// committed file. `auth` carries connection headers and api keys; the rest cover
 // stray secrets. Stripped from project layers with a diagnostic.
 const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(["auth", "apikey", "api_key", "token", "secret", "password"]);
 
@@ -234,7 +234,7 @@ function stripCredentials(value: unknown, origin: SettingsOrigin, path: string, 
 }
 
 /**
- * A project target may name the variable that holds its key (`auth.apiKeyEnvVar`), never a key: the name is what
+ * A project connection may name the variable that holds its key (`auth.apiKeyEnvVar`), never a key: the name is what
  * the trust card shows ("sends $NAME to <url>"), and auth resolution sends that variable alone to the project's
  * URL. Every other auth key, and a value that is not a variable name, is dropped.
  */
@@ -606,8 +606,8 @@ const PROJECT_JUDGE_ROUTE_KEYS = new Set(["connection", "model"]);
 /**
  * A trusted project's `safety.judge`, cut to its route. A project kept fully on
  * one provider had to edit the operator's user file to move the judge there
- * (F-C3). Naming a target the user layer declares only narrows where the
- * judge's data goes, so target and model stay; a target the user layer does
+ * (F-C3). Naming a connection the user layer declares only narrows where the
+ * judge's data goes, so connection and model stay; a connection the user layer does
  * not declare, `enabled`, `environment` and the allow and deny rules decide
  * which calls run without the operator and are dropped.
  */
@@ -640,7 +640,7 @@ function projectJudgeRoute(
 				? userBlob.connections.some((entry) => isRecord(entry) && entry.id === value)
 				: false;
 			if (!declared) {
-				// The model was chosen for that target, so neither half of the route stays.
+				// The model was chosen for that connection, so neither half of the route stays.
 				issues.push({
 					origin,
 					path: "safety.judge.connection",
@@ -904,7 +904,7 @@ function stripProjectWidening(
 /**
  * `trustedUnmediated` hands a runtime its own authority over writes, so only
  * the operator's user settings may grant it. A trusted project layer that
- * defines targets or external agents could otherwise trust itself.
+ * defines connections or external agents could otherwise trust itself.
  */
 function stripProjectRuntimeTrust(
 	blob: Record<string, unknown>,
@@ -1169,12 +1169,12 @@ function prepareProjectLayers(
 
 /**
  * The notice a project layer's `connections` list earns when the user layer has one too: arrays replace on merge, so the
- * operator's own targets, and the stored credentials their entries name, are gone in this checkout.
+ * operator's own connections, and the stored credentials their entries name, are gone in this checkout.
  */
 export const PROJECT_CONNECTIONS_REPLACE_USER_CONNECTIONS =
 	"replaces the connections list in your user settings; this checkout uses only the connections this file declares, and no stored credential attaches to them";
 
-/** What each of the user's own targets names for its credential, by validated id. */
+/** What each of the user's own connections names for its credential, by validated id. */
 function userConnectionCredentials(
 	userBlob: Record<string, unknown> | undefined,
 ): Map<string, "stored" | "key-variable"> {
@@ -1190,12 +1190,12 @@ function userConnectionCredentials(
 
 /**
  * Arrays replace wholesale, so a project `connections:` list can leave a route the
- * user layer set (the judge, the reviewer, a roster member) naming a target
+ * user layer set (the judge, the reviewer, a roster member) naming a connection
  * this checkout no longer has (CLI-P32). The user file is valid on its own, so
  * the dangling reference is reported against the project layer that set
  * `connections`, the route falls back to its default here, and the session boots.
- * The user's targets are not merged back in: a trusted project gains no
- * credential route it did not declare. A reference to a target the user layer
+ * The user's connections are not merged back in: a trusted project gains no
+ * credential route it did not declare. A reference to a connection the user layer
  * never declared stays the user's own validation error.
  */
 function downgradeProjectRemovedConnections(
@@ -1229,7 +1229,7 @@ function downgradeProjectRemovedConnections(
 	const judge = isRecord(safety.judge) ? safety.judge : {};
 	if (removed("safety.judge.connection", judge.connection)) {
 		note("safety.judge.connection", judge.connection, "the safety judge uses its default route in this checkout");
-		// The model was chosen for that target, so neither half of the route stays.
+		// The model was chosen for that connection, so neither half of the route stays.
 		if (judge.model !== undefined && judge.model !== null) {
 			paths.add("safety.judge.model");
 			validation.settings.safety.judge.model = DEFAULT_SETTINGS.safety.judge.model;
@@ -1376,7 +1376,7 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
  * Atomically persist a mutation of the effective workspace settings into the
  * user layer. The candidate user document is re-layered with the same project
  * files before it is written. This preserves references to project-only
- * targets while refusing a mutation that a higher-precedence project leaf
+ * connections while refusing a mutation that a higher-precedence project leaf
  * would silently override. A null `cwd` re-layers with no project at all.
  */
 export function updateLayeredSettings(cwd: string | null, mutate: SettingsMutator): PancodeSettings {

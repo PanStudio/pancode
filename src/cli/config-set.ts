@@ -7,7 +7,7 @@
  * the user scope saves through `updateSettings` (settings lock, re-read,
  * re-validate) and the project scope through the trusted project-local writer,
  * which approves the bytes it writes. Routing paths are refused with a pointer
- * to `connections use` and `configure`, which own target selection.
+ * to `connections use` and `configure`, which own connection selection.
  */
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +46,7 @@ class SettingUsageError extends Error {}
 /** The scope's file does not set the path: exit 1. */
 class SettingNotFoundError extends Error {}
 
-/** Routing has its own commands, which validate targets and clear stale model overrides together (review H20). */
+/** Routing has its own commands, which validate connections and clear stale model overrides together (review H20). */
 function routingPointer(path: string): string | null {
 	if (path === "connections" || path.startsWith("connections."))
 		return "connections are created and edited with pancode configure";

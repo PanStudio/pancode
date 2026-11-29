@@ -27,14 +27,14 @@ export interface ProbeContext {
 	httpTimeoutMs: number;
 	signal?: AbortSignal;
 	/**
-	 * Resolved bearer/API token for the target being probed, when one is
+	 * Resolved bearer/API token for the connection being probed, when one is
 	 * available from stored auth, environment, or refreshed OAuth credentials.
 	 * Auth-gated discovery endpoints can use this instead of reaching into auth
 	 * storage directly.
 	 */
 	authToken?: string;
 	/**
-	 * Set when PanCode refuses to send any credential to this target, for a URL a
+	 * Set when PanCode refuses to send any credential to this connection, for a URL a
 	 * project chose. Callers also pass an empty credentialsPresent; a probe that
 	 * reads the environment itself must check this and send nothing.
 	 */
@@ -47,7 +47,7 @@ export interface ProbeContext {
 }
 
 /**
- * Map of which inference surfaces a probe found at the target.
+ * Map of which inference surfaces a probe found at the connection.
  * Composite local descriptors (llamacpp, lemonade) populate this from a
  * batched HEAD/GET sweep; fields are absent when the surface did not respond.
  * Values are the path the probe used so callers can cite it in errors.
@@ -118,7 +118,7 @@ export interface ProbeResult {
 	discoveredCapabilities?: Partial<CapabilityFlags>;
 	/** Probe-only capabilities keyed by wire model id when a runtime can list model metadata. */
 	modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
-	/** Each listed model's window on every context tier, for a runtime whose window depends on the target's tier. */
+	/** Each listed model's window on every context tier, for a runtime whose window depends on the connection's tier. */
 	modelContextWindows?: Record<string, Partial<Record<CopilotContextTier, number>>>;
 	/**
 	 * The connection's own price and limits per listed model (OpenRouter `/models/user` for the probing key).
@@ -174,7 +174,7 @@ export interface RuntimeEnforcement {
 	cancellation: boolean;
 }
 
-/** A short `systemOne.use` route name a decision runtime answers to, which brings its own target. */
+/** A short `systemOne.use` route name a decision runtime answers to, which brings its own connection. */
 export interface DecisionAlias {
 	readonly name: string;
 	readonly defaultModel: string;
@@ -211,12 +211,12 @@ export interface RuntimeDescriptor {
 	credentialsEnvVar?: string;
 	/**
 	 * The provider reports each call's cost itself (OpenRouter), so a model with
-	 * no catalog or target price still counts toward the session cost ceiling.
+	 * no catalog or connection price still counts toward the session cost ceiling.
 	 */
 	reportsCallCost?: true;
 	/**
 	 * pi-ai OAuth provider id backing this runtime when `auth === "oauth"` and it
-	 * differs from `id`. `openai-codex` omits this because its registry id, target
+	 * differs from `id`. `openai-codex` omits this because its registry id, connection
 	 * `oauthProfile`, and pi-ai provider id all coincide. The Claude Pro/Max
 	 * runtime sets this to `"anthropic"` so login/refresh/credential storage key
 	 * on the pi-ai `anthropic` OAuth provider while keeping a distinct registry id
@@ -239,14 +239,14 @@ export interface RuntimeDescriptor {
 	authNotice?: string;
 	/**
 	 * Display name of a sign-in another program owns and the runtime reads itself, for a runtime with
-	 * `auth: "none"` (Copilot: `copilot login`). Target and doctor listings show it in place of `none`.
+	 * `auth: "none"` (Copilot: `copilot login`). Connection and doctor listings show it in place of `none`.
 	 */
 	externalLogin?: string;
 	/**
 	 * Set by a runtime that reaches a remote service whose URL the operator has
 	 * to supply. Configure then offers no localhost default and asks for this URL
 	 * by name, with an example: a local default looks usable, lets setup finish,
-	 * and leaves the target down.
+	 * and leaves the connection down.
 	 */
 	requiredUrl?: {
 		/** What configure asks for, as the prompt's heading. */
@@ -260,7 +260,7 @@ export interface RuntimeDescriptor {
 	/**
 	 * Set when the provider serves model ids its live listing leaves out (the
 	 * Copilot runtime does not list every model an account can call). An id
-	 * named on this target alone, as `target/model` or under `--connection`, then
+	 * named on this connection alone, as `connection/model` or under `--connection`, then
 	 * resolves as typed. Resolution only: before a main turn's request the live
 	 * list is asked once and an id it lacks is refused (row 384).
 	 */
@@ -320,13 +320,13 @@ export interface RuntimeDescriptor {
 	 * meaning "reachability and a live model list", so a window-only source
 	 * stays apart from it. Its result merges like a probe's (`modelCapabilities`
 	 * carries the serving window, `modelStates[].modelMaxContextLength` the
-	 * model maximum) but is supplementary: a failure leaves the target usable
+	 * model maximum) but is supplementary: a failure leaves the connection usable
 	 * with an unknown window instead of marking it down. The selected route
 	 * re-asks on the same TTL as a local runtime's probe.
 	 */
 	probeServingWindows?(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult>;
 	/**
-	 * Window this target asks the server to open the model at on every request,
+	 * Window this connection asks the server to open the model at on every request,
 	 * when the runtime sends one (Ollama `num_ctx`). The server reloads the
 	 * model at that size, so it outranks whatever window is loaded now.
 	 */
@@ -345,7 +345,7 @@ export interface RuntimeDescriptor {
 	 * Anthropic wire surface regardless of whether the loaded model supports
 	 * thinking. Implementations here send a one-shot priming request and look at
 	 * `reasoning_content` / `reasoning` / `reasoning_text` in the response.
-	 * Only positive observations are cached per (target, model). This generates
+	 * Only positive observations are cached per (connection, model). This generates
 	 * tokens and must be explicitly requested, never part of routine discovery.
 	 */
 	probeReasoning?(connection: ConnectionDescriptor, modelId: string, ctx: ProbeContext): Promise<ReasoningProbeResult>;

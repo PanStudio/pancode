@@ -49,7 +49,7 @@ export function playbookAgents(playbook: Playbook): Array<{ id: string; agent: s
 }
 
 /**
- * The one preflight `playbook validate` and `fleet run` share: every step route names a known target and profile, and
+ * The one preflight `playbook validate` and `fleet run` share: every step route names a known connection and profile, and
  * every agent is a known, non-shadow recipe. Returns the first diagnostic, or null. `agentSpec` answers undefined for
  * an unknown agent. `fleet run` adds the checks that need a booted session (scope, budget) after this one.
  */
@@ -62,7 +62,7 @@ export function playbookPreflightDiagnostic(
 ): string | null {
 	const connections = new Set(deps.settings.connections.map((connection) => connection.id));
 	const profiles = new Set(Object.keys(deps.settings.fleet?.profiles ?? {}));
-	// A step that names its own target or profile does not use its agent's fleet.agentProfiles binding.
+	// A step that names its own connection or profile does not use its agent's fleet.agentProfiles binding.
 	const routed = new Set<string>();
 	const checkRoute = (id: string, route: { connection?: string; profile?: string }): string | null => {
 		if (route.connection !== undefined || route.profile !== undefined) routed.add(id);
@@ -115,7 +115,7 @@ export function inspectPlaybook(name: string, vars?: Readonly<Record<string, str
 	const specs = discoverSpecs(cwd);
 	const byId = new Map(specs.map((spec) => [spec.id, spec]));
 	const resolved = new Set<string>();
-	// The same effective stack fleet run boots with, so a target or profile a
+	// The same effective stack fleet run boots with, so a connection or profile a
 	// trusted project layer declares validates here exactly as it runs there.
 	const settings = readStrictLayeredSettings(cwd).settings;
 	const diagnostic = playbookPreflightDiagnostic(playbook, { settings, agentSpec: (id) => byId.get(id) });
