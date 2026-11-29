@@ -9,8 +9,10 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { validateBoardView } from "../../src/core/views/board-view.js";
 import { FACT_FILE_MAX_BYTES } from "../../src/domains/board-facts/fact-files.js";
 import {
+	boardFactViews,
 	createBoardFactsRegistration,
 	readBoardFacts,
 	readBoardFactsStore,
@@ -139,4 +141,44 @@ test("collector: a turn's figures name the script or notebook cell that made the
 		{ name: "Order ID", type: "string", nulls: 0 },
 		{ name: "Sales", type: "float", nulls: 1 },
 	]);
+});
+
+test("views: Data, Chart and Experiment documents validate, with and without facts", async () => {
+	const dir = join(root, ".pancode", "facts");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(
+		join(dir, "experiment-tree.json"),
+		fact({
+			kind: "experiment",
+			id: "tree",
+			experiment: {
+				model: "DecisionTreeClassifier",
+				target: "Loss",
+				features: ["Discount", "Category", "Region", "Segment"],
+				split: "80/20 stratified",
+				metric: { name: "recall", value: 0.71, better: "higher" },
+				baseline: { name: "majority", value: 0 },
+				leakage: ["Profit Ratio is built from Profit"],
+			},
+		}),
+	);
+	writeFileSync(
+		join(dir, "dataset-frame.json"),
+		fact({ kind: "dataset", id: "frame", dataset: { name: "returns_joined" } }),
+	);
+	writeFileSync(join(dir, "broken.json"), "{");
+	for (const sessionId of [null, "no-such-session"]) {
+		for (const view of boardFactViews({ cwd: root, sessionId })) {
+			for (const arg of [undefined, "d0", "f0"]) {
+				const document = await view.load(arg);
+				const checked = validateBoardView(document);
+				ok(checked.ok, `${view.id} ${arg ?? ""}: ${checked.ok ? "" : checked.reason}`);
+			}
+		}
+	}
+	const experiment = await boardFactViews({ cwd: root, sessionId: null })
+		.find((view) => view.id === "experiment")
+		?.load();
+	const table = experiment?.sections.find((section) => section.kind === "table");
+	strictEqual(table?.kind === "table" ? table.highlight : null, 0);
 });
