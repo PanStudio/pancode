@@ -379,7 +379,7 @@ describe("verifier catalog kinds", () => {
 				},
 				/checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u,
 			],
-			[{ version: 3, checks: [] }, /unsupported version 3; supported versions are 1 and 2/u],
+			[{ version: 3, checks: [] }, /unsupported version 3; this build reads version 2/u],
 		];
 		for (const [text, expected] of cases) {
 			const parsed = parseProjectVerifierCatalogText(JSON.stringify(text), root);
