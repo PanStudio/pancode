@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
@@ -15,7 +16,16 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { brandMark, GLYPH, meter, type PancodeTheme, padAnsi, pancodeTheme, wordmarkName } from "./theme/index.js";
+import {
+	brandMark,
+	collapseHomePath,
+	GLYPH,
+	meter,
+	type PancodeTheme,
+	padAnsi,
+	pancodeTheme,
+	wordmarkName,
+} from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import {
 	paintWelcomeRowWordmark,
@@ -150,6 +160,8 @@ export interface WelcomeDashboardStats {
 	lastSession?: WelcomeLastSession | "checking" | null;
 	/** The clock the `last here` age is measured against. */
 	now?: number;
+	/** The resolved project root when it is not `cwd` (a marked folder above it); absent or null otherwise. */
+	projectRoot?: string | null;
 }
 
 /** The earlier session the `last here` row quotes. */
@@ -648,6 +660,10 @@ function launchpadFacts(
 		groups.push(fact("health", healthValue(theme, stats, valueRoom)));
 		groups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	}
+	if (stats.projectRoot) {
+		const from = `${collapseHomePath(stats.projectRoot)} (from ${collapseHomePath(stats.cwd)})`;
+		groups.push(fact("project", theme.fg("body", truncateToWidth(plainOneLine(from), valueRoom, GLYPH.ellipsis, false))));
+	}
 	groups.push(fact("awareness", awarenessValue(theme, stats, valueRoom)));
 	if (stats.quota !== null) {
 		groups.push(fact("usage", usageValue(theme, stats.quota, valueRoom)));
@@ -771,6 +787,7 @@ function statsSignature(stats: WelcomeDashboardStats): string {
 		stats.projectConfig,
 		stats.firstBoot,
 		stats.contextWindow,
+		stats.projectRoot,
 		stats.lastSession === undefined || stats.lastSession === null || typeof stats.lastSession === "string"
 			? stats.lastSession
 			: `${stats.lastSession.lastActiveAt}\x01${stats.lastSession.preview}\x01${stats.lastSession.name}`,
@@ -943,11 +960,13 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const short = terminalRows !== undefined && terminalRows < SHORT_TERMINAL_ROWS;
 		const showOrientation = launchpad && tierPolicy(short ? "compact" : outputStyle).evidence;
 		const window = current?.contextWindowProvenance === "runtime-default" ? null : current?.capabilities.contextWindow;
+		const root = showOrientation ? launchRoot(cwd) : null;
 		return {
 			outputStyle,
 			firstBoot: launchpad && firstBootHere(),
 			contextWindow: typeof window === "number" && window > 0 ? window : null,
 			...(showOrientation ? { lastSession: this.lastSessionFor(cwd), now: this.now() } : {}),
+			projectRoot: root !== null && root !== resolve(cwd) ? root : null,
 			cwd,
 			workspace,
 			connectionLabel,

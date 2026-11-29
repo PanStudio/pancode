@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalizeExistingPath } from "./path-canonical.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 
@@ -14,35 +14,124 @@ function physical(path: string): string {
 	}
 }
 
-/**
- * The directories a project lookup from `cwd` may use, nearest first: `cwd` up
- * to the enclosing repository root (a `.git` directory, or a `.git` file in a
- * worktree or submodule), the boundary the handbook walk also ends at. Outside
- * a repository there is no project above `cwd`, so only `cwd` itself. A home
- * directory that happens to be a repository never serves the folders under it.
- */
-function projectLookupDirs(cwd: string): string[] {
-	const start = resolve(cwd);
+function homeDirs(): Set<string> {
 	const home = homedir();
-	const homes = new Set([resolve(home), physical(home)]);
+	return new Set([resolve(home), physical(home)]);
+}
+
+/** Whether `dir` is `path` itself or one of its ancestors. */
+function atOrAbove(dir: string, path: string): boolean {
+	const rel = relative(dir, path);
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** A `.pancode` directory or a `PANCODE.md` file: what marks a folder outside any repository as a project. */
+function holdsProjectMarker(dir: string): boolean {
+	try {
+		if (statSync(join(dir, ".pancode")).isDirectory()) return true;
+	} catch {
+		// No `.pancode` here; the handbook may still mark the folder.
+	}
+	try {
+		return statSync(join(dir, "PANCODE.md")).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether a marked ancestor may serve the folders below it. On POSIX it must be
+ * owned by this user and writable by no one else, so a marker another local user
+ * can plant never configures this session. Windows has no such mode bits here;
+ * there the walk never leaves the user profile, which is the boundary instead.
+ */
+function ownedAncestor(dir: string): boolean {
+	const uid = process.getuid?.();
+	if (uid === undefined) return true;
+	try {
+		const stat = statSync(dir);
+		return stat.uid === uid && (stat.mode & 0o022) === 0;
+	} catch {
+		return false;
+	}
+}
+
+/** `start` up to its repository root, nearest first, or null when no repository below the home directory holds it. */
+function repositoryLookupDirs(start: string, homes: ReadonlySet<string>): string[] | null {
 	const dirs: string[] = [];
 	let dir = start;
 	while (true) {
-		if (homes.has(dir) && dir !== start) return [start];
+		if (homes.has(dir) && dir !== start) return null;
 		dirs.push(dir);
 		if (existsSync(join(dir, ".git"))) return dirs;
 		const parent = dirname(dir);
-		if (parent === dir) return [start];
+		if (parent === dir) return null;
 		dir = parent;
 	}
 }
 
 /**
+ * `start` up to the nearest ancestor marked as a project, nearest first, or
+ * `[start]` when none qualifies. The walk never reaches the home directory or
+ * anything above it, never a filesystem or drive root, and on Windows never
+ * starts outside the user profile. A marked ancestor that fails
+ * `ownedAncestor` is left out and the walk goes on past it.
+ */
+function markedLookupDirs(start: string, homes: ReadonlySet<string>): string[] {
+	if (holdsProjectMarker(start)) return [start];
+	const home = [...homes];
+	if (process.platform === "win32" && !home.some((profile) => profile !== start && atOrAbove(profile, start)))
+		return [start];
+	const dirs = [start];
+	let dir = start;
+	while (true) {
+		const parent = dirname(dir);
+		if (parent === dir || dirname(parent) === parent) return [start];
+		if (home.some((profile) => atOrAbove(parent, profile))) return [start];
+		dir = parent;
+		if (!holdsProjectMarker(dir)) {
+			dirs.push(dir);
+			continue;
+		}
+		if (!ownedAncestor(dir)) continue;
+		dirs.push(dir);
+		return dirs;
+	}
+}
+
+/**
+ * The directories a project lookup from `cwd` may use, nearest first, ending at
+ * the project root. Inside a repository that is `cwd` up to the enclosing
+ * repository root (a `.git` directory, or a `.git` file in a worktree or
+ * submodule); a home directory that happens to be a repository never serves the
+ * folders under it. Outside a repository it is `cwd` up to the nearest ancestor
+ * holding a `.pancode` directory or a `PANCODE.md` file, so a session started in
+ * a subfolder of a marked folder sees that folder's configuration and handbook.
+ * That walk stops below the home directory and any filesystem root, stays inside
+ * the user profile on Windows, and on POSIX passes over a marked ancestor not
+ * owned by this user or writable by group or others. With no qualifying
+ * ancestor, only `cwd` itself. The handbook walk uses the same list.
+ */
+export function projectLookupDirs(cwd: string): string[] {
+	const start = resolve(cwd);
+	const homes = homeDirs();
+	return repositoryLookupDirs(start, homes) ?? markedLookupDirs(start, homes);
+}
+
+/**
+ * The project root at `cwd`: the repository root, else the nearest qualifying
+ * marked ancestor outside a repository (see `projectLookupDirs`), else `cwd`.
+ */
+export function pancodeWorkspaceRoot(cwd: string): string {
+	return projectLookupDirs(cwd).at(-1) ?? resolve(cwd);
+}
+
+/**
  * The directory whose `.pancode/<entry>` applies at `cwd`: the nearest one
- * holding any of `entries`, else the repository root, which is where a new entry
- * belongs, else `cwd`. Each surface asks for its own entries, so a `.pancode/`
- * holding only generated files such as `runs/` or `codemap.json` under a
- * subdirectory never hides the configuration at the repository root.
+ * holding any of `entries`, else the project root (`pancodeWorkspaceRoot`),
+ * which is where a new entry belongs. Each surface asks for its own entries, so
+ * a `.pancode/` holding only generated files such as `runs/` or `codemap.json`
+ * under a subdirectory never hides the configuration at the repository root.
  */
 export function pancodeProjectRoot(cwd: string, ...entries: ReadonlyArray<string>): string {
 	const dirs = projectLookupDirs(cwd);
@@ -60,7 +149,7 @@ export function pancodeProjectRoot(cwd: string, ...entries: ReadonlyArray<string
  */
 export function repositoryRoot(path: string): string | null {
 	const start = physicalAncestor(resolve(path));
-	const homes = new Set([resolve(homedir()), physical(homedir())]);
+	const homes = homeDirs();
 	let dir = start;
 	while (true) {
 		if (existsSync(join(dir, ".git"))) return homes.has(dir) && dir !== start ? null : dir;
