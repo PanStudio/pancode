@@ -47,11 +47,9 @@ export async function sealJournalScope(state: CallJournalWriterState): Promise<b
 			{ t: new Date().toISOString(), mono: performance.now() },
 		);
 		const line = encodeTelemetryLine(record);
-		await appendAll(current, line);
-		await current.sync();
-		state.size += line.length;
-		state.chain = chainTelemetryBytes(state.chain, line);
-		state.live.update(line);
+		// The manifest names the journal as it stands once the seal record lands, so it is built before the append.
+		const chain = chainTelemetryBytes(state.chain, line);
+		const size = state.size + line.length;
 		const manifest = scopeBundleManifest({
 			scope: state.scope,
 			sealedAt: record.t,
@@ -59,14 +57,36 @@ export async function sealJournalScope(state: CallJournalWriterState): Promise<b
 			host: state.header.clockOrigin.host,
 			segments: [
 				...state.segments,
-				{ name: TELEMETRY_JOURNAL_FILE, sha256: state.live.copy().digest("hex"), bytes: state.size },
+				{ name: TELEMETRY_JOURNAL_FILE, sha256: state.live.copy().update(line).digest("hex"), bytes: size },
 			],
 			objects,
-			seal: { recordId: record.id, head: telemetryChainHead(state.chain) as string },
+			seal: { recordId: record.id, head: telemetryChainHead(chain) as string },
 		});
-		// The marker lands first, so whenever the bundle names this seal the marker does too (RL-7).
-		await safeResourceWriteAsync(state.markerPath, sealMarkerBytes(manifest, state.chain.lines), { mode: 0o600 });
-		await safeResourceWriteAsync(state.bundlePath, `${JSON.stringify(manifest, null, "\t")}\n`, { mode: 0o600 });
+		const appended = (async () => {
+			await appendAll(current, line);
+			await current.sync();
+			state.size = size;
+			state.chain = chain;
+			state.live.update(line);
+		})();
+		// The three files sync at once, but each is renamed into place only after what it names is durable: the seal
+		// record, then the marker, so whenever the bundle names this seal the marker does too (RL-7).
+		const marker = safeResourceWriteAsync(state.markerPath, sealMarkerBytes(manifest, chain.lines), {
+			mode: 0o600,
+			withRename: async (rename) => {
+				await appended;
+				rename();
+			},
+		});
+		const bundle = safeResourceWriteAsync(state.bundlePath, `${JSON.stringify(manifest, null, "\t")}\n`, {
+			mode: 0o600,
+			withRename: async (rename) => {
+				await marker;
+				rename();
+			},
+		});
+		for (const settled of await Promise.allSettled([appended, marker, bundle]))
+			if (settled.status === "rejected") throw settled.reason;
 		state.sealCurrent = true;
 		state.publish({ kind: "appended", bytes: line, origin: state.header.clockOrigin });
 		return true;
