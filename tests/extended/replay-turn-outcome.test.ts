@@ -1027,9 +1027,6 @@ test("a memory note renders as a titled callout without refs at 40 through 200 c
 			}) as SessionEntry;
 		const replayed = createChatPanel();
 		rehydrateChatPanelFromTurns(replayed, [entry({ message, severity: "advisory", source: "memory" })]);
-		// A ledger written before the source was stored carries only the prefix.
-		const legacy = createChatPanel();
-		rehydrateChatPanelFromTurns(legacy, [entry({ message, severity: "advisory" })]);
 		const text = rows(live).join("\n");
 		assert.match(rows(live)[0] ?? "", /^i Memory ─+$/u, `${width}`);
 		const sentence = text.replace(/[│┌┐└┘─]/gu, " ").replace(/\s+/gu, " ");
@@ -1043,7 +1040,6 @@ test("a memory note renders as a titled callout without refs at 40 through 200 c
 			`${width}: a row exceeds the terminal`,
 		);
 		assert.deepEqual(rows(replayed), rows(live));
-		assert.deepEqual(rows(legacy), rows(live));
 	}
 });
 

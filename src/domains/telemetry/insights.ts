@@ -155,11 +155,9 @@ export interface InsightSignals {
 	autonomyModes: string[];
 	/** Summed span of each turn, first to last record, in ms. */
 	activeMs: number;
-	/** True when a write, edit or gateway call carries none of the per-call facets, so it was recorded before them. */
-	facetsMissing: boolean;
 	/**
 	 * Distinct passing reproduce and numeric-compare checks the session's verified-outcome count found; the caller sets
-	 * it, so a session recorded before verify calls carried their check kind still shows its science checks.
+	 * it from the session ledger.
 	 */
 	verifiedChecks: number;
 }
@@ -197,7 +195,6 @@ export function sessionSignals(
 		workerContracts: [],
 		autonomyModes: [],
 		activeMs: 0,
-		facetsMissing: false,
 		verifiedChecks: 0,
 	};
 	const skills = new Set<string>();
@@ -208,11 +205,6 @@ export function sessionSignals(
 	const tool = (record: TelemetryRecord<"tool.settled">): void => {
 		const data = record.data;
 		if (!countsAsToolCall(data)) return;
-		if (
-			((data.tool === "write" || data.tool === "edit") && data.fileExt === undefined) ||
-			(data.tool === "gateway" && data.capabilities === undefined && data.outcome === "ok")
-		)
-			signals.facetsMissing = true;
 		if (data.outcome === "blocked") return;
 		signals.toolCalls += 1;
 		if (data.tool === "gateway" && data.capabilities !== undefined)
@@ -390,8 +382,6 @@ export interface ProjectInsights {
 	categories: Record<InsightCategory, number>;
 	autonomy: Record<`${AutonomyLevelScore}`, number>;
 	verified: { sessions: number; known: number };
-	/** Sessions recorded before tool calls carried their facets, so only their tool mix classified them. */
-	facetsMissing: number;
 	rows: SessionInsight[];
 }
 
@@ -404,7 +394,6 @@ export function foldProjectInsights(project: string, cwd: string | null, rows: S
 	const autonomy = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
 	let verified = 0;
 	let known = 0;
-	let facetsMissing = 0;
 	for (const row of sorted) {
 		categories[row.category] += 1;
 		autonomy[`${row.autonomy}`] += 1;
@@ -412,7 +401,6 @@ export function foldProjectInsights(project: string, cwd: string | null, rows: S
 			known += 1;
 			if (row.verifiedOutcomes > 0) verified += 1;
 		}
-		if (row.signals.facetsMissing) facetsMissing += 1;
 	}
 	return {
 		project,
@@ -421,7 +409,6 @@ export function foldProjectInsights(project: string, cwd: string | null, rows: S
 		categories,
 		autonomy,
 		verified: { sessions: verified, known },
-		facetsMissing,
 		rows: sorted,
 	};
 }

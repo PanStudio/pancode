@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { makeDirectorySync } from "./make-directory.js";
-import { ownerIdentity, ownerIsThisProcess, ownerState } from "./process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerIsThisProcess, ownerState } from "./process-identity.js";
 
 /**
  * The one cross-process advisory file lock. Every durable lock in the tree runs
@@ -73,13 +73,7 @@ export interface StateFileLockOptions {
 	onContended?: (holder: StateFileLockHolder | null) => void;
 }
 
-interface LockOwner {
-	/** Null on a record written before the field existed; read as this host. */
-	host: string | null;
-	pid: number;
-	birthToken: string | null;
-	pidNs: string | null;
-	bootId: string | null;
+interface LockOwner extends OwnerIdentity {
 	note?: string;
 }
 
@@ -94,7 +88,7 @@ interface StateFileLockHolder {
 function lockHolder(lockPath: string): StateFileLockHolder | null {
 	const owner = readLockOwner(lockPath);
 	if (owner === null) return null;
-	const foreign = owner.host !== null && owner.host !== hostname();
+	const foreign = owner.host !== hostname();
 	return {
 		pid: owner.pid,
 		host: foreign ? owner.host : null,
@@ -105,12 +99,11 @@ function lockHolder(lockPath: string): StateFileLockHolder | null {
 
 function readLockOwner(lockPath: string): LockOwner | null {
 	try {
-		const raw = readFileSync(lockPath, "utf8").trim();
-		const record = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : { pid: Number.parseInt(raw, 10) };
+		const record = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
 		const { host, pid, birthToken, pidNs, bootId, note } = record;
-		if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
+		if (typeof host !== "string" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
 		return {
-			host: typeof host === "string" ? host : null,
+			host,
 			pid,
 			birthToken: typeof birthToken === "string" ? birthToken : null,
 			pidNs: typeof pidNs === "string" ? pidNs : null,
@@ -159,14 +152,14 @@ function createLock(lockPath: string, note?: string): boolean {
  */
 export function stateLockIsAbandoned(lockPath: string, foreignExpiresMs?: number): boolean {
 	const owner = readLockOwner(lockPath);
-	if (owner !== null && foreignExpiresMs !== undefined && owner.host !== null && owner.host !== hostname()) {
+	if (owner !== null && foreignExpiresMs !== undefined && owner.host !== hostname()) {
 		const ageMs = lockfileAgeMs(lockPath);
 		return ageMs !== null && ageMs > foreignExpiresMs;
 	}
 	const state = owner === null ? "unknown" : ownerState(owner);
 	if (state !== "unknown") return state === "gone";
 	// Another host without an opted-in lease is never adjudicated.
-	if (owner !== null && owner.host !== null && owner.host !== hostname()) return false;
+	if (owner !== null && owner.host !== hostname()) return false;
 	// An unreadable record, or this host's record from a pid namespace not visible here (a container that has exited,
 	// or the host seen from inside one): the age backstop, which an async holder's refresh keeps from firing.
 	const ageMs = lockfileAgeMs(lockPath);

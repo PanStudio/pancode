@@ -177,7 +177,7 @@ function printProject(project: ProjectInsights): string {
 		lines.push(
 			`    ${row.sessionId}  ${row.category.padEnd(36)} autonomy ${row.autonomy}  verified ${
 				row.verifiedOutcomes === null ? "unknown" : row.verifiedOutcomes
-			}${row.signals.facetsMissing ? "  facets not recorded, classified on tool mix only" : ""}`,
+			}`,
 		);
 	return `${lines.join("\n")}\n`;
 }

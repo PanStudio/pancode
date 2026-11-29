@@ -337,7 +337,16 @@ describe("registry snapshot trigger", () => {
 							kind: "taken",
 							reused: false,
 							durationMs: 1,
-							record: { n: requests.length, at: "", reason: request.reason, tree: "", commit: "", ref: "", skipped: [] },
+							record: {
+								n: requests.length,
+								at: "",
+								reason: request.reason,
+								tree: "",
+								commit: "",
+								ref: "",
+								skipped: [],
+								pins: [],
+							},
 						}
 					: { kind: "unavailable", reason: "not a git repository", durationMs: 1 };
 			},

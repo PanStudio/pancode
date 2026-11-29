@@ -72,8 +72,8 @@ export interface WorkspaceSnapshotRecord {
 	/** Absent when the snapshot lives in the session's private object directory, which no repository ref can name. */
 	ref?: string;
 	skipped: SnapshotSkip[];
-	/** Refs this snapshot keeps reachable; absent on records written before ref pinning. */
-	pins?: SnapshotPin[];
+	/** Refs this snapshot keeps reachable. */
+	pins: SnapshotPin[];
 }
 
 export interface WorkspaceSnapshotRequest {
@@ -158,8 +158,11 @@ export interface WorkspaceSnapshotsOptions {
 	keep?: number;
 }
 
+/** Version 2 records carry their ref pins; an older log reads as a session with no snapshots. */
+const SNAPSHOT_LOG_VERSION = 2;
+
 interface SnapshotLog {
-	version: 1;
+	version: typeof SNAPSHOT_LOG_VERSION;
 	sessionId: string;
 	workspace: string;
 	commonDir: string;
@@ -213,7 +216,7 @@ function readLog(dir: string): SnapshotLog | null {
 	try {
 		const parsed = JSON.parse(readFileSync(path.join(dir, LOG_FILE), "utf8")) as Partial<SnapshotLog>;
 		if (
-			parsed.version !== 1 ||
+			parsed.version !== SNAPSHOT_LOG_VERSION ||
 			!Array.isArray(parsed.snapshots) ||
 			typeof parsed.next !== "number" ||
 			typeof parsed.workspace !== "string" ||
@@ -361,13 +364,13 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		// stands; a moved HEAD, a new stash entry or a branch about to be deleted
 		// takes a new record, so each record's pins say what was true when it was taken.
 		if (last !== undefined && last.tree === staged.tree) {
-			const held = new Set((last.pins ?? []).map(pinIdentity));
+			const held = new Set(last.pins.map(pinIdentity));
 			if (pinsAt(last.n).every((pin) => held.has(pinIdentity(pin))))
 				return {
 					record: last,
 					reused: true,
 					pinNote: privateNote ?? refs.note,
-					unpinned: unpinnedRefs(request.refs, heldState, pinsAt(last.n), last.pins ?? []),
+					unpinned: unpinnedRefs(request.refs, heldState, pinsAt(last.n), last.pins),
 				};
 		}
 		// A lost log must not reuse a number whose snapshot ref or pins still exist.
@@ -442,7 +445,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		const snapshots = [...(log?.snapshots ?? []), record];
 		const dropped = snapshots.length > keep ? snapshots.splice(0, snapshots.length - keep) : [];
 		writeLog(dir, {
-			version: 1,
+			version: SNAPSHOT_LOG_VERSION,
 			sessionId,
 			workspace: repo.root,
 			commonDir: repo.commonDir,
@@ -453,7 +456,7 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			await deleteRefs(
 				repo.root,
-				dropped.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...(old.pins ?? []).map((pin) => pin.ref)]),
+				dropped.flatMap((old) => [...(old.ref !== undefined ? [old.ref] : []), ...old.pins.map((pin) => pin.ref)]),
 				deadline,
 			);
 		} catch {

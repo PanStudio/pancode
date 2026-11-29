@@ -30,10 +30,10 @@ describe("contracts/state-file-lock", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	// Legacy record shape: no host, no birth token. It must keep adjudicating as
-	// a record from this host, so the tests below that use it pin that path.
+	// A record from this host with no birth token or pid namespace, so the pid alone decides.
 	function holdLock(pid: number, ageMs = 0, extra: { host?: string; birthToken?: string } = {}): void {
-		writeFileSync(lockPath, `${JSON.stringify({ ...extra, pid, at: new Date().toISOString() })}\n`, "utf8");
+		const owner = { host: hostname(), pid, birthToken: null, pidNs: null, bootId: null, ...extra };
+		writeFileSync(lockPath, `${JSON.stringify({ ...owner, at: new Date().toISOString() })}\n`, "utf8");
 		if (ageMs > 0) {
 			const past = new Date(Date.now() - ageMs);
 			utimesSync(lockPath, past, past);
@@ -125,11 +125,11 @@ describe("contracts/state-file-lock", () => {
 		const guardPath = `${lockPath}.reclaim.lock`;
 		const deadPid = 999_999_999;
 		holdLock(deadPid);
-		writeFileSync(guardPath, `${JSON.stringify({ pid: process.pid })}\n`, "utf8");
+		writeFileSync(guardPath, `${JSON.stringify({ host: hostname(), pid: process.pid })}\n`, "utf8");
 		const before = readFileSync(lockPath, "utf8");
 		throws(() => withStateFileLockSync(target, () => "entered", { timeoutMs: 0 }), /timed out/);
 		strictEqual(readFileSync(lockPath, "utf8"), before, "a live guard defers the reclaim and leaves the lock alone");
-		writeFileSync(guardPath, `${JSON.stringify({ pid: deadPid })}\n`, "utf8");
+		writeFileSync(guardPath, `${JSON.stringify({ host: hostname(), pid: deadPid })}\n`, "utf8");
 		strictEqual(
 			withStateFileLockSync(target, () => "entered", { timeoutMs: 0 }),
 			"entered",
@@ -139,14 +139,17 @@ describe("contracts/state-file-lock", () => {
 	});
 
 	it("falls back to age for a record whose owner cannot be read", () => {
-		writeFileSync(lockPath, "not-a-lock-record\n", "utf8");
-		throws(() => withStateFileLockSync(target, () => "unreachable", { timeoutMs: 50 }), /timed out .* waiting for/);
-		const past = new Date(Date.now() - 60_000);
-		utimesSync(lockPath, past, past);
-		strictEqual(
-			withStateFileLockSync(target, () => "taken", { timeoutMs: 50 }),
-			"taken",
-		);
+		// A hostless record and a bare pid name no owner either, even a dead one: only the 30s stale age reclaims them.
+		for (const record of ["not-a-lock-record", JSON.stringify({ pid: 999999 }), "999999"]) {
+			writeFileSync(lockPath, `${record}\n`, "utf8");
+			throws(() => withStateFileLockSync(target, () => "unreachable", { timeoutMs: 50 }), /timed out .* waiting for/);
+			const past = new Date(Date.now() - 60_000);
+			utimesSync(lockPath, past, past);
+			strictEqual(
+				withStateFileLockSync(target, () => "taken", { timeoutMs: 50 }),
+				"taken",
+			);
+		}
 	});
 
 	it("refreshes the lockfile mtime while an async holder works", async (t) => {
