@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isUtf8 } from "node:buffer";
 import { type FileHandle, open, realpath, stat } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { extname, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { Type } from "typebox";
@@ -11,7 +11,10 @@ import { sha256Hex } from "../core/hash.js";
 import { resolvePackageRoot } from "../core/package-root.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { packedSourceDirectory, readPackedSource } from "../core/source-pack.js";
+import { isTestFilePath } from "../core/test-paths.js";
 import { ToolNames } from "../core/tool-names.js";
+import { WORKSPACE_EXCLUDED_DIRS } from "../core/workspace-files.js";
+import { isIndexablePath } from "../domains/context/codewiki/paths.js";
 import type { ReadRecallPort } from "../domains/context/working-set/reread.js";
 import { ceilChars } from "../domains/session/context-accounting.js";
 import type { DocsHeadingState } from "./docs-headings.js";
@@ -273,6 +276,30 @@ function packedSourceHandle(bytes: Buffer, mtimeMs: number): FileHandle {
 }
 
 /** The stat of `filePath`, or of its packed member or directory when it is absent from an installed package's `src/`. */
+/** Workspace source and test files up to this size draw on the observation pool's source reserve. */
+const SOURCE_READ_MAX_BYTES = 16 * 1024;
+
+/**
+ * Whether a read draws on the pool's source reserve (observation.ts): a regular file of at most 16 KB whose real path
+ * lies inside the real workspace root the read resolves against, outside the excluded directories, that codewiki
+ * indexes as source or build config or that names a test. Judged from the resolved file and its own stat, never from
+ * an argument, so a link out of the workspace or a large log named like code does not qualify.
+ */
+async function isWorkspaceSourceFile(filePath: string): Promise<boolean> {
+	try {
+		const [real, root] = await Promise.all([realpath(filePath), realpath(process.cwd())]);
+		const rel = relative(root, real);
+		if (rel === "" || relativePathEscapes(rel)) return false;
+		const posix = rel.split(sep).join("/");
+		if (posix.split("/").some((segment) => WORKSPACE_EXCLUDED_DIRS.has(segment))) return false;
+		if (!isIndexablePath(posix) && !isTestFilePath(posix)) return false;
+		const entry = await stat(real);
+		return entry.isFile() && entry.size <= SOURCE_READ_MAX_BYTES;
+	} catch {
+		return false;
+	}
+}
+
 async function statReadTarget(filePath: string): Promise<{
 	entry: { size: number; mtimeMs: number; isFile(): boolean; isDirectory(): boolean };
 	packed: FileHandle | null;
@@ -960,7 +987,13 @@ export const readTool: ToolSpec = {
 			// step: the open below awaits, and parallel siblings reserving meanwhile must see it. Finalize reconciles it
 			// to the bytes returned; the finally block refunds every early return and error. An exhausted slice charges
 			// nothing.
-			const reservation = reserveObservation(callCap, poolOptions, readReservationBytes(pathArg, request, entry.size));
+			const source = packed === null && entry.size <= SOURCE_READ_MAX_BYTES && (await isWorkspaceSourceFile(filePath));
+			const reservation = reserveObservation(
+				callCap,
+				poolOptions,
+				readReservationBytes(pathArg, request, entry.size),
+				source ? { source } : undefined,
+			);
 			held = reservation;
 			commitObservationReservation(reservation);
 			if (reservation.exhausted) {

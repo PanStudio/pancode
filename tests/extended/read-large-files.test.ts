@@ -2,7 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, closeSync, openSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import {
+	appendFileSync,
+	closeSync,
+	mkdirSync,
+	openSync,
+	statSync,
+	symlinkSync,
+	truncateSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureGuardrails } from "../../src/core/guardrails.js";
@@ -659,7 +669,10 @@ describe("read windowed reader", () => {
 			release();
 			await Promise.all(whole);
 			ok(refused.kind === "ok");
-			match(refused.output, /: 0B already returned and 32\.0KB reserved by sibling calls of 32\.0KB\./);
+			match(
+				refused.output,
+				/: 0B already returned and 28\.0KB reserved by sibling calls of 32\.0KB; the last 4\.0KB is kept for reads of workspace source and test files\./,
+			);
 		} finally {
 			readTestSeams.afterIdentity = undefined;
 		}
@@ -904,5 +917,47 @@ describe("read windowed reader", () => {
 		const result = await readTool.run({ path, offset: 2 }, { signal: AbortSignal.abort() });
 		ok(result.kind === "error");
 		match(result.message, /cancelled while scanning/);
+	});
+
+	it("lets only a small workspace source or test file, by its real path, draw on the source reserve", async () => {
+		configureGuardrails({ readMaxBytes: 64 * 1024, observationTurnBudgetBytes: 32 * 1024 });
+		const root = join(scratch.dir, "ws");
+		const outside = join(scratch.dir, "outside");
+		for (const dir of [join(root, "src"), join(root, "tests"), join(root, "node_modules", "dep"), outside])
+			mkdirSync(dir, { recursive: true });
+		writeFileSync(join(root, "big.log"), Array.from({ length: 640 }, (_, i) => fixedLine(i + 1, 64)).join(""));
+		writeFileSync(join(root, "src", "a.py"), "# a.py\nx = 1\n");
+		writeFileSync(join(root, "tests", "test_a.py"), "# test_a.py\nassert True\n");
+		writeFileSync(join(root, "src", "huge.py"), `# huge.py\n${"y = 2\n".repeat(3000)}`);
+		writeFileSync(join(root, "node_modules", "dep", "index.js"), "module.exports = 1;\n");
+		writeFileSync(join(outside, "secret.py"), "# outside\n");
+		symlinkSync(join(outside, "secret.py"), join(root, "src", "link.py"));
+		const turn = { sessionId: "source-reserve", turnId: root };
+		const previous = process.cwd();
+		process.chdir(root);
+		try {
+			const log = await readTool.run({ path: "big.log" }, turn);
+			ok(log.kind === "ok");
+			match(log.output, /the last 4\.0KB is kept for reads of workspace source and test files before this call/);
+			for (const path of ["node_modules/dep/index.js", "src/link.py", "src/huge.py"]) {
+				const refused = await readTool.run({ path }, turn);
+				ok(refused.kind === "ok");
+				match(
+					refused.output,
+					new RegExp(
+						`^\\[observation budget exhausted for this turn before read reading ${path.replaceAll(".", "\\.")}: .* of 32\\.0KB; the last 4\\.0KB is kept for reads of workspace source and test files\\. `,
+					),
+				);
+			}
+			for (const [path, head] of [
+				["src/a.py", "# a.py\n"],
+				["tests/test_a.py", "# test_a.py\n"],
+			] as const) {
+				const source = await readTool.run({ path }, turn);
+				ok(source.kind === "ok" && source.output.startsWith(head), JSON.stringify(source).slice(0, 300));
+			}
+		} finally {
+			process.chdir(previous);
+		}
 	});
 });
