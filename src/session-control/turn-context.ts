@@ -647,6 +647,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		get overflowStop() {
 			return fitting.overflowStop;
 		},
+		get latestBatchOutgrowsRoom() {
+			return fitting.latestBatchOutgrowsRoom;
+		},
 		get boundBatchToFit() {
 			return fitting.boundBatchToFit;
 		},

@@ -100,6 +100,19 @@ export function overflowEvictionInputLimit(input: {
 	return Math.min(headroomLimit, Math.ceil((input.tokens * calls) / (calls + 1)) - 1);
 }
 
+/**
+ * One tool batch larger than all the room a known window leaves past the fixed prompt and the reply's reserve: even
+ * with every message before it summarized away the batch would not fit, so an overflow summary cannot spare it a cut.
+ */
+export function batchOutgrowsRoom(input: {
+	window: number;
+	reserve: number;
+	fixedTokens: number;
+	batchTokens: number;
+}): boolean {
+	return input.window > 0 && input.batchTokens > input.window - input.reserve - input.fixedTokens;
+}
+
 export interface FitOutputReserveInput {
 	/** The route's real context window; zero or less when it reports none. */
 	window: number;
