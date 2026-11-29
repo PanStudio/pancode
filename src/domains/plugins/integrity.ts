@@ -22,7 +22,7 @@ export function isProjectFolderName(name: string): boolean {
 }
 
 /** The project folder a manifest's bytes declare, or undefined; malformed manifests declare none. */
-export function declaredProjectFolder(manifestBytes: Buffer | string): string | undefined {
+function declaredProjectFolder(manifestBytes: Buffer | string): string | undefined {
 	try {
 		const value: unknown = JSON.parse(manifestBytes.toString());
 		const folder = (value as { extensions?: Record<string, { project?: { path?: unknown } }> }).extensions?.[

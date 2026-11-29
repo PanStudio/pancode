@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { readSettings, updateSettings } from "../../core/config.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
+import { makeDirectorySync } from "../../core/make-directory.js";
 import { publisherCollision } from "../../core/package-publisher.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
@@ -627,7 +628,7 @@ export function copyHubProject(
 		const source = path.join(plan.sourceRoot as string, project.path);
 		if (!existsSync(source) || projectFolderDigest(source) !== project.sha256)
 			throw new Error(`${hubEntryRef(entry)}: project ${project.path} is missing or does not match its pin`);
-		mkdirSync(target, { recursive: true });
+		makeDirectorySync(target);
 		const discard = (): void => {
 			if (created) rmSync(target, { recursive: true, force: true });
 			else for (const item of readdirSync(target)) rmSync(path.join(target, item), { recursive: true, force: true });
