@@ -10,6 +10,7 @@ import { composeTitle } from "../client/interaction/announcer.js";
 import { isAppWindowTitle, SWAY_APP_CRITERIA, wmctrlAppWindow } from "../server/launcher/window-focus.js";
 import { serverOptions } from "../server/options.js";
 import {
+	appOpenSteps,
 	browserCommand,
 	chromiumPwaId,
 	focusAppWindow,
@@ -123,6 +124,36 @@ test("Windows and WSL open an app window: the installed PWA first, then Chrome o
 	assert.equal(isWsl({ WSL_DISTRO_NAME: "Ubuntu" }, "linux", has()), false, "WSL without interop uses xdg-open");
 	assert.equal(windowsAppCommand(url, { DISPLAY: ":0" }, "linux", has(powershell, wslChrome)), null);
 	assert.equal(windowsAppCommand(url, {}, "darwin", has(chrome)), null);
+});
+
+test("openApp tries the installed app, then an app window, and only then a tab, where BROWSER replaces the OS opener", () => {
+	const url = "http://127.0.0.1:4317/#ticket=abc";
+	const has =
+		(...paths: string[]) =>
+		(path: string) =>
+			paths.includes(path);
+	const powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+	const wslChrome = "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe";
+	// The maintainer's WSL shell exports BROWSER=wslview (stock wslu): it never bypasses the app.
+	const wsl = { WSL_DISTRO_NAME: "Ubuntu", BROWSER: "wslview" };
+	assert.deepEqual(appOpenSteps(url, wsl, "linux", has(powershell, wslChrome)), [
+		{ kind: "managed" },
+		{ kind: "app", file: wslChrome, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" },
+	]);
+	assert.deepEqual(appOpenSteps(url, wsl, "linux", has(powershell)), [
+		{ kind: "managed" },
+		{ kind: "tab", command: { file: "wslview", argv: [url], detached: true } },
+	]);
+	const chrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+	assert.deepEqual(appOpenSteps(url, { BROWSER: "firefox" }, "win32", has(chrome)), [
+		{ kind: "app", file: chrome, argv: [`--app=${url}`] },
+	]);
+	assert.deepEqual(appOpenSteps(url, { DISPLAY: ":0", BROWSER: "firefox --new-window %s" }, "linux", has()), [
+		{ kind: "tab", command: { file: "firefox", argv: ["--new-window", url], detached: true } },
+	]);
+	assert.deepEqual(appOpenSteps(url, { DISPLAY: ":0", BROWSER: "true" }, "linux", has()), [
+		{ kind: "tab", command: { file: "true", argv: [url], detached: true } },
+	]);
 });
 
 test("a launch on a Linux desktop raises an open app window and otherwise reports none", async (t) => {
