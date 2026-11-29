@@ -8,10 +8,12 @@ import {
 	estimateAgentMessageTokens,
 	usageAnchoredTokens,
 } from "../../domains/session/context-accounting.js";
+import { payloadObject } from "../../domains/session/message-projection.js";
 import { engineInitialSystemPrompt, estimateEngineRequestTokens } from "../../engine/agent.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { MessageListDigests } from "../message-list-digest.js";
 import { resolveFitOutputReserve, turnAdmissionRemedy } from "../output-reserve.js";
+import { extractToolResult } from "../session-replay-messages.js";
 import type { LiveContextEstimate } from "../turn-context.js";
 import type { AgentRuntime } from "../turn-state.js";
 import type { TurnContextScope } from "./scope.js";
@@ -30,6 +32,46 @@ function toolCallPathTarget(messages: ReadonlyArray<AgentMessage>, toolCallId: s
 		.flatMap((message) => (message.role === "assistant" ? message.content : []))
 		.find((block) => block.type === "toolCall" && block.id === toolCallId);
 	return call?.type === "toolCall" && typeof call.arguments.path === "string" ? ` ${call.arguments.path}` : "";
+}
+
+/** The file lines a read result's text starts on and ends with, from its `readRange`; null for any other result. */
+function resultLineSpan(details: unknown): { start: number; end: number } | null {
+	const range =
+		typeof details === "object" && details !== null ? (details as { readRange?: unknown }).readRange : undefined;
+	if (typeof range !== "object" || range === null) return null;
+	const { startLine, endLine, partialLine } = range as { startLine?: unknown; endLine?: unknown; partialLine?: unknown };
+	return typeof startLine === "number" && typeof endLine === "number" && partialLine === false
+		? { start: startLine, end: endLine }
+		: null;
+}
+
+function newlines(text: string, from: number, to: number): number {
+	let count = 0;
+	for (let index = text.indexOf("\n", from); index >= 0 && index < to; index = text.indexOf("\n", index + 1)) count++;
+	return count;
+}
+
+/**
+ * Where a cut to at most `keep` characters splits `text`: half from its start, the rest from its end. A read result is
+ * cut on line ends when both kept parts hold whole lines and the cut lies inside the lines it read, so the note can
+ * name the lines cut; the counts and next offset the read states below no longer describe what the model sees.
+ */
+function resultCut(
+	text: string,
+	keep: number,
+	span: { start: number; end: number } | null,
+): { headEnd: number; tailStart: number; lines: { first: number; last: number } | null } {
+	const headEnd = Math.ceil(keep / 2);
+	const tailStart = text.length - (keep - headEnd);
+	const plain = { headEnd, tailStart, lines: null };
+	if (span === null) return plain;
+	const lineHeadEnd = text.lastIndexOf("\n", headEnd - 1) + 1;
+	const tailNewline = text.indexOf("\n", tailStart - 1);
+	if (lineHeadEnd === 0 || tailNewline < 0 || tailNewline + 1 <= lineHeadEnd) return plain;
+	const first = span.start + newlines(text, 0, lineHeadEnd);
+	const last = first + newlines(text, lineHeadEnd, tailNewline + 1) - 1;
+	if (last < first || last > span.end) return plain;
+	return { headEnd: lineHeadEnd, tailStart: tailNewline + 1, lines: { first, last } };
 }
 
 export function createTurnContextFit(
@@ -247,6 +289,18 @@ export function createTurnContextFit(
 		return `[PanCode] This turn stopped: after compaction about ${over.tokens} input tokens plus ${over.reserve} reserved for the reply do not fit the ${over.window}-token window. ${over.largest} The session stays usable; send a smaller request.`;
 	};
 
+	/** The read range the ledger recorded for call `toolCallId`'s result; a replayed tool result carries no details. */
+	const recordedLineSpan = (toolCallId: string): { start: number; end: number } | null => {
+		const entries = shared.deps.session?.readEntries() ?? [];
+		for (let index = entries.length - 1; index >= 0; index -= 1) {
+			const entry = entries[index];
+			if (entry?.kind !== "message" || entry.role !== "tool_result") continue;
+			const recorded = extractToolResult(entry);
+			if (recorded.id === toolCallId) return resultLineSpan(payloadObject(recorded.result)?.details);
+		}
+		return null;
+	};
+
 	/**
 	 * After compaction, cut the latest tool batch's largest text results (head and tail kept, a note between them) until
 	 * the continuation fits, so the model can ask for a narrower range instead of the turn ending on one oversized
@@ -274,7 +328,17 @@ export function createTurnContextFit(
 		};
 		const window = liveContextEstimate(agentRuntime).contextWindow;
 		// A cut result by its message index: the text block cut, its full text, and how much of it the model sees.
-		const cuts = new Map<number, { tool: string; block: number; text: string; chars: number; kept: number }>();
+		const cuts = new Map<
+			number,
+			{
+				tool: string;
+				block: number;
+				text: string;
+				chars: number;
+				kept: number;
+				span: { start: number; end: number } | null;
+			}
+		>();
 		const shown = (index: number): number =>
 			cuts.get(index)?.kept ?? textChars(agentRuntime.agent.state.messages[index] as AgentMessage);
 		// Each pass cuts the largest result still above the floor from its full text, priced at Pi's 3.5 characters a token
@@ -301,21 +365,32 @@ export function createTurnContextFit(
 				if (block?.type !== "text") break;
 				const target = toolCallPathTarget(messages, message.toolCallId);
 				const chars = block.text.length;
-				entry = { tool: `${message.toolName}${target}`, block: largest, text: block.text, chars, kept: chars };
+				entry = {
+					tool: `${message.toolName}${target}`,
+					block: largest,
+					text: block.text,
+					chars,
+					kept: chars,
+					span: recordedLineSpan(message.toolCallId),
+				};
 			}
 			const keep = Math.max(BOUNDED_RESULT_MIN_CHARS, entry.kept - Math.ceil(excess * 3.5) - BOUNDED_RESULT_SLACK_CHARS);
 			if (keep >= entry.kept) break;
-			const { tool, text: full, chars } = entry;
-			const head = Math.ceil(keep / 2);
-			const note = `\n\n[PanCode cut this ${tool} result from ${chars} to ${keep} characters, keeping its start and end, so the request fits the ${window}-token context window. Ask for the part you need in narrower ranges (an offset and limit, or filtered output) instead of repeating this call.]\n\n`;
-			const text = `${full.slice(0, head)}${note}${full.slice(chars - (keep - head))}`;
+			const { tool, text: full, chars, span } = entry;
+			const { headEnd, tailStart, lines } = resultCut(full, keep, span);
+			const kept = headEnd + chars - tailStart;
+			const note =
+				lines === null
+					? `\n\n[PanCode cut this ${tool} result from ${chars} to ${kept} characters, keeping its start and end, so the request fits the ${window}-token context window. Nothing was refused: ask for the part you need in narrower ranges (an offset and limit, or filtered output) in your next calls instead of repeating this call. Any counts or next offset below describe the result before this cut.]\n\n`
+					: `\n[PanCode cut lines ${lines.first}-${lines.last} out of this ${tool} result, keeping ${kept} of its ${chars} characters from its start and end, so the request fits the ${window}-token context window. Nothing was refused: read lines ${lines.first}-${lines.last} in your next calls with offset=${lines.first} and a smaller limit instead of repeating this call. Any line counts or next offset below describe the read before this cut.]\n\n`;
+			const text = `${full.slice(0, headEnd)}${note}${full.slice(tailStart)}`;
 			const next = [...messages];
 			next[index] = {
 				...message,
 				content: blocks.map((item, i) => (i === entry.block && item.type === "text" ? { ...item, text } : item)),
 			};
 			agentRuntime.agent.state.messages = next;
-			cuts.set(index, { ...entry, kept: keep });
+			cuts.set(index, { ...entry, kept });
 		}
 		const cut = [...cuts.values()];
 		if (cut.length === 0) return { kind: "none" };
