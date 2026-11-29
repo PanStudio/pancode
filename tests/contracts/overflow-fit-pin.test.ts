@@ -32,7 +32,6 @@ import type { Model } from "../../src/engine/types.js";
 import { createProductionAutoCompact } from "../../src/entry/orchestrator.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { replayCurrentSession } from "../../src/session-control/session-restore.js";
-import { setCutFirstWindowForTesting } from "../../src/session-control/turn-context/auto-compact.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { syntheticCompactionSummary } from "../harness/compaction-summary.js";
@@ -1214,8 +1213,7 @@ const LOG_FILES: Record<string, string> = {
 	"notes/station-2.md": FILES["notes/station-2.md"] as string,
 	...Object.fromEntries(LOG_BATCH.map((path, index) => [path, body(`Incident ${index + 1} log`, 51_558 - index * 97)])),
 };
-async function logBatchReplay(window: number, cutFirstBelow: number | null) {
-	setCutFirstWindowForTesting(cutFirstBelow);
+async function logBatchReplay(window: number) {
 	const wire = transport([], { rounds: [["notes/station-1.md"], ["notes/station-2.md"], LOG_BATCH] });
 	const live = harness(wire, LOG_FILES, { window, protectLastSteps: 1 });
 	try {
@@ -1249,32 +1247,28 @@ async function logBatchReplay(window: number, cutFirstBelow: number | null) {
 			settled: await live.settledTurns(),
 		};
 	} finally {
-		setCutFirstWindowForTesting(null);
 		await live.close();
 	}
 }
 const keptLine = (kept: Record<string, number>) =>
 	LOG_BATCH.map((path) => `${path.slice(5, 15)} ${kept[path]}`).join(", ");
 
-it("o7 overflow shrink at 32768: a batch no summary makes room for is cut first, leveled, with no summary", {
-	timeout: 60_000,
-}, async (t) => {
-	const cut = await logBatchReplay(WINDOW, null);
-	const summary = await logBatchReplay(WINDOW, 0);
-	t.diagnostic(`cut first: ${keptLine(cut.kept)}; ${cut.summaries} summaries`);
-	t.diagnostic(`summary then cut: ${keptLine(summary.kept)}; ${summary.summaries} summaries`);
-	strictEqual(cut.summaries, 0, "no summary is paid for");
-	deepStrictEqual(cut.batchCut, [{ stage: "batch_cut", outcome: "committed", reason: "fit" }]);
-	deepStrictEqual(cut.lineNamed, LOG_BATCH, "every log read is cut on line ends and told which lines");
-	const sizes = Object.values(cut.kept);
-	ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
-	strictEqual(cut.requests.length, 4, "the request after the batch reaches the model");
-	for (const request of cut.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
-	strictEqual(cut.settled.at(-1)?.stopReason, "stop");
-	ok(summary.summaries >= 1, "with the gate shut the summary runs first, as before");
-	deepStrictEqual(summary.batchCut, []);
-	strictEqual(summary.settled.at(-1)?.stopReason, "stop");
-});
+for (const window of [WINDOW, 65_536] as const) {
+	it(`o7 overflow shrink at ${window}: a batch no summary makes room for is cut first, leveled, with no summary`, {
+		timeout: 60_000,
+	}, async (t) => {
+		const cut = await logBatchReplay(window);
+		t.diagnostic(`cut first (${window}): ${keptLine(cut.kept)}; ${cut.summaries} summaries`);
+		strictEqual(cut.summaries, 0, "no summary is paid for");
+		deepStrictEqual(cut.batchCut, [{ stage: "batch_cut", outcome: "committed", reason: "fit" }]);
+		deepStrictEqual(cut.lineNamed, LOG_BATCH, "every log read is cut on line ends and told which lines");
+		const sizes = Object.values(cut.kept);
+		ok(Math.max(...sizes) - Math.min(...sizes) < 400, `the cut is leveled: ${sizes.join(", ")}`);
+		strictEqual(cut.requests.length, 4, "the request after the batch reaches the model");
+		for (const request of cut.requests) ok(request.maxTokens >= OUTPUT_SAFETY, `max_tokens ${request.maxTokens}`);
+		strictEqual(cut.settled.at(-1)?.stopReason, "stop");
+	});
+}
 
 it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earlier stage already committed in the same fold", {
 	timeout: 30_000,
@@ -1332,21 +1326,6 @@ it("o7 overflow shrink: batch_cut updates context.fold tokensAfter when an earli
 	} finally {
 		await live.close();
 	}
-});
-
-it("o7 overflow shrink at 64000: above the gate the summary still runs first; cut first is one gate away", {
-	timeout: 60_000,
-}, async (t) => {
-	const today = await logBatchReplay(64_000, null);
-	const opened = await logBatchReplay(64_000, Number.POSITIVE_INFINITY);
-	t.diagnostic(`summary then cut: ${keptLine(today.kept)}; ${today.summaries} summaries`);
-	t.diagnostic(`cut first: ${keptLine(opened.kept)}; ${opened.summaries} summaries`);
-	ok(today.summaries >= 1, "the summary runs first above 52428");
-	deepStrictEqual(today.batchCut, [], "no cut-first fold above the gate");
-	strictEqual(today.settled.at(-1)?.stopReason, "stop");
-	strictEqual(opened.summaries, 0);
-	deepStrictEqual(opened.batchCut, [{ stage: "batch_cut", outcome: "committed", reason: "fit" }]);
-	strictEqual(opened.settled.at(-1)?.stopReason, "stop");
 });
 
 it("o7 overflow shrink: a batch an empty history would hold keeps the summary first", { timeout: 30_000 }, async () => {
