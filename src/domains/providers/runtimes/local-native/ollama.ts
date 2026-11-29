@@ -200,9 +200,9 @@ const ollamaRuntime: RuntimeDescriptor = {
 			.filter((name): name is string => name !== null);
 	},
 	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const canonicalTarget = connection.runtime === "ollama" ? connection : { ...connection, runtime: "ollama" };
+		const canonicalConnection = connection.runtime === "ollama" ? connection : { ...connection, runtime: "ollama" };
 		return synthLocalModel({
-			connection: canonicalTarget,
+			connection: canonicalConnection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

@@ -256,8 +256,8 @@ export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[
 					stale: reading.snapshot !== null,
 				}
 			: (reading.snapshot as UsageSnapshot);
-		const codexTarget = codexKeys.get(key);
-		return codexTarget === undefined
+		const codexConnectionId = codexKeys.get(key);
+		return codexConnectionId === undefined
 			? [
 					{
 						snapshot,
@@ -268,7 +268,7 @@ export function observedQuotaReadings(nowMs = Date.now()): ObservedQuotaReading[
 				]
 			: [
 					{
-						snapshot: { ...snapshot, providerId: `codex:${codexTarget}` },
+						snapshot: { ...snapshot, providerId: `codex:${codexConnectionId}` },
 						stale: reading.stale,
 						source: "stream-event",
 						validForMs: entry.ttlMs,

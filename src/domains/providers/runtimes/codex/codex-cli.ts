@@ -65,7 +65,7 @@ const codexCliRuntime = createExternalCliRuntime({
 	readOnlySandbox: "os",
 	// `-c project_doc_max_bytes=0` stops Codex reading them.
 	repositoryInstructions: { files: ["AGENTS.override.md"], fallback: ["AGENTS.md"], delivery: "single-source" },
-	probe(_target, ctx) {
+	probe(_connection, ctx) {
 		return probeCodexCli(ctx);
 	},
 });
