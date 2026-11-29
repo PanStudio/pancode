@@ -110,6 +110,9 @@
 			"source": {
 				"path": "hub/packs/plugins/analytics-classroom"
 			},
+			"requires": [
+				"plugin:data-analytics"
+			],
 			"sha256": "4ac27d028fb040df51bde804acba2e146900b1800a3b6056ea3facfe9b5b45a7",
 			"install": "pancode hub install plugin:analytics-classroom"
 		},
