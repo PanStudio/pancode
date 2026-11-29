@@ -20,6 +20,7 @@ import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js";
 import { createOverlaySessionLifecycle } from "../../src/interactive/overlay-session-lifecycle.js";
 import type { OverlayTransitions } from "../../src/interactive/overlay-transitions.js";
+import type { OpenSessionOverlayDeps } from "../../src/interactive/overlays/session-selector.js";
 import { renameCurrentSession } from "../../src/interactive/session-rename.js";
 import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
 import { SessionLiveError } from "../../src/lib/heartbeat/live-owner.js";
@@ -215,6 +216,23 @@ test("resume uses a unique saved name directly and opens a filtered picker for d
 	session.setName("duplicate");
 	let query: string | undefined;
 	let opened = 0;
+	let lastPickerDeps: OpenSessionOverlayDeps | undefined;
+	let scans = 0;
+	const origListing = session.listing?.bind(session);
+	const origHistory = session.history.bind(session);
+	session.listing = () => {
+		scans++;
+		return origListing ? origListing() : { sessions: [...origHistory()], unreadable: [] };
+	};
+	session.history = () => {
+		scans++;
+		return origHistory();
+	};
+	const takeScans = () => {
+		const count = scans;
+		scans = 0;
+		return count;
+	};
 	const transitions: OverlayTransitions = {
 		state: "closed",
 		handle: null,
@@ -246,6 +264,7 @@ test("resume uses a unique saved name directly and opens a filtered picker for d
 		openSessionOverlay: (_tui, deps) => {
 			opened++;
 			query = deps.initialQuery;
+			lastPickerDeps = deps;
 			return { hide() {}, focus() {} } as OverlayHandle;
 		},
 	});
@@ -253,11 +272,23 @@ test("resume uses a unique saved name directly and opens a filtered picker for d
 	await Promise.resolve();
 	assert.equal(session.current()?.id, first.id);
 	assert.equal(opened, 0);
+	assert.equal(takeScans(), 1, "direct /resume <name> scans once");
 	lifecycle.openResume("duplicate");
 	assert.equal(opened, 1);
 	assert.equal(query, "duplicate");
+	assert.ok(lastPickerDeps?.listing !== undefined, "filtered picker receives the pre-read listing");
 	assert.equal(session.current()?.id, first.id);
 	assert.notEqual(session.current()?.id, second.id);
+	lastPickerDeps?.onResume(second.id);
+	await Promise.resolve();
+	assert.equal(session.current()?.id, second.id);
+	assert.equal(takeScans(), 1, "ambiguous /resume opening picker and selecting scans once");
+	transitions.close();
+	lifecycle.openResume();
+	lastPickerDeps?.onResume(first.id);
+	await Promise.resolve();
+	assert.equal(session.current()?.id, first.id);
+	assert.equal(takeScans(), 1, "bare /resume opening picker and selecting scans once");
 });
 
 test("a CLI fork names its child at creation, never writes the parent, and blocks removal while live or forked (SPEC L3)", async (t) => {

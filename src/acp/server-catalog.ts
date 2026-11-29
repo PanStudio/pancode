@@ -99,7 +99,8 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 			}
 			start = decoded.start as number;
 		}
-		const history = scope.guards.workspaceHistory().filter((meta) => meta.hasModelTurn !== false);
+		const listing = scope.guards.workspaceListing();
+		const history = listing.sessions.filter((meta) => meta.hasModelTurn !== false);
 		const projected: AcpSessionListRow[] = [];
 		let budgetBytes = utf8Bytes(JSON.stringify({ sessions: [] }));
 		for (const meta of history.slice(start, start + 50)) {
@@ -134,7 +135,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		if (start === 0) {
 			const overhead = utf8Bytes(JSON.stringify({ _meta: { [ACP_UNREADABLE_SESSIONS_META_KEY]: [] } }));
 			let used = budgetBytes + overhead;
-			for (const entry of scope.guards.workspaceUnreadableSessions().slice(0, 50)) {
+			for (const entry of listing.unreadable.slice(0, 50)) {
 				const item: AcpUnreadableSession = {
 					sessionId: entry.id,
 					path: safeStoredString(entry.path, 4096),
@@ -164,9 +165,9 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "label"]));
 		const id = sessionIdOf(request);
-		const unreadable = scope.guards.workspaceUnreadable(id);
-		if (unreadable !== null) throw unreadableLoadFailure(unreadable);
-		scope.guards.workspaceMeta(id);
+		const entry = scope.guards.workspaceSession(id);
+		if (entry === null) throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
+		if (entry.kind === "unreadable") throw unreadableLoadFailure(entry.session);
 		const label = requireBoundedClientString(request.label, "label", ACP_MAX_LABEL_BYTES, { allowEmpty: true });
 		if (options.session === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
@@ -192,11 +193,12 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		// Delete never closes a session for the client: the refusal names the step that comes first (bt-12).
 		const stillOpen =
 			"session is still open; close it first (session/close, or the close action in the client that has it open), then delete it";
-		const readable = scope.guards.workspaceHistory().find((candidate) => candidate.id === id);
-		const unreadable = readable ? null : scope.guards.workspaceUnreadable(id);
-		if (!readable && !unreadable) {
+		const entry = scope.guards.workspaceSession(id);
+		if (entry === null) {
 			throw new AcpRequestError(-32002, "unknown ACP session", { code: "session_unknown" });
 		}
+		const readable = entry.kind === "session" ? entry.meta : null;
+		const unreadable = entry.kind === "unreadable" ? entry.session : null;
 		if (scope.sessions.has(id) || (readable && readable.endedAt === null)) {
 			throw new AcpRequestError(-32602, stillOpen, { code: "session_open" });
 		}

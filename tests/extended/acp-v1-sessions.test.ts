@@ -2661,14 +2661,32 @@ test("ACP session/list reports unreadable sessions under _meta, load/label refus
 		},
 	];
 	const deleted: string[] = [];
-	(peer.session as unknown as { listing: () => unknown; deleteSession: (id: string) => void }).listing = () => ({
-		sessions: peer.history,
-		unreadable,
-	});
+	let scans = 0;
+	const origHistory = peer.session.history.bind(peer.session);
+	peer.session.history = () => {
+		scans++;
+		return origHistory();
+	};
+	(peer.session as unknown as { listing: () => unknown; deleteSession: (id: string) => void }).listing = () => {
+		scans++;
+		return {
+			sessions: peer.history,
+			unreadable,
+		};
+	};
 	(peer.session as unknown as { deleteSession: (id: string) => void }).deleteSession = (id: string) => {
 		deleted.push(id);
 		const idx = unreadable.findIndex((row) => row.id === id);
 		if (idx >= 0) unreadable.splice(idx, 1);
+		else {
+			const hIdx = peer.history.findIndex((row) => row.id === id);
+			if (hIdx >= 0) peer.history.splice(hIdx, 1);
+		}
+	};
+	const resetScans = () => {
+		const count = scans;
+		scans = 0;
+		return count;
 	};
 	try {
 		await peer.call("initialize", { protocolVersion: 1 });
@@ -2676,6 +2694,7 @@ test("ACP session/list reports unreadable sessions under _meta, load/label refus
 			sessions: Array<{ sessionId: string }>;
 			_meta?: Record<string, Array<{ sessionId: string; path: string; reason: string; updatedAt: string }>>;
 		};
+		strictEqual(resetScans(), 1, "session/list scans the workspace listing once");
 		ok(Value.Check(AcpSessionList, listed), "session/list matches AcpSessionList schema");
 		strictEqual(
 			listed.sessions.some((row) => row.sessionId === "bad-091" || row.sessionId === "bad-ver"),
@@ -2705,17 +2724,30 @@ test("ACP session/list reports unreadable sessions under _meta, load/label refus
 				/pancode session remove bad-091/u.test(err.message) &&
 				!err.message.includes("/secret/"),
 		);
+		strictEqual(resetScans(), 1, "session/load of an unreadable session scans once");
 		await rejects(
 			peer.call("session/resume", { sessionId: "bad-ver", cwd: peer.cwd, mcpServers: [] }),
 			(err: AcpRequestError) =>
 				err.rpcCode === -32602 && err.detail.code === "session_format" && !err.message.includes("/secret/"),
 		);
+		strictEqual(resetScans(), 1, "session/resume of an unreadable session scans once");
 		await rejects(
 			peer.call("_pancode/session/label", { sessionId: "bad-091", label: "Nope" }),
 			(err: AcpRequestError) => err.rpcCode === -32602 && err.detail.code === "session_unreadable",
 		);
+		strictEqual(resetScans(), 1, "_pancode/session/label of an unreadable session scans once");
+		deepStrictEqual(await peer.call("_pancode/session/label", { sessionId: "session-1", label: "Named" }), {});
+		strictEqual(resetScans(), 1, "_pancode/session/label of a readable session scans once");
 		deepStrictEqual(await peer.call("session/delete", { sessionId: "bad-091" }), {});
-		deepStrictEqual(deleted, ["bad-091"]);
+		strictEqual(resetScans(), 1, "session/delete of an unreadable session scans once");
+		deepStrictEqual(await peer.call("session/delete", { sessionId: "session-0" }), {});
+		strictEqual(resetScans(), 1, "session/delete of a readable session scans once");
+		deepStrictEqual(deleted, ["bad-091", "session-0"]);
+		await peer.call("session/load", { sessionId: "session-1", cwd: peer.cwd, mcpServers: [] });
+		strictEqual(resetScans(), 1, "session/load of a readable session scans once");
+		await peer.call("session/close", { sessionId: "session-1" });
+		await peer.call("session/resume", { sessionId: "session-2", cwd: peer.cwd, mcpServers: [] });
+		strictEqual(resetScans(), 1, "session/resume of a readable session scans once");
 	} finally {
 		await peer.stop();
 	}

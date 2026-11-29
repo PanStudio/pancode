@@ -18,6 +18,8 @@ import {
 	formatUnreadableSessionMessage,
 	type SessionContract,
 	type SessionEntry,
+	type SessionListing,
+	SessionLiveError,
 	UnreadableSessionError,
 } from "../domains/session/index.js";
 import { resolveSessionTarget } from "../domains/session/names.js";
@@ -143,6 +145,26 @@ function restorePriorSessionOrReopen(
 	deps.reopen();
 }
 
+function readSessionListing(session: SessionContract): SessionListing {
+	return session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
+}
+
+/** Hand the handoff document to `$EDITOR`, or say why it could not go. */
+function editHandoffDocument(deps: OverlaySessionLifecycleDeps, current: string): string | null {
+	const resolve = deps.resolveEditor ?? resolveExternalEditor;
+	const edit = deps.editExternally ?? editTextExternally;
+	const command = resolve();
+	if (!command) {
+		deps.notify("warning", "handoff: no external editor configured; set VISUAL or EDITOR", "handoff:no-editor");
+		return null;
+	}
+	const suspend = deps.suspendTerminal ?? (<T>(run: () => T): T => run());
+	const result = suspend(() => edit(current, command));
+	if (result.ok) return result.text ?? current;
+	if (result.error) deps.notify("warning", `handoff: ${result.error}`, "handoff:editor-failed");
+	return null;
+}
+
 export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps): OverlaySessionLifecycle {
 	/**
 	 * Point every running number the footer and `/usage` show at one branch. The
@@ -164,9 +186,14 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 	 * One switch path for the picker and `/resume <id>`, so a direct resume
 	 * gets the same #93 identity check and #107 active-path replay.
 	 */
-	async function resumeSession(session: SessionContract, sessionId: string, preResumeSessionId: string | null) {
-		const listed = session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
-		const unreadable = listed.unreadable.find((entry) => entry.id === sessionId);
+	async function resumeSession(
+		session: SessionContract,
+		sessionId: string,
+		preResumeSessionId: string | null,
+		listed?: SessionListing,
+	) {
+		const listing = listed ?? readSessionListing(session);
+		const unreadable = listing.unreadable.find((entry) => entry.id === sessionId);
 		if (unreadable) {
 			emitCommandNotice(
 				deps.getSlashNotice(),
@@ -183,7 +210,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		const target =
 			sessionId === preResumeSessionId
 				? undefined
-				: (listed.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
+				: (listing.sessions.find((meta) => meta.id === sessionId) ?? sessionWithMissingCwd(sessionId) ?? undefined);
 		const owner = target ? liveSessionOwner(target) : null;
 		if (owner && owner.pid !== process.pid) {
 			emitCommandNotice(
@@ -212,14 +239,18 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			rescopeToBranch(session, [...replay.entries], replay.leafTurnId);
 		} catch (error) {
 			if (session.current()?.id !== sessionId) {
-				emitCommandNotice(
-					deps.getSlashNotice(),
-					"error",
-					"resume",
-					error instanceof UnreadableSessionError
-						? `cannot open session ${sessionId}: ${error.message} Staying on ${preResumeSessionId ?? "no session"}.`
-						: `could not switch to that session; staying on ${preResumeSessionId ?? "no session"}`,
-				);
+				if (error instanceof SessionLiveError) {
+					emitCommandNotice(deps.getSlashNotice(), "warn", "resume", error.message);
+				} else {
+					emitCommandNotice(
+						deps.getSlashNotice(),
+						"error",
+						"resume",
+						error instanceof UnreadableSessionError
+							? `cannot open session ${sessionId}: ${error.message} Staying on ${preResumeSessionId ?? "no session"}.`
+							: `could not switch to that session; staying on ${preResumeSessionId ?? "no session"}`,
+					);
+				}
 				deps.refreshFooter();
 				deps.requestRender();
 				return;
@@ -260,13 +291,15 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		const session = deps.session;
 		const preResumeSessionId = session.current()?.id ?? null;
+		const listed = readSessionListing(session);
 		if (target !== undefined) {
-			const listed = session.listing ? session.listing() : { sessions: [...session.history()], unreadable: [] };
 			const match = resolveSessionTarget(listed.sessions, target);
 			// No selector lists a session whose directory is gone; its exact id still resumes it (C199).
 			const id = "id" in match ? match.id : sessionWithMissingCwd(target)?.id;
 			if (id !== undefined) {
-				void resumeSession(session, id, preResumeSessionId).then(() => probeResumedCwd(session, preResumeSessionId));
+				void resumeSession(session, id, preResumeSessionId, listed).then(() =>
+					probeResumedCwd(session, preResumeSessionId),
+				);
 				return;
 			}
 			const unreadable = listed.unreadable.find((entry) => entry.id === target);
@@ -285,8 +318,9 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		deps.transitions.state = "resume";
 		deps.transitions.handle = openResumeOverlay(deps.tui, {
 			session,
+			listing: listed,
 			...(target !== undefined ? { initialQuery: target } : {}),
-			onResume: (sessionId) => void resumeSession(session, sessionId, preResumeSessionId),
+			onResume: (sessionId) => void resumeSession(session, sessionId, preResumeSessionId, listed),
 			onClose: () => {
 				deps.transitions.close();
 				queueMicrotask(() => {
@@ -537,7 +571,7 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 			document: null,
 			goal,
 			columns: deps.terminal?.columns ?? 80,
-			onEdit: editHandoffDocument,
+			onEdit: (current) => editHandoffDocument(deps, current),
 			onAccept: (reviewed) => {
 				deps.transitions.close();
 				if (draft) seedHandoffSession(session, draft, reviewed);
@@ -579,22 +613,6 @@ export function createOverlaySessionLifecycle(deps: OverlaySessionLifecycleDeps)
 		}
 		draft = prepared.draft;
 		review.showDocument(prepared.draft.document);
-	}
-
-	/** Hand the document to `$EDITOR`, or say why it could not go. */
-	function editHandoffDocument(current: string): string | null {
-		const resolve = deps.resolveEditor ?? resolveExternalEditor;
-		const edit = deps.editExternally ?? editTextExternally;
-		const command = resolve();
-		if (!command) {
-			deps.notify("warning", "handoff: no external editor configured; set VISUAL or EDITOR", "handoff:no-editor");
-			return null;
-		}
-		const suspend = deps.suspendTerminal ?? (<T>(run: () => T): T => run());
-		const result = suspend(() => edit(current, command));
-		if (result.ok) return result.text ?? current;
-		if (result.error) deps.notify("warning", `handoff: ${result.error}`, "handoff:editor-failed");
-		return null;
 	}
 
 	/** Seed the successor through the shared service, then open it on screen. */
