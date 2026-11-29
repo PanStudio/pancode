@@ -269,7 +269,7 @@ export async function workspaceSteps(run: SmokeRun) {
 				json: {
 					...report,
 					controls: report.controls.map((control) =>
-						control.path === "chat.target"
+						control.path === "chat.connection"
 							? { ...control, value: "fixture" }
 							: control.path === "chat.model"
 								? { ...control, access: "writable" }
