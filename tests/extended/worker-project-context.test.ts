@@ -172,7 +172,11 @@ test("workspace facts name the project's Python runner: uv first, then the .venv
 		match(projectPythonLine(root, "linux") ?? "", /interpreter is `\.venv\/bin\/python`/u);
 		match(projectPythonLine(root, "win32") ?? "", /interpreter is `\.venv\\Scripts\\python\.exe`/u);
 		writeFileSync(join(root, "pyproject.toml"), "");
-		match(projectPythonLine(root, "linux") ?? "", /\.venv\/bin\/python/u, "a pyproject without uv.lock is not a uv project");
+		match(
+			projectPythonLine(root, "linux") ?? "",
+			/\.venv\/bin\/python/u,
+			"a pyproject without uv.lock is not a uv project",
+		);
 		writeFileSync(join(root, "uv.lock"), "");
 		match(readWorkspaceRootFacts(root).python ?? "", /^Python: a uv project .*`uv run python \.\.\.`/u);
 	} finally {
