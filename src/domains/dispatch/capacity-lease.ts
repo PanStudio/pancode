@@ -44,6 +44,11 @@ const DEFAULT_CAPACITY_DRAIN_TTL_MS = 60 * 60_000;
 
 export interface CapacityLease {
 	leaseId: string;
+	/**
+	 * The member holding the slot: a top-level run's root id, or a fleet member's control root, so one attempt chain
+	 * holds one lease. The field keeps its name because dispatch-admission.json is shared by every PanCode process on
+	 * the host, including other installed versions, which must keep reading each other's leases.
+	 */
 	assignmentId: string;
 	nodeId: string;
 	/** Canonical inference endpoint; absent when the lease names none. */
@@ -973,6 +978,11 @@ export interface AcquireCapacityLeaseInput {
 	reservation?: { ownerId: string; memberId: string };
 	probe?: LeaseOwnerProbe;
 	onAcquiredUnderLock?: (state: CapacityStateFile) => void;
+	/**
+	 * Leases the caller already let go whose durable delete has not landed. This grant's write deletes them, so their
+	 * slots count as free and an assignment never re-adopts a lease its own release is deleting.
+	 */
+	letGo?: ReadonlySet<string>;
 }
 export function acquireCapacityLease(input: AcquireCapacityLeaseInput): CapacityLease {
 	return withAdmissionLockSync(() => acquireCapacityLeaseUnsafe(input));
@@ -995,6 +1005,8 @@ export function withAdmissionLockSync<T>(fn: () => T, options: Pick<StateFileLoc
 export function acquireCapacityLeaseUnsafe(input: AcquireCapacityLeaseInput): CapacityLease {
 	const nowMs = input.nowMs ?? Date.now();
 	const file = readCapacityStateUnsafe();
+	const letGo = input.letGo;
+	if (letGo !== undefined && letGo.size > 0) file.leases = file.leases.filter((lease) => !letGo.has(lease.leaseId));
 	reclaim(file, nowMs, input.probe ?? defaultProbe);
 	const drain = activeCapacityDrainUnsafe(file, nowMs);
 	if (drain !== null) throw new Error(capacityDrainRefusal("admission", drain));
