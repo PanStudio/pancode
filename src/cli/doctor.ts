@@ -37,12 +37,12 @@ import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.j
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
 import { runDoctorFleetChecks } from "../domains/install/doctor/fleet.js";
 import { runDoctorHarnessChecks } from "../domains/install/doctor/harness.js";
+import { runDoctorInteropChecks } from "../domains/install/doctor/interop.js";
 import {
 	type DoctorFinding,
 	formatDoctorReport,
 	isUninitializedHome,
 	runDoctor,
-	runDoctorInteropChecks,
 	withDoctorCommand,
 } from "../domains/install/doctor.js";
 import { describeMissing } from "../domains/install/setup-status.js";
