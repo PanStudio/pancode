@@ -97,6 +97,8 @@ ${hubLeaves.map((leaf) => `  pancode ${leaf.usage}`).join("\n")}
 
 Scope: install and register default to user scope. Other changes pick the
   project copy when there is one; --user or --project picks exactly that copy.
+  --force (alias -f) overwrites an existing copy or manifest on register,
+  install, update, and package.
 Plans: every change builds one reviewed plan, rechecks it under the pack lock,
   refuses to break enabled dependents, and reports each pack's outcome;
   --dry-run prints the plan and writes nothing.

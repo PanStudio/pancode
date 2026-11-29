@@ -36,7 +36,8 @@ Options:
   --preview        show the plan without writing any files
   --heuristic      skip model exploration; use the deterministic generator (offline)
   --adopt          refresh only the managed Imported agent context section
-  --global         include global sibling agent context from user home directory
+  --global, --include-global
+                   include global sibling agent context from user home directory
   --propose        write an ignored .pancode/proposals/PANCODE-*.md draft when PANCODE.md exists
   --apply          replace an existing PANCODE.md with a draft grounded in the existing handbook
   --rewrite        replace an existing PANCODE.md with a fresh draft that ignores it as source,

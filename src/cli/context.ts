@@ -18,7 +18,7 @@ const HELP = `Usage:
   pancode context refresh [--wiki]
   pancode context wiki [--update|--retry-pending] [--replan] [--status] [--depth auto|simple|medium|detailed] [--pages <path,path>]
                     [--connection <id>] [--model <id>] [--thinking off|low|medium|high]
-  pancode context reset [--all] [--yes]
+  pancode context reset [--all] [--yes|-y]
   pancode context index [--json]
   pancode context map [--out <path>] [--json]
   pancode context replay (--sessions <path>... | --synthetic <corpus>...) [options]
