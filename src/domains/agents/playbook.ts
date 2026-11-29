@@ -193,7 +193,7 @@ export type PlaybookStep =
 export interface Playbook {
 	/**
 	 * Write boundaries are opt-in per playbook, all or none. A playbook that declares `writes` on any step, or has a
-	 * gate step (whose `path` is its boundary), is bounded: every `workspace` and `worktree` position then declares a
+	 * gate or plan step, is bounded: every `workspace` and `worktree` position then declares a
 	 * non-empty allowlist, and `readonly` is the empty allowlist, enforced. Any other playbook is unbounded: a
 	 * `workspace` step is the whole checkout and no boundary is checked. Mixing the two is refused, because an
 	 * undeclared step beside declared ones reads either as "the whole tree" or as a forgotten boundary.
@@ -695,10 +695,13 @@ export function playbookStepBoundaries(playbook: Pick<Playbook, "steps" | "bound
 	return boundaries;
 }
 
-/** Whether a playbook is bounded: a position declares `writes`, or a gate declares its `path`. */
+/**
+ * Whether a playbook is bounded: a position declares `writes`, or it has a gate step (whose `path` is its boundary) or
+ * a plan step (whose generated tasks must fit inside its boundary).
+ */
 function declaresBoundary(steps: ReadonlyArray<PlaybookStep>): boolean {
 	return steps.some((step) => {
-		if (step.kind === "gate") return true;
+		if (step.kind === "gate" || step.kind === "plan") return true;
 		if (step.kind === "loop")
 			return (step.check.kind !== "gate" && step.check.writes !== undefined) || step.repair.writes !== undefined;
 		return step.writes !== undefined;

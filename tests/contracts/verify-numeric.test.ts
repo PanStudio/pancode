@@ -321,7 +321,7 @@ describe("verifier catalog kinds", () => {
 		const root = workspace({});
 		const base = { id: "c", description: "Check", command: ["node", "-v"], cwd: ".", timeoutMs: 1000, tags: [] };
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
-			[{ version: 1, checks: [base] }, /unsupported version 1; this build reads version 2/u],
+			[{ version: 1, checks: [base] }, /: version must be 2$/u],
 			[
 				{ version: 2, checks: [{ ...base, kind: "fuzzy" }] },
 				/checks\[0\]\.kind must be one of command, numeric-compare, perf-budget/u,
@@ -379,7 +379,7 @@ describe("verifier catalog kinds", () => {
 				},
 				/checks\[0\]\.tolerance must name at least one of relative, absolute, or ulp/u,
 			],
-			[{ version: 3, checks: [] }, /unsupported version 3; this build reads version 2/u],
+			[{ version: 3, checks: [] }, /: version must be 2$/u],
 		];
 		for (const [text, expected] of cases) {
 			const parsed = parseProjectVerifierCatalogText(JSON.stringify(text), root);

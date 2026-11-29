@@ -721,6 +721,73 @@ describe("execution scheduler lifecycle", () => {
 		);
 	});
 
+	it("reads only version 5 and makes write boundaries opt-in per playbook, all or none", () => {
+		const book = (steps: ReadonlyArray<string>, version = 5) =>
+			[
+				"---",
+				`version: ${version}`,
+				"name: wb",
+				"steps:",
+				...steps.map((step) => `  - ${step}`),
+				"maxWorkers: 1",
+				"onFailure: stop",
+				"---",
+				"{{task}}",
+			].join("\n");
+		const review = "{kind: agent, id: review, agent: reviewer, scope: readonly, dependencies: [build]}";
+		const scopes: string[] = [];
+		const compile = (raw: string) => {
+			const playbook = parsePlaybook(raw, "wb.md");
+			const plan = compileFleetExecutionPlan({
+				playbook,
+				vars: { task: "t" },
+				task: "t",
+				resolveAgent: (context) => {
+					scopes.push(`${context.stepId}:${context.scope}`);
+					return {
+						requestedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+						approvedAuthority: context.scope === "readonly" ? "read-only" : "workspace-edit",
+						expectedResultContract: context.scope === "readonly" ? "review-verdict" : "mutation-report",
+						executionRole: context.scope === "readonly" ? "reviewer" : "builder",
+					};
+				},
+			});
+			return { playbook, plan };
+		};
+		throws(
+			() =>
+				parsePlaybook(book(["{kind: agent, id: build, agent: coder, scope: workspace, dependencies: []}"], 3), "wb.md"),
+			/^Error: playbook wb\.md: version must be 5$/,
+		);
+		// Unbounded: no step declares writes, so no position carries a boundary, and the readonly step still runs read-only.
+		const loose = compile(book(["{kind: agent, id: build, agent: coder, scope: workspace, dependencies: []}", review]));
+		strictEqual(loose.playbook.bounded, false);
+		for (const step of loose.plan.steps) strictEqual(step.writes, undefined, step.id);
+		strictEqual(loose.plan.steps.find((step) => step.id === "review")?.scope, "readonly");
+		ok(scopes.includes("review:readonly"), scopes.join(","));
+		// Bounded: one declaration makes every writing step declare, and readonly becomes the empty allowlist.
+		const tight = compile(
+			book(["{kind: agent, id: build, agent: coder, scope: workspace, writes: [src/], dependencies: []}", review]),
+		);
+		strictEqual(tight.playbook.bounded, true);
+		deepStrictEqual(tight.plan.steps.find((step) => step.id === "build")?.writes, ["src/"]);
+		deepStrictEqual(tight.plan.steps.find((step) => step.id === "review")?.writes, []);
+		// The boundaries are part of the compiled plan, so its hash names whether the playbook was bounded.
+		ok(loose.plan.hash !== tight.plan.hash);
+		// Partial: a writing step without writes beside one that declares is refused by name.
+		throws(
+			() =>
+				parsePlaybook(
+					book([
+						"{kind: agent, id: build, agent: coder, scope: workspace, writes: [src/], dependencies: []}",
+						"{kind: agent, id: docs, agent: coder, scope: workspace, dependencies: [build]}",
+					]),
+					"wb.md",
+				),
+			/step 'docs' has scope 'workspace' and must declare a non-empty 'writes' allowlist/,
+		);
+	});
+
 	it("admission failure launches no work, and invalid replay releases the reservation", async () => {
 		const f = fixture();
 		f.adapter.preflight = () => {

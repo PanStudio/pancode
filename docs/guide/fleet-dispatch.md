@@ -1795,7 +1795,7 @@ to one user's state directory. Source: `src/domains/dispatch/writer-set.ts`.
 
 ### Per-step write boundaries
 
-Write boundaries are opt-in per playbook, all or none. A playbook that declares a `writes` allowlist on any step, or has a gate step, declares write boundaries: every `workspace` and `worktree` step, loop check and loop repair must then declare a non-empty allowlist, and a `readonly` step is the empty allowlist, enforced, and is refused if it declares `writes`. A playbook that declares neither runs without boundaries: a `workspace` step may change the whole checkout, and no step is checked. The builtin playbooks declare none.
+Write boundaries are opt-in per playbook, all or none. A playbook that declares a `writes` allowlist on any step, or has a gate or plan step, declares write boundaries: every `workspace` and `worktree` step, loop check and loop repair must then declare a non-empty allowlist, and a `readonly` step is the empty allowlist, enforced, and is refused if it declares `writes`. A playbook that declares none of these runs without boundaries: a `workspace` step may change the whole checkout and no step's changes are checked against an allowlist. A `readonly` step still runs read-only either way; only the after-run empty-allowlist check is absent, so a playbook made only of `readonly` steps gets that check only when it has a gate or plan step. The builtin playbooks declare none.
 
 The grammar for declared write boundary entries requires repository-relative POSIX paths:
 - Trailing `/` indicates a directory subtree allowlist.

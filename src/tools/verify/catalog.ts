@@ -581,9 +581,7 @@ export function parseProjectVerifierCatalogText(
 	if (rootUnknown.length > 0) return catalogDiagnostic(`root has unknown field(s): ${rootUnknown.join(", ")}`);
 	if (!Object.hasOwn(parsed, "version")) return catalogDiagnostic("root.version is required");
 	if (parsed.version !== PROJECT_VERIFIER_CATALOG_VERSION) {
-		return catalogDiagnostic(
-			`unsupported version ${JSON.stringify(parsed.version)}; this build reads version ${PROJECT_VERIFIER_CATALOG_VERSION}`,
-		);
+		return catalogDiagnostic(`version must be ${PROJECT_VERIFIER_CATALOG_VERSION}`);
 	}
 	if (!Object.hasOwn(parsed, "checks")) return catalogDiagnostic("root.checks is required");
 	if (!Array.isArray(parsed.checks)) return catalogDiagnostic("root.checks must be an array");
