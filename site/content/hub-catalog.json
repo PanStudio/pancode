@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "196a8219f7c3180de9acf6ce06ea821fecd459f9fcfb2a935899094d225dc456",
+		"sha256": "80b2f056a1670896066207a13c1a376ea412e2f86765a2791319b36525e77f2e",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -113,7 +113,7 @@
 			"requires": [
 				"plugin:data-analytics"
 			],
-			"sha256": "4ac27d028fb040df51bde804acba2e146900b1800a3b6056ea3facfe9b5b45a7",
+			"sha256": "d4b91b7255154a58760cae411c8ee1d54142e0c45b4f0bb5ff35c652c0d4ccfc",
 			"install": "pancode hub install plugin:analytics-classroom"
 		},
 		{
@@ -162,7 +162,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "6db6beaacaf1ac19c1f344a505170615ccb3856e18e3ac0d550103ab0698f199",
+			"sha256": "aa5b85daaa75afb831f4ce70109a44c4c895fc2dd298be2eeff3f622968778ef",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
