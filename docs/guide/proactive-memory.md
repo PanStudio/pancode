@@ -19,8 +19,8 @@ command followed by its fix is filed by rule, and the only memory model call is
 the classifier that reads a statement you asked PanCode to remember. The
 model steps (`correct: model`, `bank: model`, `lessons: side`, `history: on`,
 `observe: on`) are opt-in. A model step runs on the independent
-`context.memory.target` and `context.memory.model` route when both are set, and
-on the active chat route (`chat.target` and `chat.model`) when neither is. With
+`context.memory.connection` and `context.memory.model` route when both are set, and
+on the active chat route (`chat.connection` and `chat.model`) when neither is. With
 no route, memory stays in the rules tier. Disabling
 `context.memory.enabled` removes observation, bank writes, model resolution,
 reminders, the `# Memory` section, the `memory_note` tool's writes, handoff
@@ -92,7 +92,7 @@ Each statement gets one of three scopes:
 
 Session words win over global words, and global words win over project words. A statement with no scope words starts in project scope. When a background memory route is available, it classifies the statement's scope and kind (fact, preference, rule or command) within 20 seconds and moves an unscoped statement when it disagrees, with a new notice. A scope you named, or one you set with `/remember scope`, is never moved. Stating the same words again updates the existing record instead of adding a copy. Operator-stated records go first in the `# Memory` section, labeled `operator-stated <kind>`.
 
-A statement that looks like it holds a credential is refused and never stored, even redacted. Keep a provider key in PanCode's credential storage with `pancode auth login <target>` and other secrets in an environment variable or the OS keychain, then tell PanCode the variable's name. A statement longer than 400 characters is refused. With `context.memory.enabled: false` nothing is captured: typed phrases reach the model unchanged, and `/remember` warns that memory is off.
+A statement that looks like it holds a credential is refused and never stored, even redacted. Keep a provider key in PanCode's credential storage with `pancode auth login <connection>` and other secrets in an environment variable or the OS keychain, then tell PanCode the variable's name. A statement longer than 400 characters is refused. With `context.memory.enabled: false` nothing is captured: typed phrases reach the model unchanged, and `/remember` warns that memory is off.
 
 The TUI reports each capture as a transcript line such as `Remembered for this project · change scope: /remember scope session|global · undo: /remember undo`. The `/remember` command does the same work by hand and never starts a model turn:
 
@@ -200,7 +200,7 @@ or a labeled prompt section, never a tool or a permission.
 | --- | --- | --- | --- |
 | Tool-result annotation | The second identical failure in the bounded trajectory, at most once per operation per turn | One cited `Memory:` line appended to the failing tool's own result | `annotateRepeatedFailure` in `src/domains/memory/intervention.ts` |
 | Deferred or turn-end reminder | At a native tool-batch boundary while the turn runs, at turn end for the rules tier, or on the next accepted prompt for a finished background step | A `Memory:` block inside `<system-reminder>`, recorded in the session ledger | `src/session-control/turn-middleware.ts` |
-| Post-compaction restoration | After a durable continuity or summary commit is installed | Status (when no handoff note or summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context-memory.ts` |
+| Post-compaction restoration | After a durable continuity or summary commit is installed | Status (when no handoff note or summary already carries current state), knowledge and procedural entries, labeled unverified | `src/domains/memory/restoration.ts`, `src/session-control/turn-context/memory.ts` |
 | Approved durable memory | Selected at every prepared operator turn and compiled into the system prompt, then held until a completed compaction or a session switch. A later approval or revision arrives in the turn's reminder as a `# Memory update` block, and a rejection or deletion as a withdrawn line | A `# Memory` section of at most 5 approved records within 400 estimated tokens, each naming whether an operator approved it or the evidence gate retained it. Main sessions carry only records the turn concerns | `src/domains/memory/prompt-section.ts`, selection rules in the [evidence and memory contract](../architecture/evidence-and-memory.md#prompt-injection-rules) |
 
 A background model never writes directly to the system prompt. Durable records
@@ -421,10 +421,11 @@ Preparation is sized so a session that never nears compaction pays little:
 
 - It runs only when the next automatic fold would send history to a separate
   summary request: a separate compaction model, or a chat route whose cached
-  prefix cannot carry the summary. It waits until the live context is within
-  0.15 of the window (uncalibrated) below the compaction trigger, and never
-  runs when automatic compaction is off. When the live
-  budget cannot say, preparation defers with the status reason
+  prefix cannot carry the summary. It waits until live context pressure is
+  within 0.15 of the compaction trigger, measured as a share of the trigger
+  (uncalibrated), so a trigger at 0.8 of the window starts it at 0.68. It
+  never runs when automatic compaction is off. When the live budget cannot
+  say, preparation defers with the status reason
   `pressure-unknown`; only a composition that supplies no fold planner at all
   runs without the gate. Two committed folds in a row that decline its notes
   for no gain stop preparation for the session.
@@ -468,7 +469,7 @@ summarizes the ordinary history. When the main route can summarize inside its
 cached request prefix more cheaply than the portable requests, and that live
 call succeeds, the offer is declined as `live-prefix-cheaper` and no
 `offer-used` event is recorded; if the live call fails, the portable request
-carries the offer (`src/domains/session/compaction/compact.ts`).
+carries the offer (`src/domains/memory/compaction/compact.ts`).
 Lifecycle events such as `batch-ready`, `notes-rejected`, `offer-declined` and
 `offer-used`, which records `originalInputTokens` and `substitutedInputTokens`,
 are journaled as `memory.observation_recorded` records in the session's
@@ -551,8 +552,8 @@ All keys live under `context.memory` in `settings.yaml` (`src/core/defaults.ts`,
 | `context.memory.enabled` | `true` | | Enables observation, task bank writes, and reminder injection. `false` is the kill switch for the whole plane. |
 | `context.memory.sideShare` | `0.15` | `0` | Caps automatic memory model calls at a share of the session's main output. See [Background budget](#background-budget). `0` removes the cap. |
 | `context.memory.thinkingLevel` | `off` | | Thinking level of the memory side call. `off` sends no reasoning request. |
-| `context.memory.target` | `null` | | Target for a dedicated background model route. A value that names no configured target resets to `null`. With `target` and `model` both unset, the model tier runs on the active chat route. |
-| `context.memory.model` | `null` | | Wire model on that target. Cleared when `target` is unset; defaults to the target's `defaultModel` when `target` is set and `model` is not. |
+| `context.memory.connection` | `null` | | Connection for a dedicated background model route. A value that names no configured connection resets to `null`. With `connection` and `model` both unset, the model tier runs on the active chat route. |
+| `context.memory.model` | `null` | | Wire model on that connection. Cleared when `connection` is unset; defaults to the connection's `defaultModel` when `connection` is set and `model` is not. |
 | `context.memory.cadenceToolCalls` | `10` | `2` | Minimum completed-tool interval between background interventions. |
 | `context.memory.trajectorySteps` | `8` | `1` | Completed tool-trajectory window analyzed during background evaluation. |
 | `context.memory.maxOutputTokens` | `2000` | `1` | Bounds the rendered memory-bank context, the ordinary policy-model completion, and the reminder (4 characters per token). An always-on-thinking model receives twice this value and at least `4000` tokens, within the model's own output cap, so it can still reach the strict envelope. |
@@ -702,9 +703,9 @@ restoration belong to the rules tier and need no model.
 ## Cost and defaults
 
 The rules tier is enabled by `context.memory.enabled` and makes no model calls.
-The LLM tier resolves its route from `context.memory.target` and
+The LLM tier resolves its route from `context.memory.connection` and
 `context.memory.model`. With both unset it follows the live chat route: each
-step uses whatever `chat.target` and `chat.model` are at that moment, so memory
+step uses whatever `chat.connection` and `chat.model` are at that moment, so memory
 tokens are billed to the chat model unless memory has its own route. The rules tier
 answers alone when no chat route is configured, and under the default
 [memory surfaces](#memory-surfaces) no automatic model step is started. Its default timeout is `context.memory.timeoutMs: 60000`.
@@ -721,7 +722,7 @@ gateway URL alone does not imply one request slot or one physical server.
 
 ### Dedicated routing, chat fallback and endpoint capacity
 
-PanCode uses the explicitly configured memory target and model when both are
+PanCode uses the explicitly configured memory connection and model when both are
 set. With neither set, it uses the active chat route. When an explicit route is
 known unavailable, it uses the active chat route for that step. A step is skipped
 entirely when the endpoint has no request capacity left.
@@ -730,14 +731,14 @@ entirely when the endpoint has no request capacity left.
 <summary>Exactly which failures permit a chat attempt, and how capacity is counted</summary>
 
 If the dedicated route is
-known unavailable (missing target/runtime, down target, absent model in a known
+known unavailable (missing connection/runtime, down connection, absent model in a known
 catalog, or a model reported unloaded/loading), PanCode selects the active chat
 route for that step. A runtime client error on the dedicated route, or an
 information-flow refusal of the dedicated destination, permits one chat attempt
 within the original remaining deadline. It does not retry after a
 timeout, cancellation, session/branch switch, malformed envelope, or a model's
 explicit silence. The fallback never falls back again. Both routes unavailable
-produce a visible `client_error` outcome. A memory role with no target and model
+produce a visible `client_error` outcome. A memory role with no connection and model
 is not a fallback case: it uses the active chat route directly, with no second
 route behind it, so an unreachable chat route records `client_error` for the step
 and the rules tier keeps working. An explicit route that equals the chat route
@@ -746,7 +747,7 @@ has no distinct fallback either.
 An information-flow refusal means restricted context cannot reach the selected
 background model. The step records `information_flow_blocked`, the telemetry row
 carries the admission diagnostic as `refusalReason`, and an interactive session
-raises one `Memory skipped target <id>: <reason>` notice per session. When the chat
+raises one `Memory skipped connection <id>: <reason>` notice per session. When the chat
 fallback is admitted, its own `Memory: configured route client error: <reason>`
 notice takes the footer's compact row at once, and **Alt+U** opens the page listing
 both. A headless run starts no background step, because no later turn would carry
@@ -761,12 +762,12 @@ running, an interrupted one for a task finished before the label or a record alr
 
 A runtime notice names the selected chat fallback and its reason. Routing stays
 session-local and does not edit saved settings. Each attempted call records its
-own known usage under its actual target/model and emits its own telemetry outcome;
+own known usage under its actual connection/model and emits its own telemetry outcome;
 failed dedicated usage is retained alongside fallback usage. The final policy
 result describes the final attempt, without merging different provider identities.
 A generation change discards late content while preserving the original usage owner.
 
-Capacity follows the same evidence as dispatch: explicit target
+Capacity follows the same evidence as dispatch: explicit connection
 `maxConcurrentRequests`, current discovery, a valid discovery prior, then the
 conservative one-slot default for a local-native runtime. Known occupancy includes
 this process's foreground requests, active dispatch leases and held reservation
@@ -776,9 +777,9 @@ chat fallback. Larger declared capacities work without a new constant.
 
 LiteLLM and OpenRouter are model-routed gateways, so PanCode does not invent a local
 one-slot limit for their URL. Distinct model routes can share that gateway URL (for
-example, separate chat and memory target profiles pointing to the same LiteLLM
+example, separate chat and memory connection profiles pointing to the same LiteLLM
 proxy); the gateway owns their physical routing and backend residency. Behind a
-`litellm` or `openrouter` target, `modelEndpointKey` keys each stream as
+`litellm` or `openrouter` connection, `modelEndpointKey` keys each stream as
 `<url>#model=<id>` and also counts it under the plain gateway URL, so dispatch
 admission and the settings endpoint rows, which read the gateway key, see the same
 totals (`src/domains/providers/endpoint-capacity.ts`). Every other
@@ -811,7 +812,7 @@ kind from its resolved pricing and runtime; there is no setting for it.
   below `safety.limits.sessionCostUsd`, where `0` means no ceiling. Otherwise it
   is skipped with `cost_ceiling`.
 - **Quota** routes bill a subscription PanCode reads usage for (Codex, Anthropic
-  OAuth, Claude Code, Antigravity). GitHub Copilot quota is shown in `/usage` but never gates
+  OAuth, Claude Code). GitHub Copilot quota is shown in `/usage` but never gates
   a background step. A step is skipped with `quota_window` while
   the binding window is at or past the warning level `/usage` draws, and with
   `quota_retry` while the usage endpoint's 429 retry interval runs. PanCode never
@@ -858,8 +859,8 @@ discards reasoning blocks and keeps the envelope; the output budget allows room
 for a reasoning preamble.
 
 No dedicated memory model is selected by default, so memory uses the chat model.
-Set `context.memory.target` and `context.memory.model` to move it to a smaller
-model. The role uses the same target machinery as chat and workers, so its model
+Set `context.memory.connection` and `context.memory.model` to move it to a smaller
+model. The role uses the same connection machinery as chat and workers, so its model
 can be local, remote, or shared with chat when request capacity permits. Local co-residency requires the models, KV caches, and
 parallel slots to fit available memory.
 
@@ -879,7 +880,7 @@ context:
       correct: rules
       bank: rules
       history: off
-    target: null
+    connection: null
     model: null
     thinkingLevel: off
     cadenceToolCalls: 10
@@ -888,9 +889,9 @@ context:
     timeoutMs: 60000
 ```
 
-With `context.memory.target` and `context.memory.model` unset, a memory model step runs on
+With `context.memory.connection` and `context.memory.model` unset, a memory model step runs on
 the active chat route. `/memory` shows `Memory route:` with `chat route (no memory
-model set)` and the target and model in use, and the route line in the system
+model set)` and the connection and model in use, and the route line in the system
 prompt reads `memory =chat (no memory model set)`. Set `context.memory.enabled:
 false` for no memory model calls at all.
 
@@ -903,9 +904,9 @@ reaches the transcript. It carries counts and outcomes only, never bank or
 trajectory text.
 
 `/settings` exposes controls for every key above, with shorter operator-facing
-row labels. The saved background-memory target is the Memory connection row in
-Settings → Context and memory, independent of the chat target and the fleet default.
-The memory target and model belong to the session's live routing: a change made in
+row labels. The saved background-memory connection is the Memory connection row in
+Settings → Context and memory, independent of the chat connection and the fleet default.
+The memory connection and model belong to the session's live routing: a change made in
 the running session applies at once and is saved for new sessions, while an external
 edit to `settings.yaml` changes the default for new sessions only. Each step
 resolves its route from those effective settings when it starts.
@@ -915,9 +916,9 @@ An example gateway topology keeps the three backend routes distinct:
 <details>
 <summary>A worked three-route gateway topology and its role selection</summary>
 
-| Role | Target | Runtime and endpoint | Model | Capacity |
+| Role | Connection | Runtime and endpoint | Model | Capacity |
 | --- | --- | --- | --- | --- |
-| Chat and memory fallback | `chat-target` | LiteLLM at `http://localhost:4000` | `chat-profile/qwen3.8-27b` | Gateway-owned unless an explicit or observed endpoint bound is available |
+| Chat and memory fallback | `chat-connection` | LiteLLM at `http://localhost:4000` | `chat-profile/qwen3.8-27b` | Gateway-owned unless an explicit or observed endpoint bound is available |
 | Preferred background memory | `memory-dedicated` | Same LiteLLM gateway | `memory-profile/qwen3.5-4b` | Same capacity evidence rules |
 | Alternative memory candidate | `memory-fallback` | Same LiteLLM gateway | `memory-profile/nemotron-3.5-lightning-30b-a3b` | Same capacity evidence rules |
 
@@ -925,15 +926,15 @@ The corresponding role selection in `settings.yaml` is:
 
 ```yaml
 chat:
-  target: chat-target
+  connection: chat-connection
   model: chat-profile/qwen3.8-27b
 context:
   memory:
-    target: memory-dedicated
+    connection: memory-dedicated
     model: memory-profile/qwen3.5-4b
 ```
 
-These are example configured target/model IDs, not built-in routes. Compare a
+These are example configured connection/model IDs, not built-in routes. Compare a
 slow dedicated model with an alternative using actual step latency, valid bank
 writes and known usage; the active chat route remains the fallback. Do not create
 aliases or change endpoint URLs just to bypass capacity accounting.
@@ -947,26 +948,26 @@ its work discarded. A route whose steps mostly record `timeout` is a
 misconfigured deadline before it is a slow model, so read the ledger before
 raising it: `/memory` shows the hit rate the raise would be buying.
 
-The target ID is not hard-coded. Any configured orchestrator-eligible local
-target and wire model can fill the background role. Before enabling it, use the
-real target surfaces to verify the route:
+The connection ID is not hard-coded. Any configured orchestrator-eligible local
+connection and wire model can fill the background role. Before enabling it, use
+the real connection surfaces to verify the route:
 
 ```bash
-pancode targets --probe
-pancode models --target memory-dedicated
-pancode models --target chat-target
+pancode connections --probe
+pancode models --connection memory-dedicated
+pancode models --connection chat-connection
 pancode
 ```
 
 Then inspect `/settings models`, `/settings`, and `/memory`. Local co-residency still
 matters: the background model, action model, their KV caches, and parallel slots
-must fit the target's available memory. Increase `context.memory.timeoutMs` for
+must fit the host's available memory. Increase `context.memory.timeoutMs` for
 a deliberately slow local route; lowering `context.memory.maxOutputTokens`
 bounds the visible reminder and ordinary completion budget but does not change
 the background model's strict output grammar.
 
 For an immediate kill switch, set `context.memory.enabled` to `false` in
-`/settings`. Removing the background target instead returns the role to the active
+`/settings`. Removing the background connection instead returns the role to the active
 chat route and keeps the model tier running; choosing **Chat route (no memory model
 set)** in the Memory connection picker does the same.
 
@@ -1075,7 +1076,7 @@ prior bank before the new session can observe it. `pancode memory promote
 Each completed memory-policy attempt journals one structural `memory.step_decided`
 record in the owning scope's telemetry journal, and each model step that
 finished on an endpoint journals a `memory.step_completed` record naming the
-endpoint and target. There is no separate memory step log; see
+endpoint and connection. There is no separate memory step log; see
 [Journals](../architecture/telemetry.md#journals) for where the journal lives.
 
 <details>
