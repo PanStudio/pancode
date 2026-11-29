@@ -52,7 +52,7 @@ export type RunStatus = "queued" | "running" | "completed" | "failed" | "interru
  * one outcome, resolved at the single finalization point in extension.ts via
  * resolveRunOutcome(). No call site assigns an outcome literal directly.
  * Retry policy and audit semantics branch on the outcome, not on RunStatus,
- * which is kept for backward compatibility with pre-existing ledgers.
+ * which tracks where the run is in its lifecycle.
  */
 export type { DispatchRequestOrigin, RunOutcome, RunOutcomeCode };
 
