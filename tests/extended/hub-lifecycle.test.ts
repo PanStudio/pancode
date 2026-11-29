@@ -162,7 +162,7 @@ describe("The hub lifecycle plans", () => {
 		equal(installed.operation, "install");
 		equal(installed.version, "1.0.0");
 		equal(installed.contentDigest, pluginContentDigest(first));
-		equal(installed.source, first);
+		equal(installed.source, `plugin:${name}`);
 		equal(installed.actor, "operator");
 		ok(!Number.isNaN(Date.parse(installed.at)));
 		const second = source({ name, version: "2.0.0" });

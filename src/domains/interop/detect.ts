@@ -7,7 +7,12 @@ import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS, interopAgentUserDir } from "../../core/interop-agents.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { interopUserHome } from "../../core/xdg.js";
-import { isWindowsAppsStubPath, type PathLookupHost, win32ExecutableCandidates } from "../../lib/programs/resolve.js";
+import {
+	isWindowsAppExecAlias,
+	isWindowsAppsPythonStub,
+	type PathLookupHost,
+	win32ExecutableCandidates,
+} from "../../lib/programs/resolve.js";
 import { discoverInteropInventory } from "./inventory.js";
 import { readInteropReport } from "./state.js";
 import type {
@@ -44,13 +49,15 @@ export function resolveOnPath(
 		platform === "win32" ? win32ExecutableCandidates(name, pathext) : [name];
 	let unreadable = false;
 	const checkCandidate = (candidate: string): string | null => {
-		if (platform === "win32" && isWindowsAppsStubPath(candidate)) return null;
+		if (platform === "win32" && isWindowsAppsPythonStub(candidate)) return null;
 		try {
 			if (platform !== "win32") accessSync(candidate, constants.X_OK);
 			const info = statSync(candidate);
 			if (info.isFile() && (platform !== "win32" || info.size > 0)) return candidate;
 		} catch (error) {
-			if (["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) unreadable = true;
+			const code = (error as NodeJS.ErrnoException).code ?? "";
+			if (platform === "win32" && code === "EACCES" && isWindowsAppExecAlias(candidate)) return candidate;
+			if (["EACCES", "EPERM"].includes(code)) unreadable = true;
 			// Not this entry. A directory PanCode cannot traverse is not evidence of absence,
 			// but it is also not evidence of presence, so the sweep simply continues.
 		}

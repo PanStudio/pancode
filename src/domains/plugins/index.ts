@@ -24,7 +24,7 @@ export {
 	isHubComponentKind,
 	isHubKind,
 } from "./hub-types.js";
-export { pluginContentDigest } from "./integrity.js";
+export { pluginContentDigest, projectFolderDigest } from "./integrity.js";
 export { pluginDataDir } from "./paths.js";
 export { pluginPromptNames } from "./prompt-names.js";
 export {

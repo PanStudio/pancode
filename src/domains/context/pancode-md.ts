@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { detectPancodeRepo } from "../../core/pancode-repo.js";
+import { projectLookupDirs } from "../../core/project-root.js";
 import { realpathInside } from "./contained-path.js";
 
 export interface PancodeMdFingerprintFooter {
@@ -562,7 +563,8 @@ function mergePancodeMdFiles(files: ReadonlyArray<LoadedPancodeMdFile>): ParsedP
 }
 
 /**
- * Load effective project handbooks from the repository root through `cwd`.
+ * Load effective project handbooks from the project root (see
+ * `projectLookupDirs`) through `cwd`.
  * Candidate selection follows pi-coding-agent 0.84's
  * `loadProjectContextFiles`: an override wins over the base file in the same
  * directory. PanCode's override additionally resets the inherited
@@ -570,23 +572,15 @@ function mergePancodeMdFiles(files: ReadonlyArray<LoadedPancodeMdFile>): ParsedP
  * contract. Handbooks below the override may add new layers.
  */
 export function loadProjectPancodeMd(cwd: string): LoadedProjectPancodeMd {
-	// The walk ends at the enclosing repository root (a `.git` directory, or a
-	// `.git` file in a worktree or submodule). A handbook written for a folder
-	// that holds many repositories would otherwise tell every one of them how
-	// to behave. Outside any repository only `cwd`'s own handbook applies, since
-	// a parent such as `/tmp` may hold a handbook any local user can write.
-	let directories: string[] = [];
-	let directory = resolve(cwd);
-	while (true) {
-		directories.unshift(directory);
-		if (existsSync(join(directory, ".git"))) break;
-		const parent = dirname(directory);
-		if (parent === directory) {
-			directories = [resolve(cwd)];
-			break;
-		}
-		directory = parent;
-	}
+	// The walk ends at the project root `projectLookupDirs` resolves: the
+	// enclosing repository root (a `.git` directory, or a `.git` file in a
+	// worktree or submodule), so a handbook written for a folder that holds many
+	// repositories never tells each of them how to behave. Outside any
+	// repository it ends at the nearest ancestor holding `.pancode/` or
+	// `PANCODE.md`, below the home directory, owned by this user and writable by
+	// no one else, so a parent such as `/tmp` that any local user can write never
+	// supplies a handbook; with no such ancestor only `cwd`'s own handbook applies.
+	const directories = projectLookupDirs(cwd).reverse();
 	const walkRoot = directories[0] ?? resolve(cwd);
 
 	const errors: PancodeMdLoadError[] = [];
