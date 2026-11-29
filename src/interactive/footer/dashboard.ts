@@ -155,6 +155,8 @@ export interface FooterDashboardRenderState {
 	silenceNotes?: readonly string[] | null;
 	/** Optional learning is enabled; immediate controls are independent. */
 	demo?: boolean;
+	/** The effective `fleet.permissions.mode` is `deny` (a classroom project), so no tip teaches dispatch, loops or task boards. */
+	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
 	keyHintFacts?: KeyHintFacts;
 	background?: ReadonlyArray<BackgroundCall>;
@@ -453,6 +455,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			now,
 			welcomeVisible,
 			demo: settings ? settings.interface.demo !== false : true,
+			...(settings?.fleet.permissions.mode === "deny" ? { fleetDenied: true } : {}),
 			demoHint: null,
 			deckOpen,
 			readiness: cachedReadiness,

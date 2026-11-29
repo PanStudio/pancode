@@ -186,3 +186,21 @@ test("contextual moments trigger once per situation, respect learned suppression
 	doesNotMatch(streamMoment?.text ?? "", /\[Alt\+Q\]/u);
 	ok(selectContextualMoment({ ...state, demo: false }, 96, {}) === null);
 });
+
+test("a fleet.permissions.mode deny project hears no dispatch, loop or task-board tips", () => {
+	const state = footerState();
+	state.demo = true;
+	state.outputStyle = "standard";
+	state.learned = learnedOf(1, []);
+	state.fleetDenied = true;
+	const cues = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((seed) => selectWhisperCue(state, 96, seed) ?? "");
+	strictEqual(
+		cues.some((cue) => /\/run|\/loop|\/tasks/u.test(cue)),
+		false,
+		cues.join(" | "),
+	);
+	match(cues[0] ?? "", /\/memory/u);
+	const map = renderCapabilityMap(state, 96).lines.map(stripTerminalSequences).join("\n");
+	strictEqual(/\/run|\/loop|\/tasks/u.test(map), false, map);
+	match(map, /\/memory/u);
+});

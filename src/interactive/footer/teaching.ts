@@ -58,6 +58,8 @@ function liveKey(id: Parameters<typeof actionKeyLabel>[0]): string | null {
 
 interface WhisperEntry {
 	readonly id: string;
+	/** Teaches dispatch, loops or task boards, which a `fleet.permissions.mode: deny` project keeps off-limits. */
+	readonly dispatch?: true;
 	readonly learnedKeys: readonly string[];
 	readonly text: (width: number) => string | null;
 }
@@ -65,18 +67,21 @@ interface WhisperEntry {
 const WHISPER_CATALOG: readonly WhisperEntry[] = [
 	{
 		id: "fleet",
+		dispatch: true,
 		learnedKeys: ["/run", "/delegate", "/fleet", "key:pancode.dispatchBoard.toggle"],
 		text: (w) =>
 			w >= 96 ? "Try /run to dispatch parallel workers" : w >= 80 ? "Try /run for parallel workers" : "Try /run workers",
 	},
 	{
 		id: "loops",
+		dispatch: true,
 		learnedKeys: ["/loop"],
 		text: (w) =>
 			w >= 96 ? "Try /loop to schedule recurring checks" : w >= 80 ? "Try /loop for recurring checks" : "Try /loop checks",
 	},
 	{
 		id: "tasks",
+		dispatch: true,
 		learnedKeys: ["/tasks", "key:pancode.tasks.open"],
 		text: (w) =>
 			w >= 96 ? "Try /tasks for agent and operator boards" : w >= 80 ? "Try /tasks for task boards" : "Try /tasks boards",
@@ -153,7 +158,7 @@ const WHISPER_CATALOG: readonly WhisperEntry[] = [
  * disabled, unhydrated, busy, deck open, or all 10 capabilities have been used.
  */
 export function selectWhisperCue(
-	state: Pick<FooterDashboardRenderState, "demo" | "learned" | "status" | "deckOpen" | "outputStyle">,
+	state: Pick<FooterDashboardRenderState, "demo" | "fleetDenied" | "learned" | "status" | "deckOpen" | "outputStyle">,
 	width: number,
 	turnSeed = 0,
 ): string | null {
@@ -164,7 +169,7 @@ export function selectWhisperCue(
 
 	const eligible: string[] = [];
 	for (const entry of WHISPER_CATALOG) {
-		if (hasLearned(state.learned, entry.learnedKeys)) continue;
+		if (hasLearned(state.learned, entry.learnedKeys) || (entry.dispatch && state.fleetDenied === true)) continue;
 		const text = entry.text(width);
 		if (text) eligible.push(text);
 	}
@@ -175,6 +180,7 @@ export function selectWhisperCue(
 
 interface CapabilityDomainEntry {
 	readonly id: string;
+	readonly dispatch?: true;
 	readonly learnedKeys: readonly string[];
 	readonly command: (ascii: boolean) => string;
 	readonly description: (width: number) => string;
@@ -183,6 +189,7 @@ interface CapabilityDomainEntry {
 const CAPABILITY_DOMAINS: readonly CapabilityDomainEntry[] = [
 	{
 		id: "fleet",
+		dispatch: true,
 		learnedKeys: ["/run", "/fleet", "key:pancode.dispatchBoard.toggle"],
 		command: (ascii) => {
 			const key = liveKey("pancode.dispatchBoard.toggle");
@@ -193,12 +200,14 @@ const CAPABILITY_DOMAINS: readonly CapabilityDomainEntry[] = [
 	},
 	{
 		id: "loops",
+		dispatch: true,
 		learnedKeys: ["/loop"],
 		command: () => "/loop",
 		description: (w) => (w >= 96 || w < 80 ? "schedule recurring checks" : "recurring checks"),
 	},
 	{
 		id: "tasks",
+		dispatch: true,
 		learnedKeys: ["/tasks", "key:pancode.tasks.open"],
 		command: () => "/tasks",
 		description: (w) => (w >= 96 || w < 80 ? "agent & operator boards" : "task boards"),
@@ -240,7 +249,7 @@ export interface CapabilityMapResult {
  * Shrinks cleanly as domains are learned and returns empty once all 6 domains are used.
  */
 export function renderCapabilityMap(
-	state: Pick<FooterDashboardRenderState, "demo" | "learned" | "status" | "outputStyle">,
+	state: Pick<FooterDashboardRenderState, "demo" | "fleetDenied" | "learned" | "status" | "outputStyle">,
 	width: number,
 	themeOverride?: PancodeTheme,
 ): CapabilityMapResult {
@@ -257,7 +266,9 @@ export function renderCapabilityMap(
 	}
 
 	const ascii = asciiOnly();
-	const items = CAPABILITY_DOMAINS.filter((domain) => !hasLearned(state.learned, domain.learnedKeys)).map((domain) => ({
+	const items = CAPABILITY_DOMAINS.filter(
+		(domain) => !hasLearned(state.learned, domain.learnedKeys) && !(domain.dispatch && state.fleetDenied === true),
+	).map((domain) => ({
 		id: domain.id,
 		cmd: domain.command(ascii),
 		desc: domain.description(w),
