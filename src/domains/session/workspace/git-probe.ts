@@ -70,6 +70,8 @@ export interface GitStatusProbeResult {
 	detachedAt?: string;
 	/** Git did not answer whether this is a repository in time, so that is unknown rather than no. */
 	undetermined?: true;
+	/** Git confirmed cwd is outside any work tree (not a git-ignored directory inside a repository). */
+	outsideWorkTree?: true;
 }
 
 const EMPTY_PROBE: GitProbeResult = {
@@ -84,6 +86,7 @@ const EMPTY_PROBE: GitProbeResult = {
 
 const EMPTY_STATUS_PROBE: GitStatusProbeResult = { isGit: false, branch: null, dirty: null, remoteUrl: null };
 const OUTSIDE_WORK_TREE_PROBE: GitProbeResult = { ...EMPTY_PROBE, outsideWorkTree: true };
+const OUTSIDE_WORK_TREE_STATUS_PROBE: GitStatusProbeResult = { ...EMPTY_STATUS_PROBE, outsideWorkTree: true };
 const UNDETERMINED_PROBE: GitProbeResult = { ...EMPTY_PROBE, undetermined: true };
 const UNDETERMINED_STATUS_PROBE: GitStatusProbeResult = { ...EMPTY_STATUS_PROBE, undetermined: true };
 
@@ -312,7 +315,7 @@ export async function probeGitStatusAsync(cwd: string): Promise<GitStatusProbeRe
 		settledFacts.delete(cwd);
 		const inside = await gateAsync(cwd, ["rev-parse", "--is-inside-work-tree"]);
 		if (inside.timedOut) return UNDETERMINED_STATUS_PROBE;
-		if (inside.out !== "true") return EMPTY_STATUS_PROBE;
+		if (inside.out !== "true") return OUTSIDE_WORK_TREE_STATUS_PROBE;
 		const ignored = await gateAsync(cwd, ["check-ignore", "--quiet", "--", "."]);
 		if (ignored.timedOut) return UNDETERMINED_STATUS_PROBE;
 		if (ignored.out !== null) return EMPTY_STATUS_PROBE;

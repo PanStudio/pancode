@@ -109,17 +109,22 @@ describe("workspace git probe", () => {
 				deepStrictEqual(await probeGitAsync(cwd), sync, name);
 				const { ahead: _a, behind: _b, recentCommits: _c, ...status } = sync;
 				deepStrictEqual(await probeGitStatusAsync(cwd), status, name);
-				answers[name] = { isGit: sync.isGit, branch: sync.branch, detached: sync.detachedAt !== undefined };
+				answers[name] = {
+					isGit: sync.isGit,
+					branch: sync.branch,
+					detached: sync.detachedAt !== undefined,
+					outsideWorkTree: sync.outsideWorkTree === true,
+				};
 			}
 			// The fixtures reach every gate outcome, so the equality above is not vacuous.
 			deepStrictEqual(answers, {
-				branch: { isGit: true, branch: "main", detached: false },
-				subdirectory: { isGit: true, branch: "main", detached: false },
-				ignored: { isGit: false, branch: null, detached: false },
-				gitDir: { isGit: false, branch: null, detached: false },
-				detached: { isGit: true, branch: null, detached: true },
-				noCommit: { isGit: true, branch: null, detached: false },
-				noRepository: { isGit: false, branch: null, detached: false },
+				branch: { isGit: true, branch: "main", detached: false, outsideWorkTree: false },
+				subdirectory: { isGit: true, branch: "main", detached: false, outsideWorkTree: false },
+				ignored: { isGit: false, branch: null, detached: false, outsideWorkTree: false },
+				gitDir: { isGit: false, branch: null, detached: false, outsideWorkTree: true },
+				detached: { isGit: true, branch: null, detached: true, outsideWorkTree: false },
+				noCommit: { isGit: true, branch: null, detached: false, outsideWorkTree: false },
+				noRepository: { isGit: false, branch: null, detached: false, outsideWorkTree: true },
 			});
 		} finally {
 			env.restore();
