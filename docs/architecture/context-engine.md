@@ -84,7 +84,7 @@ PanCode estimates prompt size locally, then reconciles the estimate with provide
 
 ### Tool output accounting
 
-Tool results count against the window as messages. A second, byte-based budget bounds how much observation output one turn can add. The per-turn observation pool in [observation.ts](../../src/tools/observation.ts) is shared by the read-only observation tools such as `read`, `grep`, `find`, `code_nav` and `context`. It is separate from the per-result cap `context.toolResultMaxBytes`.
+Tool results count against the window as messages. A second, byte-based budget bounds how much observation output one turn can add. The per-turn observation pool in [observation.ts](../../src/tools/observation.ts) is shared by the read-only observation tools such as `read`, `grep`, `find`, `code_nav` and `context`. It is separate from the per-result cap `context.toolResultMaxBytes`. The last eighth of the pool is kept for reads of workspace source and test files, so a turn that spends the rest on logs or searches can still read the code it is changing ([prompt envelope](prompt-envelope-and-tools.md#the-observation-envelope)).
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
