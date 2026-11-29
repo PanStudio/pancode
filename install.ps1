@@ -14,7 +14,8 @@
 #   <BinDir>\pancode.exe and pancode.launch
 # The launcher is a small native exe (assets\windows-launcher) that starts the
 # bundled Node with your arguments unchanged; a .cmd would pass them through
-# cmd.exe, which expands %NAME% in them.
+# cmd.exe, which expands %NAME% in them. A launcher an earlier version wrote in
+# <BinDir> for this install root, for a command this version does not ship, is removed.
 # It reads the channel's version from pancode.dev and that release's
 # SHA256SUMS from GitHub, downloads the win-x64 or win-arm64 bundle, verifies
 # its SHA-256, and adds the launcher to the user PATH and the current
@@ -139,7 +140,7 @@ function Install-Pancode {
 			return
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
-		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode tools install herdr"
+		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode programs install herdr"
 		Ok "dry run complete; nothing was downloaded or changed"
 		return
 	}
@@ -327,7 +328,7 @@ function Install-Pancode {
 		$node = Join-Path $final "node.exe"
 		$entry = Join-Path $final "lib\node_modules\pancode\dist\cli\index.js"
 		if ($Options.IncludeClaudeSdk) {
-			& $node $entry tools install claude-sdk
+			& $node $entry programs install claude-sdk
 			if ($LASTEXITCODE -ne 0) { Fail "Claude SDK provisioning failed; previous launcher remains active." }
 		}
 		Ok "installed PanCode $($pkg.version)"
@@ -339,7 +340,7 @@ function Install-Pancode {
 		if ($Options.AutoUpdate) { $auto = "1" }
 		$post = if ($Options.NoPostInstall) { "0" } else { "1" }
 		$pinSource = if ($Options.Bundle) { "bundle-file" } else { "version-flag" }
-		& $node $helper activate $installRoot $final $launcher $Options.Channel $pin $auto $post $pinSource $(if ($Options.Force) { "1" } else { "0" })
+		& $node $helper activate $installRoot $final $launcher $Options.Channel $pin $auto $post $pinSource
 		# The pancode on PATH is still the previous version, and a version that predates a repair reports nothing to fix.
 		# A reused prefix may be the active or previous version, which this run did not bring.
 		if ($LASTEXITCODE -ne 0 -and -not $reused) { New-Item -ItemType File -Force -Path (Join-Path $final ".pancode-refused-candidate") | Out-Null }
@@ -373,12 +374,12 @@ function Install-Pancode {
 		Ok "$reported"
 
 		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
-		# herdr's releases or PANCODE_TOOLCHAIN_MIRROR. It is part of the install, but never fails it:
+		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
 		$panes = $null
 		$savedPreference = $ErrorActionPreference
 		$ErrorActionPreference = "Continue"
-		try { $panes = (& $node $entry tools install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $panes = $null } finally { $ErrorActionPreference = $savedPreference }
+		try { $panes = (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $panes = $null } finally { $ErrorActionPreference = $savedPreference }
 		if ($panes -and $panes.ok) {
 			Ok "terminal panes ready (powered by herdr $($panes.version), Apache-2.0)"
 		} else {

@@ -35,7 +35,7 @@
     "url": "/docs/guide/hpc-clusters.html"
   },
   {
-    "path": "guide/configuration-and-targets.md",
+    "path": "guide/configuration-and-connections.md",
     "title": "Connect a model",
     "group": "Start",
     "excerpt": "Set up local models, institutional endpoints, and cloud connections.",
@@ -46,7 +46,7 @@
       "Check the connection",
       "Servers without a built-in runtime"
     ],
-    "url": "/docs/guide/configuration-and-targets.html"
+    "url": "/docs/guide/configuration-and-connections.html"
   },
   {
     "path": "guide/commands-and-modes.md",
@@ -147,7 +147,7 @@
   {
     "path": "guide/panstore.md",
     "title": "Keep results in PanStore",
-    "group": "Store, hub and toolkit",
+    "group": "Store and hub",
     "excerpt": "Keep datasets and results outside the working tree, with a record of where each came from.",
     "headings": [
       "Keep results out of your working tree",
@@ -161,7 +161,7 @@
   {
     "path": "guide/panhub.md",
     "title": "Packs from PanHub",
-    "group": "Store, hub and toolkit",
+    "group": "Store and hub",
     "excerpt": "Find, install and manage skills, plugins, extensions and other packs.",
     "headings": [
       "Find a useful skill",
@@ -172,20 +172,6 @@
       "Refresh a running session"
     ],
     "url": "/docs/guide/panhub.html"
-  },
-  {
-    "path": "guide/pankit.md",
-    "title": "Tool servers with PanKit",
-    "group": "Store, hub and toolkit",
-    "excerpt": "Run PanKit's MCP tool servers in PanCode or in any other MCP host.",
-    "headings": [
-      "What PanKit gives you",
-      "Check what runs on this host",
-      "Use the servers inside PanCode",
-      "Use them from another MCP host",
-      "Limits"
-    ],
-    "url": "/docs/guide/pankit.html"
   },
   {
     "path": "guide/fleet-dispatch.md",

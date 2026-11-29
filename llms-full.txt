@@ -2,7 +2,7 @@
 
 > PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.
 
-PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs and PanKit servers cover HPC and scientific software.
+PanCode is a harness for development work. Panos, its orchestrator agent, plans a task, runs it on the models you connect and hands parts of it to workers, including the coding agents you already have. It routes across providers, sandboxes commands, checks finished work against what ran and keeps memory, in the terminal, in scripts and CI, in ACP editors or on the desktop. PanHub packs cover HPC and scientific software.
 
 PanCode is a product of PanStudio. It needs no account and no root, and sends nothing home. It is free for individuals, small organizations (fewer than 100 people and under $1M revenue), and noncommercial research and teaching. Its source is available on GitHub under the PanCode License 1.0. Larger organizations get a 32-day evaluation, then a commercial license from PanStudio.
 
@@ -10,9 +10,9 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.1. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.2. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.1), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.2), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -110,7 +110,7 @@ On first launch, **Guided setup** asks what you have: an API key, a subscription
 
 A new installation starts guided setup by itself, so `pancode configure` is optional. If you have used PanCode before and no chat route is saved, it looks for a route it can use, such as a provider key in your environment, and opens chat with it. A model server found on a local port is used only after you say yes.
 
-`/config` opens your connections inside a session, where **Add a target** runs setup again.
+`/config` opens your connections inside a session, where **Add a connection** runs setup again.
 
 Prefer the desktop alpha? It is served from your own machine, opens in your browser, and shares the terminal's saved connections and settings. See [the desktop app](https://pancode.dev/docs/guide/gui.html):
 
@@ -158,7 +158,7 @@ Follow the [desktop and terminal walkthrough](https://pancode.dev/tutorials/desk
 
 ## Keep going
 
-- [Connect a model](https://pancode.dev/docs/guide/configuration-and-targets.html): setup, model selection, and saved settings.
+- [Connect a model](https://pancode.dev/docs/guide/configuration-and-connections.html): setup, model selection, and saved settings.
 - [Commands and shortcuts](https://pancode.dev/docs/guide/commands-and-modes.html): the controls you'll use most.
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html): understand changes and review checks.
 - [Check your installation](https://pancode.dev/docs/guide/doctor.html): diagnose a connection or setup problem.
@@ -224,7 +224,7 @@ Pick versions with `--version` or `--channel`, and undo an upgrade with `--rollb
 
 ---
 
-Source: https://pancode.dev/docs/guide/configuration-and-targets.html
+Source: https://pancode.dev/docs/guide/configuration-and-connections.html
 
 # Connect a model
 
@@ -245,7 +245,7 @@ Already know the URL? Use `pancode configure --quick` for endpoint-first setup. 
 
 ## Use a local model server
 
-Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode targets --probe --tools --target <id>` checks that the model really calls tools.
+Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
 
 ## Settings Center
 
@@ -270,7 +270,7 @@ Terminal `/settings` groups the same controls into its own areas: Recent & Pinne
 
 ```sh
 pancode doctor
-pancode targets --probe
+pancode connections --probe
 ```
 
 If setup fails, check credentials, the endpoint address, and whether the local model is loaded. See [troubleshooting](https://pancode.dev/docs/guide/troubleshooting.html) for the next step.
@@ -288,7 +288,7 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 
 A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway. Local runtimes probe the server, report the loaded models, and price usage as free; the compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
 
-When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.runtimePlugins`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -327,7 +327,7 @@ Add `--output-format json` for one machine-readable result, or `--output-format 
 | `/help` | Commands and effective keybindings |
 | `/model` | Model picker; apply to this session or save for the project or globally |
 | `/settings` | Settings, grouped by area |
-| `/config` | Connections in Settings; **Add a target** runs setup inside the session |
+| `/config` | Connections in Settings; **Add a connection** runs setup inside the session |
 | `/hub` | PanHub: skills, prompts, agents, playbooks, plugins, and extensions |
 | `/context` | Context usage and pending handoffs |
 | `/usage` | Session usage and supported subscription quotas |
@@ -393,7 +393,7 @@ A useful sequence is **inspect → change → verify → review**. Inspect the a
 
 Unconfined yolo is the skip-permissions mode for a container or another disposable environment. Commands run unsandboxed as you, and only a short floor, your project rules, and the run's ceilings block. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. See [the containment tutorial](https://pancode.dev/tutorials/let-it-work-with-containment-and-rewind.html).
 
-When a card reaches you, read the command and its working directory before approving it. A card nobody answers within `safety.unattendedAfterSeconds` (300 by default) is denied and the turn continues. In the terminal, a shell approval card also shows an **Effect** line that says in plain words what the command would do. It is a reading aid; admission does not depend on it.
+When a card reaches you, read the command and its working directory before approving it. A card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied and the turn continues. In the terminal, a shell approval card also shows an **Effect** line that says in plain words what the command would do. It is a reading aid; admission does not depend on it.
 
 Asking for a plan or saying “do not edit” guides the task; it does not establish a technical read-only boundary. Use the explicit tool restrictions or read-only dispatch options when you need that boundary.
 
@@ -425,7 +425,7 @@ Tool results are bounded. Each reading tool has a size cap per call, and all of 
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/view` shows what the tools produced, a cut result in full included.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -544,7 +544,7 @@ A lesson reaches the agent in the `# Memory` section of the prompt and, by defau
 
 ## Turn it off or route it elsewhere
 
-Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set both `context.memory.target` and `context.memory.model`.
+Set `context.memory.enabled: false`, or use `/settings` → **Context and memory** → **Proactive memory**. Off means off: the `# Memory` section leaves main and worker prompts, and history review reads nothing from a session that ran with memory off. To run memory on its own route, set both `context.memory.connection` and `context.memory.model`.
 
 ## Settings
 
@@ -553,7 +553,7 @@ All keys live under `context.memory` in `settings.yaml`, and `/settings` → **C
 | Key | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `true` | Turns memory on or off. |
-| `target`, `model` | `null` | Dedicated memory route; unset uses the chat route. |
+| `connection`, `model` | `null` | Dedicated memory route; unset uses the chat route. |
 | `surfaces.lessons` | `agent` | Who writes notes: `off`, `rules`, `agent` or `side`. |
 | `surfaces.delivery` | `decision` | How lessons reach the agent: `off`, `section`, `decision` or `broadcast`. |
 | `surfaces.correct`, `surfaces.bank` | `rules` | `model` adds a model step for corrections or bank upkeep. |
@@ -572,11 +572,11 @@ Memory reads a short trajectory and writes a bounded result, so a small model us
 ```yaml
 context:
   memory:
-    target: memory-dedicated
+    connection: memory-dedicated
     model: memory-profile/qwen3.5-4b
 ```
 
-These IDs are examples; check yours with `pancode targets --probe`. Locally, both models and their caches must fit in memory.
+These IDs are examples; check yours with `pancode connections --probe`. Locally, both models and their caches must fit in memory.
 
 ## Cost and budget
 
@@ -594,7 +594,7 @@ Attach files and open companion terminal panes.
 
 ## Add a file browser or companion shell
 
-The terminal can open a files pane, a live workers dashboard, logs, a shell, music, or an installed coding peer beside the conversation.
+The terminal can open a files pane, a live workers dashboard, logs, a shell, an extension's pane, or an installed coding peer beside the conversation.
 
 Bare `pancode` in an interactive terminal opens its own private pane host with no question to answer. The host is a pinned copy of **Herdr** that the installer provisions. When the host is not installed, PanCode starts in the plain terminal without a notice, and `/panes`, `/files`, and Alt+E name `pancode panes install`.
 
@@ -602,7 +602,7 @@ After an npm or bun install, add the pane host yourself. The file browser is a s
 
 ```sh
 pancode panes install
-pancode tools install yazi
+pancode programs install yazi
 ```
 
 To join a Herdr session of your own as a guest, open a pane in your project, then run:
@@ -628,9 +628,9 @@ Check `pancode doctor` if the host or files engine is unavailable.
 
 ## Docks hide instead of closing
 
-The files, workers, and music panes are docks with fixed places. **Alt+E**, **Alt+W**, and **Alt+A** show or hide them, and a second press within a moment closes one. Alt+W opens a dashboard with a card for each worker in the session; Enter follows one worker's live stream.
+The files and workers panes are docks with fixed places. **Alt+E** and **Alt+W** show or hide them, and a second press within a moment closes one. Alt+W opens a dashboard with a card for each worker in the session; Enter follows one worker's live stream.
 
-`/music` plays focus radio through cliamp in a thin dock once `integrations.music.enabled` is on and `pancode tools install cliamp` has run. `/music pause`, `/music next`, `/music station <name or url>`, and `/music off` control it.
+An installed extension can open its own pane below the conversation, in the `extension` dock. The music extension pack, installed with PanCode, plays focus radio there with `/music` or **Alt+A**.
 
 | Command | Companion pane |
 | --- | --- |
@@ -663,7 +663,7 @@ Started this way, the app runs while that terminal stays open. On Linux with a s
 pancode gui background install --open
 ```
 
-The installer offers the same step. The background app listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <target>`.
+The installer offers the same step. The background app listens on port 4343, or 7373 when another program holds 4343. It uses saved credentials, so store a key that lives only in your shell with `pancode auth login <connection>`.
 
 `pancode gui` prints one link ending in `#ticket=`. The ticket opens one browser window once, within 60 seconds, and the browser then keeps its own short-lived sign-in. If a window shows the reconnect prompt, for example after the background app restarted, run `pancode gui` again or paste the new link into the prompt's **Launch link** field.
 
@@ -706,11 +706,11 @@ A tag is a named container, classed input, output, cache or archive. A blob is a
 ```sh
 pancode store put results out/summary.parquet --note "baseline run"
 pancode store tags
-pancode store ls results
+pancode store list results
 pancode store stat results:summary.parquet
 ```
 
-`put` creates a missing tag as an input tag. `stat` shows the record and whether the bytes have drifted since: `none`, `changed`, `missing` or `unrecorded`. `get` prints the path of a read-only copy, or copies the blob elsewhere with `--to <path>`. Every command takes `--json`. `pancode store where` prints the store's folders and ends with the `pankit serve store` line that serves this store over MCP to another agent on this machine.
+`put` creates a missing tag as an input tag. `stat` shows the record and whether the bytes have drifted since: `none`, `changed`, `missing` or `unrecorded`. `get` prints the path of a read-only copy, or copies the blob elsewhere with `--to <path>`. Every command takes `--json`. `pancode store where` prints the store's folders.
 
 ## Ask PanCode to use it
 
@@ -741,7 +741,7 @@ Find, install and manage skills, plugins, extensions and other packs.
 
 ## Find a useful skill
 
-PanHub holds installable packs, each of one kind: **skill, agent, prompt, playbook, plugin, or extension**. Open `/hub` or press **Alt+L**. Switch categories with left/right, search with `/`, and open a pack with Enter.
+PanHub holds installable packs, each of one kind: **skill, plugin, or extension**. Open `/hub` or press **Alt+L**. Switch categories with left/right, search with `/`, and open a pack with Enter.
 
 `pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a pack, and `pancode hub validate` checks what you author.
 
@@ -766,11 +766,11 @@ Then activate it in the terminal:
 
 A file such as `.pancode/prompts/bugfix.md` runs as `/bugfix`. A `SKILL.md` with a `description` in `.pancode/skills/<name>/` loads with `/skill <name>`. Prompts and skills that Claude Code, Codex or OpenCode keep in your home folder are found without copying; copies inside a project wait until you trust them.
 
-Move your prompts, skills and settings to another machine with a share archive:
+Move your prompts, skills and settings to another machine with an archive:
 
 ```sh
-pancode share export --out project.pancode-share.json --project
-pancode share import project.pancode-share.json --dry-run
+pancode archive export --out project.pancode-share.json --project
+pancode archive import project.pancode-share.json --dry-run
 ```
 
 ## Command reference
@@ -813,73 +813,6 @@ After changing recipes through another process, run:
 Disabling a pack prevents subsequent discovery; it does not stop an in-flight tool or erase instructions already read. Disable deletes no files; `hub enable <ref>` restores the pack. Disabling and removal apply without a reload, while installs from another process need `/reload hub`. `/skill off` clears an active skill's armed tool surface without erasing earlier context.
 
 For bundles of related resources, see [plugins](https://pancode.dev/docs/guide/plugins.html). To review resources from other coding agents, see [interoperability](https://pancode.dev/docs/guide/interop.html).
-
----
-
-Source: https://pancode.dev/docs/guide/pankit.html
-
-# Tool servers with PanKit
-
-Run PanKit's MCP tool servers in PanCode or in any other MCP host.
-
-## What PanKit gives you
-
-PanKit is PanCode's agent toolkit, shareable with other agents over MCP: seven tool servers for HPC and scientific work. PanCode installs it as the `pankit` command. PanCode loads every server as a builtin MCP server, and any other MCP host can launch one with `pankit serve <server>`.
-
-| Server | What it answers |
-| --- | --- |
-| `node` | This machine's CPU, memory, disks, network interfaces, NVIDIA GPUs and top processes, read-only. |
-| `modules` | The site's software modules, and the `module load` lines a batch script needs. |
-| `spack` | Installed Spack specs, package details, prefixes, concretization and environments. |
-| `darshan` | What one Darshan log says about a job's I/O. |
-| `scidata` | The structure, a bounded slice and summary statistics of HDF5, NetCDF, Zarr, Parquet, CSV and JSON files. |
-| `catalog` | Search, describe and stage datasets from the catalogs an operator lists. |
-| `store` | A project's [PanStore](https://pancode.dev/docs/guide/panstore.html) tags and blobs, writing only to the tags it was started with. |
-
-Each tool has an action class: `read` tools only read, and `execute` tools change something or run work with side effects.
-
-## Check what runs on this host
-
-```sh
-pankit list
-pankit doctor
-pankit manifest
-```
-
-`doctor` prints `<id>: available` or `<id>: unavailable: <reason>` for each server and starts none of them. `manifest` prints every tool's class and path arguments, the policy PanCode ships for these servers.
-
-## Use the servers inside PanCode
-
-PanKit servers are trusted by authorship: their classes come from the shipped manifest, and they need no `pancode mcp trust`. List them and call one tool:
-
-```sh
-pancode mcp list
-pancode mcp test node --call node_memory
-```
-
-PanCode starts `scidata` with its reader cache, `catalog` with `pankit/catalog.json` in your PanCode config folder, and `store` with the session's store and the tags the session may write. A sandboxed fleet worker starts a server without network until you grant it once, for example `pancode mcp trust catalog --network`.
-
-## Use them from another MCP host
-
-A host launches a server over stdio. Without a global install, `npx` fetches the `@panstudio/pancode` package and runs its `pankit`:
-
-```json
-{
-	"mcpServers": {
-		"node": { "command": "npx", "args": ["-y", "-p", "@panstudio/pancode", "pankit", "serve", "node"] }
-	}
-}
-```
-
-A server's own description of its tools is a hint; each host decides the policy it enforces. Another host can review and adopt the output of `pankit manifest`.
-
-## Limits
-
-- `catalog` ships no sources and reads public CKAN portals only, with no credentials and no proxy support.
-- `scidata` keeps its own reader cache, separate from PanCode's `data` tool, and has no SQLite reader.
-- No `modules` tool loads a module, and `node_gpus` reports NVIDIA GPUs only.
-- A fleet worker that may write the project starts a builtin server without its network grant.
-- PanKit servers on macOS and Windows are unverified beyond one `pankit serve node` handshake.
 
 ---
 
@@ -950,13 +883,13 @@ A worker has no operator watching it, so `fleet.permissions.mode` decides what h
 
 Some failures retry automatically and some never do:
 
-- A provider 429 retries on another target after at least one second; a 401 or 403 also moves to another target, and a 408 retries.
+- A provider 429 retries on another connection after at least one second; a 401 or 403 also moves to another connection, and a 408 retries.
 - Other provider 4xx errors, cancellation, policy and permission refusals, and deterministic outcomes such as `worker_no_work` never retry.
 - Every role owes evidence: an explorer what it observed, a builder a change or a stated reason, a checker executed checks, a reviewer cited evidence. A worker that returns without it is retried once on another model.
 - No attempt retries automatically after it ran a state-changing call, or when its records cannot prove the checkout unchanged.
 - Backoff starts at 500 ms, doubles, and stops at 60 seconds.
 
-A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+A remote node that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that node, and each reroute is recorded on the run. Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -1101,7 +1034,7 @@ The extension API is how you write PanCode extensions, packs, tools and MCP serv
 | `pancode/sdk/tool` | `defineTool`, `defineServer` and `policyManifest`, for MCP tools with a declared policy. |
 | `pancode/sdk/mcp-server` | `serveStdio`, which serves a defined server over MCP stdio. |
 
-The [PanKit](https://pancode.dev/docs/guide/pankit.html) servers are built on the last two.
+The MCP servers in the hub's `hpc` and `science-data` plugins are built on the last two.
 
 ## Start an extension
 
@@ -1143,7 +1076,7 @@ To use the server from PanCode, declare it in `<config>/mcp.yaml` with its class
 - A scaffolded package resolves only `pancode/sdk/extension` and `pancode/sdk/testing` without `node_modules`.
 - The scaffold's tsconfig names the installed PanCode by its absolute path, so moving PanCode leaves it pointing at the old place.
 - `pancode/sdk/mcp-server` serves tools only, over stdio only, and refuses an inbound line over 4 MiB.
-- A server's declared classes are a hint; PanCode applies the classes its operator declares or the policy it ships.
+- A server's declared classes are a hint; PanCode applies the classes its operator declares or a plugin's `mcp.json` sets.
 
 ---
 
@@ -1165,20 +1098,20 @@ pancode configure --interop
 In the terminal, `/hub interop` shows available connections. Supported managed modes vary by peer: Claude Code, Codex, OpenCode, GitHub Copilot, and the Antigravity CLI have ACP recipes; other peers may use a headless CLI or a pane.
 
 - `/run <agent-id> <task>` uses a configured ACP connection; `/run acp:<id> <task>` names one explicitly.
-- `/run --target <target> <agent> <task>` uses a configured headless target.
+- `/run --connection <connection> <agent> <task>` uses a configured headless connection.
 - `/panes peer [--cwd <path>] <agent> [brief]` opens an interactive pane beside the conversation.
 
 Managed ACP and headless runs record results in sealed run records. A pane is an interactive handoff and does not produce a run record. For a headless task, `--worktree` preserves a Git task branch for review; it does not confine the peer's filesystem or network access.
 
-A peer that runs its own tool loop is refused write-capable work unless you trust it with `trustedUnmediated: true` in your user settings: on the target for a headless peer, or on its external-agent entry for an ACP peer.
+A peer that runs its own tool loop is refused write-capable work unless you trust it with `trustedUnmediated: true` in your user settings: on the connection for a headless peer, or on its external-agent entry for an ACP peer.
 
 ## Delegate to the Antigravity CLI
 
-The Antigravity CLI (`agy`) is a built-in ACP target with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
+The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Sign in with `agy`, add the connection with `pancode configure --interop`, then run `/run antigravity <task>`. PanCode uses the `agy` login already on the machine and needs `agy` 1.5.1 or later.
 
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
-A steer reaches `agy` as its own prompt while the turn keeps running. When the `agy` quota runs out, the run fails with the reset time and the retry moves to another target. PanCode judges each `run_command` and `run_workflow` call by the command it runs.
+A steer reaches `agy` as its own prompt while the turn keeps running. When the `agy` quota runs out, the run fails with the reset time and the retry moves to another connection. PanCode judges each `run_command` and `run_workflow` call by the command it runs.
 
 ## Review resources from another agent
 
@@ -1205,13 +1138,13 @@ These launch options are the operator's limits; a client can narrow them but nev
 | `--delegate-tools NAMES` | Limits the tools the session's dispatched workers may hold. |
 | `--read-only` | Holds every session at the read-only ceiling. No file outside PanCode's own home changes. |
 
-`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
 ## Built on the Pi SDK
 
 PanCode's model connections, agent loop, and terminal interface are built on the Pi SDK. PanCode pins the Pi 1.5.2 packages to exact versions and bundles the one terminal package it patches, so an npm install needs no patch step. PanCode owns everything above that layer: permissions, workers, sessions, run records, and its own handling for local model servers.
 
-Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a target on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the target before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/architecture/pi-boundary.md).
+Pi's coding agent is also a delegation peer. With the `pi` command installed and signed in, a connection on the `pi-cli` runtime runs headless worker tasks under Pi's own login. Like other peers that run their own tool loop, it needs `trustedUnmediated: true` on the connection before it may take write-capable work. Developers upgrading the SDK can read the [Pi SDK boundary](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/architecture/pi-boundary.md).
 
 ---
 
@@ -1262,9 +1195,9 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 | `settings.yaml` | Invalid keys, named in the row | Edit those keys |
 | `credentials` | `credentials.yaml` is missing or not `0600` | `pancode doctor --fix` |
 | `lifecycle migrations` | Migrations are pending after an update | `pancode upgrade --post-install` |
-| `connection <id>` | Missing credential or no endpoint answer | Check the target and sign-in |
+| `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |
 | `model <id>` | The role model is missing from a live list | Pick a listed model |
-| `external tool <id>` | A pinned helper is missing | `pancode tools install <id>` |
+| `external tool <id>` | A pinned helper is missing | `pancode programs install <id>` |
 
 ## HPC toolchain rows
 
@@ -1284,7 +1217,7 @@ pancode doctor --deep
 
 Deep checks send model requests and may consume tokens. Allow more time for a cold local model with `--tools-timeout <seconds>`. Use `--json` for structured findings.
 
-A `tools <target>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the target did not answer. A `validator <n>` row says whether each validator command would run without an approval ask; nothing is executed. In a session, use `/doctor --deep`.
+A `tools <connection>` row is `OK` when the model streamed a valid tool call and `WARN` when the call was malformed or the connection did not answer. A `validator <n>` row says whether each validator command would run without an approval ask; nothing is executed. In a session, use `/doctor --deep`.
 
 If a connection remains unavailable, follow [troubleshooting](https://pancode.dev/docs/guide/troubleshooting.html).
 
@@ -1301,11 +1234,11 @@ Resolve common connection, terminal, and runtime problems.
 | You see | Do this |
 | --- | --- |
 | `pancode: command not found` after installing | Open a new shell, or run the `export PATH=...` line the installer printed last. |
-| `<target> at <url> did not answer (...)` | Start the model server, or change the address with `/config`. |
+| `<connection> at <url> did not answer (...)` | Start the model server, or change the address with `/config`. |
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
 | `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |
-| A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterSeconds: 0` to wait for you. |
+| A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
 
 ## A connection is unavailable
 
@@ -1313,7 +1246,7 @@ Start with these diagnostics:
 
 ```sh
 pancode doctor
-pancode targets --probe
+pancode connections --probe
 ```
 
 Check that the selected endpoint is reachable, required credentials are present, and the model is loaded. A local server with an empty model list usually needs a model loaded before setup can finish. In **Connections**, reopen Guided setup or repair the saved connection.
@@ -1330,7 +1263,7 @@ Use [Configuration essentials](https://pancode.dev/docs/guide/configuration-refe
 
 Open **Ctrl+G** and choose the corresponding menu action. A terminal or multiplexer may intercept Alt shortcuts. **Ctrl+J** is the portable newline; `/help` shows your effective bindings.
 
-If a files or companion pane is unavailable, run `pancode doctor` and read its `panes` and `external tool` rows. `pancode panes install` adds a missing pane host, and `pancode tools install yazi` adds the file browser. See [files and terminal panes](https://pancode.dev/docs/guide/panes-and-files.html).
+If a files or companion pane is unavailable, run `pancode doctor` and read its `panes` and `external tool` rows. `pancode panes install` adds a missing pane host, and `pancode programs install yazi` adds the file browser. See [files and terminal panes](https://pancode.dev/docs/guide/panes-and-files.html).
 
 ## Work stopped or a check failed
 
@@ -1358,7 +1291,7 @@ Every `pancode` command uses the same exit codes, so a script can tell why a run
 | --- | --- |
 | `0` | Success, including `--help`, `--version`, and a `--dry-run`. |
 | `1` | Operational failure: an unreachable model, unresolved doctor findings, or a worker whose changes were withheld or who did no work. |
-| `2` | Usage error: an unknown command, flag, target, or agent, or a global flag placed after the subcommand. |
+| `2` | Usage error: an unknown command, flag, connection, or agent, or a global flag placed after the subcommand. |
 | `3` | A dispatched worker was stopped by its permission refusal limit (`permission_required`), or a headless yolo run ended after too many safety-judge blocks (`judge-streak`). |
 | `4` | The priced spend ceiling was reached: `safety.limits.sessionCostUsd` (5 USD by default) or `run --max-cost-usd`. A headless yolo run that reaches its autonomous tool-call, time or token cap also exits 4. |
 | `5` | `pancode run --answers <file.yaml>` met an author question the file does not script. |
@@ -1481,7 +1414,7 @@ Campaigns live in `.pancode/research/<id>/` and arena matches in `.pancode/arena
 
 ## Compare models blind
 
-`pancode arena run` gives one prompt to 2 to 4 target/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`. `arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
+`pancode arena run` gives one prompt to 2 to 4 connection/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`. `arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
 
 ```sh
 pancode arena run --check unit \
@@ -1492,7 +1425,7 @@ pancode arena vote <match-id> A --note "smaller diff"
 pancode arena show <match-id> --reveal
 ```
 
-Before a vote, `show` hides each target, model, cost, and duration, and `--reveal` is refused. Vote with a label, `tie`, or `both-bad`; `--replace` changes your vote.
+Before a vote, `show` hides each connection, model, cost, and duration, and `--reveal` is refused. Vote with a label, `tie`, or `both-bad`; `--replace` changes your vote.
 
 To run one seeded project against several models, `pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>` runs it once per roster entry and reports how each run ended, its tokens, and its wall time.
 
@@ -1525,7 +1458,7 @@ Stdin is read only when you pass `-`. `pancode run -` takes the task from stdin,
 | --- | --- |
 | `0` | The run finished. |
 | `1` | The task failed, including a run that changed nothing because its actions were refused. With `--fail-on-verify`, a failed check also exits 1, and with `--exit-code`, so does a run the agent declared unfinished. |
-| `2` | Nothing started: an unknown flag, target or agent, an empty task, a session open in another process, or a refused admission or capability request. |
+| `2` | Nothing started: an unknown flag, connection or agent, an empty task, a session open in another process, or a refused admission or capability request. |
 | `3` | A worker was stopped by permission refusals, the safety judge kept blocking, or `--on-permission fail` met a request nobody could approve. |
 | `4` | A limit stopped the run: a spend ceiling, `--max-requests`, `--max-tool-calls`, or a `yolo` run's autonomous tool-call, time, or token cap. |
 | `5` | A `--answers` file did not script a question only the author may answer. |
@@ -1555,7 +1488,7 @@ JSON output is chosen only with `--output-format json` or `--output-format strea
 
 Continue an earlier session with `--resume <id>` or `--continue`. Add `--fork` to branch a new session and leave the original untouched.
 
-`pancode doctor --json`, `pancode targets --json`, `pancode models --json` and other commands print one JSON document for scripts as well.
+`pancode doctor --json`, `pancode connections --json`, `pancode models --json` and other commands print one JSON document for scripts as well.
 
 ---
 
@@ -1573,7 +1506,7 @@ Use `/settings`, desktop **Settings**, or:
 pancode configure --settings
 ```
 
-Configure and desktop Settings share eight sections: Connections, Chat, Fleet, Context & Memory, Permissions & Limits, Appearance, Integrations, and Advanced. Terminal `/settings` groups the same controls into its own areas and lists the settings people change; every key still works in `settings.yaml`. The guided controls help you select a discovered model instead of typing a model ID. See [Connect a model](https://pancode.dev/docs/guide/configuration-and-targets.html) for the walkthrough.
+Configure and desktop Settings share eight sections: Connections, Chat, Fleet, Context & Memory, Permissions & Limits, Appearance, Integrations, and Advanced. Terminal `/settings` groups the same controls into its own areas and lists the settings people change; every key still works in `settings.yaml`. The guided controls help you select a discovered model instead of typing a model ID. See [Connect a model](https://pancode.dev/docs/guide/configuration-and-connections.html) for the walkthrough.
 
 ## Know where a change is saved
 
@@ -1612,7 +1545,7 @@ Use directory overrides and existing provider credentials when needed.
 
 ## Use settings for ordinary preferences
 
-Choose models, permissions, output style, and context behavior in [Settings](https://pancode.dev/docs/guide/configuration-and-targets.html). Environment variables are useful when a script, container, or separate installation needs a different directory or an existing credential.
+Choose models, permissions, output style, and context behavior in [Settings](https://pancode.dev/docs/guide/configuration-and-connections.html). Environment variables are useful when a script, container, or separate installation needs a different directory or an existing credential.
 
 ## Locate or separate installation state
 
@@ -1665,9 +1598,9 @@ Supported providers can read their conventional credential variables, such as `O
 | `OPENROUTER_API_KEY` | OpenRouter |
 | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | Gemini |
 | `AWS_*` | Credentials for an existing Amazon Bedrock connection |
-| `OLLAMA_API_KEY` | An Ollama target at `https://ollama.com` |
+| `OLLAMA_API_KEY` | An Ollama connection at `https://ollama.com` |
 
-The managed alternative is `pancode auth`, with `auth login` and `auth status` per target.
+The managed alternative is `pancode auth`, with `auth login` and `auth status` per connection.
 
 `HTTPS_PROXY`, `HTTP_PROXY`, and their lowercase forms apply to model requests, discovery probes, sign-in refreshes, and web fetches. `localhost` and `127.0.0.1` always go direct; name any other local model server in `NO_PROXY`. `pancode doctor` shows the proxy in effect.
 
@@ -1711,8 +1644,8 @@ The choice takes effect on the next start. A list such as `jev,memory` is a fail
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `memory` | The model in `context.memory`, as labels | A memory target and model |
-| `main` or a chat target | A chat route, as labels | That route's credentials |
+| `memory` | The model in `context.memory`, as labels | A memory connection and model |
+| `main` or a chat connection | A chat route, as labels | That route's credentials |
 | A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines` |
 
 ## The two consult forms
@@ -1733,7 +1666,7 @@ When the safety judge reviews a call, System One asks whether the newest web and
 ## Declare an engine
 
 ```yaml
-targets:
+connections:
   - id: decider-gpu
     runtime: systemone
     url: http://127.0.0.1:13306/v1
@@ -1744,7 +1677,7 @@ systemOne:
   engines:
     decider:
       kind: systemone
-      target: decider-gpu
+      connection: decider-gpu
       profile: strands-decider
 ```
 
@@ -1786,28 +1719,28 @@ pancode config trust safety --revoke
 
 Restart PanCode after approving. An unapproved edit can only forbid more.
 
-Recipients can be a pinned model target, an exact endpoint, an origin, a pinned MCP server, or a named group. Follow [the tutorial](https://pancode.dev/tutorials/information-flow-rules.html) for a complete worked policy.
+Recipients can be a pinned model connection, an exact endpoint, an origin, a pinned MCP server, or a named group. Follow [the tutorial](https://pancode.dev/tutorials/information-flow-rules.html) for a complete worked policy.
 
 ## Example policy
 
-This policy keeps content under `secrets/` on one local model target:
+This policy keeps content under `secrets/` on one local model connection:
 
 ```yaml
 version: 1
 informationFlow:
-  targets:
+  connections:
     local:
       runtime: llamacpp
       endpoint: http://127.0.0.1:8080/v1
   recipients:
-    private-models: ["target:local"]
+    private-models: ["connection:local"]
   sources:
     - id: secrets-local
       paths: [secrets/]
       recipients: ["group:private-models"]
 ```
 
-After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` target still go out; switching to a cloud target refuses the next request before it sends. `recipients: []` forbids every transfer.
+After approval and restart, reading `secrets/notes.txt` labels the session. Requests to the `local` connection still go out; switching to a cloud connection refuses the next request before it sends. `recipients: []` forbids every transfer.
 
 The first `config trust safety` command is read-only and prints the digest to approve. After `--revoke`, rules left in the file label content without allowing any recipient.
 
@@ -1826,9 +1759,9 @@ A refusal names the rule, the source path or tool, the requested destination, an
 | Destination is outside the rule's recipients | Switch to an allowed destination, or start a new session |
 | Rule was unapproved when content was read | Approve the exact bytes and restart |
 | Approved rule names no recipient | Start a new session for work that must leave |
-| Runtime cannot admit its own model requests | Use a native HTTP target, or add its pinned target to every rule |
+| Runtime cannot admit its own model requests | Use a native HTTP connection, or add its pinned connection to every rule |
 
-Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned target. At `yolo`, mediated outbound tools skip the label check, but model requests are still checked.
+Claude Code, Codex, and other external runtimes are refused whenever a rule does not allow their pinned connection. At `yolo`, mediated outbound tools skip the label check, but model requests are still checked.
 
 ---
 
@@ -1847,8 +1780,8 @@ Each term below in a sentence or two, with the guide that explains it. The full 
 | Term | What it means |
 | --- | --- |
 | Session | One conversation with PanCode in a project. It is saved, so you can resume it later. See [Commands and modes](https://pancode.dev/docs/guide/commands-and-modes.html). |
-| Target (connection) | A place PanCode sends prompts to: a provider account or a local model server, with its default model. Settings call it a connection. See [Configuration and targets](https://pancode.dev/docs/guide/configuration-and-targets.html). |
-| Chat route | The target and model your main conversation uses right now. |
+| Connection | A place PanCode sends prompts to: a provider account or a local model server, with its default model. See [Configuration and connections](https://pancode.dev/docs/guide/configuration-and-connections.html). |
+| Chat route | The connection and model your main conversation uses right now. |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](https://pancode.dev/docs/guide/context-continuity.html). |
 | Handbook | `PANCODE.md` at the repository root: the project's name, conventions and rules, written by you and kept in Git. |
 | Memory | Notes PanCode keeps while you work, such as your requirements and what failed, so it can remind the agent later. See [Proactive memory](https://pancode.dev/docs/guide/proactive-memory.html). |
@@ -1901,11 +1834,11 @@ Search your project by meaning with a local embedding route.
 
 ## What it does
 
-Semantic context is a beta local search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register. It uses a separate embedding target. It starts disabled, and ordinary startup scans and embeds nothing until you configure it.
+Semantic context is a beta local search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register. It uses a separate embedding connection. It starts disabled, and ordinary startup scans and embeds nothing until you configure it.
 
 ## Set it up and search
 
-Create a target for an embedding route you already run. PanCode does not start a server for it. Then configure, refresh, and search:
+Create a connection for an embedding route you already run. PanCode does not start a server for it. Then configure, refresh, and search:
 
 ```sh
 pancode semantic configure --help
@@ -1922,11 +1855,11 @@ Follow [the tutorial](https://pancode.dev/tutorials/semantic-context-and-recordi
 
 ## Configure the embedding model
 
-`configure` pins a target, model, and asset identity. Prefer a `sha256:<hash>` of the model file; a plain label is reported as unverified.
+`configure` pins a connection, model, and asset identity. Prefer a `sha256:<hash>` of the model file; a plain label is reported as unverified.
 
 ```sh
 pancode semantic configure \
-  --target embeddings --model embeddinggemma-300m \
+  --connection embeddings --model embeddinggemma-300m \
   --asset-identity sha256:<gguf-sha256> \
   --modality text --modality image \
   --qualify
@@ -2024,7 +1957,7 @@ tags: [review]
 You are My Agent. Inspect only the requested area. Never edit files.
 ```
 
-The body is the agent's instructions. Model and target are chosen at dispatch, not in the recipe. Start it with `pancode run --agent my-agent "Review the parser change."`. A user recipe may replace a shipped agent such as `coder`; a project recipe cannot.
+The body is the agent's instructions. Model and connection are chosen at dispatch, not in the recipe. Start it with `pancode run --agent my-agent "Review the parser change."`. A user recipe may replace a shipped agent such as `coder`; a project recipe cannot.
 
 ## What validation rejects
 
@@ -2036,28 +1969,24 @@ Source: https://pancode.dev/hub.html
 
 # PanHub
 
-> The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs or serves it.
+> The PanHub marketplace: every pack in the index bundled with this PanCode release, with its tier, licence, source and the command that installs it.
 
-The 52 packs listed in the index bundled with PanCode v0.9.1, from `hub/index.yaml` (sha256 833411c8c5eecfd29937b806ddf606d9424890bf553895b778b54e88ea2a5fee). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A server is built into PanCode, so there is nothing to install: its row gives the command that serves it to another agent host over MCP, and that command takes no install flags. A listing at any tier is not an endorsement.
+The 48 packs listed in the index bundled with PanCode v0.9.2, from `hub/index.yaml` (sha256 30329862c2321670b8c1fe936c75c206bf099175358d4199b666fc64509320ae). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
+- `extension:arena` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. Install: `pancode hub install extension:arena`
+- `extension:campaign` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. Install: `pancode hub install extension:campaign`
 - `extension:local-status` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: A small local status command and ambient status example. Install: `pancode hub install extension:local-status`
+- `extension:music` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Focus radio in a dock pane below PanCode, played by cliamp. Install: `pancode hub install extension:music`
+- `extension:research` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. Install: `pancode hub install extension:research`
 - `extension:wtfp` v0.9.0, verified, panstudio, MIT: The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code. Install: `pancode hub install extension:wtfp`
 - `plugin:autotldr` v0.2.0, verified, panstudio, MIT: Point it at anything. Get back what it means, in the shape you asked for. Install: `pancode hub install plugin:autotldr`
 - `plugin:cite-nexus` v0.2.5, verified, panstudio, MIT: CiteNexus connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches. Install: `pancode hub install plugin:cite-nexus`
-- `plugin:hpc` v0.4.2, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through PanCode's builtin modules, spack and darshan servers with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
+- `plugin:hpc` v0.5.0, core, pancode, LicenseRef-PanCode-1.0: HPC pack: Lmod and Spack software environments, parallel HDF5 and MPI-IO, and Darshan I/O analysis, through the pack's own hpc MCP server (node, module, Spack and Darshan tools), with the cluster's own tools as the fallback. Install: `pancode hub install plugin:hpc`
 - `plugin:life-science` v0.1.2, core, pancode, LicenseRef-PanCode-1.0: Life-science pack: skills that query the RCSB Protein Data Bank, UniProtKB and PubChem over their public, key-free REST APIs with web_fetch, and stamp each answer with the source's entry revision or release. Every lookup needs network; offline the skills say the source is unreachable. Install: `pancode hub install plugin:life-science`
 - `plugin:literature` v0.3.1, core, pancode, LicenseRef-PanCode-1.0: Literature pack: verifies citations and resolves DOIs and arXiv IDs through the CiteNexus MCP server from the cite-nexus pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup. Install: `pancode hub install plugin:literature`
-- `plugin:pankit` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: PanKit for Claude Code: the node, modules, darshan, spack, scidata and catalog MCP servers of PanCode's toolkit, each started with npx from the @panstudio/pancode package. Install: `pancode hub install plugin:pankit`
-- `plugin:science-data` v0.4.2, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through PanCode's catalog server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
+- `plugin:science-data` v0.5.0, core, pancode, LicenseRef-PanCode-1.0: Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it. Install: `pancode hub install plugin:science-data`
 - `plugin:wtfp` v0.9.0, verified, panstudio, MIT: Portable, evidence-grounded academic research and writing workflows. Install: `pancode hub install plugin:wtfp`
 - `plugin:zulipchat` v0.8.1, verified, panstudio, MIT: Zulip messaging and search, and hand-off to Zulip agent bots. Install: `pancode hub install plugin:zulipchat`
-- `server:catalog` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: The dataset catalogs the operator names in a catalog file, local and public CKAN, and staging one resource. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve catalog`.
-- `server:darshan` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: What one Darshan log says about a job's I/O, through darshan-parser. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve darshan`.
-- `server:modules` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: The site's software modules through Lmod or Environment Modules, and the module load lines a batch script needs. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve modules`.
-- `server:node` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: This machine's CPU topology and load, memory and swap, mounted file systems, network interfaces, NVIDIA GPUs and top processes. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve node`.
-- `server:scidata` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: The structure, a bounded slice and statistics of CSV, TSV, JSON, HDF5, NetCDF, Zarr and Parquet files. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve scidata`.
-- `server:spack` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: The Spack instance on PATH or SPACK_ROOT: installed specs, package recipes, prefixes, concretization and environments. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve spack`.
-- `server:store` v0.1.0, core, pancode, LicenseRef-PanCode-1.0: A project's PanStore: tags, blobs, records and read-only copies, with writes only into allowed tags. Built into PanCode; serve it to another agent host: `npx -y -p @panstudio/pancode pankit serve store`. Started as shown, it runs with no store root configured; in a project, `pancode store where` prints the full command with its `--root`, `--cache` and `--project`.
 - `skill:architecture` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Decides the engineering approach for an intent in an interactive session: investigates, proposes two or three genuinely different approaches with trade-offs, recommends, lets the user decide, and writes the decision doc. Not a task-by-task plan; use sprint-plan. Not a multi-perspective debate; use design-council. Not product intent; use product-intent. Not a typed implementation handoff; use tech-spec. Install: `pancode hub install skill:architecture`
 - `skill:arxiv-literature` v0.6.4, core, pancode, LicenseRef-PanCode-1.0: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey. Install: `pancode hub install skill:arxiv-literature`
 - `skill:ast-grep` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find. Install: `pancode hub install skill:ast-grep`
@@ -2066,16 +1995,16 @@ The 52 packs listed in the index bundled with PanCode v0.9.1, from `hub/index.ya
 - `skill:coding-standards` v0.4.5, core, pancode, LicenseRef-PanCode-1.0: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards. Install: `pancode hub install skill:coding-standards`
 - `skill:context-handoff` v0.5.8, core, pancode, LicenseRef-PanCode-1.0: Writes a durable, redacted, reference-not-copy handoff document when a session winds down or context is about to be compacted or lost, so the next session or agent can continue. Not for orienting at the start of a session; use context-prime. Install: `pancode hub install skill:context-handoff`
 - `skill:context-prime` v0.4.5, core, pancode, LicenseRef-PanCode-1.0: Orients a fresh session in a repository by loading the last handoff, git state, the project constitution, and active-work signals before acting. Not for writing the handoff; use context-handoff. Install: `pancode hub install skill:context-prime`
-- `skill:credentials` v0.2.3, core, pancode, LicenseRef-PanCode-1.0: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings. Install: `pancode hub install skill:credentials`
-- `skill:design-council` v0.6.6, core, pancode, LicenseRef-PanCode-1.0: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly. Install: `pancode hub install skill:design-council`
+- `skill:credentials` v0.2.4, core, pancode, LicenseRef-PanCode-1.0: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings. Install: `pancode hub install skill:credentials`
+- `skill:design-council` v0.6.7, core, pancode, LicenseRef-PanCode-1.0: Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly. Install: `pancode hub install skill:design-council`
 - `skill:experiment-protocol` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Pre-registers a performance study, numerical comparison, parameter sweep, or benchmark: thresholds, tolerances, environment pins, and verdict conditions locked into the validation contract before any measurement. Not for diagnosing a stalled bug; use scientific-debugging. Install: `pancode hub install skill:experiment-protocol`
-- `skill:extension-authoring` v0.1.8, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
+- `skill:extension-authoring` v0.1.10, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
 - `skill:file-ticket` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue. Install: `pancode hub install skill:file-ticket`
-- `skill:find-skills` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their PanHub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Install: `pancode hub install skill:find-skills`
+- `skill:find-skills` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. Install: `pancode hub install skill:find-skills`
 - `skill:fix-issue` v0.3.4, core, pancode, LicenseRef-PanCode-1.0: Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, fixes test-first, and self-reviews against the acceptance criteria, leaving a verified uncommitted change. Not for filing; use file-ticket. Not for committing or PRs; use ship. Install: `pancode hub install skill:fix-issue`
 - `skill:map-codebase` v0.2.2, core, pancode, LicenseRef-PanCode-1.0: Builds an interactive map of a codebase from verified repository structure, symbols and imports, as one standalone HTML file with a readable overview and expandable source evidence. Install: `pancode hub install skill:map-codebase`
-- `skill:pancode-dev` v0.7.3, core, pancode, LicenseRef-PanCode-1.0: Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or PanHub; pair with pancode-test for validation. Install: `pancode hub install skill:pancode-dev`
-- `skill:pancode-test` v0.5.2, core, pancode, LicenseRef-PanCode-1.0: Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself. Install: `pancode hub install skill:pancode-test`
+- `skill:pancode-dev` v0.7.6, core, pancode, LicenseRef-PanCode-1.0: Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation. Install: `pancode hub install skill:pancode-dev`
+- `skill:pancode-test` v0.5.5, core, pancode, LicenseRef-PanCode-1.0: Validate PanCode changes: pick checks from the diff, know what each test tier proves, keep runs isolated, verify behaviour live in a candidate build and report evidence without claiming unrun coverage. Use when developing or diagnosing PanCode itself. Install: `pancode hub install skill:pancode-test`
 - `skill:plan-interview` v0.5.7, core, pancode, LicenseRef-PanCode-1.0: Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council. Install: `pancode hub install skill:plan-interview`
 - `skill:prd` v0.4.5, core, pancode, LicenseRef-PanCode-1.0: Turns an idea into a product requirements document through a phase-gated interview, ending in PRD.md plus per-milestone prompt files ready to drive a coding agent. Not for the problem-first product thesis; use product-intent. Install: `pancode hub install skill:prd`
 - `skill:product-intent` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Writes a problem-first product document for a greenfield effort: interviews for the problem, evidence, and a falsifiable hypothesis, with zero engineering decisions. Not for engineering decisions; use architecture. Not for turning a locked idea into milestone build prompts; use prd. Install: `pancode hub install skill:product-intent`
@@ -2084,12 +2013,12 @@ The 52 packs listed in the index bundled with PanCode v0.9.1, from `hub/index.ya
 - `skill:scientific-debugging` v0.3.5, core, pancode, LicenseRef-PanCode-1.0: Diagnoses stalled or cross-system failures and wrong, NaN, nondeterministic, or unexpectedly slow scientific results through falsifiable hypotheses across distinct fault classes, with evidence-cited verdicts before any fix. Not for designing benchmarks or pre-registered experiments; use experiment-protocol. Install: `pancode hub install skill:scientific-debugging`
 - `skill:scientific-modernization` v0.4.6, core, pancode, LicenseRef-PanCode-1.0: Modernizes, ports, rewrites, packages, or replaces established scientific software in independently validated stages against an external scientific oracle, settling compatibility and upstream stewardship before calling it complete. Not for an isolated benchmark; use experiment-protocol. Not for diagnosing wrong results; use scientific-debugging. Install: `pancode hub install skill:scientific-modernization`
 - `skill:ship` v0.5.5, core, pancode, LicenseRef-PanCode-1.0: Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue. Install: `pancode hub install skill:ship`
-- `skill:skill-authoring` v0.4.3, core, pancode, LicenseRef-PanCode-1.0: Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture. Install: `pancode hub install skill:skill-authoring`
+- `skill:skill-authoring` v0.4.4, core, pancode, LicenseRef-PanCode-1.0: Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture. Install: `pancode hub install skill:skill-authoring`
 - `skill:sprint-plan` v0.4.5, core, pancode, LicenseRef-PanCode-1.0: Slices an existing plan, PRD, or milestone into an executable sprint of dependency-ordered vertical slices sized for one agent run each, with done-when verification per slice; never fabricates a plan. Not for deciding the approach; use architecture. Install: `pancode hub install skill:sprint-plan`
 - `skill:tdd` v0.4.3, core, pancode, LicenseRef-PanCode-1.0: Builds a feature or fix test-first, red to green at pre-agreed public seams, one vertical slice at a time. Not for designing benchmark criteria; use experiment-protocol. Install: `pancode hub install skill:tdd`
 - `skill:tech-spec` v0.3.6, core, pancode, LicenseRef-PanCode-1.0: Writes a typed call-stack architecture handoff: code-shaped contracts plus execution flows, implementation-ready for another engineer. User-invoked only. Not for weighing approaches or deciding the design; use architecture first. Install: `pancode hub install skill:tech-spec`
 - `skill:web-debug` v0.1.1, core, pancode, LicenseRef-PanCode-1.0: Debugs a web front end in a headless browser: starts the dev server and a page check in one command, reads console errors, uncaught exceptions and failed requests as JSON, runs Playwright step files, and takes screenshots only for layout. Not for fetching documentation pages; use web_fetch. Install: `pancode hub install skill:web-debug`
-- `skill:workflow-capture` v0.4.8, core, pancode, LicenseRef-PanCode-1.0: Packages a workflow that just happened into a reusable SKILL.md: reconstructs it from the session record, checks overlap with installed skills, gates on approval, then writes it following skill-authoring. Not for authoring a skill with no prior workflow; use skill-authoring. Install: `pancode hub install skill:workflow-capture`
+- `skill:workflow-capture` v0.4.9, core, pancode, LicenseRef-PanCode-1.0: Packages a workflow that just happened into a reusable SKILL.md: reconstructs it from the session record, checks overlap with installed skills, gates on approval, then writes it following skill-authoring. Not for authoring a skill with no prior workflow; use skill-authoring. Install: `pancode hub install skill:workflow-capture`
 - `skill:worktree-create` v0.6.3, core, pancode, LicenseRef-PanCode-1.0: Stands up one or more git worktrees for parallel work, each on its own branch with gitignored config copied in, dependencies installed, and a verified health check. Not for merging finished worktrees; use worktree-merge. Not for closeout; use branch-closeout. Install: `pancode hub install skill:worktree-create`
 - `skill:worktree-merge` v0.6.3, core, pancode, LicenseRef-PanCode-1.0: Integrates finished worktree branches through one throwaway integration branch, testing after each merge and running the full suite before the main line moves, with exact rollback on failure. Not for creating worktrees; use worktree-create. Not for closeout; use branch-closeout. Install: `pancode hub install skill:worktree-merge`
 
@@ -2127,7 +2056,7 @@ pancode
 With no model configured, setup starts on its own:
 
 ```text
-No model target is configured. PanCode needs a model before it can do anything else, so setup starts now.
+No model connection is configured. PanCode needs a model before it can do anything else, so setup starts now.
 ```
 
 Setup looks for a provider key in your environment, a stored sign-in and a local model server, and lists what it found. Pick one, or choose **Set up something else** and answer what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team. Use a model that supports tool calling.
@@ -2136,7 +2065,7 @@ PanCode sends the model one short test request and saves only when it answers; a
 
 ```text
 ◇  Testing copilot-sdk / gpt-6-luna ... answered in 3.2 s.
-◇  target copilot-sdk saved, runtime copilot-sdk
+◇  connection copilot-sdk saved, runtime copilot-sdk
 ◇  chat runs on copilot-sdk, model gpt-6-luna
 ◇  fleet default is copilot-sdk
 ◇  settings written to ~/.config/pancode/settings.yaml
@@ -2147,7 +2076,7 @@ PanCode sends the model one short test request and saves only when it answers; a
 
 *Accepting the offer tests the recommended model and saves it as the default for chat and workers.*
 
-`pancode configure` runs setup again at any time. Its **Connect by endpoint** is the shortcut when you already know the URL. LM Studio commonly serves at `http://localhost:1234`; Ollama commonly serves at `http://localhost:11434`. The [connection guide](https://pancode.dev/docs/guide/configuration-and-targets.html) covers setup and credentials.
+`pancode configure` runs setup again at any time. Its **Connect by endpoint** is the shortcut when you already know the URL. LM Studio commonly serves at `http://localhost:1234`; Ollama commonly serves at `http://localhost:11434`. The [connection guide](https://pancode.dev/docs/guide/configuration-and-connections.html) covers setup and credentials.
 
 If you have used PanCode before, you can skip this step. A chat route you already chose stays in use, and PanCode will not swap it for another when it stops working.
 
@@ -2297,7 +2226,7 @@ Use your project's real test name. Read the diff and the check output yourself b
 
 ## Keep going
 
-In the terminal, `/help` lists commands, `/model` selects a model, `/settings` opens the settings center, and `/config` opens your connections, where **Add a target** runs setup again without leaving the session.
+In the terminal, `/help` lists commands, `/model` selects a model, `/settings` opens the settings center, and `/config` opens your connections, where **Add a connection** runs setup again without leaving the session.
 
 When you quit, PanCode prints a summary of the session and a `pancode --resume <id>` line. Run that line to return to the conversation, `pancode --continue` to reopen the most recent one, or `pancode --resume` alone to pick from a list.
 
@@ -2328,7 +2257,7 @@ cd /path/to/your/project
 pancode
 ```
 
-![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot target healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](https://pancode.dev/assets/tui-boot.webp)
+![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot connection healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](https://pancode.dev/assets/tui-boot.webp)
 
 The terminal combines the conversation, tool calls, permissions, and worker activity. Type `/help` to see available commands, or `/model` to choose a model.
 
@@ -2662,7 +2591,7 @@ Contained work runs without a card, and `/rewind` lists a snapshot from before t
 
 ## What still reaches you
 
-Some decisions never go to the judge: `ask_user` questions, PanCode's own settings, a plan-scale dispatch, and a model edit of project settings. An approval card nobody answers within `safety.unattendedAfterSeconds` (300 by default) is denied, never approved, and the turn continues. A question nobody answers takes its recommended option, and `/decisions` shows what was chosen for you.
+Some decisions never go to the judge: `ask_user` questions, PanCode's own settings, a plan-scale dispatch, and a model edit of project settings. An approval card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied, never approved, and the turn continues. A question nobody answers takes its recommended option, and `/decisions` shows what was chosen for you.
 
 ## When to use yolo
 
@@ -2755,7 +2684,7 @@ pancode playbook validate sdlc --var task="Add empty-input handling to the parse
 pancode playbook graph sdlc --var task="Add empty-input handling to the parser"
 ```
 
-`validate` runs the execution preflight and `graph` prints the compiled waves, loops, scopes, and write boundaries, both without side effects. It resolves agents, targets, and profiles, and checks the session budget and write boundaries. A failed preflight during a real run exits 2 before anything dispatches.
+`validate` runs the execution preflight and `graph` prints the compiled waves, loops, scopes, and write boundaries, both without side effects. It resolves agents, connections, and profiles, and checks the session budget and write boundaries. A failed preflight during a real run exits 2 before anything dispatches.
 
 ### Run it
 
@@ -2864,7 +2793,7 @@ Continue later with `--continue` or `--resume <id>`. Add `--fork` to branch a ne
 
 ### Walk away from an open session
 
-In the terminal, an unanswered approval card is denied after `safety.unattendedAfterSeconds` (300 by default) and the turn continues. A question takes its recommended option. Any key stops the countdown. When you return, `/decisions` shows what was chosen, and the exit summary counts it on an `Unattended` line.
+In the terminal, an unanswered approval card is denied after `safety.unattendedAfterMs` (5 minutes by default) and the turn continues. A question takes its recommended option. Any key stops the countdown. When you return, `/decisions` shows what was chosen, and the exit summary counts it on an `Unattended` line.
 
 ### Schedule turns while idle
 
@@ -2884,7 +2813,7 @@ A finished turn with its exit code, not a parked prompt. An exit of 4 means a li
 
 Stderr names the session and prints an `observed:` line that counts tool calls, refusals, writes, and checks, plus a one-line summary of the outcome, requests, tokens, and cost. A script should read the exit code or the `run_end` frame, not the prose answer.
 
-When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `targets[].pricing` to fix that.
+When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `connections[].pricing` to fix that.
 
 In a separate run of the first step, made for this guide apart from the session at the top of the page, Claude Haiku 5.5 on the `anthropic-max` route worked on a repository with one failing parser test. It split each line at the first `=`, ran the test check, committed on the branch, and pushed nothing.
 
@@ -2895,7 +2824,7 @@ pancode run: session n5iuvnc76u7o
 pancode run: observed: 8 tool calls, 0 refused · 1 write · checks passed: npm run test, git status
 ```
 
-On a route with no price, such as a gateway target without `targets[].pricing`, the same command first prints `pancode run: --max-cost-usd does not bound unpriced routes: <target>/<model>; declare targets[].pricing to bound them`.
+On a route with no price, such as a gateway connection without `connections[].pricing`, the same command first prints `pancode run: --max-cost-usd does not bound unpriced routes: <connection>/<model>; declare connections[].pricing to bound them`.
 
 The `run_end` frame of the third step has this shape. `causes` is empty on success and lists every reason, most important first, when the run failed or was stopped:
 
@@ -2966,7 +2895,7 @@ pancode run --dry-run --output-format json \
   "Fix the failing parser test." | jq '.plan'
 ```
 
-The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Put this in a pull request job to catch a bad flag before anything is spent. Check that `.plan.route.target` is set.
+The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Put this in a pull request job to catch a bad flag before anything is spent. Check that `.plan.route.connection` is set.
 
 ### Ask for one result document
 
@@ -3110,7 +3039,7 @@ jobs:
           jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
 ```
 
-Replace `<model>` with a model id from `pancode models --target ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
+Replace `<model>` with a model id from `pancode models --connection ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
 
 ## Limits to know
 
@@ -3332,9 +3261,9 @@ On first setup, Guided setup asks what you have. Choose by where the model input
 | An API key | The provider | Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, and others |
 | A subscription | The provider | ChatGPT Plus or Pro, Claude Pro or Max, or GitHub Copilot |
 | A model server or gateway | The server you name | Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, or any OpenAI-compatible address |
-| A setup file from my lab or team | The targets the file names | A path or https address someone gave you |
+| A setup file from my lab or team | The connections the file names | A path or https address someone gave you |
 
-When setup finds a route first, such as a provider key in your environment or a model server on a default local port, it lists that route before asking. A subscription-backed route has its own authentication and usage conditions; it is not interchangeable with an API account. The [connection guide](https://pancode.dev/docs/guide/configuration-and-targets.html) covers each route.
+When setup finds a route first, such as a provider key in your environment or a model server on a default local port, it lists that route before asking. A subscription-backed route has its own authentication and usage conditions; it is not interchangeable with an API account. The [connection guide](https://pancode.dev/docs/guide/configuration-and-connections.html) covers each route.
 
 **Where each part runs**
 
@@ -3359,7 +3288,7 @@ cd /path/to/your/project
 pancode configure
 ```
 
-Choose **Guided setup**. The desktop alpha offers the same wizard after `pancode gui --open`. In a terminal session, `/config` opens your connections, where **Add a target** runs the wizard without leaving the session.
+Choose **Guided setup**. The desktop alpha offers the same wizard after `pancode gui --open`. In a terminal session, `/config` opens your connections, where **Add a connection** runs the wizard without leaving the session.
 
 ### Pick the route and the model
 
@@ -3383,7 +3312,7 @@ Setup sends the model one short test request and saves when it answers. After a 
 
 Guided setup in the terminal: a stored sign-in it found, the routes it offers, and the saved connection.
 
-After setup, `/model` lists the models of every connected target and switches the conversation between them:
+After setup, `/model` lists the models of every connection and switches the conversation between them:
 
 ![Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.](https://pancode.dev/assets/guides/anim-model-switch.webp)
 
@@ -3503,7 +3432,7 @@ Vision support depends on the model and the route. A model advertised as multimo
 **Next steps**
 
 - [See what a session cost and what a run did](https://pancode.dev/tutorials/see-what-a-session-cost-and-what-a-run-did.html)
-- [Connection guide](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Connection guide](https://pancode.dev/docs/guide/configuration-and-connections.html)
 - [Install PanCode](https://pancode.dev/#start)
 - [How the drivers work](https://pancode.dev/research/drivers.html)
 
@@ -3548,12 +3477,12 @@ What PanCode detected on a machine with peer CLIs installed but not signed in.
 
 ## Choose managed work or an interactive handoff
 
-The three commands answer different needs. Pick by whether you want a recorded run or a place to work with the peer yourself. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless target runs the peer's own CLI once for the task.
+The three commands answer different needs. Pick by whether you want a recorded run or a place to work with the peer yourself. An ACP peer is one PanCode drives over the Agent Client Protocol; a headless connection runs the peer's own CLI once for the task.
 
 | Command | What happens | What PanCode records |
 | --- | --- | --- |
 | `/run <agent-id> <task>` | A configured ACP peer such as `antigravity` runs the task; `acp:<id>` names one explicitly | The result and a sealed run record |
-| `/run --target <target> <agent> <task>` | A configured headless target runs it | The result and a sealed run record |
+| `/run --connection <connection> <agent> <task>` | A configured headless connection runs it | The result and a sealed run record |
 | `/panes peer <agent> [brief]` | A pane opens beside the conversation for you to work in | No run record |
 
 The [panes tutorial](https://pancode.dev/tutorials/panes-and-docks.html) covers the pane host. Do not infer that a pane completed a task because it opened. Do not infer that a run record contains every internal reasoning step or mediates every operation inside a peer-owned loop.
@@ -4002,9 +3931,9 @@ Remote workers use your existing SSH access. They do not grant access to institu
 
 *The conversation stays on your laptop, the worker runs its tools on the node, and the worker's model route resolves from the node.*
 
-Worker placement and inference are separate. A local worker calling a remote model endpoint runs tools locally. An SSH worker runs tools on the selected node. A target URL containing `localhost` refers to the worker's machine.
+Worker placement and inference are separate. A local worker calling a remote model endpoint runs tools locally. An SSH worker runs tools on the selected node. A connection URL containing `localhost` refers to the worker's machine.
 
-Choose a node for the compiler, filesystem, data or capacity the task needs. Declared labels such as `gpu` help describe it, but they do not prove observed hardware or available memory. A remote worker using a cloud target can send model input to that provider under the existing information policy.
+Choose a node for the compiler, filesystem, data or capacity the task needs. Declared labels such as `gpu` help describe it, but they do not prove observed hardware or available memory. A remote worker using a cloud connection can send model input to that provider under the existing information policy.
 
 ## Add one SSH node
 
@@ -4304,7 +4233,7 @@ pancode configure
 
 On a first run, choose **Guided setup**. If PanCode lists routes it found, pick **Set up something else**. Choose **An API key** and type `$INCEPTION_API_KEY`; setup reads the provider from the variable name, picks `mercury-3`, and sends one short test message before saving. When you add Mercury to an existing setup instead, choose **A provider account or API**, then Inception.
 
-Or add the target directly:
+Or add the connection directly:
 
 ```sh
 pancode configure --id mercury --runtime inception --model mercury-3 --api-key-env INCEPTION_API_KEY
@@ -4320,20 +4249,20 @@ Tool calls, permission cards, `/view`, and run records work as they do with any 
 
 ## Where it fits
 
-A quick whole-answer model suits short, bounded requests: a commit message, an explanation of one function, a first draft to compare. `/draft` uses the active chat model, so with Mercury active it returns several candidates quickly. You can also keep another model for conversation and route selected workers to the Mercury target.
+A quick whole-answer model suits short, bounded requests: a commit message, an explanation of one function, a first draft to compare. `/draft` uses the active chat model, so with Mercury active it returns several candidates quickly. You can also keep another model for conversation and route selected workers to the Mercury connection.
 
 Try it on a task you can check before trusting it with a long one. This page makes no speed or quality claim; measure both on your own repository.
 
 **Boundaries**
 
 - Mercury runs without a thinking level. For `mercury-2.5`, `mercury-2` and `mercury-edit-2`, PanCode pins the provider's fastest reasoning setting, because their default spends the output budget on hidden reasoning and can return an empty answer. `mercury-3` needs no pin.
-- A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the target out of rotation.
+- A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the connection out of rotation.
 - Inception is a cloud provider. Input you send leaves your machine, and usage is billed by Inception.
 
 **Next steps**
 
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
-- [Connection guide](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Connection guide](https://pancode.dev/docs/guide/configuration-and-connections.html)
 - [Bring a fast decision model with System One](https://pancode.dev/research/system-one-decisions.html)
 - [How the drivers work](https://pancode.dev/research/drivers.html)
 
@@ -4341,21 +4270,20 @@ Try it on a task you can check before trusting it with a long one. This page mak
 
 Source: https://pancode.dev/tutorials/panes-and-docks.html
 
-# Panes and docks: files, workers, and music
+# Panes and docks: files and workers
 
-> Show and hide a file browser, a live worker dashboard, and a focus radio beside the terminal conversation with one key each.
+> Show and hide a file browser and a live worker dashboard beside the terminal conversation with one key each.
 
-PanCode in the terminal can open panes of its own beside the conversation: a file browser below, a live view of workers on the right, and a small radio. Each is a dock. One key shows or hides it, and hiding keeps it running. Herdr, a terminal multiplexer, hosts the panes.
+PanCode in the terminal can open panes of its own beside the conversation: a file browser below and a live view of workers on the right. Each is a dock. One key shows or hides it, and hiding keeps it running. Herdr, a terminal multiplexer, hosts the panes.
 
 **Version scope**
 
-Bare `pancode` in an interactive terminal opens its own private pane host, with no question to answer. The files and music docks are off until you enable them. Keys, commands, and settings may change. The pane host has builds for Linux, macOS, and Windows x64; elsewhere PanCode runs in the plain terminal.
+Bare `pancode` in an interactive terminal opens its own private pane host, with no question to answer. The files dock is off until you enable it. Keys, commands, and settings may change. The pane host has builds for Linux, macOS, and Windows x64; elsewhere PanCode runs in the plain terminal.
 
 ## Before you start
 
 - The pane host. The installer provisions it and a launch after an upgrade installs the new pin. After an npm or bun install, or when the installer could not fetch it, run `pancode panes install`; until then PanCode starts in the plain terminal and says so once.
-- Yazi for the files dock: `pancode tools install yazi`.
-- cliamp for music: `pancode tools install cliamp`.
+- Yazi for the files dock: `pancode programs install yazi`.
 
 ## Turn panes on
 
@@ -4369,17 +4297,16 @@ It opens its own pane host and hands the terminal back when you quit. The host i
 
 Inside your own Herdr session, bare `pancode` opens its host nested in that pane; `pancode --with-panes` joins your session as a guest instead. A session started inside tmux, Zellij, or screen stays in the plain terminal with no docks: `/files` becomes a one-time full-screen picker and Alt+W opens the worker list inside PanCode.
 
-## Three docks, one habit
+## Two docks, one habit
 
 | Dock | Key | Where it opens | Also enable |
 | --- | --- | --- | --- |
 | Workers | Alt+W | Right of the conversation | Nothing |
 | Files | Alt+E | Below | `interface.panes.files.enabled` |
-| Music | Alt+A | A thin strip below | `integrations.music.enabled` |
 
-Press the key once to show a dock and again to hide it. A hidden dock moves to a parked tab and keeps its state: the file browser stays in its directory and the radio keeps playing. Press the key twice quickly to close the dock and end its program. Quitting PanCode closes all of them.
+Press the key once to show a dock and again to hide it. A hidden dock moves to a parked tab and keeps its state: the file browser stays in its directory. Press the key twice quickly to close the dock and end its program. Quitting PanCode closes both.
 
-Drag a divider to resize a dock; the size is kept when you hide and show it. A dock never takes more than half the window, and one that cannot fit says how much room it needs. `/panes` prints which docks are visible, hidden, or closed. The same keys are under Ctrl+G, then `w`, `e`, or `a`.
+Drag a divider to resize a dock; the size is kept when you hide and show it. A dock never takes more than half the window, and one that cannot fit says how much room it needs. `/panes` prints which docks are visible, hidden, or closed. The same keys are under Ctrl+G, then `w` or `e`.
 
 ## Pick files with Yazi
 
@@ -4393,25 +4320,9 @@ Alt+W opens a dashboard with one card per worker in this session: the agent and 
 
 Move with the arrow keys and press Enter to fill the dock with one worker's live stream; Escape returns to the cards. `q` hides the dock. The dashboard only reads recorded run files, so it cannot change a run, and it does not open by itself when a worker starts.
 
-## Play focus radio
-
-`/music` or Alt+A opens cliamp in a strip tall enough for its spectrum bars and starts a lo-fi stream.
-
-```text
-/music pause
-/music next
-/music station Groove Salad
-/music off
-```
-
-`next` steps through six built-in focus stations. `station` takes a stream URL or a station name; a name that is not built in is looked up in the public Radio Browser directory. PanCode keeps its player configuration separate from your own cliamp setup.
-
-The model cannot touch the player unless you also set `integrations.music.agentControl: true` and restart. Then a `music` tool can play, pause, skip, and stop, but not choose stations. When to use it is up to your project instructions.
-
 **Boundaries**
 
 - As a guest in your own Herdr, docks need a recent protocol; an older Herdr can open panes but cannot hide them.
-- Station lookup by name and the streams themselves use the network.
 - `/panes peer <agent> [brief]` opens another coding agent in a pane for you to work in. It is a handoff with no run record.
 
 **Next steps**
@@ -4437,29 +4348,29 @@ Information flow does nothing until a project declares source rules and you appr
 ## Before you start
 
 - A project where specific paths or tool results must stay with specific models.
-- A configured target for each allowed model, usually a local or institutional one.
+- A configured connection for each allowed model, usually a local or institutional one.
 - A restart after you approve the policy.
 
 ## Declare a source and where it may go
 
-This policy keeps anything read under `secrets/` on one local model target:
+This policy keeps anything read under `secrets/` on one local model connection:
 
 ```yaml title=.pancode/safety.yaml
 version: 1
 informationFlow:
-  targets:
+  connections:
     local:
       runtime: llamacpp
       endpoint: http://127.0.0.1:8080/v1
   recipients:
-    private-models: ["target:local"]
+    private-models: ["connection:local"]
   sources:
     - id: secrets-local
       paths: [secrets/]
       recipients: ["group:private-models"]
 ```
 
-A target is pinned by runtime and endpoint, so pointing the same name at another URL does not keep the approval. A source can also be a tool or an MCP server, and `recipients: []` means the content may go nowhere.
+A connection is pinned by runtime and endpoint, so pointing the same name at another URL does not keep the approval. A source can also be a tool or an MCP server, and `recipients: []` means the content may go nowhere.
 
 ## Review and approve
 
@@ -4483,13 +4394,13 @@ An edit you have not approved can only restrict more: a new, unapproved rule lab
 
 ## What happens in a session
 
-Reading `secrets/notes.txt` labels the session with `secrets-local`. Requests to the pinned `local` target continue. Switch to a cloud model and the next request is refused before it is sent, with the rule, the source, and the allowed destinations named.
+Reading `secrets/notes.txt` labels the session with `secrets-local`. Requests to the pinned `local` connection continue. Switch to a cloud model and the next request is refused before it is sent, with the rule, the source, and the allowed destinations named.
 
 The label follows the session through summaries, compaction, resume, branches, and worker results. Changing the model, the policy, or the permission mode does not clear it. To work without it, start a new session.
 
 **Workers and other agents**
 
-Native workers check each model request. Coding agents that make their own model calls, such as Claude Code or Codex, are refused at launch when any rule does not allow their target, and ACP agents and pane peers are refused.
+Native workers check each model request. Coding agents that make their own model calls, such as Claude Code or Codex, are refused at launch when any rule does not allow their connection, and ACP agents and pane peers are refused.
 
 **Boundaries**
 
@@ -4502,7 +4413,7 @@ Native workers check each model request. Coding agents that make their own model
 **Next steps**
 
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html)
-- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/0241470c83204f6dfb03baa5771a8d125fda3014/docs/guide/information-flow.md)
+- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/95beae57ae0a1587095bf49cbaa51dfc80a5b195/docs/guide/information-flow.md)
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
 - [How protection works](https://pancode.dev/research/protection.html)
 
@@ -4522,7 +4433,7 @@ Semantic context and worker recording are off by default. Commands, supported fo
 
 ## Before you start
 
-- A PanCode target that serves the EmbeddingGemma 2 Q8 model through a llama.cpp embedding server or a LiteLLM proxy you already run. PanCode does not start one.
+- A PanCode connection that serves the EmbeddingGemma 2 Q8 model through a llama.cpp embedding server or a LiteLLM proxy you already run. PanCode does not start one.
 - The SHA-256 of the model file, and of its multimodal projector if you want images or audio.
 - `ffmpeg` on `PATH` if you want still frames sampled from GIF or video files.
 
@@ -4532,14 +4443,14 @@ Semantic context and worker recording are off by default. Commands, supported fo
 
 ```sh
 pancode semantic configure \
-  --target local-embed --model embeddinggemma-2-q8 \
+  --connection local-embed --model embeddinggemma-2-q8 \
   --asset-identity sha256:<model-sha256> \
   --projector-identity sha256:<projector-sha256> \
   --modality text --modality image --modality audio \
   --qualify
 ```
 
-Use your own target and model names. `--qualify` sends fixed canary requests for each modality you chose and pins the text canary in the profile. It proves that the route accepts those requests and returns vectors of the expected shape. It does not measure retrieval quality, and it cannot read the model file's actual hash.
+Use your own connection and model names. `--qualify` sends fixed canary requests for each modality you chose and pins the text canary in the profile. It proves that the route accepts those requests and returns vectors of the expected shape. It does not measure retrieval quality, and it cannot read the model file's actual hash.
 
 ### Register a folder
 
@@ -4593,20 +4504,20 @@ In a session, the dispatch tool accepts `record: true` for a call or a single ta
 
 A capture error or a partial run is labeled incomplete. The sealed run record, not the recording, decides whether the worker succeeded.
 
-Capture needs no extra program. For playback, `pancode tools install asciinema` installs a checksum-pinned asciinema. `pancode fleet nodes tools install <node> asciinema` previews the same user-level install on a worker node, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
+Capture needs no extra program. For playback, `pancode programs install asciinema` installs a checksum-pinned asciinema. `pancode fleet nodes programs install <node> asciinema` previews the same user-level install on a worker node, and `--yes` performs it without sudo. asciinema is GPL-3.0-or-later, and its license and exact source ship with the pinned install.
 
 **Boundaries**
 
 - Similarity finds candidates. It is not proof of a scientific result or of a worker's success, and run records and memory approval rules stay authoritative.
 - Matching model and projector hashes do not make vectors compatible across serving stacks. Keep each stack's index separate.
-- An extension can request embeddings only when its manifest declares the service and you approve it, and it never receives the target's credentials.
+- An extension can request embeddings only when its manifest declares the service and you approve it, and it never receives the connection's credentials.
 - A recording is bounded, timed terminal output. It is not a video of the screen.
 
 **Next steps**
 
 - [Semantic context beta guide](https://pancode.dev/docs/guide/semantic-context.html)
 - [Work from a laptop with remote workers](https://pancode.dev/tutorials/work-from-a-laptop-with-remote-workers.html)
-- [Connect a model](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Connect a model](https://pancode.dev/docs/guide/configuration-and-connections.html)
 
 ---
 
@@ -4641,11 +4552,11 @@ Setup may pick the model for you: a detected server comes with the first model i
 ## Check what PanCode learned
 
 ```sh
-pancode targets --json
+pancode connections --json
 pancode doctor
 ```
 
-In `targets --json`, `contextWindowProvenance` says where the window figure came from, such as a value the server reported or one you configured. A local server has no fallback number. If a figure looks wrong, set `targets[].capabilities.contextWindow`, or `ollama.numCtx` for Ollama, which is sent with every request.
+In `connections --json`, `contextWindowProvenance` says where the window figure came from, such as a value the server reported or one you configured. A local server has no fallback number. If a figure looks wrong, set `connections[].capabilities.contextWindow`, or `ollama.numCtx` for Ollama, which is sent with every request.
 
 ## Ask something you can check
 
@@ -4676,7 +4587,7 @@ To enforce a boundary for named files, use [information-flow rules](https://panc
 **Next steps**
 
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
-- [Connection guide](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Connection guide](https://pancode.dev/docs/guide/configuration-and-connections.html)
 - [When do several agents or small models pay off?](https://pancode.dev/research/fleets-and-local-models.html)
 - [How the drivers work](https://pancode.dev/research/drivers.html)
 
@@ -4800,7 +4711,7 @@ pancode store put results run-042.csv --note "baseline, 64 ranks"
 
 `stored results:run-042.csv (8 B) from /home/alice/proj/run-042.csv`. The `results` tag did not exist, so the put created it.
 
-A tag is a named container and a blob is a file in it; `results:run-042.csv` names one blob. List what you have with `pancode store tags` and `pancode store ls results`. `pancode store where` prints the folder the store lives in, under PanCode's data directory, so it does not count against the repository and every checkout and task worktree of the project shares it.
+A tag is a named container and a blob is a file in it; `results:run-042.csv` names one blob. List what you have with `pancode store tags` and `pancode store list results`. `pancode store where` prints the folder the store lives in, under PanCode's data directory, so it does not count against the repository and every checkout and task worktree of the project shares it.
 
 ## Check whether it changed
 
@@ -4848,7 +4759,7 @@ The tag must exist before the dispatch. The worker may then `put` and `note` int
 
 The store keeps no earlier versions of a blob, and no workspace snapshot covers it.
 
-When the agent would replace a blob or remove one, it asks you first and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store rm results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
+When the agent would replace a blob or remove one, it asks you first and names the blob. From the shell, `pancode store put` over an existing blob replaces it and says `replaced`. `pancode store remove results:run-042.csv` only prints what it would delete; add `--yes` to delete it. The blob's records remain.
 
 **Boundaries**
 
@@ -4888,25 +4799,25 @@ The output below is from `pancode configure --import` run against a fresh PanCod
 
 ```yaml title=lab-pancode.yaml
 notes: "Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY."
-targets:
+connections:
   - id: lab
     runtime: openai-compat
     url: https://llm.lab.example.org/v1
     defaultModel: gpt-oss-120b
     capabilities: { contextWindow: 131072 }
     auth: { apiKeyEnvVar: LAB_API_KEY }
-chat: { target: lab }
-fleet: { target: lab, model: gpt-oss-120b }
+chat: { connection: lab }
+fleet: { connection: lab, model: gpt-oss-120b }
 ```
 
-`targets` lists the model endpoints. `chat` and `fleet` choose which target the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
+`connections` lists the model endpoints. `chat` and `fleet` choose which connection the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
 
 ## Know what the file may carry
 
-A setup file may hold only `targets`, `chat`, `fleet` and `notes`. A target may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth`, and `auth` only names an environment variable (`apiKeyEnvVar`) or an OAuth profile. Anything else refuses the whole file. A literal key is the usual mistake:
+A setup file may hold only `connections`, `chat`, `fleet` and `notes`. A connection may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth`, and `auth` only names an environment variable (`apiKeyEnvVar`) or an OAuth profile. Anything else refuses the whole file. A literal key is the usual mistake:
 
 ```yaml title=bad.yaml
-targets:
+connections:
   - id: lab2
     runtime: openai-compat
     url: https://x/v1
@@ -4915,7 +4826,7 @@ targets:
 
 **What you should see**
 
-`error: setup file refused; nothing changed:` followed by `targets[0].auth.apiKey is not allowed in a setup file`, and exit code 1.
+`error: setup file refused; nothing changed:` followed by `connections[0].auth.apiKey is not allowed in a setup file`, and exit code 1.
 
 The same rule refuses request headers and safety settings, so a member never has to read a setup file for hidden permissions.
 
@@ -4933,16 +4844,16 @@ In a terminal, the command prints what the file will change and asks `Apply thes
 Setup file lab-pancode.yaml will:
 Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY.
 
-  add target lab (openai-compat)
+  add connection lab (openai-compat)
     prompts go to https://llm.lab.example.org/v1
     model gpt-oss-120b; key from $LAB_API_KEY
   chat uses lab / gpt-oss-120b
   fleet uses lab / gpt-oss-120b
-Imported 1 target.
-  lab reads its key from LAB_API_KEY, which is not set in this shell.
+Imported 1 connection.
+  connection lab reads its key from $LAB_API_KEY, which is not set in this shell.
 ```
 
-After `Imported`, each target gets one line: `lab: ready`, or what is still missing, as here.
+After `Imported`, each connection gets one line: `lab: ready`, or what is still missing, as here.
 
 A plain `http` address to anything other than this machine or a private network address adds a warning that prompts and keys cross the network unencrypted.
 
@@ -4951,7 +4862,7 @@ Importing saves the settings without sending a request to the model. Check the r
 ```sh
 export LAB_API_KEY=...
 pancode doctor
-pancode targets --probe --target lab
+pancode connections --probe --connection lab
 ```
 
 The `chat` row of `doctor` should end in `endpoint reachable`, and the probe's `health` column should not read `down`.
@@ -4968,13 +4879,13 @@ A member who has never run PanCode runs `pancode`. At **What do you have?** they
 pancode configure --import https://lab.example.org/pancode/setup.yaml
 ```
 
-Only the `lab` target and the chat and fleet routes change. Their other targets, project settings and stored keys stay as they were.
+Only the `lab` connection and the chat and fleet routes change. Their other connections, project settings and stored keys stay as they were.
 
 Importing the same file again prints `Setup file already imported; nothing changed (lab-pancode.yaml).` with the status line, so it is safe to put in a login script with `--yes`. Without a terminal and without `--yes`, the command prints the preview and exits 2 without saving.
 
 ## Change the file later
 
-If you change the settings of a target a member already has, their import is refused with `lab already saved with different settings; nothing changed.` and the command to rerun with `--replace`. Tell members when you change it. A new target id imports without `--replace`.
+If you change the settings of a connection a member already has, their import is refused with `lab already saved with different settings; nothing changed.` and the command to rerun with `--replace`. Tell members when you change it. A new connection id imports without `--replace`.
 
 **Boundaries**
 
@@ -4985,7 +4896,7 @@ If you change the settings of a target a member already has, their import is ref
 **Next steps**
 
 - [Connect PanCode on an HPC login node](https://pancode.dev/docs/guide/hpc-clusters.html)
-- [Setup files and model targets](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Configuration and connections](https://pancode.dev/docs/guide/configuration-and-connections.html)
 - [Run on a local model](https://pancode.dev/tutorials/run-on-a-local-model.html)
 - [How the drivers work](https://pancode.dev/research/drivers.html)
 
@@ -5078,7 +4989,7 @@ The approval is yours, for this folder and these bytes. It is stored in your con
 
 `.pancode/settings.local.yaml` is a second project layer for overrides of your own. The first time PanCode generates a file in `.pancode/`, it writes an allow-list `.pancode/.gitignore` that keeps `*.local.yaml` and generated files out of Git while authored settings, skills and rules can be committed.
 
-Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, `secret` and `password` are dropped with a diagnostic, and a project target that points at a URL is never sent your stored or environment keys. Each person keeps their key in their own settings or credential store.
+Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, `secret` and `password` are dropped with a diagnostic, and a project connection that points at a URL is never sent your stored or environment keys. Each person keeps their key in their own settings or credential store.
 
 **Boundaries**
 
@@ -5088,7 +4999,7 @@ Project layers never carry credentials. Keys such as `auth`, `apiKey`, `token`, 
 
 **Next steps**
 
-- [Settings layers and project trust](https://pancode.dev/docs/guide/configuration-and-targets.html)
+- [Settings layers and project trust](https://pancode.dev/docs/guide/configuration-and-connections.html)
 - [Panes and the pane host](https://pancode.dev/docs/guide/panes-and-files.html)
 - [Connect PanCode on an HPC login node](https://pancode.dev/docs/guide/hpc-clusters.html)
 
@@ -5177,7 +5088,7 @@ Each iteration counts as improved only when the median moves at least 5% the rig
 
 `~$0.0032 est` is an estimate, marked as one. The `anthropic-max` route is a subscription, so PanCode priced its tokens from its catalog instead of a bill.
 
-On a route with no price at all, such as a gateway target without `targets[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
+On a route with no price at all, such as a gateway connection without `connections[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
 
 ## Audit it and take the change
 
@@ -5198,9 +5109,9 @@ pancode arena run --suite speed --check correct \
   -- "Make summary() in stats.py faster without changing any answer. Keep the change minimal."
 ```
 
-A contender is `<target>/<model>`. Each one runs as a normal `pancode run` in its own worktree from `HEAD`, and `--check` runs the named check on each result. Naming the same model twice instead makes an A/A match, which shows how much two runs of one model differ before you read anything into a difference between two models.
+A contender is `<connection>/<model>`. Each one runs as a normal `pancode run` in its own worktree from `HEAD`, and `--check` runs the named check on each result. Naming the same model twice instead makes an A/A match, which shows how much two runs of one model differ before you read anything into a difference between two models.
 
-To name your own contenders, `pancode targets` lists each target id with its model, a local server's target included.
+To name your own contenders, `pancode connections` lists each connection id with its model, a local server's connection included.
 
 | | Contender A | Contender B |
 | --- | --- | --- |
@@ -5221,7 +5132,7 @@ pancode arena show 20261114-233756-7102 --reveal
 pancode arena standings --suite speed
 ```
 
-Before a vote, `show` lists A and B in a seeded random order and hides the target, model, duration, tokens and cost. `--reveal` before a vote is refused. PanCode never grades a contender; the vote is yours, and so is the note.
+Before a vote, `show` lists A and B in a seeded random order and hides the connection, model, duration, tokens and cost. `--reveal` before a vote is refused. PanCode never grades a contender; the vote is yours, and so is the note.
 
 **What the session printed**
 
@@ -5239,7 +5150,7 @@ The reveal named the contenders:
 `standings` then printed:
 
 ```text
-TARGET/MODEL                    VOTES  WINS  LOSSES  TIES  BOTH-BAD  ELO
+CONNECTION/MODEL                VOTES  WINS  LOSSES  TIES  BOTH-BAD  ELO
 anthropic-max/claude-haiku-5-5  1      0     0       1     0         n/a (<5 votes)
 openai-codex/gpt-6-luna         1      0     0       1     0         n/a (<5 votes)
 
@@ -5322,7 +5233,7 @@ Sending will, in this order:
 dry run: nothing sent
 ```
 
-The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and target names, e-mail and IP addresses, and secrets, including the API keys the process holds. The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
+The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and connection names, e-mail and IP addresses, and secrets, including the API keys the process holds. The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
 
 In the session, `e` edits the text in `$EDITOR` and masks the edit again, `m` masks or unmasks one value, Enter moves to the next step and Esc closes the review and keeps a draft.
 
@@ -5346,7 +5257,7 @@ Never kept:
   - Prompts, model text, thinking, tool arguments and output, unless the transcript is ticked.
   - File contents, diffs, commit messages.
   - Absolute or relative paths, repository names and remotes, branch names.
-  - Host and user names, endpoint URLs, target ids, agent, rule and hook names, environment variables.
+  - Host and user names, endpoint URLs, connection ids, agent, rule and hook names, environment variables.
   - Anything a schema does not bound.
 ```
 
@@ -5408,7 +5319,7 @@ The output below is from PanCode run against a fresh PanCode home and a one-file
 /poll --options node:test|vitest|jest --rationale --models anthropic-max/claude-haiku-5-5,openai-codex/gpt-6-luna 3 Which test runner should a small dependency-free ES module package like this one use?
 ```
 
-Without `--models`, every participant runs on your chat model. `--models` takes a comma-separated list of `target` or `target/model` routes and seats participants on them in turn, so here p1 and p3 ran on Claude Haiku 5.5 and p2 on GPT-6 Luna. Each participant answers alone: no one sees another's answer.
+Without `--models`, every participant runs on your chat model. `--models` takes a comma-separated list of `connection` or `connection/model` routes and seats participants on them in turn, so here p1 and p3 ran on Claude Haiku 5.5 and p2 on GPT-6 Luna. Each participant answers alone: no one sees another's answer.
 
 ## Approve the plan
 
@@ -5444,21 +5355,21 @@ Here all three chose `node:test` in about two seconds each, on both models, and 
 A council needs a roster. Without one, `/council` stops and says where to add it:
 
 ```text
-/council needs a roster. Declare one under fleet.rosters in settings.yaml, for example fleet.rosters.default with two to five members, each with a label and a target, then run /council <task> or name another roster with --roster <name>.
+/council needs a roster. Declare one under fleet.rosters in settings.yaml, for example fleet.rosters.default with two to five members, each with a label and a connection, then run /council <task> or name another roster with --roster <name>.
 ```
 
-Each member has a label and a target, and can name a model and an agent. This roster seats one plain reader and one `tester`:
+Each member has a label and a connection, and can name a model and an agent. This roster seats one plain reader and one `tester`:
 
 ```yaml title=settings.yaml
 fleet:
   rosters:
     default:
       members:
-        - { label: reader, target: anthropic-max, model: claude-haiku-5-5 }
-        - { label: tester, target: openai-codex, model: gpt-6-luna, agent: tester }
+        - { label: reader, connection: anthropic-max, model: claude-haiku-5-5 }
+        - { label: tester, connection: openai-codex, model: gpt-6-luna, agent: tester }
 ```
 
-The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose target runs on an SSH fleet node, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
+The roster is read on the next command, without a restart. `--roster <name>` picks another roster. A member whose connection runs on an SSH fleet node, or on an agent runtime that cannot enforce read-only tools, such as an ACP peer, is refused before you approve anything.
 
 ## Ask the council, with a judge
 
@@ -5482,7 +5393,7 @@ A council does not hide a weak member. `/view` shows each member's answer beside
 
 `--synthesis vote` tallies the members' votes instead, and `none`, the default, returns each answer as it is. `--rounds 2` or `3` shows each member the others' previous answers before it answers again. `--deadline 90s` stops a member that runs too long, and the council returns the rest marked partial.
 
-A member whose target is down is reported as not run while the others deliberate, and a council with fewer than two live members is refused.
+A member whose connection is down is reported as not run while the others deliberate, and a council with fewer than two live members is refused.
 
 **What you have**
 
@@ -5521,7 +5432,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 
 - **A pinned prefix, split per wire.** The prompt compiler orders sections by how long their bytes stay fixed and hashes the part that is the same across an installation. Each wire marks that boundary its own way: a cache breakpoint on Anthropic, a separate input item on Codex, and a breakpoint part on Responses.
 - **Cache-break attribution.** Every request is digested field by field. When the provider reads far less from cache than the previous request wrote, PanCode names a cause. It first compares request fingerprints (model, system prompt, thinking, tool choice), then consults reasons the host stamped, such as a compaction or an idle period past the cache lifetime.
-- **Tool rounds that keep the prefix.** When a turn must call one named tool, wires that allow it keep the full tool list and name the tool, so the cached tool block survives. A provider's rejection is remembered for that target and model.
+- **Tool rounds that keep the prefix.** When a turn must call one named tool, wires that allow it keep the full tool list and name the tool, so the cached tool block survives. A provider's rejection is remembered for that connection and model.
 - **Keepalive that has to pay for itself.** While a turn waits on a long tool, a small request can keep the cache warm. It is sent only when the expected saving exceeds its own cost by at least five cents.
 - **Capabilities from the live server.** A probe of the inference server decides tools, vision, and reasoning before a packaged profile does, and an operator setting can only lower what was found. A context window that nobody reported stays unknown.
 - **Per-model repairs.** Parsers recover tool calls from models that emit them in a nonstandard channel, and a response that stops with thinking and no answer is retried once at a lower thinking level.
@@ -5537,7 +5448,7 @@ Reasoning, vision, and diffusion models run through this layer. For a diffusion 
 | Tool-round control | `src/engine/provider-payload.ts` | On | None yet |
 | Keepalive | `src/engine/cache-keepalive.ts` | On | `chat.cacheKeepalive` |
 | Prewarm | `src/session-control/turn-prewarm.ts` | Off | `chat.prewarm` |
-| Live capabilities | `src/domains/providers/capabilities.ts` | On | Target `capabilities` |
+| Live capabilities | `src/domains/providers/capabilities.ts` | On | Connection `capabilities` |
 
 ## The question
 
@@ -5578,10 +5489,10 @@ Run the same long task again and compare cached input on the turns that follow a
 ### Check what a connection reports
 
 ```sh
-pancode targets --probe
+pancode connections --probe
 ```
 
-The probe shows the capabilities each target answered with.
+The probe shows the capabilities each connection answered with.
 
 Worked example: [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html).
 
@@ -5634,7 +5545,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 | Cache-priced eviction | `src/domains/context/working-set/policies/cache-price.ts` | On | None yet |
 | Rearm band | `src/domains/context/fold/pressure.ts` | On | `context.workingSet.rearmFraction` |
 | Exact recall | `src/domains/context/working-set/marker.ts`, `recall.ts` | On | None yet |
-| Route-conditional ladder | `src/domains/context/fold/contract.ts` | On | Target `cache.retention` |
+| Route-conditional ladder | `src/domains/context/fold/contract.ts` | On | Connection `cache.retention` |
 | In-prefix summary | `src/engine/in-prefix-summary.ts` | On | `context.compaction.model` |
 | Exact facts and edit guard | `src/domains/session/compaction/exact-facts.ts`, `stale-edit-guard.ts` | On | None yet |
 
@@ -5647,7 +5558,7 @@ Does pricing eviction against the provider's cache beat evicting by age on a lon
 These are facts about the design, read from source. They are not study results.
 
 - The 11.5 ratio comes from one provider's pricing and is applied to every route.
-- Removal of replaced results never runs unless a target declares that it has no prompt cache, because caching is assumed by default, local servers included.
+- Removal of replaced results never runs unless a connection declares that it has no prompt cache, because caching is assumed by default, local servers included.
 - The per-turn pool for tool output has a floor larger than a 32K window, so on small windows the guard after each tool batch does the protecting.
 - Search by meaning is off by default.
 - Whether the agent still knows what it needs after a reduction is not measured. That question has its own page below.
@@ -5719,7 +5630,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 - **Roles that owe evidence.** A builder owes a change or a declared reason for none. A checker owes checks that ran. A reviewer or judge owes cited evidence. The host grades each return against facts it observed. A return that misses its obligation is retried once on a different model, unless the attempt may have changed files.
 - **Review gates built on citations.** The host assembles a packet for the reviewer: the worker's handback, the measured diff, and host check results, each with an id and a digest. A verdict that cites nothing, or cites an id the packet lacks, does not pass the gate.
 - **Host verification with a replay on the base.** After a worker settles, the host runs the declared checks itself. A failing check is replayed on the base commit inside the sandbox. A failure the base already had is sealed as not implicating the worker.
-- **Failures mapped to the part that failed.** Each failure class excludes one part of the route: the model, the target, the node, or the runtime. A context overflow earns one retry on a strictly larger window. No retry runs when the failed attempt may have changed files.
+- **Failures mapped to the part that failed.** Each failure class excludes one part of the route: the model, the connection, the node, or the runtime. A context overflow earns one retry on a strictly larger window. No retry runs when the failed attempt may have changed files.
 - **Capacity leases.** An endpoint's slot count comes from an operator setting, then a live probe, then a remembered value. Leases are held across processes. A dispatch is refused when the main turn already holds every slot, because waiting would deadlock.
 - **Cache-aware fan-out.** Workers that share a prompt prefix wait up to 15 seconds for the first one's first token, so the others read the prefix from cache.
 - **Councils and polls.** Two to five read-only seats answer over at most three rounds, and the result is a vote or a judge's synthesis.
@@ -5728,7 +5639,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 
 | Mechanism | Source | Default | Switch |
 | --- | --- | --- | --- |
-| Typed intent and envelope | `src/domains/dispatch/intent.ts`, `envelope.ts` | On | Target and permission mode |
+| Typed intent and envelope | `src/domains/dispatch/intent.ts`, `envelope.ts` | On | Connection and permission mode |
 | Role obligations and grading | `src/domains/dispatch/obligation.ts`, `grading.ts` | On | `fleet.retry.maxRetries` |
 | Evidence packets and gates | `src/domains/dispatch/evidence-packet.ts`, `gate-decisions.ts` | On request | `review`, compete mode |
 | Host verification | `src/domains/dispatch/host-verification.ts` | With declared checks | Omit the checks |
@@ -5746,7 +5657,7 @@ These are facts about the design, read from source. They are not study results.
 
 - One policy is enforced for PanCode's own workers, the Claude SDK, and agents reached through mediated ACP. Other agent command lines receive the closest flags they support, and OpenCode cannot enforce read-only.
 - Whether a reviewer is independent of the builder (a different agent and model lineage) is recorded and never enforced.
-- Compete takes 2 to 4 candidates, and each can name its own target and model. Given only a count, they share one model and differ by a one-line stance in each prompt.
+- Compete takes 2 to 4 candidates, and each can name its own connection and model. Given only a count, they share one model and differ by a one-line stance in each prompt.
 - Matching a worker's claim to a command that ran is text matching.
 - Adaptive routing from past results is off by default.
 - No comparison between a single agent and any of these arrangements has been run.
@@ -6119,7 +6030,7 @@ pancode run --systemone off "<task>"
 
 - `jev` is a hosted engine that needs `TYPESAFE_API_KEY` and returns real probabilities.
 - A declared engine is a decision server you run, with a named profile.
-- `memory`, `main`, or a chat target answer with one label per question. They have no real probabilities, so a filter match has no score and they never drive the judge screen.
+- `memory`, `main`, or a chat connection answer with one label per question. They have no real probabilities, so a filter match has no score and they never drive the judge screen.
 
 A hosted route receives file digests and heads, chunks of results, web and MCP result text, and queued messages. Redaction is best effort. Use a route you run yourself when that matters.
 
@@ -6216,7 +6127,7 @@ Other parts of the design matter to a researcher:
 
 - Unknowns stay unknown. A missing token count reads as not recorded instead of zero, and a dropped or refused record leaves a gap record behind.
 - An assessment keeps trust states separately, including whether a run's claims were grounded in commands that actually ran.
-- Sharing has four profiles. `content-free` is the default, `structural` adds structure such as prompt and tool-schema manifests, `report` is structural with target ids anonymized too, for an archive linked from a public issue, and `research` adds content captured under consent.
+- Sharing has four profiles. `content-free` is the default, `structural` adds structure such as prompt and tool-schema manifests, `report` is structural with connection ids anonymized too, for an archive linked from a public issue, and `research` adds content captured under consent.
 - A share re-applies secret redaction, and below `research` it keeps only allowlisted fields and anonymizes identities. Redaction is best effort.
 
 ## Why it matters
@@ -6269,7 +6180,7 @@ Nothing is uploaded. Read the `--dry-run` output before you send an archive to a
 ### Capture more, deliberately
 
 ```sh
-pancode telemetry consent --workspace <dir>
+pancode telemetry consent --project <dir>
 ```
 
 Set `telemetry.mode: research` and turn on the `telemetry.research` flags you need. Content capture also needs consent for that workspace. Research capture is capped at 256 MiB per session, and a refusal leaves a gap record.
@@ -6383,7 +6294,7 @@ In `/settings`, under **Context and memory**, then **Proactive memory**, **Memor
 ### Capture more when you need it
 
 ```sh
-pancode telemetry consent --workspace <dir>
+pancode telemetry consent --project <dir>
 ```
 
 With `telemetry.mode: research`, consent for that workspace, and `telemetry.research.content` on, PanCode also records memory traces in the session's journal. This stores redacted content, so use a repository you may study.
@@ -6579,7 +6490,7 @@ These are facts about the design at this version. They are not study results.
 
 Compete runs 2 to 4 candidates in scratch worktrees with a read-only judge. A council runs two to five read-only members on the same task, with optional vote or judge synthesis. A review gate adds a read-only reviewer and a bounded revise loop. Workers can be routed per agent or per call, on the local machine or on SSH nodes.
 
-Each council member can run as a named agent, such as `coder` or `architect`, with its own target, model and thinking level. The council stays read-only whatever the agent. `/poll` asks 2 to 5 participants one question as a one-round vote and shows the distribution; `--models` spreads them across models.
+Each council member can run as a named agent, such as `coder` or `architect`, with its own connection, model and thinking level. The council stays read-only whatever the agent. `/poll` asks 2 to 5 participants one question as a one-round vote and shows the distribution; `--models` spreads them across models.
 
 `arena run --check <id>` runs one declared check in each contender's worktree. The project's check file and the uncommitted files the check names are copied in first, so every contender is scored on the project's bytes, not its own copy.
 
@@ -6612,11 +6523,11 @@ On a new home, `pancode` looks for a server on its default port, such as LM Stud
 ### Run a single worker with a record
 
 ```sh
-pancode run --agent <agent-id> --target <target-id> --output-format stream-json "<task>"
+pancode run --agent <agent-id> --connection <connection-id> --output-format stream-json "<task>"
 pancode telemetry cost --run <run-id> --json
 ```
 
-`--target` and `--model` override the route for one run, so one script can sweep several models.
+`--connection` and `--model` override the route for one run, so one script can sweep several models.
 
 ### Use the multi-agent shapes
 
@@ -6626,7 +6537,7 @@ In a session, ask the agent to dispatch your task in compete mode with two candi
 /council --synthesis judge <task>
 ```
 
-For a quick comparison across two targets you have configured, here `workstation` and `lab`, ask one question:
+For a quick comparison across two connections you have configured, here `workstation` and `lab`, ask one question:
 
 ```text
 /poll --models workstation,lab --options yes|no --rationale 4 Is this patch safe to merge?

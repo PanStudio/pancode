@@ -3,131 +3,125 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.1",
-    "ref": "0241470c83204f6dfb03baa5771a8d125fda3014",
-    "commit": "0241470c83204f6dfb03baa5771a8d125fda3014",
+    "version": "0.9.2",
+    "ref": "95beae57ae0a1587095bf49cbaa51dfc80a5b195",
+    "commit": "95beae57ae0a1587095bf49cbaa51dfc80a5b195",
     "mode": "repository"
   },
   "files": [
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "84ad5669a417ace98871668a7ee657fb33220862dacab109f13a2b0af1509651",
-      "sourceSha256": "b8c2dfa31feec4d65e6aac5bb0084b69e844c9dedf62d0556eef29251cc0aaf6"
+      "sha256": "54f71ef529a9d8901a36e1b153006cc8deca0d8a5880b8a97e72ea8d9296ab5e",
+      "sourceSha256": "7d5562b9b5c48af3ec7173ecf73bd06af7f553f2103fd07bea600785b2769f59"
     },
     {
       "path": "guide/hpc-clusters.md",
       "source": "docs/guide/hpc-clusters.md",
       "sha256": "9b81fea20855e73ad3b9270aa858df8fca502c421ad81feef56788f8c27d0a1e",
-      "sourceSha256": "9a2e0e27531e944cda561680a04800c8ca204e6adfe0a526de25c2f81a57f950"
+      "sourceSha256": "fadfd9b1e33825961eb1166929132daed16162a7baec6e2b288baa17dda47e36"
     },
     {
-      "path": "guide/configuration-and-targets.md",
-      "source": "docs/guide/configuration-and-targets.md",
-      "sha256": "1684495595bad5af9a730039eed0f94a034799a2f4bfe3d255b38b4224354239",
-      "sourceSha256": "2b62afb66ca0a1033afdfcebdbb3a5efcdda85726b03b2fc44e1602cc3a3a51f"
+      "path": "guide/configuration-and-connections.md",
+      "source": "docs/guide/configuration-and-connections.md",
+      "sha256": "ee317450ec464f7befb9533412b2ce5beb771b47360a7a88829dfa254cacd823",
+      "sourceSha256": "0f17cc4b71ba5cb73e2f7ba353931dd8dacebd670419e51fa61a0a05200ceb3c"
     },
     {
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
-      "sha256": "226891860afab830c5ce5205c2ad79f02feb33208536cad3a560fddc560c3efd",
-      "sourceSha256": "ec337b97b874b09cd7868f7e38756537efd4f2c02a9bf829634f7ad513b9cc7b"
+      "sha256": "9614214b4207eab9d6fe31f56a4a2aa0338370ffc1649a959d384f4f7832b1f9",
+      "sourceSha256": "384a6797d89ae311a604209755c252b022b3b051233182b6c45fc70a8171342e"
     },
     {
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
-      "sha256": "28a52eabc6afc4f159a47a22de7063241485651947d4238c4bec660e58ea7f5d",
-      "sourceSha256": "778c3dd33684a25cdbf012a4a155fac102c42fb859630ef4d76f97f80a097c40"
+      "sha256": "fe67d6a96ad808ed27a9b54131e62b717cde0a578d611a8c7cb428a7e3c7c98d",
+      "sourceSha256": "3331154f6ab11700e8df3bfb5a72cc8cedbb5771fc86c2cf91d8dae5050375dc"
     },
     {
       "path": "guide/sandbox-and-safety.md",
       "source": "docs/guide/sandbox-and-safety.md",
       "sha256": "e488927ef2f8b035cdf9e050ac36e258f0bdf5afb1c4f03cd0845a817473e540",
-      "sourceSha256": "474ccbaf04a482e6bb5355ef5b4bf8c3f9d50e5a91aacd325df3b884178ed49b"
+      "sourceSha256": "31c73d6bb1c9e3f92f05850d56ab46c1acdb23ebabbe1d2025ee8280f4360385"
     },
     {
       "path": "guide/context-continuity.md",
       "source": "docs/guide/context-continuity.md",
       "sha256": "ec2416db9550112b696bf205053918851b46d31c3803cc2fc83eb0b24f338783",
-      "sourceSha256": "056d39aed2367070008a776663536ffe771f348ef01b8026425678b322608488"
+      "sourceSha256": "7872998b19c28563ac07f7064c701ba6214c952f4a86c202c33c918bca7a0c0b"
     },
     {
       "path": "guide/proactive-memory.md",
       "source": "docs/guide/proactive-memory.md",
-      "sha256": "13ff06fcb1a77ef44050b2090a5f56812eb9c4d43829b4dcb22c205f54c0784a",
-      "sourceSha256": "d25e40aa56b58e6718ca0e52a0553215ba0f7ede018ba87c86b9a0d6fabbdaf7"
+      "sha256": "178634e7abe5ca8b2b73779556b9ccd720f1e37f8c40244c4f71747391a6042e",
+      "sourceSha256": "e916ce97c0f947dbfb6a3ed876b07ba4b35d16e8d9f8ab226d0fcc282f976c05"
     },
     {
       "path": "guide/panes-and-files.md",
       "source": "docs/guide/panes-and-files.md",
-      "sha256": "eb94e08033657a6ad7c99304a65204ae2dc5362cb5360620eb8d9af0e86e0810",
-      "sourceSha256": "35fded8595c94486e519a73a924646d6ef22f856dd5ca5a443818aa97ef840a0"
+      "sha256": "d7c5d3445ad8fd1fc04590b73714dd0fab38cea2ef7f49f9798d753fc601e770",
+      "sourceSha256": "cca68f0c53cd466749c8ce9830071e7674454e8d4a525aad37f3200805af7d10"
     },
     {
       "path": "guide/gui.md",
       "source": "docs/guide/gui.md",
-      "sha256": "52fdd9eb118ddeec7c94c964ebbdc81fa9ae7c19ae2818df9f90a0c58b3b1ccc",
-      "sourceSha256": "357709afcab97e4cd99a1260fd92912a5665cf028c70878a15a0c284625bcfb8"
+      "sha256": "33e53f49d1b3a3032bd9ca2986de5b4492aa027b3c1cc69276e5c9c905247a73",
+      "sourceSha256": "4a772a2bed188a64ab75bbe7bfdfce4915cfc64e680d9027415edc8a0bd0e3b4"
     },
     {
       "path": "guide/panstore.md",
       "source": "docs/guide/panstore.md",
-      "sha256": "327f1bb1ebdca1b73a34447baae7eb61f09d6d85366b10446965583c912db857",
-      "sourceSha256": "7c7a43ff1e53df04df440bfc2ec6bad59e43c5f27da589e14d2079321c4e213e"
+      "sha256": "279494685a3d8cede292ee497e7ac9b9ba57869a86c02fc211f6f3c2c1cd6caa",
+      "sourceSha256": "fd0ee969efef6eef594f506d7a7738c2218d02f428bf4543f979670ca9bf0562"
     },
     {
       "path": "guide/panhub.md",
       "source": "docs/guide/panhub.md",
-      "sha256": "469d6332696fa66d928a7c4d2ee9627a38607ab4e094ef2b4a754ad6a5b1c4b6",
-      "sourceSha256": "a1b6738c933836c9efd8d8ee77799d5147aeec2f03d6c849a2e1a39da6feb3f3"
-    },
-    {
-      "path": "guide/pankit.md",
-      "source": "docs/guide/pankit.md",
-      "sha256": "87364dea1fb13ac14a19f30e96dc2a7cf18039daa3e8a22f067771a5c1984e7f",
-      "sourceSha256": "5760d1119b786c5d7216862a9d4e6ed92449304bae1ae8a97fcab0f8c2a1133c"
+      "sha256": "7c47a38edd9103eb544ce153d17d533f49ece30f6e8a0c53bbf9719a78367126",
+      "sourceSha256": "9a63ea9ed985f17927caebf301ee2765c27932122cbeb40335e5524a6e778e83"
     },
     {
       "path": "guide/fleet-dispatch.md",
       "source": "docs/guide/fleet-dispatch.md",
-      "sha256": "319ebdb9ab87cf112b1a2cbb4dc4d1830c8bfa9e0951fdcee42f6f18640a1590",
-      "sourceSha256": "1ba7e3d4e5d85bd1daa3520f4d0f1dea3c20e809afded6a9e1bf234ae5d46683"
+      "sha256": "982dc8f2aa6b6ded6d90ceb511164c64f9c6ca3c1f4ae8e07bdf27ace5a70cc4",
+      "sourceSha256": "f1e7a7e1d6d418c348863d937bed3a962418e85d4c7d13484f79fe3fca17d875"
     },
     {
       "path": "guide/plugins.md",
       "source": "docs/guide/plugins.md",
       "sha256": "e455ba39150c0f63a4ed6b12b5458b53c2d9c4671486d23ed473955ccf0d3e58",
-      "sourceSha256": "a35d93b4a2c89133503ff82b3d4b3aba403b50ae082e04dfae66b9f48f3bc89b"
+      "sourceSha256": "da1dd39a9b314cbf710ea2eb7aa1c57b101b49abe1579f614c32953f1c0b0f65"
     },
     {
       "path": "guide/harness-extensions.md",
       "source": "docs/guide/harness-extensions.md",
       "sha256": "52b64b92581c51e9db3b08def4000ddefd64da83e7d8e40342c218b502a52e93",
-      "sourceSha256": "db33433f2bb3435d2f38875344cf04d3ba7fa768c2c7ae142e50d7ae5c0c4cbd"
+      "sourceSha256": "bf2d85b09ea874da8768bd5cae0b37ada06d6787deb0288ddd458ced70195f40"
     },
     {
       "path": "guide/sdk.md",
       "source": "docs/guide/sdk.md",
-      "sha256": "0c1ffb3f20ef24e61b9cf6ad889b9c1159003ca794d19e680446a0f8f377918a",
-      "sourceSha256": "288da0cf844267800b6687970688b8a94580e152da732b0c699b859ea8e5d8bc"
+      "sha256": "a56a4e3583532301bfb2804411fe0fcd0d5384fddfeae38dc2bd8e9315eb75f2",
+      "sourceSha256": "7095fe41bef386215c5ce0ce343b2c3561e626027a6f9513d60005fd5b6ab6e8"
     },
     {
       "path": "guide/interop.md",
       "source": "docs/guide/interop.md",
-      "sha256": "4fbe461a5b412af325154ad29352691e264a28b92196ddd6677f9e16b950c53b",
-      "sourceSha256": "aaeb30007a7fd48a00bb27f10785a36cdb24039955e79f443fa900b7d0ca0b13"
+      "sha256": "52dce35056cc1786309602f59f72b0d2f94be84844743b9f6a83d93848391923",
+      "sourceSha256": "401d9b54baf656dbcef16e83245a952ec44b67dbf6268cbccb0f4ec6bc0fbcaa"
     },
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
-      "sha256": "675937d4ada53ce04586d9adb685bc31f22f6bd2a9467452bee341f909424d04",
-      "sourceSha256": "0cf2e501dc2e60001749441ac9ed7ee304c1a242dc81d4117e829b17543d2a3b"
+      "sha256": "b810009d3533a298f281e59e0861e241b40526b796f6d2279b5904913654c945",
+      "sourceSha256": "6f995ae1f25fe14e5fe8f9d979578fe9ceef6d90c18416b5b93a99cb0b46956d"
     },
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
-      "sha256": "a2b237daeea10cc0f5456b4c1e5e7f279c8fcd1c4bb6dc13336a1b24304a3436",
-      "sourceSha256": "9d3cc9fb023c16a06b1c73aa3320f76bd551530feaeadcf078d8569334f59b1e"
+      "sha256": "d263fe407df5a2d673ba2868262e9a12d6476e849783734d2d788390cf3caa2b",
+      "sourceSha256": "ef4c5b38bdcabc6d57963ffe18d18b0db558e8977ea5ee64b8cfb9cdb3f99593"
     },
     {
       "path": "guide/quality-policy.md",
@@ -138,56 +132,56 @@
     {
       "path": "guide/research-and-arena.md",
       "source": "docs/guide/research-and-arena.md",
-      "sha256": "94d1ea32a1bcb27c754762a5aed9f40371c1132233e05fc1f8c8e87d34d8275b",
-      "sourceSha256": "65dd484f2972d9b99a21ec1cd57c3b09de2eb5265b39650d03bdbe1dcbcfaa08"
+      "sha256": "a35d6ea141a6de39ff0eeceea7f75aaa686039ad0fbe56deffab2c4c9b88b03a",
+      "sourceSha256": "91970d93abb2d29c18317bdf3fcfebb18d3b592a43ed3a80a0eb3c496504e228"
     },
     {
       "path": "guide/exit-codes-and-output.md",
       "source": "docs/guide/exit-codes-and-output.md",
-      "sha256": "81cb8ac9b866808618c983f5cbcf3d0a7c1dcda2e0b918cf5df4b2d7bef1048b",
-      "sourceSha256": "c20ba32807f2e7fd4ea46e43a926cf88153e41d9200ea833119e0a617f2c73d2"
+      "sha256": "58cf89f5fb1c7deec52bab75824d036f1806a8475f1b45529e5c30f09a56a3e0",
+      "sourceSha256": "f806625b5a68fa2033eb237345068a65d09ff4df30a04105013cd2e1c8eab667"
     },
     {
       "path": "guide/configuration-reference.md",
       "source": "docs/guide/configuration-reference.md",
-      "sha256": "6cffc4127915b84e553e14928a9df97b5d90cb7f3c8329675bda38d23e0bc167",
-      "sourceSha256": "6739609124b0ad8a0d8fb33cb2b7ca342ce15bf5d629673eafb1265b89912005"
+      "sha256": "a0c87ac6d38c1ca1cdbffd1bd2887fa0d08065445e35327383c97a7037e8bb37",
+      "sourceSha256": "8243feb9a5099a49135751d283cc11dea5df6f0766ed29f4fc87fd38e80d50f6"
     },
     {
       "path": "guide/environment-variables.md",
       "source": "docs/guide/environment-variables.md",
-      "sha256": "ddf22fe40aea95593981e70df63dc0b4757a4eb5acb2ac07aeedd62b019d4f2a",
-      "sourceSha256": "469d522095054b1b37c54fff36bb2fb0fd64c72ae7b3d02814c04e70a69d55c8"
+      "sha256": "b5ff13283c1c893299e64db173330d5e5f3bc6369d9b22ef545965186444eed5",
+      "sourceSha256": "cf9343feb35bb299158181dae079f2e55c2427a66a6b2537144be9885dea5483"
     },
     {
       "path": "guide/system-one.md",
       "source": "docs/guide/system-one.md",
-      "sha256": "0d6442be80bf256b17706092df4c76bfa8a67d5ba446e459831f378f3fc33a43",
-      "sourceSha256": "e398e9e0445b35745b3ab078dab44e3b33da783903c582b8177ebaac9ddc50d8"
+      "sha256": "59136de6deae7e6fb45ae4a17c82b56f9e50201de16d1815b60d7a63473f5119",
+      "sourceSha256": "c2737bf776f3205bb0fed15535b6b9cd89fad6bfb7022fc2546033754f79a287"
     },
     {
       "path": "guide/information-flow.md",
       "source": "docs/guide/information-flow.md",
-      "sha256": "0b68894e399e10d7c8c819f0a6afd35c47b7db22b0c7234e5334a18fa5dc2ebb",
-      "sourceSha256": "b72f0c6235fef081982a0097c536dee77a17ada00fd5d0c75a5422167fc61d1c"
+      "sha256": "251af0716e7ed88c2bf36682728028730ba7b4e618a8f6e8a4e43c69d198a64d",
+      "sourceSha256": "6790b04bb71f86cd2a616dfb9c596e391375023131aea8a4426885011a5557d7"
     },
     {
       "path": "guide/glossary.md",
       "source": "docs/guide/glossary.md",
-      "sha256": "73d716b66906e852fbf81761db6e2e35efba5e70c8716f7bebcf2b630ba6d954",
-      "sourceSha256": "dd1ed707dc5f3388020fec01d0040ed2db5b4d1bcad524fe23bfb46da7a6d1cb"
+      "sha256": "60fa75a4b563ff248a346ef5947fd180236097eab9c6b91ece9107e2b72539c6",
+      "sourceSha256": "1394df2b0fabd316904b216a35f97720142c28f5df8244485fd7d5d29df3ef73"
     },
     {
       "path": "guide/semantic-context.md",
       "source": "docs/guide/semantic-context.md",
-      "sha256": "2db128cc1f32d72057b4076d637245a3e2c508690210dd882eb7968e7cb4189a",
-      "sourceSha256": "e3b689439f99295cb39b052c29a3cc807bc741a8cfe1f572d19baf845adbf38a"
+      "sha256": "4f8c01b3f3fd180a813ee588b1f1552949df5238f396395afff2aaac152d6903",
+      "sourceSha256": "d036861c150af37d594b7e9b6b4e12aa98b05861463e55fec6fedacada890a59"
     },
     {
       "path": "guide/built-in-agents.md",
       "source": "docs/guide/built-in-agents.md",
-      "sha256": "657f3f1ec21bdcf6220dd90cec29c2a63f3803067b4fe975d60c805b3f7eb62b",
-      "sourceSha256": "4a99171d5a2c9275e9d6bbd88c26057140e55a206a8b0fecaa4068c8cb8c0df9"
+      "sha256": "b9b4d9368333c2508edb83c78134b99e09fd583668eff074fbf1aa4281af375d",
+      "sourceSha256": "3e2703a6949bc971c5c5712e9146d056b204c2dfb235fe7a43cfd3bd4f910d9d"
     }
   ]
 }

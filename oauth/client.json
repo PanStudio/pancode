@@ -1,0 +1,18 @@
+{
+  "client_id": "https://pancode.dev/oauth/client.json",
+  "client_name": "PanCode",
+  "client_uri": "https://pancode.dev",
+  "logo_uri": "https://pancode.dev/assets/brand/pancode-mark.svg",
+  "application_type": "native",
+  "redirect_uris": [
+    "http://127.0.0.1:33418/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none"
+}

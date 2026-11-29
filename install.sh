@@ -18,8 +18,8 @@
 #      dependency tree the release was tested with.
 #   4. Writes a small launcher (default ~/.local/bin/pancode) that runs the
 #      new version, replacing it atomically and keeping the previous version
-#      for --rollback, and one beside it for each other command the package
-#      declares (pankit).
+#      for --rollback. A launcher an earlier version wrote beside it for this
+#      install root, for a command this version does not ship, is removed.
 #
 # Shell startup files are edited only with --modify-path. Proxies are honored
 # through https_proxy/http_proxy (curl and wget both read them).
@@ -85,7 +85,7 @@ Options:
                         PANCODE_INSTALL_GUI=1
   --no-gui              Skip the desktop app. Default: ask on a terminal, skip
                         otherwise. Env: PANCODE_INSTALL_GUI=0
-  --force               Replace a pancode or pankit launcher this installer did not write.
+  --force               Replace a pancode launcher this installer did not write.
   --dry-run             Print the plan; download and change nothing.
   -h, --help            Show this help.
 
@@ -530,7 +530,7 @@ offer_gui() {
 		fi
 		gui_warning="$("$node_bin" -e 'try { const w=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).windows; if(w?.status === "failed") process.stdout.write("Windows desktop setup failed: " + String(w.reason || "unknown error") + "; run pancode doctor --fix"); } catch { process.stdout.write("Could not read the desktop setup report; run pancode doctor"); }' "$work/gui.out")"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
-		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <target>"
+		log "the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
 		warn "the desktop app runs from another installation and was left as it is; move it to this one with: $launcher gui background install --handover"
 	else
@@ -545,7 +545,7 @@ offer_gui() {
 # plain terminal, says so once, and never downloads on first launch; `pancode panes install` retries.
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host identically.
-	if "$node_bin" "$entry" tools install herdr --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
+	if "$node_bin" "$entry" programs install herdr --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
 		ok "pane host ready: $("$node_bin" -e 'try { process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message || "herdr")); } catch { process.stdout.write("herdr"); }' "$work/workspace.out")"
 	else
 		warn "the pane host (herdr) was not installed; PanCode runs in the plain terminal until you run: pancode panes install"
@@ -826,7 +826,7 @@ main() {
 
 	if [ "$dry_run" = 1 ]; then
 		log "would unpack the bundle into $install_root/versions/<version>"
-		log "would write $launcher, a launcher beside it for each other command the package declares, and $install_root/install.json, then run: $launcher upgrade --post-install"
+		log "would write $launcher and $install_root/install.json, remove launchers this installer wrote beside it for commands this version does not ship, then run: $launcher upgrade --post-install"
 		# The same prefix checks as a real run, so a dry run that passes names no blocker the install then hits.
 		check_writable_dir "install dir" "$install_root" "--install-dir or PANCODE_INSTALL_DIR"
 		check_writable_dir "bin dir" "$bin_dir" "--bin-dir or PANCODE_BIN_DIR"
@@ -938,7 +938,7 @@ main() {
 	entry="$final_prefix/lib/node_modules/pancode/dist/cli/index.js"
 	[ -f "$entry" ] || fail "the bundle has no dist/cli/index.js"
 	if [ "$include_claude_sdk" = 1 ]; then
-		"$node_bin" "$entry" tools install claude-sdk </dev/null || fail "Claude SDK provisioning failed; previous launcher remains active."
+		"$node_bin" "$entry" programs install claude-sdk </dev/null || fail "Claude SDK provisioning failed; previous launcher remains active."
 	fi
 	ok "installed PanCode $installed_version"
 
@@ -951,7 +951,7 @@ main() {
 		pin="$installed_version"
 		pin_source=bundle-file
 	fi
-	"$node_bin" "$helper" activate "$install_root" "$final_prefix" "$launcher" "$channel" "$pin" "$auto_update" "$post_install" "$pin_source" "$force" </dev/null || {
+	"$node_bin" "$helper" activate "$install_root" "$final_prefix" "$launcher" "$channel" "$pin" "$auto_update" "$post_install" "$pin_source" </dev/null || {
 		# A reused prefix may be the active or previous version, which this run did not bring.
 		[ "$reused" = 1 ] || : >"$final_prefix/$FAILED_CANDIDATE_MARK"
 		active_version="$("$node_bin" -e 'process.stdout.write(require(process.argv[1]).version)' "$(manifest_field current)/lib/node_modules/pancode/package.json" 2>/dev/null)" || active_version=""
