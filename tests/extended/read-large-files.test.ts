@@ -13,7 +13,7 @@ import {
 	writeFileSync,
 	writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { configureGuardrails } from "../../src/core/guardrails.js";
 import { ToolNames } from "../../src/core/tool-names.js";
@@ -917,6 +917,117 @@ describe("read windowed reader", () => {
 		const result = await readTool.run({ path, offset: 2 }, { signal: AbortSignal.abort() });
 		ok(result.kind === "error");
 		match(result.message, /cancelled while scanning/);
+	});
+
+	it("replays the on-w64k r1 batches: a headless roll never re-plans and the source reserve reads the code (gym r1)", async () => {
+		configureGuardrails(undefined);
+		const root = join(scratch.dir, "r1");
+		for (const dir of ["logs", "shipyard", "tests", "docs"]) mkdirSync(join(root, dir), { recursive: true });
+		for (let n = 1; n <= 4; n += 1)
+			writeFileSync(
+				join(root, "logs", `incident-${n}.log`),
+				Array.from({ length: 1506 }, (_, i) => fixedLine(i + 1, 85)).join(""),
+			);
+		const sources: Record<string, number> = {
+			"shipyard/db.py": 643,
+			"shipyard/reports.py": 888,
+			"shipyard/fastkv.py": 1366,
+			"shipyard/legacykv.py": 941,
+			"shipyard/_backend.py": 684,
+			"shipyard/orders.py": 1031,
+			"shipyard/inventory.py": 595,
+			"shipyard/config.py": 147,
+			"tests/test_shipyard.py": 1459,
+		};
+		for (const [path, bytes] of Object.entries(sources)) {
+			const head = `# ${path}\n`;
+			writeFileSync(join(root, path), `${head}${"x = 1\n".repeat(Math.ceil((bytes - head.length) / 6))}`);
+		}
+		writeFileSync(join(root, "docs", "fastkv.md"), `# fastkv\n${"The fastkv client API.\n".repeat(58)}`);
+		const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
+		registry.register(readTool);
+		const pool = createHeadlessObservationPool();
+		const turn = { sessionId: "gym-r1", turnId: root, contextWindow: 65536 };
+		const call = async (batch: string, batchSize: number, args: Record<string, unknown>) => {
+			const verdict = await registry.invoke(
+				{ tool: "read", args },
+				{ ...turn, correlationId: batch, batchSize, observationCall: {}, ...pool.invokeOptions(batch) },
+			);
+			ok(verdict.kind === "ok", JSON.stringify(verdict).slice(0, 300));
+			return verdict.result.kind === "ok" ? verdict.result.output : `error: ${verdict.result.message}`;
+		};
+		const logRanges = [
+			["logs/incident-1.log", 595],
+			["logs/incident-1.log", 1095],
+			...[2, 3, 4].flatMap((n) => [1, 501, 1001, 1501].map((offset) => [`logs/incident-${n}.log`, offset] as const)),
+		] as const;
+		const previous = process.cwd();
+		process.chdir(root);
+		let release = () => {};
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let logsReserved = () => {};
+		const reserved = new Promise<void>((resolve) => {
+			logsReserved = resolve;
+		});
+		let unreserved: number = logRanges.length;
+		const reservedOne = () => {
+			unreserved -= 1;
+			if (unreserved === 0) logsReserved();
+		};
+		try {
+			match(await call("batch-1", 6, { path: "docs/fastkv.md" }), /^# fastkv/);
+			const logs = await call("batch-2", 5, { paths: [1, 2, 3, 4].map((n) => `logs/incident-${n}.log`) });
+			match(logs, /L0000000001 /);
+			// Batch 3: the fourteen log ranges hold their reservations before the multi-path read of the code reserves.
+			readTestSeams.afterIdentity = async (_file, filePath) => {
+				if (!filePath.includes(`${sep}logs${sep}`)) return;
+				reservedOne();
+				await released;
+			};
+			const ranged = logRanges.map(([path, offset]) =>
+				call("batch-3", 15, { path, offset, limit: 500 }).then((output) => {
+					if (output.startsWith("[observation budget")) reservedOne();
+					return output;
+				}),
+			);
+			await reserved;
+			const code = await call("batch-3", 15, { paths: Object.keys(sources) });
+			release();
+			const rangedOutputs = await Promise.all(ranged);
+			const all = [...rangedOutputs, code];
+			ok(
+				all.every((output) => !output.startsWith("error: ") && !output.includes("Re-plan")),
+				all
+					.flatMap((output) => output.split("\n"))
+					.filter((line) => line.startsWith("error: ") || line.includes("Re-plan"))
+					.join("\n")
+					.slice(0, 600),
+			);
+			for (const path of Object.keys(sources)) ok(code.includes(`# ${path}\n`), `${path} was read: ${code.slice(0, 600)}`);
+			const refused = rangedOutputs.filter((output) => output.startsWith("[observation budget"));
+			ok(refused.length > 0);
+			for (const output of refused)
+				match(
+					output,
+					/^\[observation budget for this turn is spent before read reading logs\/incident-\d\.log \(.* of 192\.0KB; the last 24\.0KB is kept for reads of workspace source and test files\), so this call did not run\. The turn continues automatically after this batch with a fresh budget: make this call again there and keep working on the task\./,
+				);
+			ok(
+				rangedOutputs.some((output) =>
+					output.includes("before this call. The turn continues automatically after this batch with a fresh budget:"),
+				),
+				"a pool-limited log range is told the next batch refills the pool",
+			);
+			// Batch 4 is a fresh pool: a refused range runs.
+			const again = logRanges[rangedOutputs.indexOf(refused[0] ?? "")];
+			ok(again !== undefined);
+			match(await call("batch-4", 1, { path: again[0], offset: again[1], limit: 500 }), /^L\d{10} /);
+		} finally {
+			readTestSeams.afterIdentity = undefined;
+			release();
+			process.chdir(previous);
+		}
 	});
 
 	it("lets only a small workspace source or test file, by its real path, draw on the source reserve", async () => {
