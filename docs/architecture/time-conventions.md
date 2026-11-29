@@ -15,7 +15,7 @@ durable instants, but it does not impose one clock primitive on every module.
 | Persisted expiry, lock age, or restart-visible deadline | Some owners intentionally compare `Date.now()` values because the fact must survive a process boundary or is derived from filesystem metadata. | [state-file-lock.ts](../../src/core/state-file-lock.ts) for lock age, [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) for lease and drain `expiresAt` under the rule in [lease-clock.ts](../../src/domains/dispatch/lease-clock.ts), dispatch admission and recovery |
 | Duration between two stored instants | Subtract through `rawDurationMs` and clamp at the render or summing boundary. | [timers.ts](../../src/core/timers.ts), [phase-timing.ts](../../src/domains/dispatch/phase-timing.ts) |
 | Timer delay | Clamp to Node's real limit before calling `setTimeout`. | [timers.ts](../../src/core/timers.ts) |
-| Concurrent ordering | Prefer an explicit sequence or store order when the protocol supplies one; do not invent ordering from close timestamps. | [agent-ledger-store.ts](../../src/domains/dispatch/agent-ledger-store.ts), [execution-scheduler.ts](../../src/domains/dispatch/execution-scheduler.ts) |
+| Concurrent ordering | Prefer an explicit sequence or store order when the protocol supplies one; do not invent ordering from close timestamps. | the agent ledger's `seq` in [store.ts](../../src/domains/agentives/store.ts), [execution-scheduler.ts](../../src/domains/dispatch/execution-scheduler.ts) |
 
 This means neither `performance.now()` nor `Date.now()` is universally correct.
 A monotonic value has meaning only within its clock origin and is the right
@@ -162,7 +162,7 @@ when set, else the zone `Intl` resolves for the process.
   ([compiler.ts](../../src/domains/prompts/compiler.ts)). It carries the date
   only, so the cached prefix changes at most once a day; a turn submitted after
   the local date changed recompiles it
-  ([turn-context-prompt.ts](../../src/session-control/turn-context-prompt.ts)).
+  ([turn-context-prompt.ts](../../src/session-control/turn-context/prompt.ts)).
 - The `observer.local-clock` middleware registration
   ([local-clock-reminder.ts](../../src/domains/middleware/local-clock-reminder.ts))
   states the local date, weekday, `HH:MM` and zone in a `[Clock]` reminder at
