@@ -31,9 +31,14 @@ function quoteEditorExecutable(executable: string): string {
 	return process.platform === "win32" ? `"${executable}"` : shellQuote(executable);
 }
 
+/** Build one Windows shell command line so paths with spaces stay intact without Node's DEP0190 warning. */
+export function windowsEditorCommandLine(command: string, filePath: string): string {
+	return `${command} "${filePath.replaceAll('"', '""')}"`;
+}
+
 function runEditor(command: string, filePath: string): ReturnType<typeof spawnSync> {
 	if (process.platform === "win32") {
-		return spawnSync(command, [filePath], {
+		return spawnSync(windowsEditorCommandLine(command, filePath), {
 			stdio: "inherit",
 			shell: true,
 		});

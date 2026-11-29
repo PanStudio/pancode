@@ -3,7 +3,7 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { openFileInEditor, resolveEditorCli, vscodeCliCandidates } from "../../src/core/editor-opener.js";
-import { resolveExternalEditor } from "../../src/core/external-editor.js";
+import { resolveExternalEditor, windowsEditorCommandLine } from "../../src/core/external-editor.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { ViewOverlayView } from "../../src/interactive/view/view-overlay.js";
 import type { ViewArtifact } from "../../src/session-control/view-artifacts.js";
@@ -116,6 +116,13 @@ describe("VS Code family editor opener", () => {
 				candidates.includes("nano") ? "/usr/bin/nano" : null,
 			),
 			"/usr/bin/nano",
+		);
+		equal(
+			windowsEditorCommandLine(
+				'"C:\\Users\\First Last\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd" --wait --reuse-window',
+				"C:\\Users\\First Last\\AppData\\Local\\Temp\\draft.md",
+			),
+			'"C:\\Users\\First Last\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd" --wait --reuse-window "C:\\Users\\First Last\\AppData\\Local\\Temp\\draft.md"',
 		);
 	});
 
