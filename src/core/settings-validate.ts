@@ -30,6 +30,7 @@ import {
 	WORKSPACE_SNAPSHOT_MODES,
 } from "./defaults.js";
 import { FUNDING_ID_PATTERN } from "./funding-config.js";
+import { parseReplyLanguage } from "./reply-language.js";
 import { LIVE_CHECK_LOGIN_RUNTIMES } from "./sandbox/env-scrub.js";
 import { confineEntryProblem } from "./sandbox/host-launch.js";
 import {
@@ -297,6 +298,7 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 			"prewarm",
 			"cacheKeepalive",
 			"loopsUntilStopped",
+			"replyLanguage",
 			"retry",
 			"steering",
 		]);
@@ -347,6 +349,16 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 		if ("loopsUntilStopped" in chat) {
 			const parsed = expectBoolean(issues, "chat.loopsUntilStopped", chat.loopsUntilStopped);
 			if (parsed !== undefined) settings.chat.loopsUntilStopped = parsed;
+		}
+		if ("replyLanguage" in chat) {
+			if (chat.replyLanguage === null) settings.chat.replyLanguage = null;
+			else if (typeof chat.replyLanguage !== "string") {
+				issues.add("chat.replyLanguage", `expected a BCP 47 language tag or null, got ${describe(chat.replyLanguage)}`);
+			} else {
+				const parsed = parseReplyLanguage(chat.replyLanguage);
+				if (parsed.ok) settings.chat.replyLanguage = parsed.tag;
+				else issues.add("chat.replyLanguage", parsed.reason);
+			}
 		}
 		if ("retry" in chat) {
 			if (!isRecord(chat.retry)) issues.add("chat.retry", `expected a map, got ${describe(chat.retry)}`);

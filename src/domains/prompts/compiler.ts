@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { normalizePromptHint } from "../../core/prompt-hint.js";
+import { formatReplyLanguage } from "../../core/reply-language.js";
 import type { RouteName, RouteSource } from "../../core/route-provenance.js";
 import { formatRouteSources } from "../../core/route-provenance.js";
 import { sourceIsPacked } from "../../core/source-pack.js";
@@ -134,6 +135,8 @@ export interface SessionPromptInputs {
 	declaredChecks?: ReadonlyArray<string>;
 	/** `prompts.profile`: v2 renders the D-02 core text (S-82); absent means v1. */
 	promptProfile?: "v1" | "v2";
+	/** Canonical BCP 47 language tag from `chat.replyLanguage`; absent matches the user's language. */
+	replyLanguage?: string;
 	contextFiles?: string;
 	memorySection?: string;
 	/** True when the main session's shell commands run under an OS sandbox on this host. */
@@ -1356,6 +1359,13 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		session.turnConstraints?.mode !== "proposal"
 			? picker.pick("operating.full-window")
 			: undefined;
+	// Reply language rides the runtime tail (session layer) so pinnedPrefix stays shared across projects and
+	// within-session turns reuse the cache until chat.replyLanguage changes.
+	const replyLanguageFragment = session.replyLanguage ? picker.pick("operating.reply-language") : undefined;
+	const replyLanguageBody =
+		replyLanguageFragment && session.replyLanguage
+			? replyLanguageFragment.body.replaceAll("{REPLY_LANGUAGE}", formatReplyLanguage(session.replyLanguage)).trim()
+			: undefined;
 	const userControl = v2 ? undefined : picker.pick("operating.user-control");
 	// Steering guidance rides the operating contract: the queue delivers several
 	// operator messages at one slot, and the model needs to know how they rank.
@@ -1413,6 +1423,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 				modelNotes?.body.trim(),
 				routeNotes?.body.trim(),
 				fullWindow?.body.trim(),
+				replyLanguageBody,
 			]
 				.filter(Boolean)
 				.join("\n\n"),
@@ -1458,6 +1469,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		...(modelNotes ? [modelNotes] : []),
 		...(routeNotes ? [routeNotes] : []),
 		...(fullWindow ? [fullWindow] : []),
+		...(replyLanguageFragment ? [replyLanguageFragment] : []),
 	];
 	const fragmentManifest: FragmentManifestEntry[] = [...baseFragments, ...(inputs.additionalFragments ?? [])].map(
 		(fragment) => picker.manifest(fragment),
