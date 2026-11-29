@@ -126,8 +126,8 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Memory.** PanCode keeps requirements, failed attempts and diagnoses in
   session memory, and `pancode memory` reviews the notes that outlive a
   session. [Proactive memory](docs/guide/proactive-memory.md)
-- **PanHub packs and skills.** `pancode hub` installs plugins, skills and
-  extensions, each pinned by a SHA-256 of its whole tree, with `/hub` or Alt+L in the terminal. [PanHub](hub/README.md)
+- **Hub packs and skills.** `pancode hub` installs plugins, skills and
+  extensions, each pinned by a SHA-256 of its whole tree, with `/hub` or Alt+L in the terminal. [The hub](hub/README.md)
 - **HPC and science packs.** The hub's `hpc` plugin carries an MCP server for
   node facts, software modules, Spack and Darshan I/O traces, and the
   `science-data` plugin one for dataset catalogs. `pancode hub install
@@ -175,11 +175,11 @@ documents every `pancode run` flag, exit code and JSON field.
 | --- | --- |
 | Get productive in the first hour | [Documentation map](docs/README.md) |
 | Install, connect, troubleshoot | [Installation](docs/guide/installation-and-lifecycle.md) · [Connect a model](docs/guide/configuration-and-connections.md) · [Troubleshooting](docs/guide/troubleshooting.md) |
-| Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [PanStore](docs/guide/panstore.md) · [Science packs](docs/guide/panhub.md#science-packs) |
+| Run on a cluster | [HPC clusters](docs/guide/hpc-clusters.md) · [The store](docs/guide/panstore.md) · [Science packs](docs/guide/panhub.md#science-packs) |
 | Find a command or setting | [Commands and modes](docs/guide/commands-and-modes.md) · [Configuration reference](docs/guide/configuration-reference.md) · [Environment variables](docs/guide/environment-variables.md) |
 | Script it | [Exit codes and output](docs/guide/exit-codes-and-output.md) · [Tool usage](docs/guide/tool-usage.md) |
 | Define checks or coordinate workers | [Quality policies](docs/guide/quality-policy.md) · [Fleet dispatch](docs/guide/fleet-dispatch.md) |
-| Extend PanCode | [PanHub](docs/guide/panhub.md) · [Plugins](docs/guide/plugins.md) · [Extensions](docs/guide/harness-extensions.md) · [Extension API](docs/guide/sdk.md) · [Interop](docs/guide/interop.md) |
+| Extend PanCode | [The hub](docs/guide/panhub.md) · [Plugins](docs/guide/plugins.md) · [Extensions](docs/guide/harness-extensions.md) · [Extension API](docs/guide/sdk.md) · [Interop](docs/guide/interop.md) |
 | Understand what PanCode may touch | [Sandbox and safety](docs/guide/sandbox-and-safety.md) · [Safety model](docs/architecture/safety-model.md) |
 | Learn a word | [Glossary](docs/guide/glossary.md) |
 | Explore the implementation | [Architecture](docs/architecture/architecture.md) |
