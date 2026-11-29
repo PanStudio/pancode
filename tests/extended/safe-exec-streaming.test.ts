@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+	applyWin32PythonUtf8,
+	buildSafeToolEnv,
 	createProcessGroupCleanup,
 	createRetainedStreamWindow,
 	type ProcessGroupCleanupScheduler,
@@ -914,5 +916,18 @@ describe("process group cleanup window", () => {
 		const { calls, hooks } = recordingHooks(() => true);
 		createProcessGroupCleanup({ ...hooks, graceMs: 0, scheduler }).kill();
 		deepStrictEqual(calls, ["probe:members", "signal:SIGTERM", "probe:members", "signal:SIGKILL"]);
+	});
+});
+
+describe("Windows Python UTF-8 child environment", () => {
+	it("defaults PYTHONUTF8=1 on win32 unless PYTHONUTF8 or PYTHONIOENCODING is set", () => {
+		strictEqual(buildSafeToolEnv({}, { PATH: "C:\\bin" }, undefined, "win32").PYTHONUTF8, "1");
+		strictEqual(buildSafeToolEnv({}, { PATH: "C:\\bin", PYTHONUTF8: "0" }, undefined, "win32").PYTHONUTF8, "0");
+		strictEqual(
+			buildSafeToolEnv({}, { PATH: "C:\\bin", PYTHONIOENCODING: "cp1252" }, undefined, "win32").PYTHONUTF8,
+			undefined,
+		);
+		strictEqual(applyWin32PythonUtf8({ pythonutf8: "0" }, "win32").PYTHONUTF8, undefined);
+		strictEqual(buildSafeToolEnv({}, { PATH: "/usr/bin" }, undefined, "linux").PYTHONUTF8, undefined);
 	});
 });

@@ -65,4 +65,9 @@ test("setup --next: nothing found, a key found, and a ready route; it writes not
 		settings.chat.model = "claude-sonnet-5";
 	});
 	assert.deepEqual(await nextStepLines(noServers), [...head, "       Chat uses claude / claude-sonnet-5."]);
+	assert.deepEqual(await nextStepLines(noServers, "win32"), [
+		`PanCode ${readPancodeVersion()} is installed.`,
+		"Next:  cd <your project>; pancode",
+		"       Chat uses claude / claude-sonnet-5.",
+	]);
 });

@@ -15,6 +15,7 @@ import { listExtensionEntries } from "../domains/extensions/listing.js";
 import type { LoadableExtension } from "../domains/extensions/types.js";
 import { isLoadableExtension } from "../domains/extensions/types.js";
 import { UNSANDBOXED_REASON_ARG, UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
+import { resolvePython3Command } from "../lib/programs/resolve.js";
 import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolSpec } from "./tool-spec.js";
 
@@ -80,9 +81,12 @@ function splitArgs(
 
 function commandVector(extension: LoadableExtension, tool: ExtensionCommandTool): { file: string; args: string[] } {
 	const entrypoint = resolveExtensionEntrypoint(extension.rootPath, tool.entrypoint);
-	return tool.runtime === "node"
-		? { file: process.execPath, args: ["--", entrypoint] }
-		: { file: "python3", args: ["-I", entrypoint] };
+	if (tool.runtime === "node") return { file: process.execPath, args: ["--", entrypoint] };
+	if (process.platform === "win32") {
+		const python = resolvePython3Command();
+		if (python !== null) return { file: python.file, args: [...python.prefixArgs, "-I", entrypoint] };
+	}
+	return { file: "python3", args: ["-I", entrypoint] };
 }
 
 /** Parse declarations from the exact manifest bytes included in the verified tree. */
