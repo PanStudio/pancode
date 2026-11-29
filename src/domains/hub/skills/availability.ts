@@ -7,7 +7,7 @@ import { listInstalledPlugins, pluginResourcePath, pluginSnapshotFor } from "../
 import type { Skill } from "./loader.js";
 
 export const PROJECT_SKILL_TRUST_REMEDY =
-	"The operator must review and approve project plugins with pancode config trust plugins, then run /reload hub. Do not ask for another activation choice or retry loading before trust is approved.";
+	"The operator must review and approve project plugins with /trust in the session, or pancode config trust plugins in a shell and then /reload hub. Do not ask for another activation choice or retry loading before trust is approved.";
 
 const MEMBER_SCAN_DEPTH = 4;
 const MEMBER_HEADER_BYTES = 4096;

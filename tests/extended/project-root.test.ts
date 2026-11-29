@@ -2,13 +2,19 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ensureProjectIgnore, pancodeProjectRoot } from "../../src/core/project-root.js";
+import {
+	ensureProjectIgnore,
+	pancodeProjectRoot,
+	pancodeWorkspaceRoot,
+	projectLookupDirs,
+} from "../../src/core/project-root.js";
 import { readLayeredSettings } from "../../src/core/settings-layers.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
+import { loadProjectPancodeMd } from "../../src/domains/context/pancode-md.js";
 import { loadProjectRules, selectActiveRules } from "../../src/domains/context/project-rules.js";
 import { fdIgnoreArgs, rgIgnoreArgs } from "../../src/tools/ignore-policy.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -104,15 +110,48 @@ test("the project ignore file shows Git what an operator authors and nothing els
 	strictEqual(readFileSync(join(repo, ".pancode", ".gitignore"), "utf8"), "# mine\n", "an existing file is kept");
 });
 
-test("outside a repository only the working directory counts", async (t) => {
+test("outside a repository the nearest marked folder is the project root", async (t) => {
 	const env = await isolatePancodeEnv("project-root-");
 	t.after(() => env.restore());
-	const parent = join(env.dir, "plain");
-	const child = join(parent, "child");
-	mkdirSync(child, { recursive: true });
-	mkdirSync(join(parent, ".pancode", "skills"), { recursive: true });
-	strictEqual(pancodeProjectRoot(child, "skills"), child);
-	strictEqual(pancodeProjectRoot(parent, "skills"), parent);
+	const root = join(env.dir, "classroom");
+	const cwd = join(root, "labs", "d09");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	mkdirSync(cwd, { recursive: true });
+	writeFileSync(join(root, ".pancode", "settings.yaml"), "interface:\n  exitSummary: off\n");
+	writeFileSync(join(root, "PANCODE.md"), "# Classroom\n\nClassroom guidance.\n");
+
+	strictEqual(pancodeProjectRoot(cwd, "settings.yaml"), root);
+	strictEqual(pancodeProjectRoot(cwd, "skills"), root, "a missing entry belongs at the marked folder");
+	strictEqual(pancodeWorkspaceRoot(cwd), root);
+	deepStrictEqual(
+		loadProjectPancodeMd(cwd).files.map((file) => file.path),
+		[join(root, "PANCODE.md")],
+	);
+
+	const plain = join(env.dir, "plain", "child");
+	mkdirSync(plain, { recursive: true });
+	strictEqual(pancodeWorkspaceRoot(plain), plain, "with no marker only the working directory counts");
+	deepStrictEqual(projectLookupDirs(plain), [plain]);
+});
+
+test("a marked folder others can write is passed over", { skip: process.platform === "win32" }, async (t) => {
+	const env = await isolatePancodeEnv("project-root-");
+	t.after(() => env.restore());
+	const shared = join(env.dir, "shared");
+	const cwd = join(shared, "lab");
+	mkdirSync(join(shared, ".pancode"), { recursive: true });
+	mkdirSync(cwd, { recursive: true });
+	writeFileSync(join(shared, ".pancode", "settings.yaml"), "interface:\n  exitSummary: off\n");
+	writeFileSync(join(shared, "PANCODE.md"), "# Shared\n\nShared guidance.\n");
+	chmodSync(shared, 0o777);
+
+	strictEqual(pancodeProjectRoot(cwd, "settings.yaml"), cwd);
+	deepStrictEqual(loadProjectPancodeMd(cwd).files, []);
+
+	// A qualifying folder above it still applies, and the writable one stays out of the lookup.
+	mkdirSync(join(env.dir, ".pancode"), { recursive: true });
+	deepStrictEqual(projectLookupDirs(cwd), [cwd, env.dir]);
+	strictEqual(pancodeProjectRoot(cwd, "settings.yaml"), env.dir);
 });
 
 test("a subdirectory session reads the root's settings under the root's approval", async (t) => {

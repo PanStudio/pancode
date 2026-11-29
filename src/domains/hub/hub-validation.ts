@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { parseFrontmatter } from "../agents/frontmatter.js";
@@ -12,7 +12,7 @@ import { assertAgentSpecPolicy, normalizeAgentSpec } from "../agents/spec.js";
 import { loadManifestFromRoot } from "../extensions/index.js";
 import { loadPluginMcpFile } from "../mcp/config.js";
 import { pluginResourcePath } from "../plugins/discovery.js";
-import { isHubComponentKind } from "../plugins/index.js";
+import { isHubComponentKind, projectFolderDigest } from "../plugins/index.js";
 import type { PluginCandidate, PluginManifest } from "../plugins/types.js";
 import { readHubManifest } from "./hub-packs.js";
 import { loadPromptTemplates, type PromptTemplateRoot } from "./prompts/loader.js";
@@ -652,6 +652,32 @@ function validateDeclaredComponents(
 	}
 }
 
+/**
+ * A declared project folder, when present, must hold exactly the tree its
+ * manifest pins. An installed copy never holds it, so absence is not an error.
+ */
+function validatePackProject(root: string, manifest: PluginManifest): HubValidationDiagnostic[] {
+	const project = manifest.pancode.project;
+	if (!project) return [];
+	const folder = path.join(root, project.path);
+	if (!existsSync(folder)) return [];
+	if (!lstatSync(folder).isDirectory())
+		return [
+			{ severity: "error", code: "ERR_PROJECT", message: `project ${project.path} is not a directory`, path: folder },
+		];
+	const observed = projectFolderDigest(folder);
+	return observed === project.sha256
+		? []
+		: [
+				{
+					severity: "error",
+					code: "ERR_PROJECT",
+					message: `project ${project.path} does not match its pinned sha256 (found ${observed}); run pnpm hub:pin or restore the folder`,
+					path: folder,
+				},
+			];
+}
+
 export function validateHubPack(packageRoot: string, options: HubValidationOptions = {}): HubPackValidationResult {
 	const resolved = path.resolve(packageRoot);
 	const candidate = readHubManifest(resolved);
@@ -686,6 +712,7 @@ export function validateHubPack(packageRoot: string, options: HubValidationOptio
 	const prerequisites: HubValidationPrerequisite[] = [];
 
 	validatePackExtension(resolved, packageKind, contentDiagnostics, resources);
+	contentDiagnostics.push(...validatePackProject(resolved, manifest));
 	contentDiagnostics.push(...validatePackServers(resolved, manifest));
 	const { loadedSkills, skillRootDir } = validatePackSkills(
 		resolved,

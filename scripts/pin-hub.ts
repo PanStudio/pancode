@@ -6,6 +6,7 @@ import path from "node:path";
 import { parse, stringify } from "yaml";
 import { keepFrontmatterCacheInMemory } from "../src/domains/agents/index.js";
 import { validateHubPack } from "../src/domains/hub/hub-validation.js";
+import { projectFolderDigest } from "../src/domains/plugins/integrity.js";
 import { buildPluginServers } from "./build-plugin-servers.js";
 import { generateClaudeMcpFiles, generateHubMarketplace, REMOTE_SOURCE_URL } from "./generate-hub-marketplace.js";
 import {
@@ -141,6 +142,23 @@ for (const target of packages) {
 				.slice(0, 3)
 				.join(", ")}); git does not carry them, so remove them and pin again, or the digest will not match a clean clone`,
 		);
+}
+
+// A plugin's project folder is pinned by the digest its manifest states, so the
+// pack pin covers it through plugin.json. Pinning rewrites that one value in
+// place (an author starts it as ""); --check leaves a mismatch to validation.
+if (!checkMode) {
+	for (const target of packages) {
+		const manifestFile = path.join(target.directory, "plugin.json");
+		if (!existsSync(manifestFile)) continue;
+		const text = readFileSync(manifestFile, "utf8");
+		const folder: unknown = (JSON.parse(text) as { extensions?: Record<string, { project?: { path?: unknown } }> })
+			.extensions?.["dev.pancode"]?.project?.path;
+		if (typeof folder !== "string" || !existsSync(path.join(target.directory, folder))) continue;
+		const digest = projectFolderDigest(path.join(target.directory, folder));
+		const pinned = text.replace(/("project"\s*:\s*\{[^{}]*?"sha256"\s*:\s*")[0-9a-f]*(")/u, `$1${digest}$2`);
+		if (pinned !== text) writeFileSync(manifestFile, pinned);
+	}
 }
 
 // Validate all curated packages. The first pass learns every skill the catalog
