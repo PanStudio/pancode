@@ -1115,18 +1115,6 @@ function readPlaybookFile(path: string, source: PlaybookSource): Playbook {
 	return parsePlaybook(readFileSync(path, "utf8"), path, source === "builtin" ? parsePackagedYaml : undefined);
 }
 
-/** Build only (scripts/build-preparsed-yaml.ts): parses each shipped playbook as the loaders do, so the build records it. */
-export function parseBuiltinPlaybooks(): void {
-	const dir = builtinPlaybooksDir();
-	for (const file of listDirectory(dir)) {
-		try {
-			readPlaybookFile(join(dir, file), "builtin");
-		} catch {
-			// A builtin that fails validation fails its own tests; its YAML is recorded before validation runs.
-		}
-	}
-}
-
 export function resolvePlaybookReferences(
 	playbook: Playbook,
 	source: { source: PlaybookSource; rootPath?: string },

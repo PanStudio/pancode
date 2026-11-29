@@ -9,11 +9,11 @@
  * the builtin playbooks' frontmatter. Operator and project overlays are never loaded here and always parse at
  * runtime.
  */
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PREPARSED_YAML_ASSET, preparsePackagedYaml } from "../src/core/packaged-yaml.js";
-import { parseBuiltinPlaybooks } from "../src/domains/agents/playbook.js";
+import { PREPARSED_YAML_ASSET, parsePackagedYaml, preparsePackagedYaml } from "../src/core/packaged-yaml.js";
+import { parsePlaybook } from "../src/domains/agents/playbook.js";
 import { bundledPluginCatalog } from "../src/domains/plugins/catalog.js";
 import { loadModelProfiles } from "../src/domains/providers/model-profiles.js";
 import { getCachedBaseRuleset } from "../src/domains/safety/rule-pack-loader.js";
@@ -31,7 +31,16 @@ const body = preparsePackagedYaml(() => {
 	loadModelProfiles({ userPath: join(root, "models", "operator-profiles-not-read.yaml") });
 	// The same bytes back src/core/hub-revocations.ts, whose bundled read then hits this entry too.
 	bundledPluginCatalog([]);
-	parseBuiltinPlaybooks();
+	// The same call playbook.ts readPlaybookFile makes for a builtin, so its frontmatter hits this entry.
+	const playbooks = join(root, "src", "domains", "agents", "playbooks");
+	for (const file of readdirSync(playbooks).filter((name) => name.endsWith(".md"))) {
+		const path = join(playbooks, file);
+		try {
+			parsePlaybook(readFileSync(path, "utf8"), path, parsePackagedYaml);
+		} catch {
+			// A builtin that fails validation fails its own tests; its YAML is recorded before validation runs.
+		}
+	}
 });
 mkdirSync(dirname(target), { recursive: true });
 // Written beside and renamed over, so a process starting during the build reads the old asset or the new one.
