@@ -158,15 +158,22 @@ function pancodeConfiguration(value: unknown, root: string): PancodePluginConfig
 	if (raw.project !== undefined) {
 		if (kind !== "plugin") throw new Error("only a plugin package may declare a project folder");
 		if (!isRecord(raw.project)) throw new Error("project must be an object");
-		requireKeys(raw.project, new Set(["path", "sha256"]), "project");
-		const { path: folder, sha256 } = raw.project;
+		requireKeys(raw.project, new Set(["path", "sha256", "pancode"]), "project");
+		const { path: folder, sha256, pancode } = raw.project;
 		if (typeof folder !== "string" || !isProjectFolderName(folder))
 			throw new Error("project.path must name one top-level folder of the package");
 		if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256))
 			throw new Error("project.sha256 must be a lowercase SHA-256 hex digest");
 		if (Object.values(resources).some((resource) => resource.split(/[\\/]/u)[0] === folder))
 			throw new Error("project.path must not hold a resource directory");
-		project = { path: folder, sha256 };
+		if (
+			pancode !== undefined &&
+			(typeof pancode !== "string" ||
+				path.isAbsolute(pancode) ||
+				pancode.split(/[\\/]/u).some((part) => part === ".." || part === "" || part === "."))
+		)
+			throw new Error("project.pancode must name a folder inside the project folder");
+		project = { path: folder, sha256, ...(pancode !== undefined ? { pancode } : {}) };
 	}
 	const inventory = components(raw.components, root);
 	const componentRoots: Partial<Record<PluginComponentKind, PluginResourceKind>> = {

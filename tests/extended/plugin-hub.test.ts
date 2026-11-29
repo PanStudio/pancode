@@ -208,16 +208,24 @@ describe("plugin hub lifecycle", () => {
 		equal(listInstalledPlugins(root)[0]?.version, "2.0.0");
 	});
 
-	it("hub new copies a pinned project folder, installs the plugin without it, and records the catalog ref", () => {
+	it("hub new copies a pinned project folder with its .pancode settings, installs the plugin without it, and records the catalog ref", () => {
 		const source = bundle("kit");
 		mkdirSync(path.join(source, "course", "data"), { recursive: true });
 		writeFileSync(path.join(source, "course", "data", "orders.csv"), "Order ID\nA-1\n");
+		mkdirSync(path.join(source, "course", "templates"), { recursive: true });
+		writeFileSync(path.join(source, "course", "templates", "settings.yaml"), "version: 2\n");
+		writeFileSync(path.join(source, "course", "templates", "safety.yaml"), "rules: []\n");
+		writeFileSync(path.join(source, "course", "templates", "notes.md"), "not a settings file\n");
 		const manifestFile = path.join(source, "plugin.json");
 		const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
 		manifest.extensions = {
 			"dev.pancode": {
 				manifestVersion: 1,
-				project: { path: "course", sha256: projectFolderDigest(path.join(source, "course")) },
+				project: {
+					path: "course",
+					sha256: projectFolderDigest(path.join(source, "course")),
+					pancode: "templates",
+				},
 			},
 		};
 		writeFileSync(manifestFile, JSON.stringify(manifest));
@@ -225,6 +233,9 @@ describe("plugin hub lifecycle", () => {
 		const copy = copyHubProject("plugin:kit", "class", { cwd: root });
 		const target = path.join(root, "class");
 		equal(readFileSync(path.join(target, "data", "orders.csv"), "utf8"), "Order ID\nA-1\n");
+		deepStrictEqual(copy.settings, [path.join(".pancode", "settings.yaml"), path.join(".pancode", "safety.yaml")]);
+		equal(readFileSync(path.join(target, ".pancode", "safety.yaml"), "utf8"), "rules: []\n");
+		equal(existsSync(path.join(target, ".pancode", "notes.md")), false);
 		installHubPlan(planHubInstall(resolveHubPack(copy.ref, { cwd: target }), { cwd: target, scope: "project" }));
 		equal(existsSync(path.join(target, ".pancode", "plugins", "kit", "course")), false);
 		const record = JSON.parse(readFileSync(path.join(target, ".pancode", "plugins", "state.json"), "utf8")).installed.kit;
