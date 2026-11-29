@@ -44,18 +44,32 @@ export async function nextTurn(): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
+/** Yield between preloaded files once a slice has accumulated this much elapsed time. */
+const PRELOAD_YIELD_BUDGET_MS = 4;
+
 /**
- * Load the slices in order, yielding between them. A lease closed by Ctrl+C or a signal aborts at the next slice
- * boundary with the lease's own reason, which the boot path already reads as an operator stop.
+ * Load the slices in order, yielding between them once a slice reaches the yield budget. A lease closed by Ctrl+C
+ * or a signal aborts at the next file boundary with the lease's own reason, which the boot path already reads as
+ * an operator stop.
  */
 export async function preloadStage1(signal: AbortSignal): Promise<void> {
+	// Separate the Stage 0 commit's own work from the first preload import.
+	await nextTurn();
+	signal.throwIfAborted();
+	let sliceStart = performance.now();
+	const maybeYield = async (): Promise<void> => {
+		if (performance.now() - sliceStart >= PRELOAD_YIELD_BUDGET_MS) {
+			await nextTurn();
+			sliceStart = performance.now();
+		}
+		signal.throwIfAborted();
+	};
 	// A slice is one task however many files it links: the providers slice held the loop for about 75 ms and the
 	// session slice for about 170 ms. Imported one at a time, after everything it imports, a file costs only its
-	// own link and evaluation, so a key typed during Stage 1 waits for one file instead of one slice.
+	// own link and evaluation, and sub-ms chunks batch inside the yield budget without stalling input.
 	try {
 		for (const file of MERGED.files.startsWith("pancode:") ? [] : MERGED.files.split(",")) {
-			await nextTurn();
-			signal.throwIfAborted();
+			await maybeYield();
 			await import(file.startsWith("./") ? new URL(file, import.meta.url).href : file);
 		}
 	} catch (error) {
@@ -63,9 +77,7 @@ export async function preloadStage1(signal: AbortSignal): Promise<void> {
 		// A file that will not load fails the same way in its slice below, where the boot path reports it.
 	}
 	for (const slice of SLICES) {
-		// The first turn also separates the Stage 0 commit's own work from the first slice.
-		await nextTurn();
-		signal.throwIfAborted();
+		await maybeYield();
 		await slice();
 	}
 	await nextTurn();
