@@ -134,11 +134,18 @@ export function loadProjectSafetyPolicy(cwd: string = process.cwd()): LoadedProj
 		const parsed = parseYaml(raw) as unknown;
 		return validateProjectSafetyPolicy(parsed, policyPath, hash);
 	} catch (err) {
+		// Never echo raw YAML parser source excerpts, which quote file lines into model-facing refusals.
+		const yamlErr = err as { code?: unknown; linePos?: ReadonlyArray<{ line?: unknown; col?: unknown }> };
+		const pos = yamlErr.linePos?.[0];
+		const where =
+			typeof pos?.line === "number" && typeof pos?.col === "number" ? ` at line ${pos.line}, column ${pos.col}` : "";
+		const detail =
+			typeof yamlErr.code === "string" && yamlErr.code.length > 0 ? `${yamlErr.code}${where}` : `invalid YAML${where}`;
 		return {
 			path: policyPath,
 			hash,
 			valid: false,
-			errors: [`cannot parse project safety policy: ${err instanceof Error ? err.message : String(err)}`],
+			errors: [`cannot parse project safety policy YAML (${detail})`],
 			commands: [],
 			pathPolicy: {},
 			disableDefaultPathPolicy: false,

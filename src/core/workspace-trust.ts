@@ -202,6 +202,22 @@ export function hasProjectSurfaceTrust(workspaceRoot: string, surface: ProjectTr
 }
 
 /**
+ * Whether this workspace carries a safety approval for its own canonical
+ * `.pancode/safety.yaml` at `policyPath` (any content hash, used when the file
+ * exists on disk but cannot be read). A moved, symlinked or ancestor file
+ * outside the workspace's safety root does not match.
+ */
+export function hasApprovedSafetyPolicyPath(workspaceRoot: string, policyPath: string): boolean {
+	try {
+		const root = surfaceRoot(workspaceRoot, "safety");
+		if (readRecord(root)?.surfaces.safety === undefined) return false;
+		return resolve(policyPath) === join(root, ".pancode", "safety.yaml");
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Package surfaces approve identity sets that a digest cannot be checked
  * against, so they are refused here; read them through captureProjectSurface.
  */

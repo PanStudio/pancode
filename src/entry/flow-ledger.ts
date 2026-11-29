@@ -218,7 +218,7 @@ export function createFlowLedger(deps: {
 	};
 
 	const policy = (): InformationFlowPolicy => deps.policy?.informationFlow?.() ?? EMPTY_INFORMATION_FLOW_POLICY;
-	const hasSourceRules = (): boolean => policy().rules.length > 0;
+	const hasSourceRules = (): boolean => policy().rules.length > 0 || policy().refusal !== null;
 	const current = (): FlowRestrictionSet | null => {
 		sync();
 		flush();

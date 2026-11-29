@@ -13,7 +13,11 @@ export {
 	workspaceTrustDirectory,
 } from "../../core/workspace-trust.js";
 
-import { projectSurfaceTrust, safetySurfaceTrustHash } from "../../core/workspace-trust.js";
+import {
+	hasApprovedSafetyPolicyPath,
+	projectSurfaceTrust,
+	safetySurfaceTrustHash,
+} from "../../core/workspace-trust.js";
 import type { LoadedProjectSafetyPolicy } from "./project-policy.js";
 
 /** Keep discovered provenance visible while withholding unapproved project authority. */
@@ -22,6 +26,11 @@ export function gateProjectSafetyPolicy(
 	policy: LoadedProjectSafetyPolicy,
 ): LoadedProjectSafetyPolicy {
 	if (policy.path === null) return policy;
+	// Any read failure producing hash === null (EACCES, EISDIR, size cap / readFileSync failure)
+	// fails closed when this workspace approved this canonical policy path.
+	if (policy.hash === null && hasApprovedSafetyPolicyPath(workspaceRoot, policy.path)) {
+		return { ...policy, trustVerdict: "changed" };
+	}
 	const trustVerdict =
 		policy.hash === null
 			? "untrusted"

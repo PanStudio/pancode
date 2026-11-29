@@ -97,10 +97,11 @@ function isFlowInput(value: unknown): value is InformationFlowPolicyInput {
 }
 
 /** The approved snapshot for a workspace: absent, approved by the trust record, or unavailable with the reason. */
-export function recallApprovedFlowPolicy(workspaceRoot: string): ApprovedFlowPolicyRecall {
+export function recallApprovedFlowPolicy(workspaceRoot: string, policyPath?: string): ApprovedFlowPolicyRecall {
 	const root = resolve(workspaceRoot);
 	if (!hasProjectSurfaceTrust(root, "safety")) return { kind: "absent" };
 	const file = snapshotPath(root);
+	const defaultPolicyFile = policyPath ?? join(root, ".pancode", "safety.yaml");
 	let text: string;
 	try {
 		text = readFileSync(file, "utf8");
@@ -112,7 +113,10 @@ export function recallApprovedFlowPolicy(workspaceRoot: string): ApprovedFlowPol
 	try {
 		raw = JSON.parse(text);
 	} catch {
-		return { kind: "unavailable", reason: `approved information-flow snapshot ${file} is not valid JSON` };
+		return {
+			kind: "unavailable",
+			reason: `approved information-flow snapshot ${file} is not valid JSON; edit ${defaultPolicyFile}, re-approve with pancode config trust safety, and restart`,
+		};
 	}
 	if (
 		!isRecord(raw) ||
@@ -122,7 +126,15 @@ export function recallApprovedFlowPolicy(workspaceRoot: string): ApprovedFlowPol
 		typeof raw.policyHash !== "string" ||
 		!isFlowInput(raw.informationFlow)
 	) {
-		return { kind: "unavailable", reason: `approved information-flow snapshot ${file} has an unexpected shape` };
+		const rawPolicyPath =
+			isRecord(raw) && typeof raw.policyPath === "string" && raw.policyPath.length > 0 && !/\p{Cc}/u.test(raw.policyPath)
+				? raw.policyPath
+				: defaultPolicyFile;
+		const policyFile = policyPath ?? rawPolicyPath;
+		return {
+			kind: "unavailable",
+			reason: `approved information-flow snapshot ${file} cannot be read by this build (unexpected shape); edit ${policyFile}, re-approve with pancode config trust safety, and restart`,
+		};
 	}
 	// The trust record, not this file, says what the operator approved.
 	const verdict = projectSurfaceTrust(root, "safety", safetySurfaceTrustHash(raw.policyPath, raw.policyHash));
