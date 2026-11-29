@@ -913,9 +913,9 @@ for (const event of [
 		// Codex runs its own tool loop, so write-capable work is refused until the
 		// operator marks the target trusted-unmediated, and the opt-in is sealed.
 		await rejects(bundle.contract.dispatch(writeRequest), /refused write-capable work.*trustedUnmediated: true/u);
-		const target = settings.connections[0];
-		ok(target);
-		target.trustedUnmediated = true;
+		const connection = settings.connections[0];
+		ok(connection);
+		connection.trustedUnmediated = true;
 		const run = await bundle.contract.dispatch(writeRequest);
 		const receipt = await run.finalPromise;
 		equal(receipt.safety?.permit?.trustedUnmediated, true);

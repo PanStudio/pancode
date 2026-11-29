@@ -415,12 +415,12 @@ test("footer producer follows selected runtime changes instead of picking the bu
 		providers: {
 			list: () => [
 				{
-					target: { id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
+					connection: { id: "claude", runtime: "claude-code", defaultModel: "claude-opus" },
 					runtime: { id: "claude-code" },
 					capabilities: EMPTY_CAPABILITIES,
 				},
 				{
-					target: { id: "local", runtime: "ollama", defaultModel: "qwen" },
+					connection: { id: "local", runtime: "ollama", defaultModel: "qwen" },
 					runtime: { id: "ollama" },
 					capabilities: EMPTY_CAPABILITIES,
 				},

@@ -131,37 +131,37 @@ function applyImageTransportResolution(caps: CapabilityFlags, runtimeId: string)
  */
 type ProbeCapabilityStatus = Pick<
 	ConnectionStatus,
-	"target" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
+	"connection" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
 >;
 
 export function probeCapabilitiesForModel(
 	status: ProbeCapabilityStatus,
 	wireModelId: string | null | undefined,
 ): Partial<CapabilityFlags> | null {
-	const modelId = normalizedModelId(wireModelId) ?? normalizedModelId(status.target.defaultModel);
+	const modelId = normalizedModelId(wireModelId) ?? normalizedModelId(status.connection.defaultModel);
 	if (!modelId) return null;
 	const exact = status.probeModelCapabilities?.[modelId];
 	if (exact) return exact;
 	const probeModelId = normalizedModelId(status.probeModelId);
 	if (probeModelId !== null) return probeModelId === modelId ? (status.probeCapabilities ?? null) : null;
-	const defaultModelId = normalizedModelId(status.target.defaultModel);
+	const defaultModelId = normalizedModelId(status.connection.defaultModel);
 	return defaultModelId !== null && defaultModelId === modelId ? (status.probeCapabilities ?? null) : null;
 }
 
 export function resolveModelCapabilities(
 	status: Pick<
 		ConnectionStatus,
-		"target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
+		"connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
 	>,
 	wireModelId: string | null | undefined,
 	knowledgeBase: KnowledgeBase | null,
 	options?: ResolveModelCapabilitiesOptions,
 ): CapabilityFlags {
 	const detectedReasoning = options?.detectedReasoning ?? null;
-	const modelId = normalizedModelId(wireModelId) ?? normalizedModelId(status.target.defaultModel);
-	const runtimeId = status.runtime?.id ?? status.target.runtime;
+	const modelId = normalizedModelId(wireModelId) ?? normalizedModelId(status.connection.defaultModel);
+	const runtimeId = status.runtime?.id ?? status.connection.runtime;
 	const kbHit = modelId ? (knowledgeBase?.lookup(modelId, runtimeId) ?? null) : null;
-	const override = status.target.capabilities ?? null;
+	const override = status.connection.capabilities ?? null;
 	const probe = modelId ? probeCapabilitiesForModel(status, modelId) : null;
 	// The server or the operator already answered when either carries a reasoning value.
 	const answered = probe?.reasoning !== undefined || override?.reasoning !== undefined;
@@ -169,7 +169,7 @@ export function resolveModelCapabilities(
 	if (!status.runtime) {
 		return applyImageTransportResolution(
 			applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
-			status.target.runtime,
+			status.connection.runtime,
 		);
 	}
 	const baseCapabilities = capabilitiesFromCatalogModel(
@@ -178,7 +178,7 @@ export function resolveModelCapabilities(
 	);
 	const hasModernProbeFields = status.probeCapabilities !== undefined || status.probeModelCapabilities !== undefined;
 	if (!hasModernProbeFields) {
-		if (!modelId || modelId === normalizedModelId(status.target.defaultModel)) {
+		if (!modelId || modelId === normalizedModelId(status.connection.defaultModel)) {
 			return applyImageTransportResolution(
 				applyReasoningResolution(status.capabilities, kbHit, detectedReasoning, answered),
 				status.runtime.id,

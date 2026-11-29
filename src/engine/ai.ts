@@ -65,9 +65,9 @@ export { personalizeOpenRouterModels } from "./openrouter-catalog.js";
 export { StringEnum };
 
 /** #416: keep optional Claude discovery behind the existing provider engine seam. */
-export async function listClaudeSdkModels(target: ConnectionDescriptor, ctx: ProbeContext) {
+export async function listClaudeSdkModels(connection: ConnectionDescriptor, ctx: ProbeContext) {
 	const listing = await import("./claude/sdk-models.js");
-	return listing.listClaudeSdkModels(target, ctx);
+	return listing.listClaudeSdkModels(connection, ctx);
 }
 
 /** Copilot model discovery loads the optional SDK only when a copilot-sdk target is probed. */

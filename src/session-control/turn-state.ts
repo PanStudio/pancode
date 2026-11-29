@@ -42,7 +42,7 @@ import { RunEvidenceLog } from "./run-evidence.js";
 import type { ModelRequestFacts } from "./status-types.js";
 
 export interface ChatLoopConnection {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	runtimeResolution: ResolvedRuntimeConnection;

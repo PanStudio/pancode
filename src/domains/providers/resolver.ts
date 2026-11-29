@@ -14,7 +14,7 @@ export interface ResolveModelOptions {
 }
 
 export interface ResolvedModelRef {
-	target: string;
+	connection: string;
 	model: string;
 	thinkingLevel?: ThinkingLevel;
 }
@@ -88,20 +88,22 @@ function collectCandidates(providers: ProvidersContract): CandidateRef[] {
 	for (const status of providers.list()) {
 		for (const candidate of modelCandidatesForStatus(status)) {
 			const model = candidate.id;
-			const key = `${status.target.id}/${model}`;
+			const key = `${status.connection.id}/${model}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
 			// Pi catalogs without a release date retain their existing order (#416).
-			const catalog = getCatalogModelForRuntime(status.runtime?.id ?? status.target.runtime, model) as
+			const catalog = getCatalogModelForRuntime(status.runtime?.id ?? status.connection.runtime, model) as
 				| { releaseDate?: string; release_date?: string }
 				| undefined;
 			out.push({
-				target: status.target.id,
+				target: status.connection.id,
 				model,
 				full: key,
 				dateMs: modelDateMs(candidate.createdAt) ?? modelDateMs(catalog?.releaseDate ?? catalog?.release_date),
 				chatEligible:
-					!!status.runtime && isOrchestratorEligibleRuntime(status.runtime) && status.target.capabilities?.chat !== false,
+					!!status.runtime &&
+					isOrchestratorEligibleRuntime(status.runtime) &&
+					status.connection.capabilities?.chat !== false,
 			});
 		}
 	}
@@ -174,7 +176,7 @@ function buildResult(
 		first,
 	);
 	const newest = familyMatches.length > 1 && chosen.dateMs !== null;
-	const ref: ResolvedModelRef = { target: chosen.target, model: chosen.model };
+	const ref: ResolvedModelRef = { connection: chosen.target, model: chosen.model };
 	if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
 	const result: ResolveModelResult = { ref };
 	if (candidates.length > 1) {
@@ -265,19 +267,24 @@ function resolveUnlisted(
 	const statuses = providers.list();
 	const slash = base.indexOf("/");
 	const qualifier = slash === -1 ? null : base.slice(0, slash).toLowerCase();
-	const qualified = statuses.find((status) => status.target.id.toLowerCase() === qualifier);
+	const qualified = statuses.find((status) => status.connection.id.toLowerCase() === qualifier);
 	const scoped = qualified ?? (statuses.length === 1 ? statuses[0] : undefined);
 	if (scoped) {
 		const model = qualified ? base.slice(slash + 1) : base;
 		const runtime = scoped.runtime;
 		if (!runtime?.servesUnlistedModels || model.length === 0) return null;
-		if (options.use === "chat" && (!isOrchestratorEligibleRuntime(runtime) || scoped.target.capabilities?.chat === false))
+		if (
+			options.use === "chat" &&
+			(!isOrchestratorEligibleRuntime(runtime) || scoped.connection.capabilities?.chat === false)
+		)
 			return null;
-		const ref: ResolvedModelRef = { target: scoped.target.id, model };
+		const ref: ResolvedModelRef = { connection: scoped.connection.id, model };
 		if (thinkingLevel) ref.thinkingLevel = thinkingLevel;
-		return { ref, warning: `${scoped.target.id} does not list "${model}"; sending it as typed` };
+		return { ref, warning: `${scoped.connection.id} does not list "${model}"; sending it as typed` };
 	}
-	const serving = statuses.filter((status) => status.runtime?.servesUnlistedModels).map((status) => status.target.id);
+	const serving = statuses
+		.filter((status) => status.runtime?.servesUnlistedModels)
+		.map((status) => status.connection.id);
 	const first = serving[0];
 	if (first === undefined || qualifier !== null) return null;
 	return {

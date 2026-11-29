@@ -33,9 +33,9 @@ export function renderFleetInventory(
 		rows.push(
 			`${short(node.id)}: SSH ${short(node.host)}; readiness=${snapshot?.state === "offline" ? "offline" : verdict.ok ? "ready for this project" : record ? "needs attention" : "not checked"}; checkedAt=${short(record?.checkedAt ?? "never")}; capacity=${node.maxWorkers}; declared labels=${(node.labels ?? []).slice(0, 6).map(short).join(",") || "none"}; observed CPU=${resources?.cpuCount ?? "unknown"}, RAM bytes=${resources?.totalMemoryBytes ?? "unknown"}, GPUs=${resources?.gpuCount ?? "unknown"}, VRAM bytes=${resources?.vramBytes ?? "unknown"}; OS ${short(fleetNodeSandboxSummary(record?.sandbox ?? null))}; project=${record?.project?.kind ?? "unverified"}.`,
 		);
-		for (const target of (record?.targets ?? []).slice(0, 2))
+		for (const connection of (record?.targets ?? []).slice(0, 2))
 			rows.push(
-				`  connection=${short(target.connectionId)}: network=${target.reachable}; listing access=${target.authentication ?? "unknown"}; catalog model=${target.modelAvailable}; runtime=${target.runtimeCompatible}; observed=${short(target.probedAt)}.`,
+				`  connection=${short(connection.connectionId)}: network=${connection.reachable}; listing access=${connection.authentication ?? "unknown"}; catalog model=${connection.modelAvailable}; runtime=${connection.runtimeCompatible}; observed=${short(connection.probedAt)}.`,
 			);
 	}
 	if (nodes.length > 8) rows.push(`${nodes.length - 8} more nodes omitted; fleet nodes list shows all.`);

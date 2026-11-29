@@ -30,9 +30,9 @@ const anthropicRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	credentialsEnvVar: "ANTHROPIC_API_KEY",
 	defaultCapabilities,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null) {
 		return synthesizeAnthropicMessagesModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

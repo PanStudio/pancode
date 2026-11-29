@@ -72,14 +72,14 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 	const aliased = aliasedRuntime(name);
 	if (aliased?.decisionAlias !== undefined) {
 		const { defaultModel, profile } = aliased.decisionAlias;
-		const target = settings.connections.find((entry) => entry.runtime === aliased.id);
+		const connection = settings.connections.find((entry) => entry.runtime === aliased.id);
 		const engine: EngineSettings = {
 			kind: "systemone",
-			connection: target?.id ?? name,
-			model: target?.defaultModel ?? defaultModel,
+			connection: connection?.id ?? name,
+			model: connection?.defaultModel ?? defaultModel,
 			profile,
 		};
-		return target !== undefined
+		return connection !== undefined
 			? { kind: "engine", name, engine }
 			: { kind: "engine", name, engine, impliedTarget: { id: name, runtime: aliased.id } };
 	}
@@ -99,14 +99,16 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 		}
 		return { kind: "engine", name, engine: { kind: "llm", connection: target, model } };
 	}
-	const target = settings.connections.find((entry) => entry.id === name);
-	if (target === undefined) {
+	const connection = settings.connections.find((entry) => entry.id === name);
+	if (connection === undefined) {
 		return { kind: "unavailable", name, problem: `'${name}' is not a known route, engine or connection` };
 	}
 	return {
 		kind: "engine",
 		name,
-		engine: runtimeDecides(target.runtime) ? { kind: "systemone", connection: name } : { kind: "llm", connection: name },
+		engine: runtimeDecides(connection.runtime)
+			? { kind: "systemone", connection: name }
+			: { kind: "llm", connection: name },
 	};
 }
 
@@ -116,12 +118,12 @@ export function effectiveSystemOne(
 	use: SystemOneUse | undefined = settings.systemOne.use,
 ): Readonly<PancodeSettings> {
 	const engines = { ...settings.systemOne.engines };
-	const targets = [...settings.connections];
+	const connections = [...settings.connections];
 	for (const name of routeNames(use)) {
 		const resolved = resolveChoice(settings, name);
 		if (resolved.kind !== "engine") continue;
 		engines[resolved.name] = resolved.engine;
-		if (resolved.impliedTarget !== undefined) targets.push(resolved.impliedTarget);
+		if (resolved.impliedTarget !== undefined) connections.push(resolved.impliedTarget);
 	}
-	return { ...settings, connections: targets, systemOne: { ...settings.systemOne, engines } };
+	return { ...settings, connections: connections, systemOne: { ...settings.systemOne, engines } };
 }

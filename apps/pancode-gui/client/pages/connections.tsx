@@ -35,7 +35,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 		{ id } = selection;
 	// With no project open the page shows the user's own connections; a project layers its overrides on them.
 	const resolved = !selection.workspaces.isPending && !selection.missing;
-	const targets = useQuery({
+	const connections = useQuery({
 		...connectionsQuery(client, id),
 		meta: { errorSurface: "inline" },
 		enabled: resolved && view === "connections",
@@ -92,17 +92,17 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 						Check a connection to read its current availability and model list. A listed model alone does not confirm
 						reachability.
 					</p>
-					{targets.isPending && resolved && <p>Reading connections…</p>}
-					{targets.error && (
+					{connections.isPending && resolved && <p>Reading connections…</p>}
+					{connections.error && (
 						<div className="settings-refresh" role="alert">
-							<span>{targets.error.message}</span>
-							<button type="button" onClick={() => void targets.refetch()}>
+							<span>{connections.error.message}</span>
+							<button type="button" onClick={() => void connections.refetch()}>
 								Retry connections
 							</button>
 						</div>
 					)}
-					{targets.data?.truncated && <PanelEmpty>{emptyState.bounded("connections", "Later")}</PanelEmpty>}
-					{targets.data && !targets.data.connections.length && (
+					{connections.data?.truncated && <PanelEmpty>{emptyState.bounded("connections", "Later")}</PanelEmpty>}
+					{connections.data && !connections.data.connections.length && (
 						<PanelEmpty>No model connection is configured yet. Add a connection to start a conversation.</PanelEmpty>
 					)}
 					<ConnectionSetup />
@@ -134,29 +134,29 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 						</section>
 					)}
 					<div className="config-entries">
-						{targets.data?.connections.map((target) => (
-							<article className="trace-panel connection-card" key={target.id} aria-label={target.id}>
-								<h2>{target.id}</h2>
+						{connections.data?.connections.map((connection) => (
+							<article className="trace-panel connection-card" key={connection.id} aria-label={connection.id}>
+								<h2>{connection.id}</h2>
 								<p>
-									{target.runtime} · {target.tier}
+									{connection.runtime} · {connection.tier}
 								</p>
 								<p className="panel-marks">
-									<StatusMark {...connectionAvailability(target)} />
-									<span>Health {humanizeKey(target.health).toLowerCase()}</span>
+									<StatusMark {...connectionAvailability(connection)} />
+									<span>Health {humanizeKey(connection.health).toLowerCase()}</span>
 								</p>
-								<p className="config-path">{connectionEndpoint(target)}</p>
+								<p className="config-path">{connectionEndpoint(connection)}</p>
 								<dl className="connection-card__model">
 									<dt>Default model</dt>
-									<dd>{target.defaultModel ?? "Not reported"}</dd>
+									<dd>{connection.defaultModel ?? "Not reported"}</dd>
 								</dl>
 								<details>
 									<summary>
-										Known models · {target.models.length}
-										{target.modelsTruncated ? "+" : ""}
+										Known models · {connection.models.length}
+										{connection.modelsTruncated ? "+" : ""}
 									</summary>
-									{target.models.length ? (
+									{connection.models.length ? (
 										<ul>
-											{target.models.map((model) => (
+											{connection.models.map((model) => (
 												<li key={model}>{model}</li>
 											))}
 										</ul>
@@ -164,19 +164,19 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 										<PanelEmpty>{emptyState.emptyStore("model", "for this connection")}</PanelEmpty>
 									)}
 								</details>
-								<ConnectionSetup connectionId={target.id} />
+								<ConnectionSetup connectionId={connection.id} />
 								<div className="actions connection-card__actions">
 									<button
 										type="button"
 										disabled={busy}
-										onClick={() => tracking.start({ workspaceId: id, resourceId: target.id, action: "probe" })}
+										onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "probe" })}
 									>
 										Check connection
 									</button>
 									<button
 										type="button"
 										disabled={busy}
-										onClick={() => tracking.start({ workspaceId: id, resourceId: target.id, action: "use" })}
+										onClick={() => tracking.start({ workspaceId: id, resourceId: connection.id, action: "use" })}
 									>
 										Use for chat &amp; fleet
 									</button>
@@ -191,10 +191,10 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 											onClick={() => {
 												if (
 													window.confirm(
-														`Sign out of ${target.id}? PanCode removes the credential it stored for this connection. The connection stays configured.`,
+														`Sign out of ${connection.id}? PanCode removes the credential it stored for this connection. The connection stays configured.`,
 													)
 												)
-													tracking.start({ workspaceId: id, resourceId: target.id, action: "signout" });
+													tracking.start({ workspaceId: id, resourceId: connection.id, action: "signout" });
 											}}
 										>
 											Sign out
@@ -203,8 +203,8 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 											type="button"
 											disabled={busy}
 											onClick={() => {
-												if (window.confirm(`Remove connection ${target.id} and its routing references from user settings?`))
-													tracking.start({ workspaceId: id, resourceId: target.id, action: "remove" });
+												if (window.confirm(`Remove connection ${connection.id} and its routing references from user settings?`))
+													tracking.start({ workspaceId: id, resourceId: connection.id, action: "remove" });
 											}}
 										>
 											Remove connection

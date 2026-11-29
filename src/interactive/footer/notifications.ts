@@ -80,8 +80,8 @@ const DEFAULT_ERROR_TTL_MS = 180_000;
 /** Later work never takes a notice off the footer sooner than this after it appeared. */
 const NOTICE_READING_FLOOR_MS = 8_000;
 /** Key of the notice confirming one applied route, which says something only while that route is the session's. */
-export function routeAppliedNoticeKey(target: string | null | undefined, model: string | null | undefined): string {
-	return `route-applied:${target ?? ""}/${model ?? ""}`;
+export function routeAppliedNoticeKey(connection: string | null | undefined, model: string | null | undefined): string {
+	return `route-applied:${connection ?? ""}/${model ?? ""}`;
 }
 
 /**

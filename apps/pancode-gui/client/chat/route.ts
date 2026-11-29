@@ -10,7 +10,7 @@ import type { StatusTone } from "../design/status.js";
 import type { HealthSummary } from "./health.js";
 
 export interface RouteSettings {
-	readonly target: string | null;
+	readonly connection: string | null;
 	readonly model: string | null;
 	readonly thinking: string;
 }
@@ -44,13 +44,13 @@ export function routeFacts(
 		const model = config.options.find((row) => row.id === "model")?.currentValue;
 		modelReported = model !== undefined;
 		settings = {
-			target: config.connection !== undefined ? config.connection : (settings?.target ?? null),
+			connection: config.connection !== undefined ? config.connection : (settings?.connection ?? null),
 			model: model ?? null,
 			thinking: config.options.find((row) => row.id === "thinkingLevel")?.currentValue ?? "not reported",
 		};
 	}
-	const target = settings?.target ?? null;
-	const provider = health.providers.find((row) => row.key === target);
+	const connection = settings?.connection ?? null;
+	const provider = health.providers.find((row) => row.key === connection);
 	const tone = provider?.tone ?? "unverified";
 	const healthText = provider
 		? `Connection ${provider.key}: ${sentenceEnd(provider.detail ?? provider.label)}`
@@ -66,14 +66,14 @@ export function routeFacts(
 	return {
 		...(config ? { config } : {}),
 		tone,
-		text: `${settings.target ?? "automatic routing"} · ${modelReported ? (settings.model ?? "default model") : "model not reported"}`,
+		text: `${settings.connection ?? "automatic routing"} · ${modelReported ? (settings.model ?? "default model") : "model not reported"}`,
 		model: modelReported
 			? (config?.options.find((row) => row.id === "model")?.options.find((row) => row.value === settings.model)?.name ??
 				settings.model ??
 				"Default model")
 			: "Model not reported",
 		...(settings.thinking === "not reported" ? {} : { thinking: settings.thinking }),
-		title: `Connection: ${settings.target ?? "automatic"}. Model: ${modelReported ? (settings.model ?? "configured default") : "not reported"}. Thinking: ${settings.thinking}. ${healthText}`,
+		title: `Connection: ${settings.connection ?? "automatic"}. Model: ${modelReported ? (settings.model ?? "configured default") : "not reported"}. Thinking: ${settings.thinking}. ${healthText}`,
 		spoken: `Thinking ${settings.thinking}. ${healthText}`,
 	};
 }

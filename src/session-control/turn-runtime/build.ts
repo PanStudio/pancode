@@ -29,35 +29,38 @@ import { createStallWatchdog } from "./watchdog.js";
 export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean }): AgentRuntime | null {
 	const { deps, state, persistence } = rt;
 
-	const target = rt.readTarget();
-	if (!target) return null;
-	const targetSettings = JSON.stringify(target.target);
+	const connection = rt.readTarget();
+	if (!connection) return null;
+	const targetSettings = JSON.stringify(connection.connection);
 	const sameTargetSettings = rt.runtimeTargetSettings === targetSettings;
 	// Preflight and the wire budget share the session's effective settings,
 	// including overrides that never reach the saved providers snapshot.
 	setGlobalDefaultMaxOutputTokens(deps.getSettings().chat.maxOutputTokens);
-	if (!deps.knownTargets().has(target.target.id)) {
+	if (!deps.knownTargets().has(connection.connection.id)) {
 		throw new TurnAdmissionError(
-			`[PanCode] orchestrator connection=${target.target.id} unknown. Run \`pancode connections\` to see configured connections.`,
+			`[PanCode] orchestrator connection=${connection.connection.id} unknown. Run \`pancode connections\` to see configured connections.`,
 			"connection-unknown",
 		);
 	}
-	const requestedThinkingLevel = target.runtimeResolution.requestedThinkingLevel;
-	persistence.appendThinkingLevelChangeEntry(requestedThinkingLevel, target.runtimeResolution.effectiveThinkingLevel);
+	const requestedThinkingLevel = connection.runtimeResolution.requestedThinkingLevel;
+	persistence.appendThinkingLevelChangeEntry(
+		requestedThinkingLevel,
+		connection.runtimeResolution.effectiveThinkingLevel,
+	);
 	if (
 		state.runtime &&
-		state.runtime.connectionId === target.target.id &&
-		state.runtime.runtimeId === target.runtime.id &&
+		state.runtime.connectionId === connection.connection.id &&
+		state.runtime.runtimeId === connection.runtime.id &&
 		sameTargetSettings &&
-		state.runtime.wireModelId === target.wireModelId
+		state.runtime.wireModelId === connection.wireModelId
 	) {
 		// Same target+runtime+model. Settings may still have moved
 		// thinkingLevel since the last call (the user invoked /thinking
 		// or Shift+Tab); reconcile the clamped level so the next prompt
 		// dispatches under the current intent without forcing a rebuild.
-		rt.ensureReasoningProbe(target);
+		rt.ensureReasoningProbe(connection);
 		const runtimeResolution = refineRuntimeConnectionWithModelHints(
-			target.runtimeResolution,
+			connection.runtimeResolution,
 			state.runtime.agent.state.model,
 			deps.providers.knowledgeBase,
 		);
@@ -83,25 +86,25 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 	// freed, never evicting protected models.
 	if (
 		state.runtime &&
-		state.runtime.connectionId === target.target.id &&
-		state.runtime.runtimeId === target.runtime.id &&
+		state.runtime.connectionId === connection.connection.id &&
+		state.runtime.runtimeId === connection.runtime.id &&
 		sameTargetSettings &&
-		state.runtime.wireModelId !== target.wireModelId
+		state.runtime.wireModelId !== connection.wireModelId
 	) {
-		const nextModel = rt.synthesizeModel(target);
+		const nextModel = rt.synthesizeModel(connection);
 		state.runtime.agent.state.model = nextModel;
-		state.runtime.wireModelId = target.wireModelId;
-		const effectiveThinkingLevel = target.runtimeResolution.effectiveThinkingLevel;
+		state.runtime.wireModelId = connection.wireModelId;
+		const effectiveThinkingLevel = connection.runtimeResolution.effectiveThinkingLevel;
 		state.runtime.agent.state.thinkingLevel = effectiveThinkingLevel;
-		state.runtime.runtimeResolution = target.runtimeResolution;
-		if (!options?.silent) rt.emitThinkingClampNotice(target.runtimeResolution);
-		persistence.appendModelChangeEntry(target);
-		rt.ensureReasoningProbe(target);
+		state.runtime.runtimeResolution = connection.runtimeResolution;
+		if (!options?.silent) rt.emitThinkingClampNotice(connection.runtimeResolution);
+		persistence.appendModelChangeEntry(connection);
+		rt.ensureReasoningProbe(connection);
 		return state.runtime;
 	}
 
-	const model = rt.synthesizeModel(target);
-	const initialThinkingLevel = target.runtimeResolution.effectiveThinkingLevel;
+	const model = rt.synthesizeModel(connection);
+	const initialThinkingLevel = connection.runtimeResolution.effectiveThinkingLevel;
 	const tools: ReturnType<typeof resolveAgentTools> = [];
 	// Seed the system prompt with the fallback identity text. The first
 	// submit replaces it with the compiled session prompt; the fallback
@@ -115,7 +118,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		rt.cleanupSessionResources(state.runtime.agent.sessionId);
 	}
 	return buildAgentRuntime(rt, {
-		target,
+		connection,
 		model,
 		initialThinkingLevel,
 		tools,
@@ -128,7 +131,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 
 /** What ensureRuntime settled before it builds a new agent for the selected route. */
 interface AgentBuildInputs {
-	readonly target: ChatLoopConnection;
+	readonly connection: ChatLoopConnection;
 	readonly model: EngineModel;
 	readonly initialThinkingLevel: ChatLoopConnection["runtimeResolution"]["effectiveThinkingLevel"];
 	readonly tools: ReturnType<typeof resolveAgentTools>;
@@ -140,9 +143,10 @@ interface AgentBuildInputs {
 
 function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): AgentRuntime | null {
 	const { deps, state, persistence } = rt;
-	const { target, model, initialThinkingLevel, tools, priorMessages, targetSettings, hadPriorRuntime, options } = inputs;
+	const { connection, model, initialThinkingLevel, tools, priorMessages, targetSettings, hadPriorRuntime, options } =
+		inputs;
 
-	const gatewaySessionId = target.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
+	const gatewaySessionId = connection.runtime.id === "litellm" ? deps.sessionId?.() : undefined;
 	const scope: AgentBuildScope = {
 		rt,
 		modelCall: undefined,
@@ -240,12 +244,12 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	// model this agent was originally built with.
 	const localRuntime: AgentRuntime = {
 		agent: handle.agent,
-		connectionId: target.target.id,
-		runtimeId: target.runtime.id,
-		wireModelId: target.wireModelId,
-		runtimeResolution: target.runtimeResolution,
+		connectionId: connection.connection.id,
+		runtimeId: connection.runtime.id,
+		wireModelId: connection.wireModelId,
+		runtimeResolution: connection.runtimeResolution,
 	};
-	if (!options?.silent) rt.emitThinkingClampNotice(target.runtimeResolution);
+	if (!options?.silent) rt.emitThinkingClampNotice(connection.runtimeResolution);
 
 	// The stall watchdog measures idle from here.
 	scope.lastActivityAt = performance.now();
@@ -274,7 +278,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	// target or runtime id). On the initial build, the session header's
 	// `meta.model` (written by `session.create()` in submit()) captures
 	// the first model and a marker would be redundant.
-	if (hadPriorRuntime) persistence.appendModelChangeEntry(target);
-	rt.ensureReasoningProbe(target);
+	if (hadPriorRuntime) persistence.appendModelChangeEntry(connection);
+	rt.ensureReasoningProbe(connection);
 	return state.runtime;
 }

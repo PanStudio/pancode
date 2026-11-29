@@ -273,7 +273,7 @@ test("the economy reads the report's own displays: estimates labelled, unknown n
 		total: quantities,
 		fees: [fee],
 		cash: { currencies: [], unknownCount: 2, display: "unknown" },
-		groups: { role: [], model: [], target: [], pool: [{ ...quantities, key: "team", periods: [] }] },
+		groups: { role: [], model: [], connection: [], pool: [{ ...quantities, key: "team", periods: [] }] },
 		references: [
 			{ referenceRowId: "openai/gpt-6-luna", asOf: "2026-09-01", basis: "served-model", contributions: 2 },
 			{ referenceRowId: "openai/gpt-6-luna", asOf: "2026-09-01", basis: "requested-model", contributions: 1 },

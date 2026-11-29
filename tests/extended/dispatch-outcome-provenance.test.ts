@@ -41,25 +41,25 @@ describe("resolveEffectivePricing", () => {
 			connections: [{ id: "proxy", runtime: "litellm", pricing: "free" }],
 		});
 		deepStrictEqual(issues, []);
-		const target = settings.connections[0];
-		ok(target);
-		strictEqual(target.pricing, "free");
+		const connection = settings.connections[0];
+		ok(connection);
+		strictEqual(connection.pricing, "free");
 		for (const modelId of ["dynamo/qwopus3.8-27b-flash@q5_k_m", "another-model"]) {
-			const pricing = resolveEffectivePricing(target, litellm, modelId);
+			const pricing = resolveEffectivePricing(connection, litellm, modelId);
 			deepStrictEqual(pricing, {
 				rates: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				pricedBy: "free",
 				freeRule: "declared",
 			});
-			deepStrictEqual(litellm.synthesizeModel(target, modelId, null).cost, pricing.rates);
+			deepStrictEqual(litellm.synthesizeModel(connection, modelId, null).cost, pricing.rates);
 		}
 	});
 
 	it("leaves an undeclared proxy unknown and honors explicit rates", () => {
-		const target = { id: "proxy", runtime: "litellm" };
+		const connection = { id: "proxy", runtime: "litellm" };
 		const modelId = "dynamo/qwopus3.8-27b-flash@q5_k_m";
-		deepStrictEqual(resolveEffectivePricing(target, litellm, modelId), { rates: null, pricedBy: "none" });
-		const priced = { ...target, pricing: { input: 1, output: 2 } };
+		deepStrictEqual(resolveEffectivePricing(connection, litellm, modelId), { rates: null, pricedBy: "none" });
+		const priced = { ...connection, pricing: { input: 1, output: 2 } };
 		const pricing = resolveEffectivePricing(priced, litellm, modelId);
 		deepStrictEqual(pricing, {
 			rates: { input: 1, output: 2, cacheRead: 1, cacheWrite: 0 },
@@ -69,13 +69,16 @@ describe("resolveEffectivePricing", () => {
 	});
 
 	it("prices an unpriced local-native runtime as free and leaves an unpriced proxy unknown", () => {
-		const target = (runtime: string) => ({ id: "t", runtime, defaultModel: "qwen" });
-		const local = resolveEffectivePricing(target("lmstudio"), { id: "lmstudio", tier: "local-native" }, "qwen");
+		const connection = (runtime: string) => ({ id: "t", runtime, defaultModel: "qwen" });
+		const local = resolveEffectivePricing(connection("lmstudio"), { id: "lmstudio", tier: "local-native" }, "qwen");
 		strictEqual(local.pricedBy, "free");
 		strictEqual(local.freeRule, "local-native");
 		deepStrictEqual(local.rates, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-		strictEqual(resolveEffectivePricing(target("litellm"), { id: "litellm", tier: "protocol" }, "qwen").pricedBy, "none");
-		const priced = { ...target("litellm"), pricing: { input: 1, output: 2 } };
+		strictEqual(
+			resolveEffectivePricing(connection("litellm"), { id: "litellm", tier: "protocol" }, "qwen").pricedBy,
+			"none",
+		);
+		const priced = { ...connection("litellm"), pricing: { input: 1, output: 2 } };
 		strictEqual(
 			resolveEffectivePricing(priced, { id: "litellm", tier: "protocol" }, "qwen").pricedBy,
 			"connection-rates",
@@ -102,14 +105,18 @@ describe("resolveEffectivePricing", () => {
 	});
 
 	it("leaves an all-zero catalog row unknown on a paid cloud route instead of a catalog $0", () => {
-		const target = { id: "inception", runtime: "inception" };
+		const connection = { id: "inception", runtime: "inception" };
 		for (const model of ["mercury-3", "mercury-decide"])
-			strictEqual(resolveEffectivePricing(target, inception, model).pricedBy, "catalog");
+			strictEqual(resolveEffectivePricing(connection, inception, model).pricedBy, "catalog");
 		const openrouter = { id: "openrouter", tier: "cloud" } as const;
 		strictEqual(resolveEffectivePricing({ id: "or", runtime: "openrouter" }, openrouter, "auto").pricedBy, "none");
 		const free = resolveEffectivePricing({ id: "or", runtime: "openrouter" }, openrouter, "google/gemma-4-31b-it:free");
 		deepStrictEqual([free.pricedBy, free.rates?.input, free.rates?.output], ["catalog", 0, 0]);
-		const declared = resolveEffectivePricing({ ...target, pricing: { input: 0.25, output: 1 } }, inception, "mercury-3");
+		const declared = resolveEffectivePricing(
+			{ ...connection, pricing: { input: 0.25, output: 1 } },
+			inception,
+			"mercury-3",
+		);
 		strictEqual(declared.pricedBy, "connection-rates");
 	});
 });

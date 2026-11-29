@@ -46,8 +46,8 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		const listingProbe = litellm.probe;
 		ok(listingProbe);
 		if (mode === "isolated")
-			litellm.probe = async (target, ctx) => ({
-				...(await listingProbe.call(litellm, target, ctx)),
+			litellm.probe = async (connection, ctx) => ({
+				...(await listingProbe.call(litellm, connection, ctx)),
 				modelRates: { [fixture.modelId]: catalogRow },
 			});
 		const settings = structuredClone(DEFAULT_SETTINGS);
@@ -56,9 +56,9 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 		settings.fleet.default.model = fixture.modelId;
 		const context = dispatchStubContext({ settings });
 		const providers = createProvidersBundle(context);
-		const target = settings.connections[0];
-		ok(target);
-		providers.contract.auth.setRuntimeOverrideForConnection(target, litellm, "fixture");
+		const connection = settings.connections[0];
+		ok(connection);
+		providers.contract.auth.setRuntimeOverrideForConnection(connection, litellm, "fixture");
 		const specs: WorkerSpec[] = [];
 		const bundle = makeDispatchBundle(
 			{
@@ -108,7 +108,7 @@ for (const mode of ["isolated", "fork", "splice"] as const) {
 			deepStrictEqual(spec.catalogRow, mode === "isolated" ? catalogRow : undefined);
 			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).catalogRow, spec.catalogRow);
 			// Main forgets the row before the worker runs: the worker prices from its spec alone.
-			if (mode === "isolated") recordConnectionModelSnapshot(target, [fixture.modelId]);
+			if (mode === "isolated") recordConnectionModelSnapshot(connection, [fixture.modelId]);
 			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).contextSeed, spec.contextSeed);
 			ok(spec.telemetryContext?.runId);
 			deepStrictEqual(parseWorkerSpec(JSON.parse(JSON.stringify(spec))).telemetryContext, spec.telemetryContext);

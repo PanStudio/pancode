@@ -102,25 +102,25 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				return [...fleet, ...external];
 			},
 			connections: async () =>
-				deps.providers.list().map(({ target, reason }) => ({
-					id: target.id,
-					value: target.id,
-					label: target.id,
+				deps.providers.list().map(({ connection, reason }) => ({
+					id: connection.id,
+					value: connection.id,
+					label: connection.id,
 					description: reason,
 				})),
 			models: async () =>
-				deps.providers.list().flatMap(({ target, discoveredModels, discoveredModelLabels }) =>
+				deps.providers.list().flatMap(({ connection, discoveredModels, discoveredModelLabels }) =>
 					[
 						...new Set([
-							...(target.defaultModel ? [target.defaultModel] : []),
-							...(target.wireModels ?? []),
+							...(connection.defaultModel ? [connection.defaultModel] : []),
+							...(connection.wireModels ?? []),
 							...discoveredModels,
 						]),
 					].map((model) => ({
-						id: `${target.id}/${model}`,
+						id: `${connection.id}/${model}`,
 						value: model,
 						label: discoveredModelLabels?.[model] ?? model,
-						description: target.id,
+						description: connection.id,
 					})),
 				),
 			// Runs per keystroke while `/skill <name>` is typed. It only names skills, so

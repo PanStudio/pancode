@@ -28,7 +28,7 @@ export interface AnthropicCompatSpec {
 }
 
 export interface AnthropicCompatSynthesisInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -38,7 +38,7 @@ export interface AnthropicCompatSynthesisInput {
 
 function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): Model<Api> {
 	return synthLocalModel({
-		target: input.target,
+		connection: input.connection,
 		wireModelId: input.wireModelId,
 		kb: input.kb,
 		defaultCapabilities: input.defaultCapabilities,
@@ -51,10 +51,10 @@ function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): M
 export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDescriptor {
 	const messagesPath = spec.messagesPath ?? "/v1/messages";
 	const modelsPath = spec.modelsPath ?? "/v1/models";
-	const headers = (target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
+	const headers = (connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
 		"anthropic-version": "2023-06-01",
 		...(ctx.authToken ? { "x-api-key": ctx.authToken } : {}),
-		...target.auth?.headers,
+		...connection.auth?.headers,
 	});
 	return {
 		id: spec.id,
@@ -65,19 +65,19 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		auth: spec.auth,
 		defaultCapabilities: spec.defaultCapabilities,
 		...(spec.hidden === true ? { hidden: true } : {}),
-		async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-			const base = connectionBaseUrl(target);
+		async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+			const base = connectionBaseUrl(connection);
 			if (!base) return { ok: false, error: "connection has no url" };
-			return probeUrl(`${base}${messagesPath}`, ctx, "HEAD", headers(target, ctx));
+			return probeUrl(`${base}${messagesPath}`, ctx, "HEAD", headers(connection, ctx));
 		},
-		async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-			const base = connectionBaseUrl(target);
+		async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+			const base = connectionBaseUrl(connection);
 			if (!base) return [];
-			return probeOpenAIModels(base, ctx, modelsPath, headers(target, ctx));
+			return probeOpenAIModels(base, ctx, modelsPath, headers(connection, ctx));
 		},
-		synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 			return synthesizeAnthropicCompatModel({
-				target,
+				connection,
 				wireModelId,
 				kb,
 				defaultCapabilities: spec.defaultCapabilities,

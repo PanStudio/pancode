@@ -50,14 +50,14 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewNode(req).node);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
-			const targets = readWorkerConnections(settings);
-			const target = resolveDispatchConnection(
+			const connections = readWorkerConnections(settings);
+			const connection = resolveDispatchConnection(
 				req,
 				recipe,
-				targets.workerDefault,
-				targets.workerProfiles,
-				targets.agentBindings,
-				targets.targetOrder,
+				connections.workerDefault,
+				connections.workerProfiles,
+				connections.agentBindings,
+				connections.targetOrder,
 				providers,
 			);
 			return placedInWorktree(
@@ -66,7 +66,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 					recipe,
 					spec: normalizeAgentSpec(recipe),
 					pathScope,
-					target,
+					connection,
 					settings,
 					placement: previewNode(req),
 					checkoutRoot,

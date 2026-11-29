@@ -419,13 +419,13 @@ export function useConnectionInSettings(
 ): { workerConnectionId: string; roles: ConnectionSelectionRole[]; changedRoles: ConnectionSelectionRole[] } | null {
 	const refusal = unusedSharedModelReason(connectionId, options);
 	if (refusal !== null) throw new ConnectionUseRefusal(refusal);
-	const target = settings.connections.find((entry) => entry.id === connectionId);
-	if (!target) return null;
+	const connection = settings.connections.find((entry) => entry.id === connectionId);
+	if (!connection) return null;
 	// A worker target of its own is the split topology; its model defaults to that node's own default.
 	const workerTarget =
-		options.workerConnectionId !== undefined && options.workerConnectionId !== target.id
+		options.workerConnectionId !== undefined && options.workerConnectionId !== connection.id
 			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
-			: target;
+			: connection;
 	if (!workerTarget) return null;
 	const scoped =
 		options.orchestratorModel !== undefined ||
@@ -437,15 +437,15 @@ export function useConnectionInSettings(
 	if (!scoped || options.workerModel !== undefined || options.workerConnectionId !== undefined) roles.push("fleet");
 	if (options.backgroundModel !== undefined) roles.push("memory");
 	const changedRoles: ConnectionSelectionRole[] = [];
-	const sharedModel = options.model ?? target.defaultModel ?? null;
+	const sharedModel = options.model ?? connection.defaultModel ?? null;
 	for (const role of roles) {
 		const current = role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
-		const nextTarget = role === "fleet" ? workerTarget.id : target.id;
+		const nextTarget = role === "fleet" ? workerTarget.id : connection.id;
 		const nextModel =
 			role === "chat"
 				? (options.orchestratorModel ?? sharedModel)
 				: role === "fleet"
-					? (options.workerModel ?? (workerTarget === target ? sharedModel : (workerTarget.defaultModel ?? null)))
+					? (options.workerModel ?? (workerTarget === connection ? sharedModel : (workerTarget.defaultModel ?? null)))
 					: (options.backgroundModel ?? null);
 		if (current.connection !== nextTarget || current.model !== nextModel) changedRoles.push(role);
 		current.connection = nextTarget;
@@ -487,12 +487,12 @@ export function setFleetProfileInSettings(
 	connectionId: string,
 	options: { model?: string; thinkingLevel?: ThinkingLevel } = {},
 ): boolean {
-	const target = settings.connections.find((entry) => entry.id === connectionId);
-	if (!target) return false;
+	const connection = settings.connections.find((entry) => entry.id === connectionId);
+	if (!connection) return false;
 	const existing = settings.fleet.profiles[name];
 	settings.fleet.profiles[name] = {
-		connection: target.id,
-		model: options.model ?? target.defaultModel ?? null,
+		connection: connection.id,
+		model: options.model ?? connection.defaultModel ?? null,
 		thinkingLevel: options.thinkingLevel ?? existing?.thinkingLevel ?? "off",
 	};
 	return true;

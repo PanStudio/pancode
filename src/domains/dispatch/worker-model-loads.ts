@@ -20,7 +20,7 @@ import type { ConnectionDescriptor, RuntimeDescriptor } from "../providers/index
 import type { RunNodeIdentity } from "./types.js";
 
 export interface WorkerModelLoadRoute {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	node: RunNodeIdentity;
@@ -34,11 +34,11 @@ export interface WorkerModelLoadRoute {
  * to this host.
  */
 export function adoptWorkerModelLoad(load: WorkerModelLoad, route: WorkerModelLoadRoute): boolean {
-	if (load.connectionId !== route.target.id || load.modelId !== route.wireModelId) return false;
+	if (load.connectionId !== route.connection.id || load.modelId !== route.wireModelId) return false;
 	let baseUrl: string | undefined;
 	let headers: Record<string, string> = {};
 	try {
-		const model = route.runtime.synthesizeModel(route.target, route.wireModelId, null);
+		const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, null);
 		baseUrl = model.baseUrl;
 		headers = { ...(model.headers ?? {}) };
 	} catch {

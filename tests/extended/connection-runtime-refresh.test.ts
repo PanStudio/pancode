@@ -22,7 +22,7 @@ test("editing a selected target refreshes the next request and retains portable 
 	settings.chat.prewarm = false;
 	settings.chat.retry.baseDelayMs = 1;
 	settings.chat.retry.maxDelayMs = 1;
-	const target: ConnectionDescriptor = {
+	const connection: ConnectionDescriptor = {
 		id: "gateway",
 		runtime: "litellm",
 		url: first.url,
@@ -31,14 +31,14 @@ test("editing a selected target refreshes the next request and retains portable 
 	};
 	const authTargets: string[] = [];
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => litellm,
 		getDetectedReasoning: () => false,
 		list: () => [
 			{
-				target,
+				connection,
 				runtime: litellm,
-				capabilities: { ...litellm.defaultCapabilities, ...target.capabilities },
+				capabilities: { ...litellm.defaultCapabilities, ...connection.capabilities },
 				available: true,
 				discoveredModels: [first.modelId],
 				discoveredModelsSource: "probe",
@@ -67,7 +67,7 @@ test("editing a selected target refreshes the next request and retains portable 
 		} as unknown as MiddlewareContract,
 		getSettings: () => settings,
 		providers,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		createAgent: (options) => {
 			const handle = createEngineAgent(options);
 			agents.push(handle);
@@ -117,9 +117,9 @@ test("editing a selected target refreshes the next request and retains portable 
 		ok(agents[0]?.agent.state.tools.some((tool) => tool.name === "edit"));
 		strictEqual(agents.length, 1, "unchanged target retains the agent");
 		// In-place mutation matters: provider resolutions can retain this descriptor.
-		target.url = second.url;
-		target.auth = { apiKeyRef: "second-fixture-key" };
-		target.cache = { retention: "none" };
+		connection.url = second.url;
+		connection.auth = { apiKeyRef: "second-fixture-key" };
+		connection.cache = { retention: "none" };
 		await loop.submit("Continue on the edited target");
 		strictEqual(agents.length, 2);
 		strictEqual(first.requests.length, 2);

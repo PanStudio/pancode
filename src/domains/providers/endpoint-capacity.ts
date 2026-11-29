@@ -70,12 +70,12 @@ const MODEL_KEY_SEPARATOR = "#model=";
  * once the router carries a bound, every model behind it counts.
  */
 export function backgroundSlotKey(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	wireModelId: string,
 	bounded: (routerKey: string) => boolean,
 ): string | null {
-	const router = canonicalEndpointKey(target);
-	const model = modelEndpointKey(target, wireModelId);
+	const router = canonicalEndpointKey(connection);
+	const model = modelEndpointKey(connection, wireModelId);
 	if (router === null || model === router) return router;
 	return bounded(router) ? router : model;
 }
@@ -87,9 +87,12 @@ export function backgroundSlotKey(
  * reader keyed by the router URL, dispatch admission included, sees the same
  * totals it always did.
  */
-export function modelEndpointKey(target: ConnectionDescriptor, wireModelId: string | null | undefined): string | null {
-	const key = canonicalEndpointKey(target);
-	if (key === null || !wireModelId || !isModelRoutedRuntime(target.runtime)) return key;
+export function modelEndpointKey(
+	connection: ConnectionDescriptor,
+	wireModelId: string | null | undefined,
+): string | null {
+	const key = canonicalEndpointKey(connection);
+	if (key === null || !wireModelId || !isModelRoutedRuntime(connection.runtime)) return key;
 	return `${key}${MODEL_KEY_SEPARATOR}${encodeURIComponent(wireModelId)}`;
 }
 
@@ -148,7 +151,7 @@ function positiveInteger(value: unknown): number | undefined {
 export type EndpointRuntimeIdentity = Pick<RuntimeDescriptor, "id" | "tier">;
 
 export interface EndpointCapacityInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	/** Null when no runtime descriptor has resolved yet for `target.runtime`. */
 	runtime: EndpointRuntimeIdentity | null;
 	/** Slot count a probe in this process discovered, if one has landed. */
@@ -176,20 +179,20 @@ export function endpointCapacityFor(
 	input: EndpointCapacityInput,
 	priors: EndpointSlotPriors = readDiscoveredEndpointSlots(),
 ): EndpointCapacity | null {
-	const key = canonicalEndpointKey(input.target);
+	const key = canonicalEndpointKey(input.connection);
 	if (key === null) return null;
 	const label = endpointLabel(key);
-	const override = positiveInteger(input.target.maxConcurrentRequests);
+	const override = positiveInteger(input.connection.maxConcurrentRequests);
 	if (override !== undefined) return { key, label, limit: override, source: "override" };
 	const discovered = positiveInteger(input.discoveredSlots);
 	if (discovered !== undefined) return { key, label, limit: discovered, source: "discovered" };
 	const prior = priors[key];
 	// A record written by another runtime describes another server that once
 	// answered on this host and port, which is not evidence about this one.
-	if (prior !== undefined && prior.runtimeId === (input.runtime?.id ?? input.target.runtime)) {
+	if (prior !== undefined && prior.runtimeId === (input.runtime?.id ?? input.connection.runtime)) {
 		return { key, label, limit: prior.slots, source: "discovered-prior" };
 	}
-	if ((input.runtime?.id ?? input.target.runtime) === COPILOT_SDK_RUNTIME)
+	if ((input.runtime?.id ?? input.connection.runtime) === COPILOT_SDK_RUNTIME)
 		return { key, label, limit: COPILOT_SDK_DEFAULT_CONCURRENCY, source: "runtime-default" };
 	if (input.runtime?.tier !== "local-native" || UNBOUNDED_LOCAL_NATIVE_RUNTIMES.has(input.runtime.id)) return null;
 	return { key, label, limit: 1, source: "local-native-default" };
@@ -202,7 +205,7 @@ export function endpointCapacityForStatus(
 ): EndpointCapacity | null {
 	return endpointCapacityFor(
 		{
-			target: status.target,
+			connection: status.connection,
 			runtime: status.runtime ?? null,
 			discoveredSlots: status.probeCapabilities?.parallelSlots,
 		},
@@ -260,21 +263,21 @@ export function endpointCapacitiesForStatuses(
  */
 export function resolveEndpointCapacities(input: {
 	statuses: ReadonlyArray<ConnectionStatus>;
-	targets?: ReadonlyArray<ConnectionDescriptor>;
+	connections?: ReadonlyArray<ConnectionDescriptor>;
 	runtimeFor?: (runtimeId: string) => EndpointRuntimeIdentity | null | undefined;
 }): Readonly<Record<string, EndpointCapacity>> {
 	const priors = readDiscoveredEndpointSlots();
 	const capacities: Record<string, EndpointCapacity> = {};
 	const covered = new Set<string>();
 	for (const status of input.statuses) {
-		covered.add(status.target.id);
+		covered.add(status.connection.id);
 		foldCapacity(capacities, endpointCapacityForStatus(status, priors));
 	}
-	for (const target of input.targets ?? []) {
-		if (covered.has(target.id)) continue;
+	for (const connection of input.connections ?? []) {
+		if (covered.has(connection.id)) continue;
 		foldCapacity(
 			capacities,
-			endpointCapacityFor({ target, runtime: input.runtimeFor?.(target.runtime) ?? null }, priors),
+			endpointCapacityFor({ connection, runtime: input.runtimeFor?.(connection.runtime) ?? null }, priors),
 		);
 	}
 	return capacities;
@@ -291,9 +294,9 @@ export function recordEndpointSlotsFromStatus(
 	status: ConnectionStatus,
 	options?: { nowMs?: number; onError?: (error: unknown) => void },
 ): Promise<void> {
-	const key = canonicalEndpointKey(status.target);
+	const key = canonicalEndpointKey(status.connection);
 	const slots = positiveInteger(status.probeCapabilities?.parallelSlots);
-	const runtimeId = status.runtime?.id ?? status.target.runtime;
+	const runtimeId = status.runtime?.id ?? status.connection.runtime;
 	if (key === null || slots === undefined || runtimeId === undefined) return Promise.resolve();
 	return recordDiscoveredEndpointSlots({ endpointKey: key, runtimeId, slots }, options);
 }

@@ -16,7 +16,7 @@ it("compiles a resumed session's next request after the probe restores its windo
 	settings.chat.model = "model";
 	settings.chat.prewarm = false;
 	const capabilities = { chat: true, tools: true, reasoning: false, vision: false, contextWindow: 0, maxTokens: 4096 };
-	const target = { id: "route", runtime: "route", url: "https://fixture.invalid", defaultModel: "model" };
+	const connection = { id: "route", runtime: "route", url: "https://fixture.invalid", defaultModel: "model" };
 	const runtime = {
 		id: "route",
 		displayName: "Route",
@@ -30,7 +30,7 @@ it("compiles a resumed session's next request after the probe restores its windo
 			name: id,
 			api: "openai-completions",
 			provider: "route",
-			baseUrl: target.url,
+			baseUrl: connection.url,
 			reasoning: false,
 			input: ["text"],
 			contextWindow: 0,
@@ -44,7 +44,7 @@ it("compiles a resumed session's next request after the probe restores its windo
 		release = resolve;
 	});
 	const status = () => ({
-		target,
+		connection,
 		runtime,
 		available: true,
 		capabilities,
@@ -55,7 +55,7 @@ it("compiles a resumed session's next request after the probe restores its windo
 		health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: 1 },
 	});
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [status()],
@@ -124,13 +124,13 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		contextWindow: 0,
 		maxTokens: 4096,
 	};
-	const target = { id: "route", runtime: "route", url: "https://fixture.invalid", defaultModel: "model" };
+	const connection = { id: "route", runtime: "route", url: "https://fixture.invalid", defaultModel: "model" };
 	const model = {
 		id: "model",
 		name: "model",
 		api: "openai-completions",
 		provider: "route",
-		baseUrl: target.url,
+		baseUrl: connection.url,
 		reasoning: false,
 		input: ["text"],
 		contextWindow: 0,
@@ -148,14 +148,14 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		synthesizeModel: (_target: unknown, wireModelId: string) => ({
 			...structuredClone(model),
 			id: wireModelId,
-			baseUrl: target.url,
+			baseUrl: connection.url,
 		}),
 	};
 	let servingWindow = 32_768;
 	let observedWindow = 0;
 	let probes = 0;
 	const status = () => ({
-		target,
+		connection,
 		runtime,
 		available: true,
 		capabilities,
@@ -167,7 +167,7 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		health: { status: "healthy", lastCheckAt: new Date().toISOString(), lastError: null, latencyMs: 1 },
 	});
 	const providers = {
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		list: () => [status()],
@@ -217,7 +217,7 @@ it("refreshes the attached serving window after the selected-route TTL without a
 		strictEqual(probes, 3);
 		strictEqual(loop.liveBudget().effectiveWindow, 131_072);
 		servingWindow = 262_144;
-		target.url = "https://another-fixture.invalid";
+		connection.url = "https://another-fixture.invalid";
 		bus.emit("config.next_turn_scheduled", {
 			source: "file",
 			diff: { hotReload: [], nextTurn: ["connections.route.url"], restartRequired: [] },

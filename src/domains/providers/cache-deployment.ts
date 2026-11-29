@@ -41,11 +41,11 @@ function record(value: unknown): Record<string, unknown> {
  * sends none. An authenticated/unknown control plane remains passive.
  */
 export async function observeCacheDeployment(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	wireModelId: string,
 	options: { signal?: AbortSignal; routerApiKey?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<CacheDeploymentObservation> {
-	const binding = target.cache?.deployment;
+	const binding = connection.cache?.deployment;
 	const observation: CacheDeploymentObservation = {
 		observedAt: Date.now(),
 		backend: binding?.backend ?? "unknown",
@@ -60,7 +60,7 @@ export async function observeCacheDeployment(
 	};
 	// The Codex backend warms a request without generating (`generate: false`), so its warm is bounded by the
 	// protocol itself and needs no deployment binding; the next real request reads the prefix it wrote (OI-7).
-	if (target.runtime === "openai-codex")
+	if (connection.runtime === "openai-codex")
 		return { ...observation, backend: "openai-codex", warm: "bounded", reason: "codex-generate-false" };
 	if (!binding) return observation;
 	try {
@@ -88,13 +88,13 @@ export async function observeCacheDeployment(
 			if (!response.ok) throw new Error("discovery unavailable");
 			return (await response.json()) as unknown;
 		};
-		const modelRouter = target.runtime === "litellm";
+		const modelRouter = connection.runtime === "litellm";
 		if (modelRouter) {
-			if (!binding.routerDeploymentId || !target.url) return { ...observation, reason: "gateway-unbound" };
-			const routerRoot = target.url.replace(/\/$/, "").replace(/\/v1$/, "");
+			if (!binding.routerDeploymentId || !connection.url) return { ...observation, reason: "gateway-unbound" };
+			const routerRoot = connection.url.replace(/\/$/, "").replace(/\/v1$/, "");
 			const info = record(
 				await get(`${routerRoot}/v1/model/info`, {
-					...target.auth?.headers,
+					...connection.auth?.headers,
 					...(options.routerApiKey ? { authorization: `Bearer ${options.routerApiKey}` } : {}),
 				}),
 			);
@@ -113,9 +113,9 @@ export async function observeCacheDeployment(
 				return { ...observation, reason: "gateway-route-mismatch" };
 			}
 		} else if (
-			target.runtime !== binding.backend ||
+			connection.runtime !== binding.backend ||
 			wireModelId !== binding.model ||
-			canonicalEndpointUrl(target.url) !== observation.endpoint
+			canonicalEndpointUrl(connection.url) !== observation.endpoint
 		) {
 			return { ...observation, reason: "deployment-mismatch" };
 		}

@@ -141,7 +141,7 @@ export interface TurnPersistence {
 	appendBudgetBlock(block: BudgetBlockData): void;
 	appendInRunContinuation(): void;
 	appendRetryStatus(status: RetryStatusPayload): void;
-	appendModelChangeEntry(target: ChatLoopConnection): void;
+	appendModelChangeEntry(connection: ChatLoopConnection): void;
 	/** `effectiveLevel` is the level the route clamps `thinkingLevel` to; a session's first row records it (bt-37). */
 	appendThinkingLevelChangeEntry(thinkingLevel: string, effectiveLevel?: string): void;
 }
@@ -581,15 +581,15 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 		 * orchestrator's chat-loop is the only writer; chat-renderer.ts already
 		 * knows how to display the entry.
 		 */
-		appendModelChangeEntry(target): void {
+		appendModelChangeEntry(connection): void {
 			if (!deps.session?.current()) return;
 			try {
 				deps.session.appendEntry({
 					kind: "modelChange",
 					parentTurnId: state.lastTurnId,
-					provider: target.runtime.id,
-					modelId: target.wireModelId,
-					connection: target.target.id,
+					provider: connection.runtime.id,
+					modelId: connection.wireModelId,
+					connection: connection.connection.id,
 				});
 			} catch {
 				// Persistence failures must not break chat. The marker is a

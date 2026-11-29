@@ -19,27 +19,27 @@ export function clampThinkingLevel(
 
 export function selectModel(
 	providers: ProvidersContract,
-	selection: { target: string; model: string; thinkingLevel: ThinkingLevel },
-	apply: (selection: { target: string; model: string; thinkingLevel: ThinkingLevel }) => void,
+	selection: { connection: string; model: string; thinkingLevel: ThinkingLevel },
+	apply: (selection: { connection: string; model: string; thinkingLevel: ThinkingLevel }) => void,
 	recentLimit?: number,
-): { target: string; model: string; thinkingLevel: ThinkingLevel } {
-	const descriptor = providers.getConnection(selection.target);
-	if (!descriptor) throw new Error(`unknown orchestrator connection '${selection.target}'`);
+): { connection: string; model: string; thinkingLevel: ThinkingLevel } {
+	const descriptor = providers.getConnection(selection.connection);
+	if (!descriptor) throw new Error(`unknown orchestrator connection '${selection.connection}'`);
 	const runtime = providers.getRuntime(descriptor.runtime);
 	if (!runtime)
 		throw new Error(
-			`cannot use connection '${selection.target}' as orchestrator connection because ${runtimeNotRegistered(descriptor.runtime)}`,
+			`cannot use connection '${selection.connection}' as orchestrator connection because ${runtimeNotRegistered(descriptor.runtime)}`,
 		);
 	if (!isOrchestratorEligibleRuntime(runtime))
 		throw new Error(
-			`cannot use connection '${selection.target}' as orchestrator connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
+			`cannot use connection '${selection.connection}' as orchestrator connection because runtime '${runtime.id}' is not an HTTP/native runtime`,
 		);
 	// The setting keeps what the operator asked for, and each request resolves what the model does with it. Saving
 	// the clamped level left thinking off for good after one stop on a model that has none.
 	apply(selection);
-	if (recentLimit !== undefined) rememberRecentModel(`${selection.target}/${selection.model}`, recentLimit);
+	if (recentLimit !== undefined) rememberRecentModel(`${selection.connection}/${selection.model}`, recentLimit);
 	return {
 		...selection,
-		thinkingLevel: clampThinkingLevel(providers, selection.target, selection.model, selection.thinkingLevel),
+		thinkingLevel: clampThinkingLevel(providers, selection.connection, selection.model, selection.thinkingLevel),
 	};
 }

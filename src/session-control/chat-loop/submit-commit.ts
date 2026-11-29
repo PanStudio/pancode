@@ -185,7 +185,7 @@ export async function commitSubmittedTurn(
 	const promptHash = compiledPrompt?.systemPromptHash ?? null;
 	state.lastRunSnapshot = {
 		connectionId: agentRuntime.connectionId,
-		connectionUrl: agentRuntime.runtimeResolution.target.url ?? null,
+		connectionUrl: agentRuntime.runtimeResolution.connection.url ?? null,
 		runtimeId: agentRuntime.runtimeId,
 		runtimeKind: agentRuntime.runtimeResolution.runtimeKind,
 		wireModelId: agentRuntime.wireModelId,
@@ -217,7 +217,7 @@ export async function commitSubmittedTurn(
 	state.streaming = true;
 	deps.autonomy?.turnStarted();
 	const foregroundOn = (runtime: AgentRuntime): (() => void) => {
-		const endpointKey = modelEndpointKey(runtime.runtimeResolution.target, runtime.wireModelId);
+		const endpointKey = modelEndpointKey(runtime.runtimeResolution.connection, runtime.wireModelId);
 		return endpointKey === null ? () => {} : registerForegroundStream(endpointKey);
 	};
 	turn.releaseForeground = foregroundOn(agentRuntime);

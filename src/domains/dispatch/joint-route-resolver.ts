@@ -98,16 +98,16 @@ export function configuredJointConnections(
 	fallback: JointConnectionDimension,
 	endpointIdentity: (url: string | undefined) => string,
 ): JointConnectionDimension[] {
-	const targets = configured.flatMap((target) =>
-		[...new Set([target.defaultModel, ...(target.wireModels ?? [])])].flatMap((modelId) =>
+	const targets = configured.flatMap((connection) =>
+		[...new Set([connection.defaultModel, ...(connection.wireModels ?? [])])].flatMap((modelId) =>
 			modelId === undefined
 				? []
 				: [
 						{
-							connectionId: target.id,
+							connectionId: connection.id,
 							modelId,
-							runtimeId: target.runtime,
-							endpointIdentityHash: endpointIdentity(target.url),
+							runtimeId: connection.runtime,
+							endpointIdentityHash: endpointIdentity(connection.url),
 						},
 					],
 		),
@@ -145,11 +145,11 @@ export interface JointRouteResolverInput {
 		evaluations: ReadonlyArray<AgentCandidateEvaluation>;
 	};
 	executedRoute: RouteCandidate;
-	targets: ReadonlyArray<JointConnectionDimension>;
+	connections: ReadonlyArray<JointConnectionDimension>;
 	nodes: ReadonlyArray<JointNodeDimension>;
 	project: (
 		agent: JointAgentDimension,
-		target: JointConnectionDimension,
+		connection: JointConnectionDimension,
 		node: JointNodeDimension,
 	) => JointTupleProjection;
 	intent: RoutingIntent;
@@ -189,7 +189,7 @@ function firstHardRejection(verdicts: JointRouteHardFilterVerdicts): string | nu
 
 function assertProjectionIdentity(
 	agent: JointAgentDimension,
-	target: JointConnectionDimension,
+	connection: JointConnectionDimension,
 	node: JointNodeDimension,
 	candidate: RouteCandidate,
 ): void {
@@ -203,12 +203,12 @@ function assertProjectionIdentity(
 		);
 	}
 	if (
-		candidate.connectionId !== target.connectionId ||
+		candidate.connectionId !== connection.connectionId ||
 		candidate.nodeId !== node.nodeId ||
-		candidate.endpointIdentityHash !== target.endpointIdentityHash
+		candidate.endpointIdentityHash !== connection.endpointIdentityHash
 	) {
 		throw new Error(
-			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.connectionId}/${candidate.nodeId}/${candidate.endpointIdentityHash} != ${target.connectionId}/${node.nodeId}/${target.endpointIdentityHash})`,
+			`dispatch routing configuration error: projected candidate identity drifted from its joint dimensions (${candidate.connectionId}/${candidate.nodeId}/${candidate.endpointIdentityHash} != ${connection.connectionId}/${node.nodeId}/${connection.endpointIdentityHash})`,
 		);
 	}
 }
@@ -216,7 +216,7 @@ function assertProjectionIdentity(
 /** Enumerate every tuple and retain every hard-filter verdict before ranking. */
 function enumerateJointRouteUniverse(input: JointRouteResolverInput): ReadonlyArray<EnumeratedJointRoute> {
 	const limit = JOINT_ROUTE_UNIVERSE_LIMIT;
-	const universeSize = input.agents.length * input.targets.length * input.nodes.length;
+	const universeSize = input.agents.length * input.connections.length * input.nodes.length;
 	if (universeSize > limit) {
 		throw new Error(
 			`dispatch routing configuration error: joint route universe overflow (${universeSize}/${limit}); narrow configured connections, models, runtimes, or nodes`,
@@ -226,10 +226,10 @@ function enumerateJointRouteUniverse(input: JointRouteResolverInput): ReadonlyAr
 	const routes: EnumeratedJointRoute[] = [];
 	const seen = new Set<string>();
 	for (const agent of input.agents) {
-		for (const target of input.targets) {
+		for (const connection of input.connections) {
 			for (const node of input.nodes) {
-				const projection = input.project(agent, target, node);
-				assertProjectionIdentity(agent, target, node, projection.candidate);
+				const projection = input.project(agent, connection, node);
+				assertProjectionIdentity(agent, connection, node, projection.candidate);
 				const key = routeCandidateKey(projection.candidate);
 				if (seen.has(key)) continue;
 				seen.add(key);

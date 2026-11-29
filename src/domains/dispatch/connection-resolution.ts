@@ -30,7 +30,7 @@ import type { DispatchRequest } from "./contract.js";
 import { compactDiagnosticText } from "./run-outcome-detail.js";
 
 export interface ResolvedConnection {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	runtime: RuntimeDescriptor;
 	wireModelId: string;
 	thinkingLevel: ThinkingLevel;
@@ -83,7 +83,7 @@ interface WorkerConnections {
 
 interface ConnectionResolutionSuccess {
 	ok: true;
-	target: ResolvedConnection;
+	connection: ResolvedConnection;
 }
 
 interface ConnectionResolutionFailure {
@@ -109,7 +109,7 @@ interface BestAvailableWorker {
 }
 
 function capabilityInfoForConnection(providers: ProvidersContract, connectionId: string): CapabilityFlags | null {
-	return providers.list().find((entry) => entry.target.id === connectionId)?.capabilities ?? null;
+	return providers.list().find((entry) => entry.connection.id === connectionId)?.capabilities ?? null;
 }
 
 function capabilityInfoForStatusModel(
@@ -117,8 +117,8 @@ function capabilityInfoForStatusModel(
 	status: ConnectionStatus,
 	wireModelId: string | null | undefined,
 ): CapabilityFlags | null {
-	const modelId = wireModelId ?? status.target.defaultModel ?? null;
-	const detectedReasoning = modelId ? providers.getDetectedReasoning(status.target.id, modelId) : null;
+	const modelId = wireModelId ?? status.connection.defaultModel ?? null;
+	const detectedReasoning = modelId ? providers.getDetectedReasoning(status.connection.id, modelId) : null;
 	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, { detectedReasoning });
 }
 
@@ -127,7 +127,7 @@ export function capabilityInfoForModel(
 	connectionId: string,
 	wireModelId: string | null | undefined,
 ): CapabilityFlags | null {
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (!status) return null;
 	return capabilityInfoForStatusModel(providers, status, wireModelId);
 }
@@ -190,14 +190,14 @@ const TOOL_CARRYING_API_FAMILIES: ReadonlySet<RuntimeApiFamily> = new Set([
  * provider error if the server genuinely cannot.
  */
 export function connectionToolCapability(
-	target: Pick<ResolvedConnection, "toolsCapabilityExplicit" | "modelCapabilities"> & {
+	connection: Pick<ResolvedConnection, "toolsCapabilityExplicit" | "modelCapabilities"> & {
 		runtime: Pick<RuntimeDescriptor, "defaultCapabilities" | "apiFamily">;
 	},
 ): boolean {
-	if (target.toolsCapabilityExplicit !== null) return target.toolsCapabilityExplicit;
-	if (target.modelCapabilities?.tools === true) return true;
-	if (target.runtime.defaultCapabilities.tools === true) return true;
-	return TOOL_CARRYING_API_FAMILIES.has(target.runtime.apiFamily);
+	if (connection.toolsCapabilityExplicit !== null) return connection.toolsCapabilityExplicit;
+	if (connection.modelCapabilities?.tools === true) return true;
+	if (connection.runtime.defaultCapabilities.tools === true) return true;
+	return TOOL_CARRYING_API_FAMILIES.has(connection.runtime.apiFamily);
 }
 
 /**
@@ -208,15 +208,15 @@ export function connectionToolCapability(
  */
 export function explicitToolCapability(
 	providers: Pick<ProvidersContract, "knowledgeBase">,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	wireModelId: string,
 	status: ConnectionStatus | undefined,
 ): boolean | null {
-	const operator = typeof target.capabilities?.tools === "boolean" ? target.capabilities.tools : undefined;
+	const operator = typeof connection.capabilities?.tools === "boolean" ? connection.capabilities.tools : undefined;
 	const live = status ? probeCapabilitiesForModel(status, wireModelId)?.tools : undefined;
 	if (typeof live === "boolean") return live && operator === false ? false : live;
 	if (operator !== undefined) return operator;
-	const hit = providers.knowledgeBase?.lookup(wireModelId, target.runtime) ?? null;
+	const hit = providers.knowledgeBase?.lookup(wireModelId, connection.runtime) ?? null;
 	const fromKnowledgeBase = hit?.entry.capabilities?.tools;
 	return typeof fromKnowledgeBase === "boolean" ? fromKnowledgeBase : null;
 }
@@ -243,7 +243,7 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 		const profile = profileName.trim();
 		if (id.length > 0 && profile.length > 0) agentBindings[id] = profile;
 	}
-	const targetOrder = settings?.connections?.map((target) => target.id) ?? [];
+	const targetOrder = settings?.connections?.map((connection) => connection.id) ?? [];
 	return { workerDefault, workerProfiles, agentBindings, targetOrder };
 }
 
@@ -274,7 +274,7 @@ function pickCapabilityMatchedWorker(
 
 export function connectionUsabilityProblem(status: ConnectionStatus | null | undefined): string | null {
 	if (!status) return null;
-	if (!status.runtime) return runtimeNotRegistered(status.target.runtime);
+	if (!status.runtime) return runtimeNotRegistered(status.connection.runtime);
 	if (!isConnectionEligibleRuntime(status.runtime))
 		return `runtime '${status.runtime.id}' is not a fleet-dispatch connection`;
 	if (!status.available) return status.reason.trim() || "unavailable";
@@ -321,8 +321,8 @@ function pickBestAvailableWorker(
 	for (const [index, status] of statuses.entries()) {
 		if (connectionUsabilityProblem(status) !== null) continue;
 		if (!status.runtime) continue;
-		if (runtimeId && status.runtime.id !== runtimeId && status.target.runtime !== runtimeId) continue;
-		const requestedModel = selectedModel ?? status.target.defaultModel ?? null;
+		if (runtimeId && status.runtime.id !== runtimeId && status.connection.runtime !== runtimeId) continue;
+		const requestedModel = selectedModel ?? status.connection.defaultModel ?? null;
 		if (!requestedModel) continue;
 		const wireModelId = canonicalizeWireModelId(status, requestedModel);
 		const capabilities = capabilityInfoForStatusModel(providers, status, wireModelId);
@@ -330,12 +330,12 @@ function pickBestAvailableWorker(
 		if (!supportsRequiredCapabilities(capabilities, required)) continue;
 		candidates.push({
 			workerTarget: {
-				target: status.target.id,
+				target: status.connection.id,
 				model: wireModelId,
 				thinkingLevel: selectedThinkingLevel,
 			},
 			status,
-			order: orderById.get(status.target.id) ?? targetOrder.length + index,
+			order: orderById.get(status.connection.id) ?? targetOrder.length + index,
 			healthRank: healthRankForBestAvailable(status),
 		});
 	}
@@ -357,20 +357,20 @@ function resolveSelectedDispatchConnection(
 	connectionId: string,
 	routeWarning?: string,
 ): ConnectionResolutionAttempt {
-	const target = providers.getConnection(connectionId);
-	if (!target) {
+	const connection = providers.getConnection(connectionId);
+	if (!connection) {
 		return {
 			ok: false,
 			reason: `connection '${connectionId}' not found`,
 			message: `dispatch: connection '${connectionId}' not found`,
 		};
 	}
-	const runtime = providers.getRuntime(target.runtime);
+	const runtime = providers.getRuntime(connection.runtime);
 	if (!runtime) {
 		return {
 			ok: false,
-			reason: runtimeNotRegistered(target.runtime),
-			message: `dispatch: ${runtimeNotRegistered(target.runtime)}`,
+			reason: runtimeNotRegistered(connection.runtime),
+			message: `dispatch: ${runtimeNotRegistered(connection.runtime)}`,
 		};
 	}
 	if (!isConnectionEligibleRuntime(runtime)) {
@@ -380,7 +380,7 @@ function resolveSelectedDispatchConnection(
 			message: `dispatch: connection '${connectionId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is not a fleet-dispatch connection`,
 		};
 	}
-	const status = providers.list().find((entry) => entry.target.id === target.id);
+	const status = providers.list().find((entry) => entry.connection.id === connection.id);
 	const statusProblem = connectionUsabilityProblem(status);
 	if (statusProblem !== null) {
 		return {
@@ -391,7 +391,7 @@ function resolveSelectedDispatchConnection(
 	}
 	const matchingDefault = workerDefault?.target === connectionId ? workerDefault : null;
 	const fallbackWorkerTarget = selectedWorkerTarget ?? matchingDefault;
-	const requestedWireModelId = req.model ?? fallbackWorkerTarget?.model ?? target.defaultModel;
+	const requestedWireModelId = req.model ?? fallbackWorkerTarget?.model ?? connection.defaultModel;
 	if (!requestedWireModelId) {
 		return {
 			ok: false,
@@ -417,7 +417,7 @@ function resolveSelectedDispatchConnection(
 			message: `dispatch: connection resolution failed: ${detail}`,
 		};
 	}
-	const modelCapabilities = resolved.target.capabilities;
+	const modelCapabilities = resolved.connection.capabilities;
 	const capabilityFailure = requiredCapabilityFailureDetail(connectionId, modelCapabilities, req.requiredCapabilities);
 	if (capabilityFailure !== null) {
 		return {
@@ -427,20 +427,20 @@ function resolveSelectedDispatchConnection(
 		};
 	}
 	const resolvedTarget: ResolvedConnection = {
-		target,
+		connection,
 		runtime,
 		wireModelId,
-		thinkingLevel: resolved.target.effectiveThinkingLevel,
-		capabilities: capabilityInfoForConnection(providers, target.id),
+		thinkingLevel: resolved.connection.effectiveThinkingLevel,
+		capabilities: capabilityInfoForConnection(providers, connection.id),
 		modelCapabilities,
-		toolsCapabilityExplicit: explicitToolCapability(providers, target, wireModelId, status),
-		runtimeResolution: resolved.target,
-		effectivePricing: resolveEffectivePricing(target, runtime, wireModelId),
+		toolsCapabilityExplicit: explicitToolCapability(providers, connection, wireModelId, status),
+		runtimeResolution: resolved.connection,
+		effectivePricing: resolveEffectivePricing(connection, runtime, wireModelId),
 	};
 	if (routeWarning) resolvedTarget.routeWarning = routeWarning;
 	const resolutionWarnings = runtimeResolutionWarnings(resolved.diagnostics);
 	if (resolutionWarnings.length > 0) resolvedTarget.resolutionWarnings = resolutionWarnings;
-	return { ok: true, target: resolvedTarget };
+	return { ok: true, connection: resolvedTarget };
 }
 
 function profileRouteSelection(agentId: string, profileName: string, workerProfiles: WorkerProfileMap): RouteSelection {
@@ -498,7 +498,7 @@ export function resolveDispatchConnection(
 			providers,
 			explicitTarget,
 		);
-		if (attempt.ok) return { ...attempt.target, routeSource: "connection named in the call" };
+		if (attempt.ok) return { ...attempt.connection, routeSource: "connection named in the call" };
 		throw new Error(attempt.message);
 	}
 
@@ -571,7 +571,7 @@ export function resolveDispatchConnection(
 			providers,
 			selection.connectionId,
 		);
-		if (attempt.ok) return { ...attempt.target, routeSource: source };
+		if (attempt.ok) return { ...attempt.connection, routeSource: source };
 		selection = { ...selection, problem: attempt.reason };
 	}
 
@@ -587,18 +587,21 @@ export function resolveDispatchConnection(
 	);
 	if (fallback) {
 		const reason = compactRouteReason(selection.problem);
-		const warning = `dispatch: ${selection.label} unavailable (${reason}); using best-available connection ${fallback.status.target.id}`;
+		const warning = `dispatch: ${selection.label} unavailable (${reason}); using best-available connection ${fallback.status.connection.id}`;
 		const attempt = resolveSelectedDispatchConnection(
 			req,
 			recipe,
 			workerDefault,
 			fallback.workerTarget,
 			providers,
-			fallback.status.target.id,
+			fallback.status.connection.id,
 			warning,
 		);
 		if (attempt.ok)
-			return { ...attempt.target, routeSource: `best-available connection; ${selection.label} unavailable (${reason})` };
+			return {
+				...attempt.connection,
+				routeSource: `best-available connection; ${selection.label} unavailable (${reason})`,
+			};
 		throw new Error(`${warning}; fallback failed (${compactRouteReason(attempt.reason)})`);
 	}
 

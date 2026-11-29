@@ -145,21 +145,21 @@ function configuredAutonomy(): AutonomyLevel {
  * its prices are visible. The default tier, the common case, adds no row.
  */
 function copilotTierFindings(): DoctorFinding[] {
-	let targets: ReadonlyArray<{ id: string; runtime: string; contextTier?: "default" | "long_context" }>;
+	let connections: ReadonlyArray<{ id: string; runtime: string; contextTier?: "default" | "long_context" }>;
 	try {
-		targets = readSettings().connections;
+		connections = readSettings().connections;
 	} catch {
 		// An unreadable settings file has its own doctor row.
 		return [];
 	}
-	return targets.flatMap((target) => {
-		const label = copilotContextTierLabel(target);
+	return connections.flatMap((connection) => {
+		const label = copilotContextTierLabel(connection);
 		return label
 			? [
 					{
 						ok: true,
 						level: "info" as const,
-						name: `copilot tier ${target.id}`,
+						name: `copilot tier ${connection.id}`,
 						detail: `${label} (contextTier: long_context): the model's long-context prompt budget and prices apply`,
 					},
 				]
@@ -510,10 +510,10 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 	if (verdict.kind === "missing-credential") {
 		const missing = firstMissing(settings) ?? { kind: "credential", target: connectionId, provider: verdict.store };
 		// A key variable a project target names is fixed in the shell or in that project file, never by configure.
-		const targetsOrigin = settingsSourceFor(layered.sources, "connections");
+		const connectionsOrigin = settingsSourceFor(layered.sources, "connections");
 		const projectFile =
-			missing.kind === "env" && (targetsOrigin === "project" || targetsOrigin === "project.local")
-				? layered.layers.find((layer) => layer.origin === targetsOrigin)?.path
+			missing.kind === "env" && (connectionsOrigin === "project" || connectionsOrigin === "project.local")
+				? layered.layers.find((layer) => layer.origin === connectionsOrigin)?.path
 				: undefined;
 		return broken(
 			`${route}; ${describeMissing(missing.kind === "env" && projectFile !== undefined ? { ...missing, projectFile } : missing).sentence}`,

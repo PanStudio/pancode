@@ -136,29 +136,34 @@ export function deriveConnectionId(runtimeId: string, existing: ReadonlyArray<Co
 }
 
 /** A renamed target can still own the credential under its previous name. */
-export function connectionApiKeyRef(connectionId: string, targets: ReadonlyArray<ConnectionDescriptor>): string {
-	const taken = new Set(targets.filter((target) => target.id !== connectionId).map((target) => target.auth?.apiKeyRef));
-	const base = `target:${connectionId}`;
+export function connectionApiKeyRef(connectionId: string, connections: ReadonlyArray<ConnectionDescriptor>): string {
+	const taken = new Set(
+		connections.filter((connection) => connection.id !== connectionId).map((connection) => connection.auth?.apiKeyRef),
+	);
+	const base = `connection:${connectionId}`;
 	let ref = base;
 	for (let suffix = 2; taken.has(ref); suffix += 1) ref = `${base}-${suffix}`;
 	return ref;
 }
 
-async function buildProbeContext(runtime?: RuntimeDescriptor, target?: ConnectionDescriptor): Promise<ProbeContext> {
+async function buildProbeContext(
+	runtime?: RuntimeDescriptor,
+	connection?: ConnectionDescriptor,
+): Promise<ProbeContext> {
 	const probeCtx: ProbeContext = {
 		credentialsPresent: credentialsPresent(),
 		httpTimeoutMs: 5000,
 	};
-	if (!runtime || !target) return probeCtx;
+	if (!runtime || !connection) return probeCtx;
 	const auth = openAuthStorage();
-	const authConnection = resolveAuthConnection(target, runtime);
+	const authConnection = resolveAuthConnection(connection, runtime);
 	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
 	if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
 		return probeCtx;
 	}
-	if (!connectionRequiresAuth(target, runtime)) return probeCtx;
+	if (!connectionRequiresAuth(connection, runtime)) return probeCtx;
 	try {
 		const resolution = await auth.resolveForConnection(authConnection, {
 			includeFallback: false,
@@ -196,14 +201,14 @@ function catalogContextWindowFor(runtime: RuntimeDescriptor, modelId: string): n
  */
 export function validateResolvedModel(
 	runtime: RuntimeDescriptor,
-	target: Pick<ConnectionDescriptor, "id" | "url">,
+	connection: Pick<ConnectionDescriptor, "id" | "url">,
 	modelId: string | undefined,
 	force: boolean,
 	inventory: WireModelInventory,
 ): boolean {
 	if (!modelId) return true;
 	const knownModels = runtimeKnownModelsFor(runtime.id);
-	const live = inventory.source === "probe" ? liveInventoryFor(target, inventory) : undefined;
+	const live = inventory.source === "probe" ? liveInventoryFor(connection, inventory) : undefined;
 	const validation = validateModelChoice({ runtimeId: runtime.id, modelId, knownModels, live, force });
 	if (!validation.ok) {
 		process.stderr.write(`error: ${validation.reason}\n`);
@@ -212,7 +217,7 @@ export function validateResolvedModel(
 	if (validation.warning) process.stderr.write(`warning: ${validation.warning}\n`);
 	if (knownModels.length === 0 && inventory.models.length === 0 && runtime.kind === "http") {
 		process.stderr.write(
-			`warning: could not verify model '${modelId}': ${target.url ?? `connection '${target.id}'`} returned no model list; it is saved as written\n`,
+			`warning: could not verify model '${modelId}': ${connection.url ?? `connection '${connection.id}'`} returned no model list; it is saved as written\n`,
 		);
 	}
 	return true;
@@ -221,11 +226,11 @@ export function validateResolvedModel(
 /** The same check without the stderr diagnostics, for a screen that owns its own rail. */
 export function modelChoiceRefusal(
 	runtime: RuntimeDescriptor,
-	target: { id: string; url?: string | undefined },
+	connection: { id: string; url?: string | undefined },
 	modelId: string,
 	inventory: WireModelInventory,
 ): string | null {
-	const live = inventory.source === "probe" ? liveInventoryFor(target, inventory) : undefined;
+	const live = inventory.source === "probe" ? liveInventoryFor(connection, inventory) : undefined;
 	const validation = validateModelChoice({
 		runtimeId: runtime.id,
 		modelId,
@@ -254,11 +259,11 @@ export function validateContextWindowOverride(
 	return true;
 }
 
-async function loopbackConnectionFailure(target: ConnectionDescriptor): Promise<ProbeResult | null> {
-	if (!target.url) return null;
+async function loopbackConnectionFailure(connection: ConnectionDescriptor): Promise<ProbeResult | null> {
+	if (!connection.url) return null;
 	let url: URL;
 	try {
-		url = new URL(target.url);
+		url = new URL(connection.url);
 	} catch {
 		// The runtime still owns validation of its address.
 		return null;
@@ -301,16 +306,16 @@ async function loopbackConnectionFailure(target: ConnectionDescriptor): Promise<
 
 export async function runtimeProbe(
 	runtime: RuntimeDescriptor,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	authToken?: string,
 	options: Pick<ProbeContext, "fresh"> = {},
 ): Promise<ProbeResult | null> {
 	if (typeof runtime.probe !== "function") return null;
-	const refused = await loopbackConnectionFailure(target);
+	const refused = await loopbackConnectionFailure(connection);
 	if (refused) return refused;
 	try {
-		const context = { ...(await buildProbeContext(runtime, target)), ...options };
-		return await runtime.probe(target, authToken === undefined ? context : { ...context, authToken });
+		const context = { ...(await buildProbeContext(runtime, connection)), ...options };
+		return await runtime.probe(connection, authToken === undefined ? context : { ...context, authToken });
 	} catch (err) {
 		return { ok: false, error: err instanceof Error ? err.message : String(err) };
 	}
@@ -318,14 +323,14 @@ export async function runtimeProbe(
 
 async function runtimeProbeModels(
 	runtime: RuntimeDescriptor,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	authToken?: string,
 ): Promise<string[]> {
 	if (typeof runtime.probeModels !== "function") return [];
-	if (await loopbackConnectionFailure(target)) return [];
+	if (await loopbackConnectionFailure(connection)) return [];
 	try {
-		const context = await buildProbeContext(runtime, target);
-		return await runtime.probeModels(target, authToken === undefined ? context : { ...context, authToken });
+		const context = await buildProbeContext(runtime, connection);
+		return await runtime.probeModels(connection, authToken === undefined ? context : { ...context, authToken });
 	} catch {
 		return [];
 	}
@@ -438,7 +443,7 @@ export function contextWindowUndiscovered(descriptor: ConnectionDescriptor, prob
 	}
 	const discovered = probeCapabilitiesForModel(
 		{
-			target: descriptor,
+			connection: descriptor,
 			probeCapabilities: probe.discoveredCapabilities ?? null,
 			probeModelCapabilities: probe.modelCapabilities ?? null,
 			probeModelId: probe.capabilityModelId ?? null,
@@ -464,7 +469,7 @@ export function modelSupportsThinking(
 	const discovered = probe
 		? probeCapabilitiesForModel(
 				{
-					target: descriptor,
+					connection: descriptor,
 					probeCapabilities: probe.discoveredCapabilities ?? null,
 					probeModelCapabilities: probe.modelCapabilities ?? null,
 					probeModelId: probe.capabilityModelId ?? null,
@@ -586,9 +591,9 @@ export function applyContextTier(descriptor: ConnectionDescriptor, tier: Copilot
 	else if (tier === "default") delete descriptor.contextTier;
 }
 
-export function describeAuthStatus(runtime: RuntimeDescriptor, target?: ConnectionDescriptor): string {
+export function describeAuthStatus(runtime: RuntimeDescriptor, connection?: ConnectionDescriptor): string {
 	const status = openAuthStorage().statusForConnection(
-		target ? resolveAuthConnection(target, runtime) : resolveRuntimeAuthConnection(runtime),
+		connection ? resolveAuthConnection(connection, runtime) : resolveRuntimeAuthConnection(runtime),
 		{ includeFallback: false },
 	);
 	// This describes a credential, not a network state. It is printed before the
@@ -602,17 +607,17 @@ export function describeAuthStatus(runtime: RuntimeDescriptor, target?: Connecti
 }
 
 export function describeConnectionFunding(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	definitions: PancodeSettings["funding"],
 ): string {
 	const observation =
-		target.funding !== undefined && definitions[target.funding.pool]?.scheme === "detected"
-			? connectionFundingEvidence(target).observation
+		connection.funding !== undefined && definitions[connection.funding.pool]?.scheme === "detected"
+			? connectionFundingEvidence(connection).observation
 			: undefined;
-	const resolved = resolveFundingBinding(definitions, target.funding, observation);
+	const resolved = resolveFundingBinding(definitions, connection.funding, observation);
 	if (resolved.status === "unknown") {
 		if (resolved.reason === "unbound") return "unknown (not bound)";
-		return `unknown (${resolved.reason.replaceAll("-", " ")}; ${target.funding?.pool ?? "not bound"})`;
+		return `unknown (${resolved.reason.replaceAll("-", " ")}; ${connection.funding?.pool ?? "not bound"})`;
 	}
 	const { fee, grant, local, nativeUnit, payer } = resolved.pool;
 	const grantAmount = nativeUnit === undefined ? undefined : grant?.amount;
@@ -673,12 +678,12 @@ function residentModelIds(modelStates: WireModelInventory["modelStates"]): strin
 }
 
 function liveInventoryFor(
-	target: { id: string; url?: string | undefined },
+	connection: { id: string; url?: string | undefined },
 	inventory: WireModelInventory,
 ): LiveModelInventory {
 	return {
-		connectionId: target.id,
-		url: target.url,
+		connectionId: connection.id,
+		url: connection.url,
 		models: advertisedModelIds(inventory),
 		resident: residentModelIds(inventory.modelStates),
 	};
@@ -686,7 +691,7 @@ function liveInventoryFor(
 
 export async function resolveSupportedWireModels(
 	runtime: RuntimeDescriptor,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	existing?: ConnectionDescriptor,
 	authToken?: string,
 ): Promise<WireModelInventory> {
@@ -700,9 +705,9 @@ export async function resolveSupportedWireModels(
 		// lists models only through probeModels still gets its ids checked.
 		// The model is refused or saved on this answer, so a runtime that keeps
 		// a cached listing is asked live.
-		const probe = await runtimeProbe(runtime, target, authToken, { fresh: true });
+		const probe = await runtimeProbe(runtime, connection, authToken, { fresh: true });
 		if (probe?.ok && probe.models && probe.models.length > 0) {
-			recordProbedModelSnapshot(target, runtime, probe);
+			recordProbedModelSnapshot(connection, runtime, probe);
 			return {
 				models: [...probe.models],
 				source: probe.modelsSource ?? "probe",
@@ -712,16 +717,16 @@ export async function resolveSupportedWireModels(
 			};
 		}
 		probeError = probe?.error ?? (probe?.ok ? "the provider listed no models" : undefined);
-		const discovered = await runtimeProbeModels(runtime, target, authToken);
+		const discovered = await runtimeProbeModels(runtime, connection, authToken);
 		if (discovered.length > 0) {
-			recordConnectionModelSnapshot(target, discovered);
+			recordConnectionModelSnapshot(connection, discovered);
 			return { models: discovered, source: "probe" };
 		}
 	}
 	const known = listKnownModelsForRuntime(runtime.id);
 	// A runtime that cannot list live never cached a live answer, so its catalog outranks the cache.
 	if (!listsLive && known.length > 0) return { models: known, source: "catalog" };
-	const cached = readConnectionModelSnapshot(target);
+	const cached = readConnectionModelSnapshot(connection);
 	if (cached && cached.models.length > 0) {
 		return {
 			models: [...cached.models],
@@ -732,7 +737,7 @@ export async function resolveSupportedWireModels(
 	}
 	if (known.length > 0) return { models: known, source: "catalog", ...(probeError ? { probeError } : {}) };
 	if (existing?.wireModels && existing.wireModels.length > 0) {
-		recordConnectionModelSnapshot(target, existing.wireModels);
+		recordConnectionModelSnapshot(connection, existing.wireModels);
 		return { models: [...existing.wireModels], source: "existing", ...(probeError ? { probeError } : {}) };
 	}
 	return { models: [], source: "none", ...(probeError ? { probeError } : {}) };
@@ -794,12 +799,12 @@ export function isUntrustedCertificate(error: string | undefined): boolean {
 
 export function inventoryGap(
 	runtime: RuntimeDescriptor,
-	target: { url?: string | undefined },
+	connection: { url?: string | undefined },
 	probeError?: string | undefined,
 ): string {
 	if (!runtimeListsModelsLive(runtime))
 		return `${runtime.id} does not list its models; type the id the provider documents`;
-	const where = target.url ?? runtime.id;
+	const where = connection.url ?? runtime.id;
 	return probeError
 		? `No model list from ${where}: ${plainConnectionProblem(probeError)}`
 		: `${where} answered with no model list`;

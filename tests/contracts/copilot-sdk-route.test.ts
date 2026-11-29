@@ -901,11 +901,11 @@ test("a later process reads each context tier's window from the cached listing, 
 			const id = `copilot-tier-${writer}`;
 			ok((await (await newProcess()).probe({ id, runtime: "copilot-sdk", contextTier: writer }, {} as ProbeContext)).ok);
 			const later = await newProcess();
-			const target = { id, runtime: "copilot-sdk", contextTier: reader } as ConnectionDescriptor;
-			const cached = await later.probe(target, {} as ProbeContext);
+			const connection = { id, runtime: "copilot-sdk", contextTier: reader } as ConnectionDescriptor;
+			const cached = await later.probe(connection, {} as ProbeContext);
 			strictEqual(cached.modelsSource, "cache");
 			strictEqual(cached.modelCapabilities?.tiered?.contextWindow, windows[reader], `${writer} -> ${reader}`);
-			strictEqual(later.synthesizeModel(target, "tiered", null).contextWindow, windows[reader]);
+			strictEqual(later.synthesizeModel(connection, "tiered", null).contextWindow, windows[reader]);
 		}
 		// The status fallback reads the snapshot itself, and sees the reader's tier, not the writer's.
 		const readBack = (tier: "default" | "long_context") =>
@@ -936,20 +936,20 @@ test("a later process reads each context tier's window from the cached listing, 
 });
 
 test("configure checks a Copilot model against a live listing when a cached one exists, and keeps its capabilities", async () => {
-	const target = { id: "copilot-configure", runtime: "copilot-sdk" } as ConnectionDescriptor;
-	ok((await copilotSdkRuntime.probe(target, {} as ProbeContext)).ok);
-	strictEqual((await copilotSdkRuntime.probe(target, {} as ProbeContext)).modelsSource, "cache");
-	const inventory = await resolveSupportedWireModels(copilotSdkRuntime, target);
+	const connection = { id: "copilot-configure", runtime: "copilot-sdk" } as ConnectionDescriptor;
+	ok((await copilotSdkRuntime.probe(connection, {} as ProbeContext)).ok);
+	strictEqual((await copilotSdkRuntime.probe(connection, {} as ProbeContext)).modelsSource, "cache");
+	const inventory = await resolveSupportedWireModels(copilotSdkRuntime, connection);
 	strictEqual(inventory.source, "probe");
-	ok(readConnectionModelSnapshot(target)?.modelContextWindows?.["fake-model"]);
+	ok(readConnectionModelSnapshot(connection)?.modelContextWindows?.["fake-model"]);
 	const written: string[] = [];
 	const stderr = mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
 		written.push(String(chunk));
 		return true;
 	});
 	try {
-		strictEqual(validateResolvedModel(copilotSdkRuntime, target, "fake-model", false, inventory), true);
-		strictEqual(validateResolvedModel(copilotSdkRuntime, target, "no-such-model", false, inventory), false);
+		strictEqual(validateResolvedModel(copilotSdkRuntime, connection, "fake-model", false, inventory), true);
+		strictEqual(validateResolvedModel(copilotSdkRuntime, connection, "no-such-model", false, inventory), false);
 	} finally {
 		stderr.mock.restore();
 	}
@@ -971,9 +971,9 @@ test("Copilot's listed reasoning efforts are the model's thinking levels, and ea
 		},
 	);
 	try {
-		const target = { id: "copilot", runtime: "copilot-sdk" } as ConnectionDescriptor;
-		ok((await copilotSdkRuntime.probe(target, {} as ProbeContext)).ok);
-		const synth = (id: string) => copilotSdkRuntime.synthesizeModel(target, id, null);
+		const connection = { id: "copilot", runtime: "copilot-sdk" } as ConnectionDescriptor;
+		ok((await copilotSdkRuntime.probe(connection, {} as ProbeContext)).ok);
+		const synth = (id: string) => copilotSdkRuntime.synthesizeModel(connection, id, null);
 		const thinking = (id: string, level: "off" | "medium" | "max") =>
 			resolveModelRuntimeCapabilitiesForModel(synth(id), level).thinking;
 
@@ -1023,16 +1023,16 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		supportedReasoningEfforts: ["minimal", "medium"],
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
-	settings.connections = [target];
-	settings.context.memory.connection = target.id;
+	const connection = { id: "copilot-memory", runtime: "copilot-sdk", defaultModel: "three-levels" };
+	settings.connections = [connection];
+	settings.context.memory.connection = connection.id;
 	settings.context.memory.model = "three-levels";
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	// A side call leaves an empty spare that opens on its own time (PV-2), so the newest session may be that spare.
 	const asked = () => [...fake().sessions].reverse().find((session) => session.prompts.length > 0);
 	await bundle.extension.start();
 	try {
-		await prepareListedModelCapabilities(bundle.contract, target.id);
+		await prepareListedModelCapabilities(bundle.contract, connection.id);
 		const route = createBackgroundMemoryModelClient(bundle.contract, settings, 5000, null);
 		ok(route);
 		await route.client.complete({
@@ -1044,12 +1044,12 @@ test("a memory side call with thinking off asks a Copilot model that cannot turn
 		});
 		strictEqual(asked()?.config.reasoningEffort, "low", "the lowest listed effort, not the default");
 		// Another caller that streams with no level keeps the effort out, and an effort sent is always a listed one.
-		const model = copilotSdkRuntime.synthesizeModel(target as ConnectionDescriptor, "three-levels", null);
+		const model = copilotSdkRuntime.synthesizeModel(connection as ConnectionDescriptor, "three-levels", null);
 		await engineStreamSimple(model, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "off-session",
 		}).result();
 		strictEqual(asked()?.config.reasoningEffort, undefined);
-		const minimal = copilotSdkRuntime.synthesizeModel(target as ConnectionDescriptor, "minimal-levels", null);
+		const minimal = copilotSdkRuntime.synthesizeModel(connection as ConnectionDescriptor, "minimal-levels", null);
 		const sent = await engineStreamSimple(minimal, normalizeContext({ messages: [user("hello")] }), {
 			sessionId: "minimal-session",
 			reasoning: "minimal",
@@ -1074,9 +1074,9 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 		supportedReasoningEfforts: ["low", "medium", "high"],
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "copilot-acp", runtime: "copilot-sdk", defaultModel: "fake-model" };
-	settings.connections = [target];
-	settings.chat.connection = target.id;
+	const connection = { id: "copilot-acp", runtime: "copilot-sdk", defaultModel: "fake-model" };
+	settings.connections = [connection];
+	settings.chat.connection = connection.id;
 	settings.chat.model = "fake-model";
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
@@ -1111,7 +1111,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 		cwd,
 		autonomy: () => "default",
 		providers: providers.contract,
-		routing: () => ({ target: target.id, model: "fake-model" }),
+		routing: () => ({ target: connection.id, model: "fake-model" }),
 		setSessionRouting: (patch) => routed.push(patch),
 		chat: {
 			submit: async () => {},
@@ -1136,7 +1136,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 	const set = (configId: string, value: string) =>
 		call("session/set_config_option", { sessionId: "acp-copilot", configId, value });
 	try {
-		strictEqual(readConnectionModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(connection), null);
 		await call("initialize", { protocolVersion: 1 });
 		const opened = await call("session/new", { cwd, mcpServers: [] });
 		const choices = option(opened, "model").options;
@@ -1149,7 +1149,7 @@ test("ACP on a cold listing cache offers the account's live models, their listed
 			"medium",
 			"high",
 		]);
-		deepStrictEqual(readConnectionModelSnapshot(target)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
+		deepStrictEqual(readConnectionModelSnapshot(connection)?.modelCapabilities?.["three-levels"]?.reasoningLevels, [
 			"low",
 			"medium",
 			"high",
@@ -1193,8 +1193,8 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 		supportedReasoningEfforts: ["low", "medium", "high"],
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "copilot-worker", runtime: "copilot-sdk", defaultModel: "worker-levels" };
-	settings.connections = [target];
+	const connection = { id: "copilot-worker", runtime: "copilot-sdk", defaultModel: "worker-levels" };
+	settings.connections = [connection];
 	const freshProcess = async () => {
 		const bundle = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 		await bundle.extension.start();
@@ -1202,24 +1202,24 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 	};
 	const resolve = (providers: ProvidersContract, use: "orchestrator" | "dispatch") => {
 		const resolved = resolveRuntimeConnection(providers, {
-			connectionId: target.id,
+			connectionId: connection.id,
 			wireModelId: "worker-levels",
 			requestedThinkingLevel: "medium",
 			use,
 			requireOutputBudget: true,
 		});
 		ok(resolved.ok);
-		const { capabilities, effectiveThinkingLevel } = resolved.target;
+		const { capabilities, effectiveThinkingLevel } = resolved.connection;
 		return { capabilities, effectiveThinkingLevel };
 	};
 	const bundles: Array<Awaited<ReturnType<typeof freshProcess>>> = [];
 	try {
-		strictEqual(readConnectionModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(connection), null);
 		const cold = await freshProcess();
 		bundles.push(cold);
 		strictEqual(resolve(cold.contract, "dispatch").capabilities.reasoning, false, "nothing listed yet");
 		// Dispatch's own preparation, which every worker (dispatch, run --agent, a playbook step) passes.
-		await prepareWorkerModelListing(cold.contract, () => target.id, Date.now() + 60_000);
+		await prepareWorkerModelListing(cold.contract, () => connection.id, Date.now() + 60_000);
 		const listedLive = resolve(cold.contract, "dispatch");
 
 		const persisted = await freshProcess();
@@ -1228,7 +1228,7 @@ test("every Copilot worker path resolves the main agent's thinking levels, budge
 
 		const main = await freshProcess();
 		bundles.push(main);
-		await main.contract.probeConnection(target.id);
+		await main.contract.probeConnection(connection.id);
 		const mainAgent = resolve(main.contract, "orchestrator");
 
 		strictEqual(mainAgent.effectiveThinkingLevel, "medium");
@@ -1252,9 +1252,9 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 		capabilities: { supports: { vision: false }, limits: { max_context_window_tokens: 72000, max_output_tokens: 8000 } },
 	});
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "copilot-row357", runtime: "copilot-sdk", defaultModel: "row357-a" };
-	settings.connections = [target];
-	settings.fleet.default.connection = target.id;
+	const connection = { id: "copilot-row357", runtime: "copilot-sdk", defaultModel: "row357-a" };
+	settings.connections = [connection];
+	settings.fleet.default.connection = connection.id;
 	const context = dispatchStubContext({ settings });
 	const providers = createProvidersBundle(context, { getSettings: () => settings });
 	await providers.extension.start();
@@ -1274,7 +1274,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 	);
 	await dispatch.extension.start();
 	try {
-		strictEqual(readConnectionModelSnapshot(target), null);
+		strictEqual(readConnectionModelSnapshot(connection), null);
 		// Cold, the only candidate is the default, so `row357-b` stays as typed; the listing makes it `row357-b.5`.
 		await rejects(
 			dispatch.contract.dispatch({
@@ -1289,7 +1289,7 @@ test("a cold Copilot worker lists before its route is chosen, so an id the listi
 		);
 		const spec = specs[0];
 		ok(spec);
-		strictEqual(spec.connection.id, target.id);
+		strictEqual(spec.connection.id, connection.id);
 		strictEqual(spec.wireModelId, "row357-b.5");
 		strictEqual(spec.runtimeResolution?.capabilities.contextWindow, 72000);
 	} finally {
@@ -2581,11 +2581,11 @@ test("the first step of a fresh conversation is measured from a boundary read be
 test("a default copilot-sdk target admits workers beside the foreground turn, and a full one names the target's maxConcurrentRequests", async () => {
 	const runtime = { id: "copilot-sdk", tier: "subscription" as const };
 	strictEqual(
-		endpointCapacityFor({ target: { id: "copilot", runtime: "copilot-sdk", maxConcurrentRequests: 1 }, runtime }, {})
+		endpointCapacityFor({ connection: { id: "copilot", runtime: "copilot-sdk", maxConcurrentRequests: 1 }, runtime }, {})
 			?.limit,
 		1,
 	);
-	const capacity = endpointCapacityFor({ target: { id: "copilot", runtime: "copilot-sdk" }, runtime }, {});
+	const capacity = endpointCapacityFor({ connection: { id: "copilot", runtime: "copilot-sdk" }, runtime }, {});
 	ok(capacity !== null && capacity.limit >= 3, "the foreground turn plus two workers fit by default");
 	const controller = createCapacityAdmissionController({
 		limits: () => ({ global: 8, nodes: { local: 8 }, endpoints: { [capacity.key]: capacity.limit } }),
@@ -2632,22 +2632,22 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 		capabilities: { supports: { vision: false, reasoningEffort: true }, limits: { max_context_window_tokens: 64000 } },
 		supportedReasoningEfforts: ["low", "medium", "high"],
 	});
-	const target = { id: "copilot-triage", runtime: "copilot-sdk", defaultModel: "three-levels" };
+	const connection = { id: "copilot-triage", runtime: "copilot-sdk", defaultModel: "three-levels" };
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
-	settings.connections = [target];
-	settings.chat.connection = target.id;
+	settings.connections = [connection];
+	settings.chat.connection = connection.id;
 	settings.chat.model = "three-levels";
 	settings.chat.steering.triage = {
 		...settings.chat.steering.triage,
 		enabled: true,
-		connection: target.id,
+		connection: connection.id,
 		model: "three-levels",
 		thinkingLevel: "off",
 	};
 	const providers = createProvidersBundle(dispatchStubContext({ settings }), { getSettings: () => settings });
 	await providers.extension.start();
-	ok((await copilotSdkRuntime.probe(target as ConnectionDescriptor, {} as ProbeContext)).ok);
+	ok((await copilotSdkRuntime.probe(connection as ConnectionDescriptor, {} as ProbeContext)).ok);
 	let release!: () => void;
 	const turnHeld = new Promise<void>((resolve) => {
 		release = resolve;
@@ -2656,7 +2656,7 @@ test("steering triage at thinking off on a Copilot model that cannot turn thinki
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: providers.contract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		createAgent: ((options: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => ({
 			agent: {
 				state: options?.initialState as { messages: unknown[] },

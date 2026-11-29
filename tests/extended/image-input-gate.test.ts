@@ -41,7 +41,7 @@ describe("image input capability gate", () => {
 	it("catalog synthesis cannot give a text-only CLI peer image input through an override", () => {
 		for (const runtimeId of ["codex-cli", "pi-cli", "opencode-cli"]) {
 			const model = synthesizeCatalogBackedModel({
-				target: { id: runtimeId, runtime: runtimeId, capabilities: { vision: true } },
+				connection: { id: runtimeId, runtime: runtimeId, capabilities: { vision: true } },
 				wireModelId: `${runtimeId}-default`,
 				kb: null,
 				defaultCapabilities: EMPTY_CAPABILITIES,
@@ -60,9 +60,9 @@ describe("image input capability gate", () => {
 describe("probed image input survives model-hint refinement", () => {
 	const kb = packagedModelCatalog();
 	function resolveThroughHints(route: string, probedVision: boolean) {
-		const target = { id: "blade", runtime: "litellm", url: "http://127.0.0.1:1", defaultModel: route };
+		const connection = { id: "blade", runtime: "litellm", url: "http://127.0.0.1:1", defaultModel: route };
 		const status = {
-			target,
+			connection,
 			runtime: litellm,
 			available: true,
 			reason: "fixture",
@@ -72,7 +72,7 @@ describe("probed image input survives model-hint refinement", () => {
 			probeModelCapabilities: { [route]: { chat: true, tools: true, vision: probedVision, contextWindow: 131072 } },
 		};
 		const providers = {
-			getConnection: (id: string) => (id === target.id ? target : null),
+			getConnection: (id: string) => (id === connection.id ? connection : null),
 			getRuntime: (id: string) => (id === "litellm" ? litellm : null),
 			getDetectedReasoning: () => null,
 			knowledgeBase: kb,
@@ -80,8 +80,12 @@ describe("probed image input survives model-hint refinement", () => {
 		} as unknown as ProvidersContract;
 		const resolved = resolveRuntimeConnection(providers, { connectionId: "blade", wireModelId: route });
 		if (!resolved.ok) throw new Error(resolved.diagnostics.map((entry) => entry.message).join("; "));
-		const model = litellm.synthesizeModel(target, route, kb.lookup(route));
-		return { before: resolved.target, after: refineRuntimeConnectionWithModelHints(resolved.target, model, kb), model };
+		const model = litellm.synthesizeModel(connection, route, kb.lookup(route));
+		return {
+			before: resolved.connection,
+			after: refineRuntimeConnectionWithModelHints(resolved.connection, model, kb),
+			model,
+		};
 	}
 
 	it("a probed vision route stays vision-capable after the probe-less model is folded in", () => {

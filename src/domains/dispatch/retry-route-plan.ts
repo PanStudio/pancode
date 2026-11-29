@@ -50,17 +50,21 @@ function resolveConnectionIdentity(
 ): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
-	const targets = readWorkerConnections(settings);
-	const target = resolveDispatchConnection(
+	const connections = readWorkerConnections(settings);
+	const connection = resolveDispatchConnection(
 		req,
 		recipe,
-		targets.workerDefault,
-		targets.workerProfiles,
-		targets.agentBindings,
-		targets.targetOrder,
+		connections.workerDefault,
+		connections.workerProfiles,
+		connections.agentBindings,
+		connections.targetOrder,
 		providers,
 	);
-	return { connectionId: target.target.id, runtimeId: target.runtime.id, wireModelId: target.wireModelId };
+	return {
+		connectionId: connection.connection.id,
+		runtimeId: connection.runtime.id,
+		wireModelId: connection.wireModelId,
+	};
 }
 
 export function routeAroundCoolingConnection(
@@ -199,7 +203,7 @@ export function eligibleAlternateRoute(
 			// Admission refuses a target that is down or unusable, so choosing one spent the retry on a refusal
 			// while a healthy alternate sat later in the configured order.
 			const usability = connectionUsabilityProblem(
-				providers.list().find((entry) => entry.target.id === identity.connectionId),
+				providers.list().find((entry) => entry.connection.id === identity.connectionId),
 			);
 			if (usability !== null) return { candidate, unavailable: usability };
 			const capabilities = capabilityInfoForModel(providers, identity.connectionId, identity.wireModelId);

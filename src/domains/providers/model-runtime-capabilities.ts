@@ -729,19 +729,21 @@ export function resolveModelRuntimeCapabilities(
 }
 
 function resolveModelRuntimeCapabilitiesForStatus(
-	status: Pick<ConnectionStatus, "target" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
+	status: Pick<ConnectionStatus, "connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelId">,
 	wireModelId: string | null | undefined,
 	knowledgeBase: KnowledgeBase | null,
 	options?: { detectedReasoning?: boolean | null; configuredThinkingLevel?: ThinkingLevel },
 ): ResolvedModelRuntimeCapabilities {
-	const modelId = wireModelId?.trim() || status.target.defaultModel?.trim() || "";
-	const kbHit = modelId ? (knowledgeBase?.lookup(modelId, status.runtime?.id ?? status.target.runtime) ?? null) : null;
+	const modelId = wireModelId?.trim() || status.connection.defaultModel?.trim() || "";
+	const kbHit = modelId
+		? (knowledgeBase?.lookup(modelId, status.runtime?.id ?? status.connection.runtime) ?? null)
+		: null;
 	const capabilities = resolveModelCapabilities(status, modelId, knowledgeBase, {
 		detectedReasoning: options?.detectedReasoning ?? null,
 	});
-	const runtimeId = status.runtime?.id ?? status.target.runtime;
+	const runtimeId = status.runtime?.id ?? status.connection.runtime;
 	return resolveModelRuntimeCapabilities({
-		connectionId: status.target.id,
+		connectionId: status.connection.id,
 		runtimeId,
 		apiFamily: status.runtime?.apiFamily ?? null,
 		modelId,
@@ -783,9 +785,9 @@ export function resolveModelRuntimeCapabilitiesForProviders(
 ): ResolvedModelRuntimeCapabilities | null {
 	const id = connectionId?.trim();
 	if (!id) return null;
-	const status = providers.list().find((entry) => entry.target.id === id);
+	const status = providers.list().find((entry) => entry.connection.id === id);
 	if (!status) return null;
-	const modelId = wireModelId?.trim() || status.target.defaultModel?.trim() || "";
+	const modelId = wireModelId?.trim() || status.connection.defaultModel?.trim() || "";
 	const detectedReasoning =
 		modelId && typeof providers.getDetectedReasoning === "function" ? providers.getDetectedReasoning(id, modelId) : null;
 	return resolveModelRuntimeCapabilitiesForStatus(status, modelId, providers.knowledgeBase, {
@@ -890,7 +892,7 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 }
 
 export function resolveConnectionRuntimeCapabilities(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	capabilities: CapabilityFlags,
@@ -899,7 +901,7 @@ export function resolveConnectionRuntimeCapabilities(
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
 	return resolveModelRuntimeCapabilities({
-		connectionId: target.id,
+		connectionId: connection.id,
 		runtimeId: runtime.id,
 		apiFamily: runtime.apiFamily,
 		modelId: wireModelId,

@@ -82,7 +82,7 @@ export interface BootOptions {
 	 */
 	resume?: StartupResume;
 	/** Global `--connection`/`--model`: the interactive session's chat route, resolved like `run`'s; settings.yaml is untouched. */
-	route?: { target?: string; model?: string };
+	route?: { connection?: string; model?: string };
 	headless?: {
 		/** `run --systemone`: the one setting for this run, an engine name or `off`. */
 		systemOne?: string;
@@ -93,7 +93,7 @@ export interface BootOptions {
 		mode?: "text" | "json";
 		/** The sentence naming a route borrowed for this run only; a JSON run carries it as a notice frame. */
 		routeNotice?: string;
-		target?: string;
+		connection?: string;
 		model?: string;
 		thinking?: ThinkingLevel;
 		autonomy?: AutonomyLevel;

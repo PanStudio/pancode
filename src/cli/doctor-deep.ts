@@ -18,7 +18,7 @@ export interface DeepToolProbeOptions {
 }
 
 function toolProbeFinding(status: ConnectionStatus): DoctorFinding {
-	const name = `tools ${status.target.id}`;
+	const name = `tools ${status.connection.id}`;
 	if (status.runtime?.defaultCapabilities.decisions && !status.runtime.defaultCapabilities.chat) {
 		return { ok: true, name, level: "info", detail: "not applicable: decision-engine connections do not call tools" };
 	}

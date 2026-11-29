@@ -53,7 +53,7 @@ export interface FooterSpend {
 	/** The session's economics total as the S10 projection folds it, which the receipt chips render; fees stay out. */
 	economy?: EconomyQuantities;
 	/** The targets the projection's calls drew on, which link the quota accounts whose window leads the receipt. */
-	economyTargets?: readonly string[];
+	economyConnections?: readonly string[];
 }
 /**
  * Output over the call's generation time (first token to settle) and its TTFT (send to first token), both journaled
@@ -166,7 +166,7 @@ export function footerTelemetry(view: TelemetryView | null | undefined): FooterT
 			: null,
 		speed: main ? footerSpeed(main) : null,
 		economy: economy.total,
-		economyTargets: economy.groups.connection.map((group) => group.key),
+		economyConnections: economy.groups.connection.map((group) => group.key),
 	};
 	spends.set(view, spend);
 	return spend;

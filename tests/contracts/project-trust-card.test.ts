@@ -133,7 +133,7 @@ test("a project connection names its key variable: the card says it sends $NAME 
 		);
 		const untrusted = readStrictLayeredSettings(workspace);
 		strictEqual(
-			untrusted.settings.connections.some((target) => target.id === "team"),
+			untrusted.settings.connections.some((connection) => connection.id === "team"),
 			false,
 			"an untrusted project's key name is not read",
 		);
@@ -143,7 +143,7 @@ test("a project connection names its key variable: the card says it sends $NAME 
 		ok(text.includes("connection team sends $TEAM_KEY to https://llm.team.example.org/v1"), text);
 		trustProjectCard(model);
 		const trusted = readStrictLayeredSettings(workspace);
-		deepStrictEqual(trusted.settings.connections.find((target) => target.id === "team")?.auth, {
+		deepStrictEqual(trusted.settings.connections.find((connection) => connection.id === "team")?.auth, {
 			apiKeyEnvVar: "TEAM_KEY",
 		});
 		deepStrictEqual(

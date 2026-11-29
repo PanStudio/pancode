@@ -145,7 +145,7 @@ for (const [id, family] of [
 			});
 			fixtures.push(server);
 			const resolved = synthLocalModel({
-				target: { id: "fixture", runtime, url: server.url, lifecycle: "user-managed" },
+				connection: { id: "fixture", runtime, url: server.url, lifecycle: "user-managed" },
 				wireModelId: id,
 				kb,
 				defaultCapabilities: EMPTY_CAPABILITIES,

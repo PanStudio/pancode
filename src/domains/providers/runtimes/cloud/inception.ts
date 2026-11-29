@@ -82,28 +82,28 @@ function trimTrailingSlash(value: string): string {
 	return value.endsWith("/") && value.length > 1 ? value.slice(0, -1) : value;
 }
 
-function connectionBaseUrl(target: ConnectionDescriptor): string {
-	return trimTrailingSlash(target.url ?? INCEPTION_BASE_URL);
+function connectionBaseUrl(connection: ConnectionDescriptor): string {
+	return trimTrailingSlash(connection.url ?? INCEPTION_BASE_URL);
 }
 
-function resolveKey(target: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
-	const envName = target.auth?.apiKeyEnvVar ?? "INCEPTION_API_KEY";
+function resolveKey(connection: ConnectionDescriptor, ctx: ProbeContext): string | undefined {
+	const envName = connection.auth?.apiKeyEnvVar ?? "INCEPTION_API_KEY";
 	if (ctx.authToken) return ctx.authToken;
 	return ctx.credentialsPresent.has(envName) ? process.env[envName]?.trim() : undefined;
 }
 
-function authHeaders(target: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
-	const headers: Record<string, string> = { ...(target.auth?.headers ?? {}) };
-	const key = resolveKey(target, ctx);
+function authHeaders(connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> {
+	const headers: Record<string, string> = { ...(connection.auth?.headers ?? {}) };
+	const key = resolveKey(connection, ctx);
 	if (key) headers.authorization = `Bearer ${key}`;
 	return headers;
 }
 
-async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext, path: string): Promise<ProbeResult> {
+async function fetchModels(connection: ConnectionDescriptor, ctx: ProbeContext, path: string): Promise<ProbeResult> {
 	const opts = {
-		url: `${connectionBaseUrl(target)}${path}`,
+		url: `${connectionBaseUrl(connection)}${path}`,
 		timeoutMs: ctx.httpTimeoutMs,
-		headers: authHeaders(target, ctx),
+		headers: authHeaders(connection, ctx),
 	} as const;
 	const result = await (ctx.signal
 		? probeJson<InceptionModelsResponse>({ ...opts, signal: ctx.signal })
@@ -141,7 +141,7 @@ async function fetchModels(target: ConnectionDescriptor, ctx: ProbeContext, path
 	if (Object.keys(modelLabels).length > 0) out.modelLabels = modelLabels;
 	if (Object.keys(modelCapabilities).length > 0) out.modelCapabilities = modelCapabilities;
 
-	const configured = target.defaultModel?.trim();
+	const configured = connection.defaultModel?.trim();
 	if (configured && rows.length > 0 && !rows.some((row) => row.id === configured)) {
 		out.ok = false;
 		out.error = `configured model '${configured}' was not returned by Inception`;
@@ -207,19 +207,19 @@ const inceptionRuntime: RuntimeDescriptor = {
 	knownModels: ["mercury-3", "mercury-2.5", "mercury-2", "mercury-edit-2"],
 	defaultModel: "mercury-3",
 	defaultCapabilities,
-	probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		return fetchModels(target, ctx, "/models");
+	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		return fetchModels(connection, ctx, "/models");
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const result = await fetchModels(target, ctx, "/models");
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const result = await fetchModels(connection, ctx, "/models");
 		return result.ok && result.models ? [...result.models] : [];
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		if (wireModelId === DECISION_MODEL) {
 			throw new Error("mercury-decide supports typed decisions only; use mercury-3 for chat");
 		}
 		return synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -242,16 +242,16 @@ const inceptionRuntime: RuntimeDescriptor = {
 			samplingParams: { reasoning_effort: "instant" },
 		});
 	},
-	decide(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
-		const model = opts.model ?? target.defaultModel ?? DECISION_MODEL;
+	decide(connection: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult> {
+		const model = opts.model ?? connection.defaultModel ?? DECISION_MODEL;
 		if (model !== DECISION_MODEL) throw new Error(`Inception model '${model}' does not support typed decisions`);
 		// Live POST /v1/decisions, 2026-10-20: {model,state,questions}
 		// accepts noul/choice/score unchanged and returns {model,answers,usage:
 		// {input_tokens,output_tokens}} (229 input tokens, 3 output tokens, 320 ms).
 		return postTypedDecisions(
 			{
-				baseUrl: connectionBaseUrl(target),
-				headers: authHeaders(target, ctx),
+				baseUrl: connectionBaseUrl(connection),
+				headers: authHeaders(connection, ctx),
 				model,
 				label: "Inception",
 				endpoint: "decisions",
@@ -260,9 +260,13 @@ const inceptionRuntime: RuntimeDescriptor = {
 			ctx,
 		);
 	},
-	async *infill(target: ConnectionDescriptor, opts: InfillOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk> {
+	async *infill(
+		connection: ConnectionDescriptor,
+		opts: InfillOptions,
+		ctx: ProbeContext,
+	): AsyncIterable<CompletionChunk> {
 		// FIM is served by the edit-tuned model, which is not the chat default.
-		const model = target.defaultModel ?? "mercury-edit-2";
+		const model = connection.defaultModel ?? "mercury-edit-2";
 		const body: Record<string, unknown> = {
 			model,
 			prompt: opts.input_prefix,
@@ -274,12 +278,12 @@ const inceptionRuntime: RuntimeDescriptor = {
 
 		const init: RequestInit = {
 			method: "POST",
-			headers: { ...authHeaders(target, ctx), "content-type": "application/json", accept: "text/event-stream" },
+			headers: { ...authHeaders(connection, ctx), "content-type": "application/json", accept: "text/event-stream" },
 			body: JSON.stringify(body),
 		};
 		const signal = opts.signal ?? ctx.signal;
 		if (signal) init.signal = signal;
-		const response = await fetch(`${connectionBaseUrl(target)}/fim/completions`, init);
+		const response = await fetch(`${connectionBaseUrl(connection)}/fim/completions`, init);
 		if (!response.ok || !response.body) {
 			throw new Error(`Inception FIM failed: HTTP ${response.status} ${response.statusText}`);
 		}

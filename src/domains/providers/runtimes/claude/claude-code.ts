@@ -42,9 +42,9 @@ const claudeCodeRuntime: RuntimeDescriptor = {
 		budget: "external-one-shot",
 		generatingRetry: "allowed",
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthesizeClaudeDelegatedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities: claudeCodeCapabilities,

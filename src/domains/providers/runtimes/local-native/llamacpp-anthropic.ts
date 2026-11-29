@@ -28,8 +28,8 @@ interface OpenAIModelsResponse {
 	data?: Array<{ id?: unknown }>;
 }
 
-function url(target: ConnectionDescriptor): string | null {
-	return target.url ? stripTrailingSlash(target.url) : null;
+function url(connection: ConnectionDescriptor): string | null {
+	return connection.url ? stripTrailingSlash(connection.url) : null;
 }
 
 const llamacppAnthropicRuntime: RuntimeDescriptor = {
@@ -41,8 +41,8 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	defaultCapabilities,
 	hidden: true,
-	async probe(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = url(target);
+	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
+		const base = url(connection);
 		if (!base) return { ok: false, error: "connection has no url" };
 		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
@@ -54,16 +54,16 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 		};
 		const head = await (ctx.signal ? probeHttp({ ...headOpts, signal: ctx.signal }) : probeHttp(headOpts));
 		if (!head.ok) return head;
-		const props = await probeLlamaCppProps(base, ctx, target.defaultModel);
+		const props = await probeLlamaCppProps(base, ctx, connection.defaultModel);
 		const enriched: ProbeResult = { ...head };
 		if (props.discoveredCapabilities) enriched.discoveredCapabilities = props.discoveredCapabilities;
 		if (props.serverVersion) enriched.serverVersion = props.serverVersion;
-		const note = await detectModelMismatch(base, target, ctx);
+		const note = await detectModelMismatch(base, connection, ctx);
 		if (note) enriched.notes = [note];
 		return enriched;
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = url(target);
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const base = url(connection);
 		if (!base) return [];
 		const opts = { url: `${base}/v1/models`, timeoutMs: ctx.httpTimeoutMs } as const;
 		const result = await (ctx.signal
@@ -74,9 +74,9 @@ const llamacppAnthropicRuntime: RuntimeDescriptor = {
 			.map((row) => (typeof row?.id === "string" ? row.id : null))
 			.filter((id): id is string => id !== null);
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
 		return synthLocalModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities,

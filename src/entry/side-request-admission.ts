@@ -58,11 +58,11 @@ export function createSideRequestAdmission(deps: {
 	return async ({ engine, connectionId, model, signal }) => {
 		const session = deps.currentSession();
 		const repoIdentity = deps.repoIdentity();
-		const target = deps.providers.getConnection(connectionId);
-		if (target === null) throw new LlmAdmissionRefused(`connection '${connectionId}' is no longer configured`);
+		const connection = deps.providers.getConnection(connectionId);
+		if (connection === null) throw new LlmAdmissionRefused(`connection '${connectionId}' is no longer configured`);
 		const pricing = resolveEffectivePricing(
-			target,
-			deps.providers.getRuntime?.(target.runtime) ?? { id: target.runtime },
+			connection,
+			deps.providers.getRuntime?.(connection.runtime) ?? { id: connection.runtime },
 			model,
 		);
 		const lease =
@@ -86,8 +86,8 @@ export function createSideRequestAdmission(deps: {
 					{
 						connection: {
 							connectionId,
-							runtimeId: target.runtime,
-							api: deps.providers.getRuntime?.(target.runtime)?.apiFamily ?? "unknown",
+							runtimeId: connection.runtime,
+							api: deps.providers.getRuntime?.(connection.runtime)?.apiFamily ?? "unknown",
 							requestedModel: model,
 							reportedModel: { kind: "unknown", reason: "not-observed" },
 						},

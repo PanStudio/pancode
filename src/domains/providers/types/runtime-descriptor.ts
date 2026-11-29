@@ -313,7 +313,7 @@ export interface RuntimeDescriptor {
 	 * user-visible slot.
 	 */
 	hidden?: boolean;
-	probe?(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult>;
+	probe?(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult>;
 	/**
 	 * Per-model windows a hosted provider reports about itself, for a runtime
 	 * that has no `probe`. Configure, doctor and the model lists key on `probe`
@@ -324,13 +324,13 @@ export interface RuntimeDescriptor {
 	 * with an unknown window instead of marking it down. The selected route
 	 * re-asks on the same TTL as a local runtime's probe.
 	 */
-	probeServingWindows?(target: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult>;
+	probeServingWindows?(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult>;
 	/**
 	 * Window this target asks the server to open the model at on every request,
 	 * when the runtime sends one (Ollama `num_ctx`). The server reloads the
 	 * model at that size, so it outranks whatever window is loaded now.
 	 */
-	requestedContextWindow?(target: ConnectionDescriptor): number | undefined;
+	requestedContextWindow?(connection: ConnectionDescriptor): number | undefined;
 	/**
 	 * Largest window to plan a model at while it is not resident, when the
 	 * runtime opens a cold model at a server-chosen size no API reports before
@@ -338,7 +338,7 @@ export interface RuntimeDescriptor {
 	 * the weights allow, not what the next load will serve.
 	 */
 	coldContextWindowCap?: number;
-	probeModels?(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]>;
+	probeModels?(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]>;
 	/**
 	 * Optional per-model reasoning capability probe. Protocol-compatible local
 	 * servers (LM Studio, llama.cpp, Ollama, ...) advertise an OpenAI or
@@ -348,18 +348,23 @@ export interface RuntimeDescriptor {
 	 * Only positive observations are cached per (target, model). This generates
 	 * tokens and must be explicitly requested, never part of routine discovery.
 	 */
-	probeReasoning?(target: ConnectionDescriptor, modelId: string, ctx: ProbeContext): Promise<ReasoningProbeResult>;
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api>;
-	complete?(target: ConnectionDescriptor, opts: CompleteOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk>;
-	infill?(target: ConnectionDescriptor, opts: InfillOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk>;
-	embed?(target: ConnectionDescriptor, input: string | string[], ctx: ProbeContext): Promise<EmbedResult>;
-	rerank?(target: ConnectionDescriptor, query: string, documents: string[], ctx: ProbeContext): Promise<RerankResult>;
+	probeReasoning?(connection: ConnectionDescriptor, modelId: string, ctx: ProbeContext): Promise<ReasoningProbeResult>;
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api>;
+	complete?(connection: ConnectionDescriptor, opts: CompleteOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk>;
+	infill?(connection: ConnectionDescriptor, opts: InfillOptions, ctx: ProbeContext): AsyncIterable<CompletionChunk>;
+	embed?(connection: ConnectionDescriptor, input: string | string[], ctx: ProbeContext): Promise<EmbedResult>;
+	rerank?(
+		connection: ConnectionDescriptor,
+		query: string,
+		documents: string[],
+		ctx: ProbeContext,
+	): Promise<RerankResult>;
 	/**
 	 * Answer closed-form typed questions against a body of evidence. Unlike
 	 * `complete`/`infill` this never returns tokens, so callers that route,
 	 * classify, or gate on the result read a distribution rather than parsing
 	 * prose. Every question is independent, so a batch costs one round trip.
 	 */
-	decide?(target: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult>;
+	decide?(connection: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult>;
 	decisionAlias?: DecisionAlias;
 }

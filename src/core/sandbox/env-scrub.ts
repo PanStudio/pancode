@@ -191,7 +191,7 @@ function liveCheckLoginFiles(
 ): string[] {
 	const runtimes = new Set(
 		settings.safety.liveCheckConnections.flatMap((id) => {
-			const runtime = settings.connections.find((target) => target.id === id)?.runtime;
+			const runtime = settings.connections.find((connection) => connection.id === id)?.runtime;
 			return runtime !== undefined && LIVE_CHECK_LOGIN_RUNTIMES.has(runtime) ? [runtime] : [];
 		}),
 	);

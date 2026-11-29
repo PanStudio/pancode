@@ -468,9 +468,14 @@ function oracleCrossLineageRoute(
 		return null;
 	}
 	const candidates: SecondOpinionCandidate[] = statuses.flatMap((status) =>
-		[...new Set([status.target.defaultModel, ...(status.target.wireModels ?? [])])]
+		[...new Set([status.connection.defaultModel, ...(status.connection.wireModels ?? [])])]
 			.filter((model): model is string => typeof model === "string" && model.length > 0)
-			.map((model) => ({ target: status.target.id, model, health: status.health.status, available: status.available })),
+			.map((model) => ({
+				target: status.connection.id,
+				model,
+				health: status.health.status,
+				available: status.available,
+			})),
 	);
 	return chooseSecondOpinionRoute(main, candidates);
 }

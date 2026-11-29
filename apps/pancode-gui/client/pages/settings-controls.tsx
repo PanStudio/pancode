@@ -553,16 +553,16 @@ export function SettingsControlsView({
 		if (updated) queries.setQueryData(connectionsQuery(client, workspaceId).queryKey, updated);
 	}, [checkOperation.data, client, queries, workspaceId]);
 	const catalogFor = (control: SettingControl): ModelCatalog | undefined => {
-		const targetPath = MODEL_CONNECTION_PATHS[control.path];
-		if (!targetPath || control.access !== "writable") return undefined;
-		const targetControl = report.data?.controls.find((candidate) => candidate.path === targetPath);
-		const connectionId = drafts[targetPath] ?? targetControl?.value ?? "";
+		const connectionPath = MODEL_CONNECTION_PATHS[control.path];
+		if (!connectionPath || control.access !== "writable") return undefined;
+		const connectionControl = report.data?.controls.find((candidate) => candidate.path === connectionPath);
+		const connectionId = drafts[connectionPath] ?? connectionControl?.value ?? "";
 		const view = modelCatalogView({
 			connectionId,
-			targetLabel: targetControl?.label ?? targetPath,
+			connectionLabel: connectionControl?.label ?? connectionPath,
 			inventory: {
 				pending: inventory.isPending,
-				targets: inventory.data?.connections ?? null,
+				connections: inventory.data?.connections ?? null,
 				error: inventory.error?.message ?? null,
 			},
 			check:

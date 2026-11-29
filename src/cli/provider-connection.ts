@@ -60,7 +60,7 @@ export function resolveCliProviderReference(input: string): ResolvedProviderRefe
 	if (!oauthProvider) return null;
 	return {
 		input,
-		target: null,
+		connection: null,
 		runtime: {
 			id: oauthProvider.id,
 			displayName: oauthProvider.name,
@@ -87,25 +87,27 @@ export function listConnectableProviderRows(): ConnectableProviderRow[] {
 		.filter((entry) => entry.connectable || entry.runtimeId === OWN_LOGIN_RUNTIME)
 		.map((entry) => {
 			const runtime = getRuntimeRegistry().get(entry.runtimeId);
-			const targets = settings.connections.filter((target) => target.runtime === entry.runtimeId);
-			if (!entry.connectable) return { entry, status: null, connectionCount: targets.length };
+			const connections = settings.connections.filter((connection) => connection.runtime === entry.runtimeId);
+			if (!entry.connectable) return { entry, status: null, connectionCount: connections.length };
 			let status = runtime
 				? auth.statusForConnection(resolveRuntimeAuthConnection(runtime), { includeFallback: false })
 				: null;
-			// configure stores a target's key under its own `apiKeyRef` (`target:<id>`),
+			// configure stores a connection's key under its own `apiKeyRef` (`connection:<id>`),
 			// which the runtime's credential never reads. A connected target connects
 			// the runtime.
 			if (runtime && status && !status.available) {
-				for (const target of targets) {
-					if (!connectionRequiresAuth(target, runtime)) continue;
-					const targetStatus = auth.statusForConnection(resolveAuthConnection(target, runtime), { includeFallback: false });
-					if (targetStatus.available) {
-						status = targetStatus;
+				for (const connection of connections) {
+					if (!connectionRequiresAuth(connection, runtime)) continue;
+					const connectionStatus = auth.statusForConnection(resolveAuthConnection(connection, runtime), {
+						includeFallback: false,
+					});
+					if (connectionStatus.available) {
+						status = connectionStatus;
 						break;
 					}
 				}
 			}
-			return { entry, status, connectionCount: targets.length };
+			return { entry, status, connectionCount: connections.length };
 		});
 }
 
@@ -121,7 +123,7 @@ export function resolveLogoutReference(input: string): ResolvedProviderReference
 	ensureRegistryPopulated();
 	const runtime = getRuntimeRegistry().get(input.slice(RUNTIME_LOGOUT_PREFIX.length));
 	if (!runtime) return null;
-	return { input, target: null, runtime, authConnection: resolveRuntimeAuthConnection(runtime) };
+	return { input, connection: null, runtime, authConnection: resolveRuntimeAuthConnection(runtime) };
 }
 
 /** One stored credential `auth logout` can remove, named by an id that removes exactly it. */
@@ -146,7 +148,7 @@ export function listLogoutChoices(): LogoutChoice[] {
 	ensureRegistryPopulated();
 	const settings = readSettings();
 	const auth = openAuthStorage();
-	const connectionIds = new Set(settings.connections.map((target) => target.id));
+	const connectionIds = new Set(settings.connections.map((connection) => connection.id));
 	const stored = (status: AuthStatus): LogoutChoice["source"] | null =>
 		status.available && (status.source === "stored-api-key" || status.source === "stored-oauth") ? status.source : null;
 	const byKey = new Map<string, { choice: LogoutChoice; sharedWith: string[] }>();
@@ -171,12 +173,12 @@ export function listLogoutChoices(): LogoutChoice[] {
 			{ id, label: entry.label, group: entry.group, authConnection: runtimeAuth },
 			auth.statusForConnection(runtimeAuth, { includeFallback: false }),
 		);
-		for (const target of settings.connections) {
-			if (target.runtime !== entry.runtimeId || !connectionRequiresAuth(target, runtime)) continue;
-			const targetAuth = resolveAuthConnection(target, runtime);
+		for (const connection of settings.connections) {
+			if (connection.runtime !== entry.runtimeId || !connectionRequiresAuth(connection, runtime)) continue;
+			const connectionAuth = resolveAuthConnection(connection, runtime);
 			add(
-				{ id: target.id, label: `${entry.label} connection`, group: entry.group, authConnection: targetAuth },
-				auth.statusForConnection(targetAuth, { includeFallback: false }),
+				{ id: connection.id, label: `${entry.label} connection`, group: entry.group, authConnection: connectionAuth },
+				auth.statusForConnection(connectionAuth, { includeFallback: false }),
 			);
 		}
 	}

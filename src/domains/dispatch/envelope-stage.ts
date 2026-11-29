@@ -96,7 +96,7 @@ export function writeModeInput(input: {
 	recipe: AgentRecipe;
 	spec: Pick<ReturnType<typeof normalizeAgentSpec>, "capabilityClass">;
 	pathScope: DispatchPathScope;
-	target: ResolvedConnection;
+	connection: ResolvedConnection;
 	settings: EffectiveSettings;
 	placement: FleetPlacementPreview;
 	/** The admission's checkout reader; a lone call reads git itself. */
@@ -114,10 +114,10 @@ export function writeModeInput(input: {
 		writeNone,
 		roots: writeNone ? [] : input.pathScope.writeBoundaries,
 		worktree: req.taskWorktree !== undefined || req.worktree === true,
-		confinesWrites: placementSandboxFacts(input.target.runtime.kind, input.settings, input.placement, hoare, network)
+		confinesWrites: placementSandboxFacts(input.connection.runtime.kind, input.settings, input.placement, hoare, network)
 			.confinesWrites,
 		gitCheckout: (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
-		scopeEnforcement: runtimeEnforcement(input.target.runtime).scopeEnforcement,
+		scopeEnforcement: runtimeEnforcement(input.connection.runtime).scopeEnforcement,
 	};
 }
 
@@ -126,7 +126,7 @@ export function resolveDispatchEnvelopeStage(input: {
 	recipe: AgentRecipe;
 	spec: ReturnType<typeof normalizeAgentSpec>;
 	admission: DispatchAdmissionStage;
-	target: ResolvedConnection;
+	connection: ResolvedConnection;
 	settings: EffectiveSettings;
 	/** `settings` with the main session's live autonomy, which the permit is resolved under. */
 	liveSettings: EffectiveSettings;
@@ -136,7 +136,7 @@ export function resolveDispatchEnvelopeStage(input: {
 	/** The admission's checkout reader; a lone call reads git itself. */
 	checkoutRoot?: CheckoutRootLookup;
 }): DispatchEnvelopeStage {
-	const { req, recipe, spec, admission, target, pathScope } = input;
+	const { req, recipe, spec, admission, connection, pathScope } = input;
 	const settings = input.liveSettings;
 	const hoare = isHoareResultContract(dispatchResultContract(req, recipe));
 	const writeNone = requestedWriteNone({
@@ -156,7 +156,7 @@ export function resolveDispatchEnvelopeStage(input: {
 		confinesWrites,
 		availability: placedAvailability,
 		...sandbox
-	} = placementSandboxFacts(target.runtime.kind, input.settings, input.placement, hoare, network);
+	} = placementSandboxFacts(connection.runtime.kind, input.settings, input.placement, hoare, network);
 	// D14: refused here, before the permit, so a preview names the same refusal a launch would.
 	const workerIsolation = input.settings?.safety.workerIsolation;
 	const isolationNet =
@@ -164,7 +164,7 @@ export function resolveDispatchEnvelopeStage(input: {
 			? sandboxNetworkIsolation(placedAvailability)
 			: null;
 	assertWorkerIsolationAdmitted(workerIsolation, {
-		target,
+		connection,
 		localPlacement: input.placement.node.kind === "local",
 		sandbox: {
 			backend: sandbox.applies ? sandbox.backend : "none",
@@ -178,11 +178,11 @@ export function resolveDispatchEnvelopeStage(input: {
 		worktree: req.taskWorktree !== undefined || req.worktree === true,
 		confinesWrites,
 		gitCheckout: (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
-		scopeEnforcement: runtimeEnforcement(target.runtime).scopeEnforcement,
+		scopeEnforcement: runtimeEnforcement(connection.runtime).scopeEnforcement,
 	};
 	const mode = resolveWriteMode(facts);
 	const cwd = req.cwd ?? process.cwd();
-	const ownLoop = runtimeAttachesGateway(target.runtime);
+	const ownLoop = runtimeAttachesGateway(connection.runtime);
 	const envelopeInput: Omit<EnvelopeInput, "permitDigest" | "approval"> = {
 		role,
 		capabilityClass: spec.capabilityClass,
@@ -194,9 +194,9 @@ export function resolveDispatchEnvelopeStage(input: {
 		ledger: req.ledger !== undefined,
 		write: { mode, roots: facts.roots },
 		runtime: {
-			toolsSupported: connectionToolCapability(target),
+			toolsSupported: connectionToolCapability(connection),
 			ownLoop,
-			offers: (tool) => target.runtime.id !== "claude-sdk" || isClaudeSdkTool(tool),
+			offers: (tool) => connection.runtime.id !== "claude-sdk" || isClaudeSdkTool(tool),
 		},
 		host: {
 			// A hermetic process registers no network plane, and a host with no bash registers no shell (#421), so the
@@ -214,7 +214,7 @@ export function resolveDispatchEnvelopeStage(input: {
 			names: recipe.skills ?? [],
 			paths: [...(req.skillPaths ?? []), ...(recipe.boundSkillPaths ?? [])],
 			disabled: req.noSkills === true,
-			contextAttached: (tools) => canonicalContextAttached(target.runtime, tools),
+			contextAttached: (tools) => canonicalContextAttached(connection.runtime, tools),
 		},
 		read: { roots: pathScope.workingContextPaths, outside: req.extraReadRoots ?? [] },
 		sandbox: workerIsolation === "process" ? { ...sandbox, workerIsolation } : sandbox,
@@ -235,11 +235,11 @@ export function resolveDispatchEnvelopeStage(input: {
 		readOnly,
 		facts.roots,
 		settings,
-		target,
+		connection,
 		input.judgeSeated,
 		admission.mcp,
 	);
-	const judgeWithheld = judgeWithheldCause(workerJudgeState(settings, target, input.judgeSeated));
+	const judgeWithheld = judgeWithheldCause(workerJudgeState(settings, connection, input.judgeSeated));
 	const approvalWithheld: WithheldCapability[] = [
 		...(judgeWithheld !== null
 			? [
@@ -285,7 +285,7 @@ function resolveDispatchPermit(
 	readOnly: boolean,
 	writeRoots: ReadonlyArray<string>,
 	settings: EffectiveSettings,
-	target: ResolvedConnection,
+	connection: ResolvedConnection,
 	judgeSeated: boolean,
 	mcp?: WorkerMcpAttestation,
 ): { permit: WorkerPermit; narrowedToDeny: boolean } {
@@ -297,7 +297,7 @@ function resolveDispatchPermit(
 		readOnly,
 		writeRoots,
 		settings,
-		target,
+		connection,
 		judgeSeated,
 		mcp,
 	);
@@ -319,7 +319,7 @@ function resolveDispatchPermit(
 				readOnly,
 				writeRoots,
 				settings,
-				target,
+				connection,
 				judgeSeated,
 				mcp,
 			),
@@ -332,7 +332,7 @@ function resolveDispatchPermit(
 /** What decides whether the safety judge can answer this dispatch's worker asks. */
 function workerJudgeState(
 	settings: EffectiveSettings,
-	target: ResolvedConnection,
+	connection: ResolvedConnection,
 	judgeSeated: boolean,
 ): Parameters<typeof effectiveWorkerPermissionMode>[0] {
 	return {
@@ -340,7 +340,7 @@ function workerJudgeState(
 		autonomy: operatorAdmissionAutonomy(settings),
 		judgeEnabled: settings?.safety.judge.enabled === true,
 		judgeSeated,
-		boundGrants: target.runtime.kind === "http" && runtimeEnforcement(target.runtime).grantPauseResume,
+		boundGrants: connection.runtime.kind === "http" && runtimeEnforcement(connection.runtime).grantPauseResume,
 	};
 }
 
@@ -357,7 +357,7 @@ function resolveDispatchPermitOnce(
 	readOnly: boolean,
 	writeRoots: ReadonlyArray<string>,
 	settings: EffectiveSettings,
-	target: ResolvedConnection,
+	connection: ResolvedConnection,
 	judgeSeated: boolean,
 	mcp?: WorkerMcpAttestation,
 ): WorkerPermit {
@@ -380,16 +380,17 @@ function resolveDispatchPermitOnce(
 		...(req.inheritedPermitAllowance !== undefined ? { inherited: req.inheritedPermitAllowance } : {}),
 		// Contained yolo hands workers default's permit and routes (ob-yolo D1).
 		operatorAutonomy: operatorAdmissionAutonomy(settings),
-		mode: effectiveWorkerPermissionMode(workerJudgeState(settings, target, judgeSeated)),
+		mode: effectiveWorkerPermissionMode(workerJudgeState(settings, connection, judgeSeated)),
 		hostHelper,
 		runtime: {
-			id: target.runtime.id,
-			connectionId: target.target.id,
-			enforcement: runtimeEnforcement(target.runtime),
+			id: connection.runtime.id,
+			connectionId: connection.connection.id,
+			enforcement: runtimeEnforcement(connection.runtime),
 			// Read from the effective settings, the operator's configuration, never
 			// from anything the request or the model carries.
-			trustedUnmediated: settings?.connections.find((entry) => entry.id === target.target.id)?.trustedUnmediated === true,
-			...(target.runtime.readOnlySandbox === "os" ? { readOnlySandbox: true } : {}),
+			trustedUnmediated:
+				settings?.connections.find((entry) => entry.id === connection.connection.id)?.trustedUnmediated === true,
+			...(connection.runtime.readOnlySandbox === "os" ? { readOnlySandbox: true } : {}),
 		},
 		...(mcp !== undefined ? { mcp } : {}),
 	});
@@ -524,13 +525,17 @@ function placementSandboxFacts(
 }
 
 /** The static head the worker recomputes from its spec; the envelope seals it once the prompt is compiled. */
-export function envelopeStaticHeadInput(target: ResolvedConnection, systemPrompt: string, envelope: WorkerEnvelope) {
+export function envelopeStaticHeadInput(
+	connection: ResolvedConnection,
+	systemPrompt: string,
+	envelope: WorkerEnvelope,
+) {
 	const names = envelopeToolNames(envelope);
 	return {
-		api: target.runtime.id,
-		provider: target.target.id,
-		model: target.wireModelId,
-		thinking: target.thinkingLevel ?? null,
+		api: connection.runtime.id,
+		provider: connection.connection.id,
+		model: connection.wireModelId,
+		thinking: connection.thinkingLevel ?? null,
 		systemPrompt,
 		tools: { names, schemas: attestedToolSchemaSignature(names) },
 	};

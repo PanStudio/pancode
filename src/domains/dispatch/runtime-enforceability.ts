@@ -135,7 +135,7 @@ export function assertPostRuntimeToolCompatibility(
 	agentId: string,
 	spec: ReturnType<typeof normalizeAgentSpec>,
 	envelope: WorkerEnvelope,
-	target: ResolvedConnection,
+	connection: ResolvedConnection,
 ): void {
 	// A recipe declaring `peer-tool-loop` (the shipped coder) may use a named
 	// subprocess peer. Its native PanCode tool requirements cannot be matched to the
@@ -144,7 +144,7 @@ export function assertPostRuntimeToolCompatibility(
 	// waive. The receipt records the external tool boundary as unavailable
 	// telemetry and approximated authority; write roots and protected artifacts
 	// keep their separate gates.
-	if (target.runtime.kind === "subprocess" && agentHasTrait(spec, "peer-tool-loop")) return;
+	if (connection.runtime.kind === "subprocess" && agentHasTrait(spec, "peer-tool-loop")) return;
 	const compatibility = resolveAgentToolCompatibility(spec, envelopeToolNames(envelope), {
 		mediatesDispatch: WORKER_RUNTIME_MEDIATES_PANCODE_DISPATCH,
 		waived: waivedRequirements(envelope),
@@ -160,7 +160,7 @@ export function assertPostRuntimeToolCompatibility(
 			? `; declared write roots ${envelope.write.roots.join(", ")} have no OS sandbox or worktree binding commands to them here, so ${unconfined.map((entry) => entry.capability).join(", ")} ${unconfined.length === 1 ? "is" : "are"} withheld. Enable safety.sandbox (auto or required) with a usable bubblewrap backend where the worker runs, run in a git checkout, or omit write roots`
 			: "";
 	throw new Error(
-		`dispatch: admission denied: agent '${agentId}' is incompatible with runtime '${target.runtime.id}' after tool narrowing; missing required tools: ${compatibility.missingRequired.join(", ")}${cause}`,
+		`dispatch: admission denied: agent '${agentId}' is incompatible with runtime '${connection.runtime.id}' after tool narrowing; missing required tools: ${compatibility.missingRequired.join(", ")}${cause}`,
 	);
 }
 

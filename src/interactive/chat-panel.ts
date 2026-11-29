@@ -132,7 +132,7 @@ export interface ChatPanelOptions {
 	/** When the operator asked the running turn to stop, on the panel's clock; null while no stop is pending. */
 	getStopRequestedAt?: () => number | null;
 	/** The target the running turn was sent to, which the wire protocol on its messages does not say. */
-	getRunTarget?: () => string | null;
+	getRunConnection?: () => string | null;
 	/** The model the running turn was sent to; a first reply from that route needs no `Reply from` row. */
 	getRunModel?: () => string | null;
 	/** What the current turn has spent on an operator-owned wait, which its receipt keeps apart from work. */
@@ -288,8 +288,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const runs = new EntryRuns();
 
 	const now = (): number => options.now?.() ?? Date.now();
-	const messageTarget = (): string | null =>
-		scope.replayStampMs !== undefined ? scope.replayTarget : (options.getRunTarget?.() ?? null);
+	const messageConnection = (): string | null =>
+		scope.replayStampMs !== undefined ? scope.replayConnection : (options.getRunConnection?.() ?? null);
 	const stamp = (): number => scope.replayStampMs ?? now();
 	const currentDetail = (): TranscriptDetailPolicy => transcriptDetail(options.getOutputStyle?.());
 	const scope: ChatPanelScope = {
@@ -314,8 +314,8 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		},
 		now,
 		replayStampMs: undefined,
-		replayTarget: null,
-		messageTarget,
+		replayConnection: null,
+		messageConnection,
 		stamp,
 		currentDetail,
 		get receipts() {
@@ -476,10 +476,10 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			markDirty();
 		},
 		replayRoute(connectionId: string | null): void {
-			scope.replayTarget = connectionId;
+			scope.replayConnection = connectionId;
 		},
 		replayAt(timestampMs: number | undefined): void {
-			if (timestampMs === undefined) scope.replayTarget = null;
+			if (timestampMs === undefined) scope.replayConnection = null;
 			scope.replayStampMs =
 				timestampMs !== undefined && Number.isFinite(timestampMs) && timestampMs > 0 ? timestampMs : undefined;
 		},

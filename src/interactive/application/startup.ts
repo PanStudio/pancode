@@ -204,11 +204,11 @@ export function createAppStartup(scope: ApplicationScope) {
 					if (startupAbort.signal.aborted) return;
 					const settings = deps.getSettings?.();
 					const model = settings?.chat.model;
-					const target = settings?.connections.find((entry) => entry.id === settings.chat.connection);
-					if (!model || !target) return;
-					const snapshot = readConnectionModelSnapshot(target);
+					const connection = settings?.connections.find((entry) => entry.id === settings.chat.connection);
+					if (!model || !connection) return;
+					const snapshot = readConnectionModelSnapshot(connection);
 					if (!snapshot) return;
-					const notice = newerModelNotice(target.id, model, snapshot.models, snapshot.modelCreatedAt);
+					const notice = newerModelNotice(connection.id, model, snapshot.models, snapshot.modelCreatedAt);
 					if (notice !== null) appendNotice("info", notice, busNoticeSink);
 				})
 				.catch(() => {

@@ -40,10 +40,10 @@ async function codexBackend(respond: () => { status: number; body: unknown }): P
 async function probeCodexRoute(backend: { url: string }) {
 	const env = await isolatePancodeEnv("pancode-codex-window-");
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	const target = { id: "codex", runtime: "openai-codex", url: backend.url, defaultModel: "gpt-6-sol" };
-	settings.connections = [target];
+	const connection = { id: "codex", runtime: "openai-codex", url: backend.url, defaultModel: "gpt-6-sol" };
+	settings.connections = [connection];
 	const bundle = createProvidersBundle(dispatchStubContext({ settings }));
-	bundle.contract.auth.setRuntimeOverrideForConnection(target, codexRuntime, token);
+	bundle.contract.auth.setRuntimeOverrideForConnection(connection, codexRuntime, token);
 	await bundle.extension.start();
 	try {
 		const status = await bundle.contract.probeConnection("codex");
@@ -83,7 +83,7 @@ it("adopts the Codex backend's context_window as the serving window and max_cont
 		strictEqual(backend.requests[0]?.headers.authorization, `Bearer ${token}`);
 		strictEqual(status?.available, true);
 		ok(resolved.ok);
-		const details = resolved.target.contextWindowDetails;
+		const details = resolved.connection.contextWindowDetails;
 		strictEqual(details.effectiveContextWindow, 272_000);
 		strictEqual(details.servingLimit.source, "probe");
 		strictEqual(details.servingLimit.kind, "serving-limit");
@@ -104,8 +104,8 @@ it("keeps a Codex target usable with an unknown window when the models read fail
 		strictEqual(status?.health.status, "healthy");
 		ok(status?.probeNotes?.some((note) => /Serving window unknown/u.test(note)));
 		ok(resolved.ok);
-		strictEqual(resolved.target.contextWindowDetails.effectiveContextWindow, 0);
-		strictEqual(resolved.target.contextWindowDetails.servingLimit.kind, "unknown");
+		strictEqual(resolved.connection.contextWindowDetails.effectiveContextWindow, 0);
+		strictEqual(resolved.connection.contextWindowDetails.servingLimit.kind, "unknown");
 		// The status view agrees: the descriptor's 272,000 is a placeholder, and
 		// every consumer that reads capabilities.contextWindow must see unknown.
 		strictEqual(status?.capabilities.contextWindow, 0);
@@ -130,19 +130,19 @@ it("shows a changed window once the reuse span has passed and coalesces simultan
 	try {
 		let clock = 0;
 		const read = createCodexServingWindowReader({ now: () => clock, reuseMs: 5_000 });
-		const target = { id: "codex", runtime: "openai-codex", url: backend.url };
-		const [first, second] = await Promise.all([read(target, probeContext), read(target, probeContext)]);
+		const connection = { id: "codex", runtime: "openai-codex", url: backend.url };
+		const [first, second] = await Promise.all([read(connection, probeContext), read(connection, probeContext)]);
 		strictEqual(backend.requests.length, 1, "simultaneous reads share one request");
 		strictEqual(first.modelCapabilities?.["gpt-6-sol"]?.contextWindow, 272_000);
 		deepStrictEqual(second, first);
 
 		serving = 400_000;
 		clock = 4_999;
-		strictEqual((await read(target, probeContext)).modelCapabilities?.["gpt-6-sol"]?.contextWindow, 272_000);
+		strictEqual((await read(connection, probeContext)).modelCapabilities?.["gpt-6-sol"]?.contextWindow, 272_000);
 		strictEqual(backend.requests.length, 1, "inside the span the parsed windows are reused");
 
 		clock = 5_000;
-		strictEqual((await read(target, probeContext)).modelCapabilities?.["gpt-6-sol"]?.contextWindow, 400_000);
+		strictEqual((await read(connection, probeContext)).modelCapabilities?.["gpt-6-sol"]?.contextWindow, 400_000);
 		strictEqual(backend.requests.length, 2, "past the span the server is asked again");
 	} finally {
 		await backend.close();
@@ -155,14 +155,14 @@ it("never extends an earlier window across a failed read", async () => {
 	try {
 		let clock = 0;
 		const read = createCodexServingWindowReader({ now: () => clock, reuseMs: 5_000 });
-		const target = { id: "codex", runtime: "openai-codex", url: backend.url };
-		strictEqual((await read(target, probeContext)).ok, true);
+		const connection = { id: "codex", runtime: "openai-codex", url: backend.url };
+		strictEqual((await read(connection, probeContext)).ok, true);
 		status = 500;
 		clock = 6_000;
-		strictEqual((await read(target, probeContext)).ok, false);
+		strictEqual((await read(connection, probeContext)).ok, false);
 		status = 200;
 		clock = 6_001;
-		strictEqual((await read(target, probeContext)).ok, true);
+		strictEqual((await read(connection, probeContext)).ok, true);
 		strictEqual(backend.requests.length, 3, "the failure discarded the reusable windows");
 	} finally {
 		await backend.close();
@@ -170,15 +170,15 @@ it("never extends an earlier window across a failed read", async () => {
 });
 
 it("keeps the last reported window through a failed or windowless read of a hosted route", () => {
-	const target = { id: "codex", runtime: "openai-codex", url: "http://127.0.0.1:1", defaultModel: "gpt-6-luna" };
+	const connection = { id: "codex", runtime: "openai-codex", url: "http://127.0.0.1:1", defaultModel: "gpt-6-luna" };
 	const first = mergeProbeResult(
 		codexRuntime,
-		target,
+		connection,
 		{ ok: true, modelCapabilities: { "gpt-6-luna": { contextWindow: 272_000 } } },
 		undefined,
 	);
 	const previous = {
-		target,
+		connection,
 		probeCapabilities: first.probeCapabilities,
 		probeModelCapabilities: first.probeModelCapabilities,
 	};
@@ -186,7 +186,7 @@ it("keeps the last reported window through a failed or windowless read of a host
 		{ ok: false, error: "down" },
 		{ ok: true, notes: ["listed no window"] },
 	]) {
-		const merged = mergeProbeResult(codexRuntime, target, probe, previous as never);
+		const merged = mergeProbeResult(codexRuntime, connection, probe, previous as never);
 		strictEqual(merged.probeModelCapabilities?.["gpt-6-luna"]?.contextWindow, 272_000);
 	}
 });

@@ -95,7 +95,7 @@ interface DispatchWorkerSpecInput {
 	flowRestrictions?: FlowRestrictionSet | null;
 	flowPolicy?: WorkerFlowPolicyInput;
 	pathScope: DispatchPathScope;
-	target: ResolvedConnection;
+	connection: ResolvedConnection;
 	admission: DispatchAdmissionStage;
 	recipe?: AgentRecipe | null;
 	systemPrompt: string;
@@ -316,8 +316,8 @@ export function hookExtensionIds(hooks: ReadonlyArray<WorkerExtensionHook>): str
 
 export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?: ConfigContract): WorkerSpec {
 	assertResponseSchemaEnforceable(
-		input.target.runtime,
-		input.target.modelCapabilities,
+		input.connection.runtime,
+		input.connection.modelCapabilities,
 		input.req.responseSchema,
 		input.admission.allowedTools.length,
 	);
@@ -346,9 +346,9 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	const resources = resourceLimitsFromSettings(limitSettings.safety.resources.workers);
 	if (resources !== undefined) {
 		// D13: a ceiling PanCode cannot apply refuses rather than runs unbounded.
-		if (input.target.runtime.kind !== "http")
+		if (input.connection.runtime.kind !== "http")
 			throw new Error(
-				`dispatch: safety.resources.workers is set but the ${input.target.runtime.kind} runtime ${input.target.runtime.id} runs its own commands, which PanCode cannot bound; unset the worker ceilings or dispatch to a connection PanCode runs the tools for.`,
+				`dispatch: safety.resources.workers is set but the ${input.connection.runtime.kind} runtime ${input.connection.runtime.id} runs its own commands, which PanCode cannot bound; unset the worker ceilings or dispatch to a connection PanCode runs the tools for.`,
 			);
 		limits.resources = resources;
 	}
@@ -375,11 +375,11 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		// The configured target may name its runtime by a plugin alias. The attested
 		// document records the resolved runtime instead, so what the worker reads
 		// and what the orchestrator routed on are the same id.
-		connection: { ...input.target.target, runtime: input.target.runtime.id },
-		runtime: serializeWorkerRuntimeDescriptor(input.target.runtime),
-		runtimeId: input.target.runtime.id,
-		wireModelId: input.target.wireModelId,
-		thinkingLevel: input.target.thinkingLevel,
+		connection: { ...input.connection.connection, runtime: input.connection.runtime.id },
+		runtime: serializeWorkerRuntimeDescriptor(input.connection.runtime),
+		runtimeId: input.connection.runtime.id,
+		wireModelId: input.connection.wireModelId,
+		thinkingLevel: input.connection.thinkingLevel,
 		envelope: input.envelope,
 		...(input.req.ledger !== undefined && input.ledgerMember !== undefined
 			? {
@@ -400,8 +400,8 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	};
 	const protectedArtifactState = frozenProtectedArtifactState(input.protectedArtifactState);
 	assertProtectedArtifactsEnforceable(
-		input.target.runtime.id,
-		input.target.runtime.kind !== "subprocess",
+		input.connection.runtime.id,
+		input.connection.runtime.kind !== "subprocess",
 		protectedArtifactState,
 	);
 	if (protectedArtifactState.artifacts.length > 0) {
@@ -410,17 +410,17 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			artifacts: protectedArtifactState.artifacts,
 		};
 	}
-	if (input.target.runtime.kind !== "http") {
+	if (input.connection.runtime.kind !== "http") {
 		const policy = input.flowPolicy === undefined ? null : compileWorkerFlowPolicy(input.flowPolicy);
 		const destination = resolveModelDestination({
-			connectionId: input.target.target.id,
-			runtimeId: input.target.runtime.id,
-			url: input.target.target.url,
-			model: input.target.wireModelId,
+			connectionId: input.connection.connection.id,
+			runtimeId: input.connection.runtime.id,
+			url: input.connection.connection.url,
+			model: input.connection.wireModelId,
 		});
 		const refusal =
 			policy === null
-				? flowHandoffRefusal(input.target.runtime.id, input.flowRestrictions ?? null)
+				? flowHandoffRefusal(input.connection.runtime.id, input.flowRestrictions ?? null)
 				: (flowUnmediatedAgentRefusal(policy, destination) ??
 					flowTransferRefusal(policy, input.flowRestrictions ?? null, destination));
 		if (refusal !== null) throw new Error(refusal);
@@ -449,8 +449,8 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 		(workerResultContract?.kind === "mutation-report" ||
 			input.recipe?.audience === "shadow" ||
 			input.recipe?.audience === "internal") &&
-		input.target.runtime.kind === "http" &&
-		connectionToolCapability(input.target) === true &&
+		input.connection.runtime.kind === "http" &&
+		connectionToolCapability(input.connection) === true &&
 		workerResultContract &&
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(workerResultContract.kind)
 	)
@@ -465,14 +465,14 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// from the merged capability decision made an unanswered tool question
 	// resolve differently in the two processes, and the announcement was then
 	// refused for tool surface drift.
-	const resolutionSnapshot = runtimeConnectionSnapshot(input.target.runtimeResolution);
+	const resolutionSnapshot = runtimeConnectionSnapshot(input.connection.runtimeResolution);
 	spec.runtimeResolution = {
 		...resolutionSnapshot,
-		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.target) },
+		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.connection) },
 	};
-	if (input.target.modelCapabilities) spec.modelCapabilities = input.target.modelCapabilities;
+	if (input.connection.modelCapabilities) spec.modelCapabilities = input.connection.modelCapabilities;
 	// The worker prices and builds its model from the row main priced this route at; a remote node has no cache.
-	const catalogRow = connectionCatalogRow(input.target.target, input.target.wireModelId);
+	const catalogRow = connectionCatalogRow(input.connection.connection, input.connection.wireModelId);
 	if (catalogRow) spec.catalogRow = catalogRow;
 	// Configured model ids with the role each serves, so the worker's empty
 	// residency registry evicts nothing and names what it must touch.
@@ -508,7 +508,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 				: []),
 		],
 	};
-	if (input.extensionHooks !== undefined && input.extensionHooks.length > 0 && input.target.runtime.kind === "http")
+	if (input.extensionHooks !== undefined && input.extensionHooks.length > 0 && input.connection.runtime.kind === "http")
 		spec.extensionHooks = input.extensionHooks.map((hook) => ({
 			...hook,
 			...(hook.tools ? { tools: [...hook.tools] } : {}),
@@ -572,7 +572,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			}
 		}
 	}
-	assertRuntimeCanHonorWorkerPermissionMode(input.target.runtime, onPermission);
+	assertRuntimeCanHonorWorkerPermissionMode(input.connection.runtime, onPermission);
 	if (input.envelope.permitDigest !== input.permit.digest) {
 		throw new Error("dispatch: the worker envelope wraps another permit than the one the spec carries");
 	}
@@ -596,10 +596,10 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 			...(input.sharedStoreGrant !== undefined ? { shared: input.sharedStoreGrant } : {}),
 		};
 	}
-	assertWriteRootsEnforceable(input.target.runtime, input.envelope.write.roots);
+	assertWriteRootsEnforceable(input.connection.runtime, input.envelope.write.roots);
 	const sandbox = workerSandboxFor({
 		resultContract: workerResultContract ?? null,
-		runtimeKind: input.target.runtime.kind,
+		runtimeKind: input.connection.runtime.kind,
 		req: input.req,
 		pathScope: input.pathScope,
 		envelope: input.envelope,
@@ -635,7 +635,7 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// per-tool calls can refuse a narrowing profile they would otherwise ignore.
 	if (input.admission.toolProfile !== undefined) spec.toolProfile = input.admission.toolProfile;
 	if (input.skipRepositoryInstructions === true) spec.skipRepositoryInstructions = true;
-	if (input.req.contextSeed && input.target.runtime.kind === "http")
+	if (input.req.contextSeed && input.connection.runtime.kind === "http")
 		spec.contextSeed = parseWorkerContextSeed(input.req.contextSeed);
 	if (Buffer.byteLength(JSON.stringify(spec), "utf8") + 1 > WORKER_STDIN_FRAME_MAX_BYTES)
 		throw new Error("worker context: complete WorkerSpec exceeds the stdin frame budget; use a smaller splice");

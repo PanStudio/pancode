@@ -336,7 +336,7 @@ describe("mandatory request-fit compaction", () => {
 					contextWindow: 32768,
 					maxTokens: 8192,
 				};
-				const target = {
+				const connection = {
 					id: "source",
 					runtime: "source",
 					url: "https://source.invalid",
@@ -354,12 +354,12 @@ describe("mandatory request-fit compaction", () => {
 					synthesizeModel: () => structuredClone(model),
 				};
 				const providers = {
-					getConnection: () => target,
+					getConnection: () => connection,
 					getRuntime: () => runtime,
 					getDetectedReasoning: () => false,
 					list: () => [
 						{
-							target,
+							connection,
 							runtime,
 							capabilities,
 							available: true,

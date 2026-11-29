@@ -1072,10 +1072,10 @@ test("a collected block is persisted before the first model call while operator 
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	assert.ok(target);
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	assert.ok(connection);
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	const entries: SessionEntry[] = [];
 	let leaf: string | null = null;
 	const session = {
@@ -1106,7 +1106,7 @@ test("a collected block is persisted before the first model call while operator 
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		turnControl: {

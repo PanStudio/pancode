@@ -23,7 +23,7 @@ import type { DecisionEngine, EngineKind } from "./types.js";
 export interface EngineKindInput {
 	readonly name: string;
 	readonly cfg: SystemOneEngineSettings;
-	readonly target: ConnectionDescriptor;
+	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly host: EngineHost;
 	readonly oneShot?: OneShotPort | undefined;
@@ -47,14 +47,14 @@ export const ENGINE_KINDS: Readonly<Record<EngineKind, EngineKindDefinition>> = 
 			// Declaring the capability and implementing the verb are separate claims,
 			// and a target bound here by mistake is likelier an ordinary chat model.
 			runtime.decide ? missingKey(runtime) : `runtime '${runtime.id}' does not answer typed decisions`,
-		create: ({ name, cfg, target, runtime, host }) =>
-			createSystemOneEngine({ name, target, runtime, model: cfg.model ?? null, host, profile: cfg.profile }),
+		create: ({ name, cfg, connection, runtime, host }) =>
+			createSystemOneEngine({ name, connection, runtime, model: cfg.model ?? null, host, profile: cfg.profile }),
 	},
 	llm: {
 		routeTimeoutMs: 30_000,
-		problem: ({ cfg, target, runtime, oneShot }) =>
-			llmEngineProblem({ target, runtime, model: cfg.model ?? null, oneShot: oneShot !== undefined }),
-		create: ({ name, cfg, target, runtime, host, oneShot }) =>
-			createLlmEngine({ name, target, runtime, model: cfg.model ?? null, host, oneShot }),
+		problem: ({ cfg, connection, runtime, oneShot }) =>
+			llmEngineProblem({ connection, runtime, model: cfg.model ?? null, oneShot: oneShot !== undefined }),
+		create: ({ name, cfg, connection, runtime, host, oneShot }) =>
+			createLlmEngine({ name, connection, runtime, model: cfg.model ?? null, host, oneShot }),
 	},
 };

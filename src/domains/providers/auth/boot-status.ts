@@ -51,30 +51,31 @@ export interface BootAuthStatus {
 	redeclared?: string;
 }
 
-export function bootAuthStatus(target: ConnectionDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
+export function bootAuthStatus(connection: ConnectionDescriptor, runtime: RuntimeAuthMetadata): BootAuthStatus {
 	const required =
 		runtime.auth === "oauth" ||
 		(runtime.auth === "api-key" &&
-			(Boolean(target.auth?.apiKeyEnvVar || target.auth?.apiKeyRef || target.auth?.oauthProfile) ||
+			(Boolean(connection.auth?.apiKeyEnvVar || connection.auth?.apiKeyRef || connection.auth?.oauthProfile) ||
 				runtime.tier === "cloud" ||
 				Boolean(runtime.credentialsEnvVar)));
 	const providerId =
-		target.auth?.oauthProfile?.trim() || target.auth?.apiKeyRef?.trim() || runtime.oauthProviderId || runtime.id;
-	const redeclared = redeclaredUserConnection(target, runtime.auth);
+		connection.auth?.oauthProfile?.trim() || connection.auth?.apiKeyRef?.trim() || runtime.oauthProviderId || runtime.id;
+	const redeclared = redeclaredUserConnection(connection, runtime.auth);
 	if (redeclared !== null)
 		return {
 			providerId,
 			required: true,
 			available: false,
-			redeclared: redeclaredConnectionSentence(target.id, redeclared.file, redeclared.signIn),
+			redeclared: redeclaredConnectionSentence(connection.id, redeclared.file, redeclared.signIn),
 		};
 	if (!required) return { providerId, required: false, available: true };
-	const projectKey = runtime.auth === "oauth" ? null : projectConnectionKeyVariable(target);
-	if (projectChosenConnectionUrl(target, true)) {
+	const projectKey = runtime.auth === "oauth" ? null : projectConnectionKeyVariable(connection);
+	if (projectChosenConnectionUrl(connection, true)) {
 		// A trusted project's URL gets the variable it named on the trust card, and nothing else.
 		return { providerId, required: true, available: projectKey !== null && Boolean(process.env[projectKey]?.trim()) };
 	}
-	const explicitEnvVar = (runtime.auth === "oauth" ? undefined : target.auth?.apiKeyEnvVar) ?? runtime.credentialsEnvVar;
+	const explicitEnvVar =
+		(runtime.auth === "oauth" ? undefined : connection.auth?.apiKeyEnvVar) ?? runtime.credentialsEnvVar;
 	return {
 		providerId,
 		required: true,

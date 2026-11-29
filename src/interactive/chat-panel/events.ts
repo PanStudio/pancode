@@ -32,7 +32,7 @@ import { modelNickname } from "../theme/labels.js";
 import type { ChatPanelScope } from "./scope.js";
 
 export function createChatEvents(scope: ChatPanelScope) {
-	const { transcript, liveReceipts, now, stamp, messageTarget } = scope;
+	const { transcript, liveReceipts, now, stamp, messageConnection } = scope;
 	const { markDirty, invalidateEntryCache } = scope.cache;
 	const { trackReceipt } = scope.receipts;
 	const {
@@ -211,7 +211,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const respondedModel = (event.message as { model?: unknown }).model;
 			if (typeof respondedModel === "string" && respondedModel.length > 0)
 				scope.requestingModel = modelNickname(respondedModel);
-			const model = assistantModelLabel(event.message, messageTarget());
+			const model = assistantModelLabel(event.message, messageConnection());
 			assistant.messageStartModel = attachModel(assistant, model) && model !== null ? model : undefined;
 			assistant.messageStartSegmentIndex = assistant.segments.length;
 			markDirty();
@@ -286,7 +286,7 @@ export function createChatEvents(scope: ChatPanelScope) {
 			const assistant = ensureAssistant();
 			// message_end rewrites exactly one entry: the assistant it lands on.
 			invalidateEntryCache(assistant);
-			attachModel(assistant, assistantModelLabel(event.message, messageTarget()));
+			attachModel(assistant, assistantModelLabel(event.message, messageConnection()));
 			// Until its run ends, an entry's receipt reads the turn so far.
 			if (reports) {
 				assistant.turnUsage = scope.runTurnId === undefined ? {} : { turnId: scope.runTurnId };

@@ -108,7 +108,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const activityNote = outcome === "succeeded" ? zeroSuccessfulToolNote(toolActivity) : null;
 		// An operator cancel already names its reason; the abort the worker logged on its way out is not a diagnosis.
 		const includeDiagnostics = outcome !== "succeeded" && outcome !== "canceled";
-		const routeOutcomeDetail = mergeRouteWarningDetail(lifecycle.target.routeWarning, outcomeDetail ?? activityNote);
+		const routeOutcomeDetail = mergeRouteWarningDetail(lifecycle.connection.routeWarning, outcomeDetail ?? activityNote);
 		const finalOutcomeDetail = mergeWorkerDiagnosticDetail(routeOutcomeDetail, result, includeDiagnostics);
 		const finalFailureMessage = mergeWorkerDiagnosticFailure(attempt.failureMessage, result, includeDiagnostics);
 		const safetyMetadata = safety.policy?.metadata() ?? null;
@@ -124,7 +124,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const telemetryIngestionErrors = telemetryIngestionErrorsOf(result);
 		const workspaceMutationPossible =
 			lifecycle.runtimeKind === "subprocess"
-				? !["claude-code", "codex-cli", "pi-cli"].includes(lifecycle.target.runtime.id) || !lifecycle.readOnly
+				? !["claude-code", "codex-cli", "pi-cli"].includes(lifecycle.connection.runtime.id) || !lifecycle.readOnly
 				: lifecycle.admission.allowedTools.some((tool) => classifyAction({ tool }).actionClass !== "read");
 		const toolTelemetryCoverage = toolTelemetryCoverageOf(telemetryIngestionErrors, unfinished.length);
 		return {
@@ -137,9 +137,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			task: req.task,
 			budget: lifecycle.budgetEnvelope,
 			answerBudgetBytes: lifecycle.answerBudgetBytes,
-			connectionId: lifecycle.target.target.id,
-			wireModelId: lifecycle.target.wireModelId,
-			runtimeId: lifecycle.target.runtime.id,
+			connectionId: lifecycle.connection.connection.id,
+			wireModelId: lifecycle.connection.wireModelId,
+			runtimeId: lifecycle.connection.runtime.id,
 			runtimeKind: lifecycle.runtimeKind,
 			outcome,
 			outcomeCode: attempt.outcomeCode,
@@ -205,8 +205,8 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			quality: createRunResultQuality({
 				...(req.responseSchema === undefined ? {} : { responseSchema: req.responseSchema }),
 				runtimeEnforceable:
-					runtimeSpeaksResponseSchemaDialect(lifecycle.target.runtime) &&
-					lifecycle.target.modelCapabilities?.structuredOutputs === "json-schema",
+					runtimeSpeaksResponseSchemaDialect(lifecycle.connection.runtime) &&
+					lifecycle.connection.modelCapabilities?.structuredOutputs === "json-schema",
 				enforcementPassed:
 					req.responseSchema === undefined ? null : outcome === "succeeded" && capturedOutput?.state === "final",
 				typedValidations,
@@ -249,7 +249,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 				runtimeLimitations: lifecycle.runtimeLimitations,
 				// A remote worker reports its node's recorded sandbox; this host's answer would
 				// be a claim about the wrong machine.
-				...(lifecycle.target.runtime.kind === "http"
+				...(lifecycle.connection.runtime.kind === "http"
 					? {
 							sandbox: {
 								...workerSandboxReceipt(attempt.spec.sandbox, lifecycle.placedSandbox, attempt.spec.limits.resources),
@@ -259,7 +259,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 					: {}),
 			},
 			reproducibility: collectReproducibility(lifecycle.cwd, safetyMetadata),
-			runtimeResolution: runtimeConnectionSnapshot(lifecycle.target.runtimeResolution),
+			runtimeResolution: runtimeConnectionSnapshot(lifecycle.connection.runtimeResolution),
 			sessionId: req.ownerSessionId ?? null,
 		};
 	};
@@ -269,9 +269,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		req,
 		agentAudience: lifecycle.agentAudience,
 		requestOrigin: lifecycle.requestOrigin,
-		connectionId: lifecycle.target.target.id,
-		wireModelId: lifecycle.target.wireModelId,
-		runtimeId: lifecycle.target.runtime.id,
+		connectionId: lifecycle.connection.connection.id,
+		wireModelId: lifecycle.connection.wireModelId,
+		runtimeId: lifecycle.connection.runtime.id,
 		runtimeKind: lifecycle.runtimeKind,
 		lineage: attempt.lineage,
 		hostRun,

@@ -8,7 +8,7 @@ import type { ConnectionDescriptor } from "../../types/connection-descriptor.js"
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 
 export interface GoogleSynthesisInput {
-	target: ConnectionDescriptor;
+	connection: ConnectionDescriptor;
 	wireModelId: string;
 	kb: KnowledgeBaseHit | null;
 	defaultCapabilities: CapabilityFlags;
@@ -17,7 +17,7 @@ export interface GoogleSynthesisInput {
 
 export function synthesizeGoogleModel(input: GoogleSynthesisInput): Model<Api> {
 	return synthesizeCatalogBackedModel({
-		target: input.target,
+		connection: input.connection,
 		wireModelId: input.wireModelId,
 		kb: input.kb,
 		defaultCapabilities: input.defaultCapabilities,

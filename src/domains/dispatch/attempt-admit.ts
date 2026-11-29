@@ -228,33 +228,33 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	);
 	preparation?.signal?.throwIfAborted();
 	assertResponseSchemaEnforceable(
-		lifecycle.target.runtime,
-		lifecycle.target.modelCapabilities,
+		lifecycle.connection.runtime,
+		lifecycle.connection.modelCapabilities,
 		req.responseSchema,
 		lifecycle.admission.allowedTools.length,
 	);
 	assertConnectionNotCoolingDown(
 		req,
-		lifecycle.target.target.id,
-		lifecycle.target.runtime.id,
-		lifecycle.target.wireModelId,
+		lifecycle.connection.connection.id,
+		lifecycle.connection.runtime.id,
+		lifecycle.connection.wireModelId,
 		probeClaims,
 	);
 
 	// `run --require-priced` (SPEC 6.9): the resolved route, including a model named for this dispatch only.
 	const routeUnpriced = requirePricedRefusal(
-		lifecycle.target.effectivePricing.pricedBy,
-		`${lifecycle.target.target.id}/${lifecycle.target.wireModelId}`,
+		lifecycle.connection.effectivePricing.pricedBy,
+		`${lifecycle.connection.connection.id}/${lifecycle.connection.wireModelId}`,
 	);
 	if (routeUnpriced !== undefined) throw new Error(`dispatch: admission denied: ${routeUnpriced}`);
 	await rt.budget.assertNoFreshQuotaDenial(
-		lifecycle.target.target,
-		lifecycle.target.runtime,
-		`${lifecycle.target.target.id}/${lifecycle.target.wireModelId}`,
+		lifecycle.connection.connection,
+		lifecycle.connection.runtime,
+		`${lifecycle.connection.connection.id}/${lifecycle.connection.wireModelId}`,
 	);
 	await rt.budget.assertBudgetAdmitsRoute(
 		req,
-		lifecycle.target.effectivePricing,
+		lifecycle.connection.effectivePricing,
 		settings,
 		lifecycle,
 		preparation?.signal,
@@ -292,19 +292,19 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	}
 	const effectiveRoute = {
 		agentId: req.agentId,
-		connection: lifecycle.target.target.id,
-		model: lifecycle.target.wireModelId,
+		connection: lifecycle.connection.connection.id,
+		model: lifecycle.connection.wireModelId,
 		node: placement?.node?.id ?? "local",
 	};
-	const endpoint = rt.capacity.endpointCapacityForConnection(lifecycle.target.target.id);
+	const endpoint = rt.capacity.endpointCapacityForConnection(lifecycle.connection.connection.id);
 	rt.retryRun.assertRouteWithinApprovedEnvelope(req, effectiveRoute);
 	await rt.capacity.rebindReservationSlot(
 		req,
 		effectiveRoute.node,
 		endpoint,
 		conservativeRouteAdmissionEstimateUsd(
-			lifecycle.target.effectivePricing,
-			admissionMaxOutputTokens(settings, lifecycle.target.modelCapabilities),
+			lifecycle.connection.effectivePricing,
+			admissionMaxOutputTokens(settings, lifecycle.connection.modelCapabilities),
 			req,
 			lifecycle,
 		),
@@ -335,9 +335,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					task: req.task,
 					agentAudience: lifecycle.agentAudience,
 					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.target.target.id,
-					wireModelId: lifecycle.target.wireModelId,
-					runtimeId: lifecycle.target.runtime.id,
+					connectionId: lifecycle.connection.connection.id,
+					wireModelId: lifecycle.connection.wireModelId,
+					runtimeId: lifecycle.connection.runtime.id,
 					runtimeKind: lifecycle.runtimeKind,
 					budget: lifecycle.budgetEnvelope,
 					...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
@@ -345,10 +345,10 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 					...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
 					...(req.council !== undefined ? { council: req.council } : {}),
 					...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
-					...(lifecycle.target.modelCapabilities !== undefined &&
-					lifecycle.target.modelCapabilities !== null &&
-					lifecycle.target.modelCapabilities.contextWindow > 0
-						? { contextWindow: lifecycle.target.modelCapabilities.contextWindow }
+					...(lifecycle.connection.modelCapabilities !== undefined &&
+					lifecycle.connection.modelCapabilities !== null &&
+					lifecycle.connection.modelCapabilities.contextWindow > 0
+						? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
 						: {}),
 				}
 			: null;

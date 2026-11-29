@@ -23,7 +23,7 @@ export async function prepareWorkerModelListing(
 		.list()
 		.some(
 			(status) =>
-				providers.getRuntime(status.target.runtime)?.listsModelCapabilities === true &&
+				providers.getRuntime(status.connection.runtime)?.listsModelCapabilities === true &&
 				Object.keys(status.probeModelCapabilities ?? {}).length === 0,
 		);
 	if (!cold) return;
@@ -48,8 +48,8 @@ export async function prepareWorkerModelMetadata(
 	now: () => number = Date.now,
 ): Promise<void> {
 	signal?.throwIfAborted();
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
-	if (status?.target.runtime !== "litellm" || status.health.lastCheckAt !== null) return;
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
+	if (status?.connection.runtime !== "litellm" || status.health.lastCheckAt !== null) return;
 	const remainingMs = deadlineAt - now();
 	const deadlineError = new Error("dispatch: admission deadline expired during worker model metadata preparation");
 	if (remainingMs <= 0) throw deadlineError;

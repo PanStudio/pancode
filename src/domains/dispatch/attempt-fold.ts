@@ -379,7 +379,8 @@ export function createAttemptFold(rt: DispatchRuntime, attempt: SpawnedAttempt) 
 					toolTelemetry: "unavailable",
 				};
 			}
-			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, lifecycle.target.wireModelId);
+			const { wireModelId } = lifecycle.connection;
+			const errorMessage = foldAssistantCall(event.message, tokenMeter, upstreamResponses, wireModelId);
 			if (errorMessage !== null) {
 				attempt.failureMessage = errorMessage;
 				attempt.providerErrorMessage = errorMessage;

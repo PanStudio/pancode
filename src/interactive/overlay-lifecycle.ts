@@ -264,7 +264,7 @@ function loadReportHost(
 					const settings = deps.app.getSettings?.();
 					const autonomy = settings?.safety.autonomy;
 					// Session meta names the target; the report's Runtime line wants that target's runtime.
-					const runtime = settings?.connections.find((target) => target.id === meta.connection)?.runtime;
+					const runtime = settings?.connections.find((connection) => connection.id === meta.connection)?.runtime;
 					return {
 						id: meta.id,
 						cwd: meta.cwd,
@@ -444,7 +444,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
 		...(deps.app.getFleetNodes ? { getFleetNodes: deps.app.getFleetNodes } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
-		connectTarget: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
+		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(openModelOverlayFactory ? { openModelOverlay: openModelOverlayFactory } : {}),
 		...(openModelScopeOverlayFactory ? { openModelScopeOverlay: openModelScopeOverlayFactory } : {}),

@@ -52,7 +52,7 @@ const fauxAnswer = (text: string) => ({
 
 /** A chat loop on a route with no rates anywhere, so its calls project nothing. */
 function unpricedLoop(
-	target: { id: string; runtime: string },
+	connection: { id: string; runtime: string },
 	scheduling: SchedulingContract,
 	prewarm: boolean,
 	extra: {
@@ -65,7 +65,7 @@ function unpricedLoop(
 	faux.setResponses(extra.responses ?? [fauxAnswer("answered past the ceiling")]);
 	const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
 	const runtime = {
-		id: target.runtime,
+		id: connection.runtime,
 		displayName: "Fixture",
 		kind: "http",
 		// Pre-warm runs only on local-native routes, which are the usual unpriced ones.
@@ -77,9 +77,9 @@ function unpricedLoop(
 	} as unknown as RuntimeDescriptor;
 	const providers = {
 		list: () => [
-			{ target, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
+			{ connection, runtime, available: true, capabilities, discoveredModels: ["chat"], discoveredModelsSource: "probe" },
 		],
-		getConnection: () => target,
+		getConnection: () => connection,
 		getRuntime: () => runtime,
 		getDetectedReasoning: () => false,
 		auth: {
@@ -94,7 +94,7 @@ function unpricedLoop(
 		},
 	} as unknown as ProvidersContract;
 	const settings = structuredClone(DEFAULT_SETTINGS);
-	settings.chat.connection = target.id;
+	settings.chat.connection = connection.id;
 	settings.chat.model = "chat";
 	settings.chat.thinkingLevel = "off";
 	settings.chat.prewarm = prewarm;
@@ -109,7 +109,7 @@ function unpricedLoop(
 			registerHook: () => {},
 			runHook: () => ({ effects: [], ruleIds: [] }),
 		} as unknown as MiddlewareContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		isLatencySurface: () => prewarm,
 		createAgent: (options) => createEngineAgent(options),
 		prompts: {
@@ -153,9 +153,9 @@ it("side questions, System One and the safety judge are checked against the cost
 		},
 	} as unknown as SchedulingContract;
 	// No rates anywhere: the route projects nothing, but the session already spent its ceiling elsewhere.
-	const target = { id: "unpriced", runtime: "fixture", url: "https://unpriced.invalid/v1", defaultModel: "chat" };
+	const connection = { id: "unpriced", runtime: "fixture", url: "https://unpriced.invalid/v1", defaultModel: "chat" };
 	const judge = createSideRequestAdmission({
-		providers: { getConnection: () => target },
+		providers: { getConnection: () => connection },
 		scheduling,
 		getCeilingUsd: () => 5,
 		currentSession: () => null,
@@ -165,7 +165,7 @@ it("side questions, System One and the safety judge are checked against the cost
 	await rejects(judge({ connectionId: "unpriced", model: "chat", signal: new AbortController().signal }), /ceiling/u);
 	strictEqual(checked, 1);
 
-	const loop = unpricedLoop(target, scheduling, false);
+	const loop = unpricedLoop(connection, scheduling, false);
 	const outcome = await loop.askSideQuestion("why?");
 	strictEqual(checked, 2, JSON.stringify(outcome));
 	strictEqual(outcome.status === "answered", false);
@@ -197,14 +197,14 @@ it("the pre-warm on an unpriced route is gated like the turn it warms, not held 
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	t.after(() => server.close());
 	const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-	const target = {
+	const connection = {
 		id: "unpriced",
 		runtime: "llamacpp",
 		url: `${root}/v1`,
 		defaultModel: "chat",
 		cache: { deployment: { backend: "llamacpp", controlUrl: root, model: "chat", build } },
 	};
-	const loop = unpricedLoop(target, scheduling, true);
+	const loop = unpricedLoop(connection, scheduling, true);
 	// The session-start round waits a quiet second on an unref'd timer; hold the loop open for it.
 	const keepAlive = setTimeout(() => {}, 10_000);
 	try {
@@ -259,8 +259,8 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 	const turnHeld = new Promise<void>((resolve) => {
 		release = resolve;
 	});
-	const target = { id: "unpriced", runtime: "fixture", url: "https://unpriced.invalid/v1", defaultModel: "chat" };
-	const loop: ReturnType<typeof unpricedLoop> = unpricedLoop(target, scheduling, false, {
+	const connection = { id: "unpriced", runtime: "fixture", url: "https://unpriced.invalid/v1", defaultModel: "chat" };
+	const loop: ReturnType<typeof unpricedLoop> = unpricedLoop(connection, scheduling, false, {
 		responses: [
 			// The queue moves while this round runs, so its verdict no longer describes it and is dropped.
 			(context) => {
@@ -343,7 +343,7 @@ it("the triage side round passes the cost ceiling under purpose triage, and the 
 		knowledgeBase: null,
 		list: () => [
 			{
-				target: visionTarget,
+				connection: visionTarget,
 				runtime: llamacpp,
 				available: true,
 				reason: "fixture",

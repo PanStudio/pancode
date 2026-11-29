@@ -42,7 +42,7 @@ test("connections HTTP: real CLI use/remove, typed follow-up reads, redaction an
 		const path = `/api/workspaces/${workspace.id}`;
 		const listed = await json(await h.request(`${path}/connections`), CliConnections);
 		assert.deepEqual(
-			listed.connections.map((target) => target.id),
+			listed.connections.map((connection) => connection.id),
 			["fixture", "fixture-target", "field-station"],
 		);
 		assert.equal(listed.connections[0]?.runtime, "openai-compatible");
@@ -84,7 +84,7 @@ test("connections HTTP: real CLI use/remove, typed follow-up reads, redaction an
 				op.result.connections,
 				action === "use"
 					? listed
-					: { ...listed, connections: listed.connections.filter((target) => target.id !== "fixture-target") },
+					: { ...listed, connections: listed.connections.filter((connection) => connection.id !== "fixture-target") },
 			);
 			const settings = await json(await h.request(`/api/settings?workspace=${workspace.id}`), SettingsReport);
 			assert.equal(
@@ -113,7 +113,7 @@ test("connections HTTP: connections, routing, the interop inventory and the conf
 		await seedSettings(h.home.path, h.home.env);
 		const listed = await json(await h.request("/api/connections"), CliConnections);
 		assert.deepEqual(
-			listed.connections.map((target) => target.id),
+			listed.connections.map((connection) => connection.id),
 			["fixture", "fixture-target", "field-station"],
 		);
 		assert.doesNotMatch(JSON.stringify(listed), /fixture-header-secret|must-be-stripped|apiKey/);

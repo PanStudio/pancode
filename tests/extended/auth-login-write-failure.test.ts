@@ -24,7 +24,7 @@ const LOGOUT_SETTINGS = [
 	"    runtime: openai",
 	"    defaultModel: gpt-5",
 	"    auth:",
-	"      apiKeyRef: target:work-openai",
+	"      apiKeyRef: connection:work-openai",
 	"",
 ].join("\n");
 
@@ -178,7 +178,9 @@ describe("contracts/auth logout <runtime> with only a target key stored", () => 
 			writeFileSync(join(configDir, "settings.yaml"), LOGOUT_SETTINGS);
 			writeFileSync(
 				join(configDir, "credentials.yaml"),
-				["version: 2", "entries:", "  target:work-openai:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join("\n"),
+				["version: 2", "entries:", "  connection:work-openai:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join(
+					"\n",
+				),
 				{ encoding: "utf8", mode: 0o600 },
 			);
 			const { code, stderr } = await captureAuth(["logout", RUNTIME]);
@@ -200,7 +202,9 @@ describe("contracts/auth logout listing", () => {
 			writeFileSync(join(configDir, "settings.yaml"), LOGOUT_SETTINGS);
 			writeFileSync(
 				join(configDir, "credentials.yaml"),
-				["version: 2", "entries:", "  target:work-openai:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join("\n"),
+				["version: 2", "entries:", "  connection:work-openai:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join(
+					"\n",
+				),
 				{ encoding: "utf8", mode: 0o600 },
 			);
 			const listing = await captureAuth(["logout"]);
@@ -242,7 +246,7 @@ describe("contracts/auth logout when a target is named after its runtime", () =>
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
 					"    auth:",
-					"      apiKeyRef: target:openai",
+					"      apiKeyRef: connection:openai",
 					"  - id: mirror",
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
@@ -260,7 +264,7 @@ describe("contracts/auth logout when a target is named after its runtime", () =>
 					"  openai:",
 					"    type: api_key",
 					'    key: "sk-runtime-not-real"',
-					"  target:openai:",
+					"  connection:openai:",
 					"    type: api_key",
 					`    key: "${STORED_KEY}"`,
 					"",
@@ -279,13 +283,13 @@ describe("contracts/auth logout when a target is named after its runtime", () =>
 			const runtime = await captureAuth(["logout", "runtime:openai"]);
 			strictEqual(runtime.code, 0, runtime.stderr);
 			const left = readFileSync(credentials, "utf8");
-			ok(left.includes("target:openai"), left);
+			ok(left.includes("connection:openai"), left);
 			ok(!/^\s+openai:/mu.test(left), left);
 			strictEqual(ids((await captureAuth(["logout"])).stdout).join(","), "openai");
 
 			const target = await captureAuth(["logout", "openai"]);
 			strictEqual(target.code, 0, target.stderr);
-			ok(!readFileSync(credentials, "utf8").includes("target:openai"));
+			ok(!readFileSync(credentials, "utf8").includes("connection:openai"));
 		} finally {
 			scratch.restore();
 		}
@@ -381,7 +385,7 @@ describe("contracts/connections remove and the removed target's stored key", () 
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
 					"    auth:",
-					"      apiKeyRef: target:openai",
+					"      apiKeyRef: connection:openai",
 					"  - id: mirror",
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
@@ -399,7 +403,7 @@ describe("contracts/connections remove and the removed target's stored key", () 
 					"  openai:",
 					"    type: api_key",
 					'    key: "sk-runtime-not-real"',
-					"  target:openai:",
+					"  connection:openai:",
 					"    type: api_key",
 					`    key: "${STORED_KEY}"`,
 					"",
@@ -408,9 +412,9 @@ describe("contracts/connections remove and the removed target's stored key", () 
 			);
 			const own = await captureCli(() => runConnectionRemove("openai"));
 			strictEqual(own.code, 0, own.stderr);
-			ok(own.stdout.includes("removed its stored key target:openai"), own.stdout);
+			ok(own.stdout.includes("removed its stored key connection:openai"), own.stdout);
 			let left = readFileSync(credentials, "utf8");
-			ok(!left.includes("target:openai"), left);
+			ok(!left.includes("connection:openai"), left);
 			ok(/^\s+openai:/mu.test(left), left);
 
 			const shared = await captureCli(() => runConnectionRemove("mirror"));
@@ -437,25 +441,25 @@ describe("contracts/connections remove and the removed target's stored key", () 
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
 					"    auth:",
-					"      apiKeyRef: target:work",
+					"      apiKeyRef: connection:work",
 					"  - id: work-b",
 					"    runtime: openai",
 					"    defaultModel: gpt-5",
 					"    auth:",
-					"      apiKeyRef: target:work",
+					"      apiKeyRef: connection:work",
 					"",
 				].join("\n"),
 			);
 			const credentials = join(configDir, "credentials.yaml");
 			writeFileSync(
 				credentials,
-				["version: 2", "entries:", "  target:work:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join("\n"),
+				["version: 2", "entries:", "  connection:work:", "    type: api_key", `    key: "${STORED_KEY}"`, ""].join("\n"),
 				{ encoding: "utf8", mode: 0o600 },
 			);
 			const removed = await captureCli(() => runConnectionRemove("work-a"));
 			strictEqual(removed.code, 0, removed.stderr);
-			ok(removed.stdout.includes("kept the stored key target:work: work-b still uses it"), removed.stdout);
-			ok(readFileSync(credentials, "utf8").includes("target:work"));
+			ok(removed.stdout.includes("kept the stored key connection:work: work-b still uses it"), removed.stdout);
+			ok(readFileSync(credentials, "utf8").includes("connection:work"));
 		} finally {
 			scratch.restore();
 		}

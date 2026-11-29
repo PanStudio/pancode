@@ -252,11 +252,11 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 	 * recompiles for the new route on its way out, and a moved request has to arrive with what that route was told.
 	 */
 	const applyRouteMove = async (runtime: AgentRuntime): Promise<{ from: MovedRoute; to: MovedRoute } | null> => {
-		const target = state.routeMove;
+		const connection = state.routeMove;
 		state.routeMove = null;
-		if (target === null) return null;
+		if (connection === null) return null;
 		const from = movedRoute(runtime);
-		turnRuntime.rebindRoute(target);
+		turnRuntime.rebindRoute(connection);
 		runtime.agent.state.tools = resolveSessionTools(
 			runtime,
 			deps.toolRegistry,
@@ -273,7 +273,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			const promptHash = compiled?.systemPromptHash ?? state.lastRunSnapshot.compiledPromptHash;
 			Object.assign(state.lastRunSnapshot, {
 				connectionId: runtime.connectionId,
-				connectionUrl: runtime.runtimeResolution.target.url ?? null,
+				connectionUrl: runtime.runtimeResolution.connection.url ?? null,
 				runtimeId: runtime.runtimeId,
 				runtimeKind: runtime.runtimeResolution.runtimeKind,
 				wireModelId: runtime.wireModelId,
@@ -295,22 +295,22 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		const wait = turnRuntime.callWait();
 		return wait === "first-output" && !state.routeMoveSeat ? "elsewhere" : wait;
 	};
-	const routeFit = (candidate: { target: ChatLoopConnection; model: EngineModel }): RouteMoveFit => {
+	const routeFit = (candidate: { connection: ChatLoopConnection; model: EngineModel }): RouteMoveFit => {
 		const runtime = state.runtime;
 		if (!runtime) return { kind: "unresolved", reason: "the turn has no runtime yet" };
-		const resolution = candidate.target.runtimeResolution;
+		const resolution = candidate.connection.runtimeResolution;
 		if (
 			state.routeMove === null &&
-			runtime.connectionId === candidate.target.target.id &&
-			runtime.runtimeId === candidate.target.runtime.id &&
-			runtime.wireModelId === candidate.target.wireModelId
+			runtime.connectionId === candidate.connection.connection.id &&
+			runtime.runtimeId === candidate.connection.runtime.id &&
+			runtime.wireModelId === candidate.connection.wireModelId
 		)
 			return { kind: "same" };
 		const prompt = [...runtime.agent.state.messages].reverse().find((message) => message.role === "user");
 		if (
 			prompt !== undefined &&
 			countImageBlocks([prompt]) > 0 &&
-			!acceptsImageInput({ runtimeId: candidate.target.runtime.id, vision: resolution.capabilityDecisions.vision })
+			!acceptsImageInput({ runtimeId: candidate.connection.runtime.id, vision: resolution.capabilityDecisions.vision })
 		)
 			return { kind: "images" };
 		const inputTokens = context.refreshLiveBudget().inputTokens ?? 0;
@@ -332,7 +332,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 			attemptRetryForecast = null;
 		}
 		if (event.type === "message_end") {
-			nameMissingCredentialRemedy(event.message, state.runtime?.runtimeResolution.target);
+			nameMissingCredentialRemedy(event.message, state.runtime?.runtimeResolution.connection);
 			if (event.message.role === "assistant") {
 				const terminal = terminalFailureFromAssistantMessage(event.message);
 				if (terminal?.failure) {

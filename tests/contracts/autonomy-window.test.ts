@@ -622,10 +622,10 @@ function gatedLoop(halt: { current: AutonomyHalt | null }) {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.chat.prewarm = false;
 	const context = dispatchStubContext({ settings });
-	const target = settings.connections[0];
-	if (!target) throw new Error("fixture target missing");
-	settings.chat.connection = target.id;
-	settings.chat.model = target.defaultModel ?? "gpt-4o";
+	const connection = settings.connections[0];
+	if (!connection) throw new Error("fixture target missing");
+	settings.chat.connection = connection.id;
+	settings.chat.model = connection.defaultModel ?? "gpt-4o";
 	const entries: SessionEntry[] = [];
 	const session = {
 		current: () => ({ id: "autonomy-session", cwd: process.cwd(), cwdHash: "autonomy-repo" }),
@@ -654,7 +654,7 @@ function gatedLoop(halt: { current: AutonomyHalt | null }) {
 	const loop = createChatLoop({
 		getSettings: () => settings,
 		providers: context.getContract("providers") as ProvidersContract,
-		knownTargets: () => new Set([target.id]),
+		knownTargets: () => new Set([connection.id]),
 		session,
 		readSessionEntries: () => entries,
 		autonomy: {

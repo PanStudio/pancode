@@ -53,17 +53,19 @@ export interface CopilotSignInReport {
  * connection row can agree with it. Each check starts a short-lived runtime; no token is read.
  */
 export async function copilotSignInReport(): Promise<CopilotSignInReport | null> {
-	let targets: string[];
+	let connections: string[];
 	let active: boolean;
 	try {
 		const settings = readSettings();
-		targets = settings.connections.filter((target) => target.runtime === "copilot-sdk").map((target) => target.id);
-		active = targets.some((id) => connectionIsActive(settings, id));
+		connections = settings.connections
+			.filter((connection) => connection.runtime === "copilot-sdk")
+			.map((connection) => connection.id);
+		active = connections.some((id) => connectionIsActive(settings, id));
 	} catch {
 		// An unreadable settings file has its own doctor row.
 		return null;
 	}
-	if (targets.length === 0 || !resolveCopilotSdkEntry()) return null;
+	if (connections.length === 0 || !resolveCopilotSdkEntry()) return null;
 	const { checkCopilotSignIn } = await import("../domains/providers/copilot-setup.js");
 	const check = await checkCopilotSignIn(process.stdin.isTTY === true);
 	return { check, finding: copilotSignInFinding(check, active) };

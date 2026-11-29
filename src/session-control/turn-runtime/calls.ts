@@ -100,7 +100,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			settlement: timed ? { ...settlement, usage: timed } : settlement,
 			structure,
 			previous: scope.rt.cacheBaselines.get(key),
-			pricing: resolveEffectivePricing(resolution.target, resolution.runtime, resolution.wireModelId),
+			pricing: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId),
 		});
 		if (physics.baseline) scope.rt.cacheBaselines.set(key, physics.baseline);
 		else scope.rt.cacheBaselines.delete(key);
@@ -214,7 +214,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			const aborted = (message as { stopReason?: unknown }).stopReason === "aborted";
 			let interrupted = capped || aborted ? unreported : null;
 			const resolution = scope.localRuntime.runtimeResolution;
-			const { rates } = resolveEffectivePricing(resolution.target, resolution.runtime, resolution.wireModelId);
+			const { rates } = resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId);
 			if (unreported && capped && rates) interrupted = { ...unreported, usd: calculatePricingCostUsd(rates, unreported) };
 			const quota = quotaReadingFromMessage(message, scope.localRuntime.runtimeId, scope.localRuntime.connectionId);
 			const settlement = withCachePhysics(
@@ -397,8 +397,8 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			Object.assign(message, {
 				failureRoute: {
 					connectionId: scope.localRuntime.connectionId,
-					...(scope.localRuntime.runtimeResolution.target.url !== undefined
-						? { url: scope.localRuntime.runtimeResolution.target.url }
+					...(scope.localRuntime.runtimeResolution.connection.url !== undefined
+						? { url: scope.localRuntime.runtimeResolution.connection.url }
 						: {}),
 					// What the failure was and what reached the screen decide the remedy, and a replay has only this record.
 					stage: failure.stage,
@@ -407,7 +407,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 					...(failure.stage === "auth" && scope.placeholderKeySent ? { noCredential: true } : {}),
 					...(failure.stage === "auth" && scope.placeholderKeySent
 						? noCredentialRemedy(
-								scope.localRuntime.runtimeResolution.target,
+								scope.localRuntime.runtimeResolution.connection,
 								scope.localRuntime.runtimeResolution.runtime.auth,
 							)
 						: {}),

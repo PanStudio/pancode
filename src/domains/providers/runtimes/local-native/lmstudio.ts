@@ -37,27 +37,27 @@ const defaultCapabilities: CapabilityFlags = {
 
 const reasoningOptionsByConnectionModel = new Map<string, ReadonlyArray<string>>();
 
-function reasoningOptionsKey(target: ConnectionDescriptor, modelId: string): string {
-	const url = (target.url ?? "").replace(/^ws:/u, "http:").replace(/^wss:/u, "https:").replace(/\/$/u, "");
-	return `${target.id}|${url}|${modelId}`;
+function reasoningOptionsKey(connection: ConnectionDescriptor, modelId: string): string {
+	const url = (connection.url ?? "").replace(/^ws:/u, "http:").replace(/^wss:/u, "https:").replace(/\/$/u, "");
+	return `${connection.id}|${url}|${modelId}`;
 }
 
-function rememberReasoningOptions(target: ConnectionDescriptor, models: ReadonlyArray<LmStudioModelInfo>): void {
-	const prefix = reasoningOptionsKey(target, "");
+function rememberReasoningOptions(connection: ConnectionDescriptor, models: ReadonlyArray<LmStudioModelInfo>): void {
+	const prefix = reasoningOptionsKey(connection, "");
 	for (const key of reasoningOptionsByConnectionModel.keys()) {
 		if (key.startsWith(prefix)) reasoningOptionsByConnectionModel.delete(key);
 	}
 	for (const model of models) {
 		if (!model.reasoningOptions) continue;
-		reasoningOptionsByConnectionModel.set(reasoningOptionsKey(target, model.key), model.reasoningOptions);
+		reasoningOptionsByConnectionModel.set(reasoningOptionsKey(connection, model.key), model.reasoningOptions);
 		for (const instance of model.loadedInstances) {
-			reasoningOptionsByConnectionModel.set(reasoningOptionsKey(target, instance.id), model.reasoningOptions);
+			reasoningOptionsByConnectionModel.set(reasoningOptionsKey(connection, instance.id), model.reasoningOptions);
 		}
 	}
 }
 
-function configuredModel(target: ConnectionDescriptor): string | undefined {
-	const id = target.defaultModel?.trim();
+function configuredModel(connection: ConnectionDescriptor): string | undefined {
+	const id = connection.defaultModel?.trim();
 	return id && id.length > 0 ? id : undefined;
 }
 
@@ -115,7 +115,7 @@ function statusFor(
 	return status;
 }
 
-function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor): ProbeResult {
+function probeFromCatalog(catalog: LmStudioCatalog, connection: ConnectionDescriptor): ProbeResult {
 	if (!catalog.ok) {
 		return {
 			ok: false,
@@ -124,7 +124,7 @@ function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor
 		};
 	}
 	const models = foldLmStudioModels(catalog.models);
-	rememberReasoningOptions(target, models);
+	rememberReasoningOptions(connection, models);
 	const ids: string[] = [];
 	const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 	const modelStates: Record<string, ProbeModelStatus> = {};
@@ -138,11 +138,11 @@ function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor
 			modelCapabilities[instance.id] = capabilities(model, instance);
 			const instanceStatus = statusFor(model, instance, levels);
 			modelStates[instance.id] = instanceStatus;
-			const resolution = resolveLmStudioInstance(target, models, instance.id, configuredModel(target));
+			const resolution = resolveLmStudioInstance(connection, models, instance.id, configuredModel(connection));
 			instanceStatus.detail =
 				resolution.peerTargets.length > 0
-					? `loaded on ${target.id}; also loaded on ${resolution.peerTargets.join(", ")}`
-					: `loaded on ${target.id}`;
+					? `loaded on ${connection.id}; also loaded on ${resolution.peerTargets.join(", ")}`
+					: `loaded on ${connection.id}`;
 		}
 		if (model.loadedInstances.length === 0) {
 			ids.push(model.key);
@@ -150,7 +150,7 @@ function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor
 			if (keyStatus) keyStatus.detail = "not loaded (LM Studio will load it on first use)";
 		}
 	}
-	const selected = resolveModel(models, configuredModel(target));
+	const selected = resolveModel(models, configuredModel(connection));
 	const result: ProbeResult = {
 		ok: true,
 		discoveredCapabilities: { parallelSlots: 1 },
@@ -172,7 +172,7 @@ function probeFromCatalog(catalog: LmStudioCatalog, target: ConnectionDescriptor
 	if (catalog.latencyMs !== undefined) result.latencyMs = catalog.latencyMs;
 	if (selected) {
 		result.discoveredCapabilities = { parallelSlots: 1, ...capabilities(selected.model, selected.instance) };
-		result.capabilityModelId = configuredModel(target) ?? selected.model.key;
+		result.capabilityModelId = configuredModel(connection) ?? selected.model.key;
 	}
 	const loaded = models.flatMap((model) =>
 		model.loadedInstances.map((instance) => {
@@ -196,8 +196,8 @@ const lmstudioRuntime: RuntimeDescriptor = {
 	apiFamily: "openai-completions",
 	auth: "api-key",
 	defaultCapabilities,
-	async probe(target, ctx): Promise<ProbeResult> {
-		const [greeting, catalog] = await Promise.all([greetLmStudio(target, ctx), listLmStudioModels(target, ctx)]);
+	async probe(connection, ctx): Promise<ProbeResult> {
+		const [greeting, catalog] = await Promise.all([greetLmStudio(connection, ctx), listLmStudioModels(connection, ctx)]);
 		if (!greeting.ok && catalog.tier !== "0.3.x") {
 			return {
 				ok: false,
@@ -205,16 +205,16 @@ const lmstudioRuntime: RuntimeDescriptor = {
 				error: `URL did not identify itself as LM Studio: ${greeting.error ?? "greeting missing"}`,
 			};
 		}
-		return probeFromCatalog(catalog, target);
+		return probeFromCatalog(catalog, connection);
 	},
-	async probeModels(target: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const catalog = await listLmStudioModels(target, ctx);
-		return probeFromCatalog(catalog, target).models ?? [];
+	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
+		const catalog = await listLmStudioModels(connection, ctx);
+		return probeFromCatalog(catalog, connection).models ?? [];
 	},
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const canonicalTarget = target.runtime === "lmstudio" ? target : { ...target, runtime: "lmstudio" };
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		const canonicalTarget = connection.runtime === "lmstudio" ? connection : { ...connection, runtime: "lmstudio" };
 		const model = synthLocalModel({
-			target: canonicalTarget,
+			connection: canonicalTarget,
 			wireModelId,
 			kb,
 			defaultCapabilities,
@@ -233,7 +233,7 @@ const lmstudioRuntime: RuntimeDescriptor = {
 		).pancode;
 		if (metadata) {
 			metadata.chatTemplateKwargsUnsupported = true;
-			if (target.defaultModel) metadata.lmstudioDefaultModel = target.defaultModel;
+			if (connection.defaultModel) metadata.lmstudioDefaultModel = connection.defaultModel;
 			const options = reasoningOptionsByConnectionModel.get(reasoningOptionsKey(canonicalTarget, wireModelId));
 			if (options) metadata.lmstudioReasoningOptions = options;
 		}

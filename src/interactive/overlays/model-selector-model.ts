@@ -77,7 +77,7 @@ export type ModelRefreshScope = "selected" | "all";
 
 export interface ModelRow {
 	value: string;
-	target: string;
+	connection: string;
 	model: string;
 	displayName?: string;
 	runtimeName: string;
@@ -121,7 +121,7 @@ export interface ModelRow {
 
 export interface ModelOverlaySummary {
 	totalModels: number;
-	targets: number;
+	connections: number;
 	localModels: number;
 	cloudModels: number;
 	activeRef: string;
@@ -153,18 +153,22 @@ export function modelResidencyWord(status: ConnectionStatus, modelId: string): M
 }
 
 /** The residency as one plain sentence, for the selected row's detail and the scope dialog. */
-export function modelResidencySentence(word: ModelResidencyWord | null, model: string, target: string): string | null {
+export function modelResidencySentence(
+	word: ModelResidencyWord | null,
+	model: string,
+	connection: string,
+): string | null {
 	switch (word) {
 		case "resident":
-			return `${model} is loaded on ${target}, so there is no load to wait for.`;
+			return `${model} is loaded on ${connection}, so there is no load to wait for.`;
 		case "loading":
-			return `${model} is loading on ${target}; the first reply waits for it.`;
+			return `${model} is loading on ${connection}; the first reply waits for it.`;
 		case "unloaded":
-			return `${model} is not loaded on ${target}; the first request loads it, which can take a minute.`;
+			return `${model} is not loaded on ${connection}; the first request loads it, which can take a minute.`;
 		case "failed":
-			return `${target} reported that loading ${model} failed; the first request tries again.`;
+			return `${connection} reported that loading ${model} failed; the first request tries again.`;
 		case "unknown":
-			return `${target} does not report whether ${model} is loaded.`;
+			return `${connection} does not report whether ${model} is loaded.`;
 		default:
 			return null;
 	}
@@ -204,13 +208,13 @@ function fallbackCapabilityDecisions(status: ConnectionStatus, caps: CapabilityF
 function providersWithStatusFallback(providers: ProvidersContract, status: ConnectionStatus): ProvidersContract {
 	return {
 		...providers,
-		getConnection: (id) => providers.getConnection(id) ?? (id === status.target.id ? status.target : null),
+		getConnection: (id) => providers.getConnection(id) ?? (id === status.connection.id ? status.connection : null),
 		getRuntime: (id) => providers.getRuntime(id) ?? (status.runtime && id === status.runtime.id ? status.runtime : null),
 	};
 }
 
 interface OverlayRuntimeResolution {
-	target: ResolvedRuntimeConnection | null;
+	connection: ResolvedRuntimeConnection | null;
 	diagnostics: RuntimeResolutionDiagnostic[];
 	capabilities: CapabilityFlags;
 	capabilityDecisions: RuntimeCapabilityDecision;
@@ -227,7 +231,7 @@ function resolveOverlayRuntimeConnection(input: {
 	requestedThinkingLevel?: ThinkingLevel;
 }): OverlayRuntimeResolution {
 	const resolution = resolveRuntimeConnection(providersWithStatusFallback(input.providers, input.status), {
-		connectionId: input.status.target.id,
+		connectionId: input.status.connection.id,
 		wireModelId: input.wireModelId,
 		requestedThinkingLevel: input.requestedThinkingLevel ?? "off",
 		use: "orchestrator",
@@ -237,22 +241,22 @@ function resolveOverlayRuntimeConnection(input: {
 	});
 	if (resolution.ok) {
 		return {
-			target: resolution.target,
+			connection: resolution.connection,
 			diagnostics: resolution.diagnostics,
-			capabilities: resolution.target.capabilities,
-			capabilityDecisions: resolution.target.capabilityDecisions,
-			thinking: resolution.target.modelRuntime.thinking.display,
+			capabilities: resolution.connection.capabilities,
+			capabilityDecisions: resolution.connection.capabilityDecisions,
+			thinking: resolution.connection.modelRuntime.thinking.display,
 			thinkingNote: thinkingEffectNote({
-				...resolution.target.modelRuntime.thinking,
-				model: resolution.target.modelRuntime.modelId,
+				...resolution.connection.modelRuntime.thinking,
+				model: resolution.connection.modelRuntime.modelId,
 			}),
-			streaming: resolution.target.capabilityDecisions.streaming,
+			streaming: resolution.connection.capabilityDecisions.streaming,
 		};
 	}
 	const capabilities = input.status.capabilities;
 	const decisions = fallbackCapabilityDecisions(input.status, capabilities);
 	return {
-		target: null,
+		connection: null,
 		diagnostics: resolution.diagnostics,
 		capabilities,
 		capabilityDecisions: decisions,
@@ -267,8 +271,8 @@ function modelBucket(status: ConnectionStatus): ModelBucket {
 	if (
 		tier === "protocol" ||
 		tier === "local-native" ||
-		status.target.url?.includes("127.0.0.1") ||
-		status.target.url?.includes("localhost")
+		status.connection.url?.includes("127.0.0.1") ||
+		status.connection.url?.includes("localhost")
 	) {
 		return "local";
 	}
@@ -286,7 +290,7 @@ function shortRuntimeName(name: string): string {
 function authLabel(deps: { providers: ProvidersContract; status: ConnectionStatus }): string {
 	const { providers, status } = deps;
 	if (!status.runtime) return "unknown";
-	const auth = providers.auth.statusForConnection(status.target, status.runtime);
+	const auth = providers.auth.statusForConnection(status.connection, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
 	if (auth.source === "none") return "not required";
@@ -309,7 +313,7 @@ function statusPriority(status: ConnectionStatus): number {
 	return 2;
 }
 
-function buildSummary(rows: ReadonlyArray<ModelRow>, targets: number, activeRef: string): ModelOverlaySummary {
+function buildSummary(rows: ReadonlyArray<ModelRow>, connections: number, activeRef: string): ModelOverlaySummary {
 	let localModels = 0;
 	let cloudModels = 0;
 	for (const row of rows) {
@@ -319,7 +323,7 @@ function buildSummary(rows: ReadonlyArray<ModelRow>, targets: number, activeRef:
 	}
 	return {
 		totalModels: localModels + cloudModels,
-		targets,
+		connections,
 		localModels,
 		cloudModels,
 		activeRef,
@@ -339,9 +343,9 @@ export function buildModelItems(deps: {
 	settings: Readonly<PancodeSettings>;
 	providers: ProvidersContract;
 }): ModelItemsResult {
-	const activeTarget = deps.settings.chat?.connection?.trim() ?? "";
+	const activeConnection = deps.settings.chat?.connection?.trim() ?? "";
 	const activeModel = deps.settings.chat?.model?.trim() ?? "";
-	const activeRef = activeTarget && activeModel ? modelRefWords(activeTarget, activeModel) : activeTarget;
+	const activeRef = activeConnection && activeModel ? modelRefWords(activeConnection, activeModel) : activeConnection;
 	const favoriteSet = new Set(deps.settings.chat.modelPicker?.favorites ?? []);
 	const recentSet = new Set(listRecentModels({ limit: deps.settings.chat.modelPicker?.recentLimit ?? 12 }));
 	const list = [...deps.providers.list()]
@@ -349,28 +353,28 @@ export function buildModelItems(deps: {
 			return status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime);
 		})
 		.sort((a, b) => {
-			const aActive = a.target.id === activeTarget ? 0 : 1;
-			const bActive = b.target.id === activeTarget ? 0 : 1;
+			const aActive = a.connection.id === activeConnection ? 0 : 1;
+			const bActive = b.connection.id === activeConnection ? 0 : 1;
 			return (
 				aActive - bActive ||
 				statusPriority(a) - statusPriority(b) ||
-				(a.runtime?.displayName ?? a.target.runtime).localeCompare(b.runtime?.displayName ?? b.target.runtime) ||
-				a.target.id.localeCompare(b.target.id)
+				(a.runtime?.displayName ?? a.connection.runtime).localeCompare(b.runtime?.displayName ?? b.connection.runtime) ||
+				a.connection.id.localeCompare(b.connection.id)
 			);
 		});
 	const scopeSet = new Set(deps.settings.chat.modelPicker.cycleSet ?? []);
 	const rows: ModelRow[] = [];
 	for (const status of list) {
-		const { target } = status;
-		const runtimeName = status.runtime?.displayName ?? target.runtime;
+		const { connection } = status;
+		const runtimeName = status.runtime?.displayName ?? connection.runtime;
 		const runtimeShortName = shortRuntimeName(runtimeName);
 		const candidates = chatModelCandidatesForStatus(status);
 		const sourceNote = modelListNoteForStatus(status);
 		const authText = authLabel({ providers: deps.providers, status });
 		const bucket = modelBucket(status);
-		const singleTarget = list.length === 1;
+		const singleConnection = list.length === 1;
 		if (candidates.length === 0) {
-			const fallbackModel = target.defaultModel?.trim() ?? "";
+			const fallbackModel = connection.defaultModel?.trim() ?? "";
 			const resolution =
 				fallbackModel.length > 0
 					? resolveOverlayRuntimeConnection({
@@ -383,12 +387,12 @@ export function buildModelItems(deps: {
 			const rowCaps = resolution?.capabilities ?? status.capabilities;
 			const decisions = resolution?.capabilityDecisions ?? fallbackCapabilityDecisions(status, rowCaps);
 			const row: ModelRow = {
-				value: target.id,
-				target: target.id,
+				value: connection.id,
+				connection: connection.id,
 				model: "",
 				runtimeName,
 				runtimeShortName,
-				runtimeId: status.runtime?.id ?? target.runtime,
+				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
 				bucket,
 				source: "missing",
@@ -405,17 +409,21 @@ export function buildModelItems(deps: {
 				thinkingNote: resolution?.thinkingNote ?? null,
 				streaming: decisions.streaming,
 				diagnostics: resolution?.diagnostics ?? [
-					{ severity: "error", code: "model-not-configured", message: `connection '${target.id}' has no model configured` },
+					{
+						severity: "error",
+						code: "model-not-configured",
+						message: `connection '${connection.id}' has no model configured`,
+					},
 				],
 				badges: capabilityBadges(rowCaps),
 				context: contextDecisionLabel(decisions),
 				maxTokens: maxTokensDecisionLabel(decisions),
-				active: target.id === activeTarget,
-				scoped: scopeSet.has(target.id),
+				active: connection.id === activeConnection,
+				scoped: scopeSet.has(connection.id),
 				favorite: false,
 				recent: false,
 				defaultModel: false,
-				visibleByDefault: target.id === activeTarget || scopeSet.has(target.id),
+				visibleByDefault: connection.id === activeConnection || scopeSet.has(connection.id),
 				selectable: false,
 			};
 			rows.push(row);
@@ -423,7 +431,7 @@ export function buildModelItems(deps: {
 		}
 		for (const candidate of candidates) {
 			const wireModel = candidate.id;
-			const rowRef = `${target.id}/${wireModel}`;
+			const rowRef = `${connection.id}/${wireModel}`;
 			const resolution = resolveOverlayRuntimeConnection({
 				providers: deps.providers,
 				status,
@@ -434,22 +442,22 @@ export function buildModelItems(deps: {
 			const decisions = resolution.capabilityDecisions;
 			const badges = capabilityBadges(rowCaps);
 			const exactScopeHit = scopeSet.has(rowRef);
-			const targetScopeHit = scopeSet.has(target.id);
-			const scopeHit = exactScopeHit || targetScopeHit;
-			const active = target.id === activeTarget && wireModel === activeModel;
+			const connectionScopeHit = scopeSet.has(connection.id);
+			const scopeHit = exactScopeHit || connectionScopeHit;
+			const active = connection.id === activeConnection && wireModel === activeModel;
 			const favorite = favoriteSet.has(rowRef) || exactScopeHit;
 			const recent = recentSet.has(rowRef);
-			const defaultModel = wireModel === target.defaultModel;
-			const targetScopedFocus = targetScopeHit && (active || defaultModel);
-			const focusPinned = singleTarget && candidate.source === "configured";
+			const defaultModel = wireModel === connection.defaultModel;
+			const connectionScopedFocus = connectionScopeHit && (active || defaultModel);
+			const focusPinned = singleConnection && candidate.source === "configured";
 			const row: ModelRow = {
 				value: rowRef,
-				target: target.id,
+				connection: connection.id,
 				model: wireModel,
 				...(candidate.label ? { displayName: candidate.label } : {}),
 				runtimeName,
 				runtimeShortName,
-				runtimeId: status.runtime?.id ?? target.runtime,
+				runtimeId: status.runtime?.id ?? connection.runtime,
 				apiFamily: status.runtime?.apiFamily ?? "unknown",
 				bucket,
 				source: candidate.source,
@@ -478,7 +486,7 @@ export function buildModelItems(deps: {
 				recent,
 				defaultModel,
 				focusPinned,
-				visibleByDefault: active || favorite || recent || defaultModel || targetScopedFocus || focusPinned,
+				visibleByDefault: active || favorite || recent || defaultModel || connectionScopedFocus || focusPinned,
 				// A model that cannot call tools stays listed so the operator can see it
 				// exists and why it is refused, but it cannot be chosen for the chat role.
 				selectable: supportsAgentRoleTools(decisions),
@@ -487,17 +495,22 @@ export function buildModelItems(deps: {
 		}
 	}
 	const summary = buildSummary(rows, list.length, activeRef);
-	const activeStatus = list.find((status) => status.target.id === activeTarget);
+	const activeStatus = list.find((status) => status.connection.id === activeConnection);
 	const notice = activeStatus
-		? newerModelNotice(activeTarget, activeModel, activeStatus.discoveredModels, activeStatus.discoveredModelCreatedAt)
+		? newerModelNotice(
+				activeConnection,
+				activeModel,
+				activeStatus.discoveredModels,
+				activeStatus.discoveredModelCreatedAt,
+			)
 		: null;
 	if (notice !== null) summary.newerModelNotice = notice;
 	return { rows, summary };
 }
 
 /** A connection and its model the way the composer names them: `mock · mock/judge-model`, never `mock/mock/judge-model`. */
-export function modelRefWords(target: string, model: string): string {
-	return model.length > 0 ? `${target} ${GLYPH.sep} ${model}` : target;
+export function modelRefWords(connection: string, model: string): string {
+	return model.length > 0 ? `${connection} ${GLYPH.sep} ${model}` : connection;
 }
 
 const splitModelLabel = (value: string): string[] =>
@@ -528,11 +541,11 @@ export function getDistinctModelName(id: string, name?: string): string | undefi
  * ranking prefix.
  */
 function modelSelectorSearchText(row: ModelRow): string {
-	const qualifiedModel = row.model.length > 0 ? `${row.target}/${row.model}` : row.target;
+	const qualifiedModel = row.model.length > 0 ? `${row.connection}/${row.model}` : row.connection;
 	return [
-		row.target,
+		row.connection,
 		qualifiedModel,
-		row.target,
+		row.connection,
 		row.model,
 		row.displayName ?? "",
 		row.runtimeName,
@@ -562,7 +575,7 @@ export function filterModelRows(rows: ReadonlyArray<ModelRow>, query: string): M
 	if (words.length === 0) return [...rows];
 	const tiers: ModelRow[][] = [[], [], []];
 	for (const row of rows) {
-		const ref = (row.model.length > 0 ? `${row.target}/${row.model}` : row.target).toLowerCase();
+		const ref = (row.model.length > 0 ? `${row.connection}/${row.model}` : row.connection).toLowerCase();
 		const facts = modelSelectorSearchText(row).toLowerCase();
 		if (!words.every((word) => ref.includes(word))) {
 			if (words.every((word) => facts.includes(word))) tiers[2]?.push(row);

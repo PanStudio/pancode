@@ -21,7 +21,7 @@ test("model picker uses state marks and target health without origin or health g
 			models,
 			{
 				totalModels: 5_000_000,
-				targets: 120_000,
+				connections: 120_000,
 				localModels: 2_000_000,
 				cloudModels: 3_000_000,
 				activeRef: "active-model",
@@ -62,7 +62,7 @@ test("model cell fits wide graphemes without cutting the distinguishing suffix",
 	const row = { ...selectableModelRow(), model: `${"研究".repeat(30)}-FINAL`, active: true };
 	const view = new ModelOverlayView(
 		[row],
-		{ totalModels: 1, targets: 1, localModels: 1, cloudModels: 0, activeRef: "" },
+		{ totalModels: 1, connections: 1, localModels: 1, cloudModels: 0, activeRef: "" },
 		() => {},
 		undefined,
 		() => {},
@@ -113,7 +113,7 @@ test("model picker shows display name beside id only when it adds words the id l
 	];
 	const view = new ModelOverlayView(
 		models,
-		{ totalModels: 3, targets: 3, localModels: 0, cloudModels: 3, activeRef: "openrouter/minimax/minimax-m3" },
+		{ totalModels: 3, connections: 3, localModels: 0, cloudModels: 3, activeRef: "openrouter/minimax/minimax-m3" },
 		() => {},
 		undefined,
 		() => {},

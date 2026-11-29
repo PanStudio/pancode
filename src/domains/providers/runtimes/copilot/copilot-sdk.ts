@@ -72,9 +72,9 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
  */
 export function copilotTierCapabilities(
 	row: ListedRow,
-	target: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
+	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier">,
 ): Partial<CapabilityFlags> {
-	return copilotContextTierOf(target) === "long_context" && row.longContext
+	return copilotContextTierOf(connection) === "long_context" && row.longContext
 		? rowCapabilities(row, row.longContext.contextWindow)
 		: rowCapabilities(row);
 }
@@ -103,23 +103,23 @@ function adoptCachedCapabilities(snapshot: ConnectionModelSnapshot | null): bool
 
 const adoptedConnections = new Set<string>();
 
-function listedFor(id: string, target: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
-	if (!listed.has(id) && !adoptedConnections.has(target.id)) {
-		adoptedConnections.add(target.id);
-		adoptCachedCapabilities(readConnectionModelSnapshot(target));
+function listedFor(id: string, connection: ConnectionDescriptor): Partial<CapabilityFlags> | undefined {
+	if (!listed.has(id) && !adoptedConnections.has(connection.id)) {
+		adoptedConnections.add(connection.id);
+		adoptCachedCapabilities(readConnectionModelSnapshot(connection));
 	}
 	const entry = listed.get(id);
 	if (!entry) return undefined;
-	return copilotContextTierOf(target) === "long_context" && entry.longContext ? entry.longContext : entry.base;
+	return copilotContextTierOf(connection) === "long_context" && entry.longContext ? entry.longContext : entry.base;
 }
 
 async function probeCopilotSdk(
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	ctx: ProbeContext,
 	listModels = listCopilotSdkModels,
 ): Promise<ProbeResult> {
 	ctx.signal?.throwIfAborted();
-	const snapshot = readConnectionModelSnapshot(target);
+	const snapshot = readConnectionModelSnapshot(connection);
 	// The cached listing is used only with the capabilities that go with it: this process's, else the cache's own.
 	// A fresh probe asks the SDK whatever the cache holds, because a refusal rests on its answer (row 384).
 	if (
@@ -128,16 +128,16 @@ async function probeCopilotSdk(
 		snapshot.models.length > 0 &&
 		(snapshot.models.every((id) => listed.has(id)) || adoptCachedCapabilities(snapshot))
 	) {
-		const modelCapabilities = Object.fromEntries(snapshot.models.map((id) => [id, listedFor(id, target) ?? {}]));
+		const modelCapabilities = Object.fromEntries(snapshot.models.map((id) => [id, listedFor(id, connection) ?? {}]));
 		const capabilityModelId =
-			target.defaultModel && listed.has(target.defaultModel) ? target.defaultModel : snapshot.models[0];
+			connection.defaultModel && listed.has(connection.defaultModel) ? connection.defaultModel : snapshot.models[0];
 		return {
 			ok: true,
 			models: [...snapshot.models],
 			modelsSource: "cache",
 			modelCapabilities,
 			...(capabilityModelId
-				? { capabilityModelId, discoveredCapabilities: listedFor(capabilityModelId, target) ?? {} }
+				? { capabilityModelId, discoveredCapabilities: listedFor(capabilityModelId, connection) ?? {} }
 				: {}),
 			...(snapshot.modelLabels ? { modelLabels: snapshot.modelLabels } : {}),
 		};
@@ -157,7 +157,7 @@ async function probeCopilotSdk(
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 		const modelContextWindows: Record<string, CachedContextWindows> = {};
 		for (const row of rows) {
-			modelCapabilities[row.id] = copilotTierCapabilities(row, target);
+			modelCapabilities[row.id] = copilotTierCapabilities(row, connection);
 			modelContextWindows[row.id] = {
 				...(row.contextWindow !== undefined ? { default: row.contextWindow } : {}),
 				...(row.longContext?.contextWindow !== undefined ? { long_context: row.longContext.contextWindow } : {}),
@@ -167,8 +167,9 @@ async function probeCopilotSdk(
 				longContext: row.longContext ? rowCapabilities(row, row.longContext.contextWindow) : undefined,
 			});
 		}
-		recordConnectionModelSnapshot(target, models, { modelLabels, modelCapabilities, modelContextWindows });
-		const capabilityModelId = target.defaultModel && listed.has(target.defaultModel) ? target.defaultModel : models[0];
+		recordConnectionModelSnapshot(connection, models, { modelLabels, modelCapabilities, modelContextWindows });
+		const capabilityModelId =
+			connection.defaultModel && listed.has(connection.defaultModel) ? connection.defaultModel : models[0];
 		const discoveredCapabilities = capabilityModelId ? modelCapabilities[capabilityModelId] : undefined;
 		return {
 			ok: true,
@@ -213,10 +214,10 @@ const copilotSdkRuntime = {
 	listsModelCapabilities: true,
 	defaultModel: COPILOT_SDK_DEFAULT_MODEL,
 	probe: probeCopilotSdk,
-	synthesizeModel(target: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		const discovered = listedFor(wireModelId, target);
+	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
+		const discovered = listedFor(wireModelId, connection);
 		const model = synthesizeCatalogBackedModel({
-			target,
+			connection,
 			wireModelId,
 			kb,
 			defaultCapabilities: { ...copilotCapabilities, ...discovered },
@@ -232,7 +233,7 @@ const copilotSdkRuntime = {
 				...(discovered.reasoningDefaultLevel ? { reasoningDefaultLevel: discovered.reasoningDefaultLevel } : {}),
 			});
 		// The engine reads the tier off the model it streams with: session create and model switch pass it on.
-		return copilotContextTierOf(target) === "long_context"
+		return copilotContextTierOf(connection) === "long_context"
 			? (Object.assign(model, { copilotContextTier: "long_context" }) as Model<Api>)
 			: model;
 	},

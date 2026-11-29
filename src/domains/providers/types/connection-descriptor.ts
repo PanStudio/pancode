@@ -140,14 +140,14 @@ export type CopilotContextTier = "default" | "long_context";
 
 /** The tier a target's Copilot sessions run on: `long_context` only when a copilot-sdk target opts in. */
 export function copilotContextTierOf(
-	target: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
+	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): CopilotContextTier {
-	return target?.runtime === "copilot-sdk" && target.contextTier === "long_context" ? "long_context" : "default";
+	return connection?.runtime === "copilot-sdk" && connection.contextTier === "long_context" ? "long_context" : "default";
 }
 
 /** Short label for surfaces (footer, /model, doctor), or null on the default tier. */
 export function copilotContextTierLabel(
-	target: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
+	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): string | null {
-	return copilotContextTierOf(target) === "long_context" ? "long context" : null;
+	return copilotContextTierOf(connection) === "long_context" ? "long context" : null;
 }

@@ -299,9 +299,9 @@ test("--require-priced admits a mercury-3 run and --max-cost-usd bounds it at In
 		const { settings, issues } = validateSettings(raw);
 		deepStrictEqual(issues, []);
 		strictEqual(await dryRunPricingRefusal(parsed, settings), undefined);
-		const target = settings.connections[0];
-		ok(target);
-		const { rates, pricedBy } = resolveEffectivePricing(target, inception, "mercury-3");
+		const connection = settings.connections[0];
+		ok(connection);
+		const { rates, pricedBy } = resolveEffectivePricing(connection, inception, "mercury-3");
 		strictEqual(pricedBy, "catalog");
 		deepStrictEqual(rates, { input: 0.2, output: 0.7, cacheRead: 0.02, cacheWrite: 0 });
 		// One call: 1M fresh input, 500K cache read, 100K output is $0.28 at list, half that at the launch discount.

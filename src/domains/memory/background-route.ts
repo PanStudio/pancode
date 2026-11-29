@@ -221,7 +221,7 @@ function createSideShareGovernor(
 function backgroundRouteFacts(
 	refined: ReturnType<typeof prepareBackgroundMemoryModel>["refined"],
 ): BackgroundRouteFacts {
-	const pricing = resolveEffectivePricing(refined.target, refined.runtime, refined.wireModelId);
+	const pricing = resolveEffectivePricing(refined.connection, refined.runtime, refined.wireModelId);
 	return {
 		pricedBy: pricing.pricedBy,
 		rates: pricing.rates,
@@ -327,7 +327,7 @@ export function prepareBackgroundMemoryModel(
 	wireModelId: string,
 	thinkingLevel: ThinkingLevel = "off",
 ) {
-	const status = providers.list().find((entry) => entry.target.id === connectionId);
+	const status = providers.list().find((entry) => entry.connection.id === connectionId);
 	if (status) {
 		if (!status.available) throw new Error(status.reason || "configured connection unavailable");
 		if (status.health.status === "down") throw new Error(status.health.lastError || "endpoint unreachable");
@@ -353,9 +353,13 @@ export function prepareBackgroundMemoryModel(
 		const detail = firstRuntimeResolutionError(resolved.diagnostics) ?? "background connection resolution failed";
 		throw new Error(detail);
 	}
-	const kbHit = providers.knowledgeBase?.lookup(resolved.target.wireModelId, resolved.target.runtime.id) ?? null;
-	const model = resolved.target.runtime.synthesizeModel(resolved.target.target, resolved.target.wireModelId, kbHit);
-	const refined = refineRuntimeConnectionWithModelHints(resolved.target, model, providers.knowledgeBase);
+	const kbHit = providers.knowledgeBase?.lookup(resolved.connection.wireModelId, resolved.connection.runtime.id) ?? null;
+	const model = resolved.connection.runtime.synthesizeModel(
+		resolved.connection.connection,
+		resolved.connection.wireModelId,
+		kbHit,
+	);
+	const refined = refineRuntimeConnectionWithModelHints(resolved.connection, model, providers.knowledgeBase);
 	applyModelCapabilityPatch(model, refined.capabilities);
 	return { model, refined };
 }
@@ -399,11 +403,11 @@ export function memoryObservationCapacity(providers: ProvidersContract, settings
 function memoryAdmissionLimitFor(
 	providers: ProvidersContract,
 	endpointKey: string,
-	targets: ReadonlyArray<ConnectionDescriptor>,
+	connections: ReadonlyArray<ConnectionDescriptor>,
 ): number {
 	const capacity = resolveEndpointCapacities({
 		statuses: providers.list(),
-		targets,
+		connections,
 		runtimeFor: (id) => providers.getRuntime(id),
 	})[endpointKey];
 	return backgroundMemoryAdmissionLimit(capacity);
@@ -420,17 +424,17 @@ function memoryAdmissionLimitFor(
  */
 function backgroundMemoryEndpointKey(
 	providers: ProvidersContract,
-	target: ConnectionDescriptor,
+	connection: ConnectionDescriptor,
 	wireModelId: string,
-	targets: ReadonlyArray<ConnectionDescriptor>,
+	connections: ReadonlyArray<ConnectionDescriptor>,
 ): string | null {
 	return backgroundSlotKey(
-		target,
+		connection,
 		wireModelId,
 		(router) =>
 			resolveEndpointCapacities({
 				statuses: providers.list(),
-				targets,
+				connections,
 				runtimeFor: (id) => providers.getRuntime(id),
 			})[router] !== undefined,
 	);
@@ -439,10 +443,10 @@ function backgroundMemoryEndpointKey(
 function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
-	targets: ReadonlyArray<ConnectionDescriptor>,
+	connections: ReadonlyArray<ConnectionDescriptor>,
 ): boolean {
 	if (endpointKey === null) return false;
-	const limit = memoryAdmissionLimitFor(providers, endpointKey, targets);
+	const limit = memoryAdmissionLimitFor(providers, endpointKey, connections);
 	return modelStreamUsage(endpointCapacityUsage(), endpointKey) >= limit;
 }
 
@@ -453,15 +457,15 @@ function prepareBackgroundMemoryRoute(
 	timeoutMs: number,
 	bus: Pick<TelemetryHub, "emit"> | null,
 	selection: BackgroundMemoryRoute["selection"],
-	targets: ReadonlyArray<ConnectionDescriptor>,
+	connections: ReadonlyArray<ConnectionDescriptor>,
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
 ): BackgroundMemoryRoute {
 	const initial = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
 	const { refined } = initial;
-	const routerKey = canonicalEndpointKey(refined.target);
-	const endpointKey = backgroundMemoryEndpointKey(providers, refined.target, refined.wireModelId, targets);
+	const routerKey = canonicalEndpointKey(refined.connection);
+	const endpointKey = backgroundMemoryEndpointKey(providers, refined.connection, refined.wireModelId, connections);
 	const routeFacts = backgroundRouteFacts(refined);
 	return {
 		selection,
@@ -495,7 +499,7 @@ function prepareBackgroundMemoryRoute(
 					const throughput = endpointThroughput(endpointKey);
 					let routeQuota = routeFacts.quotaProviderId === null ? null : observedQuota(routeFacts.quotaProviderId, nowMs);
 					if (initial.refined.runtimeId === "openai-codex") {
-						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.connection, initial.refined.runtime);
 						const stored = providers.auth.getStored(status.providerId);
 						const scope =
 							status.source === "stored-oauth" && stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
@@ -504,7 +508,7 @@ function prepareBackgroundMemoryRoute(
 						const streamed = observedCodexQuota(connectionId, scope, nowMs);
 						if (streamed !== null && !streamed.stale) routeQuota = streamed;
 					} else if (initial.refined.runtimeId === "anthropic-max") {
-						const status = providers.auth.statusForConnection(initial.refined.target, initial.refined.runtime);
+						const status = providers.auth.statusForConnection(initial.refined.connection, initial.refined.runtime);
 						const profile = status.source === "stored-oauth" ? status.providerId : null;
 						// #423: the provider-wide poll belongs only to PanCode's default OAuth profile.
 						if (profile !== "anthropic-max") routeQuota = null;
@@ -530,7 +534,7 @@ function prepareBackgroundMemoryRoute(
 						endpoint: {
 							occupied: endpointKey === null ? 0 : modelStreamUsage(endpointCapacityUsage(), endpointKey),
 							admissionLimit:
-								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, targets),
+								endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections),
 							prefillTokensPerSecond: throughput?.prefillTokensPerSecond ?? null,
 							generationTokensPerSecond: throughput?.generationTokensPerSecond ?? null,
 						},
@@ -545,7 +549,7 @@ function prepareBackgroundMemoryRoute(
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
 					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
 					const { model, refined } = prepareBackgroundMemoryModel(providers, connectionId, wireModelId, thinkingLevel);
-					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.target) !== routerKey) {
+					if (refined.runtimeId !== initial.refined.runtimeId || canonicalEndpointKey(refined.connection) !== routerKey) {
 						throw new Error("background memory connection changed during preparation");
 					}
 					if (WINDOW_CHECKED_PURPOSES.has(request.purpose)) {
@@ -558,7 +562,7 @@ function prepareBackgroundMemoryRoute(
 					}
 					const sideAuth = await resolveSideCallAuth(
 						providers.auth,
-						refined.target,
+						refined.connection,
 						refined.runtime,
 						LOCAL_API_KEY_FALLBACK,
 						request.signal,
@@ -571,7 +575,7 @@ function prepareBackgroundMemoryRoute(
 					// rechecks occupancy and registers the preemptible hold in one
 					// synchronous step, so no local request can take the last slot between.
 					const admissionLimit =
-						endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, targets);
+						endpointKey === null ? Number.POSITIVE_INFINITY : memoryAdmissionLimitFor(providers, endpointKey, connections);
 					return await announceMemoryStepEndpoint(
 						{
 							bus,
@@ -592,7 +596,7 @@ function prepareBackgroundMemoryRoute(
 								settle(message: unknown) {
 									const settled = callSettlementFromMessage(
 										message,
-										resolveEffectivePricing(refined.target, refined.runtime, refined.wireModelId),
+										resolveEffectivePricing(refined.connection, refined.runtime, refined.wireModelId),
 									);
 									facts =
 										settled.usage === null
@@ -647,7 +651,7 @@ function prepareBackgroundMemoryRoute(
 									request.onUsage?.(observedUsage);
 								},
 								...sideAuth,
-								...(refined.target.auth?.headers ? { headers: refined.target.auth.headers } : {}),
+								...(refined.connection.auth?.headers ? { headers: refined.connection.auth.headers } : {}),
 							});
 							recordEndpointThroughput(endpointKey, completion.backend);
 							// The step is billed here whatever the policy later decides about the
@@ -749,10 +753,10 @@ export function createBackgroundCallJournal(
 	const journal = (connectionId: string, modelId: string, purpose: MemorySurfaceId): CallJournalOptions | undefined => {
 		const origin = currentOrigin();
 		const acquire = acquireTelemetrySession();
-		const target = providers.getConnection(connectionId);
-		const runtime = target ? providers.getRuntime(target.runtime) : null;
-		if (!acquire || !target || !runtime) return undefined;
-		const pricing = resolveEffectivePricing(target, runtime, modelId);
+		const connection = providers.getConnection(connectionId);
+		const runtime = connection ? providers.getRuntime(connection.runtime) : null;
+		if (!acquire || !connection || !runtime) return undefined;
+		const pricing = resolveEffectivePricing(connection, runtime, modelId);
 		return {
 			origin: origin ?? null,
 			acquire,

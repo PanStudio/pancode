@@ -265,7 +265,8 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		onSetThinkingLevel: (level, scope, source) =>
 			clampAtScope({ thinkingLevel: level }, scope ?? "session", source ?? "settings-ui"),
 		onCycleThinking: () => routingGestures.cycleThinking(),
-		onSelectModel: ({ target, model }, scope, source) => selectAtScope({ target, model }, scope, source ?? "settings-ui"),
+		onSelectModel: ({ connection, model }, scope, source) =>
+			selectAtScope({ connection, model }, scope, source ?? "settings-ui"),
 		// An edit names its surface; one that names none came from an overlay.
 		writeSettings: (next) => applySettingsBlob(next, "settings-ui"),
 		commitSetting: (id, next, scope, source) => commitSetting(id, next, scope, source ?? "settings-ui"),

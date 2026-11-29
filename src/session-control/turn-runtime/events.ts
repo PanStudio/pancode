@@ -498,7 +498,7 @@ export function createAgentEventHandler(
 			// speed this endpoint measured on the operator's own turns.
 			if (isAssistant) {
 				recordEndpointThroughput(
-					canonicalEndpointKey(scope.localRuntime.runtimeResolution.target),
+					canonicalEndpointKey(scope.localRuntime.runtimeResolution.connection),
 					(enrichedEvent.message as { backendTimings?: BackendCompletionTimings }).backendTimings,
 				);
 			}

@@ -38,7 +38,7 @@ export interface WorkspaceFacts {
 
 export interface SessionFacts {
 	name?: string | null;
-	target: string | null;
+	connection: string | null;
 	/** Raw route fields for boundary-aware fitting in the compact footer. */
 	connectionId?: string | null;
 	modelId?: string | null;

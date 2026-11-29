@@ -141,7 +141,7 @@ interface RoutingGestureDeps {
 	/** The level Shift+Tab steps to from the active route's current one. */
 	nextThinkingLevel(): SessionThinkingLevel;
 	/** The next entry of the scoped model cycle, or null when the cycle is empty. */
-	nextScopedConnection(direction: "forward" | "backward"): { target: string; model: string | null } | null;
+	nextScopedConnection(direction: "forward" | "backward"): { connection: string; model: string | null } | null;
 	apply(patch: RoutingPatch, scope: "session" | "global"): void;
 }
 
@@ -166,7 +166,7 @@ export function createRoutingGestures(deps: RoutingGestureDeps): RoutingGestures
 		cycleScopedModel(direction): boolean {
 			const next = deps.nextScopedConnection(direction);
 			if (!next) return false;
-			deps.apply({ orchestrator: { target: next.target, model: next.model } }, "session");
+			deps.apply({ orchestrator: { target: next.connection, model: next.model } }, "session");
 			return true;
 		},
 	};
@@ -273,11 +273,11 @@ export function getAtPath(source: Readonly<PancodeSettings>, path: string): unkn
  * id targets a leaf under a known schema object, so this never has to create
  * containers.
  */
-export function setAtPath(target: PancodeSettings, path: string, value: unknown): void {
+export function setAtPath(connection: PancodeSettings, path: string, value: unknown): void {
 	const keys = path.split(".");
 	const last = keys.pop();
 	if (last === undefined) return;
-	let cursor: Record<string, unknown> = target as unknown as Record<string, unknown>;
+	let cursor: Record<string, unknown> = connection as unknown as Record<string, unknown>;
 	for (const key of keys) {
 		const nextCursor = cursor[key];
 		if (nextCursor === null || typeof nextCursor !== "object") return;
@@ -388,16 +388,16 @@ export function diffRouting(prev: Readonly<PancodeSettings>, next: Readonly<Panc
  * so a /settings edit to, say, retry.maxRetries does not silently rewrite the
  * saved routing defaults with this session's live routing.
  */
-export function restoreRoutingFields(target: PancodeSettings, source: Readonly<PancodeSettings>): void {
-	target.chat.connection = source.chat.connection;
-	target.chat.model = source.chat.model;
-	target.chat.thinkingLevel = source.chat.thinkingLevel;
-	target.context.memory.connection = source.context.memory.connection;
-	target.context.memory.model = source.context.memory.model;
-	target.fleet.default.connection = source.fleet.default.connection;
-	target.fleet.default.model = source.fleet.default.model;
-	target.fleet.default.thinkingLevel = source.fleet.default.thinkingLevel;
-	target.chat.modelPicker.cycleSet = [...source.chat.modelPicker.cycleSet];
+export function restoreRoutingFields(connection: PancodeSettings, source: Readonly<PancodeSettings>): void {
+	connection.chat.connection = source.chat.connection;
+	connection.chat.model = source.chat.model;
+	connection.chat.thinkingLevel = source.chat.thinkingLevel;
+	connection.context.memory.connection = source.context.memory.connection;
+	connection.context.memory.model = source.context.memory.model;
+	connection.fleet.default.connection = source.fleet.default.connection;
+	connection.fleet.default.model = source.fleet.default.model;
+	connection.fleet.default.thinkingLevel = source.fleet.default.thinkingLevel;
+	connection.chat.modelPicker.cycleSet = [...source.chat.modelPicker.cycleSet];
 }
 
 const ROUTING_FIELD_LABELS: ReadonlyArray<{
