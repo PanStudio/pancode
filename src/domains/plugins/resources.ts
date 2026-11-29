@@ -6,6 +6,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { PLUGIN_RESOURCE_KINDS, pluginResourcePath } from "./discovery.js";
 import { outsidePluginDiscoveryPass, passPluginSnapshot } from "./discovery-pass.js";
+import { type HubRequirementRef, parseSkillTriggerTarget } from "./hub-types.js";
 import { listInstalledPlugins } from "./state.js";
 import type { InstalledPlugin, PluginResourceKind, PluginResourceRoot, PluginSnapshot } from "./types.js";
 
@@ -145,6 +146,31 @@ export function enabledPluginResourceRootsFor(
 		roots,
 		[...ids].flatMap((id) => listInstalledPlugins(cwd, { all: true, id })),
 	);
+}
+
+/** Trigger phrases one loadable pack adds to one skill of a pack it requires. */
+export interface SkillTriggerGrant {
+	from: HubRequirementRef;
+	pack: HubRequirementRef;
+	skill: string;
+	phrases: ReadonlyArray<string>;
+}
+
+/**
+ * Every added trigger that applies now: only a copy that loads (enabled, effective, valid, compatible and
+ * workspace-trusted) and is not foreign adds any. `verify` re-reads the installed trees as a run does;
+ * otherwise the committed snapshot answers, as a display read does.
+ */
+export function skillTriggerGrants(cwd = process.cwd(), verify = true): SkillTriggerGrant[] {
+	const packages = verify ? listInstalledPlugins(cwd, { all: true }) : pluginSnapshotFor(cwd).packages;
+	return packages
+		.filter((item) => item.loadable && item.trust !== "foreign")
+		.flatMap((item) =>
+			Object.entries(item.manifest?.pancode.skillTriggers ?? {}).flatMap(([key, phrases]) => {
+				const target = parseSkillTriggerTarget(key);
+				return target ? [{ from: `${item.kind ?? "plugin"}:${item.id}` as const, ...target, phrases }] : [];
+			}),
+		);
 }
 
 function stillVerified(

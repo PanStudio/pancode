@@ -27,8 +27,10 @@ function singular(term: string): string {
 	return term;
 }
 
+/** Accents, case and the Greek final sigma fold away, as the skill matchers fold them. */
 function terms(text: string): string[] {
-	return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map(singular);
+	const folded = text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC").toLowerCase().replace(/ς/gu, "σ");
+	return (folded.match(/[\p{L}\p{N}]+/gu) ?? []).map(singular);
 }
 
 /**

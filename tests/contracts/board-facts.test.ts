@@ -93,7 +93,8 @@ test("collector: a turn's figures name the script or notebook cell that made the
 			metadata: { resultKind: "ok", actionClass, userTurnId: "u1" },
 		});
 
-	registration.evaluate({ hook: "turn_start", sessionId: "s1", turnId: "u1" });
+	// The TUI's first turn starts before its session exists; the session's first hook adopts the running turn.
+	registration.evaluate({ hook: "turn_start", metadata: { userTurnId: "u1" } });
 	writeFileSync(join(workspace, "figure.png"), "png");
 	utimesSync(join(workspace, "figure.png"), at(100), at(100));
 	clock = base + 200;
@@ -117,7 +118,13 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	clock = base + 6000;
 	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
-	registration.evaluate({ hook: "turn_start", sessionId: "s1", turnId: "u2" });
+	registration.evaluate({
+		hook: "turn_start",
+		sessionId: "s1",
+		metadata: { userTurnId: "u1", requestContinuation: true },
+	});
+	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
+	registration.evaluate({ hook: "turn_start", sessionId: "s1", metadata: { userTurnId: "u2" } });
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u2" } });
 	await registration.whenIdle();
 
