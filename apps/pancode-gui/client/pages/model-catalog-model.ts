@@ -5,12 +5,12 @@ import type { Operation } from "../../contracts/operations.js";
 import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 import { formatTime } from "../api/clock.js";
 
-/** A model setting's catalog: the paired target's models as PanCode last read them, and where from. */
+/** A model setting's catalog: the paired connection's models as PanCode last read them, and where from. */
 export interface ModelCatalogView {
 	readonly models: readonly string[] | null;
 	readonly defaultModel: string | null;
 	readonly note: string;
-	/** Set when the engine lists the target, so its models can be asked for again. */
+	/** Set when the engine lists the connection, so its models can be asked for again. */
 	readonly check: { readonly connectionId: string; readonly checking: boolean } | null;
 }
 
@@ -24,7 +24,7 @@ interface CatalogConnection {
 const noCatalog = (note: string): ModelCatalogView => ({ models: null, defaultModel: null, note, check: null });
 
 export function modelCatalogView(input: {
-	/** The saved or drafted target; empty when the target setting is automatic. */
+	/** The saved or drafted connection; empty when the connection setting is automatic. */
 	readonly connectionId: string;
 	readonly connectionLabel: string;
 	readonly inventory: {
@@ -32,7 +32,7 @@ export function modelCatalogView(input: {
 		readonly connections: readonly CatalogConnection[] | null;
 		readonly error: string | null;
 	};
-	/** The last "Check again", only when it asked this target. */
+	/** The last "Check again", only when it asked this connection. */
 	readonly check: { readonly starting: boolean; readonly operation: Operation | undefined } | null;
 }): ModelCatalogView {
 	const { connectionId, inventory, check } = input;

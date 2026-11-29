@@ -54,7 +54,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		sameConnectionSettings &&
 		state.runtime.wireModelId === connection.wireModelId
 	) {
-		// Same target+runtime+model. Settings may still have moved
+		// Same connection+runtime+model. Settings may still have moved
 		// thinkingLevel since the last call (the user invoked /thinking
 		// or Shift+Tab); reconcile the clamped level so the next prompt
 		// dispatches under the current intent without forcing a rebuild.
@@ -76,7 +76,7 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		return state.runtime;
 	}
 
-	// Same target+runtime, new wireModelId: hot-swap the model in place on
+	// Same connection+runtime, new wireModelId: hot-swap the model in place on
 	// the live agent. Mirrors the pi-coding-agent setModel pattern (mutate
 	// `agent.state.model`, re-clamp thinking level, persist) so the runtime
 	// keeps its conversation, subscribers, and pending tool calls.
@@ -239,7 +239,7 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	// Build the runtime object before subscribing so the callback closes
 	// over the same heap object the hot-swap path mutates. Reading
 	// `localRuntime.connectionId` / `localRuntime.wireModelId` at event time
-	// instead of the captured `target` guarantees per-turn observability
+	// instead of the captured `connection` guarantees per-turn observability
 	// rows are tagged with whatever model is active right now, not the
 	// model this agent was originally built with.
 	const localRuntime: AgentRuntime = {
@@ -274,8 +274,8 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 	state.runtime = localRuntime;
 	rt.runtimeConnectionSettings = connectionSettings;
 	// Append a modelChange marker only when this rebuild replaces a prior
-	// runtime, which is the cross-target swap case (mid-session change of
-	// target or runtime id). On the initial build, the session header's
+	// runtime, which is the cross-connection swap case (mid-session change of
+	// connection or runtime id). On the initial build, the session header's
 	// `meta.model` (written by `session.create()` in submit()) captures
 	// the first model and a marker would be redundant.
 	if (hadPriorRuntime) persistence.appendModelChangeEntry(connection);

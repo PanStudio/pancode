@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The background memory role's model route: which target and model a memory
+ * The background memory role's model route: which connection and model a memory
  * step calls, whether it may call it now (budget, quota, endpoint capacity and
  * information flow), and the usage and call journal it settles. The
  * composition root constructs these with its live providers, settings, bus and
@@ -397,7 +397,7 @@ export function memoryObservationCapacity(providers: ProvidersContract, settings
  * The slot bound background memory admits against on the route's endpoint.
  * Unlike dispatch, an endpoint whose capacity nothing proves is one slot here;
  * see `backgroundMemoryAdmissionLimit`. The middleware's pre-check and the
- * reservation in the client both read this one function over the same target
+ * reservation in the client both read this one function over the same connection
  * set, so route selection, capacity and reservation cannot disagree.
  */
 function memoryAdmissionLimitFor(
@@ -480,7 +480,7 @@ function prepareBackgroundMemoryRoute(
 			}),
 		client: {
 			// The route this client is bound to. The middleware reads it for the
-			// telemetry row, so a fallback client names the target that served the step.
+			// telemetry row, so a fallback client names the connection that served the step.
 			route: { connectionId, modelId: refined.wireModelId },
 			// The level its requests ask for, clamped as `complete` sends it, so every attempt of a call records one level.
 			thinkingLevel: thinkingLevel === "off" ? leastThinkingLevel(refined) : refined.effectiveThinkingLevel,
@@ -741,7 +741,7 @@ export function createMemoryFlowAdmission(
 /**
  * Each memory step is a journaled call, in its session's journal or the
  * process journal (#434). Undefined when telemetry cannot journal or the
- * target no longer resolves. With `sideShareTelemetry`, the telemetry that
+ * connection no longer resolves. With `sideShareTelemetry`, the telemetry that
  * holds the session's settled call journal, it also carries the process's
  * side-share governor.
  */
@@ -944,7 +944,7 @@ export function createBackgroundMemoryRouting(
 	};
 }
 
-/** Memory is on and its route names both a target and a model. */
+/** Memory is on and its route names both a connection and a model. */
 export function memoryRouteConfigured(settings: Readonly<PancodeSettings>): boolean {
 	const route = resolveMemoryRoute(settings);
 	return settings.context.memory.enabled && Boolean(route.connection?.trim()) && Boolean(route.model?.trim());

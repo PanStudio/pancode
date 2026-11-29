@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a target advertised when it was asked, for runtimes with no static
+ * What a connection advertised when it was asked, for runtimes with no static
  * catalog. `models` is the id list the probe returned and `resident` the
  * subset the server reports as loaded, when it reports load state at all.
  */
@@ -18,7 +18,7 @@ export interface ValidateModelInput {
 	knownModels: ReadonlyArray<string>;
 	/**
 	 * The live list, when one was fetched. Callers provide it only when that
-	 * runtime declares live discovery authoritative for the concrete target.
+	 * runtime declares live discovery authoritative for the concrete connection.
 	 */
 	live?: LiveModelInventory | undefined;
 	force: boolean;
@@ -39,7 +39,7 @@ function describeLiveConnection(live: LiveModelInventory): string {
 	return live.url ? `connection '${live.connectionId}' at ${live.url}` : `connection '${live.connectionId}'`;
 }
 
-/** The refusal `configure` prints for a model the live target does not advertise. */
+/** The refusal `configure` prints for a model the live connection does not advertise. */
 function formatUnadvertisedModelReason(modelId: string, live: LiveModelInventory): string {
 	const resident = live.resident.length > 0 ? live.resident.join(", ") : "none";
 	return (

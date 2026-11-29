@@ -236,7 +236,7 @@ export type DispatchCore = ReturnType<typeof createDispatchCore>;
 
 /**
  * What every dispatch machine is built over: the bundle's context and options, the core (contracts, clocks, the
- * resolved option seams, the target breaker), and a handle to each machine. A machine owns its own state and reads
+ * resolved option seams, the connection breaker), and a handle to each machine. A machine owns its own state and reads
  * another machine only through its handle, at call time, so a handle is bound before any of them runs.
  */
 export interface DispatchRuntime {

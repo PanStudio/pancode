@@ -29,7 +29,7 @@ export type ProviderCallScope = "main" | "side";
 type PancodeCacheMetadata = { pancode?: { cache?: ConnectionCacheSettings; mainThreadCacheRetention?: "long" } };
 
 /**
- * The cache retention a request takes once the request, the target, the Anthropic environment override and the
+ * The cache retention a request takes once the request, the connection, the Anthropic environment override and the
  * main-thread default have spoken, in that order (#422). The cache keepalive reads the same answer (#423).
  */
 export function effectiveCacheRetention(

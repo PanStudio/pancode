@@ -102,10 +102,10 @@ export interface BootResult {
  * The bannered boot is the whole of what a piped or CI invocation of bare
  * `pancode` shows, so it is the entire first impression for a stranger who is not
  * on a TTY. It used to end in a hardcoded `ready`, a word with no relationship
- * to anything: a machine with no target configured at all printed it and
+ * to anything: a machine with no connection configured at all printed it and
  * exited 0, which is the one state where the installation can do nothing.
  *
- * What the line reports now is the orchestrator target the settings actually
+ * What the line reports now is the orchestrator connection the settings actually
  * declare, and when none is declared it says so and names the command that
  * fixes it. The exit status stays 0 either way, because this path answers
  * "did PanCode boot", which it did, and CI scripts already depend on that
@@ -118,8 +118,8 @@ function bannerConfigurationLine(): string {
 	} catch {
 		return chalk.yellow("settings.yaml is not valid. Run `pancode doctor` for the exact keys.");
 	}
-	// A dangling chat target normalizes to null in the schema, so a deleted
-	// target arrives here as no target at all rather than as a name to report.
+	// A dangling chat connection normalizes to null in the schema, so a deleted
+	// connection arrives here as no connection at all rather than as a name to report.
 	const connectionId = settings.chat?.connection;
 	if (!connectionId) {
 		return chalk.yellow("no model connection configured. Run `pancode configure` to add one.");
@@ -159,8 +159,8 @@ function printJsonSessionHeader(
 
 /**
  * One tool-free completion for a System One engine that reads an ordinary chat
- * target, for the runtimes that have no chat-completions wire of their own
- * (subscription and CLI-backed ones). Target and model resolve the way the
+ * connection, for the runtimes that have no chat-completions wire of their own
+ * (subscription and CLI-backed ones). Connection and model resolve the way the
  * background memory role resolves them, and the round runs beside the session
  * without ever becoming a turn. The answer is text, so an engine behind this
  * port can vote but cannot read logprobs.

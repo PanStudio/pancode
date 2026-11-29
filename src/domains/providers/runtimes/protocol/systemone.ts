@@ -93,7 +93,7 @@ const systemOneRuntime: RuntimeDescriptor = {
 	auth: "api-key",
 	knownModels: [],
 	defaultCapabilities,
-	// Not a conversational target; the configure wizard must not offer it as one.
+	// Not a conversational connection; the configure wizard must not offer it as one.
 	hidden: true,
 	probe,
 	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {

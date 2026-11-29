@@ -220,7 +220,7 @@ describe("compiled main prompt: surface-gated sections", () => {
 		const ids = toolFree.sections.map((section) => section.id);
 		ok(!ids.includes("delegation"));
 		ok(!ids.includes("skills"));
-		ok(ids.includes("tool-contract"), "a tool-free target still gets a tool contract saying so");
+		ok(ids.includes("tool-contract"), "a tool-free connection still gets a tool contract saying so");
 		const expected = SESSION_PROMPT_SECTION_ORDER.filter((id) => !["delegation", "skills", "memory"].includes(id));
 		deepStrictEqual(ids.slice(0, expected.length), [...expected]);
 	});

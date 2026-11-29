@@ -232,7 +232,7 @@
 	margin: 0;
 	accent-color: var(--accent);
 }
-/* The route beside Send: which target and model the next request goes to, with the target's
+/* The route beside Send: which connection and model the next request goes to, with the connection's
    reported health as the glyph; the words carry it in greyscale. When the agent lets the GUI edit
    its safe settings the chip is the summary of the route picker, a frameless control in this quiet
    row until it is pointed at, focused or open. */

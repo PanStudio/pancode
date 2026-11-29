@@ -409,7 +409,7 @@ function validateChat(issues: Issues, value: unknown, settings: PancodeSettings)
 								if (parsed !== undefined) target.model = parsed;
 							}
 						}
-						// A model without a target is the session target's own model choice, which the
+						// A model without a connection is the session connection's own model choice, which the
 						// active runtime already made; it is dropped the way the memory block drops it.
 						if (!target.connection) target.model = null;
 						if ("thinkingLevel" in triage) {

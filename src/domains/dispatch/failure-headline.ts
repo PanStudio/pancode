@@ -137,7 +137,7 @@ const PLAIN_FAILURES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) =
 		(match) => `its model gave no complete reply within the ${match[1]}s worker response limit`,
 	],
 	[/^worker executed no tools, so it did none of its assignment/iu, () => "it ran no tools, so the task was not done"],
-	// Admission refused the route before a worker started: the target's health check failed.
+	// Admission refused the route before a worker started: the connection's health check failed.
 	[
 		/^(?:dispatch: )?connection '([^']+)' unavailable: health (?:down|degraded|unknown)\b/iu,
 		(match) => `its connection ${match[1]} is not reachable, so nothing ran there`,

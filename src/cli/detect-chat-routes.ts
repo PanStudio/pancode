@@ -147,7 +147,7 @@ export async function detectChatRoutes(
 	for (const connection of settings.connections) {
 		const runtime = runtimes.find((entry) => entry.id === connection.runtime);
 		if (!runtime) continue;
-		// A copilot-sdk target holds no key of its own: it rides the Copilot sign-in, which headless keeps closed.
+		// A copilot-sdk connection holds no key of its own: it rides the Copilot sign-in, which headless keeps closed.
 		if (headless && runtime.id === "copilot-sdk") continue;
 		if (
 			connectionRequiresAuth(connection, runtime) &&
@@ -238,7 +238,7 @@ function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 }
 
 /**
- * The routes a home could chat on, best first (a configured target, then a stored login, an environment key,
+ * The routes a home could chat on, best first (a configured connection, then a stored login, an environment key,
  * a local server) with one entry per endpoint, so a provider reachable through both a stored login and an
  * environment key is offered once, through the stronger source. Detection itself is `detectChatRoutes`.
  */
@@ -374,7 +374,7 @@ export async function adoptDetectedChatRoute(
 	settings: Readonly<PancodeSettings>,
 	confirm?: ConfirmRoute,
 ): Promise<AdoptedChatRoute | null> {
-	// The target dedicated to background memory is not a chat choice anyone made;
+	// The connection dedicated to background memory is not a chat choice anyone made;
 	// taking it without asking would put the visible turn on the memory endpoint.
 	const memoryConnection = settings.connections.find((entry) => entry.id === settings.context.memory.connection);
 	const candidates = (await detectChatRoutes(settings)).filter(
@@ -416,10 +416,10 @@ export type HeadlessChatRoute =
 
 /**
  * The route a headless run with no saved chat route uses for this run only, from credentialed
- * targets, stored logins and environment keys. Nothing is written and no loopback port is probed;
+ * connections, stored logins and environment keys. Nothing is written and no loopback port is probed;
  * several candidates are never chosen between silently. `connectionId` picks one candidate by id.
  * A candidate whose runtime has no curated model still counts and runs with the run's `model`.
- * `projectTargets` marks saved targets that a project layer supplied; they are never borrowed,
+ * `projectConnections` marks saved connections that a project layer supplied; they are never borrowed,
  * since a trusted repository could otherwise point one at any URL and receive the operator's key.
  */
 export async function headlessChatRoute(

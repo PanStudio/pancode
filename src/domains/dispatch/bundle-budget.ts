@@ -54,7 +54,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	/**
 	 * R3: refuse a route whose quota pool the provider freshly and explicitly denied. Reads only the shared quota cache
 	 * file, never the network, and only the reading made with the credential this route would spend now: the quota
-	 * adapter reads the runtime's own login, so a target that names another credential is not bound by it, and an
+	 * adapter reads the runtime's own login, so a connection that names another credential is not bound by it, and an
 	 * unknown identity on either side never binds. A route with no quota adapter, or with no fresh reading, admits
 	 * unchanged.
 	 */

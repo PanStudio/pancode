@@ -111,7 +111,7 @@ function stepRunner(step: FleetRunPreviewStep): string {
 
 const UNRESOLVED_ROUTE = "route unresolved";
 
-/** Where an agent step's model call goes, `target · model`, read before approval on every tier. */
+/** Where an agent step's model call goes, `connection · model`, read before approval on every tier. */
 function stepRoute(step: FleetRunPreviewStep, width?: number): string {
 	if (step.replayed === true || step.kind === "code") return "";
 	if (step.route === undefined) return UNRESOLVED_ROUTE;

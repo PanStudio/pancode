@@ -732,7 +732,7 @@ export function formatRuntimeResolutionDiagnostic(diagnostic: RuntimeResolutionD
 /**
  * Map a diagnostic's severity to its semantic token so a warning renders amber
  * and only a true error renders red. Shared by the model overlay's detail rows
- * and the targets hub's error rail so both surfaces color severity identically.
+ * and the connections hub's error rail so both surfaces color severity identically.
  */
 export function diagnosticSeverityToken(severity: RuntimeResolutionDiagnostic["severity"]): PancodeToken {
 	return severity === "error" ? "error" : severity === "warning" ? "warning" : "body";

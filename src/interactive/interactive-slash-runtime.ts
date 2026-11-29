@@ -270,7 +270,7 @@ export interface InteractiveSlashRuntime {
 
 /** Owns slash-command context construction and its asynchronous command state. */
 
-/** Thinking capability of the active orchestrator target and model, or null when unresolved. */
+/** Thinking capability of the active orchestrator connection and model, or null when unresolved. */
 export function resolveThinkingCapability(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
@@ -285,9 +285,9 @@ export function resolveThinkingCapability(
 }
 
 /**
- * Thinking levels permitted for the active orchestrator target. This is the
+ * Thinking levels permitted for the active orchestrator connection. This is the
  * same resolved surface used by the runtime payload builders and dashboard.
- * Unknown or unconfigured targets return `["off"]`.
+ * Unknown or unconfigured connections return `["off"]`.
  */
 export function resolveAvailableThinkingLevels(
 	providers: ProvidersContract,

@@ -3,7 +3,7 @@
 
 /**
  * The interactive application's startup stage: operator extension subscriptions and maintenance, the
- * termination drain, the lease adopt, the report review and offer watcher, the idle worker-target
+ * termination drain, the lease adopt, the report review and offer watcher, the idle worker-connection
  * preparation and the work that waits for the first painted frame.
  */
 
@@ -165,7 +165,7 @@ export function createAppStartup(scope: ApplicationScope) {
 			const shadows = projectShadowNotice(process.cwd());
 			if (shadows !== null) notify("warning", shadows, "project-shadow");
 		});
-		// Read only the saved target snapshot after paint; never probe for upgrade advice (#416).
+		// Read only the saved connection snapshot after paint; never probe for upgrade advice (#416).
 		afterPaint(() => {
 			if (startupAbort.signal.aborted) return;
 			void Promise.all([

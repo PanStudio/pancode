@@ -90,8 +90,8 @@ export interface ModelSpend {
 }
 
 /**
- * The run's spend by the model each call settled on, from the read model's model groups: a fallback target is its
- * own row. A group's key is `<target>/<model>`; a target id holds no slash, while a model id may.
+ * The run's spend by the model each call settled on, from the read model's model groups: a fallback connection is its
+ * own row. A group's key is `<connection>/<model>`; a connection id holds no slash, while a model id may.
  */
 export function runModelSpend(report: CostReportV1): ModelSpend[] {
 	return report.groups.map((group) => {

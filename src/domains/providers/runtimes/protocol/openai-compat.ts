@@ -60,7 +60,7 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 	const healthPath = spec.healthPath ?? "/v1/models";
 	const modelsPath = spec.modelsPath ?? "/v1/models";
 	// The default paths carry their own `/v1`, so they are relative to the server
-	// root and a target naming the `/v1` mount point has to be reduced to it. An
+	// root and a connection naming the `/v1` mount point has to be reduced to it. An
 	// `asIs` spec sends the URL verbatim, so it keeps whatever the user typed.
 	const probeBase = asIs ? connectionBaseUrl : connectionRootUrl;
 	const headers = (connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({

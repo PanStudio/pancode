@@ -73,7 +73,7 @@ const controls: SettingsControls = {
 	],
 };
 
-test("operator tables expose recorded model, target, latency, tool and compaction measures without expanding prose", () => {
+test("operator tables expose recorded model, connection, latency, tool and compaction measures without expanding prose", () => {
 	const metrics = sessionOperatorMetrics({
 		sessionId: "operator-render",
 		journal: {

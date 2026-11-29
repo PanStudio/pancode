@@ -137,7 +137,7 @@ async function askModelChoice(
 
 /**
  * A catalog-ordered list has no head worth persisting: openai's first of 38 ids
- * is `gpt-4` because g sorts early, and a target configured without --model
+ * is `gpt-4` because g sorts early, and a connection configured without --model
  * used to carry it as the model the operator chose.
  */
 function refuseCatalogSeededModel(runtime: RuntimeDescriptor, support: ProviderSupportEntry): void {
@@ -186,7 +186,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		}
 	}
 	if (runtime.id === "copilot-sdk") {
-		// Non-interactive: the target is written either way; a missing component or login is named as a warning.
+		// Non-interactive: the connection is written either way; a missing component or login is named as a warning.
 		const ready = await prepareCopilotSdk({ print: (text) => process.stdout.write(`${text}\n`) });
 		if (!ready.ok) process.stderr.write(`warning: ${ready.message}\n`);
 	}
@@ -652,7 +652,7 @@ export async function runConnectionSetupInteractive(
 		{ includeFallback: false },
 	);
 	if (runtime.auth === "api-key") {
-		// Default to the env-var path, which keeps the key off disk. A target that
+		// Default to the env-var path, which keeps the key off disk. A connection that
 		// needs no key at all defaults to skip instead: a local llama.cpp server
 		// wants no credential, and offering `env` sent the user to an unexplained
 		// `Env var name:` with nothing correct to type into it.
@@ -933,7 +933,7 @@ export function runConnectionRemove(id: string): number {
 	updateSettings((settings) => {
 		removeConnectionFromSettings(settings, id);
 	});
-	// Once the target is gone no command can name the key it owned, so it goes now.
+	// Once the connection is gone no command can name the key it owned, so it goes now.
 	ensureRegistryPopulated();
 	const auth = openAuthStorage();
 	const credential = applyConnectionCredentialPlan(

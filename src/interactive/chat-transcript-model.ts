@@ -377,7 +377,7 @@ type ThinkingSegment = {
 	finalized: boolean;
 	/** Panel clock when the first delta of this stretch arrived. */
 	startedAtMs?: number;
-	/** The stretch was streamed live and its target's history did not keep the text, so only the fact can be shown. */
+	/** The stretch was streamed live and its connection's history did not keep the text, so only the fact can be shown. */
 	notRetained?: true;
 	/** The provider redacted the reasoning and sent only an opaque payload, so only the fact can be shown. */
 	hiddenByProvider?: true;

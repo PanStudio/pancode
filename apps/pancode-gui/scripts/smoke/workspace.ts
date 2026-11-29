@@ -269,7 +269,7 @@ export async function workspaceSteps(run: SmokeRun) {
 				json: {
 					...report,
 					controls: report.controls.map((control) =>
-						control.path === "chat.target"
+						control.path === "chat.connection"
 							? { ...control, value: "fixture" }
 							: control.path === "chat.model"
 								? { ...control, access: "writable" }
@@ -293,9 +293,9 @@ export async function workspaceSteps(run: SmokeRun) {
 			.getByRole("link", { name: /^Add a connection/ })
 			.click();
 		await page.getByRole("heading", { name: "What do you have?", exact: true }).waitFor();
-		await check("targets-onboarding");
+		await check("connections-onboarding");
 		if (width === 1600 || width === 390)
-			await page.screenshot({ path: join(output, `targets-onboarding-${width}.png`), fullPage: true });
+			await page.screenshot({ path: join(output, `connections-onboarding-${width}.png`), fullPage: true });
 		await page.getByRole("button", { name: "Close", exact: true }).click();
 		await page.waitForURL((url) => url.pathname === "/settings/models");
 		await page
@@ -303,14 +303,14 @@ export async function workspaceSteps(run: SmokeRun) {
 			.getByRole("link", { name: /^Connections/ })
 			.click();
 		await page.getByRole("article", { name: "fixture", exact: true }).waitFor();
-		await check("targets");
+		await check("connections");
 		await page
 			.getByRole("article", { name: "fixture", exact: true })
 			.getByRole("button", { name: "Use for chat & fleet", exact: true })
 			.click();
 		await page.locator("main").getByRole("heading", { name: "Use for chat & fleet · done", exact: true }).waitFor();
 		await dark(true);
-		await check("targets-dark");
+		await check("connections-dark");
 		await dark(false);
 		await page.getByRole("link", { name: "Fleet routes", exact: true }).click();
 		// The routing inventory shows one of profiles, agent bindings and cached models at a time.
@@ -366,7 +366,7 @@ export async function workspaceSteps(run: SmokeRun) {
 			.locator("tbody tr", { has: page.locator("th", { hasText: /fixture/ }) })
 			.first()
 			.waitFor();
-		await check("usage-target-rows");
+		await check("usage-connection-rows");
 		await page.locator("main").getByRole("button", { name: "Per model", exact: true }).click();
 		if (width === 1600 || width === 390)
 			await page.screenshot({ path: join(output, `usage-${width}.png`), fullPage: true });

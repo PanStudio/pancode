@@ -97,12 +97,12 @@ export interface OfferedRoute extends DetectedChatRoute {
 	owner?: string;
 }
 
-/** `configure` and Add a target with no preset runtime: both open on what the user has (first run also on what PanCode found). */
+/** `configure` and Add a connection with no preset runtime: both open on what the user has (first run also on what PanCode found). */
 export function asksWhatTheyHave(answers: Answers): boolean {
 	return answers.mode !== "edit" && !answers.fixedRuntime;
 }
 
-/** The flow that asks what the user has, unless Add a target's "Every provider and app" row left it for the category list. */
+/** The flow that asks what the user has, unless Add a connection's "Every provider and app" row left it for the category list. */
 export function guidedFlow(answers: Answers): boolean {
 	return asksWhatTheyHave(answers) && answers.have !== "list";
 }

@@ -3,8 +3,8 @@
 import { ACP_CONNECTION_MODEL_LIMIT } from "../../contracts/runtime.js";
 
 export { ACP_CONNECTION_MODEL_LIMIT, MODEL_CONNECTION_PATHS } from "../../contracts/runtime.js";
-// The model picker's decisions: which ids a target offers, how the saved value sits among them, and
-// which setting names the target a model field belongs to. Pure, so node:test covers it.
+// The model picker's decisions: which ids a connection offers, how the saved value sits among them, and
+// which setting names the connection a model field belongs to. Pure, so node:test covers it.
 
 /** Not a model id anyone can save: an id is a non-empty string without a NUL byte. */
 export const OTHER_MODEL = "\u0000other";
@@ -61,7 +61,7 @@ export function modelRefusalChoices(refusal: ReturnType<typeof modelSelectionRef
 }
 
 /**
- * The select's options, in reading order: the target's own default, the saved value when the target
+ * The select's options, in reading order: the connection's own default, the saved value when the connection
  * no longer lists it (so opening the form never rewrites it), the catalog sorted for scanning, and a
  * way to type an id the catalog does not show.
  */
@@ -69,7 +69,7 @@ export function modelOptions(
 	models: readonly string[],
 	value: string,
 	defaultModel: string | null,
-	/** What the empty choice means where "the target's default" is not the right words. */
+	/** What the empty choice means where "the connection's default" is not the right words. */
 	emptyLabel?: string,
 ): ModelOption[] {
 	const catalog = [...new Set(models)].sort((left, right) => left.localeCompare(right, "en-US"));
@@ -90,7 +90,7 @@ export function modelOptions(
 export const catalogMayBeCut = (models: readonly string[], limit = ACP_CONNECTION_MODEL_LIMIT): boolean =>
 	models.length >= limit;
 
-/** After a target change, keep the model only if the new target lists it; otherwise use its default. */
+/** After a connection change, keep the model only if the new connection lists it; otherwise use its default. */
 export function modelAfterConnectionChange(model: string, models: readonly string[] | null): string {
 	return model !== "" && models !== null && models.includes(model) ? model : "";
 }

@@ -22,7 +22,7 @@ export type AnonKind = "host" | "user" | "path" | "endpoint" | "config" | "model
 /**
  * `keep`: the subtree is structural (ids, vocabularies, numbers, hashes, facts). `withhold`: every string in it is
  * free text and becomes {@link WITHHELD}. `drop`: the optional field is left out. An {@link AnonKind}: every string in
- * it becomes an anonymous id. `model-id`: a model or target identity stays readable unless it carries a path
+ * it becomes an anonymous id. `model-id`: a model or connection identity stays readable unless it carries a path
  * ({@link carriesPath}), which becomes a `model` anonymous id. `json-schema`: a tool's parameter schema keeps its
  * structural keywords and anonymizes its literals. `settings`: a settings document keeps its fixed field names and
  * anonymizes every string value and dictionary key. `settings-path`: a dotted settings key path does the same per
@@ -69,9 +69,9 @@ function keep<const K extends string>(...fields: K[]): Record<K, "keep"> {
 }
 
 /**
- * Model and target identities, wherever a record names them: a local server can report a model file's path as its id
+ * Model and connection identities, wherever a record names them: a local server can report a model file's path as its id
  * and discovery accepts provider-returned ids verbatim, so these go through `model-id` rather than `keep`, and one
- * path anonymizes to the same id in a call's target, a settled route and a route decision (#434).
+ * path anonymizes to the same id in a call's connection, a settled route and a route decision (#434).
  */
 const CONNECTION = {
 	connectionId: "model-id",
@@ -967,7 +967,7 @@ const MODEL_FILE =
 const HOME_ROOTS: ReadonlySet<string> = new Set(["home", "Users"]);
 
 /**
- * Whether a model or target identity names a location rather than a provider's model: an absolute, home-relative,
+ * Whether a model or connection identity names a location rather than a provider's model: an absolute, home-relative,
  * drive or backslash path, any URL, a path that starts after a separator such as `lmstudio:/home/...`, a `.`, `..`,
  * `~` or empty segment, a home directory root before another segment, or a separator before a model file's name.
  * `qwen/qwen3-coder`, `openrouter/anthropic/x` and `qwen3:8b` stay readable; `org/repo/model-q4.gguf` does not.
@@ -1160,7 +1160,7 @@ const BASE_PROJECTION: ShareProjection = { events: SHARE_EVENT_PROJECTIONS, obje
 
 /**
  * Fields `report` anonymizes whatever the shared tables say (R2-safety-secrets-12). An endpoint or directory digest is
- * unsalted, so guessing reverses it; a System One engine is a target name; playbook step and command ids are names the
+ * unsalted, so guessing reverses it; a System One engine is a connection name; playbook step and command ids are names the
  * operator chose.
  */
 const REPORT_FIELDS: Readonly<Record<string, AnonKind>> = {
@@ -1189,8 +1189,8 @@ const REPORT_CONTEXT = {
 } as const satisfies FieldProjection;
 
 /**
- * The `report` overrides (R-16). A target id is a name the operator typed into settings, often a machine's or a site's,
- * so under `report` every target id becomes a `name` id. With `anonymizeModels` every other model identity becomes a
+ * The `report` overrides (R-16). A connection id is a name the operator typed into settings, often a machine's or a site's,
+ * so under `report` every connection id becomes a `name` id. With `anonymizeModels` every other model identity becomes a
  * `model` id too. Both only tighten: neither `name` nor `model` keeps a value.
  */
 function reportOverride(projection: FieldProjection, anonymizeModels: boolean, field?: string): FieldProjection {
@@ -1279,7 +1279,7 @@ export function projectSharedContext<C>(
 /**
  * The economics fold as a share carries it (token economy S10). Funding pools, payers, fees, period cash and every
  * charge are private funding metadata and stay out; what remains compares, never bills: seat credits, energy in kWh and
- * the API equivalent with the public rows it was priced from. A model or target key is projected as a record's is.
+ * the API equivalent with the public rows it was priced from. A model or connection key is projected as a record's is.
  */
 export function shareEconomy(projection: EconomyProjection, anonymize: Anonymize) {
 	const quantities = (row: EconomyQuantities) => ({

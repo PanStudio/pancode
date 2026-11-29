@@ -39,7 +39,7 @@ import type {
 /**
  * The layer that answered `effectiveContextWindow`, most authoritative first.
  * `loaded` is the window a backend reports having this model open at; `probe` is
- * a route or model limit the target reported without resident instance state.
+ * a route or model limit the connection reported without resident instance state.
  * `descriptor-default` remains for historical snapshots.
  */
 export type ContextWindowSource =
@@ -66,13 +66,13 @@ export interface ContextWindowDetails {
 	declaredContextWindow: number;
 	modelMaximum: ResolvedNumericField;
 	servingLimit: ResolvedNumericField;
-	/** Raw probe result, when the target was probed. */
+	/** Raw probe result, when the connection was probed. */
 	probedContextWindow: number | null;
 	/** Context the backend reports this model loaded at; only some runtimes report it. */
 	loadedContextWindow: number | null;
 	/** The serving limit for new snapshots; zero means unknown. */
 	desiredContextWindow: number;
-	/** What the target actually offers; zero means unknown. */
+	/** What the connection actually offers; zero means unknown. */
 	effectiveContextWindow: number;
 	/** Where `effectiveContextWindow` came from. */
 	contextWindowSource: ContextWindowSource;
@@ -340,9 +340,9 @@ const CHAT_TEMPLATE_KWARGS_UNDELIVERABLE = "chat-template-kwargs-undeliverable";
 /**
  * One warning when the family declares chat-template kwargs the runtime
  * cannot carry (#268). LM Studio ignores `chat_template_kwargs` for every
- * family measured, so a Nemotron 3.5 target on that runtime runs without the
+ * family measured, so a Nemotron 3.5 connection on that runtime runs without the
  * `force_nonempty_content` its card asks for; the operator sees that once per
- * target and model rather than finding the key silently missing from the wire.
+ * connection and model rather than finding the key silently missing from the wire.
  */
 function appendChatTemplateKwargsDiagnostics(
 	diagnostics: RuntimeResolutionDiagnostic[],
@@ -377,7 +377,7 @@ function probeReasoningApplies(status: ConnectionStatus, wireModelId: string): b
 }
 
 /**
- * Warn instead of silently passing a model id the target does not advertise.
+ * Warn instead of silently passing a model id the connection does not advertise.
  * The id still resolves (local servers accept ids they never listed), but a
  * typo or a stale settings entry surfaces here instead of at stream time.
  * Silent only when there is no basis to judge: no configured wireModels and
@@ -503,7 +503,7 @@ export function resolveRuntimeConnection(
 	const modelProbe = probeCapabilitiesForModel(status, wireModelId);
 	const probedContextWindow = modelProbe?.contextWindow ?? null;
 	// Discovery's per-model loaded window, which the probe capabilities cannot
-	// carry: `probeCapabilitiesForModel` answers for the target's default model
+	// carry: `probeCapabilitiesForModel` answers for the connection's default model
 	// and reports a window without saying whether it is the one being served.
 	const observedLoadedContextWindow = loadedContextWindowForModel(status, wireModelId);
 	const loadedContextWindow = observedLoadedContextWindow;
@@ -601,7 +601,7 @@ export function resolveRuntimeConnection(
 }
 
 /**
- * Tiers this process already settled, by target, runtime and model. A model's
+ * Tiers this process already settled, by connection, runtime and model. A model's
  * tier must not move under a running session: a later probe that reports a
  * different window would otherwise switch a template's variant mid-session.
  * A model switch resolves a different key, and a restart starts empty.
@@ -633,7 +633,7 @@ function resolvedModelTier(
 
 /**
  * Whether requests on this route may use the provider's prompt cache: false
- * when the target sets `cache.retention: none`, or when an Anthropic route
+ * when the connection sets `cache.retention: none`, or when an Anthropic route
  * leaves retention to `PANCODE_ANTHROPIC_CACHE_RETENTION` and that says
  * none, the same order `effectiveCacheRetention` applies per request.
  */
@@ -937,7 +937,7 @@ export function resolveContextWindowDetails(
 		kind = source === "probe" ? "serving-limit" : "request-choice";
 	} else if (probeWindow !== undefined) {
 		effective = coldCap(probeWindow);
-		// Not "loaded": a probed window is what the target reported for the
+		// Not "loaded": a probed window is what the connection reported for the
 		// model, and only a runtime that names its resident instance's window
 		// has said anything about what is serving right now.
 		source = "probe";

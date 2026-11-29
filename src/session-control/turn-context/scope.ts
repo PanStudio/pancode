@@ -281,7 +281,7 @@ export interface TurnContextScope {
 	cacheCallBaseline: CacheCallBaseline | null;
 	cacheCallBaselineLoaded: boolean;
 	cacheRequestToolChoice: string;
-	// The tool choice of the last request on its target and wire model, and of the one before it, which a #426 retry
+	// The tool choice of the last request on its connection and wire model, and of the one before it, which a #426 retry
 	// compares with because the provider rejected the request between them (#434).
 	sentToolChoice: { route: string; toolChoice: string } | undefined;
 	priorSentToolChoice: { route: string; toolChoice: string } | undefined;

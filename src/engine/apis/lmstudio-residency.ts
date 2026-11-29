@@ -15,9 +15,9 @@
  * resident 26B model produced 25 tokens in 2m18s, and the same model at 131,072
  * answered a 9,019-token prompt in 9.7s). A context the operator pinned for one
  * model in `lmstudio.models[id].load.contextLength` is not one PanCode chose, so it
- * is never capped; a value inherited from the target-level `lmstudio.load` is.
+ * is never capped; a value inherited from the connection-level `lmstudio.load` is.
  * The escape hatch for the inherited case is PANCODE_LMSTUDIO_CORESIDENT_CONTEXT.
- * A target serving one model alone is never clamped.
+ * A connection serving one model alone is never clamped.
  */
 
 /**
@@ -47,7 +47,7 @@ interface LmStudioResidentInstance {
 interface ContextFitInput {
 	/** Context length the load would otherwise request. */
 	requested: number;
-	/** Instances already resident on the target, including the requested model. */
+	/** Instances already resident on the connection, including the requested model. */
 	resident: ReadonlyArray<LmStudioResidentInstance>;
 	/** Requested model's wire id, so its own instances are not counted as neighbours. */
 	keepModelId: string;
@@ -68,7 +68,7 @@ interface ContextFitResult {
 }
 
 /**
- * Clamp a just-in-time load's context length to what the target has evidence of
+ * Clamp a just-in-time load's context length to what the connection has evidence of
  * holding. Only co-residency triggers the clamp: a server with nothing else
  * loaded gets the full requested window.
  */

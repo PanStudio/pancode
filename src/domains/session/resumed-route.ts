@@ -8,7 +8,7 @@ import type { SessionEntry } from "./entries.js";
 
 /**
  * The route a session last ran on, read from its own ledger: the header's
- * target and model, then every `modelChange` and `thinkingLevelChange` row in
+ * connection and model, then every `modelChange` and `thinkingLevelChange` row in
  * file order, so the newest one wins. File order rather than the active path
  * because the question is which model the session most recently used, and a
  * `/tree` switch does not change that.
@@ -63,7 +63,7 @@ export interface ResumedRouteRestorePorts {
  * ran on (planResumedRouting), at session scope: settings.yaml keeps
  * whatever default some session saved, possibly in another project. When
  * the session is going to run on a different route anyway (an explicit CLI
- * flag, a recorded target that is gone), record that route immediately so
+ * flag, a recorded connection that is gone), record that route immediately so
  * the next resume keeps the accepted choice (AUD-3 findings 2 and 3).
  * Returns the operator notice, if any; the caller knows where it can go.
  */

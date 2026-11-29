@@ -23,7 +23,7 @@
  * `role:scout` by the server operator are never evicted. Residents referenced
  * by the operator's own PanCode configuration (see
  * {@link setProtectedModelsProvider}) carry the role they serve (chat, memory,
- * worker, target default) and are never evicted by another PanCode stream while an
+ * worker, connection default) and are never evicted by another PanCode stream while an
  * unprotected candidate exists, and only with a loud warning naming the role
  * when capacity is exhausted. No PanCode profile silently evicts another profile's
  * model, and no chat switch silently unloads the memory plane.
@@ -31,10 +31,10 @@
  * Failed metadata reads degrade to observe-only. Explicit mutation failures
  * propagate after rollback, and router adapters must honor a declined plan
  * before allowing an inference request to trigger an automatic load.
- * An explicit target `lifecycle: user-managed` forces observe-only.
+ * An explicit connection `lifecycle: user-managed` forces observe-only.
  * Collision and stress notices travel over the event bus. One successful
- * reconcile decision holds per (target, model) within a
- * TTL, and mutations for a target are serialized across processes through a
+ * reconcile decision holds per (connection, model) within a
+ * TTL, and mutations for a connection are serialized across processes through a
  * state-dir lock file so a worker and the orchestrator cannot interleave
  * unload/load against the same server.
  */
@@ -142,7 +142,7 @@ export function emitResidencyMutation(mutation: Omit<ResidencyMutationPayload, "
 // --- configured-model protection ---------------------------------------------
 
 // Wire model ids the operator's own configuration references, with the role
-// each one serves (chat, memory, worker, target default). The provider is
+// each one serves (chat, memory, worker, connection default). The provider is
 // installed by the composition root: the orchestrator entry derives it from the
 // live effective settings, and the worker entry from the protectedModels list
 // carried on its WorkerSpec, so every process protects the same set. A bare
@@ -179,23 +179,23 @@ export function residentTagProtected(tags: ReadonlyArray<string> | undefined): b
 
 // --- PanCode-loaded registry --------------------------------------------------
 
-// Models PanCode itself loaded, keyed by a stable per-server target key. The
+// Models PanCode itself loaded, keyed by a stable per-server connection key. The
 // registry is per-process; a resident model absent from it may still be
 // another PanCode process's model. Those loads are foreign to this session.
 const pancodeLoaded = new Map<string, Set<string>>();
 
-/** Record that PanCode loaded `modelId` on the target identified by `targetKey`. */
-export function markPancodeLoaded(targetKey: string, modelId: string): void {
-	let set = pancodeLoaded.get(targetKey);
+/** Record that PanCode loaded `modelId` on the connection identified by `connectionKey`. */
+export function markPancodeLoaded(connectionKey: string, modelId: string): void {
+	let set = pancodeLoaded.get(connectionKey);
 	if (!set) {
 		set = new Set();
-		pancodeLoaded.set(targetKey, set);
+		pancodeLoaded.set(connectionKey, set);
 	}
 	set.add(modelId);
 }
 
-function forgetPancodeLoaded(targetKey: string, modelId: string): void {
-	pancodeLoaded.get(targetKey)?.delete(modelId);
+function forgetPancodeLoaded(connectionKey: string, modelId: string): void {
+	pancodeLoaded.get(connectionKey)?.delete(modelId);
 }
 
 /**
@@ -203,14 +203,14 @@ function forgetPancodeLoaded(targetKey: string, modelId: string): void {
  * process exit, so neither the registry nor the TTL fast path still believes
  * it resident.
  */
-export function forgetReleasedModel(targetKey: string, modelId: string): void {
-	forgetPancodeLoaded(targetKey, modelId);
-	workerLoaded.get(targetKey)?.delete(modelId);
-	reconcileCache.delete(targetKey);
+export function forgetReleasedModel(connectionKey: string, modelId: string): void {
+	forgetPancodeLoaded(connectionKey, modelId);
+	workerLoaded.get(connectionKey)?.delete(modelId);
+	reconcileCache.delete(connectionKey);
 }
 
-export function isPancodeLoaded(targetKey: string, entry: ResidentModelInfo): boolean {
-	const set = pancodeLoaded.get(targetKey);
+export function isPancodeLoaded(connectionKey: string, entry: ResidentModelInfo): boolean {
+	const set = pancodeLoaded.get(connectionKey);
 	if (!set) return false;
 	if (set.has(entry.modelId)) return true;
 	return (entry.aliasIds ?? []).some((id) => set.has(id));
@@ -223,8 +223,8 @@ export function isPancodeLoaded(targetKey: string, entry: ResidentModelInfo): bo
 // eviction protection: another dispatch may still be using one.
 const workerLoaded = new Map<string, Set<string>>();
 
-function isWorkerLoaded(targetKey: string, entry: ResidentModelInfo): boolean {
-	const set = workerLoaded.get(targetKey);
+function isWorkerLoaded(connectionKey: string, entry: ResidentModelInfo): boolean {
+	const set = workerLoaded.get(connectionKey);
 	if (!set) return false;
 	return [entry.modelId, ...(entry.aliasIds ?? [])].some((id) => set.has(id));
 }
@@ -255,8 +255,8 @@ export function setModelLoadReportSink(sink: ((load: PancodeModelLoad) => void) 
  * PanCode's request, and the runtime then recorded ownership. A model that was
  * resident before this process touched it is never reported. Never throws.
  */
-export function reportPancodeModelLoad(load: PancodeModelLoad, targetKey: string): void {
-	if (!loadReportSink || !isPancodeLoaded(targetKey, { modelId: load.modelId, aliasIds: load.aliasIds })) return;
+export function reportPancodeModelLoad(load: PancodeModelLoad, connectionKey: string): void {
+	if (!loadReportSink || !isPancodeLoaded(connectionKey, { modelId: load.modelId, aliasIds: load.aliasIds })) return;
 	try {
 		loadReportSink(load);
 	} catch {
@@ -271,7 +271,7 @@ interface WorkerModelLoadEndpoint {
 	headers: Record<string, string>;
 }
 
-type WorkerLoadAdopter = (targetKey: string, endpoint: WorkerModelLoadEndpoint, modelIds: string[]) => void;
+type WorkerLoadAdopter = (connectionKey: string, endpoint: WorkerModelLoadEndpoint, modelIds: string[]) => void;
 
 const workerLoadAdopters = new Map<string, WorkerLoadAdopter>();
 
@@ -290,19 +290,19 @@ export function adoptWorkerLoadedModel(
 	load: Pick<PancodeModelLoad, "modelId" | "aliasIds">,
 ): boolean {
 	const adopter = workerLoadAdopters.get(endpoint.runtimeId);
-	const targetKey = residencyConnectionKey(endpoint.runtimeId, endpoint.baseUrl);
-	if (!adopter || targetKey === null) return false;
+	const connectionKey = residencyConnectionKey(endpoint.runtimeId, endpoint.baseUrl);
+	if (!adopter || connectionKey === null) return false;
 	const ids = [load.modelId, ...load.aliasIds];
-	let set = workerLoaded.get(targetKey);
+	let set = workerLoaded.get(connectionKey);
 	if (!set) {
 		set = new Set();
-		workerLoaded.set(targetKey, set);
+		workerLoaded.set(connectionKey, set);
 	}
 	for (const id of ids) {
 		set.add(id);
-		markPancodeLoaded(targetKey, id);
+		markPancodeLoaded(connectionKey, id);
 	}
-	adopter(targetKey, endpoint, ids);
+	adopter(connectionKey, endpoint, ids);
 	return true;
 }
 
@@ -312,10 +312,10 @@ export function adoptWorkerLoadedModel(
 export const EXIT_RELEASE_MS = 2_000;
 
 /**
- * Narrows a release to some models. Called with the target key and every id
+ * Narrows a release to some models. Called with the connection key and every id
  * the resident entry answers to; true releases the model.
  */
-export type ReleaseScope = (targetKey: string, modelIds: ReadonlyArray<string>) => boolean;
+export type ReleaseScope = (connectionKey: string, modelIds: ReadonlyArray<string>) => boolean;
 
 /**
  * A release scope for one probe: the server reached at any of `baseUrls` and
@@ -332,7 +332,7 @@ export function releaseScopeFor(
 			.map((url) => canonicalEndpointUrl(url) ?? url),
 	);
 	const ids = new Set(modelIds.filter((id): id is string => typeof id === "string" && id.length > 0));
-	return (targetKey, entryIds) => keys.has(targetKey) && entryIds.some((id) => ids.has(id));
+	return (connectionKey, entryIds) => keys.has(connectionKey) && entryIds.some((id) => ids.has(id));
 }
 
 const exitReleasers = new Set<(scope?: ReleaseScope) => Promise<void>>();
@@ -372,18 +372,18 @@ export async function releasePancodeLoadedModelsOnExit(scope?: ReleaseScope): Pr
  *
  * `scope` narrows the release further. In a process that also runs chat
  * turns, "became PanCode-loaded while the task ran" includes a model a concurrent
- * turn loaded, so an in-session probe passes the one target and model it
+ * turn loaded, so an in-session probe passes the one connection and model it
  * exercised and leaves every other load to the turn that made it.
  */
 export async function releaseModelsLoadedDuring<T>(task: () => Promise<T>, scope?: ReleaseScope): Promise<T> {
 	const before = new Set<string>();
-	for (const [targetKey, ids] of pancodeLoaded) for (const id of ids) before.add(`${targetKey}\n${id}`);
+	for (const [connectionKey, ids] of pancodeLoaded) for (const id of ids) before.add(`${connectionKey}\n${id}`);
 	try {
 		return await task();
 	} finally {
 		await releasePancodeLoadedModelsOnExit(
-			(targetKey, ids) =>
-				!ids.some((id) => before.has(`${targetKey}\n${id}`)) && (scope === undefined || scope(targetKey, ids)),
+			(connectionKey, ids) =>
+				!ids.some((id) => before.has(`${connectionKey}\n${id}`)) && (scope === undefined || scope(connectionKey, ids)),
 		);
 	}
 }
@@ -433,7 +433,7 @@ interface ResidencyFacts {
 	runtimeId: string;
 	keepModelId: string;
 	resident: ReadonlyArray<ResidentClassified>;
-	/** False when the env or explicit target lifecycle opt-out asks PanCode to only observe. */
+	/** False when the env or explicit connection lifecycle opt-out asks PanCode to only observe. */
 	managed: boolean;
 	strategy: ResidencyStrategy;
 	/** Max co-resident models when the runtime advertises it (llama.cpp router max_instances). */
@@ -457,7 +457,7 @@ interface ResidencyPlan {
 	evict: ResidentModelInfo[];
 	/** Ranked swap candidates for after a failed co-resident JIT load ("jit" strategy only). */
 	fallbackEvict: ResidentModelInfo[];
-	/** True when the keep model is already resident on the target. */
+	/** True when the keep model is already resident on the connection. */
 	keepResident: boolean;
 	notices: ReconcilerNotice[];
 }
@@ -515,7 +515,7 @@ function evictionNotice(facts: ResidencyFacts, entry: ResidentClassified): Recon
 }
 
 /**
- * Decide what to do with the target's resident set, purely from already
+ * Decide what to do with the connection's resident set, purely from already
  * gathered facts. The async {@link reconcileResidency} wraps this with the
  * round-trips; keeping the decision pure makes the capacity math, protection
  * tiers, eviction order, and every notice case directly testable without a
@@ -708,11 +708,11 @@ function decideResidency(facts: ResidencyFacts): ResidencyPlan {
  */
 export interface ResidencyAdapter {
 	/** Stable per-server key for the PanCode-loaded registry, TTL cache, and lock file. */
-	targetKey: string;
+	connectionKey: string;
 	connectionId: string;
 	runtimeId: string;
 	keepModelId: string;
-	/** False when the env or explicit target lifecycle opt-out asks PanCode to only observe. */
+	/** False when the env or explicit connection lifecycle opt-out asks PanCode to only observe. */
 	managed: boolean;
 	strategy: ResidencyStrategy;
 	contextLength?: number;
@@ -759,7 +759,7 @@ export interface ResidencyAdapter {
 	 */
 	reloadEvicted?(modelId: string): Promise<void>;
 	/** Cross-process mutation serializer; defaults to the state-dir lock file. */
-	withLock?<T>(targetKey: string, fn: () => Promise<T>): Promise<T>;
+	withLock?<T>(connectionKey: string, fn: () => Promise<T>): Promise<T>;
 	/** The request's own reporter: each step this reconcile takes, as it takes it. */
 	onAdmission?: ModelAdmissionReporter | undefined;
 	now?: () => number;
@@ -792,10 +792,10 @@ async function restoreEvictedModels(
 		try {
 			adapter.onAdmission?.({ stage: "restoring", model: entry.modelId });
 			await adapter.reloadEvicted(entry.modelId);
-			markPancodeLoaded(adapter.targetKey, entry.modelId);
+			markPancodeLoaded(adapter.connectionKey, entry.modelId);
 			restored.push(entry.modelId);
 			emitResidencyMutation({
-				targetKey: adapter.targetKey,
+				connectionKey: adapter.connectionKey,
 				connectionId: adapter.connectionId,
 				runtimeId: adapter.runtimeId,
 				model: entry.modelId,
@@ -835,7 +835,7 @@ async function restoreEvictedModels(
  * model is not in the server's catalog. It is a precondition failure, not a
  * transport failure: the reconciler must not evict anything for a load that is
  * already known to be impossible, because the eviction would succeed, the load
- * would fail, and the target would be left holding nothing (#127).
+ * would fail, and the connection would be left holding nothing (#127).
  *
  * The reconciler answers it by declining the reconcile and emitting a
  * `will-not-fit` notice, so the turn continues to the provider call and fails
@@ -863,7 +863,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 	const now = adapter.now ?? (() => performance.now());
 	const ttl = adapter.ttlMs ?? RECONCILE_TTL_MS;
 
-	const cached = reconcileCache.get(adapter.targetKey);
+	const cached = reconcileCache.get(adapter.connectionKey);
 	if (cached && cached.modelId === adapter.keepModelId && now() - cached.at < ttl) {
 		if (cached.decision === "reconcile") adapter.onAdmission?.({ stage: "resident" });
 		return {
@@ -879,8 +879,8 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 	if (adapter.managed && adapter.strategy === "router" && !lockHeld) {
 		const reconcile = () => reconcileResidencyState(adapter, true);
 		return adapter.withLock
-			? adapter.withLock(adapter.targetKey, reconcile)
-			: withResidencyLock(adapter.targetKey, reconcile, adapter.signal, {
+			? adapter.withLock(adapter.connectionKey, reconcile)
+			: withResidencyLock(adapter.connectionKey, reconcile, adapter.signal, {
 					wants: adapter.keepModelId,
 					report: adapter.onAdmission,
 				});
@@ -920,13 +920,13 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 			? "tag"
 			: configId !== undefined
 				? "config"
-				: isWorkerLoaded(adapter.targetKey, entry)
+				: isWorkerLoaded(adapter.connectionKey, entry)
 					? "worker"
 					: undefined;
 		const role = configId === undefined ? undefined : protectedRoles.get(configId);
 		return {
 			...entry,
-			loadedByPancode: isPancodeLoaded(adapter.targetKey, entry),
+			loadedByPancode: isPancodeLoaded(adapter.connectionKey, entry),
 			...(protection ? { protection } : {}),
 			...(role ? { role } : {}),
 		};
@@ -951,7 +951,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 
 	// An eviction is only justified if the load it makes room for can succeed.
 	// Unloading first and discovering afterwards that the keep model does not
-	// exist leaves the target serving nothing, which took a shared node out of
+	// exist leaves the connection serving nothing, which took a shared node out of
 	// service on the live fleet (#127). Nothing has mutated yet at this point;
 	// the adapter can stop the request with the loadability diagnostic.
 	if (plan.decision === "reconcile" && plan.evict.length > 0 && adapter.assertLoadable) {
@@ -988,10 +988,10 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 							: { stage: "switching", from: entry.modelId, to: adapter.keepModelId },
 					);
 					await adapter.unload(entry.modelId);
-					forgetPancodeLoaded(adapter.targetKey, entry.modelId);
+					forgetPancodeLoaded(adapter.connectionKey, entry.modelId);
 					evicted.push(entry);
 					emitResidencyMutation({
-						targetKey: adapter.targetKey,
+						connectionKey: adapter.connectionKey,
 						connectionId: adapter.connectionId,
 						runtimeId: adapter.runtimeId,
 						model: entry.modelId,
@@ -1002,7 +1002,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 				await adapter.load(adapter.keepModelId);
 				if (!plan.keepResident) {
 					emitResidencyMutation({
-						targetKey: adapter.targetKey,
+						connectionKey: adapter.connectionKey,
 						connectionId: adapter.connectionId,
 						runtimeId: adapter.runtimeId,
 						model: adapter.keepModelId,
@@ -1011,7 +1011,7 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 				}
 			} catch (error) {
 				// The eviction bought nothing: the slot it freed is still empty and
-				// the target is now serving less than before the reconcile. Put back
+				// the connection is now serving less than before the reconcile. Put back
 				// what was taken before surfacing the load's own failure, so a
 				// rejected load costs the node a request rather than its resident
 				// model (#127). The gate above catches the knowable case ahead of any
@@ -1026,9 +1026,9 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 		// already fully resident needs no lock (the load hook is a no-op) and
 		// waiting on a still-loading model is read-only polling.
 		if (!lockHeld && (plan.evict.length > 0 || (adapter.load && !plan.keepResident))) {
-			if (adapter.withLock) await adapter.withLock(adapter.targetKey, mutate);
+			if (adapter.withLock) await adapter.withLock(adapter.connectionKey, mutate);
 			else
-				await withResidencyLock(adapter.targetKey, mutate, adapter.signal, {
+				await withResidencyLock(adapter.connectionKey, mutate, adapter.signal, {
 					wants: adapter.keepModelId,
 					report: adapter.onAdmission,
 				});
@@ -1036,26 +1036,26 @@ async function reconcileResidencyState(adapter: ResidencyAdapter, lockHeld: bool
 			await mutate();
 		}
 		// Attribute the keep model to PanCode only when PanCode is the one loading it.
-		if (!plan.keepResident && adapter.load) markPancodeLoaded(adapter.targetKey, adapter.keepModelId);
+		if (!plan.keepResident && adapter.load) markPancodeLoaded(adapter.connectionKey, adapter.keepModelId);
 		// A scheduler/JIT plan does not load anything itself. A failed upcoming
 		// chat must not turn that plan into a cached claim that the model is resident.
 		if (plan.keepResident || adapter.load) {
-			reconcileCache.set(adapter.targetKey, { modelId: adapter.keepModelId, decision: "reconcile", at: now() });
+			reconcileCache.set(adapter.connectionKey, { modelId: adapter.keepModelId, decision: "reconcile", at: now() });
 		} else {
-			reconcileCache.delete(adapter.targetKey);
+			reconcileCache.delete(adapter.connectionKey);
 		}
 	} else if (plan.decision === "observe" && !adapter.managed) {
 		// Cache the opt-out observation so its notices dedupe per TTL; a
 		// degraded observe (listResident failure) is never cached, so the next
 		// stream re-probes.
-		reconcileCache.set(adapter.targetKey, { modelId: adapter.keepModelId, decision: "observe", at: now() });
+		reconcileCache.set(adapter.connectionKey, { modelId: adapter.keepModelId, decision: "observe", at: now() });
 	}
 
 	return plan;
 }
 
 /**
- * Residency policy for one target. An absent lifecycle means the operator made
+ * Residency policy for one connection. An absent lifecycle means the operator made
  * no choice and PanCode manages by default; runtime synthesis only sets the
  * metadata field when settings carry an explicit value.
  */

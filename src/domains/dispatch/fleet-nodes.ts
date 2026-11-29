@@ -85,10 +85,10 @@ export function removeFleetNode(id: string): void {
 }
 
 /**
- * Resolve each pinned target's credential the way a dispatch does (same order, same project-URL refusal, no stored
- * fallback), but never refresh an OAuth login or write credential state during diagnostics. Only targets this node is
- * pinned to carry credentials; a dispatch sends one target's key, and a check must not send every key the operator
- * holds. Other targets, and targets that need no credential, get an anonymous probe.
+ * Resolve each pinned connection's credential the way a dispatch does (same order, same project-URL refusal, no stored
+ * fallback), but never refresh an OAuth login or write credential state during diagnostics. Only connections this node is
+ * pinned to carry credentials; a dispatch sends one connection's key, and a check must not send every key the operator
+ * holds. Other connections, and connections that need no credential, get an anonymous probe.
  */
 async function fleetPreflightConnections(nodeId: string): Promise<FleetPreflightConnection[]> {
 	const registry = getRuntimeRegistry();

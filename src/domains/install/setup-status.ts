@@ -53,19 +53,19 @@ export type Missing =
 	| { kind: "untested"; connection: string };
 
 /** A route PanCode found that the user has not chosen yet. `connection` is the draft entry choosing it would save. */
-export interface Candidate<TargetDraft = unknown> {
+export interface Candidate<ConnectionDraft = unknown> {
 	source: "env-key" | "stored-login" | "configured-connection" | "local-server" | "project";
 	label: string;
-	connection: TargetDraft;
+	connection: ConnectionDraft;
 	model?: string;
 	/** Who runs the listener behind a local-server candidate, when it can be read. */
 	owner?: string;
 }
 
-export type SetupStatus<TargetDraft = unknown> =
+export type SetupStatus<ConnectionDraft = unknown> =
 	| { stage: "ready"; route: RouteFact }
 	| { stage: "needs"; route: RouteFact; missing: Missing[] }
-	| { stage: "choose"; candidates: Candidate<TargetDraft>[] };
+	| { stage: "choose"; candidates: Candidate<ConnectionDraft>[] };
 
 /** What the caller knows about the chat connection, gathered without sending a prompt. */
 export interface SetupConnectionFacts {
@@ -91,11 +91,11 @@ export interface SetupConnectionFacts {
 	answered?: boolean;
 }
 
-export interface SetupFacts<TargetDraft = unknown> {
+export interface SetupFacts<ConnectionDraft = unknown> {
 	chat: { connection?: string | null; model?: string | null };
 	/** Facts for the connection `chat.connection` names; absent when it names none. */
 	connection?: SetupConnectionFacts;
-	candidates?: ReadonlyArray<Candidate<TargetDraft>>;
+	candidates?: ReadonlyArray<Candidate<ConnectionDraft>>;
 }
 
 /**
@@ -103,7 +103,9 @@ export interface SetupFacts<TargetDraft = unknown> {
  * Missing items come in the order a user has to fix them: a route that cannot drive chat, then the model,
  * the credential, the address and finally the first answer.
  */
-export function setupStatus<TargetDraft = unknown>(facts: SetupFacts<TargetDraft>): SetupStatus<TargetDraft> {
+export function setupStatus<ConnectionDraft = unknown>(
+	facts: SetupFacts<ConnectionDraft>,
+): SetupStatus<ConnectionDraft> {
 	const chosen = facts.chat.connection?.trim();
 	const connection = facts.connection;
 	if (!chosen || connection === undefined || connection.id !== chosen) {

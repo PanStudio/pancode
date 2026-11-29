@@ -441,7 +441,7 @@ export interface PancodeAcpServerOptions {
  * success and a finding count without reading PanCode's state tree. The last four are the
  * session's own health: without them a client can only infer that context was
  * compacted, that the window is close to full, that the loop guard stopped a
- * turn on volume rather than repetition, or that a target went down, by
+ * turn on volume rather than repetition, or that a connection went down, by
  * watching timing and tool titles.
  *
  * Every kind here is the literal EVENTS name of the live event it

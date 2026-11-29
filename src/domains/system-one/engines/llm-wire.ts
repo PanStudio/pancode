@@ -87,7 +87,7 @@ function stripSlash(url: string): string {
 	return url.endsWith("/") ? url.slice(0, -1) : url;
 }
 
-/** The chat base (the URL `/chat/completions` hangs off), or null when the target names no server. */
+/** The chat base (the URL `/chat/completions` hangs off), or null when the connection names no server. */
 export function chatBaseUrl(runtimeId: string, connection: ConnectionDescriptor): string | null {
 	const style = CHAT_WIRES[runtimeId];
 	if (style === undefined) return null;

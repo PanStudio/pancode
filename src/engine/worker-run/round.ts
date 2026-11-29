@@ -80,7 +80,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 	const contractReminder =
 		input.resultContract !== undefined && !helperToolAvailable ? resultContractReminder(input.resultContract) : null;
 	/**
-	 * Row 384 before the call: a worker holds no target status, so a guarded target that lists live is asked once per
+	 * Row 384 before the call: a worker holds no connection status, so a guarded connection that lists live is asked once per
 	 * run, and a requested model its answer lacks is refused before any request, as a main turn's is.
 	 */
 	let modelOffer: Promise<ModelRouteRefusal | null> | null = null;
@@ -103,7 +103,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		return modelOffer;
 	};
 
-	// The run's restrictions are judged against the target as configured for
+	// The run's restrictions are judged against the connection as configured for
 	// this run before each request, the same verdict the parent would reach.
 	const beforeStreamRequest: NonNullable<EngineAgentOptions["beforeStreamRequest"]> = async ({
 		options: streamOptions,
@@ -124,7 +124,7 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		);
 		scope.workerTelemetry?.stage("admission", "end");
 		if (reason === null) return { block: false };
-		// A retry or failover on this target carries the same labels and meets
+		// A retry or failover on this connection carries the same labels and meets
 		// the same refusal, so the parent must not spend another attempt on it.
 		if (!scope.flowBlockReported) {
 			scope.flowBlockReported = true;

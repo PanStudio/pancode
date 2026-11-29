@@ -173,14 +173,14 @@ export interface InteractiveDeps {
 	/** XDG data dir (pancodeDataDir()). The memory overlay reads and writes its records under it. */
 	dataDir: string;
 	/**
-	 * Resolver for current settings. Footer reads the orchestrator target
+	 * Resolver for current settings. Footer reads the orchestrator connection
 	 * (what chat actually dispatches to) rather than the providers catalog's
 	 * first-available entry.
 	 */
 	getSettings?: () => Readonly<PancodeSettings>;
 	/** Live fleet node snapshots for the /fleet nodes view and node-pin editor. */
 	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
-	/** Live dispatch breaker state per route for the Settings → Targets rows. */
+	/** Live dispatch breaker state per route for the Settings → Connections rows. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
 	/** Optional resolver for the active session id used as the cost overlay title suffix. */
 	getSessionId?: () => string | null;
@@ -214,7 +214,7 @@ export interface InteractiveDeps {
 	/** Persist the next thinking level when Shift+Tab is pressed. */
 	onCycleThinking?: () => void;
 	/**
-	 * Apply the orchestrator target selected in /model at the scope the operator
+	 * Apply the orchestrator connection selected in /model at the scope the operator
 	 * chose. "session" routes this session only and never touches settings.yaml.
 	 */
 	onSelectModel?: (
@@ -251,7 +251,7 @@ export interface InteractiveDeps {
 	onForkSession?: (parentTurnId: string, input?: { cwd?: string }) => void;
 	/**
 	 * Run `/context compact` for the current session. Resolves the compaction model
-	 * (settings.context.compaction.model with fallback to the chat target),
+	 * (settings.context.compaction.model with fallback to the chat connection),
 	 * reads session entries, streams a summary via the session compaction
 	 * engine, and persists a compactionSummary entry.
 	 */
@@ -264,12 +264,12 @@ export interface InteractiveDeps {
 	/** Run /context refresh: re-index codewiki and refresh .pancode state without touching PANCODE.md. */
 	onContextRefresh?: (io?: RunIo) => Promise<void>;
 	/**
-	 * Advance the orchestrator target one step forward through `provider.scope`.
+	 * Advance the orchestrator connection one step forward through `provider.scope`.
 	 * False means nothing moved, which the UI answers with a notice: the keys are
 	 * documented in the help center and a silent no-op reads as a dropped key.
 	 */
 	onCycleScopedModelForward?: () => boolean;
-	/** Advance the orchestrator target one step backward through `provider.scope`. */
+	/** Advance the orchestrator connection one step backward through `provider.scope`. */
 	onCycleScopedModelBackward?: () => boolean;
 	/**
 	 * Convert the newest attached `dispatch` call into a detached batch. The

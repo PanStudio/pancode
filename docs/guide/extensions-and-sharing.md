@@ -356,7 +356,7 @@ Submitting `/pkg:help` renders the template locally as an operator card in the t
 
 ### Foreign prompt roots
 
-Claude, Codex, and OpenCode prompt folders are discovered at user and project scope, but their loose templates cannot expand. Explicitly adopt them with `pancode interop adopt <host>` or import a package with `pancode hub import <path>`. Imported foreign prompts additionally require `integrations.projectResources.trustProjectImports: true`. PanCode's own prompt roots remain usable. Discovery-only templates cannot shadow a trusted PanCode template and send nothing to the model.
+Claude, Codex, and OpenCode prompt folders are discovered at user and project scope, but their loose templates cannot expand. Explicitly adopt them with `pancode interop adopt <host>` or import a package with `pancode hub import <path>`. Imported foreign prompts additionally require `integrations.hub.trustProjectImports: true`. PanCode's own prompt roots remain usable. Discovery-only templates cannot shadow a trusted PanCode template and send nothing to the model.
 
 ---
 
@@ -409,7 +409,7 @@ Recognized frontmatter fields:
 
 ### Trust and compatibility roots
 
-Shared and other-agent user and project roots are discovery-only. Explicitly import the desired resources into PanCode, then review and enable `integrations.projectResources.trustProjectImports` to use imported foreign packages. The setting applies to imported packages at either scope. It never imports or activates loose `.claude`, `.agents`, `.codex`, or other compatibility roots. PanCode-native roots and trusted hub packs remain usable. Imported foreign packages record `trust: "foreign"` at either scope; a project resource adopted into user scope keeps foreign trust. Workspace trust is a separate gate: a package installed at project scope, foreign or not, loads only while the operator has approved the project's plugin state with `pancode config trust plugins`, and an import or adoption never approves it.
+Shared and other-agent user and project roots are discovery-only. Explicitly import the desired resources into PanCode, then review and enable `integrations.hub.trustProjectImports` to use imported foreign packages. The setting applies to imported packages at either scope. It never imports or activates loose `.claude`, `.agents`, `.codex`, or other compatibility roots. PanCode-native roots and trusted hub packs remain usable. Imported foreign packages record `trust: "foreign"` at either scope; a project resource adopted into user scope keeps foreign trust. Workspace trust is a separate gate: a package installed at project scope, foreign or not, loads only while the operator has approved the project's plugin state with `pancode config trust plugins`, and an import or adoption never approves it.
 
 Model visibility is `trusted && !disable-model-invocation`. Only visible skills appear in `context(scope="skills")` or are eligible for model invocation. `disable-model-invocation: true` keeps a skill in the catalog for manual `/skill` use while withholding it from the model. A named load of an untrusted, not-imported, or manual-only skill reports that specific restriction instead of calling the skill unknown.
 

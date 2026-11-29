@@ -86,7 +86,7 @@ function projectedStep(
 
 /**
  * `pancode playbook graph` with each agent step's resolved route: the domains `fleet run` boots, loaded for route
- * preview only, so a step a `fleet.agentProfiles` entry places reads the target and model it will call.
+ * preview only, so a step a `fleet.agentProfiles` entry places reads the connection and model it will call.
  */
 export async function runPlaybookGraphWithRoutes(args: ReadonlyArray<string>): Promise<number> {
 	const [

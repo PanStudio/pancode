@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Pure joint target, model, runtime, and node resolver.
+ * Pure joint connection, model, runtime, and node resolver.
  *
  * The caller supplies immutable settings dimensions and fact projections. This
  * module enumerates their complete cross-product, applies hard filters, derives
@@ -98,7 +98,7 @@ export function configuredJointConnections(
 	fallback: JointConnectionDimension,
 	endpointIdentity: (url: string | undefined) => string,
 ): JointConnectionDimension[] {
-	const targets = configured.flatMap((connection) =>
+	const connections = configured.flatMap((connection) =>
 		[...new Set([connection.defaultModel, ...(connection.wireModels ?? [])])].flatMap((modelId) =>
 			modelId === undefined
 				? []
@@ -112,7 +112,7 @@ export function configuredJointConnections(
 					],
 		),
 	);
-	return targets.length > 0 ? targets : [{ ...fallback }];
+	return connections.length > 0 ? connections : [{ ...fallback }];
 }
 
 export function configuredJointNodes(

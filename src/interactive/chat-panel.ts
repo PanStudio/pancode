@@ -94,7 +94,7 @@ export interface ChatPanel extends Component {
 	 */
 	appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void;
 	applyEvent(event: ChatLoopEvent): void;
-	/** The target a replay's next messages ran on, from the ledger's own route changes. */
+	/** The connection a replay's next messages ran on, from the ledger's own route changes. */
 	replayRoute?(connectionId: string | null): void;
 	/** Mark a just-rehydrated tool segment so its mutation diff remains plain. */
 	markToolReplayed?(toolCallId: string): void;
@@ -122,7 +122,7 @@ export interface ChatPanel extends Component {
 	/** The newest layout of the reply's open text segment; null once it settles or before its first frame. */
 	liveTextRender(): LiveTextRender | null;
 	/** The frame `render` would return, as the row pieces it is made of, laid out first around `viewport`. */
-	renderRegions(width: number, viewport?: TranscriptViewport): ChatPanelRegions;
+	renderRegions(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
 	/** Clears the visible transcript. /new uses this after rotating the session. */
 	reset(): void;
 }
@@ -131,7 +131,7 @@ export interface ChatPanelOptions {
 	getTerminalRows?: () => number;
 	/** When the operator asked the running turn to stop, on the panel's clock; null while no stop is pending. */
 	getStopRequestedAt?: () => number | null;
-	/** The target the running turn was sent to, which the wire protocol on its messages does not say. */
+	/** The connection the running turn was sent to, which the wire protocol on its messages does not say. */
 	getRunConnection?: () => string | null;
 	/** The model the running turn was sent to; a first reply from that route needs no `Reply from` row. */
 	getRunModel?: () => string | null;
@@ -474,6 +474,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			scope.runColdReasons = [];
 			workerEntries.clear();
 			dispatchGroups.clear();
+			receipts.reset();
 			clearRenderCaches();
 			markDirty();
 		},

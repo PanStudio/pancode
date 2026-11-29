@@ -57,7 +57,7 @@ export function savedRoutePatch(draft: RouteDraft, reported: RouteDraft): SafeSe
 	return patch;
 }
 
-/** Capabilities come from the engine's resolution of this exact target and model. */
+/** Capabilities come from the engine's resolution of this exact connection and model. */
 export function modelThinkingLevels(
 	config: SessionConfig | undefined,
 	model: string,

@@ -298,7 +298,7 @@ function findSection(name: string): SectionSpec | undefined {
 const SECTION_IDS: ReadonlyArray<string> = SECTIONS.map((section) => section.id);
 
 /**
- * Leaving setup before any target exists. The user chose to stop, so this is a
+ * Leaving setup before any connection exists. The user chose to stop, so this is a
  * note and not an error, and it names the way back in; 130 still tells a caller
  * such as the bare `pancode` launch that nothing was configured.
  */
@@ -353,7 +353,7 @@ async function runInteractive(
 		return 0;
 	}
 	// A first run that the bare `pancode` start sent here has one thing to do. The launcher would put
-	// a second welcome above the wizard's own and offer three entries that lead nowhere with no target.
+	// a second welcome above the wizard's own and offer three entries that lead nowhere with no connection.
 	if (canRunOnboarding(streams) && startsChat && readSettings().connections.length === 0)
 		return runOnboardingWizard(streams, { mode: "first", startsChat, verify: defaults.verify !== false });
 	if (canRunOnboarding(streams)) return runConfigLauncher(rl, streams, defaults.verify !== false);
@@ -490,10 +490,10 @@ export async function runConfigureCommand(
 	if (nonInteractive && runtime) return runNonInteractive(runtime, args);
 
 	// Setup flags were supplied but the non-interactive spec is incomplete
-	// (missing --runtime, or a --runtime with no target flags). On a
+	// (missing --runtime, or a --runtime with no connection flags). On a
 	// non-interactive stdin the wizard below would read EOF, take the default
 	// answers, write the initial settings template, and exit 0 without
-	// configuring the requested target. Reject with the missing half instead.
+	// configuring the requested connection. Reject with the missing half instead.
 	if ((runtimeId !== undefined || hasConnectionSetupFlag) && !(inStream as { isTTY?: boolean }).isTTY) {
 		printError(
 			runtime === null

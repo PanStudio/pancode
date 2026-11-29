@@ -263,7 +263,7 @@ function loadReportHost(
 					if (!meta) return null;
 					const settings = deps.app.getSettings?.();
 					const autonomy = settings?.safety.autonomy;
-					// Session meta names the target; the report's Runtime line wants that target's runtime.
+					// Session meta names the connection; the report's Runtime line wants that connection's runtime.
 					const runtime = settings?.connections.find((connection) => connection.id === meta.connection)?.runtime;
 					return {
 						id: meta.id,

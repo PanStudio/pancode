@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * An engine over any chat target that can hold a reply to a schema: every question
+ * An engine over any chat connection that can hold a reply to a schema: every question
  * of a call in one request (`llm-batch.ts`), named by what the server reported on
  * that response. A label has no probability scale, so this engine declares a label
  * readout. Another readout would be another declared capability, not a mode.
@@ -47,7 +47,7 @@ function batchBuild(connection: ConnectionDescriptor, runtimeId: string, answere
 	return `llm:${runtimeId}@${baseUrl === null ? "oneshot" : hostOf(baseUrl)}/${answered.model}${fingerprint}#batch:${BATCH_PROMPT_VERSION}`;
 }
 
-/** Why an LLM engine over this target cannot answer, or null when it can. */
+/** Why an LLM engine over this connection cannot answer, or null when it can. */
 export function llmEngineProblem(input: {
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;

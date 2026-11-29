@@ -46,7 +46,7 @@ export interface OpenAIModelCatalogProbe {
  * with the numbers `/v1/models` omits. LM Studio's `/api/v0/models` reports
  * `max_context_length`, `loaded_context_length`, `state`, and `capabilities`;
  * the OpenAI schema has nowhere to put any of them, so a self-hosted LM Studio
- * reached over `openai-compat` looks like a target that declared nothing and
+ * reached over `openai-compat` looks like a connection that declared nothing and
  * PanCode has to assume a window instead of reading one. Asking costs one GET
  * that 404s harmlessly on servers that do not implement it.
  */
@@ -116,7 +116,7 @@ export async function probeOpenAIModelCatalog(
 		models.push(row.id);
 		const detailRow = detail.get(row.id);
 		// The listing row wins on any field it fills. It is the endpoint the
-		// target chose to serve as canonical; the detail row only answers the
+		// connection chose to serve as canonical; the detail row only answers the
 		// questions the OpenAI schema cannot ask.
 		const caps = {
 			...(detailRow ? capabilitiesFromOpenAIModelEntry(detailRow) : {}),

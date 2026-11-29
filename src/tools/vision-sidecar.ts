@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Image perception on a separately configured llama.cpp target. */
+/** Image perception on a separately configured llama.cpp connection. */
 
 import type { PancodeSettings } from "../core/config.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
@@ -268,7 +268,7 @@ export function createVisionSidecar(input: {
 		async analyze(images, question, signal) {
 			const selected = profile();
 			if (!selected?.connection) throw new Error("fleet.profiles.vision is not configured");
-			// Only the interactive app warms worker targets, after its first paint. A headless run
+			// Only the interactive app warms worker connections, after its first paint. A headless run
 			// would otherwise resolve the sidecar from runtime defaults, which carry no image input.
 			const status = input.providers.list().find((entry) => entry.connection.id === selected.connection);
 			if (status && status.health.lastCheckAt === null) {

@@ -123,10 +123,10 @@ const INSPECTOR_ROWS = 4;
 const MIN_LIST_ROWS = 6;
 
 /**
- * `9 settings`, or `3 connections` for the targets table, where the rows are not
+ * `9 settings`, or `3 connections` for the connections table, where the rows are not
  * settings. Under a filter the section holds only its matching rows, so the size
  * comes from the whole section and the matches are counted beside it: a search
- * for "Add a target" used to say `0 connections` over a table that had two.
+ * for "Add a connection" used to say `0 connections` over a table that had two.
  */
 function sectionCount(section: SettingsCenterSection, whole: SettingsCenterSection = section): string {
 	const matches = section.items.filter((item) => item.presentationKind !== "group-header").length;
@@ -517,8 +517,8 @@ export class SettingsCenter implements Component {
 
 	/**
 	 * The area and group names are searchable too, so "delegation" finds what lives under Agents & Delegation. Each
-	 * term matches on its own, in any order and any field, and filler words are not required: "Add target" found
-	 * nothing while "Add a target" found the wizard (B04).
+	 * term matches on its own, in any order and any field, and filler words are not required: "Add connection" found
+	 * nothing while "Add a connection" found the wizard (B04).
 	 */
 	private matchesFilter(item: SettingsCenterItem, context: string): boolean {
 		const terms = settingsFilterTerms(this.effectiveFilterQuery());
@@ -1482,13 +1482,13 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		wizard = openConnectionWizard(tui, options, () => {
 			wizard = null;
 			refreshRows();
-			// A target just added reads `? unknown` until probed, which the wizard already showed was reachable.
+			// A connection just added reads `? unknown` until probed, which the wizard already showed was reachable.
 			void deps.providers?.probeAllLive().then(refreshRows, () => {
 				// The health cell stays unknown, which is what a failed probe of the probe itself means.
 			});
 		});
 	};
-	// A target removed from user settings takes the key it owned, as `pancode connections remove` does;
+	// A connection removed from user settings takes the key it owned, as `pancode connections remove` does;
 	// after it is gone no command can name that key.
 	const removedConnectionCredential = (plan: SettingsChangePlan): string | null => {
 		const auth = deps.providers?.auth;

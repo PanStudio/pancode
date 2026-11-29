@@ -118,7 +118,7 @@ function announcedProcessGroupId(): number | null {
 }
 
 /**
- * The envelope's static head names the request head this worker sends: its runtime, target, model, thinking, system
+ * The envelope's static head names the request head this worker sends: its runtime, connection, model, thinking, system
  * prompt and tool declarations from this build. A spec whose head was sealed over anything else is refused before any
  * model call, so a cache key or a plan built on the head describes this run (DESIGN 4.4).
  */

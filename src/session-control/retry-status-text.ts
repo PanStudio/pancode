@@ -32,10 +32,10 @@ export function stoppedOnWait(status: RetryStatusPayload): string | null {
 	return `stopped without retrying: provider asked to wait ${formatStatedWait(status.retryAfterMs)}${waited}, and PanCode waits at most ${formatStatedWait(status.waitBudgetMs)} on one request · /model switches route`;
 }
 
-/** A move is its own event, and it reads as what the operator chose. Neither side's name needs the target beside it. */
+/** A move is its own event, and it reads as what the operator chose. Neither side's name needs the connection beside it. */
 function movedRow(status: RetryStatusPayload, modelName: (modelId: string) => string): string {
 	const named = status.movedTo && status.movedFrom && status.movedTo.modelId === status.movedFrom.modelId;
-	// The same model behind another target differs only by the target, which is then the name that says anything.
+	// The same model behind another connection differs only by the connection, which is then the name that says anything.
 	const to = status.movedTo
 		? named
 			? status.movedTo.connectionId

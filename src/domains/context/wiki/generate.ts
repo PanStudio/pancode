@@ -537,7 +537,7 @@ function reconcilePlan(plan: WikiPlan, stagingDir: string): WikiPlan {
 }
 
 export async function runWikiGenerate(
-	input: RunWikiGenerateInput = { model: "configured-pancode-target" },
+	input: RunWikiGenerateInput = { model: "configured-pancode-connection" },
 ): Promise<RunWikiGenerateResult> {
 	const cwd = input.cwd ?? process.cwd();
 	if (input.replan && input.retryPending) throw new Error("wiki --replan cannot be combined with --retry-pending");

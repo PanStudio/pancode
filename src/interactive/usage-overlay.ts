@@ -412,7 +412,7 @@ function receiptText(parts: readonly ReceiptPart[]): string {
 
 /**
  * The session's receipt with the binding window of the quota accounts its calls draw on, linked by the calls' runtimes
- * and targets, when any is linked.
+ * and connections, when any is linked.
  */
 function sessionReceipt(economy: SessionEconomy, quota: QuotaProviders, now: number): ReceiptPart[] {
 	const binding = bindingQuotaWindow(
@@ -485,7 +485,7 @@ function poolLines(economy: EconomyProjection, contentWidth: number): string[] {
 	];
 }
 
-/** The Models tab: one block per `target/model`, the reported model where the provider named one. */
+/** The Models tab: one block per `connection/model`, the reported model where the provider named one. */
 function modelLines(
 	view: TelemetryView,
 	contentWidth: number,

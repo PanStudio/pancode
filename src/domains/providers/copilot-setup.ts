@@ -35,7 +35,7 @@ function copilotAccountNotice(account: CopilotAccount): string {
 }
 
 /**
- * Everything a copilot-sdk target needs before its first model call: the SDK component (offered once) and a
+ * Everything a copilot-sdk connection needs before its first model call: the SDK component (offered once) and a
  * `copilot login` session. Like the ChatGPT and Claude subscriptions, the signed-in account is the
  * authorization. Configure, onboarding and `auth login copilot-sdk` run it.
  */

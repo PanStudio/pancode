@@ -74,7 +74,7 @@ type FleetAgentProfiles = Record<string, string>;
 
 /**
  * What answers a System One question. `systemone` is any `POST /v1/systemone`
- * server (TypeSafe Jev, Laya, OpenJev, Kev). `llm` asks an ordinary chat target
+ * server (TypeSafe Jev, Laya, OpenJev, Kev). `llm` asks an ordinary chat connection
  * every question of an ask in one schema-bound request.
  */
 type SystemOneEngineKind = "systemone" | "llm";
@@ -85,7 +85,7 @@ export interface SystemOneEngineSettings {
 	kind: SystemOneEngineKind;
 	/** A `connections[].id`. */
 	connection: string;
-	/** Wire model id; absent means the target's default model. */
+	/** Wire model id; absent means the connection's default model. */
 	model?: string;
 	/**
 	 * The capability profile of the served model (`contract.ts`), which picks its
@@ -97,7 +97,7 @@ export interface SystemOneEngineSettings {
 
 interface SystemOneSettings {
 	/**
-	 * The opt-in: an ordered list of routes, each `jev`, `memory`, `main`, a declared engine or a target.
+	 * The opt-in: an ordered list of routes, each `jev`, `memory`, `main`, a declared engine or a connection.
 	 * Unset and `off` send nothing, and a route nobody named is never used. Applies on the next start.
 	 */
 	use: SystemOneUse;
@@ -143,7 +143,7 @@ interface FleetPermissionsSettings {
 interface FleetRetrySettings {
 	maxRetries: number;
 	routeCooldownMs: number;
-	/** Consecutive target failures that open a route's breaker; 1 trips on the first. */
+	/** Consecutive connection failures that open a route's breaker; 1 trips on the first. */
 	breakerThreshold: number;
 }
 
@@ -179,7 +179,7 @@ interface FleetRouteSettings {
  *     at which compaction acts: stale observations are masked first, and a
  *     full LLM summary runs if pressure stays above the threshold.
  *   - model: optional pattern (e.g. "provider/summary-model-id") used to
- *     resolve a dedicated summarization model. Falls back to the Chat target
+ *     resolve a dedicated summarization model. Falls back to the chat connection
  *     when absent.
  *   - systemPrompt: optional path to a prompt-override file; resolved to
  *     text at call time, not at settings load.
@@ -409,25 +409,25 @@ interface InterfaceSettings {
 /**
  * The opt-in turn-end watchdog. Off by default: it spends a worker run per
  * mutating turn, and an operator who has not asked for that must not pay for
- * it. `target` routes the run somewhere cheap, typically a local model, and
- * falls back to the session's active target when unset. `cadenceToolCalls`
+ * it. `connection` routes the run somewhere cheap, typically a local model, and
+ * falls back to the session's active connection when unset. `cadenceToolCalls`
  * additionally fires the watchdog every N tool calls inside a turn, which is
  * how mid-turn scope drift becomes visible before the turn ends.
  */
 interface ReviewSettings {
 	enabled: boolean;
-	/** Target id the watchdog run is dispatched to; the session's active target when unset. */
+	/** Connection id the watchdog run is dispatched to; the session's active connection when unset. */
 	connection?: string;
 	/** Mid-turn cadence in tool calls; no mid-turn firing when unset. */
 	cadenceToolCalls?: number;
 }
 
 interface ModelSelectorSettings {
-	/** Exact target/model refs used by the scoped model cycle actions. */
+	/** Exact connection/model refs used by the scoped model cycle actions. */
 	cycleSet: string[];
-	/** Exact target/model refs shown in the focused model picker. */
+	/** Exact connection/model refs shown in the focused model picker. */
 	favorites: string[];
-	/** Maximum number of recently selected target/model refs to retain. */
+	/** Maximum number of recently selected connection/model refs to retain. */
 	recentLimit: number;
 }
 
@@ -653,8 +653,8 @@ export interface RoutingActivationSettings {
 /**
  * Experimental. Triage reads the queued steering messages with a side model
  * once the queue settles and relabels them: an unrelated task moves to the end
- * of the turn, a confident stop may interrupt the run. `target` null uses the
- * session's active target.
+ * of the turn, a confident stop may interrupt the run. `connection` null uses the
+ * session's active connection.
  */
 export interface SteeringTriageSettings {
 	enabled: boolean;
@@ -851,7 +851,7 @@ export interface SafetySettings {
 	 */
 	sandboxPassEnv: string[];
 	/**
-	 * Target ids whose runtime's own login file the main session's contained commands may read, read-only, so a
+	 * Connection ids whose runtime's own login file the main session's contained commands may read, read-only, so a
 	 * live check of a candidate build can sign in (copilot-sdk: `$COPILOT_HOME/config.json`). Workers keep every
 	 * mask. Read only from the operator's own settings file.
 	 */
@@ -979,9 +979,9 @@ export interface EgressSettings {
 
 interface SafetyJudgeSettings {
 	enabled: boolean;
-	/** Target the judge asks; null asks the session's main chat route. */
+	/** Connection the judge asks; null asks the session's main chat route. */
 	connection: string | null;
-	/** Model on that target; null asks the chat model, or the judge target's default model. */
+	/** Model on that connection; null asks the chat model, or the judge connection's default model. */
 	model: string | null;
 	/** Facts about the operator's environment the judge reads, in their own words. */
 	environment: string[];
@@ -996,7 +996,7 @@ export const WORKSPACE_SNAPSHOT_MODES: ReadonlyArray<WorkspaceSnapshotMode> = ["
 
 /**
  * Operator facts about a model, keyed by wire model id. `tier` overrides
- * `defaultModelTier` for that model on every target (WTF-P 0.8.3 C1).
+ * `defaultModelTier` for that model on every connection (WTF-P 0.8.3 C1).
  */
 type ModelSettings = Record<string, { tier?: ModelTier }>;
 

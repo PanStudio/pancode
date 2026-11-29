@@ -56,9 +56,9 @@ export interface OverlayModelSelectorsDeps {
 	onSetThinkingLevel?: (level: ThinkingLevel, scope?: ModelScopeChoice) => void;
 	/** Settings → Fleet shows live node placement health when the scheduler exposes it. */
 	getFleetNodes?: () => ReadonlyArray<FleetNodeSnapshot>;
-	/** Settings → Targets shows this process's dispatch breaker state per route. */
+	/** Settings → Connections shows this process's dispatch breaker state per route. */
 	getRouteBreakers?: () => ReadonlyArray<RouteBreakerView>;
-	/** Settings → Targets "connect" runs the auth flow over the open settings overlay. */
+	/** Settings → Connections "connect" runs the auth flow over the open settings overlay. */
 	connectConnection?: (connectionId: string, options?: { replaceKey?: boolean }) => Promise<void> | void;
 	/** Settings → Advanced offers detected agents on the delegation.agents row. */
 	getInteropProposals?: () => ReadonlyArray<InteropProposal>;

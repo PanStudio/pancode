@@ -163,7 +163,7 @@ export async function openSemanticApp(options: SemanticAppOptions) {
 	return { ...route, index };
 }
 
-/** Host-owned extension bridge. The extension sees vectors and profile identity, never target credentials. */
+/** Host-owned extension bridge. The extension sees vectors and profile identity, never connection credentials. */
 export async function embedForExtension(
 	options: SemanticAppOptions,
 	request: ExtensionEmbeddingRequest,

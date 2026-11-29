@@ -13,7 +13,14 @@ import {
 import type { Fact, FactSum } from "../../core/telemetry/fact.js";
 import { type FreeRule, freeClaim, sumFactSums } from "../../core/telemetry/pricing.js";
 import { renderCount, renderCoverage, renderFact } from "../../core/telemetry/render.js";
-import { analyze, analyzeLineage, analyzeRun, latestContext, selectionOf } from "./read-model/analysis.js";
+import {
+	analyze,
+	analyzeLineage,
+	analyzeRun,
+	attemptsForTurnKeys,
+	latestContext,
+	selectionOf,
+} from "./read-model/analysis.js";
 import { shareFact } from "./read-model/cache-state.js";
 import {
 	ATTEMPT_FACTS,
@@ -188,11 +195,15 @@ function measure(view: View, ref: ParsedFactRef): Measurement | null {
 		if (ref.owner !== view.session.sessionId || ref.attemptId) return null;
 		if (ref.group && ref.group.by !== "turns" && ref.group.by !== "turn") return null;
 		const analysis = analyze(view.session);
-		const turns = ref.group?.by === "turns" ? new Set(ref.group.key === "-" ? [] : ref.group.key.split(",")) : null;
-		const first = analysis.attempts.find(
+		const candidates =
+			ref.group === undefined
+				? analysis.attempts
+				: ref.group.by === "turn"
+					? attemptsForTurnKeys(analysis, [ref.group.key])
+					: attemptsForTurnKeys(analysis, ref.group.key === "-" ? [] : ref.group.key.split(","));
+		const first = candidates.find(
 			(attempt) =>
 				attempt.agent.role === "main" &&
-				(turns ? turns.has(attempt.ctx?.turnId ?? "-") : !ref.group || attemptInGroup(attempt, ref.group)) &&
 				(attempt.settled?.disposition === "settled" ||
 					attempt.settled?.disposition === "settled_no_usage" ||
 					attempt.settled?.stages.firstToken !== undefined),

@@ -12,7 +12,7 @@ import { SettingsControls, SettingWrite, SettingWritten } from "./settings-contr
 const connectionParams = Type.Object({ connectionId: Id }, { additionalProperties: false });
 /** Settings are the user layer alone until a workspace is named; then that project's layers apply too. */
 const settingsScope = Type.Object({ workspace: Type.Optional(Id) }, { additionalProperties: false });
-/** Targets, routing, settings and the config graph. */
+/** Connections, routing, settings and the config graph. */
 export const settingsRoutes = {
 	connectionsList: defineRoute({
 		...get,

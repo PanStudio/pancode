@@ -653,14 +653,14 @@ test("a failed turn shows its problem detail and its stop reason; a stopped one 
 				title: "Upstream refused",
 				status: 409,
 				code: "upstream_acp",
-				detail: "the target refused the request",
+				detail: "the connection refused the request",
 				instance: "session",
 			},
 		}),
 		0,
 	);
 	assert.equal(failed.tone, "fail");
-	assert.equal(failed.detail, "the target refused the request");
+	assert.equal(failed.detail, "the connection refused the request");
 	assert.equal(failed.stopReason, "refusal");
 	const stopped = turnOutcome(turn({ status: "cancelled", problem: null }), 0);
 	assert.equal(stopped.tone, "neutral");

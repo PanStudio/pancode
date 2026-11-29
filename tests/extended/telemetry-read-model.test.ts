@@ -26,7 +26,7 @@ import {
 	TimelineSchema,
 	WhyStoppedSchema,
 } from "../../src/core/telemetry/dto.js";
-import { parseFactRef } from "../../src/core/telemetry/dto-refs.js";
+import { factRef, parseFactRef } from "../../src/core/telemetry/dto-refs.js";
 import type { CallEconomics, EconomyGroup } from "../../src/core/telemetry/economy.js";
 import { callEconomicsOf } from "../../src/core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../src/core/telemetry/envelope.js";
@@ -40,7 +40,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { foldEconomy } from "../../src/domains/telemetry/economy-fold.js";
 import { continueSource, runningSelectionsForTesting } from "../../src/domains/telemetry/read-model/analysis.js";
-import { explain, turnsSum } from "../../src/domains/telemetry/read-model.js";
+import { explain, quantityOf, turnsSum } from "../../src/domains/telemetry/read-model.js";
 import { cacheReport } from "../../src/domains/telemetry/read-model-cache.js";
 import {
 	costReport,
@@ -48,7 +48,7 @@ import {
 	repoCostReport,
 	runCostReport,
 } from "../../src/domains/telemetry/read-model-cost.js";
-import { callsReport, sessionTelemetry } from "../../src/domains/telemetry/read-model-reports.js";
+import { callRecords, callsReport, sessionTelemetry } from "../../src/domains/telemetry/read-model-reports.js";
 import type { RepoSource, SessionSource } from "../../src/domains/telemetry/read-model-sources.js";
 import { repoOwner, withSettledCalls } from "../../src/domains/telemetry/read-model-sources.js";
 import { timeline } from "../../src/domains/telemetry/read-model-timeline.js";
@@ -1467,4 +1467,202 @@ test("a replayed call that only fell short of the engine floor is no break in th
 	deepStrictEqual([report.engineFloor?.[0]?.calls, report.breaks.length], [3, 0]);
 	strictEqual(report.replayMismatch, undefined);
 	strictEqual(sessionTelemetry(floored).context.cache?.replayMismatch, undefined);
+});
+
+test("per-turn index keeps missing, empty and hyphen turnIds distinct across incremental extends and lineage", () => {
+	const t0 = Date.UTC(2026, 10, 29, 0, 0, 0);
+	const iso = (sec: number) => new Date(t0 + sec * 1000).toISOString();
+	const makeCall = (
+		sessionId: string,
+		opts: {
+			turnId?: string;
+			omitTurn?: boolean;
+			at: string;
+			settledAt?: string;
+			input: number;
+			usd: number;
+			role?: "main" | "worker";
+			runId?: string;
+		},
+	) => {
+		const [rawStarted, rawSettled] = telemetryCall(sessionId, {
+			...(opts.turnId !== undefined ? { turnId: opts.turnId } : {}),
+			...(opts.role ? { role: opts.role } : {}),
+			at: opts.at,
+			usage: { input: opts.input, output: 10 },
+			usd: opts.usd,
+		}) as [TelemetryRecord<"call.started">, TelemetryRecord<"call.settled">];
+		const started = structuredClone(rawStarted);
+		const settled = structuredClone(rawSettled);
+		if (opts.omitTurn) {
+			delete started.ctx.turnId;
+			delete settled.ctx.turnId;
+		} else if (opts.turnId !== undefined) {
+			started.ctx.turnId = opts.turnId;
+			settled.ctx.turnId = opts.turnId;
+		}
+		if (opts.runId !== undefined) {
+			started.ctx.runId = opts.runId;
+			settled.ctx.runId = opts.runId;
+		}
+		if (opts.settledAt !== undefined) settled.t = opts.settledAt;
+		return { started, settled };
+	};
+	const missing = makeCall("turn-index", { omitTurn: true, at: iso(1), settledAt: iso(2), input: 100, usd: 0.01 });
+	const empty = makeCall("turn-index", { turnId: "", at: iso(3), settledAt: iso(4), input: 200, usd: 0.02 });
+	const hyphen = makeCall("turn-index", { turnId: "-", at: iso(5), settledAt: iso(6), input: 300, usd: 0.03 });
+	const t1a = makeCall("turn-index", { turnId: "t1", at: iso(4), settledAt: iso(5), input: 400, usd: 0.04 });
+	const t1b = makeCall("turn-index", { turnId: "t1", at: iso(8), settledAt: iso(9), input: 500, usd: 0.05 });
+	const t2 = makeCall("turn-index", { turnId: "t2", at: iso(2), settledAt: iso(3), input: 600, usd: 0.06 });
+	const worker = makeCall("turn-index", {
+		turnId: "t1",
+		role: "worker",
+		runId: "run-1",
+		at: iso(6),
+		settledAt: iso(7),
+		input: 700,
+		usd: 0.07,
+	});
+	const runLinked = makeTelemetryRecord(
+		"run.linked",
+		{ runId: "run-1" },
+		{ sessionId: "turn-index", turnId: "t1", agent: { role: "main", id: "turn-index" } },
+		{ t: iso(6), mono: 600 },
+	);
+	const baseRecords: TelemetryRecord[] = [
+		missing.started,
+		missing.settled,
+		empty.started,
+		empty.settled,
+		hyphen.started,
+		hyphen.settled,
+		t1a.started,
+		t1a.settled,
+		t1b.started,
+		t1b.settled,
+		t2.started,
+		t2.settled,
+		runLinked,
+	];
+	const runs = new Map([["run-1", { ...source.journal, records: [worker.started, worker.settled] }]]);
+	const sourceOf = (records: readonly TelemetryRecord[]): SessionSource => ({
+		...source,
+		sessionId: "turn-index",
+		journal: { ...source.journal, records },
+		runs,
+	});
+	const s0 = sourceOf(baseRecords);
+
+	// matches() maps undefined -> "", so turnIds: [""] hits missing + "" (not "-"), while turnIds: ["-"] hits "-" alone.
+	deepStrictEqual(
+		callsReport(s0, { turnIds: [""] }, now).calls.map((c) => c.attemptId),
+		[missing.started.data.attemptId, empty.started.data.attemptId],
+	);
+	deepStrictEqual(
+		callsReport(s0, { turnIds: ["-"] }, now).calls.map((c) => c.attemptId),
+		[hyphen.started.data.attemptId],
+	);
+	// Multi and duplicate turnIds merge in byStart order without duplicating attempts; limit keeps newest.
+	deepStrictEqual(
+		callsReport(s0, { turnIds: ["t1", "t2", "t1"] }, now).calls.map((c) => c.attemptId),
+		[t2.started.data.attemptId, t1a.started.data.attemptId, t1b.started.data.attemptId],
+	);
+	deepStrictEqual(
+		callsReport(s0, { turnIds: ["t1", "t2", "t1"], limit: 2 }, now).calls.map((c) => c.attemptId),
+		[t1a.started.data.attemptId, t1b.started.data.attemptId],
+	);
+	strictEqual(callsReport(s0, { turnIds: [] }, now).matched, 0);
+	strictEqual(callRecords(s0, { turnIds: [""] }).length, 4);
+	// economyReport with roles: ["worker"] still includes referenced run attempts matching turnIds.
+	strictEqual(economyReport(s0, {}, { roles: ["main", "worker"], turnIds: ["t1"] }).total.contributions, 3);
+	// attemptInGroup("turn") maps undefined -> "-", so turn "-" hits missing + "-" (not ""), and @turns=- is empty.
+	strictEqual(
+		quantityOf(factRef({ scope: "own", owner: "turn-index", metric: "calls", group: { by: "turn", key: "-" } }), s0)
+			?.display,
+		"2",
+	);
+	strictEqual(turnsSum(s0, ["-"], "calls").display, "2");
+	strictEqual(turnsSum(s0, [""], "calls").display, "1");
+	deepStrictEqual(
+		costReport(s0, "turn", now).groups.map((row) => [row.key, row.calls.display]),
+		[
+			["", "1"],
+			["-", "2"],
+			["t1", "3"],
+			["t2", "1"],
+		],
+	);
+	deepStrictEqual(
+		quantityOf(
+			factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turns", key: "-" } }),
+			s0,
+		)?.fact,
+		{ kind: "unknown", reason: "not-observed" },
+	);
+	const firstTurnMissing = quantityOf(
+		factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turn", key: "-" } }),
+		s0,
+	);
+	const firstTurnsMulti = quantityOf(
+		factRef({ scope: "session", owner: "turn-index", metric: "firstToken", group: { by: "turns", key: "t2,-" } }),
+		s0,
+	);
+	strictEqual(firstTurnMissing?.display, firstTurnsMulti?.display);
+	strictEqual(turnsSum(s0, ["t1", "t2"], "calls").display, "4");
+
+	// extendAnalysis: settle before start, then late call.started moves startedAt earlier inside t1, plus late tool.settled.
+	const outOfOrder = makeCall("turn-index", { turnId: "t1", at: iso(1), settledAt: iso(20), input: 999, usd: 0.09 });
+	const s1Records = [...baseRecords, outOfOrder.settled];
+	const s1 = sourceOf(s1Records);
+	continueSource(s1, s0);
+	deepStrictEqual(
+		callsReport(s1, { turnIds: ["t1"] }, now).calls.map((c) => c.attemptId),
+		[t1a.started.data.attemptId, t1b.started.data.attemptId, outOfOrder.started.data.attemptId],
+	);
+	const lateTool = makeTelemetryRecord(
+		"tool.settled",
+		{ tool: ToolNames.Read, outcome: "ok", durationMs: 15, resultBytes: 64 },
+		{ ...t1b.started.ctx, callId: t1b.started.data.callId, attemptId: t1b.started.data.attemptId, toolCallId: "tc-1" },
+		{ t: iso(21), mono: 2100 },
+	);
+	const s2Records = [...s1Records, outOfOrder.started, lateTool];
+	const s2 = sourceOf(s2Records);
+	continueSource(s2, s1);
+	deepStrictEqual(callsReport(s2, { turnIds: ["t1"] }, now), callsReport(sourceOf(s2Records), { turnIds: ["t1"] }, now));
+	strictEqual(callsReport(s2, { turnIds: ["t1"] }, now).calls[0]?.attemptId, outOfOrder.started.data.attemptId);
+	// Rebuild after a failed extend (truncated prefix) matches a cold read.
+	const s3Records = s2Records.slice(2);
+	const s3 = sourceOf(s3Records);
+	continueSource(s3, s2);
+	deepStrictEqual(callsReport(s3, { turnIds: [""] }, now), callsReport(sourceOf(s3Records), { turnIds: [""] }, now));
+
+	// Fork lineage: parent owns pt-1, child adds ct-1 and a late call under pt-1, then extends and collides with parent tail.
+	const pCall = makeCall("parent-s", { turnId: "pt-1", at: iso(1), settledAt: iso(2), input: 120, usd: 0.01 });
+	const cParentTurn = makeCall("child-s", { turnId: "pt-1", at: iso(10), settledAt: iso(11), input: 130, usd: 0.02 });
+	const cOwnTurn = makeCall("child-s", { turnId: "ct-1", at: iso(12), settledAt: iso(13), input: 140, usd: 0.03 });
+	const parentSource: SessionSource = {
+		...source,
+		sessionId: "parent-s",
+		journal: { ...source.journal, records: [pCall.started, pCall.settled] },
+		runs: new Map(),
+	};
+	const childOf = (records: readonly TelemetryRecord[]): SessionSource => ({
+		...source,
+		sessionId: "child-s",
+		journal: { ...source.journal, records },
+		runs: new Map(),
+		parent: { sessionId: "parent-s", turnId: "pt-1", at: iso(9), source: parentSource },
+	});
+	const child0 = childOf([cParentTurn.started, cParentTurn.settled]);
+	deepStrictEqual(
+		callsReport(child0, { turnIds: ["pt-1"] }, now, "lineage").calls.map((c) => c.attemptId),
+		[pCall.started.data.attemptId, cParentTurn.started.data.attemptId],
+	);
+	const child1Records = [cParentTurn.started, cParentTurn.settled, cOwnTurn.started, cOwnTurn.settled];
+	const child1 = childOf(child1Records);
+	continueSource(child1, child0);
+	deepStrictEqual(
+		callsReport(child1, { turnIds: ["pt-1", "ct-1"] }, now, "lineage"),
+		callsReport(childOf(child1Records), { turnIds: ["pt-1", "ct-1"] }, now, "lineage"),
+	);
 });

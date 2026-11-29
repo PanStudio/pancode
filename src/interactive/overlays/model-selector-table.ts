@@ -46,7 +46,7 @@ const MODEL_TABLE_GAP = 2;
 /**
  * Which columns a width can carry. The model id is the column the operator
  * reads, so it is sized last from what the fixed columns leave, and runtime,
- * then target, drop whole when it would fall under `MODEL_MIN_WIDTH`.
+ * then connection, drop whole when it would fall under `MODEL_MIN_WIDTH`.
  */
 function modelLayout(
 	width: number,
@@ -61,7 +61,7 @@ function modelLayout(
 	);
 	if (content === undefined) return fixed;
 	// A wide picker cut `offline-audit` to `offline-aud…` with forty idle cells in
-	// the model column. When every id still fits whole, the target and runtime
+	// the model column. When every id still fits whole, the connection and runtime
 	// columns take the width their own names need instead of a fixed stop.
 	const fitted = columnLayout(
 		width,
@@ -89,7 +89,7 @@ function columnLayout(width: number, hasState: boolean, connectionWidth: number,
 		showRuntime = false;
 		modelWidth = modelWidthFor();
 	}
-	// Whether the pick will wait on a load outlasts which target serves it only once the id itself is at stake.
+	// Whether the pick will wait on a load outlasts which connection serves it only once the id itself is at stake.
 	if (modelWidth < MODEL_MIN_WIDTH && showConnection) {
 		showConnection = false;
 		modelWidth = modelWidthFor();
@@ -147,7 +147,7 @@ function formatModelCell(
 /**
  * The model table: cursor and mark lead the model id in one cell, so the id
  * starts on the same column as its header; context and capabilities follow,
- * then the target and runtime the width allows. The id keeps its tail when it
+ * then the connection and runtime the width allows. The id keeps its tail when it
  * must shorten, because the suffix is what tells two builds apart.
  */
 export function modelTableLines(rows: ReadonlyArray<ModelRow>, selectedIndex: number, width: number): string[] {
@@ -238,11 +238,11 @@ function alignRight(text: string, width: number): string {
 }
 
 /**
- * The selected row with its model and target printed whole, or null when the table's own row already does. The
+ * The selected row with its model and connection printed whole, or null when the table's own row already does. The
  * picker is where the full route is always one key away (Alt+M), so the row the cursor is on never shortens the id
- * or loses the target to a narrow column. It stays one row when it can, giving up runtime and then residency (the
+ * or loses the connection to a narrow column. It stays one row when it can, giving up runtime and then residency (the
  * status row under the table names the route and its health); ctx and caps keep their place beside the id. When the
- * target still does not fit beside them it moves to a continuation row under the id, and an id wider than the row
+ * connection still does not fit beside them it moves to a continuation row under the id, and an id wider than the row
  * wraps rather than being cut.
  */
 function selectedRowLines(row: ModelRow, layout: ModelLayout, width: number, drawnModelWidth: number): string[] | null {

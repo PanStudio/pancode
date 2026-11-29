@@ -559,7 +559,7 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 	const name = finding.name;
 	const command = /^(?:settings|credentials|repair|state metadata|.* dir$|installation files)/.test(name)
 		? "pancode doctor --fix"
-		: /^(?:chat|connection |model |target |tools |cache |system one.*engine)/.test(name)
+		: /^(?:chat|connection |model |tools |cache |system one.*engine)/.test(name)
 			? "pancode configure"
 			: name.startsWith("interop")
 				? "pancode configure --interop"

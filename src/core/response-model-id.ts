@@ -80,7 +80,7 @@ export function differingResponseModelId(requestedModelId: unknown, responseMode
 
 /**
  * A route refused because the model it names is not the one the provider will serve. `model_unavailable` is the
- * pre-call refusal: the target's live model list lacks the requested id. `served_model_mismatch` is the backstop: the
+ * pre-call refusal: the connection's live model list lacks the requested id. `served_model_mismatch` is the backstop: the
  * provider accepted the id and reported serving another. Either ends the turn before any tool call of that response.
  */
 export type ModelRouteRefusal =

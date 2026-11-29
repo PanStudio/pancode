@@ -375,7 +375,7 @@ const EconomyReferenceSchema = Type.Object(
 );
 /**
  * One scope's economics folded once: totals, declared fees once per pool and period, period cash per currency, the
- * role, model, target and pool cuts (alternate partitions, not addends) and the API-equivalent rows they were priced from.
+ * role, model, connection and pool cuts (alternate partitions, not addends) and the API-equivalent rows they were priced from.
  */
 export const EconomyProjectionSchema = Type.Object(
 	{

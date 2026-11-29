@@ -1,6 +1,6 @@
 ---
 name: credentials
-description: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.
+description: Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider connection configuration; use pancode auth and connection settings.
 triggers:
   - API key
   - credential missing
@@ -8,7 +8,7 @@ triggers:
   - permission denied
   - add a secret
   - secret leaked
-version: 0.2.3
+version: 0.2.4
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - read
@@ -75,7 +75,7 @@ Use `credential_present` for that re-check when it is available.
 - Never embed tokens in scheduler job scripts; scheduler logs and evidence
   archives outlive the job.
 - Provider keys that PanCode manages live in the auth store: route those through
-  `pancode auth` and target settings, not env files.
+  `pancode auth` and connection settings, not env files.
 
 ## Facility and HPC Surfaces
 

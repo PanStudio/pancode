@@ -52,14 +52,14 @@ describe("arena votes and reveal", () => {
 		const root = scratch();
 		const id = "20260101-000000-feed";
 		const raw =
-			"target t2 not found in settings.targets; model gpt-6-luna. session sess-abc at /r/.pancode/worktrees/ext-arena/t-0123456789abcdef (contender 2)";
+			"connection t2 not found in settings.connections; model gpt-6-luna. session sess-abc at /r/.pancode/worktrees/ext-arena/t-0123456789abcdef (contender 2)";
 		const failed = match(
 			id,
 			[
 				["t1", "m1"],
 				["t2", "gpt-6-luna"],
 			],
-			{ order: [1, 0], error: "contender 2 failed: target t2 not found" },
+			{ order: [1, 0], error: "contender 2 failed: connection t2 not found" },
 		);
 		const second = failed.contenders[1];
 		const answer =
@@ -87,7 +87,7 @@ describe("arena votes and reveal", () => {
 		const shown = arenaMatchView(root, failed, vote("A"), { reveal: true });
 		assert.equal(shown.entries[0]?.error, raw);
 		assert.equal(shown.entries[0]?.finalText, answer);
-		assert.equal(shown.error, "contender 2 failed: target t2 not found");
+		assert.equal(shown.error, "contender 2 failed: connection t2 not found");
 	});
 });
 

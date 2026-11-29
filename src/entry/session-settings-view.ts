@@ -82,8 +82,8 @@ function advanceThinkingLevel(current: ThinkingLevel, available: ReadonlyArray<T
 }
 
 /**
- * Scoped model cycle actions step the orchestrator through the `scope` list of target
- * ids or target/model refs. Absent scope is a no-op so unconfigured users
+ * Scoped model cycle actions step the orchestrator through the `scope` list of connection
+ * ids or connection/model refs. Absent scope is a no-op so unconfigured users
  * feel nothing.
  */
 function advanceScopedConnection(
@@ -345,7 +345,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		if (scope === "session") publishSessionSettingsChange(previous, source);
 		persistCurrentThinkingLevel();
 	};
-	/** Pick a target and model at a scope; an absent thinking level keeps the live one. */
+	/** Pick a connection and model at a scope; an absent thinking level keeps the live one. */
 	const selectAtScope = (
 		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
 		scope: SettingsScope,

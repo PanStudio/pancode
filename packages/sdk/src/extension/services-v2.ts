@@ -34,7 +34,7 @@ export interface ExtensionRunRequest {
 	/**
 	 * An absolute directory inside a write root the operator granted this command (`ctx.paths`). The run keeps its
 	 * PanCode data, state and cache in `home/{data,state,cache}`, which the host creates, so it shares no sessions or
-	 * memory with any other run; it still uses the operator's config (targets, credentials, installed extensions) and
+	 * memory with any other run; it still uses the operator's config (connections, credentials, installed extensions) and
 	 * reads their installed components and tools. `runs.digest` reads what such a run persisted.
 	 */
 	home?: string;

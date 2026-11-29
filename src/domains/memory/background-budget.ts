@@ -75,7 +75,7 @@ function backgroundRouteKind(route: BackgroundRouteFacts): BackgroundRouteKind {
 	if (subscription && route.quotaProviderId !== null && route.quotaProviderId !== "copilot") return "quota";
 	if (route.pricedBy === "free") return "local";
 	// Chat and System One admission treat a Pi catalog estimate as paid, so an
-	// api-key cloud target without declared pricing is metered here too.
+	// api-key cloud connection without declared pricing is metered here too.
 	const priced = route.pricedBy === "connection-rates" || route.pricedBy === "catalog";
 	if (priced && route.rates !== null && (route.rates.input > 0 || route.rates.output > 0)) return "metered";
 	return "unpriced";

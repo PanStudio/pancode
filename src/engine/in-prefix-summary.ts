@@ -13,7 +13,7 @@
  * Two kinds of cache qualify. A hosted cache (Anthropic, OpenAI Responses) keeps a prefix for a known lifetime and
  * bills a read at a fraction of input. A slot cache (llama-server's `cache_prompt`, also behind LiteLLM) declares no
  * lifetime and bills nothing: it keeps the last prompt's KV state until another request takes the slot. It is trusted
- * only on a route the caller knows bills nothing (a local-native runtime, or a target declaring `pricing: free` or zero
+ * only on a route the caller knows bills nothing (a local-native runtime, or a connection declaring `pricing: free` or zero
  * rates) whose last request just reported reusing a prefix. Zero catalog rates alone prove nothing: an unpriced
  * gateway such as LiteLLM can front a paid backend whose cache neither behaves like a slot nor is free.
  *
@@ -105,7 +105,7 @@ function hostedPricing(model: Model<Api>): PrefixPricing {
 /** What the caller knows about the route beyond the model row. */
 interface InPrefixRoute {
 	/**
-	 * The route's billing resolved free: a local-native runtime, or a target declaring `pricing: free` or zero rates.
+	 * The route's billing resolved free: a local-native runtime, or a connection declaring `pricing: free` or zero rates.
 	 * An unpriced gateway is not free; its pricing is unknown.
 	 */
 	free: boolean;

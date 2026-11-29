@@ -53,14 +53,14 @@ export interface CapabilityGate {
 }
 
 // Calibrated on gateway rankings: unrelated workspace tasks top out near 0.51, a
-// PanCode target question reaches 0.58 for pancode_docs, a parquet summary 0.87 for data.
+// PanCode connection question reaches 0.58 for pancode_docs, a parquet summary 0.87 for data.
 const REMINDER_MIN_COVERAGE = 0.55;
 const PANCODE_SCOPED_CAPABILITIES = new Set(["pancode_docs", "pancode_hub", "configure_pancode", "report"]);
-const PANCODE_SCOPE = /\b(?:pancode(?:[\s-]coder)?|settings?|targets?|connections?|fleet|skills?|playbooks?)\b/iu;
+const PANCODE_SCOPE = /\b(?:pancode(?:[\s-]coder)?|settings?|connections?|fleet|skills?|playbooks?)\b/iu;
 
 /**
  * A ranked capability earns a per-turn hint only on a strong match, and PanCode's own
- * capabilities only when the message is about PanCode, its settings, targets,
+ * capabilities only when the message is about PanCode, its settings, connections,
  * fleet, skills or playbooks; a workspace question never routes to them.
  */
 export function capabilityWorthNaming(match: CapabilityMatch, task: string): boolean {

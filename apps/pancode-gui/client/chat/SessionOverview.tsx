@@ -57,7 +57,7 @@ function PlanGlyph({ tone }: { tone: PlanRow["tone"] }) {
 	return <span className="pane-step__glyph" aria-hidden="true" />;
 }
 
-/** The target's reported health as one word beside the route. */
+/** The connection's reported health as one word beside the route. */
 const ROUTE_HEALTH_WORDS: Readonly<Record<RouteFacts["tone"], string>> = {
 	success: "Healthy",
 	unverified: "Not checked",

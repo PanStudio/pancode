@@ -21,7 +21,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
  *
  * Production calls carry a strict v3 resolved artifact attached by the
  * dispatch tool's admission planner. That artifact pins effective
- * target/model/node choices and any active route approval into execution.
+ * connection/model/node choices and any active route approval into execution.
  * Older artifact versions are rejected rather than interpreted.
  */
 
@@ -95,7 +95,7 @@ export interface DispatchPlanTaskView {
 	/** Effective transport identity; host is authenticated for SSH placement. */
 	nodeKind?: "local" | "ssh";
 	nodeHost?: string;
-	/** Effective configured target id used as the execution pin. */
+	/** Effective configured connection id used as the execution pin. */
 	connection?: string;
 	/** Coordinator role when the topology expands one user task into several runs. */
 	role?: "task" | "builder" | "reviewer" | "candidate" | "judge" | "member" | "synthesis";
@@ -127,7 +127,7 @@ export interface DispatchPlanTaskView {
 	limits?: string;
 	/** Where the run writes, from its envelope (M7). */
 	writes?: string;
-	/** Which setting chose the route (`fleet default`, a fleet profile, a target named in the call). */
+	/** Which setting chose the route (`fleet default`, a fleet profile, a connection named in the call). */
 	route?: string;
 	/** Capabilities the run's envelope withheld, one line each (M7). */
 	withheld?: ReadonlyArray<string>;

@@ -74,12 +74,12 @@ import { armInternalDispatchDeadline } from "./internal-dispatch.js";
 import { createCliWorkerHooks } from "./worker-extension-hooks.js";
 
 /**
- * Model id recorded on wiki metadata when the documenter target cannot be
- * resolved. It is only reached when no target is configured, in which case the
+ * Model id recorded on wiki metadata when the documenter connection cannot be
+ * resolved. It is only reached when no connection is configured, in which case the
  * dispatch also fails and no metadata is written, so it never lands on a real
  * artifact; it exists so the resolver never throws.
  */
-const UNRESOLVED_DOCUMENTER_MODEL = "unresolved-documenter-target";
+const UNRESOLVED_DOCUMENTER_MODEL = "unresolved-documenter-connection";
 
 /** The agent recipe that plans and writes pages. */
 const WIKI_AGENT_ID = "wiki-writer";
@@ -1118,12 +1118,12 @@ async function loadWikiDispatch(): Promise<{
 /**
  * Resolve the wire model id the wiki dispatches will run on, so wiki metadata
  * records the real model instead of a placeholder. Mirrors dispatch's
- * default-target precedence for a request with no explicit target: agent
- * binding profile, then the worker default, then the first configured target;
- * the model follows the same profile/default/target.defaultModel order and is
+ * default-connection precedence for a request with no explicit connection: agent
+ * binding profile, then the worker default, then the first configured connection;
+ * the model follows the same profile/default/connection.defaultModel order and is
  * canonicalized through providers. This approximates dispatch resolution: it
  * does not replicate the best-available health-ranking fallback that only
- * matters when the primary target is unavailable. Best-effort and never throws.
+ * matters when the primary connection is unavailable. Best-effort and never throws.
  */
 export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Promise<string> {
 	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);

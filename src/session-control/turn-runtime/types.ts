@@ -125,8 +125,8 @@ export interface TurnRuntimeDeps {
 	requestCursor?: () => RequestCursor;
 	/**
 	 * Information-flow admission of one model request: the block reason when
-	 * the session's restricted context may not reach this target, or null.
-	 * Asked on every request, after ownership and before budget, so a target
+	 * the session's restricted context may not reach this connection, or null.
+	 * Asked on every request, after ownership and before budget, so a connection
 	 * whose endpoint changed is judged on what it is now.
 	 */
 	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;

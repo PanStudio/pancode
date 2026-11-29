@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-/** Target, fleet node and endpoint rows, with the route breaker words and health segments. */
+/** Connection, fleet node and endpoint rows, with the route breaker words and health segments. */
 import type { PancodeSettings } from "../../core/config.js";
 import { capacityLeaseUsage } from "../../domains/dispatch/capacity-lease.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
@@ -76,7 +76,7 @@ export function connectionRows(
 		const liveHealth = activitySegment ?? routeBreakerSegment(routes) ?? healthSegment;
 		const breakerText = routes.length > 0 ? ` ${GLYPH.sep} Breaker: ${routes.map(routeBreakerPhrase).join("; ")}` : "";
 		const runtime = status?.runtime?.id ?? connection.runtime;
-		// A down target's latency is how fast the connection was refused, which read as a healthy `2 ms` beside `down`.
+		// A down connection's latency is how fast the connection was refused, which read as a healthy `2 ms` beside `down`.
 		const latency =
 			status?.health.latencyMs === null || status?.health.latencyMs === undefined || status.health.status === "down"
 				? GLYPH.none
@@ -94,7 +94,7 @@ export function connectionRows(
 		const item = settingItem(`connections.${connection.id}`, value, {
 			label: connection.id,
 			description: `URL: ${connection.url ?? "(none)"} ${GLYPH.sep} Default model: ${connection.defaultModel ?? "(none)"}`,
-			// A target with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
+			// A connection with no failure says nothing about one; `Failure reason: none` read as a failure at a glance.
 			help: `Last probe: ${lastProbe}${failureReason === null ? "" : ` ${GLYPH.sep} Failure reason: ${failureReason}`}${breakerText}`,
 			submenu: connectionActionsSubmenu(connection.id, options),
 			affordance: options?.connectConnection

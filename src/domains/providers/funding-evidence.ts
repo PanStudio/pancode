@@ -11,7 +11,7 @@ export const FUNDING_SIGNAL_LABELS: Record<FundingSignal, string> = {
 	"oauth-login": "stored OAuth login; billing unverified",
 };
 
-/** Read only the selected target's local route and credential state. Never refresh a login or query a provider. */
+/** Read only the selected connection's local route and credential state. Never refresh a login or query a provider. */
 export function connectionFundingEvidence(
 	connection: ConnectionDescriptor,
 	runtime = getRuntimeRegistry().get(connection.runtime),

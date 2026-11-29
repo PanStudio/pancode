@@ -4,7 +4,7 @@
  * Cross-process serialization for residency mutations. Workers run as
  * separate processes (dist/worker/entry.js), so the reconciler's in-process
  * state cannot stop a worker and the orchestrator from interleaving
- * unload/load calls against the same server. Each target gets an advisory lock
+ * unload/load calls against the same server. Each connection gets an advisory lock
  * file in the state dir, taken through the shared state-file lock, and every
  * failure mode degrades to running unlocked, because serialization is an
  * optimization and must never fail or stall a turn beyond the documented load
@@ -20,20 +20,20 @@ import { canonicalEndpointKey } from "../../domains/providers/endpoint-capacity.
 /** Total time one process waits for another's mutation before proceeding unlocked. */
 const LOCK_WAIT_MS = 120_000;
 
-function connectionLockPath(targetKey: string): string {
-	const key = canonicalEndpointKey(targetKey) ?? targetKey;
+function connectionLockPath(connectionKey: string): string {
+	const key = canonicalEndpointKey(connectionKey) ?? connectionKey;
 	return join(pancodeStatePath(), "residency-locks", key.replace(/[^a-zA-Z0-9._-]+/g, "_"));
 }
 
-/** Run `fn` while holding the per-target residency lock. `wants` is recorded so the next waiter can name what this holds it for. */
+/** Run `fn` while holding the per-connection residency lock. `wants` is recorded so the next waiter can name what this holds it for. */
 export async function withResidencyLock<T>(
-	targetKey: string,
+	connectionKey: string,
 	fn: () => Promise<T>,
 	signal?: AbortSignal,
 	watch?: { wants: string; report?: ModelAdmissionReporter | undefined },
 ): Promise<T> {
 	const report = watch?.report;
-	return withStateFileLock(connectionLockPath(targetKey), fn, {
+	return withStateFileLock(connectionLockPath(connectionKey), fn, {
 		timeoutMs: LOCK_WAIT_MS,
 		onAcquireFailure: "run-unlocked",
 		...(signal ? { signal } : {}),

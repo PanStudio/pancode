@@ -28,10 +28,10 @@ import {
 /**
  * Fold and explain once (token economy S10, R2): the one projection every economics surface reads. The read model
  * picks each counted contribution once (an attempt's settlement, or a run's settled aggregate standing in for
- * constituents it does not show); this module sums them in their units, cuts them by role, model, target and funding
+ * constituents it does not show); this module sums them in their units, cuts them by role, model, connection and funding
  * pool and period, adds each declared fee once per pool and period, and renders them. Every cut partitions the same
  * contributions, so its rows reconcile to the total; fees enter pool rows and period cash only, never a role, model or
- * target row. Nothing here prices a route (R1) or reprices history: a quantity never captured stays unknown.
+ * connection row. Nothing here prices a route (R1) or reprices history: a quantity never captured stays unknown.
  */
 
 /** Stamped on every projection; bump when a rule changes what a total means. */

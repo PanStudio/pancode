@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Everything `pancode configure` knows about building one target, with no
+ * Everything `pancode configure` knows about building one connection, with no
  * prompting in it.
  *
  * This was the middle of configure.ts. It moved out when the first-run wizard
@@ -169,7 +169,7 @@ async function buildProbeContext(
 	if (!runtime || !connection) return probeCtx;
 	const auth = openAuthStorage();
 	const authConnection = resolveAuthConnection(connection, runtime);
-	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
+	// The runtime probes read the environment for any name listed in credentialsPresent; a refused connection gets none.
 	if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 		probeCtx.credentialsPresent = new Set();
 		probeCtx.credentialRefused = true;
@@ -204,9 +204,9 @@ function catalogContextWindowFor(runtime: RuntimeDescriptor, modelId: string): n
 
 /**
  * Check the resolved model against the catalog where there is one and against
- * the target's own list where there is not. A runtime with no catalog used to
+ * the connection's own list where there is not. A runtime with no catalog used to
  * pass any string here while the same command had a live list that ruled it
- * out, so the target saved as `ok` and failed on its first
+ * out, so the connection saved as `ok` and failed on its first
  * turn. Without a catalog or any model list there is nothing to check against,
  * and the note says so rather than implying the id was verified; a list that
  * is not the live answer gets the caller's fallback note instead.
@@ -436,9 +436,9 @@ export function setWorkerProfilePointer(
 }
 
 /**
- * Whether a target that was probed successfully still has no context window to
+ * Whether a connection that was probed successfully still has no context window to
  * work from, in which case it will run against the runtime descriptor's
- * placeholder. Callers say so at the moment the target is written, because the
+ * placeholder. Callers say so at the moment the connection is written, because the
  * alternative is a plausible-looking number the operator never chose and the
  * server never claimed.
  */
@@ -499,7 +499,7 @@ export function modelSupportsThinking(
  *
  * A health check can pass while every enrichment read behind it returns
  * nothing, and reporting that as `probe ok` makes it indistinguishable from a
- * full read. That is how a target gets blessed at configure time and then
+ * full read. That is how a connection gets blessed at configure time and then
  * fails on the first turn. Naming the gap is the difference between a user who
  * knows to look now and one who finds out from a raw 404 later.
  */
@@ -582,7 +582,7 @@ export function buildDescriptor(runtime: RuntimeDescriptor, id: string, parts: D
 
 /**
  * Why `--context-tier` cannot apply to a runtime, or null when it can. The tier is a Copilot SDK session option,
- * so only a copilot-sdk target takes it.
+ * so only a copilot-sdk connection takes it.
  */
 export function contextTierProblem(
 	runtime: RuntimeDescriptor | null,
@@ -595,8 +595,8 @@ export function contextTierProblem(
 }
 
 /**
- * Sets a `--context-tier` choice on a descriptor built over an existing target. `default` removes the opt-in the
- * existing target carried, since an absent tier is the default.
+ * Sets a `--context-tier` choice on a descriptor built over an existing connection. `default` removes the opt-in the
+ * existing connection carried, since an absent tier is the default.
  */
 export function applyContextTier(descriptor: ConnectionDescriptor, tier: CopilotContextTier | undefined): void {
 	if (tier === "long_context") descriptor.contextTier = tier;
@@ -650,7 +650,7 @@ export function describeConnectionFunding(
 }
 
 /**
- * The model ids a target can be configured with, and where they came from.
+ * The model ids a connection can be configured with, and where they came from.
  * `probe` is the only source that says anything about the server in front of
  * us right now; `catalog` is static provider knowledge, and `existing` is the
  * list a previous configure recorded, which the server may no longer match.
@@ -789,7 +789,7 @@ export function preferredModelFor(
 	return curated ?? (support.modelSource === "catalog" ? undefined : inventory.models[0]);
 }
 
-/** Why a target offered no model list, in the words the screen shows. */
+/** Why a connection offered no model list, in the words the screen shows. */
 /**
  * What an operator can do about a transport failure, in place of the socket code a probe reports. A bare host is
  * read as http, so a port that speaks only TLS looks exactly like the reset below.

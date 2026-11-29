@@ -14,7 +14,7 @@ test("system exposes canonical versions and four roots; doctor cannot repair and
 	try {
 		await mkdir(join(h.home.path, "config"), { recursive: true });
 		const path = join(h.home.path, "config/settings.yaml"),
-			content = "targets: [secret-fixture-setting\n";
+			content = "connections: [secret-fixture-setting\n";
 		await writeFile(path, content);
 		const report = await json(await h.request("/api/system"), SystemReport);
 		assert.deepEqual(

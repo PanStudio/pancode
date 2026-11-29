@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The session-health taxonomy. `SessionSnapshot.health` is a bounded 32-entry strip of the five
 // facts that describe this conversation rather than a dispatched run: the context window was cut,
-// it is close to full, the loop guard stopped a turn on call volume, a target changed state, and a
+// it is close to full, the loop guard stopped a turn on call volume, a connection changed state, and a
 // dispatch scope entry did something its request did not say.
 //
 // An operator needs the newest of each, not a history, so this reduces the strip to one row per
-// live concern and one row per target. Two rules carry the weight:
+// live concern and one row per connection. Two rules carry the weight:
 //
 //  - `health.contextWarning` with `warning: null` is the CLEARING edge. It retires the banner. It
 //    must never render as the word "null", and it must not be mistaken for "no warning seen yet",
@@ -33,7 +33,7 @@ export type HealthRowKind = "contextWarning" | "compaction" | "toolBudget" | "pr
 export interface HealthRow {
 	readonly id: string;
 	readonly kind: HealthRowKind;
-	/** The target id for a provider row, the fact type for an unknown row, otherwise the kind. */
+	/** The connection id for a provider row, the fact type for an unknown row, otherwise the kind. */
 	readonly key: string;
 	readonly at: string;
 	readonly sourceSequence: number;
@@ -53,7 +53,7 @@ export interface HealthSummary {
 	readonly toolBudget: HealthRow | null;
 	/** One row per scope notice code, newest first seen, ordered by code. Each is a statement, not a state. */
 	readonly scopeNotices: readonly HealthRow[];
-	/** One row per target, newest state, ordered by target id. */
+	/** One row per connection, newest state, ordered by connection id. */
 	readonly providers: readonly HealthRow[];
 	/** One row per unrecognised fact type, newest first seen, ordered by type. */
 	readonly unknown: readonly HealthRow[];

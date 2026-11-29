@@ -5,7 +5,7 @@
  *
  * A routing decision selects an admissible execution system, not a difficulty
  * label for a prompt. The selectable object is the whole tuple of agent,
- * target, model, runtime, node, and operational composition, and the operator
+ * connection, model, runtime, node, and operational composition, and the operator
  * chooses the operating point on the cost-quality-latency frontier by naming a
  * posture.
  *
@@ -456,7 +456,7 @@ export function routeDriftGuard(candidate: RouteCandidate): RouteDriftGuard {
  *
  * - `toolSignature`. An agent that gained or lost a tool solves a different
  *   problem. Evidence from the old surface does not describe the new one.
- * - `endpointIdentityHash`. The target id is stable but the URL behind it moved,
+ * - `endpointIdentityHash`. The connection id is stable but the URL behind it moved,
  *   so the observations describe some other physical service.
  *
  * Not invalidating, because the route behaves the same:
@@ -468,7 +468,7 @@ export function routeDriftGuard(candidate: RouteCandidate): RouteDriftGuard {
  *   which is unrelated to this route. Every part of settings that does change
  *   this route's behavior is already in the capability key or in one of the two
  *   invalidating guards above, so treating the whole fingerprint as drift only
- *   discards evidence for edits to unrelated targets.
+ *   discards evidence for edits to unrelated connections.
  */
 export function routeDriftInvalidates(observed: RouteDriftGuard, current: RouteDriftGuard): boolean {
 	return (

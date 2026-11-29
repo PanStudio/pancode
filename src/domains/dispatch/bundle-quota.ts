@@ -37,7 +37,7 @@ export function createQuotaPolling(rt: DispatchRuntime) {
 
 	/**
 	 * The shared poll reading of a route's pool, made with the credential that route spends now. The quota adapter reads
-	 * the runtime's own login, so a target naming another credential has no reading, and an unknown identity on either
+	 * the runtime's own login, so a connection naming another credential has no reading, and an unknown identity on either
 	 * side matches nothing. Reads the shared cache file only, never the network.
 	 */
 	function sharedRouteQuota(

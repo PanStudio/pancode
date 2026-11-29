@@ -65,8 +65,8 @@ skills:
   # ── meta ──
   - name: credentials
     path: meta/credentials
-    version: 0.2.3
-    sha256: 7e9a01e6514405506884cd2fa191a4a7139c3124126da52ee8f53ff0929d2cd3
+    version: 0.2.4
+    sha256: 9bd58366e411ab2269c68e889f8ff16e883b5015def7e574fa827d82da342e89
   - name: extension-authoring
     path: meta/extension-authoring
     version: 0.1.10
@@ -132,8 +132,8 @@ skills:
   # ── workflow ──
   - name: design-council
     path: workflow/design-council
-    version: 0.6.6
-    sha256: ab5220b8083b0e9f7b7b6772f04adb144fe43cb1fd3d8161a977bfc7ec06ed9e
+    version: 0.6.7
+    sha256: d6c1360a22d56a71303c432edffe57329484e3f3bca141152e2af6f5c64fd45e
   - name: plan-interview
     path: workflow/plan-interview
     version: 0.5.7

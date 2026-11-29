@@ -506,7 +506,7 @@ function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, sc
 }
 
 /**
- * Turn the node's probe output into per-target facts. Anything the node did
+ * Turn the node's probe output into per-connection facts. Anything the node did
  * not answer stays `unknown`: an absent line is missing evidence, and reading
  * it as a negative would let one flaky probe permanently condemn a route.
  */
