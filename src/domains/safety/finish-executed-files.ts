@@ -191,7 +191,7 @@ function packageScriptManifest(words: ReadonlyArray<string>, from: number, direc
 export function executedFiles(command: string, cwd: unknown, root: string): string[] {
 	let directory = resolve(root, typeof cwd === "string" ? cwd : ".");
 	const files: string[] = [];
-	for (const segment of splitSegments(scanShellLike(command))) {
+	for (const segment of splitSegments(scanShellLike(command, true))) {
 		const words = shellCommandWords(segment)
 			.filter((token) => !token.substitutions?.length && !token.homeRelative && !/[$`]/u.test(token.value))
 			.map((token) => token.value);

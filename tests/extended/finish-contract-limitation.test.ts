@@ -695,6 +695,9 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(ranAfter("package.json", "npm install"), false);
 		strictEqual(ranAfter(notebook, `jupyter nbconvert --to html ${notebook}`), false);
 		strictEqual(ranAfter(notebook, `papermill other.ipynb ${notebook}`), false);
+		// A here-document is data to the program it feeds, so a path in its body runs only when a shell reads it.
+		strictEqual(ranAfter("src/clean.py", `python3 - <<'PY'\nprint(open("src/clean.py").read())\nPY`), false);
+		strictEqual(ranAfter("src/clean.py", "bash <<'SH'\npython3 src/clean.py\nSH"), true);
 	});
 
 	it("credits a declared check the model ran whole through the shell after its last edit, and nothing looser", (t) => {
