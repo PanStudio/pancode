@@ -18,6 +18,7 @@ import {
 	openCwdFallbackOverlay,
 } from "../../src/interactive/overlays/cwd-fallback.js";
 import { buildMessagePickerRows } from "../../src/interactive/overlays/message-picker.js";
+import { TreeOverlayView } from "../../src/interactive/overlays/tree-selector.js";
 import type { SlashCommandContext } from "../../src/session-control/slash-command-types.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../../src/session-control/slash-dispatch.js";
@@ -340,6 +341,12 @@ describe("/fork session isolation", () => {
 		strictEqual(bound?.cwd, process.cwd());
 		strictEqual(bound?.workspace?.cwd, process.cwd());
 		strictEqual(footerCwds.at(-1), process.cwd(), "the footer redraws from the bound workspace");
+		const tree = session.tree();
+		strictEqual(tree.meta.cwd, process.cwd(), "/tree snapshot presents the bound working directory");
+		const treeView = new TreeOverlayView({ session, cwd: process.cwd(), onSwitchTurn() {}, onClose() {} }, tree);
+		treeView.handleInput("p");
+		const filteredTree = stripTerminalSequences(treeView.render(88).join("\n"));
+		match(filteredTree, /t1/u, "/tree current-cwd filter keeps the continued session's turns");
 		ok(
 			session.history().some((meta) => meta.id === here.id),
 			"/resume lists this directory's sessions",
