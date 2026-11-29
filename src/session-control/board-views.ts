@@ -8,6 +8,7 @@
 
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
+import { boardFactViews } from "../domains/board-facts/index.js";
 import { pluginBoardViewSources } from "../domains/plugins/index.js";
 import { TOOL_PLANES } from "../tools/policy.js";
 import type { ArtifactProvider, ViewArtifact } from "./view-artifacts.js";
@@ -19,7 +20,10 @@ export interface BoardViewContext {
 }
 
 export function boardViewSources(context: BoardViewContext): BoardViewSource[] {
-	return pluginBoardViewSources({ cwd: context.cwd });
+	return [
+		...boardFactViews({ cwd: context.cwd, sessionId: context.sessionId }),
+		...pluginBoardViewSources({ cwd: context.cwd }),
+	];
 }
 
 /**
