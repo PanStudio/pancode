@@ -42,7 +42,7 @@ export function openProjectTrustOverlay(
 		markerId: "project-trust",
 		title: "Project configuration",
 		unit: "rows",
-		status: () => `This repository has its own PanCode configuration. It applies only after you trust it.`,
+		status: () => `This project has its own PanCode configuration. It applies only after you trust it.`,
 		items: [
 			...surfaces,
 			{ id: TRUST, label: "Trust all and restart", group: "Decide", searchGroup: false },
