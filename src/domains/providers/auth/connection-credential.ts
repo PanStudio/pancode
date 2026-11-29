@@ -3,7 +3,7 @@
 import type { ConnectionDescriptor } from "../types/connection-descriptor.js";
 import { connectionCredentialKey, connectionRequiresAuth, envKeyCopyRef, type RuntimeAuthMetadata } from "./storage.js";
 
-/** What removing a target does to the credential it read. */
+/** What removing a connection does to the credential it read. */
 export type ConnectionCredentialPlan =
 	| { action: "remove"; key: string }
 	| { action: "keep"; key: string; owner: { runtime: string } | { connections: ReadonlyArray<string> } };
@@ -37,7 +37,7 @@ function keyVariableOf(connection: ConnectionDescriptor): string | null {
 	return connection.auth?.apiKeyEnvVar?.trim() || null;
 }
 
-/** The desktop app's stored copy of the key variable the target names (`env:<VAR>`), while no other target names it. */
+/** The desktop app's stored copy of the key variable the connection names (`env:<VAR>`), while no other connection names it. */
 function envCopyPlan(
 	removed: ConnectionDescriptor,
 	remaining: ReadonlyArray<ConnectionDescriptor>,
@@ -53,10 +53,10 @@ function envCopyPlan(
 }
 
 /**
- * The credentials a removed target owned go with it: the entry under its own
+ * The credentials a removed connection owned go with it: the entry under its own
  * key ref or profile, and the stored copy of the key variable it names. A
- * runtime's own entry, or one another target still reads, stays, so removing
- * one target never signs out the runtime or a sibling.
+ * runtime's own entry, or one another connection still reads, stays, so removing
+ * one connection never signs out the runtime or a sibling.
  */
 export function planConnectionCredentialRemoval(
 	removed: ConnectionDescriptor,

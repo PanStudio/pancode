@@ -35,7 +35,7 @@ export async function dispatchCouncilThroughRegistry(
 	if (verdict.kind === "blocked") return { status: "blocked", reason: verdict.reason };
 	if (verdict.kind === "not_visible") return { status: "error", message: verdict.reason };
 	const tally = voteTally(verdict.result.details);
-	// A seat skipped because its target was down is named beside the outcome, never counted as a failed answer (FX-20).
+	// A seat skipped because its connection was down is named beside the outcome, never counted as a failed answer (FX-20).
 	const skipped = councilSkippedSeats(verdict.result.details);
 	const extra = { ...(tally !== undefined ? { tally } : {}), ...(skipped !== undefined ? { skipped } : {}) };
 	const partial = councilShortfall(verdict.result.details);

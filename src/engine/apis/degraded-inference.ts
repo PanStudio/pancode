@@ -9,7 +9,7 @@
  * indication that anything was wrong. This watchdog turns that silence into a
  * notice: once a prediction has run past a grace period, a sustained token rate
  * below the floor is reported once per turn, along with what is resident on the
- * target so the cause is visible in the same line.
+ * connection so the cause is visible in the same line.
  *
  * The watchdog observes; it never cancels a turn. A slow model is still a
  * working model, and the operator decides whether to abort.
@@ -119,7 +119,7 @@ export interface WatchDegradedInferenceOptions {
 	runtimeId: string;
 	model: string;
 	signal?: AbortSignal;
-	/** Lists what is resident on the target when the notice fires. */
+	/** Lists what is resident on the connection when the notice fires. */
 	listResident?: () => Promise<ResidentModelInfo[]>;
 	timing?: DegradedInferenceTiming;
 }

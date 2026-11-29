@@ -58,7 +58,7 @@ export interface MemoryPromptReaderOptions {
  * Single-entry immutable text cache. A new prepared operator attempt rereads the
  * store; ordinary external edits become visible at the next attempt. Within an
  * attempt/its admitted continuations, selection is frozen, except authority
- * changes (session/branch, data root, canonical repo, actual target/runtime/model).
+ * changes (session/branch, data root, canonical repo, actual connection/runtime/model).
  * Calls without a prepared turn (boot/reset prewarm) read each time. Later
  * prewarm can reuse the preceding snapshot; a fresh attempt always rereads.
  */

@@ -133,7 +133,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			const runtime = shared.state.runtime;
 			const model = runtime?.agent.state.model as { baseUrl?: unknown } | undefined;
 			const baseUrl = typeof model?.baseUrl === "string" ? model.baseUrl : null;
-			if (payload.targetKey !== residencyConnectionKey(runtime?.runtimeId ?? "", baseUrl)) return;
+			if (payload.connectionKey !== residencyConnectionKey(runtime?.runtimeId ?? "", baseUrl)) return;
 			noteColdReason("residency");
 		}) ?? null,
 		// A memory step on another endpoint disturbs nothing here, so the stamp is
@@ -167,7 +167,7 @@ export function createTurnContextCache(shared: TurnContextScope) {
 			// Cache-disturbance honesty (T3.3): consume disturbances since
 			// the last settled run. Only single-slot local backends lose their
 			// prefix cache to interleaved work, so residency, dispatch, and
-			// compaction stamp only on local-native targets. Prefix-byte and
+			// compaction stamp only on local-native connections. Prefix-byte and
 			// reasoning changes stamp every tier (#423; see stampsOnTier).
 			shared.runExpectedColdReasons = [];
 			shared.nextAssistantColdReasons = [];

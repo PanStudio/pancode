@@ -71,7 +71,7 @@ export async function listClaudeSdkModels(connection: ConnectionDescriptor, ctx:
 	return listing.listClaudeSdkModels(connection, ctx);
 }
 
-/** Copilot model discovery loads the optional SDK only when a copilot-sdk target is probed. */
+/** Copilot model discovery loads the optional SDK only when a copilot-sdk connection is probed. */
 export async function listCopilotSdkModels() {
 	const client = await import("./copilot/client.js");
 	return client.listCopilotModels();

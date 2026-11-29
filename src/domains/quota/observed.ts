@@ -86,7 +86,7 @@ export function onAnthropicQuotaChange(listener: (connectionId: string, snapshot
 	};
 }
 
-/** #423: scope inference quota to the target and sanitized account, independently of sibling CLI logins. */
+/** #423: scope inference quota to the connection and sanitized account, independently of sibling CLI logins. */
 export function noteAnthropicStreamQuota(
 	connectionId: string,
 	observation: AnthropicResponseObservation,
@@ -98,7 +98,7 @@ export function noteAnthropicStreamQuota(
 	const snapshot = withAnthropicEvidence(parsed, observation.accountScope);
 	const key = JSON.stringify(["anthropic-stream", connectionId, authProfile, observation.accountScope]);
 	const previous = observed.get(key);
-	const previousTarget = observed.get(anthropicConnections.get(connectionId)?.key ?? "");
+	const previousConnection = observed.get(anthropicConnections.get(connectionId)?.key ?? "");
 	if (previous !== undefined && previous.storedAtMs > storedAtMs) return;
 	observed.set(key, {
 		snapshot,
@@ -109,9 +109,9 @@ export function noteAnthropicStreamQuota(
 				? storedAtMs + Math.max(1, observation.retryAfterSeconds ?? STREAM_QUOTA_TTL_MS / 1000) * 1000
 				: null,
 	});
-	if (previousTarget !== undefined && previousTarget.storedAtMs > storedAtMs) return;
+	if (previousConnection !== undefined && previousConnection.storedAtMs > storedAtMs) return;
 	anthropicConnections.set(connectionId, { key, authProfile });
-	if (previousTarget?.snapshot?.rateLimit?.status === snapshot.rateLimit?.status) return;
+	if (previousConnection?.snapshot?.rateLimit?.status === snapshot.rateLimit?.status) return;
 	for (const listener of anthropicListeners) {
 		try {
 			listener(connectionId, snapshot);
@@ -209,7 +209,7 @@ export function codexStreamSnapshot(observation: CodexQuotaObservation): UsageSn
 	};
 }
 
-/** OAI-1 / #423: keep sibling CLI reads and other target/account observations separate. */
+/** OAI-1 / #423: keep sibling CLI reads and other connection/account observations separate. */
 export function noteCodexStreamQuota(connectionId: string, observation: CodexQuotaObservation): void {
 	const key = codexKey(connectionId, observation.accountScope);
 	const snapshot = codexStreamSnapshot(observation);

@@ -101,7 +101,7 @@ async function warmWorkerConnection(
 	});
 }
 
-/** Post-paint, bounded work. No model requests unless the target explicitly opts in. */
+/** Post-paint, bounded work. No model requests unless the connection explicitly opts in. */
 export async function prepareWorkerConnections(input: StartupPreparation): Promise<void> {
 	const { settings, providers, signal, isBusy } = input;
 	if (signal.aborted || isBusy()) return;

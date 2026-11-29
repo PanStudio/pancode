@@ -59,7 +59,7 @@ export function withoutDelegationStandInModel(req: DispatchRequest, agentId: str
 /**
  * Where the worker process ran when no fleet placement chose a node. This is the
  * worker's own host, never the host serving the model: a run against a remote
- * target from this machine is still a local node. Emitted on every run so a
+ * connection from this machine is still a local node. Emitted on every run so a
  * receipt has one node shape, rather than carrying the block only on the paths
  * that happened to have a placement object.
  */
@@ -174,7 +174,7 @@ export async function awaitEventDrain(drained: Promise<void>, graceMs = DISPATCH
  */
 export class RetryRoutesRefusedError extends Error {}
 
-/** One refused alternate in words: a down target says so, anything else keeps admission's reason. */
+/** One refused alternate in words: a down connection says so, anything else keeps admission's reason. */
 export function routeRefusalWords(connectionId: string, error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error);
 	const reason = message

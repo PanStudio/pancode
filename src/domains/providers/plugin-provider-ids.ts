@@ -5,7 +5,7 @@
  * maps a well-known provider id to its variable (`xai` to `XAI_API_KEY`) is
  * for PanCode's own runtimes only: a plugin that names itself after a provider it
  * does not represent must not receive that provider's key. A plugin still gets
- * the variable it declares in `credentialsEnvVar` or a target's `apiKeyEnvVar`.
+ * the variable it declares in `credentialsEnvVar` or a connection's `apiKeyEnvVar`.
  */
 const pluginProviderIds = new Set<string>();
 

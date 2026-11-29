@@ -174,7 +174,7 @@ export function settingsPathLabel(path: string): string {
 	return last.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (letter) => letter.toUpperCase());
 }
 
-/** The two action rows under the connections table: Add a target and Connect by URL. */
+/** The two action rows under the connections table: Add a connection and Connect by URL. */
 function isConnectionsCta(item: SettingsCenterItem): boolean {
 	return item.id === "connections.add-cta" || item.id === "connections.url-cta";
 }
@@ -328,7 +328,7 @@ export function settingsLabelWidth(
 }
 
 /**
- * A value that names a target or model keeps its tail when it must shorten;
+ * A value that names a connection or model keeps its tail when it must shorten;
  * the suffix is what tells two builds apart. A prose value on the same path
  * (`Connection default`) has spaces and is cut at its end like any sentence.
  */
@@ -424,7 +424,7 @@ export function renderSettingRow(
 }
 
 /**
- * The Connections table: one row per target with its health first, so the
+ * The Connections table: one row per connection with its health first, so the
  * column that says whether the connection works is the one that survives the
  * narrowest lane. Lower-priority columns drop whole, never a cell at a time.
  * Returns the table's lines and, for the windowing caller, which line each
@@ -470,7 +470,7 @@ export function renderConnectionTable(
 	);
 	const lines: string[] = [];
 	const starts: number[] = [];
-	let targetIndex = 0;
+	let connectionIndex = 0;
 	for (const item of items) {
 		starts.push(lines.length);
 		if (item.id === "connections") {
@@ -479,8 +479,8 @@ export function renderConnectionTable(
 			continue;
 		}
 		if (item.connectionConsole) {
-			const line = table[2 + targetIndex];
-			targetIndex += 1;
+			const line = table[2 + connectionIndex];
+			connectionIndex += 1;
 			if (line !== undefined) lines.push(line);
 			continue;
 		}

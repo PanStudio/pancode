@@ -80,7 +80,7 @@ export async function startBootSession(input: BootSessionInput) {
 	};
 	/**
 	 * Block reason when the session's restricted context may not reach a
-	 * configured target as it is configured now, or null. The live target
+	 * configured connection as it is configured now, or null. The live connection
 	 * descriptor is read at every request, so a URL changed behind the id is
 	 * judged on what it is now.
 	 */

@@ -6,7 +6,7 @@ import type { Fact } from "../../core/telemetry/fact.js";
 import { renderFact } from "../../core/telemetry/render.js";
 
 type QuotaReading = Extract<TelemetryRecord, { k: "quota.read" }>["data"];
-/** Match observed account keys: streamed Codex readings are per target, polls read the credential adapter (#434). */
+/** Match observed account keys: streamed Codex readings are per connection, polls read the credential adapter (#434). */
 export const quotaAccount = (reading: QuotaReading): string =>
 	reading.provider === "codex" && reading.source !== "poll" ? `codex:${reading.connectionId}` : reading.provider;
 
@@ -124,7 +124,7 @@ export interface AccountQuota {
  * Each account's newest journaled reading and the window consumption between it and the reading before it (#434
  * §12.5, C2). Consumption is estimated, never measured: other devices draw from the same shared window, so the delta
  * is the account's, not this host's. A window whose reset moved, or whose share fell, restarted between the two
- * readings and has no delta. Readings from two different provider accounts on one target are never compared; the
+ * readings and has no delta. Readings from two different provider accounts on one connection are never compared; the
  * delta is taken against the newest earlier reading of the same pool whose account is the same or unstated, so a
  * login switch under one provider never joins the two pools.
  */

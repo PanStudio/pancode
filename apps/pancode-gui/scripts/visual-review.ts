@@ -7,7 +7,7 @@
 //   pnpm run visual --client <scratch>/client-build/ --out <scratch>/shots/after --only conv,fleet,steer --route
 //   pnpm run visual --serve    # then `pnpm dev:client` and open the printed http://127.0.0.1:4318/#ticket=… link
 //
-// `--route` makes the fixture advertise safe settings and a healthy target, so the composer shows a
+// `--route` makes the fixture advertise safe settings and a healthy connection, so the composer shows a
 // reported model. Prompts containing [approval], [fleet] and [stream] reach those fixture turns.
 
 import { mkdir } from "node:fs/promises";

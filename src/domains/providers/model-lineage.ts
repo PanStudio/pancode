@@ -98,7 +98,7 @@ export function secondOpinionIndependence(
 export interface SecondOpinionCandidate {
 	connection: string;
 	model: string;
-	/** Probe health; a `down` or unavailable target is never chosen. */
+	/** Probe health; a `down` or unavailable connection is never chosen. */
 	health: ConnectionHealthStatus;
 	available: boolean;
 }
@@ -112,9 +112,9 @@ export interface SecondOpinionRoute {
 
 /**
  * The route a second opinion should take: a reachable model whose family
- * differs from the main model's. A healthy target is preferred over one whose
- * health is unknown or degraded, and another target over another model on the
- * main target, so the advisor shares as little with the main model as the
+ * differs from the main model's. A healthy connection is preferred over one whose
+ * health is unknown or degraded, and another connection over another model on the
+ * main connection, so the advisor shares as little with the main model as the
  * configuration allows. Null when the main model's family is unknown (nothing
  * to differ from) or when every reachable model shares it.
  */

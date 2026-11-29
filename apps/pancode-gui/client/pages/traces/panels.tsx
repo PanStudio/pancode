@@ -115,7 +115,7 @@ export function CallWaterfall({
 }
 /**
  * The run's spend from its journal (#434 §11.3): tokens by kind, cost and model calls, then the same spend by the
- * model each call settled on, since a run's fallback targets are the one grouping it has. Every figure opens its
+ * model each call settled on, since a run's fallback connections are the one grouping it has. Every figure opens its
  * explanation; nothing here adds one to another.
  */
 export function SpendPanel({

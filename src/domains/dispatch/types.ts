@@ -1008,7 +1008,7 @@ export interface RunHostVerification {
 export interface RunResultCostCap {
 	/** Priced spend the run could add, in US dollars. */
 	maxUsd: number;
-	/** Routes in use at the start whose cost is unknown, as `target/model`; the cap does not bound them. */
+	/** Routes in use at the start whose cost is unknown, as `connection/model`; the cap does not bound them. */
 	unpricedRoutes: string[];
 }
 
@@ -1088,7 +1088,7 @@ export interface RunResult {
 	upstreamResponses?: RunResultUpstreamResponse[];
 	/** Bounded final/partial assistant output; absent when none was captured. */
 	output?: RunResultOutput;
-	/** External CLI observation, distinct from PanCode's target-pricing estimate. */
+	/** External CLI observation, distinct from PanCode's connection-pricing estimate. */
 	externalTelemetry?: {
 		tokenUsage: "provider-reported" | "missing" | "unverified";
 		cost: "provider-reported" | "peer-estimated" | "missing" | "unverified";
@@ -1175,7 +1175,7 @@ export interface RunResult {
 	 */
 	costCap?: RunResultCostCap;
 	reproducibility?: RunResultReproducibility;
-	/** Effective target/runtime/model/thinking/capability decision for this run. */
+	/** Effective connection/runtime/model/thinking/capability decision for this run. */
 	runtimeResolution?: RuntimeConnectionSnapshot;
 	delegation?: RunResultDelegation;
 	/** Passing validation claims measured against executed commands; absent when none were claimed. */

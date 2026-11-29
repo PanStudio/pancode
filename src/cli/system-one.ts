@@ -123,7 +123,7 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 			options?: { signal?: AbortSignal },
 		) => auth.resolveForConnection(resolveAuthConnection(connection, runtime), options ?? {}),
 	};
-	// A subscription target has no chat wire, so a check reaches it the way a session's engine does.
+	// A subscription connection has no chat wire, so a check reaches it the way a session's engine does.
 	const oneShot: OneShotPort = async (request) => {
 		const connection = getConnection(request.connectionId);
 		const runtime = connection === null ? null : getRuntime(connection.runtime);
@@ -140,7 +140,7 @@ async function offlineSystemOneDeps(live: Readonly<PancodeSettings>) {
 			thinkingLevel: "off",
 			signal: request.signal,
 			runtimeId: runtime.id,
-			...(await resolveSideCallAuth(authPort as never, connection, runtime, "pancode-local-target", request.signal)),
+			...(await resolveSideCallAuth(authPort as never, connection, runtime, "pancode-local-connection", request.signal)),
 		});
 		if (result.aborted) throw new Error("the one-shot round was aborted");
 		return {

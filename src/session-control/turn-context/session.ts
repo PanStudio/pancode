@@ -195,7 +195,7 @@ export function createTurnContextSession(shared: TurnContextScope) {
 	 * reads it but without building an agent. Before the first turn of a
 	 * process, /resume included, state.runtime is null, and the ledger and the
 	 * footer meter said `context window unknown · 0 tokens` until a turn ran
-	 * (issue #189). Null when no target is configured or it does not resolve,
+	 * (issue #189). Null when no connection is configured or it does not resolve,
 	 * and the overlay's "unknown" is then true.
 	 */
 	/**

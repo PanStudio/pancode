@@ -165,11 +165,11 @@ export interface ProviderFailureRoute {
 	stage?: string;
 	errorClass?: string;
 	partialReply?: boolean;
-	/** The call carried no credential: the target declares none, so the endpoint got PanCode's local placeholder key. */
+	/** The call carried no credential: the connection declares none, so the endpoint got PanCode's local placeholder key. */
 	noCredential?: boolean;
-	/** The project settings file whose targets list declares the target; `pancode configure` cannot change that entry. */
+	/** The project settings file whose connections list declares the connection; `pancode configure` cannot change that entry. */
 	projectFile?: string;
-	/** The target's runtime reads no key, so no setting on this target gives it a credential. */
+	/** The connection's runtime reads no key, so no setting on this connection gives it a credential. */
 	keyless?: boolean;
 }
 

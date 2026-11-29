@@ -98,7 +98,7 @@ function renderUnknown(reason: Extract<Fact<unknown>, { kind: "unknown" }>["reas
  * estimates say so (L5); a sum nobody priced has no claim and reads as not measured, never `$0.00`.
  */
 /**
- * A free amount names the rule that made it free. Only `local-native` renders `$0.00 local`; a target that declared
+ * A free amount names the rule that made it free. Only `local-native` renders `$0.00 local`; a connection that declared
  * itself free or declared all-zero rates may be a cloud endpoint. `$0.00 free (mixed)` renders only when the parts
  * carry two or more different recorded rules; a free amount without a recorded rule renders `$0.00 free`, never
  * `$0.00 local`.
@@ -252,7 +252,7 @@ export function renderCompactCount(fact: Fact<number> | FactSum): string {
 }
 
 /**
- * A folded USD sum; `free` is true when every priced call was a free target's measured zero, `freeRule` is the rule
+ * A folded USD sum; `free` is true when every priced call was a free connection's measured zero, `freeRule` is the rule
  * they all agree on, and `freeRuleMixed` is true only when two or more different recorded rules appeared.
  */
 export function renderUsdSum(sum: FactSum, free: boolean, freeRule?: FreeRule, freeRuleMixed?: boolean): string {

@@ -217,7 +217,7 @@ export async function runCouncil(
 	let boardCloseOutcome: "succeeded" | "failed" | "canceled" | "partial" = "failed";
 	const runs: CompletedRun[] = [];
 	const memberRuns: CompletedRun[] = [];
-	// Every seat of every round in roster order; a seat whose target is down has no run (FL-4).
+	// Every seat of every round in roster order; a seat whose connection is down has no run (FL-4).
 	const seats: Array<{ label: string; round: number; run: CompletedRun | null }> = [];
 	const down = new Map<string, string>((council.downSeats ?? []).map((seat) => [seat.label, seat.reason]));
 	let prior = new Map<string, CompletedRun>();
@@ -382,7 +382,7 @@ export async function runCouncil(
 							await runMember(withResolvedPlanTaskPin(request, pinned, { pinTask: false, pinBriefing: false }), peerBriefing),
 						] as const;
 					} catch (error) {
-						// Admission refused this seat's target as down: it sits as a failed seat, not a refused council.
+						// Admission refused this seat's connection as down: it sits as a failed seat, not a refused council.
 						const reason = councilSeatDownReason(error);
 						if (reason === null) throw error;
 						down.set(member.label, reason);
@@ -594,7 +594,7 @@ export function councilResult(deps: DispatchToolDeps, outcome: Awaited<ReturnTyp
 	};
 	const finalRound = Math.max(...outcome.report.members.map((member) => member.round));
 	const timedOut = new Set(outcome.report.partial?.timedOut ?? []);
-	// A seat whose target was down never ran: it is named above but counts neither as an answer nor as a failure (FX-20).
+	// A seat whose connection was down never ran: it is named above but counts neither as an answer nor as a failure (FX-20).
 	const finals = outcome.report.members.filter((member) => member.round === finalRound && !isCouncilSeatNotRun(member));
 	if (timedOut.size > 0) {
 		sections.unshift(

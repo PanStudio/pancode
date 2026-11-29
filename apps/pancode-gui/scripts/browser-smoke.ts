@@ -60,7 +60,7 @@ const h = await harness(
 		scenario: "markdown",
 		origin: () => origin,
 		clientDir: values.client,
-		// The real runtime always reports its safe settings and targets, so the smoke does too.
+		// The real runtime always reports its safe settings and connections, so the smoke does too.
 		env: { PANCODE_WEB_FIXTURE_ROUTE: "1", PANCODE_WEB_FIXTURE_TELEMETRY: telemetryFile },
 	},
 );

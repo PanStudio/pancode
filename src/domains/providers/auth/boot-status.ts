@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Read-only credential presence check for the pre-TUI target preflight. */
+/** Read-only credential presence check for the pre-TUI connection preflight. */
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +47,7 @@ export interface BootAuthStatus {
 	providerId: string;
 	required: boolean;
 	available: boolean;
-	/** Why a project's redeclaration of this credentialed user target withholds every credential, naming its file. */
+	/** Why a project's redeclaration of this credentialed user connection withholds every credential, naming its file. */
 	redeclared?: string;
 }
 

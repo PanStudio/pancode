@@ -223,7 +223,7 @@ function typedTriageVerdicts(picks: ReadonlyArray<TriagePick>, probabilities: bo
 	}));
 }
 
-/** A bound route takes the round unless the operator named a triage target, which keeps the side model. */
+/** A bound route takes the round unless the operator named a triage connection, which keeps the side model. */
 function typedTriageRoute(
 	triage: Pick<SteeringTriageSettings, "connection">,
 	systemOne: TriageSystemOne | undefined,

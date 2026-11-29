@@ -15,7 +15,7 @@ export interface ConfigureWizardHost {
 	cancelled(): boolean;
 	readonly signal: AbortSignal;
 	dismissPrompt(): void;
-	/** Called only after the shared wizard commits the target settings. */
+	/** Called only after the shared wizard commits the connection settings. */
 	onConnectionSaved?(): void;
 	/** What the wizard is waiting on with no prompt up, in words; null drops back to the host's own wait row. */
 	waiting?(label: string | null): void;
@@ -41,7 +41,7 @@ export type HostedConnectionOptions =
 	  }
 	| { mode: "edit"; connection: ConnectionDescriptor };
 
-/** Loaded on target setup so the instant shell never evaluates wizard code. */
+/** Loaded on connection setup so the instant shell never evaluates wizard code. */
 export async function runHostedConnectionWizard(
 	host: ConfigureWizardHost,
 	options: HostedConnectionOptions,

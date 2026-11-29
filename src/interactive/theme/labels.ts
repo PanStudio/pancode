@@ -166,16 +166,16 @@ function fitModelTokenSuffix(value: string, width: number): string {
 }
 
 export interface ConnectionLabelOptions {
-	/** Separator between the target id and the model. The narrow rail omits the spaces. */
+	/** Separator between the connection id and the model. The narrow rail omits the spaces. */
 	separator?: string;
 	/** Off for surfaces with room for the whole wire id. */
 	abbreviate?: boolean;
-	/** Fit raw target/model fields once, preserving family and suffix before placement. */
+	/** Fit raw connection/model fields once, preserving family and suffix before placement. */
 	width?: number;
 }
 
 /**
- * The chat target as one label, with one spelling for the state where there
+ * The chat connection as one label, with one spelling for the state where there
  * isn't one.
  *
  * Five surfaces answered the same question five different ways: the banner read
@@ -184,7 +184,7 @@ export interface ConnectionLabelOptions {
  * `(no model)`. A user comparing them is checking whether PanCode knows what it is
  * talking to, and four spellings read as four states.
  *
- * A target with no model and a model with no target are distinct from having
+ * A connection with no model and a model with no connection are distinct from having
  * neither, so each says which half is missing rather than collapsing to the
  * same phrase. The settings overlay keeps `(unset)`, which labels an empty
  * editable field rather than reporting status.

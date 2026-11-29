@@ -133,7 +133,7 @@
 	font-size: var(--text-meta);
 	overflow-wrap: anywhere;
 }
-/* "Check <target> again" sits inside the catalog's sentence, so it is a quiet inline action. */
+/* "Check <connection> again" sits inside the catalog's sentence, so it is a quiet inline action. */
 .setting-control__check {
 	min-height: 0;
 	padding: 0;

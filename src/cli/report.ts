@@ -383,7 +383,7 @@ async function identityFor(io: Io): Promise<LocalIdentity> {
 			const { readSettings } = await import("../core/config.js");
 			settings = { connections: readSettings().connections };
 		} catch {
-			// Unreadable settings mask no target names; every other identity value still applies.
+			// Unreadable settings mask no connection names; every other identity value still applies.
 			settings = {};
 		}
 	}

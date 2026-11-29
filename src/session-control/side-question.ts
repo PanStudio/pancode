@@ -156,7 +156,7 @@ interface OutOfTurnRoundInput extends Omit<SideQuestionInput, "question"> {
 	 * Bind the answer to a JSON schema on the wire, where the runtime takes one.
 	 *
 	 * A round that asked for a schema in prose and bound nothing is what made
-	 * `/handoff` refuse on local targets: the model answered with prose around
+	 * `/handoff` refuse on local connections: the model answered with prose around
 	 * the object, or with no object at all, and the parser had nothing to work
 	 * with (issue #223). Absent, or on a runtime with no dialect, the request
 	 * goes out exactly as before and the prompt-level instruction carries it.
@@ -201,9 +201,9 @@ export interface OutOfTurnRoute {
 	reportedModel?: string;
 }
 
-/** `target/model`, plus the provider's own claim when it names a different model than was asked for. */
+/** `connection/model`, plus the provider's own claim when it names a different model than was asked for. */
 export function outOfTurnRouteLabel(route: OutOfTurnRoute): string {
-	// A gateway's model id often already starts with the target, and naming it twice says nothing more.
+	// A gateway's model id often already starts with the connection, and naming it twice says nothing more.
 	const asked = route.wireModelId.startsWith(`${route.connectionId}/`)
 		? route.wireModelId
 		: `${route.connectionId}/${route.wireModelId}`;
@@ -417,7 +417,7 @@ async function runOutOfTurnAttempt(input: OutOfTurnRoundInput, scope: CallScope)
 		// server that refuses the constrained request answers with the same 400
 		// the worker seam already recognizes, and the round is worth more
 		// unconstrained than not at all. Anything else is a real failure and
-		// rejects, so a broken target still costs exactly one round.
+		// rejects, so a broken connection still costs exactly one round.
 		if (input.signal?.aborted === true) throw error;
 		if (!isResponseSchemaRejection(error instanceof Error ? error.message : String(error))) throw error;
 		return runRound(input, null, scope);

@@ -640,10 +640,9 @@ export function unknownDispatchFieldRefusal(
 	const known = canonicalFields;
 	const unknown = Object.keys(args).filter((key) => !known.has(key));
 	if (unknown.length === 0) return null;
-	const renamed = unknown.includes("target") && known.has("connection") ? " target is now connection." : "";
 	return [
 		`dispatch: unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; nothing was dispatched.`,
-		` Every dispatch field is a top-level argument, never wrapped in another object.${renamed}`,
+		" Every dispatch field is a top-level argument, never wrapped in another object.",
 		` Fields: ${Object.keys(buildDispatchParameters(composition).properties).join(", ")}`,
 	].join("");
 }

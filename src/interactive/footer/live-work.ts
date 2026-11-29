@@ -24,7 +24,7 @@ import type { CompactionRailFacts } from "./widgets.js";
 export interface LiveWorkFacts {
 	/** The name the composer rail gives the main agent. */
 	actor: string;
-	/** The target the main turn's requests go to, by its configured name, which the rail names too. */
+	/** The connection the main turn's requests go to, by its configured name, which the rail names too. */
 	connection?: string;
 	status: AgentStatus;
 	/** The running compaction's stage and start, which the rail reads too; null or absent when none runs. */

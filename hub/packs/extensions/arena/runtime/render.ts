@@ -75,7 +75,7 @@ export function renderCompactCount(sum: FactSum): string {
 	return sum.coverage.measured + sum.coverage.estimated === 0 ? "?" : `≥${known} +?`;
 }
 
-/** A folded USD sum; `free` is true when every priced call was a free target's measured zero. */
+/** A folded USD sum; `free` is true when every priced call was a free connection's measured zero. */
 export function renderUsdSum(sum: FactSum, free: boolean, freeRule?: FreeRule, freeRuleMixed?: boolean): string {
 	if (allAbsent(sum)) return "n/a";
 	if (contributions(sum) === 0) return NOT_MEASURED;

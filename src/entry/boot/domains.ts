@@ -206,7 +206,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 						}),
 					]
 				: []),
-			// Dispatch resolves worker targets through the session's effective
+			// Dispatch resolves worker connections through the session's effective
 			// settings view once it exists (wired in orchestrator.ts after the config
 			// contract loads); until then it falls back to the shared snapshot.
 			createDispatchDomainModule({

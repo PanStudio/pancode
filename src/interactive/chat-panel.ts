@@ -94,7 +94,7 @@ export interface ChatPanel extends Component {
 	 */
 	appendReplayBlock(renderBlock: ReplayBlockRenderer, isLive?: () => boolean): void;
 	applyEvent(event: ChatLoopEvent): void;
-	/** The target a replay's next messages ran on, from the ledger's own route changes. */
+	/** The connection a replay's next messages ran on, from the ledger's own route changes. */
 	replayRoute?(connectionId: string | null): void;
 	/** Mark a just-rehydrated tool segment so its mutation diff remains plain. */
 	markToolReplayed?(toolCallId: string): void;
@@ -131,7 +131,7 @@ export interface ChatPanelOptions {
 	getTerminalRows?: () => number;
 	/** When the operator asked the running turn to stop, on the panel's clock; null while no stop is pending. */
 	getStopRequestedAt?: () => number | null;
-	/** The target the running turn was sent to, which the wire protocol on its messages does not say. */
+	/** The connection the running turn was sent to, which the wire protocol on its messages does not say. */
 	getRunConnection?: () => string | null;
 	/** The model the running turn was sent to; a first reply from that route needs no `Reply from` row. */
 	getRunModel?: () => string | null;

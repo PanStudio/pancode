@@ -282,7 +282,7 @@ export async function runInitCommand(args: string[], io: InitCommandIo = PROCESS
 									`pancode context init: model exploration unavailable, using ${mode === "existing" ? "existing PANCODE.md" : "heuristic"} (${err.message})\n`,
 								),
 						}),
-						modelId: "configured-pancode-target",
+						modelId: "configured-pancode-connection",
 					}
 				: {}),
 		});

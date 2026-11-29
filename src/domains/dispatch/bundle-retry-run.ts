@@ -82,7 +82,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			...run.req,
 			...continuation,
 			...(rerouteHops !== undefined ? { reroutes: rerouteHops } : {}),
-			// A retry that moves the target names one, which would otherwise read
+			// A retry that moves the connection names one, which would otherwise read
 			// as an operator pin and freeze every later retry in the chain.
 			failover: rt.retry.failoverModeFor(run.req),
 			requestOrigin: "internal",
@@ -325,7 +325,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 	/**
 	 * Admit a retry, and when admission refuses its route and `nextRoute` names
 	 * another, move on to it. Health is often unknown until admission probes a
-	 * target, so the first alternate in configured order can be down while a
+	 * connection, so the first alternate in configured order can be down while a
 	 * later one is healthy. Each route is tried once and the retry stays one
 	 * attempt. Every refusal is journaled on the assignment and named in the
 	 * move's reason.

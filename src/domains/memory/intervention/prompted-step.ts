@@ -87,7 +87,7 @@ export function createInterventionPromptedStep(scope: InterventionScope) {
 		const started = process.hrtime.bigint();
 		let attemptStarted = started;
 		// The route of the attempt the next telemetry row describes. Fallback swaps it
-		// with the client, so a row names the target that actually served the step.
+		// with the client, so a row names the connection that actually served the step.
 		let attemptRoute: TaskMemoryRoute | undefined;
 		const triggers = input.triggerReasons?.length ? input.triggerReasons : ["manual" as const];
 		// A finished turn gets the lesson pass in place of bank maintenance: one

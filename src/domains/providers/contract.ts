@@ -10,7 +10,7 @@ import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeModelStatus, ProbeSurfaceMap, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 /**
- * The layer that answered a target's context window, most authoritative first.
+ * The layer that answered a connection's context window, most authoritative first.
  * `runtime-default` is the absence case: nothing declared a window and the
  * runtime descriptor's placeholder stands in for one.
  */
@@ -35,8 +35,8 @@ export interface ConnectionHealth {
 export interface ConnectionStatus {
 	connection: ConnectionDescriptor;
 	/**
-	 * Null when `target.runtime` does not resolve to a registered descriptor.
-	 * Callers treat null as "unknown runtime"; the target is still listed so
+	 * Null when `connection.runtime` does not resolve to a registered descriptor.
+	 * Callers treat null as "unknown runtime"; the connection is still listed so
 	 * misconfigurations are visible in the TUI.
 	 */
 	runtime: RuntimeDescriptor | null;
@@ -69,7 +69,7 @@ export interface ConnectionStatus {
 	discoveredModelLabels?: Readonly<Record<string, string>>;
 	discoveredModelCreatedAt?: Readonly<Record<string, string>>;
 	/**
-	 * Source for `discoveredModels`. `probe` means the target just returned a
+	 * Source for `discoveredModels`. `probe` means the connection just returned a
 	 * live catalog, `cache` is a previously probed catalog preserved across a
 	 * config-only refresh, and `runtime` is static descriptor knowledge.
 	 */
@@ -84,7 +84,7 @@ export interface ConnectionStatus {
 }
 
 /**
- * A live streamed tool-call check for one (target, model). `verified` means
+ * A live streamed tool-call check for one (connection, model). `verified` means
  * the model streamed a schema-valid call through the engine path a turn uses;
  * `failed` carries the reason; `skipped` means the probe could not run.
  */
@@ -119,7 +119,7 @@ export interface LiveProbeOptions {
 	fresh?: boolean;
 }
 
-/** How long one target's metadata probe may take; a caller that must not wait longer bounds its wait by this. */
+/** How long one connection's metadata probe may take; a caller that must not wait longer bounds its wait by this. */
 export const PROVIDER_PROBE_TIMEOUT_MS = 5_000;
 
 export interface ProvidersContract {
@@ -138,7 +138,7 @@ export interface ProvidersContract {
 	probeAllLive(options?: LiveProbeOptions): Promise<void>;
 
 	/**
-	 * Probe a single target live. Null when the id is not in settings.connections.
+	 * Probe a single connection live. Null when the id is not in settings.connections.
 	 * `reasoning: true` opts into generating reasoning qualification; otherwise
 	 * only passive liveness and model-catalog checks run. `tools: true`
 	 * adds the streamed tool-call probe against the chat or default model.
@@ -147,7 +147,7 @@ export interface ProvidersContract {
 	probeConnection(id: string, options?: LiveProbeOptions): Promise<ConnectionStatus | null>;
 
 	/**
-	 * Cached reasoning detection result for a given (target, wire model id).
+	 * Cached reasoning detection result for a given (connection, wire model id).
 	 * Returns true for positive observed reasoning, null when unqualified.
 	 * Surfaces local-server reasoning capability that is per loaded model and
 	 * cannot be inferred from runtime defaults alone.
@@ -167,7 +167,7 @@ export interface ProvidersContract {
 
 	/**
 	 * Shared auth access for both API keys and OAuth credentials. Provider ids
-	 * default to runtime ids, with target-level overrides through
+	 * default to runtime ids, with connection-level overrides through
 	 * `auth.apiKeyRef` / `auth.oauthProfile`.
 	 */
 	auth: {
@@ -197,7 +197,7 @@ export interface ProvidersContract {
 		getOAuthProviders(): ReadonlyArray<{ id: string; name: string }>;
 		/**
 		 * Install a process-lifetime API key override for the provider behind
-		 * `target`. Used by the top-level `--api-key <key>` startup flag so a
+		 * `connection`. Used by the top-level `--api-key <key>` startup flag so a
 		 * one-shot run can authenticate without persisting credentials.
 		 */
 		setRuntimeOverrideForConnection(connection: ConnectionDescriptor, runtime: RuntimeDescriptor, key: string): void;
@@ -206,7 +206,7 @@ export interface ProvidersContract {
 
 	/**
 	 * Model knowledge base used by chat-loop and overlays to synthesize pi-ai
-	 * `Model<Api>` instances via `RuntimeDescriptor.synthesizeModel(target,
+	 * `Model<Api>` instances via `RuntimeDescriptor.synthesizeModel(connection,
 	 * wireModelId, kb)`. Null when the bundled YAMLs are unreadable at boot.
 	 */
 	knowledgeBase: KnowledgeBase | null;

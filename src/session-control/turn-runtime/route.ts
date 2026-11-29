@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * A turn runtime's route: resolving the selected target, the live capability probe and its poll target, the
+ * A turn runtime's route: resolving the selected connection, the live capability probe and its poll target, the
  * model-offer check, model synthesis, the reasoning probe, the thinking clamp notice, and previewing or rebinding
  * a route on a settled agent.
  */
@@ -33,7 +33,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 
 	/**
 	 * Resolution warnings the operator has already been shown, keyed by
-	 * target+model+message. A resolution runs on every turn, so without this the
+	 * connection+model+message. A resolution runs on every turn, so without this the
 	 * same context-window warning would print on every submit; without any
 	 * surfacing at all, it printed nowhere. Known template-option limitations
 	 * use a brief footer advisory; actionable resolution warnings retain their
@@ -96,19 +96,19 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 
 	/**
 	 * Refresh the selected route's server report on a short TTL. The key
-	 * includes target settings and wire model, so selection and endpoint edits
+	 * includes connection settings and wire model, so selection and endpoint edits
 	 * refresh immediately on the next poll or submit. A failed probe is retried
 	 * after the TTL and never extends a prior serving-window claim.
 	 *
 	 * Every tier but `cloud` is probed. A self-hosted OpenAI-compatible gateway
 	 * serves whatever context it was launched with, and that number lives on the
 	 * server. Restricting this to `local-native` meant an `openai-compat`
-	 * target ran the whole session on an assumed window while the server was
+	 * connection ran the whole session on an assumed window while the server was
 	 * one HTTP GET away from reporting the real one. A hosted provider is asked
 	 * too when its runtime reports windows (`probeServingWindows`); the rest of
 	 * the cloud runtimes keep their labeled catalog fallback.
 	 */
-	const TARGET_PROBE_TTL_MS = 30_000;
+	const CONNECTION_PROBE_TTL_MS = 30_000;
 
 	let lastConnectionProbe: { key: string; at: number } | null = null;
 
@@ -130,7 +130,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 			return;
 		}
 		const now = Date.now();
-		if (lastConnectionProbe?.key === key && now - lastConnectionProbe.at < TARGET_PROBE_TTL_MS) return;
+		if (lastConnectionProbe?.key === key && now - lastConnectionProbe.at < CONNECTION_PROBE_TTL_MS) return;
 		lastConnectionProbe = { key, at: now };
 		const probe = (async (): Promise<void> => {
 			let status: Awaited<ReturnType<ProvidersContract["probeConnection"]>> = null;
@@ -166,7 +166,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	};
 
 	/**
-	 * Row 384, before any request: a guarded target whose list lacks the requested model refuses the turn, naming what
+	 * Row 384, before any request: a guarded connection whose list lacks the requested model refuses the turn, naming what
 	 * it offers. Only the provider's live answer refuses: a cached or absent list is asked live once (`fresh` passes any
 	 * runtime cache), and an offered or unknown answer is kept for the session so the check costs one listing.
 	 */
@@ -201,7 +201,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 		return { code: "model_unavailable", connection: connectionId, requested: modelId, available: offer.available };
 	};
 
-	/** One notice per target+model+state, so a repeated probe stays quiet. */
+	/** One notice per connection+model+state, so a repeated probe stays quiet. */
 	const announcedColdModels = new Set<string>();
 	const announceColdModel = (
 		status: Awaited<ReturnType<ProvidersContract["probeConnection"]>>,
@@ -292,7 +292,7 @@ export function createRouteControl(rt: TurnRuntimeScope) {
 	const rebindRoute: TurnRuntime["rebindRoute"] = (connection) => {
 		const runtime = state.runtime;
 		if (!runtime) return;
-		// Between turns another target gets a new agent. Mid-turn the submit and the ladder hold this one, and nothing it
+		// Between turns another connection gets a new agent. Mid-turn the submit and the ladder hold this one, and nothing it
 		// keeps is the route's own: Pi reads model, thinking, tools and messages from state at each run, and the closures
 		// above read the route through `localRuntime`.
 		const crossed = runtime.connectionId !== connection.connection.id || runtime.runtimeId !== connection.runtime.id;

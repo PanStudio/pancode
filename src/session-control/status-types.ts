@@ -62,7 +62,7 @@ export interface RetryOverlay {
 	attemptStartedAt?: number | undefined;
 	/** The wait the provider itself named, when it named one. */
 	retryAfterMs?: number | undefined;
-	/** What the target's refusal said it is waiting on; absent when it named nothing the rail can claim. */
+	/** What the connection's refusal said it is waiting on; absent when it named nothing the rail can claim. */
 	cause?: RetryWaitCause | undefined;
 	/** Epoch ms this cause first answered, which stays put across the attempts it keeps answering. */
 	causeSince?: number | undefined;
@@ -119,11 +119,11 @@ export interface TurnFailureFacts {
 	stage?: string;
 	errorClass?: string;
 	partialReply?: boolean;
-	/** The call carried PanCode's local placeholder key, because the target declares no credential. */
+	/** The call carried PanCode's local placeholder key, because the connection declares no credential. */
 	noCredential?: boolean;
-	/** The project settings file whose targets list declares the target, which user settings cannot change. */
+	/** The project settings file whose connections list declares the connection, which user settings cannot change. */
 	projectFile?: string;
-	/** The target's runtime reads no key, so no setting on this target gives it a credential. */
+	/** The connection's runtime reads no key, so no setting on this connection gives it a credential. */
 	keyless?: boolean;
 	/** For a call PanCode never sent, its own words for what stopped it, so the rail can name the cause. */
 	reason?: string;

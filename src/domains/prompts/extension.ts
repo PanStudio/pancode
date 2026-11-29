@@ -708,7 +708,7 @@ interface CatalogSnapshot {
 /**
  * One line per installed agent with a mode `peerModeCapabilities` reports
  * ready, and how to reach it. Only a pane handoff is ever ready, and only
- * when this session carries `panes`; a configured headless target is named
+ * when this session carries `panes`; a configured headless connection is named
  * beside it for dispatch.
  */
 function readyPeerLines(catalogs: CatalogSnapshot, inputs: SessionPromptInputs): string[] {

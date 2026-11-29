@@ -325,7 +325,7 @@ export function dispatchCardBody(
 	// The model id is user data and can outrun the card; mark the cut with `…`
 	// rather than hard-clipping it mid-token into a string that reads whole.
 	const connectionKey = cardKvKey(theme, "connection");
-	// The route is the target and model. Enter adds how the worker reached it only when that is not the ordinary model
+	// The route is the connection and model. Enter adds how the worker reached it only when that is not the ordinary model
 	// call, because `http runtime` is a transport name that tells a person nothing they can act on.
 	const routeLabel = formatConnectionLabel(row.connectionId, row.wireModelId, { abbreviate: false });
 	const reach = RUNTIME_REACH_WORDS[row.runtimeKind];

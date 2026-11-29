@@ -128,7 +128,7 @@ export interface ActivePrompt {
 	/** The usage block the turn's last meter frame carried, which the prompt response repeats. */
 	settledUsage?: PromptUsage | null;
 	model?: string;
-	/** The target that served the turn's newest assistant call. */
+	/** The connection that served the turn's newest assistant call. */
 	connection?: string;
 	generationMs?: number;
 	timedOutputTokens?: number;
@@ -1284,7 +1284,7 @@ export function handleChatEvent(
 	// opted in to `pancode/readouts` sees retries as `readouts.retry` on the
 	// `_pancode/session/readouts` notification instead. The same protocol
 	// gap applies to routing advisories (external settings divergence, active
-	// target removed): ACP v1 has no agent-initiated advisory channel, so the
+	// connection removed): ACP v1 has no agent-initiated advisory channel, so the
 	// orchestrator records those as `custom` session-ledger entries
 	// (customType "pancode.routing-notice") instead of inventing update kinds.
 }

@@ -4,7 +4,7 @@
  * The one setting that opts in to System One.
  *
  * `systemOne.use` is an ordered route list, written as one name or a list: `jev`,
- * `memory`, `main`, a declared engine or a target. Unset and `off` send nothing, and
+ * `memory`, `main`, a declared engine or a connection. Unset and `off` send nothing, and
  * a route the operator did not name is never used. `pancode run --systemone` sets
  * the same list for one run. Nothing here constructs an engine, reads a credential
  * or sends a request.
@@ -26,7 +26,7 @@ export type ChoiceResolution =
 			readonly kind: "engine";
 			readonly name: string;
 			readonly engine: EngineSettings;
-			/** A target the choice brings with it: a hosted decision service needs only its key, not a `connections` entry. */
+			/** A connection the choice brings with it: a hosted decision service needs only its key, not a `connections` entry. */
 			readonly impliedConnection?: PancodeSettings["connections"][number];
 	  }
 	| { readonly kind: "unavailable"; readonly name: string; readonly problem: string };
@@ -112,7 +112,7 @@ export function resolveChoice(settings: Readonly<PancodeSettings>, name: string 
 	};
 }
 
-/** The settings System One resolves from: each named route expanded into an engine and any target it brings. */
+/** The settings System One resolves from: each named route expanded into an engine and any connection it brings. */
 export function effectiveSystemOne(
 	settings: Readonly<PancodeSettings>,
 	use: SystemOneUse | undefined = settings.systemOne.use,

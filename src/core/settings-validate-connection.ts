@@ -30,7 +30,7 @@ import {
 } from "./settings-issues.js";
 import { isRecord } from "./type-guards.js";
 
-/** Copilot SDK context tiers a copilot-sdk target may opt into; absent means `default`. */
+/** Copilot SDK context tiers a copilot-sdk connection may opt into; absent means `default`. */
 const COPILOT_CONTEXT_TIERS = ["default", "long_context"] as const;
 const TOOL_CALL_FORMATS = ["openai", "anthropic", "hermes", "llama3-json", "mistral", "qwen", "xml"] as const;
 const THINKING_FORMATS = [

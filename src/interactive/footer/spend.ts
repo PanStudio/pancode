@@ -54,7 +54,7 @@ export interface FooterSpend {
 	speed: FooterSpeed | null;
 	/** The session's economics total as the S10 projection folds it, which the receipt chips render; fees stay out. */
 	economy?: EconomyQuantities;
-	/** The targets the projection's calls drew on, which link the quota accounts whose window leads the receipt. */
+	/** The connections the projection's calls drew on, which link the quota accounts whose window leads the receipt. */
 	economyConnections?: readonly string[];
 }
 /**

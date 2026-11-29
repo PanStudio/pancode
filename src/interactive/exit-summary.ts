@@ -150,8 +150,8 @@ function verifiedFacts(spend: ExitSummarySnapshot["spend"], tier: OutputStyle): 
 }
 
 /**
- * The route as the session header spells it, `target · model`, naming the target once: a model id that already starts
- * with its target's name (`mock` serving `mock/judge-model`) read `mock / mock/judge-model` (E3).
+ * The route as the session header spells it, `connection · model`, naming the connection once: a model id that already starts
+ * with its connection's name (`mock` serving `mock/judge-model`) read `mock / mock/judge-model` (E3).
  */
 function routeLabel(connection: string, model: string): string {
 	const named = model.startsWith(`${connection}/`) ? model.slice(connection.length + 1) : model;
@@ -177,7 +177,7 @@ function factRows(lead: string, facts: ReadonlyArray<string>, room: number, hang
 		}
 		const alone = visibleWidth(`${hang}${fact}`) <= room;
 		if (!alone && fact.includes(DISPLAY_SEPARATOR)) {
-			// A compound fact too wide for any row, such as a `target · model` route, breaks at its own boundaries by the
+			// A compound fact too wide for any row, such as a `connection · model` route, breaks at its own boundaries by the
 			// same rule. It starts a row of its own, so its first part never reads as one more fact of the row before it.
 			if (!bare) {
 				rows.push(row);
@@ -216,7 +216,7 @@ function factRows(lead: string, facts: ReadonlyArray<string>, room: number, hang
 
 type ModelSpend = Extract<ExitSummarySnapshot["spend"], { kind: "ready" }>["models"][number];
 
-/** The read model's `target/model` groups, then any model this visit saw that no call record names. */
+/** The read model's `connection/model` groups, then any model this visit saw that no call record names. */
 function modelList(snapshot: ExitSummarySnapshot): Array<{ connection: string; model: string; spend?: ModelSpend }> {
 	const groups = snapshot.spend.kind === "ready" ? snapshot.spend.models : [];
 	const recorded = groups.map((spend) => {
@@ -615,7 +615,7 @@ export function renderExitSummary(
 							label: models.length > 1 ? "models" : "model",
 							lines: [
 								clean(
-									// A route is `target · model` itself, so the routes are one fact listed with commas: joined by
+									// A route is `connection · model` itself, so the routes are one fact listed with commas: joined by
 									// the row's `·` two routes read as four peers (tui-verify 4).
 									whole([
 										[

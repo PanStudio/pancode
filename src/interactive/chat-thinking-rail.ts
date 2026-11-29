@@ -17,7 +17,7 @@ import { GLYPH, pancodeTheme, SGR_ITALIC } from "./theme/index.js";
  * hidden-thinking presentation and avoids previewing reasoning content.
  */
 const THINKING_HIDDEN_LABEL = `Thinking ${GLYPH.sep} /view`;
-/** Replayed reasoning the target's history dropped: `/view` has nothing to open, so the row offers nothing. */
+/** Replayed reasoning the connection's history dropped: `/view` has nothing to open, so the row offers nothing. */
 export const THINKING_NOT_RETAINED_LABEL = `Thinking ${GLYPH.sep} streamed live, not kept`;
 /** Reasoning the provider redacted: it sent no text, so `/view` has nothing to open either. */
 export const THINKING_PROVIDER_HIDDEN_LABEL = `Thinking ${GLYPH.sep} hidden by provider`;

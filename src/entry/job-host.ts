@@ -40,7 +40,7 @@ interface JobHostDeps {
 	 * Contained yolo admits as default does; absent, the operator's level.
 	 */
 	admissionAutonomy?(): AutonomyLevel;
-	/** `safety.sandboxPassEnv` and target key names, which scrub a job command's environment. */
+	/** `safety.sandboxPassEnv` and connection key names, which scrub a job command's environment. */
 	sandboxEnv?(): SandboxEnvPolicy;
 	/** `safety.confine` now (P8): a job command runs in the sandbox when it names `jobs`. */
 	confine?(): ReadonlyArray<string>;

@@ -702,7 +702,7 @@ test("compaction, tool budget and provider health reduce to readable rows", () =
 			["alpha", "success"],
 			["zeta", "warn"],
 		],
-		"one row per target, newest state, ordered by target id",
+		"one row per connection, newest state, ordered by connection id",
 	);
 	assert.equal(summary.providers[0]?.detail, "Reachable, reported healthy, 120 ms last check.");
 	assert.equal(summary.providers[1]?.attention, true);
@@ -915,7 +915,7 @@ test("routeFacts names the reported route and never guesses one it was not told"
 	assert.equal(routeFacts(undefined, summarizeHealth([]), { options: [] }).text, "Model not reported");
 });
 
-test("conversation routing takes reported current values and keeps target changes out of its writes", () => {
+test("conversation routing takes reported current values and keeps connection changes out of its writes", () => {
 	const config = {
 		connection: "alpha",
 		options: [

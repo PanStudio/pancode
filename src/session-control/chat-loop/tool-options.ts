@@ -69,8 +69,8 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	 * Which of the two settings is actually missing when the runtime resolves to
 	 * null. Both halves produce the same operator-facing notice, but a machine
 	 * consumer of the reason (the ACP server reports it as `data.reason`) needs
-	 * to tell "no orchestrator at all" from "a target that names no model", and
-	 * collapsing them sent a client with a configured target to the wrong fix.
+	 * to tell "no orchestrator at all" from "a connection that names no model", and
+	 * collapsing them sent a client with a configured connection to the wrong fix.
 	 */
 	const nullRuntimeAdmissionReason = (): string => {
 		const orchestrator = deps.getSettings().chat;

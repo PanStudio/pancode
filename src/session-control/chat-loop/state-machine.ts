@@ -43,11 +43,11 @@ interface EndpointSlot {
 }
 
 /**
- * Placeholder key a target that needs no auth still has to be handed. Mirrors
+ * Placeholder key a connection that needs no auth still has to be handed. Mirrors
  * the turn runtime's own local fallback, so a `/btw` round against a local
  * server authenticates exactly the way a turn against it does.
  */
-export const LOCAL_SIDE_QUESTION_API_KEY = "pancode-local-target";
+export const LOCAL_SIDE_QUESTION_API_KEY = "pancode-local-connection";
 
 /** Why a settled turn gets another one at yolo; `step` marks a step continuation, which spends the cap (bt-6). */
 interface YoloContinuation {
@@ -144,7 +144,7 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 		origin: ReturnType<SessionContract["current"]>,
 	): { telemetry?: CallJournalOptions } => {
 		const acquire = deps.telemetry?.acquireTelemetrySession;
-		// The route's rates price a target-rates side call from its settled counts (#434).
+		// The route's rates price a connection-rates side call from its settled counts (#434).
 		const rates =
 			"runtimeResolution" in runtime
 				? resolveEffectivePricing(
@@ -400,7 +400,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 	 *
 	 * `/btw`, `/draft`, `/handoff` and the pre-warm are the callers. All read the
 	 * compiled history the next turn would see and authenticate exactly the way
-	 * a turn against the same target does. Whether one runs while a turn is in
+	 * a turn against the same connection does. Whether one runs while a turn is in
 	 * flight is the caller's choice: `/handoff` and the pre-warm pass a refusal,
 	 * while `/btw` and `/draft` pass null and answer beside the running turn
 	 * (#415). Mid-turn the live runtime is taken as it stands, because
@@ -702,7 +702,7 @@ export function createChatLoopStateMachine(loop: ChatLoopScope, state: ChatLoopS
 		record: createKeepaliveRecord(deps, state),
 	});
 	// The prompt this process will send is known now: the session prompt compiles
-	// against the configured target, and a boot-time resume rebuilds the message
+	// against the configured connection, and a boot-time resume rebuilds the message
 	// array in the same tick, which the scheduler collapses onto one round.
 	prewarm.schedule("session-start");
 	return {

@@ -10,8 +10,8 @@ export const spec = defineCommandSpec({
 
 /**
  * The flags `configure` parses (its own help and argument loop in `src/cli/configure.ts`), for `help --json`.
- * `--api-key` stores the key in the credential store under the target id; `--api-key-env` saves the variable's name
- * on the target (SPEC 6.4, review R08).
+ * `--api-key` stores the key in the credential store under the connection id; `--api-key-env` saves the variable's name
+ * on the connection (SPEC 6.4, review R08).
  */
 export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
 	{

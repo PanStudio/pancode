@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Disposable per-target model catalogs discovered by provider probes.
+ * Disposable per-connection model catalogs discovered by provider probes.
  *
  * A live endpoint catalog is machine state, not operator policy. Persisting it
- * in settings.yaml made a three-target config carry hundreds of volatile model
+ * in settings.yaml made a three-connection config carry hundreds of volatile model
  * ids. Cache files keep that snapshot available to a new process without
  * turning the hand-edited settings file into a probe transcript.
  *
@@ -46,7 +46,7 @@ export interface ConnectionModelSnapshot {
 	modelCapabilities?: Record<string, CachedModelCapabilities>;
 	/**
 	 * Each model's context window on every tier the listing published, for runtimes whose window depends on a
-	 * target's context tier. `modelCapabilities` holds the writing target's tier; this lets any tier resolve.
+	 * connection's context tier. `modelCapabilities` holds the writing connection's tier; this lets any tier resolve.
 	 */
 	modelContextWindows?: Record<string, CachedContextWindows>;
 	/** The connection's own price and limits per model (OpenRouter `/models/user`), over the public catalog row. */
@@ -214,7 +214,7 @@ function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
 }
 
 /**
- * The listed capabilities as the reading target's context tier sees them. The file is keyed by target id alone, so
+ * The listed capabilities as the reading connection's context tier sees them. The file is keyed by connection id alone, so
  * `modelCapabilities` holds the writer's tier: each window is replaced by the reader's tier window from the per-tier
  * record. A Copilot snapshot without that record does not say which tier wrote it, so its windows
  * are dropped rather than trusted.
@@ -238,7 +238,7 @@ function projectToReaderTier(
 }
 
 /**
- * Read a fresh snapshot only when it still describes this target identity. Every read also sets the connection's
+ * Read a fresh snapshot only when it still describes this connection identity. Every read also sets the connection's
  * catalog rows to what the snapshot says, so an expired, missing or re-pointed snapshot stops pricing its models.
  */
 export function readConnectionModelSnapshot(
@@ -271,7 +271,7 @@ function readSnapshotFile(
 	}
 }
 
-/** Best-effort atomic replacement of one target's disposable probe snapshot. */
+/** Best-effort atomic replacement of one connection's disposable probe snapshot. */
 export function recordConnectionModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	models: ReadonlyArray<string>,

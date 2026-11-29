@@ -45,7 +45,7 @@ export function createChatLoopAdmission(
 	};
 
 	// FIFO admission gate. Between entry and `state.streaming = true` a fresh
-	// submit awaits the target probe, auto-compaction, and the session prompt
+	// submit awaits the connection probe, auto-compaction, and the session prompt
 	// compile; a second submit arriving in that window used to run the same
 	// pipeline concurrently, skip the probe the first one was still awaiting,
 	// append its user turn first, and leave the first to fail on the engine's

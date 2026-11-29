@@ -266,7 +266,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		);
 		const compiled = await context.ensureSessionPrompt(runtime);
 		context.logPromptCompileIfPending();
-		// A request on another target or wire model shares no cached prefix with the previous call's (#434).
+		// A request on another connection or wire model shares no cached prefix with the previous call's (#434).
 		context.noteColdReason("model_changed");
 		loop.moveForeground?.(runtime);
 		if (state.lastRunSnapshot) {
@@ -402,7 +402,7 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 	// live capability probe that submit and resume use so those boot surfaces
 	// refresh to the probed model window as soon as provider discovery lands.
 	// The turn runtime coalesces the first submit onto this request, then its
-	// target and model TTL keeps later submits from repeating it.
+	// connection and model TTL keeps later submits from repeating it.
 	void turnRuntime.ensureLiveCapabilitiesForSelectedModel().catch(() => {});
 	return {
 		context,

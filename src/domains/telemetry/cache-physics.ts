@@ -110,7 +110,7 @@ export function journaledStructure(
 /**
  * rePrefilledTokens × (input rate − cache-read rate), labelled the way the call's own cost is (#434). Both sides keep
  * the whole prompt, so a tiered rate map prices them on one tier. The re-prefilled tokens are priced as input even when
- * the provider billed them as a cache write, so the figure never depends on a cache-write rate the target left out.
+ * the provider billed them as a cache write, so the figure never depends on a cache-write rate the connection left out.
  */
 function bill(
 	rePrefilled: Fact<number>,

@@ -44,8 +44,8 @@ import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "./types/runti
 
 /** The tool probe generates, so it can pay for a cold load of a large local model. */
 const DEFAULT_TOOL_PROBE_TIMEOUT_MS = 120_000;
-/** The key a turn sends to a target that needs none, matched so the probe request is the turn's. */
-const LOCAL_API_KEY_FALLBACK = "pancode-local-target";
+/** The key a turn sends to a connection that needs none, matched so the probe request is the turn's. */
+const LOCAL_API_KEY_FALLBACK = "pancode-local-connection";
 
 /** Only some runtimes flag a refused credential; the rest report the bare status of the shared HTTP probe. */
 const REFUSED_CREDENTIAL = /\bHTTP (?:401|403)\b/u;
@@ -60,7 +60,7 @@ function emptyHealth(): ConnectionHealth {
 	return { status: "unknown", lastCheckAt: null, lastError: null, latencyMs: null };
 }
 
-/** Before any probe, a request setup sent to this target's default model and saw answered is a passed check. */
+/** Before any probe, a request setup sent to this connection's default model and saw answered is a passed check. */
 function startingHealth(connection: ConnectionDescriptor): ConnectionHealth {
 	const check = connection.defaultModel ? readConnectionCheck(connection) : null;
 	if (check === null || check.model !== connection.defaultModel) return emptyHealth();
@@ -91,13 +91,13 @@ function positiveWindow(value: unknown): number | undefined {
 }
 
 /**
- * Merge the four capability layers for a target's own default model and record
+ * Merge the four capability layers for a connection's own default model and record
  * which of them answered the context window.
  *
  * The probe layer is selected by `probeCapabilitiesForModel`, the one exact-id
  * selector every other consumer already uses. A router that serves several
  * models publishes a `/v1/models` row per model, and only the row keyed to this
- * target's wire model may answer for it; a sibling model's window is another
+ * connection's wire model may answer for it; a sibling model's window is another
  * model's fact. Reading that row also means a router whose `/props` reports
  * `n_ctx: 0` still discovers the window it did publish, instead of silently
  * falling back to the runtime descriptor's placeholder.
@@ -188,7 +188,7 @@ export interface ProbeMerge {
 /**
  * Merge a fresh probe result with the previous known status. A probe that was
  * not attempted (`probe === null`) or that failed (`probe.ok === false`) must
- * not discard the last successful catalog for an unchanged target. Failed
+ * not discard the last successful catalog for an unchanged connection. Failed
  * probes clear resident state; a transient outage keeps models selectable from
  * `cache`, while health and availability (decided by the caller from `probe`)
  * reflect the failure. Only a successful nonempty catalog replaces the cached candidates.
@@ -310,8 +310,8 @@ export function mergeProbeResult(
 }
 
 /**
- * Whether a reachable target can serve the model it is configured to serve by
- * default. Reachability alone was the whole of `health`, so a target whose
+ * Whether a reachable connection can serve the model it is configured to serve by
+ * default. Reachability alone was the whole of `health`, so a connection whose
  * `defaultModel` the server had never heard of printed `healthy` until the
  * first turn. This is judged only from a live list. A live list replaces the
  * static catalog, so it judges a cloud runtime's default too: a Gemini key that
@@ -396,7 +396,7 @@ async function buildProbeContextForConnection(
 		...(fresh === true ? { fresh: true as const } : {}),
 	};
 	const authConnection = resolveAuthConnection(connection, desc);
-	// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
+	// The runtime probes read the environment for any name listed in credentialsPresent; a refused connection gets none.
 	const authStatus = authStore.statusForConnection(authConnection, { includeFallback: false });
 	// The variable a trusted project named is unset: its URL gets no request at all, discovery included.
 	if (authStatus.refused && authConnection.projectKeyEnvVar) throw new Error(authStatus.detail ?? "key variable unset");
@@ -714,7 +714,7 @@ export function createProvidersBundle(
 			return status;
 		}
 		// A runtime with no probe may still report serving windows. That source is
-		// supplementary, so its failure below never marks the target down.
+		// supplementary, so its failure below never marks the connection down.
 		const probeRuntime = desc.probe ?? desc.probeServingWindows;
 		if (!live || typeof probeRuntime !== "function") {
 			const status = buildStatus(connection, desc, null, previous);
@@ -759,7 +759,7 @@ export function createProvidersBundle(
 					notes: [`Serving window unknown: ${probeResult.error ?? "the provider reported no window metadata"}.`],
 				};
 			}
-			// The capability rows describe the model the chat role runs on this target, not just its default.
+			// The capability rows describe the model the chat role runs on this connection, not just its default.
 			const selectedModelId = probeResult.ok ? probeCandidateModelId(connection) : null;
 			const selectedCapabilities = selectedModelId ? probeResult.modelCapabilities?.[selectedModelId] : undefined;
 			if (selectedModelId && selectedCapabilities && probeResult.capabilityModelId !== selectedModelId) {
@@ -857,7 +857,7 @@ export function createProvidersBundle(
 					};
 				}
 			}
-			// Cancellation, target edits/removal, and shutdown revoke publication.
+			// Cancellation, connection edits/removal, and shutdown revoke publication.
 			options?.signal?.throwIfAborted();
 			const current = currentProbeConnection(connection);
 			if (!current) return null;
@@ -882,7 +882,7 @@ export function createProvidersBundle(
 		}
 	}
 
-	/** The only models an inference probe may touch: the chat model on this target, else its default. */
+	/** The only models an inference probe may touch: the chat model on this connection, else its default. */
 	function probeCandidateModelId(connection: ConnectionDescriptor): string | null {
 		const settings = options.getSettings?.() ?? readConfig();
 		const orchestratorModel = settings.chat.connection === connection.id ? settings.chat.model : null;

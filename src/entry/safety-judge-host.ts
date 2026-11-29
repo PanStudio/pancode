@@ -241,7 +241,7 @@ export function createSafetyJudgeCompletion(deps: {
 
 /**
  * Whether an engine shares the judge's destination, which would make the judge queue
- * behind a reading nobody waits on. The same target always does; two targets do when
+ * behind a reading nobody waits on. The same connection always does; two connections do when
  * they resolve to one slot key.
  */
 export function onJudgeDestination(

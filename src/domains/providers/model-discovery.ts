@@ -131,8 +131,8 @@ export function modelListNoteForStatus(status: ConnectionStatus): string | null 
 }
 
 /**
- * Enumerate selectable wire model ids for a target. Before a live catalog is
- * known, PanCode keeps useful configured/default/catalog hints. Once the target
+ * Enumerate selectable wire model ids for a connection. Before a live catalog is
+ * known, PanCode keeps useful configured/default/catalog hints. Once the connection
  * returns a live catalog, it supplies the current selectable candidates. Cached
  * catalogs remain useful hints alongside configured/default ids, never live proof.
  */
@@ -210,7 +210,7 @@ export function offeredAsChatModel(id: string, caps?: Partial<CapabilityFlags> |
 
 /**
  * The candidates a chat-model picker lists: `modelCandidatesForStatus` without
- * embedding and rerank models, keeping the target's configured default even
+ * embedding and rerank models, keeping the connection's configured default even
  * when it is one, because the operator chose it.
  */
 export function chatModelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
@@ -225,11 +225,11 @@ export function modelIdsForStatus(status: ConnectionStatus): string[] {
 	return modelCandidatesForStatus(status).map((candidate) => candidate.id);
 }
 
-/** What a target's model list says about one requested id (row 384). */
+/** What a connection's model list says about one requested id (row 384). */
 export type ModelOffer = { kind: "offered" } | { kind: "not-offered"; available: string[] } | { kind: "unknown" };
 
 /**
- * Whether a target offers a model, judged on its live list only. A runtime that does not list live, a local engine or
+ * Whether a connection offers a model, judged on its live list only. A runtime that does not list live, a local engine or
  * protocol gateway (whose ids are labels its operator configured), a cached list and an empty list all answer
  * `unknown`, which never refuses. A listed id offers the requested one when it names the same model per
  * `listedModelOffers`: a floating alias is offered by any snapshot of its model, a pinned snapshot only by itself.
@@ -253,7 +253,7 @@ function modelOfferForListing(
 }
 
 /**
- * The offer a target's provider makes when asked live now, for a caller that holds no status, such as a worker
+ * The offer a connection's provider makes when asked live now, for a caller that holds no status, such as a worker
  * process (row 384). The runtime's own probe answers with `fresh`, so a cached listing is never the evidence; a probe
  * that fails, throws or still answers from its cache is `unknown`.
  */

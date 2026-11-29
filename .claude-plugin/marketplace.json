@@ -74,7 +74,7 @@
 			"name": "credentials",
 			"source": "./hub/packs/skills/meta/credentials",
 			"description": "Handles API keys, tokens, and facility credentials (kerberos tickets, globus and scheduler tokens, ssh agents, netrc) before a tool needs one, after an auth error, when a new secret is supplied, or when one may have leaked. Not for provider target configuration; use pancode auth and target settings.",
-			"version": "0.2.3",
+			"version": "0.2.4",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -82,7 +82,7 @@
 			"name": "design-council",
 			"source": "./hub/packs/skills/workflow/design-council",
 			"description": "Convenes several expert perspectives that challenge each other on a design decision with real trade-offs before code is written; quick mode runs a single round. Not for a one-question-at-a-time interrogation of a plan; use plan-interview. Not for splitting implementation across workers; use dispatch directly.",
-			"version": "0.6.6",
+			"version": "0.6.7",
 			"category": "workflow",
 			"license": "LicenseRef-PanCode-1.0"
 		},

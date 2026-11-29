@@ -752,7 +752,7 @@ export function createAskUserToolPolicy(
  */
 interface RunUsageSummary {
 	totals: CallTotals;
-	/** The calls' cost; `free` holds only when every call was a free target's measured zero. */
+	/** The calls' cost; `free` holds only when every call was a free connection's measured zero. */
 	cost: PricingSum;
 	/** Calls that reached a provider. */
 	apiCalls: number;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-// The route a conversation's next turn takes: the target and model PanCode reports for this
-// session, with the target's reported health folded into one glyph. It is shown in the composer's
-// actions row, beside Send, because that is where the next request leaves from. A target in any
+// The route a conversation's next turn takes: the connection and model PanCode reports for this
+// session, with the connection's reported health folded into one glyph. It is shown in the composer's
+// actions row, beside Send, because that is where the next request leaves from. A connection in any
 // state other than healthy is also written out in full under the conversation header.
 
 import type { SessionConfig } from "../../contracts/session-config.js";
@@ -18,7 +18,7 @@ export interface RouteSettings {
 export interface RouteFacts {
 	readonly config?: SessionConfig;
 	readonly tone: StatusTone;
-	/** What the chip prints: `target · model`, or the one fact that is known. */
+	/** What the chip prints: `connection · model`, or the one fact that is known. */
 	readonly text: string;
 	/** The compact face names the model; the full route remains in text and title. */
 	readonly model?: string;

@@ -135,7 +135,7 @@ function workerSpecDigestOf(spec: unknown): string {
 /**
  * A control write that could not reach the worker. Reported as a typed channel
  * failure so failure classification routes it to the node dimension instead of
- * blaming the target or the model.
+ * blaming the connection or the model.
  */
 /** The stdin write that failed. A lost `hook_result` is answered by the worker's own hook policy, not by the node. */
 export type WorkerChannelOperation =

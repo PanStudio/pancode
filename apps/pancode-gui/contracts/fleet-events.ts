@@ -148,7 +148,7 @@ export type FleetItem = Static<typeof FleetItem>;
 /**
  * The session's own health, as opposed to the fleet's. These five say the
  * context window was cut, that it is close to full, that the loop guard stopped
- * a turn on call volume, that a target changed state, and that a dispatch's scope
+ * a turn on call volume, that a connection changed state, and that a dispatch's scope
  * entry did something its request did not say. They are kept out of
  * `fleet` because they describe this conversation rather than a dispatched run,
  * and a board that mixed them would have to filter its own feed to draw either.

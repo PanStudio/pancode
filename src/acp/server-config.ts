@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** The ACP server's session configuration: modes, trust, config options, models, safe settings, and targets. */
+/** The ACP server's session configuration: modes, trust, config options, models, safe settings, and connections. */
 
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
@@ -122,7 +122,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		return { ...shared, settled };
 	};
 	/**
-	 * A turn probes its target live before it resolves thinking support, as turn-runtime does, so a cold cache can say
+	 * A turn probes its connection live before it resolves thinking support, as turn-runtime does, so a cold cache can say
 	 * unsupported while the route thinks. The same probe here keeps the config options in step: the thinking option, and
 	 * the model choices a listing that lands after session/new adds. They are re-sent once, on change only.
 	 * `listed` is the passive probe {@link listConnectionModels} just started for this connection: the same request, so it is
@@ -457,7 +457,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		}
 		try {
 			// An operator's check asks the provider itself. A runtime that answers from its cached listing
-			// records no health, so a cached answer read as unreachable on a working target.
+			// records no health, so a cached answer read as unreachable on a working connection.
 			const status = await options.providers.probeConnection(connectionId, { reasoning: false, fresh: true });
 			if (status === null) return { connectionId, healthy: false, latencyMs: null, reason: "probe-failed" };
 			for (const session of scope.sessions.values()) if (session.connection === connectionId) notifyConfigOptions(session);

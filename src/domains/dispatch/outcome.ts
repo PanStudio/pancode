@@ -119,7 +119,7 @@ export function assignmentStatusForOutcome(outcome: RunOutcome): "succeeded" | "
  * stays failed; its report is judged so finished work keeps its evidence.
  *
  * Everything else left the contract unevaluated: an operator abort, a crash
- * before the first token, a target that could not load the model, a stall
+ * before the first token, a connection that could not load the model, a stall
  * kill, and an engine loop-guard abort. Validating a `null` output in those
  * cases manufactures a `fail` out of infrastructure noise, which then enters
  * route history as correctness evidence about a model that never ran. Measured

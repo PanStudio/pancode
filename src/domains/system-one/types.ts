@@ -3,7 +3,7 @@
 /**
  * The System One contract: typed questions about one state, answered by a pluggable
  * decision engine, read by a decision point. An engine is anything that declares
- * what it can carry: a `/v1/systemone` server, a chat target asked in one
+ * what it can carry: a `/v1/systemone` server, a chat connection asked in one
  * schema-bound request, or later a model PanCode ships.
  *
  * `ask` returns null rather than throwing, and null always means the caller behaves

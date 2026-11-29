@@ -29,7 +29,7 @@ export interface ModelRow {
 	/** The thinking levels the route offers, from the resolution ACP advertises; absent when the route does not resolve. */
 	thinkingLevels?: string[];
 	state: string | null;
-	/** Present when this target's list is not the provider's live answer: what it is instead, and why. */
+	/** Present when this connection's list is not the provider's live answer: what it is instead, and why. */
 	note?: string;
 }
 
@@ -177,7 +177,7 @@ function resolveRowCapabilities(status: ConnectionStatus, modelId: string | null
 }
 
 /**
- * The thinking levels a route offers, resolved as ACP resolves its thinking options (bt-20 papercut 1); a target only
+ * The thinking levels a route offers, resolved as ACP resolves its thinking options (bt-20 papercut 1); a connection only
  * dispatch can drive resolves for dispatch.
  */
 function routeThinkingLevels(

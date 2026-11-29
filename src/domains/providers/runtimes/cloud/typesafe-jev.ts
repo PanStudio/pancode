@@ -9,7 +9,7 @@
  * and unparseable.
  *
  * `chat` is false and the descriptor is hidden, so Jev never appears as a
- * conversational target; reach it through `RuntimeDescriptor.decide()`.
+ * conversational connection; reach it through `RuntimeDescriptor.decide()`.
  */
 
 import { TYPESAFE_DEFAULT_MODEL } from "../../../../core/runtimes/typesafe-model.js";
@@ -101,7 +101,7 @@ const typesafeJevRuntime: RuntimeDescriptor = {
 	credentialsEnvVar: "TYPESAFE_API_KEY",
 	knownModels: KNOWN_MODELS,
 	defaultCapabilities,
-	// Not a conversational target; the configure wizard must not offer it.
+	// Not a conversational connection; the configure wizard must not offer it.
 	hidden: true,
 	decisionAlias: { name: "jev", defaultModel: DEFAULT_MODEL, profile: "jev" },
 	probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {

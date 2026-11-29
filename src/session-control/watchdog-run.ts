@@ -26,7 +26,7 @@ interface WatchdogRunDeps {
 	dispatch: DispatchContract;
 	bus?: TelemetryHub;
 	getAgentRoleFacts?: AgentRoleFactsResolver;
-	/** `watchdog.target` when the operator set one; the session's active target otherwise. */
+	/** `safety.review.connection` when the operator set one; the session's active connection otherwise. */
 	connection?: string | undefined;
 	/** One transcript line for the operator. Absent means the finding has nowhere to go and the run is skipped. */
 	emitNotice?: (text: string) => void;

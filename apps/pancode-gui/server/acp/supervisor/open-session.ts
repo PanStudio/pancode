@@ -243,7 +243,7 @@ export async function openSession(
 		});
 		transport.onNotification(ACP_EVENT_NOTIFICATION, (params) => {
 			// A resume repeats facts the kept snapshot already holds. A new session can report a fact, such
-			// as a target that is down, before its response binds the server's id; that frame names an id
+			// as a connection that is down, before its response binds the server's id; that frame names an id
 			// this entry does not have yet, and failing on it used to end the child before the task opened.
 			if (owned.resuming || (!owned.bound && record(params).sessionId !== owned.id)) return;
 			try {

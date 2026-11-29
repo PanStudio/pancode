@@ -283,7 +283,7 @@ const setRunning = (page: Page, running: boolean) =>
 	}, running);
 await mkdir(values.out, { recursive: true });
 let origin = "http://127.0.0.1:4317";
-// `--route` settings and a healthy target, so the composer carries a reported route as it does for real.
+// `--route` settings and a healthy connection, so the composer carries a reported route as it does for real.
 const h = await harness(
 	{},
 	{

@@ -1010,8 +1010,8 @@ function stripProjectFunding(
 		cleaned.connections = blob.connections.map((entry, index) => {
 			if (!isRecord(entry) || !Object.hasOwn(entry, "funding")) return entry;
 			reject(`connections[${index}].funding`);
-			const { funding: _ignored, ...target } = entry;
-			return target;
+			const { funding: _ignored, ...connection } = entry;
+			return connection;
 		});
 	}
 	return cleaned;
@@ -1202,7 +1202,7 @@ function downgradeProjectRemovedConnections(
 	merged: Record<string, unknown>,
 	userBlob: Record<string, unknown> | undefined,
 	validation: { settings: PancodeSettings; issues: ReadonlyArray<SettingsIssue> },
-	targetsOrigin: SettingsOrigin,
+	connectionsOrigin: SettingsOrigin,
 ): { paths: Set<string>; issues: SettingsLayerIssue[] } {
 	const paths = new Set<string>();
 	const issues: SettingsLayerIssue[] = [];
@@ -1220,7 +1220,7 @@ function downgradeProjectRemovedConnections(
 	const note = (path: string, value: string, effect: string) => {
 		paths.add(path);
 		issues.push({
-			origin: targetsOrigin,
+			origin: connectionsOrigin,
 			path,
 			message: `connection '${value}' from user settings is not in this file's connections list; ${effect}`,
 		});

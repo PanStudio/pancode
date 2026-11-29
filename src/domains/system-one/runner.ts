@@ -43,7 +43,7 @@ const BREAKER_COOLDOWN_MS = 5 * 60_000;
 export interface RunnerRoute {
 	readonly name: string;
 	readonly engine: DecisionEngine;
-	/** Identity of the engine's configuration, so a repointed target does not inherit the old one's timeouts. */
+	/** Identity of the engine's configuration, so a repointed connection does not inherit the old one's timeouts. */
 	readonly digest: string;
 	readonly timeoutMs: number;
 }

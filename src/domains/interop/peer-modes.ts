@@ -13,7 +13,7 @@ export interface PeerModeCapability {
 	setupAction: string;
 	/** The existing PanCode command that reaches the mode when configured. */
 	command: string | null;
-	/** Configured target IDs are explicit: a runtime ID is not automatically a target ID. */
+	/** Configured connection IDs are explicit: a runtime ID is not automatically a connection ID. */
 	connectionIds?: ReadonlyArray<string>;
 }
 

@@ -57,7 +57,7 @@ export type ReservationStatus = "active" | "released" | "rolled_back" | "expired
  * A reservation holds global, per-node, and inference-endpoint concurrency
  * slots and records an advisory cost upper bound. Node and endpoint identity
  * matter only because slots bind on
- * those dimensions. Agent, target, model, and runtime
+ * those dimensions. Agent, connection, model, and runtime
  * identity are route identity, which the failover envelope owns
  * (`assertRouteWithinApprovedEnvelope`); pinning them here made a
  * plan-approved dispatch unable to fail over at all.

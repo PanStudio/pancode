@@ -3,9 +3,9 @@
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 /**
- * Target eligibility covers runtimes PanCode can drive from at least one target
+ * Connection eligibility covers runtimes PanCode can drive from at least one connection
  * surface. HTTP runtimes remain the only orchestrator/print runtimes; the
- * Claude Code subscription runtimes are worker-dispatch targets with their own
+ * Claude Code subscription runtimes are worker-dispatch connections with their own
  * worker runners.
  */
 export function isConnectionEligibleRuntime(runtime: RuntimeDescriptor): boolean {

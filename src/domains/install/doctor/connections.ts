@@ -49,7 +49,7 @@ export async function runDoctorRuntimeChecks(): Promise<DoctorFinding[]> {
 	return results.filter((finding): finding is DoctorFinding => finding !== null);
 }
 
-/** One configured model pointer at a target, named the way settings.yaml spells it. */
+/** One configured model pointer at a connection, named the way settings.yaml spells it. */
 interface ConfiguredModelRole {
 	role: string;
 	model: string;
@@ -94,7 +94,7 @@ function configuredModelRoles(
 }
 
 /**
- * Total probe budget for the model sweep. A target that does not answer in
+ * Total probe budget for the model sweep. A connection that does not answer in
  * this time falls back to the list configure recorded, so a black-holed
  * remote costs doctor a bounded wait rather than the probe's full timeout.
  */
@@ -113,7 +113,7 @@ async function doctorProbeContext(
 	try {
 		const auth = openAuthStorage();
 		const authConnection = resolveAuthConnection(connection, runtime);
-		// The runtime probes read the environment for any name listed in credentialsPresent; a refused target gets none.
+		// The runtime probes read the environment for any name listed in credentialsPresent; a refused connection gets none.
 		if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
@@ -192,11 +192,11 @@ async function probeAdvertisedModels(
 }
 
 /**
- * Connection/model sweep: passive HTTP metadata checks run for configured targets.
- * Active routes fail on connection or credential errors; unused targets warn. The live
- * list wins when the target answers; the `wireModels` list configure recorded
+ * Connection/model sweep: passive HTTP metadata checks run for configured connections.
+ * Active routes fail on connection or credential errors; unused connections warn. The live
+ * list wins when the connection answers; the `wireModels` list configure recorded
  * stands in when it does not, so an unreachable server still gets the
- * placeholder id it was saved with called out. A target with neither list is
+ * placeholder id it was saved with called out. A connection with neither list is
  * a WARN, not a pass, because nothing was verified. Network-bound like the
  * runtime sweep, so it is not part of the synchronous `runDoctor()` core.
  *
@@ -225,7 +225,7 @@ function nearestModelId(model: string, catalog: readonly string[]): string | nul
 	);
 }
 
-/** Whether chat, memory or the fleet routes to the target, which makes its failures errors instead of warnings. */
+/** Whether chat, memory or the fleet routes to the connection, which makes its failures errors instead of warnings. */
 export function connectionIsActive(settings: ReturnType<typeof readSettings>, id: string): boolean {
 	return (
 		settings.chat.connection === id ||
@@ -253,7 +253,7 @@ export async function runDoctorModelChecks(
 	let sources: Record<string, SettingsOrigin>;
 	let replacedConnections: DoctorFinding[];
 	try {
-		// The targets a session in this directory runs, a trusted project's included; an untrusted one adds none.
+		// The connections a session in this directory runs, a trusted project's included; an untrusted one adds none.
 		const layered = readLayeredSettings(process.cwd());
 		({ settings, sources } = layered);
 		replacedConnections = layered.issues
@@ -270,7 +270,7 @@ export async function runDoctorModelChecks(
 	if (settings.connections.length === 0) return replacedConnections;
 	// Every runtime descriptor and the model catalog sit behind these two
 	// imports. They are loaded here, not at module load, so a doctor run on a
-	// home with no targets (the `--fix` seed every CLI test starts from) pays
+	// home with no connections (the `--fix` seed every CLI test starts from) pays
 	// nothing for a sweep it has nothing to do.
 	const [
 		{ getRuntimeRegistry, closestRuntimeId },
@@ -290,7 +290,7 @@ export async function runDoctorModelChecks(
 		registerBuiltinRuntimes(registry);
 		await loadPluginRuntimes(registry, settings);
 	}
-	// Kept per target so each bound System One engine can report its own round trip.
+	// Kept per connection so each bound System One engine can report its own round trip.
 	const observations = new Map<string, DoctorProbeObservation | null>();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {

@@ -60,7 +60,7 @@ function roleDefault(errors: string[], name: "chat" | "fleet", value: unknown, i
 	return { connection: value.connection, ...(typeof value.model === "string" ? { model: value.model } : {}) };
 }
 
-/** Read a setup file's text into targets and role defaults, or every reason it is refused. */
+/** Read a setup file's text into connections and role defaults, or every reason it is refused. */
 export function parseSetupFile(text: string): SetupFileParse {
 	let raw: unknown;
 	try {
@@ -133,7 +133,7 @@ function plainHttpWarning(connection: ConnectionDescriptor): string | null {
 export interface ImportPlan {
 	added: ConnectionDescriptor[];
 	replaced: ConnectionDescriptor[];
-	/** Targets whose id is taken by a different saved target, refused without `--replace`. */
+	/** Connections whose id is taken by a different saved connection, refused without `--replace`. */
 	collisions: string[];
 	unchanged: ConnectionDescriptor[];
 	setsChat: boolean;
@@ -170,7 +170,7 @@ export function planImport(settings: Readonly<PancodeSettings>, file: SetupFile,
 	return plan;
 }
 
-/** Apply a planned import in place: the file's targets and its two defaults, nothing else. */
+/** Apply a planned import in place: the file's connections and its two defaults, nothing else. */
 function applySetupFile(settings: PancodeSettings, file: SetupFile): void {
 	for (const connection of file.connections) applyConnection(settings, connection);
 	const byId = (id: string) => file.connections.find((connection) => connection.id === id) as ConnectionDescriptor;
@@ -236,7 +236,7 @@ function describePlan(file: SetupFile, plan: ImportPlan): string[] {
 	return lines;
 }
 
-/** One line per imported target: ready, or what it still needs, in the setup-status words. */
+/** One line per imported connection: ready, or what it still needs, in the setup-status words. */
 function statusLines(settings: Readonly<PancodeSettings>, file: SetupFile): string[] {
 	return file.connections.map((connection) => {
 		const missing = firstMissing({ ...settings, chat: { ...settings.chat, connection: connection.id } });
@@ -279,7 +279,7 @@ export function describeImport(prepared: Extract<PreparedImport, { ok: true }>):
 	return describePlan(prepared.file, prepared.plan);
 }
 
-/** Write the file's targets and defaults; returns the setup-status line for each imported target. */
+/** Write the file's connections and defaults; returns the setup-status line for each imported connection. */
 export function commitImport(file: SetupFile): string[] {
 	return statusLines(
 		updateSettings((settings) => applySetupFile(settings, file)),

@@ -113,7 +113,7 @@ export async function runAcpSurface(
 	// tool_call*, plan, …) carries turn content, and notifications outside
 	// an active session/prompt would break strict clients (see the matching
 	// note in src/acp/server-tool-updates.ts). The external-divergence and
-	// target-removed notices therefore go to the session ledger as `custom`
+	// connection-removed notices therefore go to the session ledger as `custom`
 	// entries, where /resume and session tooling can surface them.
 	// ACP is operatorless too: bound a runaway turn with the shared
 	// interrupt->stop subscriber, the same way the headless path does.

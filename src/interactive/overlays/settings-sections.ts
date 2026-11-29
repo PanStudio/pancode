@@ -148,7 +148,7 @@ export function buildSettingsSections(
 
 export function refreshSettingItemsInPlace(items: SettingsCenterItem[], next: readonly SettingsCenterItem[]): void {
 	const byId = new Map(next.map((item) => [item.id, item] as const));
-	// Entry rows come and go with their profiles, bindings, and targets; surviving row objects keep their identity.
+	// Entry rows come and go with their profiles, bindings, and connections; surviving row objects keep their identity.
 	const existing = new Map(items.map((item) => [item.id, item] as const));
 	items.splice(0, items.length, ...next.map((item) => existing.get(item.id) ?? item));
 	for (const item of items) {

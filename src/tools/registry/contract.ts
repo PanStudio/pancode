@@ -131,7 +131,7 @@ export interface RegistryDeps {
 	currentSessionId?: () => string | undefined;
 	/**
 	 * How a contained call's inherited environment is scrubbed: the operator's
-	 * `safety.sandboxPassEnv` and the variables PanCode's targets read keys from,
+	 * `safety.sandboxPassEnv` and the variables PanCode's connections read keys from,
 	 * read per call. Absent scrubs with the name and value rules alone.
 	 */
 	sandboxEnv?: () => SandboxEnvPolicy;

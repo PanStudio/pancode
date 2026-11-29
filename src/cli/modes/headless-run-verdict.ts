@@ -121,7 +121,7 @@ export function dispatchStartedRuns(event: ChatLoopEvent): boolean {
 
 /**
  * The first line of a failed dispatch's reason, bounded, for the run's failure message. A batch's header only counts
- * its runs, so its first failed run's line, less its target through trust attributes, stands in for it (B-56). An
+ * its runs, so its first failed run's line, less its connection through trust attributes, stands in for it (B-56). An
  * operator's cancel is no failure, so a failed run's line goes before a canceled one's, and `canceled` says whether
  * every unsuccessful run was canceled.
  */

@@ -10,7 +10,7 @@
  * eviction and lets the release on exit reclaim it.
  *
  * A report carries ids only. The endpoint and any headers come from this
- * process's own resolved target, never from the worker.
+ * process's own resolved connection, never from the worker.
  */
 
 import { isLoopbackUrl } from "../../core/project-connection-urls.js";
@@ -28,7 +28,7 @@ export interface WorkerModelLoadRoute {
 
 /**
  * Adopt one worker report for the route the orchestrator admitted. Returns
- * false, adopting nothing, when the report names another target or model than
+ * false, adopting nothing, when the report names another connection or model than
  * the admitted route, or when this process cannot reach the server the worker
  * loaded on: a loopback URL on a remote fleet node resolves to that node, not
  * to this host.

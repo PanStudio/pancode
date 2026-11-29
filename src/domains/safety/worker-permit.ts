@@ -119,7 +119,7 @@ export interface WorkerPermit {
 	allowance: WorkerPermitAllowance;
 	/**
 	 * Present when an unmediated runtime took write-capable work because the
-	 * operator marked its target trusted: the runtime's own authority, not
+	 * operator marked its connection trusted: the runtime's own authority, not
 	 * PanCode's per-call mediation, governed the run.
 	 */
 	trustedUnmediated?: true;
@@ -273,7 +273,7 @@ export interface WorkerPermitInput {
 	mode: WorkerPermissionMode;
 	/** True when the host selected an internal helper protocol for this run. */
 	hostHelper?: boolean;
-	/** The selected runtime and target, and whether the operator trusts it unmediated. */
+	/** The selected runtime and connection, and whether the operator trusts it unmediated. */
 	runtime: {
 		id: string;
 		connectionId: string;
@@ -313,7 +313,7 @@ export function resolveWorkerPermit(input: WorkerPermitInput): WorkerPermit {
 		);
 	}
 	// Operator decision Q6: a runtime PanCode cannot mediate per call takes
-	// write-capable work only when its target is explicitly trusted.
+	// write-capable work only when its connection is explicitly trusted.
 	const unmediatedWrite = !input.readOnly && !input.runtime.enforcement.perCallMediation;
 	if (unmediatedWrite && !input.runtime.trustedUnmediated) {
 		throw new WorkerPermitAdmissionError(
