@@ -25,11 +25,12 @@ import {
 	telemetryJournalFiles,
 	telemetryObjectsDirectory,
 } from "../../core/telemetry/paths.js";
-import type { SegmentScan, TelemetryChain } from "../../core/telemetry/segment.js";
+import type { SegmentLineScan, SegmentScan, TelemetryChain } from "../../core/telemetry/segment.js";
 import {
 	chainTelemetryLine,
 	EMPTY_TELEMETRY_CHAIN,
 	scanTelemetrySegment,
+	scanTelemetrySegmentLines,
 	telemetryChainHead,
 } from "../../core/telemetry/segment.js";
 
@@ -267,6 +268,7 @@ export interface ChainWalk {
 }
 
 const SEAL_KINDS: ReadonlySet<string> = new Set([...Object.values(SEAL_EVENTS), SHARE_SEAL_EVENT]);
+const SEAL_KIND_LIST: readonly string[] = [...SEAL_KINDS];
 
 function sealOwner(record: TelemetryRecord, kind: TelemetryScopeKind): string | undefined {
 	const ctx = record.ctx;
@@ -291,8 +293,12 @@ export function walkTelemetryChain(
 		scope?: { kind: TelemetryScopeKind; id: string };
 		sealEvent?: string;
 		objects?: ReadonlyMap<string, ScopeObjectEntry>;
-		/** `scanTelemetrySegment` of each file's bytes, by index, when the caller already scanned them. */
-		scans?: readonly SegmentScan[];
+		/**
+		 * `scanTelemetrySegment` of each file's bytes, by index, when the caller already scanned them, or a
+		 * `scanTelemetrySegmentLines` that decodes at least the seal kinds: a null row is a line that is no header and no
+		 * seal, which the walk only chains, so the result differs from a full scan's only in `skipped`.
+		 */
+		scans?: readonly SegmentLineScan[];
 	} = {},
 ): ChainWalk | { mismatch: SealMismatch } {
 	let chain: TelemetryChain = EMPTY_TELEMETRY_CHAIN;
@@ -316,7 +322,7 @@ export function walkTelemetryChain(
 			const end = segment.bytes.indexOf(0x0a, offset);
 			const at = { kind: "chain" as const, name: segment.name, line: line + 1 };
 			if (line === 0) {
-				if (row.kind !== "header") return { mismatch: { ...at, detail: "segment does not open with a header" } };
+				if (row?.kind !== "header") return { mismatch: { ...at, detail: "segment does not open with a header" } };
 				const expected = index === 0 ? undefined : telemetryChainHead(chain);
 				if (row.header.chainHead !== expected)
 					return {
@@ -326,18 +332,18 @@ export function walkTelemetryChain(
 						},
 					};
 			} else if (
-				row.kind === "header" &&
+				row?.kind === "header" &&
 				row.header.chainHead !== undefined &&
 				row.header.chainHead !== telemetryChainHead(chain)
 			)
 				return { mismatch: { ...at, detail: "header chain head differs from the chain" } };
-			if (row.kind === "header") header = row.header;
-			if (row.kind === "skipped") {
+			if (row?.kind === "header") header = row.header;
+			if (row?.kind === "skipped") {
 				// Only the id and kind are read back; the record stays skipped (#434).
 				const named = skippedLineIdentity(segment.bytes.subarray(offset, end - 10));
 				if (named) skipped.set(named.id, { ...named, reason: row.reason, position: chain.lines });
 			}
-			const sealRow = row.kind === "record" && SEAL_KINDS.has(row.record.k) ? row.record : null;
+			const sealRow = row?.kind === "record" && SEAL_KINDS.has(row.record.k) ? row.record : null;
 			if (sealRow) {
 				const data = sealRow.data as ScopeSealed;
 				const label = `seal ${sealRow.id}`;
@@ -465,8 +471,20 @@ function verifyAgainstSealMarker(marker: Buffer, segments: TelemetryScopeFiles["
  * mismatch fails the scope; a scope without `bundle.json` is unsealed unless its `sealed.json` names a seal its journal
  * no longer holds (RL-7). `scans`, when given, are `scanTelemetrySegment` of each of `files.segments` by index, made by
  * a caller that folds the same bytes.
+ *
+ * Without `scans` the chain is walked over scans that decode only headers and seals, since no other record can change
+ * the status. A failure is judged again over full scans, so its detail can still name an undecodable record.
  */
 export function verifyTelemetryScope(files: TelemetryScopeFiles, scans?: readonly SegmentScan[]): SealVerdict {
+	if (scans !== undefined || files.manifest === null) return verifyScopeOver(files, scans);
+	const verdict = verifyScopeOver(
+		files,
+		files.segments.map(({ bytes }) => scanTelemetrySegmentLines(bytes, SEAL_KIND_LIST)),
+	);
+	return verdict.status === "failed" ? verifyScopeOver(files, undefined) : verdict;
+}
+
+function verifyScopeOver(files: TelemetryScopeFiles, scans: readonly SegmentLineScan[] | undefined): SealVerdict {
 	if (files.manifest === null) {
 		if (files.marker !== undefined && files.marker !== null) return verifyAgainstSealMarker(files.marker, files.segments);
 		return { status: "unsealed", reason: files.segments.length === 0 ? "no-journal" : "no-bundle" };
