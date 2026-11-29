@@ -1297,6 +1297,46 @@ describe("contracts/configure-sections", () => {
 		}
 	});
 
+	it("replacing a connection's stored key overwrites the entry it owns and never a runtime-wide one", async () => {
+		const testEnv = isolatedEnv();
+		const server = await modelServer();
+		const credentialsFile = join(testEnv.settingsFile, "..", "credentials.yaml");
+		const entries = () =>
+			Object.fromEntries(
+				Object.entries(
+					(parse(readFileSync(credentialsFile, "utf8")) as { entries: Record<string, { key: string }> }).entries,
+				).map(([ref, entry]) => [ref, entry.key]),
+			);
+		const storeKey = (key: string) =>
+			captureConfigure(
+				["--id", "work", "--runtime", "openai-compat", "--url", server.url, "--model", "alpha-1", "--api-key", key],
+				testEnv.env,
+			);
+		/** Points `work` at `ref` in settings and credentials alike, as an older install or a renamed connection left it. */
+		const ownedBy = (ref: string) => {
+			const current = Object.keys(entries())[0] ?? "";
+			writeFileSync(testEnv.settingsFile, readFileSync(testEnv.settingsFile, "utf8").replaceAll(current, ref));
+			writeFileSync(credentialsFile, readFileSync(credentialsFile, "utf8").replaceAll(current, ref), { mode: 0o600 });
+		};
+		try {
+			strictEqual((await storeKey("first-key")).code, 0);
+			ownedBy("target:old-name");
+			const replaced = await storeKey("second-key");
+			strictEqual(replaced.code, 0, replaced.stderr);
+			match(readFileSync(testEnv.settingsFile, "utf8"), /apiKeyRef: target:old-name/u);
+			deepStrictEqual(entries(), { "target:old-name": "second-key" });
+
+			ownedBy("openai-compat");
+			const shared = await storeKey("third-key");
+			strictEqual(shared.code, 0, shared.stderr);
+			match(readFileSync(testEnv.settingsFile, "utf8"), /apiKeyRef: connection:work/u);
+			deepStrictEqual(entries(), { "openai-compat": "second-key", "connection:work": "third-key" });
+		} finally {
+			await server.close();
+			testEnv.cleanup();
+		}
+	});
+
 	it("emits the effective settings as JSON, unchanged by the flag", async () => {
 		const testEnv = isolatedEnv();
 		try {

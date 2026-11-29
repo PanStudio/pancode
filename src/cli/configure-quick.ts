@@ -273,7 +273,10 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 			const descriptor = structuredClone(connection.connection);
 			if (!connection.existing) descriptor.defaultModel = model;
 			if (key) {
-				descriptor.auth = { ...descriptor.auth, apiKeyRef: connectionApiKeyRef(descriptor.id, readSettings().connections) };
+				descriptor.auth = {
+					...descriptor.auth,
+					apiKeyRef: connectionApiKeyRef(descriptor.id, readSettings().connections, connection.runtime, connection.existing),
+				};
 				delete descriptor.auth.apiKeyEnvVar;
 			}
 			const apply = (settings: ReturnType<typeof readSettings>) => {

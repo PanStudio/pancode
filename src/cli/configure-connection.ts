@@ -135,11 +135,23 @@ export function deriveConnectionId(runtimeId: string, existing: ReadonlyArray<Co
 	return `${base}-${Date.now()}`;
 }
 
-/** A renamed target can still own the credential under its previous name. */
-export function connectionApiKeyRef(connectionId: string, connections: ReadonlyArray<ConnectionDescriptor>): string {
+/**
+ * The credentials-store entry a newly stored API key for `connectionId` is written to. A key ref the connection being
+ * edited already owns is reused, so replacing its key overwrites the secret in place instead of orphaning it, even when
+ * the ref carries an earlier name. A runtime-wide key or a ref another connection holds is never overwritten: the
+ * connection then gets a fresh `connection:<id>` ref no other connection holds.
+ */
+export function connectionApiKeyRef(
+	connectionId: string,
+	connections: ReadonlyArray<ConnectionDescriptor>,
+	runtime: Pick<RuntimeDescriptor, "id" | "oauthProviderId">,
+	existing: ConnectionDescriptor | undefined,
+): string {
 	const taken = new Set(
 		connections.filter((connection) => connection.id !== connectionId).map((connection) => connection.auth?.apiKeyRef),
 	);
+	const owned = existing?.auth?.apiKeyRef;
+	if (owned && owned !== runtime.id && owned !== runtime.oauthProviderId && !taken.has(owned)) return owned;
 	const base = `connection:${connectionId}`;
 	let ref = base;
 	for (let suffix = 2; taken.has(ref); suffix += 1) ref = `${base}-${suffix}`;
