@@ -13,7 +13,7 @@ import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
-import { probeWorkspaceAsync } from "../../domains/session/workspace/index.js";
+import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
 import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import { resizeImage } from "../../lib/image/image-resize.js";
 import {
@@ -152,7 +152,6 @@ export async function runAcpSurface(
 		bus,
 		report: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
 	});
-	await acpExtensions.ensure();
 	let acpQuotaService: import("../../domains/quota/service.js").QuotaService | undefined;
 	let acpQuotaRead: Promise<void> | undefined;
 	const refreshAcpQuota = (): Promise<void> => {
@@ -168,7 +167,8 @@ export async function runAcpSurface(
 	// The session's fleets, the client's /fleet run and the main agent's playbooks alike. A second start is refused while
 	// one runs, as the terminal's /fleet run refuses it, since two fleets would race over one workspace.
 	const fleetRuns = toolBootstrap.fleetRuns;
-	const [{ acpCommandControl }, { servePancodeAcpAgent }] = await Promise.all([
+	const [, { acpCommandControl }, { servePancodeAcpAgent }] = await Promise.all([
+		acpExtensions.ensure(),
 		seams.loadAcpCommands(),
 		seams.loadAcpServer(),
 	]);
@@ -378,7 +378,8 @@ export async function runAcpSurface(
 			// The plan rows the standard `plan` update carries, and the Git facts
 			// the terminal footer shows, pushed instead of polled.
 			plan: () => taskBoard.snapshot(),
-			workspace: (cwd) => probeWorkspaceAsync(cwd),
+			workspace: (cwd, probeOptions) =>
+				probeWorkspaceAsync(cwd, probeOptions?.reuse ? { reuseWithinMs: WORKSPACE_PROBE_REUSE_MS } : {}),
 			// /view's providers, bound to the session this host is running.
 			...(session
 				? {

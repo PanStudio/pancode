@@ -243,7 +243,7 @@ interface AcpLiveTelemetryDeps {
 	/** The read model's live view of the bound session; read after each model response and each folded batch. */
 	sessionTelemetry?: () => TelemetryView | null;
 	plan?: () => TaskBoardSnapshot | null;
-	workspace?: (cwd: string) => Promise<WorkspaceSnapshot>;
+	workspace?: (cwd: string, options?: { reuse?: boolean }) => Promise<WorkspaceSnapshot>;
 	cwd: string;
 	diagnostics?: (line: string) => void;
 	/** The client asked for the full read-model usage; otherwise `usage_update` carries each quantity's display. */
@@ -411,14 +411,17 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 			deps.diagnostics?.("prompt response sent before the telemetry read model folded all of its calls");
 	};
 
-	const probeOnce = async (): Promise<void> => {
+	const probeOnce = async (reuseInitial: boolean): Promise<void> => {
 		const probe = deps.workspace;
 		if (probe === undefined) return;
+		let allowReuse = reuseInitial;
 		do {
 			probeAgain = false;
+			const reuse = allowReuse;
+			allowReuse = false;
 			let view: AcpWorkspaceView;
 			try {
-				view = projectWorkspace(await probe(deps.cwd));
+				view = projectWorkspace(await probe(deps.cwd, reuse ? { reuse: true } : undefined));
 			} catch (err) {
 				deps.diagnostics?.(`workspace probe failed: ${err instanceof Error ? err.message : String(err)}`);
 				return;
@@ -434,20 +437,20 @@ export function createAcpLiveTelemetry(deps: AcpLiveTelemetryDeps): AcpLiveTelem
 		} while (probeAgain && !disposed);
 	};
 
-	const refreshWorkspace = (): Promise<void> => {
+	const refreshWorkspace = (reuseInitial = false): Promise<void> => {
 		if (deps.workspace === undefined || disposed) return Promise.resolve();
 		if (probing !== null) {
 			probeAgain = true;
 			return probing;
 		}
-		probing = probeOnce().finally(() => {
+		probing = probeOnce(reuseInitial).finally(() => {
 			probing = null;
 		});
 		return probing;
 	};
 
-	// The session/new response waits on this probe; starting it at construction usually has it landed by then.
-	void refreshWorkspace();
+	// The session/new response waits on this probe; reusing a recent boot probe avoids a redundant git spawn.
+	void refreshWorkspace(true);
 
 	// A model response can land before the writer's batch holding its call is folded, so a folded batch flushes again.
 	const unsubscribeUsage = deps.subscribeUsage?.(() => {

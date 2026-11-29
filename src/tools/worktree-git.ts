@@ -3,7 +3,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
-import { gitExecFileSync } from "../core/internal-git-run.js";
+import { gitExecFileAsync, gitExecFileSync } from "../core/internal-git-run.js";
 import { isStrictDescendant } from "../core/path-containment.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 
@@ -25,6 +25,16 @@ export function gitBytes(root: string, args: string[], options: GitOptions = {})
 
 export function git(root: string, args: string[], options: GitOptions = {}): string {
 	return gitBytes(root, args, options).toString("utf8").trim();
+}
+
+export async function gitAsync(root: string, args: string[], options: GitOptions = {}): Promise<string> {
+	const { stdout } = await gitExecFileAsync(["-C", root, ...args], {
+		encoding: "utf8",
+		timeout: 30_000,
+		...options,
+		env: dropHostTerminalEnv(withoutRepositoryEnv(options.env)),
+	});
+	return stdout.trim();
 }
 
 export function gitErrorOutput(error: unknown, stream: "stdout" | "stderr"): string {

@@ -263,10 +263,12 @@ function gitVisibleFiles(cwd: string, candidates?: ReadonlyArray<string>): GitLi
 	return splitGitPathOutput(output.toString("utf8"));
 }
 
-/** Bounds on the async listing's `git ls-files`: a deadline, and a signal that stops it. */
+/** Bounds on the async listing's `git ls-files`: a deadline, a signal that stops it, or skipping Git when proven outside a work tree. */
 interface WorkspaceGitListingOptions {
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/** Caller already proved cwd is outside any Git work tree; skip spawning `git ls-files`. */
+	skipGit?: boolean;
 }
 
 function gitVisibleFilesAsync(
@@ -542,7 +544,7 @@ export async function enumerateWorkspaceFilesAsync(
 	cooperate: WorkspaceEnumerationTick = createDefaultTick(),
 	git: WorkspaceGitListingOptions = {},
 ): Promise<string[]> {
-	const gitFiles = await gitVisibleFilesAsync(cwd, undefined, git);
+	const gitFiles = git.skipGit === true ? null : await gitVisibleFilesAsync(cwd, undefined, git);
 	// A stopped listing is not a reason to walk the tree instead.
 	git.signal?.throwIfAborted();
 	if (gitFiles)

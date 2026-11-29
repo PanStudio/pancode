@@ -14,6 +14,7 @@ import {
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
+import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
 import { settleObservationCharge } from "../observation.js";
@@ -39,6 +40,38 @@ import {
 	SNAPSHOT_REQUIRED_REASON_CODE,
 	withFlowRestrictions,
 } from "./verdicts.js";
+
+/**
+ * Whether a completed bash call may have created or moved a file in the workspace. Only a clean ok result whose
+ * launch record confirms a read-only sandbox or whose exact post-rewrite command settles as pure `inspection`
+ * (fail-closed with `gitHelpersConfigured: true`) keeps the cached workspace secret scan.
+ */
+function bashResultMayHaveWritten(preparedArgs: Record<string, unknown>, result: ToolResult): boolean {
+	if (result.kind !== "ok") return true;
+	const details = result.details;
+	if (
+		details?.aborted === true ||
+		details?.timedOut === true ||
+		(details?.signal !== undefined && details.signal !== null)
+	)
+		return true;
+	const sandbox = details?.sandbox;
+	if (
+		typeof sandbox === "object" &&
+		sandbox !== null &&
+		(sandbox as { caller?: unknown; confinement?: unknown }).caller === "main-read-only" &&
+		(sandbox as { confinement?: unknown }).confinement === "sandboxed"
+	) {
+		return false;
+	}
+	const command = preparedArgs.command;
+	if (typeof command !== "string" || command.trim().length === 0) return true;
+	try {
+		return shellCommandVerdict(command, true) !== "inspection";
+	} catch {
+		return true;
+	}
+}
 
 /** Tools whose completion may have written in the workspace, so the cached secret-mask scan is renewed. */
 const WORKSPACE_WRITING_TOOLS: ReadonlySet<string> = new Set([
@@ -325,7 +358,11 @@ export function createRegistryRun(reg: RegistryScope) {
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
 				const result = await spec.run(preparedArgs, executionOptions);
-				if (WORKSPACE_WRITING_TOOLS.has(spec.name)) invalidateWorkspaceSecretScans();
+				if (
+					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
+					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
+				)
+					invalidateWorkspaceSecretScans();
 				// A body that delegated to a nested invocation the registry refused
 				// (the gateway calling a denied capability) hands the refusal back
 				// whole, and this call settles as that same blocked verdict: the

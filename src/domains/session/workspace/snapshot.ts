@@ -56,7 +56,7 @@ export function emptyWorkspaceSnapshot(cwd: string): WorkspaceSnapshot {
  */
 const projectTypeRefinements = new Map<string, WorkspaceSnapshot[]>();
 
-function refineProjectType(snapshot: WorkspaceSnapshot): void {
+function refineProjectType(snapshot: WorkspaceSnapshot, skipGit = false): void {
 	const { cwd } = snapshot;
 	const waiting = projectTypeRefinements.get(cwd);
 	if (waiting) {
@@ -65,7 +65,7 @@ function refineProjectType(snapshot: WorkspaceSnapshot): void {
 	}
 	const snapshots = [snapshot];
 	projectTypeRefinements.set(cwd, snapshots);
-	detectProjectTypeAsync(cwd)
+	detectProjectTypeAsync(cwd, skipGit ? { skipGit: true } : undefined)
 		.then((projectType) => {
 			for (const refined of snapshots) refined.projectType = projectType;
 		})
@@ -92,7 +92,7 @@ function snapshotFrom(cwd: string, git: GitProbeResult): WorkspaceSnapshot {
 		capturedAt: new Date().toISOString(),
 		...(git.undetermined === true ? { gitUnknown: true as const } : {}),
 	};
-	refineProjectType(snapshot);
+	refineProjectType(snapshot, git.outsideWorkTree === true);
 	return snapshot;
 }
 

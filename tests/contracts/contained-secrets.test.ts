@@ -2,7 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmdirSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -407,6 +418,136 @@ test("a workspace scan is reused past 10 s while the git index is unchanged, and
 	// Past the stable-index ceiling the scan is redone anyway.
 	writeFileSync(join(root, "sub", "y.pem"), FAKE_PRIVATE_KEY);
 	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 82_000).masks.length, 2);
+});
+
+test("startup-path mount churn reuses the workspace secret scan, while fresh and rename-over top-level secrets invalidate it immediately", () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-toplevel-")));
+	const outside = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-outside-")));
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	mkdirSync(join(root, "sub"));
+	writeFileSync(join(root, "sub", "a.txt"), "a\n");
+	writeFileSync(join(root, ".npmrc"), "registry=https://registry.npmjs.org/\n");
+	execFileSync("git", ["add", "sub/a.txt", ".npmrc"], { cwd: root });
+	const t0 = 2_000_000;
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0).masks.length, 0);
+
+	// Deep untracked secret reveals whether the cache hit or rescanned.
+	writeFileSync(join(root, "sub", "deep.pem"), FAKE_PRIVATE_KEY);
+	// Startup-path mkdir/rmdir moves root mtime without changing any real top-level entry.
+	mkdirSync(join(root, ".vscode"));
+	rmdirSync(join(root, ".vscode"));
+	const bumped = new Date(statSync(root).mtimeMs + 2_000);
+	utimesSync(root, bumped, bumped);
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 1_000).masks.length, 0);
+
+	// Fresh top-level .env invalidates immediately and is masked on the very next call.
+	writeFileSync(join(root, ".env"), "API=fake\n");
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 2_000)
+			.masks.map((mask) => mask.path.slice(root.length + 1))
+			.sort(),
+		[".env", "sub/deep.pem"],
+	);
+
+	// Atomic rename-over of an existing top-level name (.npmrc) changes its inode and invalidates immediately.
+	const stagedNpmrc = join(outside, "npmrc-staged");
+	writeFileSync(stagedNpmrc, "_authToken=fake-token\n");
+	renameSync(stagedNpmrc, join(root, ".npmrc"));
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 3_000)
+			.masks.map((mask) => mask.path.slice(root.length + 1))
+			.sort(),
+		[".env", ".npmrc", "sub/deep.pem"],
+	);
+
+	// Atomic rename-over creating a fresh top-level .env on a clean cached root is masked on the very next call.
+	const root2 = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-rename-env-")));
+	execFileSync("git", ["init", "-q"], { cwd: root2 });
+	writeFileSync(join(root2, "README.md"), "ok\n");
+	execFileSync("git", ["add", "README.md"], { cwd: root2 });
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root2] }, [], t0).masks.length, 0);
+	const stagedEnv = join(outside, "env-staged");
+	writeFileSync(stagedEnv, "API=fake\n");
+	renameSync(stagedEnv, join(root2, ".env"));
+	deepStrictEqual(
+		discoverSecretMasks({ workspaceRoots: [root2] }, [], t0 + 1_000).masks.map((mask) =>
+			mask.path.slice(root2.length + 1),
+		),
+		[".env"],
+	);
+});
+
+test("read-only bash keeps the cached workspace secret scan while mutating bash and git checkout invalidate it", async (t) => {
+	const isolated = await isolatePancodeEnv("pancode-secret-bash-inv-");
+	t.after(() => isolated.restore());
+	process.env.HOME = isolated.dir;
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-secret-bash-inv-ws-")));
+	execFileSync("git", ["init", "-q"], { cwd: root });
+	mkdirSync(join(root, "sub"));
+	writeFileSync(join(root, "a"), "SECRET=fake\n");
+	writeFileSync(join(root, "sub", "note.txt"), "hello\n");
+	execFileSync("git", ["add", "a", "sub/note.txt"], { cwd: root });
+	execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: root });
+	const saved = process.cwd();
+	process.chdir(root);
+	t.after(() => process.chdir(saved));
+
+	const baseSafety = createWorkerSafety({ cwd: root });
+	const registry = createRegistry({
+		safety: {
+			...baseSafety,
+			evaluate: (call, posture, scope) => {
+				const d = baseSafety.evaluate(call, posture, scope);
+				return { ...d, outcome: "allowed" };
+			},
+		},
+		autonomy: () => "yolo",
+		scratchRoots: () => [],
+	});
+	registry.register(bashTool);
+	const runBash = async (command: string) => {
+		const verdict = await registry.invoke({ tool: ToolNames.Bash, args: { command } });
+		strictEqual(verdict.kind, "ok", verdict.kind === "blocked" ? verdict.reason : "");
+	};
+
+	const t0 = Date.now();
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0).masks.length, 0);
+	// Deep untracked secret outside top-level/index detects whether the cache survived.
+	writeFileSync(join(root, "sub", "probe.pem"), FAKE_PRIVATE_KEY);
+	for (const cmd of ["ls", "cat sub/note.txt", "rg hello sub/note.txt"]) {
+		await runBash(cmd);
+		strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 500).masks.length, 0, cmd);
+	}
+	// Clean probe.pem before testing each mutating command individually.
+	execFileSync("rm", ["-f", join(root, "sub", "probe.pem")]);
+
+	const expectMasked = async (command: string, expectedRel: string, at: number) => {
+		strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], at).masks.length, 0, `seed before ${command}`);
+		await runBash(command);
+		const found = discoverSecretMasks({ workspaceRoots: [root] }, [], at + 500).masks.map((m) =>
+			m.path.slice(root.length + 1),
+		);
+		ok(found.includes(expectedRel), `${command} should mask ${expectedRel}, got ${JSON.stringify(found)}`);
+		execFileSync("rm", ["-rf", join(root, expectedRel)]);
+		// Force clean cache reset after removing test file.
+		await runBash("mkdir -p .tmp-reset && rmdir .tmp-reset");
+	};
+
+	await expectMasked("echo k > sub/.env", "sub/.env", t0 + 1_000);
+	await expectMasked("cp a sub/.env", "sub/.env", t0 + 3_000);
+	await expectMasked("mkdir -p d && touch d/.env", "d/.env", t0 + 5_000);
+
+	// git checkout invalidates even when the command reads like a git call (gitHelpersConfigured=true fails closed).
+	strictEqual(discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 7_000).masks.length, 0);
+	writeFileSync(join(root, "sub", "probe2.pem"), FAKE_PRIVATE_KEY);
+	await runBash("git checkout -- sub/note.txt");
+	const afterCheckout = discoverSecretMasks({ workspaceRoots: [root] }, [], t0 + 7_500).masks.map((m) =>
+		m.path.slice(root.length + 1),
+	);
+	ok(
+		afterCheckout.includes("sub/probe2.pem"),
+		`git checkout should invalidate scan, got ${JSON.stringify(afterCheckout)}`,
+	);
 });
 
 test("a secret the write tool creates is masked on the next scan inside the reuse window", async (t) => {

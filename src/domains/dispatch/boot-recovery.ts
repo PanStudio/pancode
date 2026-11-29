@@ -20,7 +20,7 @@
 import { readSettings } from "../../core/config.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import { recoverCleanupReadyCompeteGroups } from "../../tools/compete-worktrees.js";
-import { gitCheckoutRoot } from "../../tools/task-worktree.js";
+import { gitCheckoutRootAsync } from "../../tools/task-worktree.js";
 import { recoverTaskWorktrees } from "../../tools/task-worktree-claims.js";
 import { allowedWorktreeParents, type WorktreeRootSetting } from "../../tools/worktree-root.js";
 import { readGateDecisionArtifacts, readPendingGateDecisions } from "./gate-decisions.js";
@@ -70,8 +70,8 @@ async function recoverWorktrees(
 ): Promise<void> {
 	// Dispatch creates task worktrees under the checkout root, which a session started in a subdirectory is not. Git
 	// names a top level exactly where `--is-inside-work-tree` says true (not in a bare repository, inside .git or outside
-	// any checkout), so this one synchronous question at boot is also the repository gate.
-	const checkout = gitCheckoutRoot(cwd);
+	// any checkout), so this off-loop question at boot is also the repository gate.
+	const checkout = await gitCheckoutRootAsync(cwd);
 	if (checkout === null) return;
 	try {
 		const pendingGate = readPendingGateDecisions();

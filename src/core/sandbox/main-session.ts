@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import {
 	chmodSync,
+	type Dirent,
 	existsSync,
 	lstatSync,
 	readdirSync,
@@ -320,7 +321,7 @@ const GIT_MODULES_DEPTH = 8;
 
 function isDirectory(entry: string): boolean {
 	try {
-		return lstatSync(entry).isDirectory();
+		return lstatSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
 	} catch {
 		return false;
 	}
@@ -328,8 +329,7 @@ function isDirectory(entry: string): boolean {
 
 function pathExists(entry: string): boolean {
 	try {
-		lstatSync(entry);
-		return true;
+		return lstatSync(entry, { throwIfNoEntry: false }) !== undefined;
 	} catch {
 		return false;
 	}
@@ -1162,10 +1162,16 @@ function planMainSandboxLaunch(
 				)
 			: null;
 	const revealed = revealedFiles(policy.env.revealFiles);
+	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
 	const baseMasks = [
 		...workerSandboxMasks(),
-		...mainSandboxAgentMasks(),
-		...mainSandboxKerberosMasks(process.env, ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots]),
+		...mainSandboxAgentMasks(process.env, "/tmp", tempEntries),
+		...mainSandboxKerberosMasks(
+			process.env,
+			["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots],
+			process.getuid?.(),
+			tempEntries,
+		),
 		...(availability.backend === "bwrap"
 			? mainSandboxModuleCacheMasks(
 					["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots],
@@ -1330,16 +1336,44 @@ function revealedFiles(files: ReadonlyArray<string> | undefined): ReadonlySet<st
 	return out;
 }
 
-export function mainSandboxAgentMasks(env: NodeJS.ProcessEnv = process.env, tmp: string = "/tmp"): SandboxMaskedPath[] {
-	const masks: SandboxMaskedPath[] = [];
+function readTempDirEntries(
+	dir: string,
+	cache?: Map<string, ReadonlyArray<Dirent> | null>,
+): ReadonlyArray<Dirent> | null {
+	let key = dir;
+	if (cache !== undefined) {
+		try {
+			key = realpathSync(dir);
+		} catch {
+			// Fall back to the raw path if canonicalization fails.
+		}
+		const cached = cache.get(key);
+		if (cached !== undefined) return cached;
+	}
+	let entries: ReadonlyArray<Dirent> | null;
 	try {
-		for (const entry of readdirSync(tmp, { withFileTypes: true })) {
+		entries = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		// An unreadable temp directory has no entry this process could list.
+		entries = null;
+	}
+	cache?.set(key, entries);
+	return entries;
+}
+
+export function mainSandboxAgentMasks(
+	env: NodeJS.ProcessEnv = process.env,
+	tmp: string = "/tmp",
+	tempEntries?: Map<string, ReadonlyArray<Dirent> | null>,
+): SandboxMaskedPath[] {
+	const masks: SandboxMaskedPath[] = [];
+	const entries = readTempDirEntries(tmp, tempEntries);
+	if (entries !== null) {
+		for (const entry of entries) {
 			if (entry.isDirectory() && entry.name.startsWith("ssh-")) {
 				masks.push({ path: path.join(tmp, entry.name), kind: "directory" });
 			}
 		}
-	} catch {
-		// An unreadable /tmp has no agent directory this process could list.
 	}
 	const socket = env.SSH_AUTH_SOCK?.trim();
 	if (socket !== undefined && path.isAbsolute(socket) && pathExists(socket)) {
@@ -1362,15 +1396,17 @@ function mainSandboxKerberosMasks(
 	env: NodeJS.ProcessEnv,
 	tempRoots: ReadonlyArray<string>,
 	uid: number | undefined = process.getuid?.(),
+	tempEntries?: Map<string, ReadonlyArray<Dirent> | null>,
 ): SandboxMaskedPath[] {
 	const masks: SandboxMaskedPath[] = [];
 	const add = (entry: string) => {
-		let stat: ReturnType<typeof lstatSync>;
+		let stat: ReturnType<typeof lstatSync> | undefined;
 		try {
-			stat = lstatSync(entry);
+			stat = lstatSync(entry, { throwIfNoEntry: false });
 		} catch {
 			return;
 		}
+		if (stat === undefined) return;
 		if (uid !== undefined && stat.uid !== uid) return;
 		if (!stat.isFile() && !stat.isDirectory()) return;
 		if (masks.some((mask) => mask.path === entry || isSameOrDescendant(entry, mask.path))) return;
@@ -1385,11 +1421,9 @@ function mainSandboxKerberosMasks(
 		}
 	}
 	for (const root of roots) {
-		try {
-			for (const name of readdirSync(root)) if (name.startsWith("krb5cc")) add(path.join(root, name));
-		} catch {
-			// An unreadable temp root has no cache this process could list.
-		}
+		const entries = readTempDirEntries(root, tempEntries);
+		if (entries === null) continue;
+		for (const entry of entries) if (entry.name.startsWith("krb5cc")) add(path.join(root, entry.name));
 	}
 	const named = env.KRB5CCNAME?.trim();
 	if (named !== undefined && named !== "") {
