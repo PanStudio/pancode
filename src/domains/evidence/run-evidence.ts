@@ -14,7 +14,7 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { isBaselineValidation } from "../agents/result-contract-builder-report.js";
 import { reviewFindings } from "../agents/result-contract-gate.js";
 import { isDecisionRecord } from "../session/entries.js";
-import { readRunRecordAsync } from "../telemetry/run-record.js";
+import { readRunRecordAsync, readRunRecordWithScopeRecordsAsync } from "../telemetry/run-record.js";
 import type { RunProvenanceView } from "./provenance.js";
 import { type GateReview, readRunGateIndex, readRunTrust } from "./run-trust.js";
 import { settledQualityFails, settledQualityValidates } from "./trust-status.js";
@@ -179,7 +179,8 @@ function storedQuality(record: RunTelemetryV1 | null): RunEvidence["quality"] {
 
 /** One run's evidence read from its run scope beneath the state root, with the review gates decided about it. */
 export async function inspectRunEvidence(stateDir: string, runId: string): Promise<RunEvidence> {
-	return runEvidence(runId, await readRunRecordAsync(stateDir, runId), readRunGateIndex(stateDir)(runId));
+	const read = await readRunRecordWithScopeRecordsAsync(stateDir, runId);
+	return runEvidence(runId, read?.run ?? null, readRunGateIndex(stateDir)(runId, read === null ? null : read.sealed));
 }
 
 /**
@@ -218,7 +219,8 @@ export async function listRunEvidence(stateDir: string, skip?: (runId: string) =
 	for (const runId of names.sort(compareCodepoints)) {
 		if (skip?.(runId)) continue;
 		try {
-			out.push(runEvidence(runId, await readRunRecordAsync(stateDir, runId), gates(runId)));
+			const read = await readRunRecordWithScopeRecordsAsync(stateDir, runId);
+			out.push(runEvidence(runId, read?.run ?? null, gates(runId, read === null ? null : read.sealed)));
 		} catch {
 			// A directory that is not a readable run scope is not a run; the listing stays scriptable.
 		}
