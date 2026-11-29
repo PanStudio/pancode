@@ -267,7 +267,7 @@ export interface SandboxEnvPolicy {
 	revealFiles?: ReadonlyArray<string>;
 }
 
-/** A path hidden from the sandboxed process. Only existing paths can be masked. */
+/** A path hidden from the sandboxed process. Only existing paths can be masked unless `createIfAbsent` is set. */
 export interface SandboxMaskedPath {
 	path: string;
 	kind: "directory" | "file";
@@ -278,6 +278,12 @@ export interface SandboxMaskedPath {
 	reveal?: ReadonlyArray<{ source: string; target: string; writable?: boolean }>;
 	/** Bubblewrap only: a directory mask remounted read-only, so nothing can be created in it. */
 	readOnly?: true;
+	/**
+	 * Bubblewrap only: mount the directory even when absent on the host (startup-path read-only shields,
+	 * absent git hooks dirs, temp module caches). Other masks hide an existing host path and are skipped at
+	 * launch if that path vanished before bwrap ran.
+	 */
+	createIfAbsent?: true;
 }
 
 export type SandboxCommand = { argv: ReadonlyArray<string> } | { shell: string };

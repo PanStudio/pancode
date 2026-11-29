@@ -1148,7 +1148,7 @@ function planMainSandboxLaunch(
 	};
 	const hookMasks: SandboxMaskedPath[] = policy.absentGitHooks
 		.filter((hooks) => !pathExists(hooks))
-		.map((hooks) => ({ path: hooks, kind: "directory" }));
+		.map((hooks) => ({ path: hooks, kind: "directory", createIfAbsent: true }));
 	const configMask =
 		availability.backend === "bwrap"
 			? pancodeConfigDirMask(
@@ -1239,7 +1239,7 @@ function planMainSandboxLaunch(
 	// run writes only its own fresh scratch directory, which no editor opens.
 	const startup =
 		policy.readOnly === true
-			? { readOnlyPaths: [], masks: [] }
+			? { readOnlyPaths: [], masks: [], mountPoints: [] }
 			: startupPathProtection(
 					[policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots].map(physicalSandboxPath),
 					availability.backend,
@@ -1265,7 +1265,7 @@ function planMainSandboxLaunch(
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
-	const releaseStartup = holdStartupMountPoints(startup.masks);
+	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
 		kind: "sandboxed",
 		file: invocation.file,
@@ -1492,7 +1492,8 @@ function mainSandboxModuleCacheMasks(
 			// A link leads the host tool to its target, so that is the directory to cover.
 			const target = stat?.isSymbolicLink() === true ? real(entry) : entry;
 			if (target === null || (stat !== undefined && !isDirectory(target))) continue;
-			if (!masks.some((mask) => mask.path === target)) masks.push({ path: target, kind: "directory" });
+			if (!masks.some((mask) => mask.path === target))
+				masks.push({ path: target, kind: "directory", createIfAbsent: true });
 		}
 	}
 	return masks;

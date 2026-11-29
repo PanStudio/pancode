@@ -402,7 +402,11 @@ export function composeWorkerSandboxInvocation(
 	if (homeReads instanceof Error) throw new Error(`sandbox: ${homeReads.message}`);
 	const helper = egressBridge ? egressSetupHelper() : null;
 	if (helper instanceof Error) throw new Error(`sandbox: ${helper.message}; the command was not run`);
-	const protectedStartup = startup?.(writableRoots, availability.backend) ?? { readOnlyPaths: [], masks: [] };
+	const protectedStartup = startup?.(writableRoots, availability.backend) ?? {
+		readOnlyPaths: [],
+		masks: [],
+		mountPoints: [],
+	};
 	const spec: SandboxInvocationSpec = {
 		command,
 		cwd: physicalSandboxPath(cwd),
@@ -702,7 +706,7 @@ export function planSandboxedSpawn(
 	// v060 review F1: only the typed Git seam supplies metadata writes, scoped
 	// to this invocation; ordinary commands cannot inherit them from a spec.
 	let invocation: SandboxInvocation | null;
-	let startup: StartupPathProtection = { readOnlyPaths: [], masks: [] };
+	let startup: StartupPathProtection = { readOnlyPaths: [], masks: [], mountPoints: [] };
 	try {
 		invocation = composeWorkerSandboxInvocation(
 			// An attested MCP network grant opens only this one process's network;
@@ -730,7 +734,7 @@ export function planSandboxedSpawn(
 			args: invocation.args,
 			env: { passEnv: policy.passEnv ?? [], secretNames: policy.secretEnv ?? [] },
 			...(mode === "proxied" ? { egress: workerEgressPlan(policy) } : {}),
-			afterExit: holdStartupMountPoints(startup.masks),
+			afterExit: holdStartupMountPoints(startup.mountPoints),
 		};
 	}
 	const reason = availability.reason ?? "no sandbox backend";
