@@ -16,8 +16,8 @@ type Receipt = Extract<TranscriptEntry, { role: "assistant" }>;
 
 /** How long one idle step reads replayed receipts, the same slice as the frame's render-ahead steps. */
 const BACKLOG_STEP_MS = 3;
-/** Receipts one step may change: the frame after it lays each of them out again. */
-const BACKLOG_STEP_CHANGES = 32;
+/** Receipts one step may change: bounds the entries the next frame lays out again on fullscreen and visible slices. */
+const BACKLOG_STEP_CHANGES = 16;
 
 export function createChatReceipts(scope: ChatPanelScope) {
 	const { options, workerEntries, liveReceipts } = scope;
@@ -116,6 +116,7 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		if (backlog.length === 0) {
 			backlogScheduled = false;
 			if (flushDeferred()) options.requestRender?.();
+			else scope.frame.resumePrerender();
 			return false;
 		}
 		const deadline = performance.now() + BACKLOG_STEP_MS;
@@ -145,6 +146,7 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		}
 		backlogScheduled = false;
 		if (flushDeferred()) options.requestRender?.();
+		else scope.frame.resumePrerender();
 		return false;
 	};
 	let lastFleetOwned = options.fleetOwnsLiveProgress?.() === true;
@@ -186,5 +188,15 @@ export function createChatReceipts(scope: ChatPanelScope) {
 		if (view !== null && !view.seeding) readReceipt(entry, view);
 	};
 
-	return { forgetPromptRecall, refreshReceipts, trackReceipt, flushDeferred, clearDeferred, reset };
+	const hasPendingBacklog = (): boolean => backlog.length > 0 || deferredScrollback.size > 0;
+
+	return {
+		forgetPromptRecall,
+		refreshReceipts,
+		trackReceipt,
+		flushDeferred,
+		clearDeferred,
+		reset,
+		hasPendingBacklog,
+	};
 }

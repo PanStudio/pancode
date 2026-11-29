@@ -445,7 +445,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		// A card rendered ahead must read the view its cached siblings were checked against.
 		refreshReceipts();
 		const job = scope.prerender;
-		if (job === null) {
+		if (job === null || scope.receipts.hasPendingBacklog()) {
 			prerenderScheduled = false;
 			return false;
 		}
@@ -501,7 +501,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return more;
 	};
 	const schedulePrerender = (width: number, terminalRows: number, style: OutputStyle): void => {
-		if (options.scheduleIdle === undefined || unboundedToolBodies) return;
+		if (options.scheduleIdle === undefined || unboundedToolBodies || scope.receipts.hasPendingBacklog()) return;
 		if (
 			scope.prerender === null ||
 			scope.prerender.width !== width ||
@@ -516,6 +516,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 		prerenderScheduled = true;
 		options.scheduleIdle(prerenderStep);
 	};
+	const resumePrerender = (): void => {
+		if (scope.prerender !== null)
+			schedulePrerender(scope.prerender.width, scope.prerender.terminalRows, scope.prerender.style);
+	};
 
 	/**
 	 * The whole frame as one array, built once per changed frame with a single
@@ -529,7 +533,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 		return cachedLines;
 	};
 
-	return { renderFrame, render, ...scrollback.api };
+	return { renderFrame, render, resumePrerender, ...scrollback.api };
 }
 
 interface RegularScrollbackFrame {
