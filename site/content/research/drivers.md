@@ -8,7 +8,7 @@ The mechanisms here are read from source. Nothing on this page is measured yet. 
 
 - **A pinned prefix, split per wire.** The prompt compiler orders sections by how long their bytes stay fixed and hashes the part that is the same across an installation. Each wire marks that boundary its own way: a cache breakpoint on Anthropic, a separate input item on Codex, and a breakpoint part on Responses.
 - **Cache-break attribution.** Every request is digested field by field. When the provider reads far less from cache than the previous request wrote, PanCode names a cause. It first compares request fingerprints (model, system prompt, thinking, tool choice), then consults reasons the host stamped, such as a compaction or an idle period past the cache lifetime.
-- **Tool rounds that keep the prefix.** When a turn must call one named tool, wires that allow it keep the full tool list and name the tool, so the cached tool block survives. A provider's rejection is remembered for that target and model.
+- **Tool rounds that keep the prefix.** When a turn must call one named tool, wires that allow it keep the full tool list and name the tool, so the cached tool block survives. A provider's rejection is remembered for that connection and model.
 - **Keepalive that has to pay for itself.** While a turn waits on a long tool, a small request can keep the cache warm. It is sent only when the expected saving exceeds its own cost by at least five cents.
 - **Capabilities from the live server.** A probe of the inference server decides tools, vision, and reasoning before a packaged profile does, and an operator setting can only lower what was found. A context window that nobody reported stays unknown.
 - **Per-model repairs.** Parsers recover tool calls from models that emit them in a nonstandard channel, and a response that stops with thinking and no answer is retried once at a lower thinking level.
@@ -25,7 +25,7 @@ Reasoning, vision, and diffusion models run through this layer. For a diffusion 
 | Tool-round control | `src/engine/provider-payload.ts` | On | None yet |
 | Keepalive | `src/engine/cache-keepalive.ts` | On | `chat.cacheKeepalive` |
 | Prewarm | `src/session-control/turn-prewarm.ts` | Off | `chat.prewarm` |
-| Live capabilities | `src/domains/providers/capabilities.ts` | On | Target `capabilities` |
+| Live capabilities | `src/domains/providers/capabilities.ts` | On | Connection `capabilities` |
 :::
 
 ## The question
@@ -68,10 +68,10 @@ Run the same long task again and compare cached input on the turns that follow a
 ### Check what a connection reports
 
 ```sh
-pancode targets --probe
+pancode connections --probe
 ```
 
-The probe shows the capabilities each target answered with.
+The probe shows the capabilities each connection answered with.
 :::
 
 Worked example: [Choose a model for your project](/tutorials/choose-model-for-your-project.html).

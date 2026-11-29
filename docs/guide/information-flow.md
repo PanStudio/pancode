@@ -10,7 +10,7 @@ Put `informationFlow` in the project's `.pancode/safety.yaml`. Each source has a
 
 | Recipient | What it allows |
 | --- | --- |
-| `target:<id>` | A connection, by its `connections[].id`, pinned in `informationFlow.targets` by runtime and endpoint. The live connection must match both. Use endpoint `none` for a runtime without a URL. |
+| `connection:<id>` | A connection, by its `connections[].id`, pinned in `informationFlow.connections` by runtime and endpoint. The live connection must match both. Use endpoint `none` for a runtime without a URL. |
 | `endpoint:<url>` | A mediated outbound tool's exact HTTP(S) URL, including path and query. |
 | `origin:<scheme://host[:port]>` | A mediated outbound tool's URLs on that origin. |
 | `mcp:<server>` | An MCP server pinned in `informationFlow.mcp` by command, arguments, working directory and declared environment, or a remote server pinned by its url. |
@@ -23,12 +23,12 @@ For example, this complete policy keeps content under `secrets/` on one local mo
 ```yaml
 version: 1
 informationFlow:
-  targets:
+  connections:
     local:
       runtime: llamacpp
       endpoint: http://127.0.0.1:8080/v1
   recipients:
-    private-models: ["target:local"]
+    private-models: ["connection:local"]
   sources:
     - id: secrets-local
       paths: [secrets/]

@@ -22,7 +22,7 @@ On first setup, Guided setup asks what you have. Choose by where the model input
 | An API key | The provider | Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, and others |
 | A subscription | The provider | ChatGPT Plus or Pro, Claude Pro or Max, or GitHub Copilot |
 | A model server or gateway | The server you name | Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, or any OpenAI-compatible address |
-| A setup file from my lab or team | The targets the file names | A path or https address someone gave you |
+| A setup file from my lab or team | The connections the file names | A path or https address someone gave you |
 :::
 
 When setup finds a route first, such as a provider key in your environment or a model server on a default local port, it lists that route before asking. A subscription-backed route has its own authentication and usage conditions; it is not interchangeable with an API account. The [connection guide](/docs/guide/configuration-and-targets.html) covers each route.
@@ -46,7 +46,7 @@ cd /path/to/your/project
 pancode configure
 ```
 
-Choose **Guided setup**. The desktop alpha offers the same wizard after `pancode gui --open`. In a terminal session, `/config` opens your connections, where **Add a target** runs the wizard without leaving the session.
+Choose **Guided setup**. The desktop alpha offers the same wizard after `pancode gui --open`. In a terminal session, `/config` opens your connections, where **Add a connection** runs the wizard without leaving the session.
 
 ### Pick the route and the model
 
@@ -61,7 +61,7 @@ Setup sends the model one short test request and saves when it answers. After a 
 Guided setup in the terminal: a stored sign-in it found, the routes it offers, and the saved connection.
 :::
 
-After setup, `/model` lists the models of every connected target and switches the conversation between them:
+After setup, `/model` lists the models of every connection and switches the conversation between them:
 
 ::: capture anim-model-switch
 :::

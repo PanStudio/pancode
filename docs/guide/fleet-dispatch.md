@@ -536,9 +536,15 @@ Placement and admission are separate, deterministic authorities:
 
 The durable admission state file (`dispatch-admission.json` under the state
 directory) owns global and per-node leases, heartbeats, reservation transfer, retry
-rebinding and the operator drain. A plan reserves its peak wave, and a retry
-rebinds the same assignment member to its actual node and cost bound, so a retry
-never queues behind or outspends its own plan slot. Admission checks the global
+rebinding and the operator drain. Each member (a top-level run, or one fleet step
+with its retries) holds its own capacity lease keyed by its own control root rather
+than sharing the fleet root, so sibling fleet members each hold their own slot and
+plan member and count against the plan peak. A parallel wave wider than free
+capacity queues its extra members until a slot opens, a lost lease stops only the
+member that held it, a loop repair consumes its own held reservation member, and a
+withheld merge card keeps its member's lease while a sibling is queued. A plan
+reserves its peak wave, and a retry rebinds the same member to its actual node and
+cost bound, so a retry never queues behind or outspends its own plan slot. Admission checks the global
 pool, the node and the connection's inference endpoint independently; a connection's
 `maxConcurrentRequests` overrides the endpoint slot count PanCode discovers, and the
 orchestrator's own streaming turn holds one endpoint slot. Admission also refuses a route
@@ -1659,7 +1665,10 @@ rolls the whole reservation back.
 
 A reservation holds the global, per-node and per-inference-endpoint slot count of
 its widest wave, so a three-step sequential plan holds one slot rather than three.
-Cost upper bounds are recorded on the reservation as advisory accounting and never
+Each member (a top-level run, or one fleet step with its retries) claims its own
+lease and reservation member, so sibling fleet members never share a slot and a
+parallel wave wider than free capacity queues its extra members. Cost upper bounds
+are recorded on the reservation as advisory accounting and never
 deny the plan. It never pins route identity. A retry that lands on a different node
 or endpoint rebinds its member atomically and fails closed when the new node or
 endpoint has no free slot; the new estimate is recorded without a ceiling check. Reservations owned by a dead process

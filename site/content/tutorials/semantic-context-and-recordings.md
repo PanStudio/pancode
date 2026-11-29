@@ -5,7 +5,7 @@ Semantic context and worker recording are off by default. Commands, supported fo
 :::
 
 ::: needs
-- A PanCode target that serves the EmbeddingGemma 2 Q8 model through a llama.cpp embedding server or a LiteLLM proxy you already run. PanCode does not start one.
+- A PanCode connection that serves the EmbeddingGemma 2 Q8 model through a llama.cpp embedding server or a LiteLLM proxy you already run. PanCode does not start one.
 - The SHA-256 of the model file, and of its multimodal projector if you want images or audio.
 - `ffmpeg` on `PATH` if you want still frames sampled from GIF or video files.
 :::
@@ -17,14 +17,14 @@ Semantic context and worker recording are off by default. Commands, supported fo
 
 ```sh
 pancode semantic configure \
-  --target local-embed --model embeddinggemma-2-q8 \
+  --connection local-embed --model embeddinggemma-2-q8 \
   --asset-identity sha256:<model-sha256> \
   --projector-identity sha256:<projector-sha256> \
   --modality text --modality image --modality audio \
   --qualify
 ```
 
-Use your own target and model names. `--qualify` sends fixed canary requests for each modality you chose and pins the text canary in the profile. It proves that the route accepts those requests and returns vectors of the expected shape. It does not measure retrieval quality, and it cannot read the model file's actual hash.
+Use your own connection and model names. `--qualify` sends fixed canary requests for each modality you chose and pins the text canary in the profile. It proves that the route accepts those requests and returns vectors of the expected shape. It does not measure retrieval quality, and it cannot read the model file's actual hash.
 
 ### Register a folder
 
@@ -86,7 +86,7 @@ Capture needs no extra program. For playback, `pancode tools install asciinema` 
 ::: limits
 - Similarity finds candidates. It is not proof of a scientific result or of a worker's success, and run records and memory approval rules stay authoritative.
 - Matching model and projector hashes do not make vectors compatible across serving stacks. Keep each stack's index separate.
-- An extension can request embeddings only when its manifest declares the service and you approve it, and it never receives the target's credentials.
+- An extension can request embeddings only when its manifest declares the service and you approve it, and it never receives the connection's credentials.
 - A recording is bounded, timed terminal output. It is not a video of the screen.
 :::
 

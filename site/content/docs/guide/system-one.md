@@ -20,8 +20,8 @@ The choice takes effect on the next start. A list such as `jev,memory` is a fail
 | Route | What answers | What it needs |
 | --- | --- | --- |
 | `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `memory` | The model in `context.memory`, as labels | A memory target and model |
-| `main` or a chat target | A chat route, as labels | That route's credentials |
+| `memory` | The model in `context.memory`, as labels | A memory connection and model |
+| `main` or a chat connection | A chat route, as labels | That route's credentials |
 | A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines` |
 
 ## The two consult forms
@@ -42,7 +42,7 @@ When the safety judge reviews a call, System One asks whether the newest web and
 ## Declare an engine
 
 ```yaml
-targets:
+connections:
   - id: decider-gpu
     runtime: systemone
     url: http://127.0.0.1:13306/v1
@@ -53,7 +53,7 @@ systemOne:
   engines:
     decider:
       kind: systemone
-      target: decider-gpu
+      connection: decider-gpu
       profile: strands-decider
 ```
 

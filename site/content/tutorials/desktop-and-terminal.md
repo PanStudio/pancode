@@ -9,7 +9,7 @@ cd /path/to/your/project
 pancode
 ```
 
-![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot target healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](/assets/tui-boot.webp)
+![PanCode terminal at start: the PanCode wordmark beside the version, health ready with the copilot connection healthy, sandbox auto edits, the Ask Panos composer, and a status bar with the calibration-lab workspace on main and copilot · gpt-6-luna.](/assets/tui-boot.webp)
 
 The terminal combines the conversation, tool calls, permissions, and worker activity. Type `/help` to see available commands, or `/model` to choose a model.
 
