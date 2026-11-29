@@ -791,7 +791,7 @@ describe("dispatch admission boundary", () => {
 		const root = mkdtempSync(join(tmpdir(), "dispatch-playbook-"));
 		try {
 			const book = {
-				version: 3,
+				bounded: false,
 				name: "survey",
 				description: "Survey fixture",
 				path: join(root, "survey.md"),
@@ -920,7 +920,7 @@ describe("dispatch admission boundary", () => {
 						roleFacts: agentRoleFactsResolver((id) => agents.getSpec(id)),
 						load: () => ({
 							playbook: {
-								version: 3,
+								bounded: false,
 								name: "survey",
 								description: "Survey fixture",
 								path: join(root, "survey.md"),

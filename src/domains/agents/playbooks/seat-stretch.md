@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: seat-stretch
 description: "Stretch a subscription seat: scout, build, then an independent review with one revision, one worker at a time. The coordinator applies this playbook's default 20% reserve and a best-supported or cheapest-adequate choice from the budget facts before it starts. An example policy to copy and edit; it changes no harness default."
 steps:

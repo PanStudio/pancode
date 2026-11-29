@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: sample-kit-build-review
 description: Implement a change, then hold it against an independent contract reviewer with a bounded revise loop.
 steps:

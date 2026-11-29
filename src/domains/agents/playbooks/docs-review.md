@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: docs-review
 description: "Write or update documentation from the source, then hold it against an independent reviewer with a bounded revise loop."
 steps:

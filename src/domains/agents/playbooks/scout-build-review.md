@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: scout-build-review
 description: "Map the code the request touches read-only, implement the change from that map, then hold it against an independent reviewer with a bounded revise loop."
 steps:

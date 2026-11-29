@@ -136,7 +136,7 @@ describe("operator task acceptance", () => {
 			mkdirSync(join(cwd, ".pancode"));
 			writeFileSync(
 				join(cwd, ".pancode/verifiers.yaml"),
-				"version: 1\nchecks:\n  - id: solver-oracle\n    description: Solver oracle\n    command: [node, oracle.js]\n    cwd: .\n    timeoutMs: 5000\n    tags: []\n",
+				"version: 2\nchecks:\n  - id: solver-oracle\n    description: Solver oracle\n    command: [node, oracle.js]\n    cwd: .\n    timeoutMs: 5000\n    tags: []\n",
 			);
 			const parsed = acceptanceFromTaskFlags(
 				cwd,

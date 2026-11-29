@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: build-test
 description: "Implement the change, then run the suite with a bounded fix loop. Registry commands required: test."
 steps:

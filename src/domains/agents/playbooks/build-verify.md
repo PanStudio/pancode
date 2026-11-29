@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: build-verify
 description: "Implement the change, then have an independent verifier run the project's declared checks, with a bounded fix loop."
 steps:

@@ -193,7 +193,7 @@ describe("fleet run", () => {
 		mkdirSync(join(home.dir, ".pancode", "playbooks"), { recursive: true });
 		writeFileSync(
 			join(home.dir, ".pancode", "playbooks", "task-area.md"),
-			"---\nversion: 3\nname: task-area\nsteps:\n  - kind: agent\n    id: build\n    agent: coder\n    scope: workspace\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\n\n{{task}} in {{area}}\n",
+			"---\nversion: 5\nname: task-area\nsteps:\n  - kind: agent\n    id: build\n    agent: coder\n    scope: workspace\n    dependencies: []\nmaxWorkers: 1\nonFailure: stop\n---\n\n{{task}} in {{area}}\n",
 		);
 		const result = cli(["fleet", "run", "task-area", "Add a prune() method"]);
 		equal(result.status, 2, result.stderr);
@@ -422,7 +422,7 @@ describe("fleet detach and wait flags (SPEC L7b)", () => {
 				join(project, ".pancode", "playbooks", "probe.md"),
 				[
 					"---",
-					"version: 3",
+					"version: 5",
 					"name: probe",
 					'description: "One read-only step."',
 					"steps:",

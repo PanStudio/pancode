@@ -1,5 +1,5 @@
 ---
-version: 3
+version: 5
 name: debug-fix
 description: "Diagnose a failure read-only, fix the named cause with a reproduction test, then run the suite with a bounded fix loop. Registry commands required: test."
 steps:

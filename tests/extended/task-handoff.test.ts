@@ -31,7 +31,7 @@ async function fixture(sessionId: string) {
 	writeFileSync("check.cjs", "console.log('controlled check passed');\n");
 	writeFileSync(
 		".pancode/verifiers.yaml",
-		"version: 1\nchecks:\n" +
+		"version: 2\nchecks:\n" +
 			["grid-numeric", "grid-perf"]
 				.map(
 					(id) =>

@@ -168,7 +168,10 @@ export function inspectPlaybook(name: string, vars?: Readonly<Record<string, str
 		commands,
 		plan,
 		checks: [
-			{ check: "parse", summary: `parsed playbook version ${playbook.version}` },
+			{
+				check: "parse",
+				summary: `parsed playbook, ${playbook.bounded ? "write boundaries declared" : "no write boundaries"}`,
+			},
 			{ check: "graph", summary: `validated ${playbook.steps.length} declared steps` },
 			{ check: "commands", summary: `validated ${plan.steps.filter((step) => step.kind === "code").length} code steps` },
 			{ check: "agents", summary: `resolved ${resolved.size} agents` },

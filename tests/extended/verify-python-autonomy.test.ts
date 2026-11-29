@@ -41,7 +41,7 @@ it("requires approved safety authority for Python argv without trusting arbitrar
 		writeFileSync(
 			join(scratch.dir, ".pancode/verifiers.yaml"),
 			JSON.stringify({
-				version: 1,
+				version: 2,
 				checks: cases.map(({ id, command }) => ({ id, command, description: id, cwd: ".", timeoutMs: 30000, tags: [] })),
 			}),
 		);
