@@ -133,9 +133,9 @@ export function mcpReferenceSource(
 /** Quote a completed value the way the argument binder reads it back. */
 function argumentText(value: string): string {
 	if (value.length > 0 && !/[\s"']/u.test(value)) return value;
-	if (!value.includes('"')) return `"${value}"`;
-	if (!value.includes("'")) return `'${value}'`;
-	return `"${value.replace(/"/gu, '\\"')}"`;
+	if (!value.includes('"') && !value.includes("\\")) return `"${value}"`;
+	if (!value.includes("'") && !value.includes("\\")) return `'${value}'`;
+	return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
 }
 
 /**
