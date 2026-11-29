@@ -202,6 +202,12 @@ export async function inspectRunFlowProvenance(
 }
 
 /**
+ * Run scopes `listRunEvidence` reads at once. Each holds its scope's bytes until its evidence is built, so the bound
+ * keeps memory at a few scopes while still overlapping file reads with verification.
+ */
+const EVIDENCE_READS_IN_FLIGHT = 8;
+
+/**
  * Every run scope on this host, newest settlement first; a run that never settled sorts last. `skip` leaves out runs a
  * caller already holds without opening their scopes.
  */
@@ -216,15 +222,21 @@ export async function listRunEvidence(stateDir: string, skip?: (runId: string) =
 	}
 	const gates = readRunGateIndex(stateDir);
 	const out: RunEvidence[] = [];
-	for (const runId of names.sort(compareCodepoints)) {
-		if (skip?.(runId)) continue;
-		try {
-			const read = await readRunRecordWithScopeRecordsAsync(stateDir, runId);
-			out.push(runEvidence(runId, read?.run ?? null, gates(runId, read === null ? null : read.sealed)));
-		} catch {
-			// A directory that is not a readable run scope is not a run; the listing stays scriptable.
+	const pending = names.sort(compareCodepoints).filter((runId) => !skip?.(runId));
+	// Each run's scope read awaits its files; a few reads in flight let one run's I/O overlap another's verification.
+	// The gate index is synchronous and only caches what each scope holds, and the result is sorted below, so the order
+	// runs finish in changes nothing.
+	const next = async (): Promise<void> => {
+		for (let runId = pending.shift(); runId !== undefined; runId = pending.shift()) {
+			try {
+				const read = await readRunRecordWithScopeRecordsAsync(stateDir, runId);
+				out.push(runEvidence(runId, read?.run ?? null, gates(runId, read === null ? null : read.sealed)));
+			} catch {
+				// A directory that is not a readable run scope is not a run; the listing stays scriptable.
+			}
 		}
-	}
+	};
+	await Promise.all(Array.from({ length: Math.min(EVIDENCE_READS_IN_FLIGHT, pending.length) }, next));
 	return out.sort(
 		(left, right) =>
 			compareCodepoints(right.settled?.at ?? "", left.settled?.at ?? "") || compareCodepoints(left.runId, right.runId),
