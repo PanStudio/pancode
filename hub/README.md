@@ -113,10 +113,10 @@ fallback when its extension is absent. An extension root never holds `plugin.jso
    pnpm run hub:pin   # regenerates full-tree pins in hub/index.yaml
    pnpm run hub:check # verifies all package bytes against hub/index.yaml
    ```
-   For curated skills under `hub/packs/skills/`, maintainers also run:
+   For curated skills under `hub/packs/skills/`, `hub:pin` also updates the normalized skill-body provenance in `hub/packs/skills/registry.yaml`, and `hub:check` verifies it. To refresh or check only that record:
    ```bash
-   pnpm run skills:pin    # updates normalized skill-body provenance in hub/packs/skills/registry.yaml
-   pnpm run skills:check  # verifies skill provenance records
+   pnpm run hub:skill:pin
+   pnpm run hub:skill:check
    ```
    *Full-tree pins* cover every distributed byte for runtime package integrity; *normalized skill hashes* record advisory provenance for audited instructions.
 6. **Try in isolated project**:

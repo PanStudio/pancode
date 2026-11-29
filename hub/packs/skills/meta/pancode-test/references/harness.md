@@ -53,10 +53,10 @@ output streams, bound every wait, and terminate a surviving child in teardown.
 `startOpenAICompatFixture()` and `closeServer()`. The fixture listens on an
 ephemeral loopback port, serves `/v1/models` and `/v1/chat/completions`, supports
 streaming text and one scripted tool call, and records request bodies for
-assertions. Its seed helpers write scratch target configurations for
+assertions. Its seed helpers write scratch connection configurations for
 orchestrator, tool, fleet, bootstrap, and unregistered-runtime cases.
 
-The fixture is the standard way to drive the real CLI without a model; `seedOpenAICompat*` helpers write the scratch target configuration. `toolCall` may be a function of the request. Workers use `PANCODE_WORKER_FAUX=1` (with `_MODEL`, `_TEXT`, `_STOP_REASON`, `_ERROR_MESSAGE`), which affects worker subprocesses only; in-process tests register `registerEngineFauxProvider`.
+The fixture is the standard way to drive the real CLI without a model; `seedOpenAICompat*` helpers write the scratch connection configuration. `toolCall` may be a function of the request. Workers use `PANCODE_WORKER_FAUX=1` (with `_MODEL`, `_TEXT`, `_STOP_REASON`, `_ERROR_MESSAGE`), which affects worker subprocesses only; in-process tests register `registerEngineFauxProvider`.
 
 ## Dispatch contracts
 

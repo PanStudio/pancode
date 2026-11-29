@@ -12,7 +12,7 @@ including the pancode/sdk/<subpath> entry points under dist/sdk/ in the npm
 package, is licensed under the Apache License, Version 2.0, without the Additional
 Conditions. The npm package carries one license file: the Apache License,
 Version 2.0 is the part of LICENSE headed "APACHE LICENSE, VERSION 2.0", and
-the source repository also keeps it alone in packages/sdk/LICENSE. PanStore
+the source repository also keeps it alone in packages/sdk/LICENSE. The store
 and the scientific-data readers (packages/store/ and packages/scidata/),
 shipped in the same package, are under the PanCode License 1.0 with the rest
 of PanCode.
@@ -38,9 +38,9 @@ that operators can connect to PanCode.
 --------------------------------------------------------------------
 Pinned external tools
 
-PanCode does not bundle the programs below. `pancode tools install
+PanCode does not bundle the programs below. `pancode programs install
 <id>` downloads a pinned upstream release on request, verifies it against
-the checksum recorded in src/domains/toolchain/registry.ts, and places the
+the checksum recorded in src/lib/programs/registry.ts, and places the
 upstream license text beside the binary under the PanCode data directory. Each
 program remains under its own license and copyright; PanCode neither modifies
 nor redistributes it.

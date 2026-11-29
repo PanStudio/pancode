@@ -27,12 +27,12 @@ and the source disagree, the source in `src/` is authoritative.
 
 | Goal | Guide |
 | --- | --- |
-| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Targets](guide/configuration-and-connections.md) |
+| Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
 | Install on an HPC cluster: no root, old glibc, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
 | Diagnose a problem by its exact message | [Troubleshooting](guide/troubleshooting.md) |
-| Run the read-only install check: core install, targets, HPC toolchain, task worktrees, System One rows, and the deep checks | [Doctor](guide/doctor.md) |
+| Run the read-only install check: core install, connections, HPC toolchain, task worktrees, System One rows, and the deep checks | [Doctor](guide/doctor.md) |
 | Bring a decision model in one setting: the `consult` tool, the judge screen, steering triage and their limits | [System One](guide/system-one.md) |
 
 ## Your first hour
@@ -41,8 +41,8 @@ and the source disagree, the source in `src/` is authoritative.
    Until a model is chosen, the first launch runs setup. It lists any key,
    sign-in or model server it found for you to choose, or asks what you have,
    then sends one short test request before saving. A model server on a local
-   port is used only after you say yes. The first connection you save (a
-   *target*) serves chat and workers.
+   port is used only after you say yes. The first connection you save serves
+   chat and workers.
    Read [First-run flow](guide/configuration-and-connections.md#first-run-flow);
    if it fails, see [Install and startup](guide/troubleshooting.md#install-and-startup).
 2. **Check the install.** `pancode doctor` lists problems first and
@@ -58,7 +58,7 @@ and the source disagree, the source in `src/` is authoritative.
    `/view` shows the evidence it kept.
 5. **Write the finish line down.** `.pancode/quality.yaml` names the checks
    each changed path needs. See [Project quality policies](guide/quality-policy.md).
-6. **Use a second model.** Add another target with `/config` → **Guided setup**, switch chat with
+6. **Use a second model.** Add another connection with `/config` → **Add a connection**, switch chat with
    `/model`, or send workers elsewhere: see
    [Configure a different model for workers](guide/configuration-and-connections.md#configure-a-different-model-for-workers).
 7. **Add your field's tools.** `pancode hub search <topic>` finds packs
@@ -74,10 +74,10 @@ in your browser.
 
 | Topic | Guide |
 | --- | --- |
-| Connecting a model: targets, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Targets](guide/configuration-and-connections.md) |
+| Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
-| Argonne ALCF Sophia and Metis targets over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
+| Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
 | Context windows, output reserves and request fit, compaction against a window threshold and a token ceiling, fold stages, small-window rules and step checkpoints, prefix caching, project handbooks, and the codemap | [Context Engine](architecture/context-engine.md) |
 | Codemap, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
 | Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |
@@ -87,7 +87,7 @@ in your browser.
 | Proactive task memory, interventions, and handoffs | [Proactive Memory](guide/proactive-memory.md) |
 | The project claims ledger: judged reproduce and numeric-compare verdicts, hypotheses and their status, and contradiction edges | [Claims Ledger](architecture/evidence-and-memory.md#claims-ledger) |
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
-| PanHub and `pancode hub`: browse, install, update, pin and drift for packs of every kind, scopes and workspace trust, the bundled index and the planned signed refresh, receipts, skills and their pins, and submitting a pack | [PanHub](guide/panhub.md) |
+| The hub and `pancode hub`: browse, install, update, pin and drift for packs of every kind, scopes and workspace trust, the bundled index and the planned signed refresh, receipts, skills and their pins, and submitting a pack | [The hub](guide/panhub.md) |
 | The HPC, science-data, literature and life-science packs, the hypothesis workflow, and their stated limits | [Science Packs](guide/panhub.md#science-packs) |
 | Package kinds, how plugins differ from extensions and how the two pair, and where each contract lives | [Plugins](guide/plugins.md) |
 | The extension API's entry points for writing an extension, pack, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
@@ -106,7 +106,7 @@ in your browser.
 | --- | --- |
 | Reuse a prompt I type often, or teach the agent a procedure as a skill | [Prompts, skills, and share archives](guide/extensions-and-sharing.md) |
 | Use the prompts and skills Claude Code, Codex or OpenCode already have | [Trust and compatibility roots](guide/extensions-and-sharing.md#trust-and-compatibility-roots), then [Adopt foreign resources](guide/interop.md#inbound-review-and-adopt-foreign-resources) to adopt them |
-| Find and install a skill or plugin someone published | [PanHub](guide/panhub.md) |
+| Find and install a skill or plugin someone published | [The hub](guide/panhub.md) |
 | Package my skills, prompts and agents for others to install | [Authoring plugins](guide/authoring-plugins.md), then [Extension API](guide/sdk.md) |
 | Give PanCode or another MCP host tools for my cluster and data | [Science packs](guide/panhub.md#science-packs) |
 | Add code that changes PanCode: hooks, tools, commands, a workspace | [Extensions](guide/harness-extensions.md) |
@@ -142,7 +142,7 @@ reference data, and review define the acceptance criteria for a change.
 | Built-in worker agents, discovery, frontmatter, and admission | [Built-in Agents](guide/built-in-agents.md) |
 | Playbooks, local and multi-node fleet execution, placement, gates, and run records | [Fleet Dispatch](guide/fleet-dispatch.md) |
 | Stretch a subscription seat with a quota reserve and a best-supported or cheapest-adequate route choice | [Seat stretch](guide/seat-stretch.md) |
-| PanStore: tags and blobs, `pancode store`, roots and placement, records, worker tag grants, MCP store references, and its limits | [PanStore](guide/panstore.md) |
+| The store: tags and blobs, `pancode store`, roots and placement, records, worker tag grants, MCP store references, and its limits | [The store](guide/panstore.md) |
 | Capacity leases, heartbeats, locks, and node drain control | [Capacity and Scheduling](architecture/capacity-and-scheduling.md) |
 | Worker process protocol, watchdogs, exit mapping, the refusal limit and denial format, failure classification and retries, and route history labels | [Worker Dispatch Mechanics](architecture/worker-dispatch-mechanics.md) |
 | Worker context inheritance, fork, and splice modes | [Worker Context](architecture/worker-context.md) |
@@ -170,8 +170,8 @@ reference data, and review define the acceptance criteria for a change.
 | Topic | Guide |
 | --- | --- |
 | Source layout, compile-time boundaries, domain loading, and runtime flow | [Architecture](architecture/architecture.md) |
-| Package identity, envelope, integrity, install state, dependency rule, trust by origin, the shared inventory, and the signed hub index design | [PanHub Architecture](architecture/panhub.md) |
-| The components inside PanCode (the harness, PanStore, PanHub, the extension API), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
+| Package identity, envelope, integrity, install state, dependency rule, trust by origin, the shared inventory, and the signed hub index design | [Hub architecture](architecture/panhub.md) |
+| The components inside PanCode (the harness, the store, the hub, the extension API), their workspace packages, boundaries, licences and dependencies, and how the harness reaches them | [Components and workspace packages](architecture/components.md) |
 | Pi framework boundary and PanCode-owned policy | [Pi Boundary](architecture/pi-boundary.md) |
 | Clock, duration, timestamp, and ordering conventions | [Time Conventions](architecture/time-conventions.md) |
 | Boot sequence, startup presentation modes, and how to benchmark boot on a machine | [TUI Boot Performance](architecture/tui-boot-performance.md) |
@@ -222,8 +222,8 @@ A project's `PANCODE.md` is different: PanCode loads it as workspace
 handbook context, not as packaged documentation. `pancode_docs` does not add it,
 and the npm package does not ship an arbitrary project's handbook.
 
-`scripts/check-hygiene.ts` requires every other Markdown file under `docs/` to
-appear in the listing. A search returns sections, one per heading, ranked by
+`scripts/check-hygiene.ts` requires every Markdown file under `docs/` to
+appear in that corpus listing. A search returns sections, one per heading, ranked by
 BM25 over headings and bodies with PanCode vocabulary aliases and phrase
 boosts. The index is deterministic and needs no network or embedding service.
 
@@ -263,7 +263,7 @@ counts) instead of searching it.
 ### Read documentation in a browser or offline
 
 Read the user guides at
-<https://pancode.dev/docs.html>. The desktop app's Shortcuts & help dialog links
+<https://pancode.dev/docs.html>. The desktop app's Help and shortcuts dialog links
 to that site and shows the installed `docs/` directory. Use an editor to read
 those Markdown files offline, or ask PanCode to retrieve them with `pancode_docs`.
 There is no documentation command or separate documentation server.
