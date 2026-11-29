@@ -164,7 +164,7 @@ export function loadCodeStepViewModel(
 	for (const rootId of roots) {
 		const root = readFleetRun(rootId);
 		if (root === null || !scope.seesRoot(root, (id) => ledger.get(id))) continue;
-		if (!(root.steps ?? []).some((entry) => stepResultOf(entry?.result).terminalRunId === runId)) continue;
+		if (!root.steps.some((entry) => entry.result.terminalRunId === runId)) continue;
 		const record = codeStepsReport(loadRunTelemetrySource(pancodeStateDir(), rootId)).find((row) => row.runId === runId);
 		if (record === undefined) continue;
 		const logPath = join(stepsDir, rootId, `${record.stepId}.log`);
