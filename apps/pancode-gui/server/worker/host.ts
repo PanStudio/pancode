@@ -26,15 +26,14 @@ const READ_LANES = Math.max(2, Math.min(4, availableParallelism() - 1));
  */
 const QUEUE_WAIT_MS = 30_000;
 
-/** `ready` once the entry has evaluated and listens; a call held by a booting lane has not started. */
+/** `ready` once the entry has evaluated and listens; only a ready lane is handed a call. */
 type Lane = { worker: Worker; active: string | undefined; ready: boolean };
 type Pending = {
 	call: Call;
 	budgetMs: number;
 	timer: NodeJS.Timeout;
+	/** The lane the call was posted to, so its budget is running; until then only the queue wait is. */
 	lane: Lane | undefined;
-	/** Posted to a ready lane, so its budget is running; until then only the queue wait is. */
-	started: boolean;
 	expired: boolean;
 	resolve: (result: Methods[Method]["result"]) => void;
 	reject: (error: unknown) => void;
@@ -98,7 +97,6 @@ export class WorkerHost {
 				// forever; the full budget is re-armed once the work starts.
 				timer: this.arm(id, Math.max(budgetMs, QUEUE_WAIT_MS)),
 				lane: undefined,
-				started: false,
 				expired: false,
 				resolve: (result) => resolve(result as Methods[M]["result"]),
 				reject,
@@ -116,19 +114,14 @@ export class WorkerHost {
 				pending.reject(
 					new AppProblem(
 						"unavailable",
-						pending.started
+						pending.lane
 							? "Domain call exceeded its deadline; synchronous work may still be completing."
 							: "Domain call waited longer than its deadline for a ready worker.",
 					),
 				);
-				// A call that never started occupies no thread, so its queue slot and any
-				// booting lane held for it return immediately; one that did must wait for
-				// the thread to come back.
-				if (!pending.started) {
-					if (pending.lane) pending.lane.active = undefined;
-					this.pending.delete(id);
-					this.dispatch();
-				}
+				// A call that never started occupies no thread, so its queue slot returns
+				// immediately; one that did must wait for the thread to come back.
+				if (!pending.lane) this.pending.delete(id);
 			},
 			Math.max(1, ms),
 		);
@@ -137,12 +130,10 @@ export class WorkerHost {
 		const worker = startDomainWorker(this.kind, this.settings, this.env, this.compiledDirectory);
 		const lane: Lane = { worker, active: undefined, ready: false };
 		this.lanes.push(lane);
-		worker.on("online", () => this.dispatch());
 		worker.on("message", (reply: Reply | Ready) => {
 			if ("ready" in reply) {
 				lane.ready = true;
 				this.settleReady();
-				this.start(lane);
 				this.dispatch();
 				return;
 			}
@@ -171,8 +162,11 @@ export class WorkerHost {
 			if (!this.lanes.some((other) => other.ready))
 				this.settleReady(new Error(`The ${this.kind} domain worker exited before it was ready.`));
 			// Only the call this lane was executing is lost; still-queued calls keep
-			// their place and are re-dispatched onto a fresh lane below.
-			const pending = lane.active ? this.pending.get(lane.active) : undefined;
+			// their place and are re-dispatched onto a fresh lane below. A lane that
+			// exits before it listens takes the first waiting call with it, so a build
+			// that cannot boot fails each caller after one boot instead of respawning
+			// until the queue wait runs out.
+			const pending = lane.active ? this.pending.get(lane.active) : lane.ready ? undefined : this.waiting()[0];
 			lane.active = undefined;
 			if (pending) {
 				clearTimeout(pending.timer);
@@ -189,37 +183,41 @@ export class WorkerHost {
 		worker.on("exit", fail);
 		return lane;
 	}
-	private lane(): Lane | undefined {
-		const idle = this.lanes.find((candidate) => !candidate.active);
-		if (idle) return idle;
-		// A new lane is warmed in the background rather than handed the waiting call:
-		// a thread takes hundreds of milliseconds to boot, and a lane that frees
-		// first should win. Both paths call dispatch again.
-		if (this.lanes.length < this.limit) this.spawn();
-		return undefined;
-	}
+	/**
+	 * Hands waiting calls to ready idle lanes in arrival order, then warms lanes for
+	 * the calls still waiting. A call is never handed to a lane that is still
+	 * booting: a thread takes hundreds of milliseconds to boot, so the lane that
+	 * frees or listens first takes it, and only real concurrency pays for another
+	 * thread.
+	 */
 	private dispatch() {
 		if (this.closed) return;
-		for (const pending of this.pending.values()) {
-			if (pending.lane) continue;
-			const lane = this.lane();
-			if (!lane) return;
-			lane.active = pending.call.id;
-			pending.lane = lane;
-			this.start(lane);
+		let unbound = 0;
+		for (const pending of this.waiting()) {
+			const lane = this.lanes.find((candidate) => candidate.ready && !candidate.active);
+			if (lane) this.start(lane, pending);
+			else unbound++;
+		}
+		// A booting lane takes a waiting call without another thread.
+		let coming = this.lanes.filter((lane) => !lane.ready).length;
+		while (this.lanes.length < this.limit && unbound > coming) {
+			this.spawn();
+			coming++;
 		}
 	}
+	/** Calls no lane holds yet, in arrival order. */
+	private waiting() {
+		return [...this.pending.values()].filter((pending) => !pending.lane);
+	}
 	/**
-	 * Posts the lane's held call once the lane is ready. The deadline an operator is
-	 * promised is on the work, not on the wait or on a lane's startup, so it is
-	 * re-based here: a cold lane spends seconds evaluating root `src/**` before it
-	 * listens, and charging the first call for that answered 503 on a read that never
-	 * ran (#434).
+	 * Posts a call to a ready lane. The deadline an operator is promised is on the
+	 * work, not on the wait or on a lane's startup, so it is re-based here: a cold
+	 * lane spends seconds evaluating root `src/**` before it listens, and charging
+	 * the first call for that answered 503 on a read that never ran (#434).
 	 */
-	private start(lane: Lane) {
-		const pending = lane.ready && lane.active ? this.pending.get(lane.active) : undefined;
-		if (!pending || pending.started) return;
-		pending.started = true;
+	private start(lane: Lane, pending: Pending) {
+		lane.active = pending.call.id;
+		pending.lane = lane;
 		clearTimeout(pending.timer);
 		pending.call.deadlineMs = Date.now() + pending.budgetMs;
 		pending.timer = this.arm(pending.call.id, pending.budgetMs);

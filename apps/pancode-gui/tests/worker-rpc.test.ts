@@ -60,6 +60,18 @@ test("ready settles once a lane listens, and a host closed while booting rejects
 	await assert.rejects(ready, /closed before it was ready/);
 });
 
+test("a waiting read takes the lane that frees first, not the cold lane warmed for it", async (t) => {
+	const home = await scratchHome();
+	t.after(home.close);
+	const worker = new WorkerHost("reads", { fixture: true, readDelayMs: 50, readLanes: 2 }, home.env);
+	t.after(() => worker.close());
+	await worker.ready();
+	const [first, second] = await Promise.all([worker.call("programs.list", {}), worker.call("programs.list", {})]);
+	assert.equal(worker.laneCount, 2);
+	assert.equal(first.threadId, worker.threadId);
+	assert.equal(second.threadId, worker.threadId);
+});
+
 test("warm read lanes overlap, so one slow adapter no longer holds the next read", async (t) => {
 	const home = await scratchHome();
 	t.after(home.close);
