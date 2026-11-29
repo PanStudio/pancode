@@ -1,6 +1,6 @@
-# PanStore
+# The store
 
-PanStore is PanCode's project store: it keeps files as blobs in named tags outside the working tree, with a record of who put each one, from where and with which hash.
+The store is PanCode's per-project file store: it keeps files as blobs in named tags outside the working tree, with a record of who put each one, from where and with which hash.
 
 The engine is `createLocalStoreBackend` in [local.ts](../../packages/store/src/local.ts), `createSharedStoreBackend` in [shared/backend.ts](../../packages/store/src/shared/backend.ts) for a store in a folder several hosts mount ([Storing in a shared folder](#storing-in-a-shared-folder)), or `createS3StoreBackend` in [s3/backend.ts](../../packages/store/src/s3/backend.ts) for a store in an S3 bucket ([Storing in an S3 bucket](#storing-in-an-s3-bucket)), the commands are `runStoreCli` in [cli/index.ts](../../packages/store/src/cli/index.ts), `pancode store` hosts them in [store.ts](../../src/cli/store.ts), and the model's `store` tool is in [store-tool.ts](../../src/tools/store/store-tool.ts).
 
@@ -81,7 +81,7 @@ A writer holds one lock per blob, or per tag's metadata, in `locks/` of the proj
 | `live` | Held on this host by a process that is alive, since the last boot. |
 | `dead` | Held on this host by a process that is gone, or before the host last booted. |
 | `remote` | Held on another host. |
-| `unreadable` | The lock file cannot be read, including a lock written by an older PanStore. |
+| `unreadable` | The lock file cannot be read, including a lock written by an older version of the store. |
 
 A writer waits up to 30 seconds for a lock and takes it over only when the lock is `dead`. A shared or s3 store's locks are leases instead ([Storing in a shared folder](#storing-in-a-shared-folder), [Storing in an S3 bucket](#storing-in-an-s3-bucket)). On a local store locks never age out: a `remote` or `unreadable` lock stays until its holder releases it or an operator runs `locks break <id> --yes`, and the refused write names the holder and that command. `locks break` refuses a `live` lock. Check that a `remote` holder has really stopped before breaking its lock.
 
@@ -218,10 +218,10 @@ Admission judges each reference as the `store` call it stands for, so a referenc
 
 ## Limits
 
-- PanStore is exercised on Linux only until its conformance suite runs on the macOS and Windows runners.
+- The store is exercised on Linux only until its conformance suite runs on the macOS and Windows runners.
 - On a local store, a root on a network file system is reported as `sharedFs: unverified`, and the backend still reports `multiNode: false`; a shared store reports `multiNode: true`. Two Linux hosts writing one root have been tested over NFS 4.2 (hard mounts) only; the store does not check which network file system a root is on. A worker on an SSH node gets a tag grant only as described in [Sharing a store across hosts](#sharing-a-store-across-hosts).
 - On a local store, a `remote` or `unreadable` lock is never broken automatically: a host that crashed while writing blocks that blob or tag until an operator runs `locks break`.
-- PanStore keeps no blob versions and does no deduplication. A put replaces the blob's bytes; its records remain.
+- The store keeps no blob versions and does no deduplication. A put replaces the blob's bytes; its records remain.
 - On a shared or s3 store, each change writes a new page listing every blob of its tag, so a change to a tag holding many blobs costs time and space in proportion to them, until `reclaim` deletes the old pages.
 - An s3 store refuses puts over 5 GiB, `adopt`, SSH tag grants and write store references ([Storing in an S3 bucket](#storing-in-an-s3-bucket)).
 - A tag grant is a permission, not a confinement, outside the parallel-batch case in [Workers and tags](#workers-and-tags).

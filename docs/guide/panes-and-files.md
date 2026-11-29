@@ -26,7 +26,7 @@ closes its docks and leaves utility panes open:
   running in its directory, and two taps within 400 ms close it for real. Picking a file sends it back to the composer as an `@file`
   mention and returns the keyboard to the prompt. The engine behind it is
   yazi, a vendored file manager installed on request with
-  `pancode tools install yazi`.
+  `pancode programs install yazi`.
 - **The logs pane.** `/panes open logs` follows the display feed
   (`<stateDir>/runs/<runId>/feed.jsonl`) of the dispatched run whose feed was
   written most recently, with `tail -n 200 -F`.
@@ -47,7 +47,7 @@ closes its docks and leaves utility panes open:
 
 PanCode acts only on panes it created, which carry a `pancode_owner` metadata token. A pane you opened yourself in herdr is never closed, zoomed, or retargeted. The hosting pane is the one exception: PanCode reports status on it, returns keyboard focus to it, and leaves zoom on its tab.
 
-When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `target/model` choices to pick in `/model`. When the fleet profile named `vision` (`fleet.profiles.vision`) is configured, that sidecar describes the image instead and the turn proceeds.
+When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `connection/model` choices to pick in `/model`. When the fleet profile named `vision` (`fleet.profiles.vision`) is configured, that sidecar describes the image instead and the turn proceeds.
 
 In a `pancode --with-panes` session where no pane host answered, `/files` still works: the file view takes over the terminal
 for one pick and returns to the session with the selection in the composer.
@@ -57,7 +57,7 @@ The logs and shell panes need a pane host and say so. A session that started wit
 
 PanCode bundles neither the pane host nor the files-pane engine. The npm
 package ships the engine's configuration (the profile under
-`src/domains/mux/yazi/assets/`), and the programs are downloaded only
+`src/domains/panes/yazi/assets/`), and the programs are downloaded only
 when an operator asks, from a registry that pins each release's URL and
 sha256 per platform. A copy already on `PATH` wins over a vendored one when it
 clears the registry's minimum version.
@@ -67,7 +67,7 @@ clears the registry's minimum version.
 | herdr | Pane host. PanCode hosts itself only on its own pinned copy; a herdr on `PATH` is never used for that. | 0.9.5 | not used for hosting |
 | yazi | Files pane engine; the install also provides its `ya` helper. | 26.8.15 | 26.8.15 |
 
-The registry is `src/domains/toolchain/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
+The registry is `src/lib/programs/registry.ts`. herdr has pinned assets for Linux and macOS on x64 and arm64 and for Windows on x64. The Windows asset is a zip holding `herdr.exe` and the ConPTY runtime it loads from `conpty/`. On Windows the pane client talks to herdr over its named pipe, and PanCode's private host runs as a herdr `--session` named `pancode-<12 hex>`, so its socket and logs live under herdr's own config directory (`%APPDATA%\herdr\sessions\`, or `$XDG_CONFIG_HOME\herdr\sessions\` when that is set) while its managed config stays in the state directory. PanCode opened from PowerShell or Windows Terminal gets the same host, docks and keys as on Linux and macOS. New panes start herdr's PowerShell, and a shell, logs or files pane receives its command through the `PANCODE_PANE_RUN` variable, so the line PowerShell records in its history is the same inert runner each time. In the files pane, Yazi runs its keymap commands through `cmd.exe`, and the managed profile writes the Ctrl+Y and Alt+E bindings in that form. Windows on ARM has no herdr asset, so PanCode runs in the plain terminal there.
 
 The first `/files` invocation reports any missing dependency and names its
 install command. `doctor` reports the same dependencies. Downloads occur only
@@ -76,18 +76,18 @@ through the explicit install commands:
 ```bash
 npm install -g @panstudio/pancode
 pancode configure
-pancode tools install herdr     # the installers and `pancode panes install` do this for you
-pancode tools install yazi
+pancode programs install herdr     # the installers and `pancode panes install` do this for you
+pancode programs install yazi
 ```
 
 Install verifies the registry's checksum before publishing the executable.
-`pancode tools list` shows the selected binary and version. If a `PATH` copy
+`pancode programs list` shows the selected binary and version. If a `PATH` copy
 is below the registry's minimum version, the listing explains why PanCode selects
 the vendored copy or requests installation.
 
 The vendored programs live under the data root (`pancode paths`), so
-`pancode reset --data` removes them and `tools install` brings them back.
-`pancode tools remove yazi` removes only PanCode's copy.
+`pancode reset --data` removes them and `programs install` brings them back.
+`pancode programs remove yazi` removes only PanCode's copy.
 
 ## Turn panes on
 
@@ -156,7 +156,7 @@ private host, herdr sets `HERDR_SOCKET_PATH` to the host's own socket.
 
 Opening PanCode in a folder whose pane host another open terminal still shows never joins that terminal's session. The second launch prints `PanCode: this folder already has a PanCode in another terminal; this one has its own panes.` and starts its own private host with its own session and full panes. A folder has up to four hosts. A launch takes them in slot order and rejoins the first one whose session no open terminal shows, which is a host you detached from. When all four are shown in other terminals, the launch prints ``PanCode: terminal panes unavailable (this folder's pane host is in use by another terminal, pid N, so this terminal starts its own session). Continuing in this terminal.`` and runs without panes, with its own session, until one of the four exits (#420). A pane host per launch is verified on Linux only.
 
-The host key includes the canonical project and state directories: symlink aliases reuse the host, while separate PanCode roots and separate git worktrees get separate hosts, including on Windows. Non-terminal stdin or `TERM=dumb` skips hosting. This is implemented in [workspace launch](../../src/domains/mux/workspace/launch.ts).
+The host key includes the canonical project and state directories: symlink aliases reuse the host, while separate PanCode roots and separate git worktrees get separate hosts, including on Windows. Non-terminal stdin or `TERM=dumb` skips hosting. This is implemented in [workspace launch](../../src/domains/panes/workspace/launch.ts).
 
 When the creator launcher receives SIGTERM, or SIGHUP because its terminal closed, it verifies the workspace identity and publishes the exit marker before detaching. If that is the host's last workspace, the launcher stops the host directly rather than closing the workspace under possibly delayed attached clients; otherwise it closes only the verified workspace. Terminating a reattached launcher leaves the original workspace running. The launcher then exits 129 after SIGHUP and 143 after SIGTERM. A closed terminal therefore ends that terminal's session and leaves no host behind, as it would in a plain terminal; leave PanCode running by detaching from herdr instead.
 
@@ -171,8 +171,8 @@ an outdated files engine, the diagnostics include:
 
 ```text
 OK   external tool herdr    pane host 0.9.5 (PanCode's pinned copy) at /home/you/.local/share/pancode/tools/herdr/0.9.5/herdr
-WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.8.15 floor, and nothing is vendored (install with `pancode tools install yazi`)
-INFO external tool croc     not found (install with `pancode tools install croc`)
+WARN external tool yazi     PATH copy /home/you/.local/bin/yazi is 26.1.22, below the 26.8.15 floor, and nothing is vendored (install with `pancode programs install yazi`)
+INFO external tool croc     not found (install with `pancode programs install croc`)
 INFO files pane profile     /home/you/.cache/pancode/yazi/profile (missing); user config /home/you/.config/yazi is separate and untouched
 OK   panes mode             PanCode's private pane host opens with bare `pancode`; this command is not running inside one
 OK   panes layout           off
@@ -253,7 +253,7 @@ The first tap acts at once, with no delay while PanCode waits to see whether a s
 | `hidden` | Shows the pane at its remembered share and moves the keyboard into Yazi. Yazi keeps its directory. |
 | `visible` | Hides the pane. |
 
-A second tap of the same key within 400 ms (`DOCK_DOUBLE_TAP_MS` in `src/domains/mux/dock-keys.ts`) closes that dock for real and ends its process. A double tap spends both taps, so a third quick tap starts a fresh pair. Taps for one dock run in order, so a double tap that lands while the first tap's move is still in flight closes the dock after the move settles. The bare command `/files` makes the single tap, and `/files hide` and `/files close` are the explicit halves. None of them has a double-tap window.
+A second tap of the same key within 400 ms (`DOCK_DOUBLE_TAP_MS` in `src/lib/panes/dock-keys.ts`) closes that dock for real and ends its process. A double tap spends both taps, so a third quick tap starts a fresh pair. Taps for one dock run in order, so a double tap that lands while the first tap's move is still in flight closes the dock after the move settles. The bare command `/files` makes the single tap, and `/files hide` and `/files close` are the explicit halves. None of them has a double-tap window.
 
 **Parking.** Hiding moves the pane with Herdr's `pane.move` into one tab labelled `pancode parked` in the PanCode workspace. Every hidden dock of a session shares that tab, and Herdr removes the tab when its last pane leaves. Showing moves the pane back beside the session pane at the share the dock held before it was hidden, so a divider you dragged survives the round trip. Showing never focuses the pane; the files key focuses Yazi as a separate step. `pane.move` exists from Herdr protocol 14. The dock tier that calls it floors at protocol 17, so hiding needs protocol 17 or later in practice. A pane you move out of the parking tab yourself counts as visible from then on.
 
@@ -346,7 +346,7 @@ writing nothing outside its own roots, so it is not offered (#273).
 With `interface.panes.files.profile: user`, nothing is themed and the engine runs on your own configuration.
 
 PanCode's generated profile lives under the cache root at `yazi/profile` and
-never touches `~/.config/yazi`. `pancode tools reset-profile yazi`
+never touches `~/.config/yazi`. `pancode programs reset-profile yazi`
 deletes it; the next open rebuilds it.
 
 ## Troubleshooting
@@ -367,7 +367,7 @@ still works as a one-shot pick in this state.
 key to `true`, or flip Files pane under `/settings workspace`.
 
 **`the files pane engine is not available: not found …`**: the message
-ends with the install command, `pancode tools install yazi`; run it. If a
+ends with the install command, `pancode programs install yazi`; run it. If a
 copy is on `PATH`, the message says which version it found and which floor it
 missed.
 
@@ -385,7 +385,7 @@ a file instead of the event stream. `/panes` shows `file pane: … lastLine=`
 and a `dropped` count of lines that carried another session's token.
 
 **`doctor` warns `files pane profile … (stale)`**: nothing to do; the next
-open regenerates it. `tools reset-profile yazi` forces it.
+open regenerates it. `programs reset-profile yazi` forces it.
 
 **A dock disappeared after a key press**: it was hidden, not closed. Look for the tab labelled `pancode parked` in the PanCode workspace, or press the dock's key again to show it. `/panes` marks a parked dock `hidden`, and the `panes` tool's `list` reports it as `hidden`.
 

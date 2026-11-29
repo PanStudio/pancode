@@ -87,10 +87,10 @@ The policy in the body then applies, in order:
    binds every route that draws on it: the answer is `deferred until
    <resetsAt>`. A window with `access: null` has no verdict of its own; the
    pool's stands.
-3. The pool is the chat route's, settings `chat.target`. A route whose
-   forecast line names that target (`<target>/<model>`) draws on it; a worker
-   route on another target has no reading in this view, so its reserve
-   cannot be checked: rebind it to the chat route's target, bring
+3. The pool is the chat route's, settings `chat.connection`. A route whose
+   forecast line names that connection (`<connection>/<model>`) draws on it; a
+   worker route on another connection has no reading in this view, so its
+   reserve cannot be checked: rebind it to the chat route's connection, bring
    route-specific evidence, or defer.
 4. A window is at its line when its `usedPct` is at least 100 minus the
    `Reserve` line: 80% with the default 20%. A pool with no windows, or a
@@ -121,7 +121,7 @@ guarantee unless the provider enforces a stop.
 ## Example bindings
 
 The routes come from settings, not from the playbook. Each profile names one
-of your own targets; the coordinator's choice moves with the bindings. Every
+of your own connections; the coordinator's choice moves with the bindings. Every
 step in the chain runs `coder` or `verifier`, so those two bindings route it:
 the scout step follows `coder`, and the `scout` binding routes only an
 ordinary scout dispatch outside the chain. A conservative setup binds every
@@ -131,8 +131,8 @@ role to the cheaper route and keeps the playbook's
 ```yaml
 fleet:
   profiles:
-    frugal:  {target: codex, model: gpt-6-luna, thinkingLevel: low}
-    careful: {target: codex, model: gpt-6-luna, thinkingLevel: high}
+    frugal:  {connection: codex, model: gpt-6-luna, thinkingLevel: low}
+    careful: {connection: codex, model: gpt-6-luna, thinkingLevel: high}
   agentProfiles:
     scout: frugal
     coder: frugal
@@ -151,7 +151,7 @@ fleet:
     verifier: careful
 ```
 
-`pancode targets profile set` and `pancode targets profile bind` write the
+`pancode connections profile set` and `pancode connections profile bind` write the
 same keys from the shell. A council across several seats names explicitly
 approved, labelled members in `fleet.rosters`; a roster with one route is not
 a choice, so do not create one for a single seat:
@@ -161,8 +161,8 @@ fleet:
   rosters:
     seats:
       members:
-        - {label: codex, target: codex, model: gpt-6-luna}
-        - {label: copilot, target: copilot, model: gpt-6-luna}
+        - {label: codex, connection: codex, model: gpt-6-luna}
+        - {label: copilot, connection: copilot, model: gpt-6-luna}
 ```
 
 See [Worker routing](fleet-dispatch.md#worker-routing-profiles-agent-bindings-and-per-call-pins)

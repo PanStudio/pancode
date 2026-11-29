@@ -221,7 +221,7 @@ lock, which exits 75. `--help` exits 0.
 | `--leave-prerelease` | none | With the `latest` channel, move from an active pre-release to the stable release even when stable is older. Without it a channel that resolves below the active version is refused. With any other channel or version the run stops with `--leave-prerelease only moves to the latest channel, not <name>`. `pancode upgrade --channel latest` passes it when you leave a pre-release. |
 | `--install-dir <dir>` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$XDG_DATA_HOME/pancode-install` on Linux, `~/Library/Application Support/pancode/install` on macOS, `$PANCODE_HOME/install` when `PANCODE_HOME` is set. |
 | `--bin-dir <dir>` | `PANCODE_BIN_DIR` | Where the `pancode` launcher goes. Default `~/.local/bin`. |
-| `--include-claude-sdk` | none | Provision the optional Claude Agent SDK component, about 224 MB, with `pancode tools install claude-sdk` after the bundle is unpacked. See [Lean install](#lean-install-the-claude-agent-sdk). |
+| `--include-claude-sdk` | none | Provision the optional Claude Agent SDK component, about 224 MB, with `pancode programs install claude-sdk` after the bundle is unpacked. See [Lean install](#lean-install-the-claude-agent-sdk). |
 | `--modify-path` | `PANCODE_MODIFY_PATH=1` | Append a `PATH` line for the bin dir to the shell startup file: `~/.zshrc` (or `$ZDOTDIR/.zshrc`) for zsh, `~/.bashrc` for bash, `$XDG_CONFIG_HOME/fish/config.fish` (default `~/.config/fish/config.fish`) with `fish_add_path` for fish, `~/.profile` otherwise. The line carries the marker `# added by pancode install.sh`, so a rerun does not add it twice. |
 | `--no-modify-path` | none | Leave startup files unchanged. This is the default; the installer prints the line to add instead. |
 | `--auto-update` | `PANCODE_AUTO_UPDATE=1` | Turn background updates on. They apply to unpinned installs only. |
@@ -234,7 +234,7 @@ lock, which exits 75. `--help` exits 0.
 | `--dry-run` | none | Print the platform, bundle, install root and launcher, then what would run. Nothing is downloaded or changed. |
 | `-h`, `--help` | none | Print the usage text. |
 
-The installer always runs `pancode tools install herdr --json`, as `install.ps1` does, which downloads PanCode's pinned herdr into its own data directory unless that version is already there. `PANCODE_TOOLCHAIN_MIRROR` points it at a local or internal copy. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pin, launch installs the new pin. A herdr on `PATH` is never used to host PanCode.
+The installer always runs `pancode programs install herdr --json`, as `install.ps1` does, which downloads PanCode's pinned herdr into its own data directory unless that version is already there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal copy. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pin, launch installs the new pin. A herdr on `PATH` is never used to host PanCode.
 
 `install.ps1` takes PowerShell parameters with the same meanings. It has no GUI
 parameter and no forced target; it needs `tar.exe`, which Windows 10 1803 and later include.
@@ -262,7 +262,7 @@ parameter and no forced target; it needs `tar.exe`, which Windows 10 1803 and la
 (`install.sh` leaves that line out under `--no-gui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` and one line
 about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
-`Chat uses <target> / <model>.` While the launcher
+`Chat uses <connection> / <model>.` While the launcher
 directory is not on `PATH`, a closing line names the launcher's full path to run until it is.
 
 An `install.ps1` failure writes one `[install] error: <message>` line to stderr; an exception that is not an installer refusal also gets the `[install] error:` prefix and appends the failing script position. Run with `-File` or through `install.cmd`, the process then exits 1. Under `irm | iex` the script never calls `exit`, so the caller's PowerShell session stays open and the error line is the only signal.
@@ -307,13 +307,13 @@ that pins another SDK version provisions that version in its own directory besid
 it.
 
 Everything except the `claude-sdk` runtime works without the component: boot,
-`pancode doctor`, and every other target and worker runtime. Nothing fails at
+`pancode doctor`, and every other connection and worker runtime. Nothing fails at
 startup. `--include-claude-sdk` (`-IncludeClaudeSdk`) makes the installer run
-`pancode tools install claude-sdk` after the package installs, and a failure
+`pancode programs install claude-sdk` after the package installs, and a failure
 there fails the install with the previous launcher still active. Without the flag,
-the component is needed when a `claude-sdk` target is configured or a
+the component is needed when a `claude-sdk` connection is configured or a
 `claude-sdk` worker is dispatched, and at that moment
-[claude-sdk-install.ts](../../src/domains/lifecycle/claude-sdk-install.ts) looks
+[claude-sdk-install.ts](../../src/domains/install/claude-sdk-install.ts) looks
 for it in this order:
 
 1. `PANCODE_CLAUDE_SDK_DIR`, an absolute administrator-prepared prefix holding
@@ -325,7 +325,7 @@ for it in this order:
 
 When none resolves:
 
-- **An operator who can answer.** The configure wizard, the line-prompt target
+- **An operator who can answer.** The configure wizard, the line-prompt connection
   setup and an attended dispatch ask once:
   `The Claude SDK runtime needs a separate component. Install it now?`
   The wizard and a dispatch offer **Install now** and **Not now**, and the line prompt
@@ -339,11 +339,11 @@ When none resolves:
   or a failure.
 - **Any other case.** A headless `pancode run --agent`, `pancode configure --runtime claude-sdk`
   with flags, and a declined offer have nobody to ask. The run or command fails with
-  `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode tools install claude-sdk. This installs a separate component at <data>/components/claude-agent-sdk/0.3.292; it does not change PanCode's installation.`
+  `The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode programs install claude-sdk. This installs a separate component at <data>/components/claude-agent-sdk/0.3.292; it does not change PanCode's installation.`
   (error code `CLAUDE_AGENT_SDK_UNAVAILABLE`). When `PANCODE_CLAUDE_SDK_DIR` is set
   and holds no SDK, the message names that prefix instead.
 
-`pancode tools install claude-sdk` takes no extra arguments and no `--force`.
+`pancode programs install claude-sdk` takes no extra arguments and no `--force`.
 It prints `Claude SDK component available at <path>`, or `{"id":"claude-sdk","path":"<path>"}`
 with `--json`, and does nothing when the component is already there. An installer install
 uses the npm inside its bundle; an npm, pnpm, Bun or source install on Linux may use an `npm` on
@@ -389,7 +389,7 @@ explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns
 | --- | --- | --- |
 | Set up a new installation | `pancode configure` | Guided setup: choose the kind of model access you already have, select a discovered model, review what PanCode checked, then start `pancode`. |
 | Change a connection | `pancode configure --section models` | Open Models to add or edit connections, credentials, and available models. |
-| Choose models for each role | `pancode configure --settings` | Open Models, Workers, or Context and memory to choose the target and model used for that work. |
+| Choose models for each role | `pancode configure --settings` | Open Models, Workers, or Context and memory to choose the connection and model used for that work. |
 | Change any setting or repair YAML | `pancode configure --edit` | Edit a draft, validate, and save with a backup. |
 | Diagnose the installation | `pancode doctor` | Read-only diagnosis. `pancode doctor --fix` repairs structure and permissions, and records fleet preflight results. |
 | Review an available update in the TUI | `/upgrade` | Recheck the release, show exactly what is preserved, and ask before replacing an npm-global or installer install. It follows the channel an installer install recorded and leaves a pinned install alone. After success, PanCode asks you to exit and restart. A user-writable npm, pnpm, Bun or Volta install on Linux or macOS is not replaced under the running session: `/upgrade` arms the update to run after every session of that install has quit. |
@@ -421,7 +421,7 @@ for 24 hours; `pancode panes install` retries at any time.
 
 A returning user whose home already exists but has no saved chat route is not
 sent back through configure when a route can be detected; the contract is in
-[configuration and targets](configuration-and-connections.md), and the code is
+[configuration and connections](configuration-and-connections.md), and the code is
 [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts). A saved chat route
 that cannot be used is kept: with no model or a runtime that cannot drive the main
 agent, startup exits 2 and names `pancode configure`, and with a missing
@@ -484,8 +484,8 @@ The tables above cover the per-user roots. A repository PanCode works in also gr
 | `.pancode/profile.yaml` | Operator input | Operator profile; closed enums and bounded path lists. | Yes. | Kept |
 | `.pancode/playbooks/*.md`, `.pancode/playbooks/commands.yaml` | Overlay | Playbooks the fleet runs and their command registry. Adds to the builtin playbooks that ship in the package. | Yes; builtin playbooks remain. | Kept |
 | `.pancode/agents/*.md` | Overlay | Project agent recipes. Composes with shipped builtins and the user's `~/.config/pancode/agents`; a project recipe reusing a builtin id is **ignored**, not applied, with a note on stderr. | Yes; shipped agents remain. | Kept, and named |
-| `.pancode/skills/**` | Overlay | Loose project skills placed here by the operator, trusted as repository-local. PanHub installs use the managed pack directory below. | Yes; loose skills must be restored by the operator. | Kept, and named |
-| `.pancode/plugins/<name>/`, `.pancode/plugins/state.json` | Operator input | Installed plugin, skill, agent, prompt and playbook packs and their scoped state. `pancode hub install skill:<name> --project` installs here. They load only while their package identities are approved. An operator install into new or trusted state can approve its written identities; identical reinstalls, disables and removals preserve consent ([PanHub](panhub.md)). The bundled `hub/` remains the catalog source. | Use `pancode hub remove <kind>:<name> --project` to keep package state consistent. | Kept, not named |
+| `.pancode/skills/**` | Overlay | Loose project skills placed here by the operator, trusted as repository-local. Hub installs use the managed pack directory below. | Yes; loose skills must be restored by the operator. | Kept, and named |
+| `.pancode/plugins/<name>/`, `.pancode/plugins/state.json` | Operator input | Installed plugin, skill, agent, prompt and playbook packs and their scoped state. `pancode hub install skill:<name> --project` installs here. They load only while their package identities are approved. An operator install into new or trusted state can approve its written identities; identical reinstalls, disables and removals preserve consent ([the hub](panhub.md)). The bundled `hub/` remains the catalog source. | Use `pancode hub remove <kind>:<name> --project` to keep package state consistent. | Kept, not named |
 | `PANCODE.md` (repository root) | Runtime state | The generated project handbook. Human-reviewable, but written by `context init`. | Yes; regenerate with `pancode context init`. | Kept unless `--all` |
 | `.pancode/codemap.json` | Runtime state | Structural index, schema v5. | Yes; rebuilt by `pancode context index`. | **Removed** |
 | `.pancode/state.json` | Runtime state | Index fingerprint and freshness stamps. | Yes; forces a rebuild. | **Removed** |
@@ -514,14 +514,14 @@ The core files are created automatically during the first run. `settings.yaml` a
 
 | Directory | File Path | Purpose | Permissions | Lifecycle Action |
 | :--- | :--- | :--- | :--- | :--- |
-| **Config** | `settings.yaml` | Target runtimes, model defaults, keybindings, and interface preferences. | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`) and by `reset --settings`. |
+| **Config** | `settings.yaml` | Connections and their runtimes, model defaults, keybindings, and interface preferences. | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`) and by `reset --settings`. |
 | **Config** | `credentials.yaml` | Private keys and tokens managed via `pancode auth`. | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`) and by `reset --auth`. |
-| **Config** | `credentials.yaml.lock` | Lockfile used during credentials updates to prevent file corruption. | Ephemeral | Auto-removed. |
+| **Config** | `credentials.yaml.lock` | Lockfile used during credentials updates to prevent file corruption. When `credentials.yaml` is a symlink to a shared file, the lock sits beside the real file, so every home that links to it shares one lock. | Ephemeral | Auto-removed. |
 | **Config** | `extensions/defaults.json` | The packs that ship with PanCode this home has been given, so a removed one is not installed again. See [Packs that ship with PanCode](panhub.md#packs-that-ship-with-pancode). | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`). |
 | **Config** | `workspace-trust/` | Project approvals from `pancode config trust`, one record per workspace. Operator decisions rather than disposable state, so they survive `reset --state` and `uninstall --keep-config`. | `0o600` (rw-------) | Removed by uninstall (unless `--keep-config`) and by `reset --all`. |
 | **State** | `home.json` | Install metadata: PanCode version, node, platform, `installedAt` (written once at first install) or `repairedAt` (when metadata is reconstructed over a preexisting config, data, or state root), `upgradedAt` and `upgradedFrom` (stamped on a version change), `noticedVersion` (the version whose one-time upgrade notice the interactive launch has shown), and `containedYoloNoticedAt` (when the one-time contained-yolo notice was shown; the notice never writes `settings.yaml`). | `0o600` (rw-------) | Removed by uninstall / `reset --state`. |
 | **Data** | `memory/records.json` | Long-term learning memories (up to 500 records) proposed/approved from runs. At the cap a write evicts undecided proposals first; a record this build cannot read is dropped at the next store write. A store of another version is never touched and reads as an error. `doctor` names a partly unreadable store, and `doctor --fix` rewrites it without the records this build cannot read. | `0o600` (rw-------) | Removed by uninstall / `reset --data`. |
-| **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode tools install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode tools remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
+| **Data** | `tools/<id>/<version>/` | One pinned external program PanCode downloaded on request (`pancode programs install <id>`), with its upstream license text and a `pancode-install.json` recording url, sha256, platform and install time. Binaries `0o755`, documents `0o644`. Only the pinned version is kept: a successful install prunes the versions it supersedes. | `0o755` dir | `pancode programs remove <id>` deletes every version of one tool; removed by uninstall / `reset --data`. |
 | **State** | `telemetry/{process,sessions,runs}/<id>/` | One telemetry scope per process, session and run: its hash-chained `journal.jsonl` segments (safety decisions, approvals and tool facts included), content-addressed `objects/`, and `bundle.json` once sealed. Beside them, `telemetry/consent.json` (research content consent) and `telemetry/install.json` (this installation's random id). See [Layout](../architecture/telemetry.md#layout). | `0o600` (rw-------) for journals, objects, seals and consent | `pancode telemetry prune --apply` applies retention; removed by uninstall / `reset --state`. |
 | **State** | `sessions/<cwdHash>/<id>/` | Session details: `meta.json`, `current.jsonl`, and fork hierarchies `tree.json`, with spilled tool output beside them. | `0o700` directories, `0o600` files | Removed by uninstall / `reset --state`. |
 
@@ -576,34 +576,34 @@ read-only diagnosis, and an untouched home is not a broken one). Launching
 creates everything; once any root exists, doctor reports each missing piece and
 exits 1 until it is repaired.
 
-First-run target setup after install:
+First-run connection setup after install:
 
-**Option A: Local Model / API Key Target**
+**Option A: Local Model / API Key Connection**
 ```bash
 pancode configure --list
 pancode configure --id local-lmstudio --runtime lmstudio --url http://localhost:1234 --model your-model --set-orchestrator --set-fleet-default
-pancode targets use local-lmstudio
-pancode targets --probe
+pancode connections use local-lmstudio
+pancode connections --probe
 pancode
 ```
 
-**Option B: Subscription Target (OAuth / Claude Code)**
+**Option B: Subscription Connection (OAuth / Claude Code)**
 ```bash
 # Authenticate ChatGPT Plus/Pro or Claude Pro/Max subscription
 pancode auth login openai-codex
 pancode auth login anthropic-max
 
-# Authenticate Claude CLI for worker targets
+# Authenticate Claude CLI for worker connections
 claude auth login
 
-# Configure OAuth subscription target
+# Configure OAuth subscription connection
 pancode configure --id claude-sub --runtime anthropic-max --model your-claude-model --set-orchestrator
 
-# Configure Claude Code SDK worker target
+# Configure Claude Code SDK worker connection
 pancode configure --id claude-sdk-worker --runtime claude-sdk --model your-claude-model --set-fleet-default
 
-pancode targets use claude-sub --orchestrator-model your-claude-model
-pancode targets --probe
+pancode connections use claude-sub --orchestrator-model your-claude-model
+pancode connections --probe
 pancode
 ```
 
@@ -628,7 +628,7 @@ Runs a series of health sweeps across the environment:
 *   Validates `settings.yaml` against the strict schema, reporting exact key paths, read-only.
 *   Asserts owner-only permissions on credentials (`0o600`) and warns when `settings.yaml` is wider than owner-only.
 *   Reports the installed PanCode, Node, platform, and engine package readiness.
-*   Checks config, data, state, cache, and state metadata freshness. It also warns when an OpenAI-compatible or Anthropic-compatible target appears to be a native LM Studio or Ollama server that should be converted.
+*   Checks config, data, state, cache, and state metadata freshness. It also warns when an OpenAI-compatible or Anthropic-compatible connection appears to be a native LM Studio or Ollama server that should be converted.
 *   *Recovery:* Run `pancode doctor --fix` to create missing directories and templates, repair credential and settings permissions, refresh install metadata, and record fleet preflight results. Settings are always validated against the current schema, which reports any key outside it as unknown. `--fix` rewrites YAML 1.1 `on`/`off` booleans in place; it never removes or renames keys, so an unknown key needs deliberate editing. The rows, levels and exit codes are in [Doctor](doctor.md).
 
 ### B. Upgrades (`pancode upgrade`)
@@ -1143,8 +1143,8 @@ whatever is left. A partial delete never reports global success.
 
 `pancode configure` is the guided setup and the settings editor. Its launcher
 (**Guided setup**, **Connect by endpoint**, **Settings**), the
-seven settings areas and the first-run, add-target, edit-target and
-cancellation paths are described in [configuration and targets](configuration-and-connections.md).
+seven settings areas and the first-run, add-connection, edit-connection and
+cancellation paths are described in [configuration and connections](configuration-and-connections.md).
 An unconfigured interactive `pancode` opens this launcher and continues into
 chat after a successful setup.
 
@@ -1167,8 +1167,8 @@ Lifecycle facts that belong here:
 - `--edit` opens a temporary settings draft in `VISUAL`/`EDITOR`, validates it before
   saving, and keeps the previous file as `settings.yaml.bak`. It can repair a file that is
   too malformed to open the regular menu.
-- Leaving first-run setup before any target is saved exits 130 with
-  ``configuration cancelled; no target saved. Run `pancode configure` when you are ready.``
+- Leaving first-run setup before any connection is saved exits 130 with
+  ``configuration canceled; no connection saved. Run `pancode configure` when you are ready.``
   A bare `pancode` launch reads that status as "nothing was configured".
 - A version-1 settings file is not read or converted; move it aside and the next run
   writes a version-2 file with the defaults.

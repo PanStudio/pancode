@@ -1,16 +1,16 @@
 # Semantic context beta
 
-PanCode can keep a local, project-scoped search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register as artifact inboxes. The index uses a separate embedding target. Search returns source paths and locations; PanCode must inspect the original file, code, or run record before making a claim.
+PanCode can keep a local, project-scoped search index for code maps, wiki pages, approved memory, authorized evidence, recorded worker output, and folders you register as artifact inboxes. The index uses a separate embedding connection. Search returns source paths and locations; PanCode must inspect the original file, code, or run record before making a claim.
 
 The beta starts disabled. Semantic indexing makes no embedding request or source scan during ordinary startup until you configure it. Vector generations live in the XDG cache under `semantic/<project-hash>/<profile-identity>/`. Canonical code, memory, and evidence stay in their existing locations. Deleting the cache only removes derived data.
 
 ## Configure the model and an inbox
 
-Create a PanCode target for the existing embedding route first. For example, the model may already be exposed as `gateway/embeddinggemma-2-q8` through a configured LiteLLM target; this feature does not start a server or add a production port. Use the GGUF and multimodal projector SHA-256 values when available. An operator label is accepted but reported as an unverified asset identity.
+Create a PanCode connection for the existing embedding route first. For example, the model may already be exposed as `gateway/embeddinggemma-2-q8` through a configured LiteLLM connection; this feature does not start a server or add a production port. Use the GGUF and multimodal projector SHA-256 values when available. An operator label is accepted but reported as an unverified asset identity.
 
 ```sh
 pancode semantic configure \
-  --target litellm --model gateway/embeddinggemma-2-q8 \
+  --connection litellm --model gateway/embeddinggemma-2-q8 \
   --asset-identity sha256:<gguf-sha256> \
   --projector-identity sha256:<projector-sha256> \
   --modality text --modality image --modality audio --modality mixed \
@@ -31,9 +31,9 @@ To permit session-scoped refresh after code map changes and at session start, ad
 
 ## Ask PanCode
 
-The agent can call `context(scope="semantic", query="retry after checkpoint")` or, on a gateway-only tool surface, `gateway(op="call", capability="context", args={scope:"semantic", query:"retry after checkpoint"})`. The tool accepts bounded filters for source kinds, run ID, dates, media type, and result count. `query` is at most 2000 characters, `limit` is 1 to 20 with a default of 5, and `kinds` picks from `code`, `wiki`, `memory`, `evidence`, `inbox` and `recording`. The `semantic` scope appears in the schema only when semantic context is enabled with a target, model and asset identity saved at session start ([surface.ts](../../src/tools/context/surface.ts)). It returns a generation timestamp, retrieval method, short excerpt, exact path, and line, page, cell, frame, or seconds where available. Evidence and recording hits also return `evidenceId`; inspect those bundles with `evidence(mode="inspect", id=<evidenceId>)` because ordinary file reads may be denied outside the project. It does not put all matching text into every prompt.
+The agent can call `context(scope="semantic", query="retry after checkpoint")` or, on a gateway-only tool surface, `gateway(op="call", capability="context", args={scope:"semantic", query:"retry after checkpoint"})`. The tool accepts bounded filters for source kinds, run ID, dates, media type, and result count. `query` is at most 2000 characters, `limit` is 1 to 20 with a default of 5, and `kinds` picks from `code`, `wiki`, `memory`, `evidence`, `inbox` and `recording`. The `semantic` scope appears in the schema only when semantic context is enabled with a connection, model and asset identity saved at session start ([surface.ts](../../src/tools/context/surface.ts)). It returns a generation timestamp, retrieval method, short excerpt, exact path, and line, page, cell, frame, or seconds where available. Evidence and recording hits also return `evidenceId`; inspect those bundles with `evidence(mode="inspect", id=<evidenceId>)` because ordinary file reads may be denied outside the project. It does not put all matching text into every prompt.
 
-An API 2 extension can declare `runtime.services.embedding: true` in its manifest. Installation then shows embedding access in the capability review. Its handler receives `context.embed({ inputs, task, expectedProfileIdentity? })`; the host uses the project's enabled, qualified embedding target and returns vectors with the exact profile identity. An extension that saves vectors should pass that identity back on later calls and reembed its own data if the identity changes. The extension receives no target credentials. Calls are bounded to eight inputs and the extension IPC message limit, so large media belongs in the registered inbox rather than an extension request. A disabled or unconfigured semantic service fails the call explicitly.
+An API 2 extension can declare `runtime.services.embedding: true` in its manifest. Installation then shows embedding access in the capability review. Its handler receives `context.embed({ inputs, task, expectedProfileIdentity? })`; the host uses the project's enabled, qualified embedding connection and returns vectors with the exact profile identity. An extension that saves vectors should pass that identity back on later calls and reembed its own data if the identity changes. The extension receives no connection credentials. Calls are bounded to eight inputs and the extension IPC message limit, so large media belongs in the registered inbox rather than an extension request. A disabled or unconfigured semantic service fails the call explicitly.
 
 Ask for a specific source when a broad question mixes several needs: a run manifest, code symbol, plot, and note may each deserve a separate query. PanCode can then follow their references using `read`, `code_nav`, and `evidence`. Semantic similarity is a candidate locator, not proof of a scientific result or worker success. A run's sealed evidence and existing memory approval rules remain authoritative. If the embedding route is unavailable, searches use lexical candidates from the last complete generation.
 
@@ -47,11 +47,11 @@ Supported ingestion in this beta is text/code, typed code map and wiki records, 
 
 ```sh
 pancode run --agent coder --read-only --record "Check the experiment on the worker node"
-pancode tools install asciinema
-pancode fleet nodes tools install <node-id> asciinema
-pancode fleet nodes tools install <node-id> asciinema --yes
+pancode programs install asciinema
+pancode fleet nodes programs install <node-id> asciinema
+pancode fleet nodes programs install <node-id> asciinema --yes
 ```
 
 The agent-facing dispatch tool also accepts `record: true` on a call or individual task, including SSH placement. Native workers keep their `ssh -T` NDJSON protocol; PanCode writes a separate bounded asciicast v2 display stream. A recording reference appears in the dispatch result, and the redacted `.cast` is written to `<stateDir>/runs/<runId>/recording.cast` with a manifest naming the run, node, timestamps, byte count, and SHA-256. Capture errors and partial runs are labeled incomplete. The run's sealed `run.settled` record still determines worker outcome.
 
-Native capture does not require an external executable. `asciinema` is useful for local playback and is installed only by the explicit checksum-pinned tool command. The remote command first previews the target and version checks; `--yes` performs a user-level install through the node's PanCode tool installer. No sudo or service is involved. The separately installed asciinema program is GPL-3.0-or-later, and its license, README, and exact release source accompany the pinned install.
+Native capture does not require an external executable. `asciinema` is useful for local playback and is installed only by the explicit checksum-pinned `programs install` command. The remote command first previews the node and version checks; `--yes` performs a user-level install through the node's PanCode program installer. No sudo or service is involved. The separately installed asciinema program is GPL-3.0-or-later, and its license, README, and exact release source accompany the pinned install.

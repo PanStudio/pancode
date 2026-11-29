@@ -1,6 +1,6 @@
 # Troubleshooting & Error Remediation
 
-Diagnose errors, permission refusals, target connection failures, and runtime anomalies. Quoted messages match source strings; `<...>` denotes runtime-interpolated values.
+Diagnose errors, permission refusals, connection failures, and runtime anomalies. Quoted messages match source strings; `<...>` denotes runtime-interpolated values.
 
 ## First problems
 
@@ -9,9 +9,9 @@ Run `pancode doctor` first ([doctor.md](doctor.md)): its `chat` row identifies m
 | Symptom | Remediation | Reference |
 | --- | --- | --- |
 | `pancode: command not found` right after install | Open a new shell or run the `export PATH=...` line printed at the end of install (`~/.local/bin`). | [Installation](installation-and-lifecycle.md#install-pancode) |
-| `<target> at <url> did not answer (<detail>). Start the server, or change the address with /config.` | Start the model server or update its URL with `/config`. Re-run `pancode doctor`. | [Configuration and targets](configuration-and-connections.md#configure-targets) |
+| `<connection> at <url> did not answer (<detail>). Start the server, or change the address with /config.` | Start the model server or update its URL with `/config`. Re-run `pancode doctor`. | [Configuration and connections](configuration-and-connections.md#configure-connections) |
 | `<provider> has no key or sign-in stored. Run: pancode auth login <provider>`, or `connection <id>` HTTP 401/403 | Run the named `pancode auth login` command or fix credentials in `/config`. | [Doctor](doctor.md#core-install-rows) |
-| `orchestrator model '<model>' on target '<id>' reports no tool support; PanCode drives every agent role through typed tools.` | Pick a tool-capable model via `/model` or `pancode targets use <id> --model <model>`. | [Configuration and targets](configuration-and-connections.md#chat) |
+| `orchestrator model '<model>' on connection '<id>' reports no tool support; PanCode drives every agent role through typed tools.` | Pick a tool-capable model via `/model` or `pancode connections use <id> --model <model>`. | [Configuration and connections](configuration-and-connections.md#chat) |
 | `shell sandbox` row WARN: `<reason>; <yoloState>; default-autonomy shell commands run uncontained and keep the approval rails` | Host lacks OS sandboxing (`bubblewrap` on Linux, plus unprivileged user namespaces inside containers). PanCode works uncontained with tighter approval prompts. | [Sandbox and safety](sandbox-and-safety.md) |
 | Final reply names an open decision; call denied without answer | An interactive approval card exceeded `safety.unattendedAfterSeconds` (default `300` s). Name the needed action in your prompt so the safety judge can evaluate it, or set `0` to wait indefinitely. | [Sandbox and safety](sandbox-and-safety.md#how-each-level-treats-an-escaping-command) |
 
@@ -19,11 +19,12 @@ Run `pancode doctor` first ([doctor.md](doctor.md)): its `chat` row identifies m
 
 ### Node runtime and startup checks
 
+- **`error: the current working directory no longer exists; change to an existing directory and try again`** (exit `1`): The shell's directory was deleted or renamed after the shell entered it. `cd` to an existing directory and rerun.
 - **`pancode requires Node.js >=22.19.0; this is <version>.`** (exit `1`, or npm `EBADENGINE` warnings on older Node such as Node 18): Install with the installer, which brings its own Node.js (`curl -fsSL https://pancode.dev/install.sh | sh`), or point PanCode at a supported runtime with `PANCODE_NODE=/path/to/node/bin/node`. See [HPC clusters](hpc-clusters.md).
-- **`No model target is configured.` / `No usable default target is configured.`**: Bare `pancode` found no saved or detected chat route and launches `pancode configure`. Finish setup or run `pancode targets use <id> --model <model>`.
-- **`Target '<id>' has no chat model. Run: pancode targets use <id> --model <model>` / `Target '<id>' runs on '<runtime>', which cannot drive the main agent.`** (exit `2`): Saved chat route cannot run the orchestrator (`Your saved chat route is kept and no other target is used.`). Repair via `pancode configure` or `pancode targets use <id> --model <model>`.
-- **`Chat: <target> / <model> is unavailable. <what is missing> Your saved chat route is kept.`**: Opens the TUI with credentials missing. Fix in `/config`, set the named env var, or run the printed `pancode auth login <provider>`.
-- **``configuration cancelled; no target saved. Run `pancode configure` when you are ready.``** (exit `130`): Setup aborted before saving; rerun `pancode configure`.
+- **`No model connection is configured.` / `No usable default connection is configured.`**: Bare `pancode` found no saved or detected chat route and launches `pancode configure`. Finish setup or run `pancode connections use <id> --model <model>`.
+- **`Connection '<id>' has no chat model. Run: pancode connections use <id> --model <model>` / `Connection '<id>' runs on '<runtime>', which cannot drive the main agent.`** (exit `2`): Saved chat route cannot run the orchestrator (`Your saved chat route is kept and no other connection is used.`). Repair via `pancode configure` or `pancode connections use <id> --model <model>`.
+- **`Chat: <connection> / <model> is unavailable. <what is missing> Your saved chat route is kept.`**: Opens the TUI with credentials missing. Fix in `/config`, set the named env var, or run the printed `pancode auth login <provider>`.
+- **``configuration canceled; no connection saved. Run `pancode configure` when you are ready.``** (exit `130`): Setup aborted before saving; rerun `pancode configure`.
 - **`This home was last used by PanCode <newer>; you are running <version> (<path>).`** (exit `2` on decline or headless): Older binary on a newer home. Run the newer binary (`pancode doctor` `state metadata` lists `pancode` copies on `PATH`), confirm interactively, or set `PANCODE_ALLOW_OLDER=1` for headless `run` or ACP.
 - **`pancode: a task on stdin needs a subcommand; use: pancode run -`** (exit `2`): Piped non-empty stdin into bare `pancode` without `PANCODE_INTERACTIVE=1`. Pipe into `pancode run -`, or pass the task as `pancode run "<task>"`.
 - **`PanCode: terminal panes unavailable (...). Continuing in this terminal.`**: Pane host socket path exceeded 100 bytes or no writable owner-only directory was found (`$XDG_RUNTIME_DIR/pancode`, `TMPDIR`, `<state>/mux/run`, `<cache>/run`, `/run/user/<uid>/pancode`, `/tmp`). Session continues single-pane; export a shorter `XDG_RUNTIME_DIR` or `TMPDIR` as named after `to fix,`.
@@ -79,9 +80,9 @@ Run `pancode doctor` first ([doctor.md](doctor.md)): its `chat` row identifies m
 
 ## Claude Agent SDK
 
-- **`CLAUDE_AGENT_SDK_UNAVAILABLE`** (`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode tools install claude-sdk.`): Install `@anthropic-ai/claude-agent-sdk@0.3.292` under `<dataDir>/components/claude-agent-sdk/0.3.292` via `pancode tools install claude-sdk` (uses paired `npm`, or `npm` on `PATH` for unmanaged Linux installs).
-- **`The Claude SDK runtime needs a separate component. Install it now?`**: Choosing **Not now** disables `claude-sdk` targets until restart; choose **Install now** or run `pancode tools install claude-sdk`.
-- **`No @anthropic-ai/claude-agent-sdk in prepared prefix <dir>.`**: `PANCODE_CLAUDE_SDK_DIR` lacks `node_modules/@anthropic-ai/claude-agent-sdk`. Populate that prefix or unset `PANCODE_CLAUDE_SDK_DIR` and run `pancode tools install claude-sdk`.
+- **`CLAUDE_AGENT_SDK_UNAVAILABLE`** (`The Claude SDK runtime needs @anthropic-ai/claude-agent-sdk@0.3.292. Run: pancode programs install claude-sdk.`): Install `@anthropic-ai/claude-agent-sdk@0.3.292` under `<dataDir>/components/claude-agent-sdk/0.3.292` via `pancode programs install claude-sdk` (uses paired `npm`, or `npm` on `PATH` for unmanaged Linux installs).
+- **`The Claude SDK runtime needs a separate component. Install it now?`**: Choosing **Not now** disables `claude-sdk` connections until restart; choose **Install now** or run `pancode programs install claude-sdk`.
+- **`No @anthropic-ai/claude-agent-sdk in prepared prefix <dir>.`**: `PANCODE_CLAUDE_SDK_DIR` lacks `node_modules/@anthropic-ai/claude-agent-sdk`. Populate that prefix or unset `PANCODE_CLAUDE_SDK_DIR` and run `pancode programs install claude-sdk`.
 
 ## Project files ignored for lack of trust
 
@@ -116,7 +117,7 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 
 ## Cost shows "not measured" (pricing unknown)
 
-- **Cost omitted, `not measured`, or `$<amount> +?`**: Model call has no rate (no `targets[].pricing`, not a local-native runtime, not in Pi catalog). Declare `targets[].pricing: free` or USD per million tokens; local-native runtimes report `$0.00 local`, catalog entries report `~$<amount> est`.
+- **Cost omitted, `not measured`, or `$<amount> +?`**: Model call has no rate (no `connections[].pricing`, not a local-native runtime, not in Pi catalog). Declare `connections[].pricing: free` or USD per million tokens; local-native runtimes report `$0.00 local`, catalog entries report `~$<amount> est`.
 - **`Tracked spending` `$<amount> per session; unpriced usage is not covered`**: `safety.limits.sessionCostUsd` tracks priced spend only; unpriced calls never trip the ceiling.
 - **`no session ceiling` / `Session cost limit: none` / `ceiling none`**: `safety.limits.sessionCostUsd` is `0` (disables cap enforcement while still tracking usage).
 - **`budget_ceiling: session priced spend $<spent> reached the $<ceiling> ceiling; raise safety.limits.sessionCostUsd`** (`run` exits `4`): Raise `safety.limits.sessionCostUsd` or set `0` for uncapped.
@@ -129,9 +130,9 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 - **`permission required for <tool> (<class>); fleet.permissions.mode=fail ends this run`**: Switch `fleet.permissions.mode` to `judge` (default) or `deny`, or adjust permissions.
 - **`pancode run: output token limit reached (stopReason=length)`** (exit `1`): Narrow task, lower reasoning effort, or raise output limit.
 - **`pancode run: [PanCode] the model spent its whole output budget thinking and stopped before acting or answering, twice in this turn.`** (exit `1`): The first such stop in a turn is retried once with a reminder and thinking one step lower where the route controls thinking. Lower `--thinking` or raise `chat.maxOutputTokens`.
-- **`pancode run: provider stream ended without an assistant response or terminal tool result`** (exit `1`): Probe target (`pancode targets --probe`) and retry.
+- **`pancode run: provider stream ended without an assistant response or terminal tool result`** (exit `1`): Probe the connection (`pancode connections --probe`) and retry.
 - **`pancode run: the agent recorded an explicit limitation; the task is incomplete`** (exit `1`): Read reported limitation and supply missing input/permissions. A `no-runner` limitation never raises it.
-- **`no model <id> on target <target>; available: ...`** and **`requested <a>, provider served <b>; the turn is refused`** (exit `1`, causes `model_unavailable` and `served_model_mismatch`). The target's live model list does not contain the requested model, or the provider answered with a different one. Pick a listed model with `/model` or `--model`. Only cloud and subscription targets are checked; local and gateway targets, and a router id ending in `/auto`, are not.
+- **`no model <id> on connection <connection>; available: ...`** and **`requested <a>, provider served <b>; the turn is refused`** (exit `1`, causes `model_unavailable` and `served_model_mismatch`). The connection's live model list does not contain the requested model, or the provider answered with a different one. Pick a listed model with `/model` or `--model`. Only cloud and subscription connections are checked; local and gateway connections, and a router id ending in `/auto`, are not.
 - **`pancode run: no-op: <N> tool calls were blocked without recovery and no write succeeded`** / **`no-op under --fail-on-noop`** (exit `1`): Resolve blocked call or pass `--turn-mode answer` for read-only Q&A tasks.
 - **`pancode run: <N> dispatched worker(s) did not deliver: <runId> (<agent>, <outcome>): <detail>`** (exit `1`, detail clipped to 600 chars): Inspect full settled record with `pancode fleet view <runId>` or `monitor(run_id="<id>", mode="record")`.
 - **`pancode run: timed out after <N>s (--timeout)`** (exit `124`): Increase `--timeout` or split the task.
@@ -140,16 +141,16 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 - **`[worker] bulk evidence incomplete: <reason>`**: Orchestrator detected truncated/unparsable/overflowing worker event frames or unread stdout `> 1` s after exit; forces exit `1` and marks tool telemetry `partial`.
 - **`worker_turn_timeout` / `worker_output_cap_exhausted`**: Worker round exceeded `safety.limits.workerResponseSeconds` or output token cap. Deterministic (no automatic retry or breaker penalty). Narrow task, raise `safety.limits.workerResponseSeconds`, or change model.
 - **`result_contract_exhausted`**: Worker exhausted repair attempts without satisfying the result contract (`terminalReason: contract_exhausted_after_repair`). Deterministic (no retry). Simplify task or pick a stronger model.
-- **`result_contract_invalid`**: Worker finished, but host validator rejected result (`result contract failed: <reason>`). Classified `model-quality`, eligible for retry on another agent/model without target breaker penalty. Inspect with `pancode fleet view <runId>`.
-- **`vram_capacity_fit_failure`**: Emitted when the model residency sink reports `will-not-fit` for the requested model/context allocation on the target endpoint. Choose a smaller quantization, reduce context size, or target a higher-VRAM host.
+- **`result_contract_invalid`**: Worker finished, but host validator rejected result (`result contract failed: <reason>`). Classified `model-quality`, eligible for retry on another agent/model without connection breaker penalty. Inspect with `pancode fleet view <runId>`.
+- **`vram_capacity_fit_failure`**: Emitted when the model residency sink reports `will-not-fit` for the requested model/context allocation on the connection's endpoint. Choose a smaller quantization, reduce context size, or move to a higher-VRAM host.
 - **`loop_guard_tools_disabled_exhausted`**: Loop guard locked tools after repeated identical calls and asked for text-only synthesis, but the model kept emitting tool calls instead of text. Tighten prompt instructions or inspect tool failures.
 
-## Settings, targets, proxies, and skills
+## Settings, connections, proxies, and skills
 
 | Error / Symptom | Cause | Fix |
 | --- | --- | --- |
 | `fleet.decisionProfiles` / `turnControl.interpretation` / `turnControl.orientation` / `fleet.speculativeDispatch` / `systemOne` keys this build does not read, reported as `unknown key` | `settings.yaml` still holds keys this build does not read | Run `pancode upgrade --post-install`, or delete the key; configure active engine via `systemOne.use`. |
-| `systemOne.engines.<name>.target: target '<id>' is not defined in targets` / absent `consult` | Missing target definition, key, open breaker, or window overflow | Define target under `targets`, inspect `pancode systemone status` and `pancode systemone check <engine> --live`. |
+| `systemOne.engines.<name>.connection: connection '<id>' is not defined in connections` / absent `consult` | Missing connection definition, key, open breaker, or window overflow | Define the connection under `connections`, inspect `pancode systemone status` and `pancode systemone check <engine> --live`. |
 | Judge screen never parks anything | Engine uses `generic` profile (no token probabilities), judge disabled, or no recent web/MCP result | Configure `jev` or a non-`generic` engine profile ([Judge screen](system-one.md#judge-screen)). |
 | `safety.autonomy: expected one of default \| yolo, got "auto-edit"` (or `suggest`, `read-only`, `full-auto`) | `safety.autonomy` holds a value this build does not accept | Run `pancode doctor --fix` (rewrites enums in place, preserving comments). |
 | `<arg> is a global option and must come before the subcommand: pancode <usage> <command> ...` (exit `2`) | `--api-key`, `--no-context-files`, or `-nc` placed after a subcommand (note: `--skill` and `--no-skills` work in either position on `run`) | Move `--api-key`/`--no-context-files`/`-nc` before the subcommand (`pancode --api-key <key> run ...`). |
@@ -158,10 +159,11 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 | `--autonomy before a subcommand applies to the interactive session only; pass it after it: pancode acp --autonomy <level>` (exit `2`) | `--autonomy` placed before `acp` | Move it after `acp` (`pancode acp --autonomy default`). |
 | `--allow-tools and --delegate-tools before a subcommand apply to the interactive session only; pass them after it: pancode <run\|acp> --allow-tools <names>` (exit `2`) | `--allow-tools`/`--delegate-tools` placed before `run` or `acp` | Move them *after* `run` or `acp`. |
 | `--demo and --no-demo apply to interactive sessions only; start pancode without a subcommand.` / `--session-file applies to the interactive session only; start pancode without a subcommand.` / `--with-panes applies only to the interactive session; ...` (exit `2`) | Interactive-only startup flag used with a subcommand | Remove subcommand to run interactively (`pancode --with-panes`), or drop the interactive-only flag. |
-| `no target with id <id>` / `unknown target or runtime: <id>` | Unknown target ID in `settings.yaml` | Inspect with `pancode targets` or add via `pancode configure`. |
-| `context-window-unverified`: `This model's context window is unknown, so PanCode compacts at its token budget instead.` | Target probe did not report window size; compaction uses `context.compaction.maxTokens` (default `400000`) | Probe loaded server (`pancode targets --probe`) or set `targets[].capabilities.contextWindow`. |
+| `no connection with id <id>` / `unknown connection or runtime: <id>` | Unknown connection ID in `settings.yaml` | Inspect with `pancode connections` or add via `pancode configure`. |
+| `context-window-unverified`: `This model's context window is unknown, so PanCode compacts at its token budget instead.` | Connection probe did not report window size; compaction uses `context.compaction.maxTokens` (default `400000`) | Probe loaded server (`pancode connections --probe`) or set `connections[].capabilities.contextWindow`. |
 | `Connection error. (through proxy <url>)` / `pancode: proxy variables ignored (<error>); requests go direct` | Request routed via `HTTPS_PROXY`/`HTTP_PROXY` (only `localhost`, `127.0.0.1`, `[::1]` bypass automatically) or malformed proxy URL | Fix proxy env vars or add host/CIDR to `NO_PROXY` (`NO_PROXY=*` disables proxy). Verify active routing via `pancode doctor` `proxy` row. |
-| `Sign-in cancelled` | OAuth flow dismissed in wizard | Rerun `pancode auth login <target>` or `pancode configure`. |
+| `timed out after <ms>ms waiting for <path>.lock: held by pid <pid> on <host>; wait for it to finish or stop that process` (or `its owner pid <pid> on <host> is gone; delete <path>.lock`) | Another PanCode process holds the lock on a state file such as `credentials.yaml`. A `credentials.yaml` that is a symlink to a shared file is resolved first, so every home that links to it waits on the one lock beside the real file. | Wait for the named process, stop it, or delete the lock file once its owner is gone. |
+| `Sign-in canceled` | OAuth flow dismissed in wizard | Rerun `pancode auth login <connection>` or `pancode configure`. |
 | `no local skill marketplace catalog or index configured` | No skill catalog/index found on disk or via env overrides | Set `PANCODE_SKILL_CATALOG_DIR` or `PANCODE_SKILL_MARKETPLACE_INDEX`, install locally (`pancode hub install <path>`), or import (`pancode hub import <github-tree-url>`). |
 
 ## Telemetry, sessions, and local model servers
@@ -171,11 +173,11 @@ Refused tool calls start with `Refused by PanCode policy`, `Refused by operator 
 - **`session was written by a newer PanCode (format version <N>, this build reads version 7): <path>. Upgrade pancode to resume this session.`**: The session was written or resumed by a newer PanCode. Upgrade, or resume the session with the newer version. ACP `session/load` returns the same text without the path as error `-32602` with `code: "session_format"`.
 - **`session metadata has an unsupported format version (expected version 7, got <N>): <path>. Remove the session directory to start a new session.`**: The session predates format 3, the oldest format this build reads. Start a new session.
 - **`the session recorded no working directory` / `no longer exists` / `is not a directory`** (`/resume`): Recorded path missing; pick **Continue here** or cancel.
-- **`Copy unconfirmed: <reasons>; OSC 52 sent` / `Sent to terminal clipboard (OSC 52)`**: Terminal clipboard integration used OSC 52 fallback (expected over non-X11 SSH). Locally on Linux, install `wl-copy`, `xclip`, or `xsel`, or enable X11 forwarding/OSC 52 in your terminal/multiplexer.
+- **`Copy unconfirmed: <reasons>; OSC 52 sent` / `Sent to terminal clipboard (OSC 52)`**: Terminal clipboard integration used OSC 52 fallback (expected over non-X11 SSH). Locally on Linux, install `wl-copy`, `xclip`, or `xsel`, or enable X11 forwarding/OSC 52 in your terminal/multiplexer. Where a remote multiplexer or IDE daemon hides that the session is remote, set `PANCODE_CLIPBOARD_OSC52=1` so every copy also goes out as OSC 52; an unconfirmed copy then reads `Sent to terminal clipboard (OSC 52)`.
 - **LM Studio notices**:
-  - `LM Studio instance '<id>' is also loaded on <peers>`: Informational; footer and ledger show which LM Link peer served the request. Check via `pancode targets --probe`.
-  - `LM Studio resolved '<model>' to loaded instance '<instance>' on target '<id>'.`: Informational; reused resident instance.
-  - `LM Studio target '<id>' does not advertise model '<model>'. Resident instances: <ids or none>.`: Pick a listed model or add an explicit load profile.
+  - `LM Studio instance '<id>' is also loaded on <peers>`: Informational; footer and ledger show which LM Link peer served the request. Check via `pancode connections --probe`.
+  - `LM Studio resolved '<model>' to loaded instance '<instance>' on connection '<id>'.`: Informational; reused resident instance.
+  - `LM Studio connection '<id>' does not advertise model '<model>'. Resident instances: <ids or none>.`: Pick a listed model or add an explicit load profile.
 - **`400 model is already running`** (llama.cpp router): Another client loaded/kept slots active or router slot state is stale; inspect router slots before evicting.
 
 ## Reading a cold cache
@@ -194,7 +196,7 @@ If compiled prompts were identical yet the backend missed cache, check:
 1. **Server lifetime and sleep settings**: a restart, unload, or router sleep can discard resident cache state.
 2. **Idle-slot caching & slow hits**: cache hits can still show long time-to-first-token while restoring slots from host memory or queuing behind another request; llama.cpp routers can toggle idle-slot caching with `--no-cache-idle-slots` / `cache-idle-slots = false`.
 3. **Hybrid/recurrent models**: recurrent-state models may reprocess from a context checkpoint when earlier history changes; check serving checkpoint settings.
-4. **Concurrent traffic / residency swaps / prompt identity**: compare `pancode targets --probe` slot availability, router model residency, and `promptHash`/`toolSignature` across `context.snapshotted` records.
+4. **Concurrent traffic / residency swaps / prompt identity**: compare `pancode connections --probe` slot availability, router model residency, and `promptHash`/`toolSignature` across `context.snapshotted` records.
 
 ## A TUI that stops answering the keyboard
 
@@ -206,7 +208,7 @@ Interactive sessions buffer the last `256` input-ingress events and `256` commit
 
 `/report` (TUI/ACP/desktop) and `pancode report` (shell) draft bugs, features, or questions for `github.com/PanStudio/pancode` (`--dry-run` previews locally without network calls):
 
-- **Draft & mask**: `/report bug|feature|question [summary]` or `pancode report ... [--title <t>] [--body-file <f>|-] [--last|--session <id>]`. Masks local paths, external URLs, user/host/repo/branch/remote/target names, emails, IPs, and process API keys; refuses send (even `--yes`) if unmasked identifiers or hidden control characters remain.
+- **Draft & mask**: `/report bug|feature|question [summary]` or `pancode report ... [--title <t>] [--body-file <f>|-] [--last|--session <id>]`. Masks local paths, external URLs, user/host/repo/branch/remote/connection names, emails, IPs, and process API keys; refuses send (even `--yes`) if unmasked identifiers or hidden control characters remain.
 - **Confirm & exit codes**: TUI sends only on `s` (`e` edits, `m` toggles masks); ACP/desktop require `/report send <id>` matching the exact shown text. Shell requires terminal confirm or `--yes` (`2` on usage / non-TTY without `--yes`, `0` sent/opened/previewed, `1` send error/refused bundle). Signed-in `gh` checks duplicates (`--on-duplicate comment|new|stop`; `stop` saves draft and exits `3`; a closed match with a newer release out suggests upgrading first and also exits `3`); without `gh`, opens browser URL or writes local file. `--credit` requests release-note credit. Security issues use `/report security` or `pancode report security`.
 - **Manage & replies**: `pancode report status|show <id>|send <id>|forget <id>`. Reply checks (`--reply-check` / `r`) run `<= 1/day` via `gh` for open reports `< 90` days old (off in CI or `PANCODE_UPDATE_CHECK=0` / `NO_UPDATE_NOTIFIER`).
 - **Diagnostic bundle** (shell only): `--bundle mechanics --consent debug|dataset` (`--last`/`--session <id>`, `--transcript [N]` default `3` max `10`, `--with-tool-output`, `--anonymize-models`). Stored mode `0600` in `<stateDir>/reports/bundles/`, auto-deleted `30` days after send (or immediately via `forget <id>`). `pancode report selftest [--session <id>]` verifies zero leaks. The leak check refuses paths, remotes, private names and install tokens, and matches the workspace path exactly; product vocabulary (shipped runtime ids such as `copilot`, settings field names, billing providers) is never taken as an identity name; dataset builds (`scripts/report-dataset.ts`) require `dataset` consent (`>= 20` traces, re-keyed, `2000-01-01` epoch).
@@ -231,7 +233,7 @@ pancode report sweep
 | Check | Command |
 | --- | --- |
 | System & workspace health (add `--fix` for safe repairs) | `pancode doctor [--fix]` |
-| Endpoint reachability & auth probes | `pancode targets --probe` |
+| Endpoint reachability & auth probes | `pancode connections --probe` |
 | Full settled run ledger, display feed & diagnostic text | `pancode fleet view <runId>` |
 | Session model calls, stop reasons & cold-cache breakdown | `pancode telemetry calls <session>`, `why-stopped <session>`, `cache <session>` |
 | Verify sealed telemetry integrity | `pancode telemetry verify <scope-dir>`, `pancode telemetry doctor`, `pancode fleet verify <runId> --json` |

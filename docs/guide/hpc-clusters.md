@@ -16,8 +16,8 @@ Source: installer selection and verification are in
 scheduler classification is in
 [`policy-engine.ts`](../../src/domains/safety/policy-engine.ts) and
 [`containment.ts`](../../src/domains/safety/containment.ts). Tests:
-`tests/contracts/doctor-hpc.test.ts` and
-`tests/contracts/doctor-slurm-controller.test.ts`.
+`tests/extended/doctor-hpc.test.ts` and
+`tests/extended/doctor-slurm-controller.test.ts`.
 
 ## Quick start on a login node
 
@@ -149,7 +149,7 @@ compute node. Its requests use the proxy variables in [Proxies](#proxies), so
 export `https_proxy` and a `NO_PROXY` naming the cluster hosts it should reach
 directly before connecting.
 
-There are three ways to connect. Each saves a *target* in your user settings
+There are three ways to connect. Each saves a *connection* in your user settings
 and makes it the chat and worker model.
 
 1. **A site setup file.** When your site or lab publishes one, import it. PanCode
@@ -160,7 +160,7 @@ and makes it the chat and worker model.
    export LAB_API_KEY=...    # the key variable the file names, if any
    ```
 
-   The file can only name targets, routes, key variables and notes; it cannot
+   The file can only name connections, routes, key variables and notes; it cannot
    hold a key or change safety settings. The format is in
    [Setup files](configuration-and-connections.md#setup-files).
 
@@ -358,7 +358,7 @@ node can be inspected before a workspace validation contract names any of them
 
 ## The HPC skill pack
 
-The `hpc` pack in PanHub collects skills for cluster work and ships one MCP
+The `hpc` pack in the hub collects skills for cluster work and ships one MCP
 server, `hpc`, with node, module, Spack and Darshan tools (its README lists
 them). Its skills use that server and run the cluster's own programs over
 `bash` when a tool cannot work on this host.

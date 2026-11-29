@@ -1,6 +1,6 @@
 # Information flow
 
-Information flow keeps named content, such as files under `secrets/`, away from destinations you did not choose. You name the sources in your project's safety policy and list the model targets, endpoints and MCP servers each one may reach; PanCode enforces that list for the rest of the session. PanCode labels content when a source rule matches and checks its restrictions before bytes leave for a model or a mediated outbound tool. A model-request refusal holds at every autonomy level. Contained `yolo`, the default form of `yolo`, checks outbound tool calls as `default` does; only at unconfined `yolo` is a mediated outbound tool call not checked against the labels; see [What is checked before bytes leave](#what-is-checked-before-bytes-leave). With no source rules and no carried restrictions, ordinary behavior is unchanged.
+Information flow keeps named content, such as files under `secrets/`, away from destinations you did not choose. You name the sources in your project's safety policy and list the model connections, endpoints and MCP servers each one may reach; PanCode enforces that list for the rest of the session. PanCode labels content when a source rule matches and checks its restrictions before bytes leave for a model or a mediated outbound tool. A model-request refusal holds at every autonomy level. Contained `yolo`, the default form of `yolo`, checks outbound tool calls as `default` does; only at unconfined `yolo` is a mediated outbound tool call not checked against the labels; see [What is checked before bytes leave](#what-is-checked-before-bytes-leave). With no source rules and no carried restrictions, ordinary behavior is unchanged.
 
 This controls where observed content may go. The [safety model](../architecture/safety-model.md) still decides whether a read or tool call may run; allowing a recipient does not grant access to a protected file.
 
@@ -10,15 +10,15 @@ Put `informationFlow` in the project's `.pancode/safety.yaml`. Each source has a
 
 | Recipient | What it allows |
 | --- | --- |
-| `target:<id>` | A model target pinned in `informationFlow.targets` by runtime and endpoint. The live target must match both. Use endpoint `none` for a runtime without a URL. |
+| `target:<id>` | A connection, by its `connections[].id`, pinned in `informationFlow.targets` by runtime and endpoint. The live connection must match both. Use endpoint `none` for a runtime without a URL. |
 | `endpoint:<url>` | A mediated outbound tool's exact HTTP(S) URL, including path and query. |
 | `origin:<scheme://host[:port]>` | A mediated outbound tool's URLs on that origin. |
 | `mcp:<server>` | An MCP server pinned in `informationFlow.mcp` by command, arguments, working directory and declared environment, or a remote server pinned by its url. |
 | `group:<name>` | The recipient references listed under `informationFlow.recipients.<name>`. |
 
-Endpoint identity normalizes scheme, host and default port, drops credentials and fragments, and retains path and query. Endpoint and origin recipients apply to outbound tools; approve model requests with a pinned target. Changing the URL behind a target id does not preserve its approval. MCP bindings use `command`, `args`, optional `cwd` relative to the policy root, and optional `env`; omitted `cwd` means the policy root and omitted `env` means no declared entries. A remote server's binding is `url` alone, under the same endpoint identity. The live declaration must match the pin. A remote MCP server's tools are also an endpoint, so `endpoint:` and `origin:` recipients admit them.
+Endpoint identity normalizes scheme, host and default port, drops credentials and fragments, and retains path and query. Endpoint and origin recipients apply to outbound tools; approve model requests with a pinned connection. Changing the URL behind a connection id does not preserve its approval. MCP bindings use `command`, `args`, optional `cwd` relative to the policy root, and optional `env`; omitted `cwd` means the policy root and omitted `env` means no declared entries. A remote server's binding is `url` alone, under the same endpoint identity. The live declaration must match the pin. A remote MCP server's tools are also an endpoint, so `endpoint:` and `origin:` recipients admit them.
 
-For example, this complete policy keeps content under `secrets/` on one local model target:
+For example, this complete policy keeps content under `secrets/` on one local model connection:
 
 ```yaml
 version: 1
@@ -35,7 +35,7 @@ informationFlow:
       recipients: ["group:private-models"]
 ```
 
-Configure a target named `local` with that runtime and endpoint, review and approve this policy, then restart PanCode. A permitted read of `secrets/notes.txt` labels the session with `secrets-local`. Subsequent model requests may reach the pinned `local` target; switching to a cloud target refuses the next request before it sends. Locality is not inferred from the address: the operator's pin supplies the approval. If several rules label the session, every rule must allow the destination.
+Configure a connection named `local` with that runtime and endpoint, review and approve this policy, then restart PanCode. A permitted read of `secrets/notes.txt` labels the session with `secrets-local`. Subsequent model requests may reach the pinned `local` connection; switching to a cloud connection refuses the next request before it sends. Locality is not inferred from the address: the operator's pin supplies the approval. If several rules label the session, every rule must allow the destination.
 
 The [configuration reference](configuration-reference.md) lists the project files and their schema sources.
 
@@ -66,13 +66,13 @@ Writes do not carry labels. A file a restricted session writes is unlabeled, and
 
 ## What is checked before bytes leave
 
-Every send that carries session context is judged against the labels the session holds: main-turn model requests, compaction summaries, memory steps, `/btw`, `/draft`, `/handoff`, context-bearing pre-warm requests and System One engine requests, plus mediated outbound tools (`web_fetch`, `web_read` and MCP tools). A request with an empty context, such as the wake request, is not a send. A policy that cannot vouch for its provenance refuses every transfer, even before anything restricted is carried. The destination of a model request is the configured target as it is now, so changing the URL behind a target id is judged on the new URL. The safety judge's own review request is judged the same way, and a refused one counts as the judge giving no verdict.
+Every send that carries session context is judged against the labels the session holds: main-turn model requests, compaction summaries, memory steps, `/btw`, `/draft`, `/handoff`, context-bearing pre-warm requests and System One engine requests, plus mediated outbound tools (`web_fetch`, `web_read` and MCP tools). A request with an empty context, such as the wake request, is not a send. A policy that cannot vouch for its provenance refuses every transfer, even before anything restricted is carried. The destination of a model request is the configured connection as it is now, so changing the URL behind a connection id is judged on the new URL. The safety judge's own review request is judged the same way, and a refused one counts as the judge giving no verdict.
 
 At unconfined `yolo` (`safety.yoloConfinement: unconfined`, the skip-permissions mode), the main session and any worker that inherited it do not refuse a mediated outbound tool call (`web_fetch`, `web_read` or an MCP tool) on a label, nor a source read while the policy is unavailable. The labels are still absorbed, so the session keeps its provenance and every model request is still checked.
 
 ## Workers and other agents
 
-Native HTTP workers carry the approved source rules and the restrictions their inherited context holds, and admit each model request, so they can read a source on an allowed target and refuse a later request to a disallowed one. Claude Code, Codex and other CLI or SDK runtimes cannot admit their own model requests through PanCode. PanCode refuses their launch whenever any source rule, approved or unapproved, does not allow their pinned target, even before the parent has read a source. Ordinary tool mediation in an SDK does not supply this model-request boundary.
+Native HTTP workers carry the approved source rules and the restrictions their inherited context holds, and admit each model request, so they can read a source on an allowed connection and refuse a later request to a disallowed one. Claude Code, Codex and other CLI or SDK runtimes cannot admit their own model requests through PanCode. PanCode refuses their launch whenever any source rule, approved or unapproved, does not allow their connection, even before the parent has read a source. Ordinary tool mediation in an SDK does not supply this model-request boundary.
 
 ACP agents and pane peers have no pinned model destination that PanCode can approve for this purpose, so source rules refuse those delegations or content handoffs. Once the session carries any restriction, a `panes` handoff with a `brief` and a `panes` send with `text` are refused; a handoff with no brief and a send of only an interrupt key carry no session content and still run ([panes.ts](../../src/tools/panes.ts)). A worker that hits this boundary ends with `information_flow_blocked`; dispatch never retries or fails over that outcome. See [exit codes and output](exit-codes-and-output.md).
 
@@ -87,7 +87,7 @@ A policy refusal names the rule, source path or tool, and requested destination.
 | Approved rule names no recipient | What was read stays in that session. Start a new session for work that must leave it. |
 | Policy changed since a read with no recipients | Start a new session to continue without that content's old restriction. |
 | Endpoint cannot be identified | Fix the destination so its identity can be established; an unresolved endpoint receives no approval. |
-| Runtime cannot admit its own model requests | Use a native HTTP target, or add the pinned target to every applicable rule and approve again. Unapproved rules require approval and restart. |
+| Runtime cannot admit its own model requests | Use a native HTTP connection, or add the pinned connection to every applicable rule and approve again. Unapproved rules require approval and restart. |
 | Session provenance cannot be read | Restore the session ledger and reopen the session before transferring restricted context. |
 | Restriction cannot be persisted | Restore session persistence; transfer remains refused until the label is written. |
 | Approved flow snapshot is unavailable or unwritable | Restore the named state file or state-directory access. Re-approve with `pancode config trust safety` when the refusal says the trust record does not approve the snapshot. |

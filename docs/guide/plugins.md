@@ -1,20 +1,20 @@
-# Portable plugins and PanHub
+# Portable plugins and the hub
 
 A plugin is an Agent Plugin: a complete, versioned package of content with a portable root `plugin.json` that follows [Agent Plugins 1.0.0](https://agent-plugins.org/). It is content only. PanCode reads its own prompts, agents, and playbooks from its own namespace in that manifest, `extensions["dev.pancode"]`, and from the `dev.pancode/` directory. Installing a plugin keeps its content and references together, pins the whole tree by SHA-256, and installation and discovery do not execute plugin code inside PanCode.
 
 Source: plugin discovery and validation are in
-`src/domains/plugins/` and `src/domains/resources/`; the installed PanHub
-lifecycle is in `src/domains/resources/hub.ts` and
-`src/domains/resources/hub-packages.ts`; plugin state and digest logic are
+`src/domains/plugins/` and `src/domains/hub/`; the installed hub
+lifecycle is in `src/domains/hub/hub.ts`, `src/domains/hub/hub-actions.ts` and
+`src/domains/hub/hub-packs.ts`; plugin state and digest logic are
 in `src/domains/plugins/state.ts`, `src/domains/plugins/integrity.ts`, and
 `src/domains/plugins/verified-tree.ts`; plugin MCP declaration and trust are in
-`src/domains/gateway/mcp/` and `src/cli/mcp.ts`. Tests:
-`tests/contracts/extension-resources.test.ts` and
+`src/domains/mcp/` and `src/cli/mcp.ts`. Tests:
+`tests/extended/extension-resources.test.ts` and
 `tests/extended/plugin-resource-loading.test.ts`. The digest check proves which bytes
 PanCode installed and read; it does not make a script that a tool later runs
 harmless.
 
-This page is the concept map. Each contract is stated once, in the page named in the last table. A PanHub plugin is unrelated to `integrations.runtimePlugins`, which lists pi-ai compatibility plugins loaded by the engine; see [pi-boundary.md](../architecture/pi-boundary.md). A runtime plugin is imported into PanCode's own process, so an entry must be a bare npm package name or an absolute path under `<configDir>/runtimes/`, and the list is read from user settings only: a project value is ignored with a warning.
+This page is the concept map. Each contract is stated once, in the page named in the last table. A hub plugin is unrelated to `integrations.runtimePlugins`, which lists pi-ai compatibility plugins loaded by the engine; see [pi-boundary.md](../architecture/pi-boundary.md). A runtime plugin is imported into PanCode's own process, so an entry must be a bare npm package name or an absolute path under `<configDir>/runtimes/`, and the list is read from user settings only: a project value is ignored with a warning.
 
 ## Which page do I need
 
@@ -24,7 +24,7 @@ Seven pages cover extending PanCode. Start from what you want to do:
 | --- | --- |
 | Reuse a prompt I type often, or teach the agent a procedure as a skill | [Prompts, skills, and share archives](extensions-and-sharing.md) |
 | Use the prompts and skills Claude Code, Codex or OpenCode already have | [Trust and compatibility roots](extensions-and-sharing.md#trust-and-compatibility-roots), then [Adopt foreign resources](interop.md#inbound-review-and-adopt-foreign-resources) to adopt them |
-| Find and install a skill or plugin someone published | [PanHub](panhub.md#browse-and-install) |
+| Find and install a skill or plugin someone published | [The hub](panhub.md#browse-and-install) |
 | Package my skills, prompts and agents for others to install | [Authoring plugins](authoring-plugins.md) |
 | Add code that changes PanCode: hooks, tools, commands, a workspace | [Extensions](harness-extensions.md) |
 | Write and test that code, or an MCP tool server, against PanCode's extension API | [Extension API (unstable)](sdk.md) |
@@ -34,7 +34,7 @@ Seven pages cover extending PanCode. Start from what you want to do:
 
 ## Package kinds
 
-PanHub distributes three package kinds. The two content kinds, `plugin` and `skill`, share one engine, one state file per scope, and one lifecycle. The third, `extension`, is code that runs in its own process and has its own manifest, state file, and consent. A kind names what a package exposes.
+The hub distributes three package kinds. The two content kinds, `plugin` and `skill`, share one engine, one state file per scope, and one lifecycle. The third, `extension`, is code that runs in its own process and has its own manifest, state file, and consent. A kind names what a package exposes.
 
 | Kind | Exposes |
 | --- | --- |
@@ -48,7 +48,7 @@ User plugins install under `<configDir>/plugins/<name>/` and project plugins und
 
 | | Plugin | Extension | Loose resource | Share archive |
 | --- | --- | --- | --- | --- |
-| Installed with | `pancode hub install plugin:<name>`, `/hub` | `pancode hub install extension:<name>`, `/hub` (Extensions tab), `pancode extensions install` | Copy into a resource root | `pancode share import` |
+| Installed with | `pancode hub install plugin:<name>`, `/hub` | `pancode hub install extension:<name>`, `/hub` (Extensions tab), `pancode extensions install` | Copy into a resource root | `pancode archive import` |
 | Manifest | `plugin.json` | `pancode-extension.yaml`, `.yml` or `.json` | None (`SKILL.md` frontmatter) | JSON archive |
 | Contributes | Content: skills, prompts, agents, playbooks, scripts, reference files | Code that runs in its own process: hooks, runtime tools, commands, workspaces and skins, interviews | One skill, prompt, agent, or playbook | Copies of loose resources, extension packages, a settings fragment |
 | Runs code in PanCode | Never | Only after the operator reviews its capability envelope | Never | Never; extension entries go through the extension installer |
@@ -59,7 +59,7 @@ The two package systems never overlap. An extension manifest that declares `skil
 
 ### Pairing a plugin with an extension
 
-A plugin and an extension are separate packages, each with its own manifest, digest, state file, and consent. An extension may name the one plugin it serves with a top-level `plugin: <name>` in `pancode-extension.yaml`. That link alone lets one of its commands declare `replaces: prompt` and answer the plugin's `/<plugin>:<command>` prompt of the same name, and the takeover applies only while the plugin is installed and enabled. The extension's runtime snapshot carries the served plugin as `snapshot.plugin`. The plugin's prompts keep a working fallback for when the extension is absent, so a plugin installed alone starts no runtime. The PanHub detail view names each side's partner and says whether it is installed and in effect. Installing a plugin never installs its extension, so the operator installs `extension:<name>` separately. See [Extensions](harness-extensions.md).
+A plugin and an extension are separate packages, each with its own manifest, digest, state file, and consent. An extension may name the one plugin it serves with a top-level `plugin: <name>` in `pancode-extension.yaml`. That link alone lets one of its commands declare `replaces: prompt` and answer the plugin's `/<plugin>:<command>` prompt of the same name, and the takeover applies only while the plugin is installed and enabled. The extension's runtime snapshot carries the served plugin as `snapshot.plugin`. The plugin's prompts keep a working fallback for when the extension is absent, so a plugin installed alone starts no runtime. The hub detail view names each side's partner and says whether it is installed and in effect. Installing a plugin never installs its extension, so the operator installs `extension:<name>` separately. See [Extensions](harness-extensions.md).
 
 ## How plugin resources reach a session
 
@@ -67,7 +67,7 @@ A plugin and an extension are separate packages, each with its own manifest, dig
 - Prompts load from enabled plugin prompt roots. A prompt's command name is its path beneath the prompts root with directory separators written as colons.
 - Agents and playbooks register through the agent and playbook loaders. An agent ID comes from its definition filename, and a playbook keeps its authored name.
 - A session sees additions and replacements after `/reload hub` or a restart. Removal, disabling, and digest drift revoke discovery on the next read.
-- The stdio servers in a root `mcp.json` become plugin-scope MCP declarations while the plugin loads, which means it is installed, enabled and unchanged since install. `pancode mcp list` shows each one with the plugin that ships it, and none runs until you trust it with `pancode mcp trust <id>`, unless the plugin came from the index this PanCode ships at tier `core` and its files still match the pinned digest. `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expand in its `args`, `env` values and `cwd`, as in [Per-tool action classes in mcp.json](authoring-plugins.md#per-tool-action-classes-in-mcpjson); removing the plugin deletes its `${PLUGIN_DATA}` directory. A server entry may carry PanCode's `toolActionClasses`, a map from tool name to `read`, `execute`, `destructive` or `unknown`; `pancode mcp list` and `pancode mcp trust` print the map, the trust digest covers it, and once the server is trusted each entry overrides the class the trust record gives its other tools. A foreign package declares servers only while `integrations.projectResources.trustProjectImports` is true, and each still needs that trust. Disabling or removing the plugin, or editing its installed tree in place, removes its declarations, and a server already running stops before its next call. An update or reinstall records a new content digest, which the trust record covers, so the server stays declared but its trust is stale until you trust it again. A session that was running before the update refuses that server until you trust it again and run `/reload mcp`, or restart. A server keeps the id it declares; a user or project declaration with the same id wins. A server whose `type` names a transport other than `stdio` is reported and skipped. A server without `type` is read as stdio, so a remote field such as `url` fails the whole file closed. PanCode does not execute plugin hooks.
+- The servers in a root `mcp.json` become plugin-scope MCP declarations while the plugin loads, which means it is installed, enabled and unchanged since install. `pancode mcp list` shows each one with the plugin that ships it, and none runs until you trust it with `pancode mcp trust <id>`, unless the plugin came from the index this PanCode ships at tier `core` and its files still match the pinned digest. `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expand in its `args`, `env` values and `cwd`, as in [Per-tool action classes in mcp.json](authoring-plugins.md#per-tool-action-classes-in-mcpjson); removing the plugin deletes its `${PLUGIN_DATA}` directory. A server entry may carry PanCode's `toolActionClasses`, a map from tool name to `read`, `execute`, `destructive` or `unknown`; `pancode mcp list` and `pancode mcp trust` print the map, the trust digest covers it, and once the server is trusted each entry overrides the class the trust record gives its other tools. A foreign package declares servers only while `integrations.projectResources.trustProjectImports` is true, and each still needs that trust. Disabling or removing the plugin, or editing its installed tree in place, removes its declarations, and a server already running stops before its next call. An update or reinstall records a new content digest, which the trust record covers, so the server stays declared but its trust is stale until you trust it again. A session that was running before the update refuses that server until you trust it again and run `/reload mcp`, or restart. A server keeps the id it declares; a user or project declaration with the same id wins. A server of `type` `http` (or `streamable-http`) is reached at its `url`, and its `headers` name stored credential keys as in `mcp.yaml`. A server whose `type` is `sse` or any other transport is reported and skipped. A server without `type` is read as stdio, so a `url` on it fails the whole file closed. PanCode does not execute plugin hooks.
 - Foreign packages (from `interop adopt` or `hub import`) install with foreign trust, and their skills and prompts load only while `integrations.projectResources.trustProjectImports` is true.
 - Project packages of every kind load only after workspace trust approves the project's plugin state (`pancode config trust plugins`). An operator install into new or already trusted project state can approve the package identities it wrote. Imports and adoptions never approve workspace trust; see [project package trust](panhub.md#workspace-trust-for-project-packages). User packages need no workspace approval. The two gates are independent, so a foreign package at project scope needs both.
 
@@ -75,10 +75,10 @@ A plugin and an extension are separate packages, each with its own manifest, dig
 
 | Contract | Page |
 | --- | --- |
-| Package invariants: identity, integrity digest, state, precedence, dependencies, trust origins, operator authority, lifecycle plans | [PanHub architecture](../architecture/panhub.md) |
+| Package invariants: identity, integrity digest, state, precedence, dependencies, trust origins, operator authority, lifecycle plans | [Hub architecture](../architecture/panhub.md) |
 | Manifest fields, kinds, components, references, validation, templates | [Authoring plugins](authoring-plugins.md) |
-| Operator commands, index format, import, extension review, lifecycle receipts, scope and drift, the PanHub overlay, inventory, workspace trust of project packages | [PanHub](panhub.md) |
-| Skill install rule, marketplace offers, registry and pins, `hub:pin` | [PanHub](panhub.md#registry-and-pins) |
+| Operator commands, index format, import, extension review, lifecycle receipts, scope and drift, the hub browser, inventory, workspace trust of project packages | [The hub](panhub.md) |
+| Skill install rule, marketplace offers, registry and pins, `hub:pin` | [The hub](panhub.md#registry-and-pins) |
 | Prompt and skill roots, collisions, trust, share archives | [Prompts, skills, and share archives](extensions-and-sharing.md) |
 | Extension manifest, capability envelope, hooks, runtime tools, commands, workspaces, sandbox, lifecycle, workspace trust of project extensions | [Extensions](harness-extensions.md) |
 | Extension API entry points, extension scaffold and test host, MCP tool servers | [Extension API (unstable)](sdk.md) |

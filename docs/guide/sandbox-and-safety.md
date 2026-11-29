@@ -163,10 +163,11 @@ redacted, as data, and it sees `$TMPDIR` and the scratch roots resolved beside
 your messages. A message naming the script's directory, spelled out, as
 `~/...` or as `$TMPDIR`, counts as naming that scope.
 
-`safety.liveCheckTargets` (user settings only) names Copilot targets whose
-runtime login file the main session's contained commands may read, read-only,
-so a live check of such a target runs inside the sandbox. Only `copilot-sdk`
-targets qualify; dispatched workers and host verification keep every mask.
+`safety.liveCheckConnections` (user settings only) names Copilot connections
+whose runtime login file the main session's contained commands may read,
+read-only, so a live check of such a connection runs inside the sandbox. Only
+`copilot-sdk` connections qualify; dispatched workers and host verification
+keep every mask.
 
 Scheduler clients authenticate through a local daemon socket that the sandbox
 refuses, so a script that calls `sbatch` itself fails inside the sandbox.
@@ -182,8 +183,8 @@ Submit from the command the agent runs rather than from a wrapper script. See
 | unconfined `yolo` | It runs, as you. |
 | headless `pancode run` at `default` | The judge decides from your prompt. Anything it does not allow is denied, since nobody can answer a card. |
 
-An approval card nobody answers within `safety.unattendedAfterSeconds` (300
-seconds by default) is denied, and the turn continues. An unanswered question
+An approval card nobody answers within `safety.unattendedAfterMs` (300000
+milliseconds, five minutes, by default) is denied, and the turn continues. An unanswered question
 takes its recommended option, unless that option leaves the workspace. `0`
 waits forever, except that a question at `yolo` waits 300 seconds at most.
 Once a question lapses with no key pressed since, later questions wait at most
@@ -221,7 +222,7 @@ All settings are listed in the
 ## Project configuration and /trust
 
 A repository can carry its own PanCode configuration in `.pancode/`:
-safety rules, settings, hooks, extensions and PanHub packs. Each one is
+safety rules, settings, hooks, extensions and hub packs. Each one is
 ignored until you approve its exact contents for this workspace.
 
 When you open a project with unapproved configuration, a card lists what it
@@ -260,7 +261,8 @@ than your user settings:
   sandbox, open Unix sockets in it, change the unattended timeout, change the
   judge's rules or switch it off, or set yolo's confinement or accept yolo for
   you.
-  It may point the judge at another target your user settings declare.
+  It may point the judge, with `safety.judge.connection`, at another
+  connection your user settings declare.
 
 An ignored key is reported as a settings issue. A project `safety.yaml` can
 add its own rules: commands that run without asking, and paths that stay
