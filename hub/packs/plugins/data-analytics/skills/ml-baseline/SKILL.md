@@ -51,3 +51,36 @@ Every model must beat a simple baseline on held-out test data without leaking ta
 - Treat suspiciously high scores (near-zero MAE, R^2 near 1, near-100% accuracy) as data leakage until every feature is audited and cleared.
 - Never fit encoders/scalers on the full table before splitting, never tune hyperparameters repeatedly on the test set, and never claim a feature causes the target from observational data alone.
 - Re-run notebooks top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`) before reporting final numbers.
+
+## 6. Record the run for the board
+
+After the test metrics print, end the evaluation cell with this block so PanCode's Experiment view lists the run beside earlier ones (newest first, the best per target and metric marked). Fill it from the variables the cell computed, never from typed numbers; list in `leakage` every feature you flagged in step 1 and kept. A rerun with the same model, target and features replaces its row.
+
+```python
+import hashlib, json, pathlib
+from datetime import datetime, timezone
+
+run = {
+    "model": type(model[-1]).__name__,  # the Pipeline's estimator
+    "target": "Profit",
+    "features": list(X_train.columns),
+    "split": "80/20, random_state=42",
+    "metric": {"name": "MAE", "value": float(test_mae), "better": "lower"},  # "higher" for accuracy, recall, R^2
+    "baseline": {"name": "mean", "value": float(baseline_mae)},
+    "leakage": [],
+}
+here = pathlib.Path.cwd().resolve()
+root = next((d for test in (lambda d: (d / ".pancode" / "facts").is_dir(), lambda d: (d / ".git").exists(),
+                            lambda d: (d / ".pancode").is_dir() or (d / "PANCODE.md").is_file(),
+                            lambda d: (d / "pyproject.toml").is_file())
+             for d in [here, *here.parents] if test(d)), here)
+key = hashlib.sha1(json.dumps([run["model"], run["target"], sorted(run["features"])]).encode()).hexdigest()[:10]
+fact = {"schema": "pancode.board.fact/v1", "kind": "experiment", "id": f"{run['model'][:40]}-{key}",
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "experiment": run}
+folder = root / ".pancode" / "facts"
+folder.mkdir(parents=True, exist_ok=True)
+(folder / "experiment.tmp").write_text(json.dumps(fact), encoding="utf-8")
+(folder / "experiment.tmp").replace(folder / f"experiment-{fact['id']}.json")
+```
+
+Names and numbers only: the record holds no rows of the data.
