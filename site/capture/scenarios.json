@@ -71,7 +71,7 @@
 			],
 			"capture": {
 				"label": "Doctor",
-				"alt": "Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.0-dev: a WARN row says chat cannot run yet because no model target is configured and names pancode configure, an OK row shows the version, and a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install. The second report ends with 2 rows need attention, 42 checks passed, 13 notes, and points to pancode doctor --verbose for every row.",
+				"alt": "Terminal recording of pancode doctor --fix and then pancode doctor on a fresh install of PanCode 0.9.0-dev: a WARN row says chat cannot run yet because no model connection is configured and names pancode configure, an OK row shows the version, and a WARN row says the herdr pane host 0.9.5 is not installed and names pancode panes install. The second report ends with 2 rows need attention, 42 checks passed, 13 notes, and points to pancode doctor --verbose for every row.",
 				"caption": "Doctor on a fresh install lists only the rows that need attention, each with the command that clears it."
 			},
 			"cols": 120
@@ -142,7 +142,7 @@
 			"stopAtEnd": true,
 			"capture": {
 				"label": "First launch",
-				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model target configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build step and npm test runs node --test calibration.test.mjs, suggests npm test as the check, and notes without running it that kelvinToCelsius rejects 0 K while the absolute-zero test expects a value.",
+				"alt": "Terminal recording of the first pancode launch in ~/projects/calibration-lab: with no model connection configured, setup starts, says it sends one short test message before saving, and offers GitHub Copilot SDK, signed in, with model gpt-6-luna recommended, or Set up something else. Chat then opens on copilot-sdk · gpt-6-luna; asked how the repository builds and runs its tests, Panos reads package.json, README.md, temperature.mjs and calibration.test.mjs, says there is no build step and npm test runs node --test calibration.test.mjs, suggests npm test as the check, and notes without running it that kelvinToCelsius rejects 0 K while the absolute-zero test expects a value.",
 				"caption": "First launch: setup finds the stored GitHub Copilot sign-in, chat opens, and the first question is answered from the files it read."
 			},
 			"env": {
@@ -738,7 +738,7 @@
 			],
 			"capture": {
 				"label": "Let it work",
-				"alt": "Terminal recording on gpt-6-luna: pancode doctor reports chat on target copilot with the endpoint reachable, warnings about directory and settings.yaml permissions, missing state metadata and the herdr pane host not being installed, and 5 rows need attention, 46 checks passed, 14 notes. On the scratch branch, Panos then searches package.json, runs rm -rf dist, checks build and test (both exit 0) and reports that it deleted dist/, ran npm run build to regenerate it, and all 7 tests passed; /rewind lists snapshot #1 from the bash delete as same as now, and its preview says the workspace already matches the snapshot, so nothing would change.",
+				"alt": "Terminal recording on gpt-6-luna: pancode doctor reports chat on connection copilot with the endpoint reachable, warnings about directory and settings.yaml permissions, missing state metadata and the herdr pane host not being installed, and 5 rows need attention, 46 checks passed, 14 notes. On the scratch branch, Panos then searches package.json, runs rm -rf dist, checks build and test (both exit 0) and reports that it deleted dist/, ran npm run build to regenerate it, and all 7 tests passed; /rewind lists snapshot #1 from the bash delete as same as now, and its preview says the workspace already matches the snapshot, so nothing would change.",
 				"caption": "Doctor's report, a rebuild on a scratch branch, and /rewind's preview, closed with Esc so nothing is restored."
 			}
 		},
@@ -804,8 +804,8 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Ready",
-					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.0-dev, health ready with the copilot target healthy, sandbox auto edits, awareness not indexed yet, and a tip that /model switches the chat model; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 272k, and copilot · gpt-6-luna.",
-					"caption": "The terminal at start, with the version, the target's health, the project, its Git branch, and the selected model."
+					"alt": "PanCode terminal at start: the PANCODE pixel wordmark beside PanCode 0.9.0-dev, health ready with the copilot connection healthy, sandbox auto edits, awareness not indexed yet, and a tip that /model switches the chat model; below, the Ask Panos composer, a notice that no PANCODE.md was detected, and a status bar with the calibration-lab workspace on main, ready, ctx 272k, and copilot · gpt-6-luna.",
+					"caption": "The terminal at start, with the version, the connection's health, the project, its Git branch, and the selected model."
 				}
 			},
 			"settings": ["interface: { mode: fullscreen, demo: true, outputDetail: detailed }"]
@@ -1390,7 +1390,7 @@
 				},
 				"tui-configure-saved": {
 					"label": "Saved",
-					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves target copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.",
+					"alt": "Guided setup in the terminal after choosing GitHub Copilot SDK: it notes that researcher's GitHub Copilot subscription on github.com is used under the organization's Copilot policies, tests copilot-sdk / gpt-6-luna (answered in 3.2 s), saves connection copilot-sdk as the chat and fleet default, writes ~/.config/pancode/settings.yaml, and ends with how to start pancode and change the setup later with pancode configure.",
 					"caption": "Accepting the offer tests the recommended model and saves it as the default for chat and workers."
 				}
 			}
@@ -1802,7 +1802,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk); the session had no other model.",
+			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -1900,7 +1900,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (target copilot, runtime copilot-sdk); the session had no other model.",
+			"sourceNote": "Chat: GPT-6 Luna through GitHub Copilot (connection copilot, runtime copilot-sdk); the session had no other model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -1998,7 +1998,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "One target is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
+			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -2030,8 +2030,8 @@
 			},
 			"capture": {
 				"label": "Switch models",
-				"alt": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
-				"caption": "One subscription, many models: /model lists what the connected target offers and switches the session without leaving the conversation."
+				"alt": "Fullscreen terminal recording of the /model picker in PanCode on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot connection, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+				"caption": "One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation."
 			},
 			"profile": "configured",
 			"repo": "calibration-lab",
@@ -2074,7 +2074,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2108,7 +2108,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2142,7 +2142,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2188,7 +2188,7 @@
 			"cols": 100,
 			"rows": 30,
 			"settings": ["interface: { mode: fullscreen, outputDetail: compact }"],
-			"sourceNote": "One target is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
+			"sourceNote": "One connection is configured: copilot (runtime copilot-sdk) with gpt-6-luna, signed in to GitHub Copilot. No message is sent; the take only switches the session model.",
 			"markers": [
 				{
 					"label": "ready",
@@ -2220,8 +2220,8 @@
 			},
 			"capture": {
 				"label": "Switch models",
-				"alt": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot target, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
-				"caption": "One subscription, many models: /model lists what the connected target offers and switches the session without leaving the conversation."
+				"alt": "Fullscreen terminal recording of the /model picker in PanCode in the bookshelf-api project on GitHub Copilot: the session starts on gpt-6-luna, the picker lists 26 models on the copilot connection, and claude-sonnet-5.5 and gemini-4-argon are chosen in turn by typing part of the name, each changing the status bar's model and context size, before the session returns to gpt-6-luna.",
+				"caption": "One subscription, many models: /model lists what the connection offers and switches the session without leaving the conversation."
 			},
 			"profile": "configured",
 			"repo": "bookshelf-api",
@@ -2264,7 +2264,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2298,7 +2298,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -2332,7 +2332,7 @@
 					"timeout": 20
 				},
 				{
-					"gone": "refreshing all targets",
+					"gone": "refreshing all connections",
 					"timeout": 30,
 					"pause": 0.8
 				},
@@ -3062,7 +3062,7 @@
 			"shots": {
 				"cli-recorded-run": {
 					"label": "Recorded run",
-					"alt": "Terminal: a headless read-only run of the coder agent with --record prints a dispatch-scope notice that worker asks are denied without a safety judge, answers that temperature.mjs holds the Kelvin conversion and calibration.test.mjs covers absolute zero, then prints its result line with the run id, exit 0, target copilot, model gpt-6-luna and token count, and the path of the recording manifest; evidence list then shows the run as succeeded and assessed. No semantic index is shown: it needs a local embedding model, which was not available for this capture.",
+					"alt": "Terminal: a headless read-only run of the coder agent with --record prints a dispatch-scope notice that worker asks are denied without a safety judge, answers that temperature.mjs holds the Kelvin conversion and calibration.test.mjs covers absolute zero, then prints its result line with the run id, exit 0, connection copilot, model gpt-6-luna and token count, and the path of the recording manifest; evidence list then shows the run as succeeded and assessed. No semantic index is shown: it needs a local embedding model, which was not available for this capture.",
 					"caption": "A worker run recorded with --record, and its evidence. The semantic index needs a local embedding model and is not shown."
 				},
 				"cli-arena": {
