@@ -44,8 +44,9 @@ def detect_chrome() -> dict[str, str | bool | None]:
     common_paths = (
         Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
         Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
-        Path(os.environ.get("PROGRAMFILES", "")) / "Google/Chrome/Application/chrome.exe",
-        Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google/Chrome/Application/chrome.exe",
+        # Skip an unset variable: it would turn into a path relative to the current folder.
+        *(Path(os.environ[key]) / "Google/Chrome/Application/chrome.exe"
+          for key in ("PROGRAMFILES", "PROGRAMFILES(X86)") if os.environ.get(key)),
     )
     for path in common_paths:
         if path.is_file():
