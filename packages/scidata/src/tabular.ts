@@ -143,11 +143,14 @@ function numberKey(text: string): string | null {
 /** A cell from source text, classified the same way for every format. */
 export function textCell(text: string): Cell | null {
 	if (text.length === 0) return null;
-	if (PLAIN_INTEGER.test(text)) return { kind: "number", key: text === "-0" ? "0" : text, raw: text };
-	if (SENTINEL_TOKENS.has(text)) return { kind: "sentinel", key: text, raw: text };
-	if (text.length <= MAX_NUMBER_LITERAL_CHARS && NUMBER_LITERAL.test(text) && !LEADING_ZERO.test(text)) {
-		const key = numberKey(text);
-		if (key !== null) return { kind: "number", key, raw: text };
+	const trimmed = text.trim();
+	if (trimmed.length > 0) {
+		if (PLAIN_INTEGER.test(trimmed)) return { kind: "number", key: trimmed === "-0" ? "0" : trimmed, raw: text };
+		if (SENTINEL_TOKENS.has(trimmed)) return { kind: "sentinel", key: trimmed, raw: text };
+		if (trimmed.length <= MAX_NUMBER_LITERAL_CHARS && NUMBER_LITERAL.test(trimmed) && !LEADING_ZERO.test(trimmed)) {
+			const key = numberKey(trimmed);
+			if (key !== null) return { kind: "number", key, raw: text };
+		}
 	}
 	if (BOOLEAN_TEXT.test(text)) return { kind: "boolean", key: text.toLowerCase(), raw: text };
 	const iso = isoDateKey(text);

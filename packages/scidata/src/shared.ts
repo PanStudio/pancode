@@ -412,8 +412,11 @@ function isValidIsoDate(text: string): boolean {
 export function classifyCell(text: string): CellClass {
 	if (text.length === 0) return "empty";
 	if (SENTINEL_TOKENS.has(text)) return "sentinel";
-	if (INTEGER_PATTERN.test(text)) return "integer";
-	if (FLOAT_PATTERN.test(text)) return "float";
+	const trimmed = text.trim();
+	if (trimmed.length > 0) {
+		if (INTEGER_PATTERN.test(trimmed)) return "integer";
+		if (FLOAT_PATTERN.test(trimmed)) return "float";
+	}
 	if (BOOLEAN_PATTERN.test(text)) return "boolean";
 	if (isValidIsoDate(text)) return "date";
 	return "string";
@@ -467,7 +470,7 @@ export const MAX_NUMBER_LITERAL_CHARS = 512;
  * for the double it parsed to. Null when the text is not a plain decimal.
  */
 export function canonicalDecimal(literal: string): string | null {
-	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(literal);
+	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(literal.trim());
 	if (match === null) return null;
 	const intDigits = match[2] ?? "";
 	const fracDigits = match[3] ?? "";
@@ -492,10 +495,11 @@ export function canonicalDecimal(literal: string): string | null {
  * double represents exactly returns null.
  */
 export function numberLiteralPrecision(literal: string): PrecisionKind | null {
-	if (literal.length > MAX_NUMBER_LITERAL_CHARS) return "oversized-literal";
-	const canonical = canonicalDecimal(literal);
+	const trimmed = literal.trim();
+	if (trimmed.length > MAX_NUMBER_LITERAL_CHARS) return "oversized-literal";
+	const canonical = canonicalDecimal(trimmed);
 	if (canonical === null) return null;
-	const value = Number(literal);
+	const value = Number(trimmed);
 	if (!Number.isFinite(value)) return "overflow";
 	if (value === 0) return canonical === "0" ? null : "underflow";
 	if (canonical === canonicalDecimal(String(value))) return null;

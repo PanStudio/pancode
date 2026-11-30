@@ -290,3 +290,10 @@ it("keeps columns with any non-numeric value as text so exponent IDs are never c
 	const sel = await tabularSelect(codes, { where: { code: "1500" }, columns: ["code", "qty"] });
 	deepStrictEqual(sel.rows, [["1500", "1"]]);
 });
+
+it("trims surrounding whitespace before numeric parsing so padded numbers sum cleanly", async () => {
+	const padded = table(["price"], [["1.50"], ["2.25"], ["0.10"], ["0.20"], ["5.0"], [" 3 "]]);
+	const res = await tabularStats(padded, { aggregates: ["sum:price"] });
+	deepStrictEqual(res.total, { "sum:price": 12.05 });
+	deepStrictEqual(res.notes, []);
+});
