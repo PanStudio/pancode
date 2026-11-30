@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 TOTAL_WORDS = {"grand total", "total"}
-CURRENCY = re.compile(r"[€$£]|\bEUR\b|\bUSD\b", re.IGNORECASE)
+CURRENCY = re.compile(r"[€$£]|\b(?:EUR|USD|GBP)\b", re.IGNORECASE)
 SPACES = re.compile(r"[\s\u00a0\u202f']")
 
 

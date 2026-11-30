@@ -1,14 +1,15 @@
 {
 	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
 	"name": "data-analytics",
-	"version": "0.1.0",
-	"description": "General data analytics pack: 13 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a skill that starts a pinned uv analysis project.",
+	"version": "0.2.0",
+	"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 	"license": "LicenseRef-PanCode-1.0",
 	"author": { "name": "PanCode" },
 	"repository": "https://github.com/PanStudio/pancode",
 	"extensions": {
 		"dev.pancode": {
 			"manifestVersion": 1,
+			"egressPresets": ["pypi"],
 			"resources": {
 				"skills": "skills",
 				"agents": "native/agents"
@@ -19,9 +20,15 @@
 		"analytics",
 		"data-analysis",
 		"pandas",
+		"plotly",
+		"matplotlib",
+		"streamlit",
+		"dashboards",
 		"scikit-learn",
 		"statsmodels",
 		"time-series",
+		"clustering",
+		"customer-analytics",
 		"tableau",
 		"duckdb",
 		"excel",
