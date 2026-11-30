@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { activatedPackageRoot, pendingInstalledVersion } from "../../src/core/running-build.js";
@@ -396,31 +396,31 @@ test("malformed liveness receipts withdraw the proof", { skip: process.platform 
 
 test("prune keeps versions named by macOS LaunchAgent, PanCode.app and Windows Start Menu entries", (t) => {
 	const f = fixture(t);
-	const macPlistVer = f.prefix("0.5.9");
-	const macAppVer = f.prefix("0.5.8");
-	const winLnkVer = f.prefix("0.5.6");
-	const unused = f.prefix("0.5.5");
+	const [macPlistVer, macAppVer, winLnkVer, unused] = [
+		f.prefix("0.5.9"),
+		f.prefix("0.5.8"),
+		f.prefix("0.5.6"),
+		f.prefix("0.5.5"),
+	] as const;
 	const fakeHome = join(f.root, "fake-home");
-	const state = join(f.root, "home", "state");
-	const agents = join(fakeHome, "Library/LaunchAgents");
-	const appExec = join(fakeHome, "Applications/PanCode.app/Contents/MacOS");
-	const programs = join(fakeHome, "AppData/Roaming/Microsoft/Windows/Start Menu/Programs");
-	mkdirSync(agents, { recursive: true });
-	mkdirSync(appExec, { recursive: true });
-	mkdirSync(programs, { recursive: true });
-	writeFileSync(
-		join(agents, "dev.pancode.gui.0123456789ab.plist"),
+	const write = (rel: string, data: string | Buffer) => {
+		const file = join(fakeHome, rel);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, data);
+	};
+	write(
+		"Library/LaunchAgents/dev.pancode.gui.0123456789ab.plist",
 		`<plist><string>${macPlistVer}/bin/node</string></plist>`,
 	);
-	writeFileSync(join(appExec, "PanCode"), `#!/bin/sh\nexec '${macAppVer}/bin/node'\n`);
-	writeFileSync(
-		join(programs, "PanCode.lnk"),
+	write("Applications/PanCode.app/Contents/MacOS/PanCode", `#!/bin/sh\nexec '${macAppVer}/bin/node'\n`);
+	write(
+		"AppData/Roaming/Microsoft/Windows/Start Menu/Programs/PanCode.lnk",
 		Buffer.concat([Buffer.from([0x4c]), Buffer.from(`${winLnkVer}/node.exe`, "utf16le")]),
 	);
 	for (const [name, value] of [
 		["HOME", fakeHome],
 		["APPDATA", join(fakeHome, "AppData/Roaming")],
-		["PANCODE_STATE_DIR", state],
+		["PANCODE_STATE_DIR", join(f.root, "home", "state")],
 		["XDG_CONFIG_HOME", join(fakeHome, ".config")],
 		["XDG_DATA_HOME", join(fakeHome, ".local/share")],
 	] as const) {
@@ -432,9 +432,7 @@ test("prune keeps versions named by macOS LaunchAgent, PanCode.app and Windows S
 		});
 	}
 	const result = lifecycle.prune(f.root, { inventory: () => ({ complete: true, texts: [] }) });
-	assert.equal(existsSync(macPlistVer), true, "LaunchAgent plist version stays");
-	assert.equal(existsSync(macAppVer), true, "PanCode.app version stays");
-	assert.equal(existsSync(winLnkVer), true, "Windows Start Menu shortcut version stays");
+	for (const kept of [macPlistVer, macAppVer, winLnkVer]) assert.equal(existsSync(kept), true);
 	assert.equal(existsSync(unused), false, "unreferenced version is pruned");
 	for (const keptName of ["0.5.9", "0.5.8", "0.5.6"])
 		assert.equal(result.kept.find((entry) => entry.name === keptName)?.why, "GUI service");

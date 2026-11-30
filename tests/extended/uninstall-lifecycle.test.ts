@@ -717,6 +717,19 @@ describe("contracts/uninstall-lifecycle", () => {
 		}
 	});
 
+	const fakeHomeEnv = (fakeHome: string) => ({
+		HOME: fakeHome,
+		APPDATA: join(fakeHome, "AppData/Roaming"),
+		LOCALAPPDATA: join(fakeHome, "AppData/Local"),
+		XDG_CONFIG_HOME: join(fakeHome, ".config"),
+		XDG_DATA_HOME: join(fakeHome, ".local/share"),
+	});
+	const writeTree = (file: string, data: string | Buffer) => {
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, data);
+		return file;
+	};
+
 	it("scans macOS LaunchAgents, PanCode.app and Windows Start Menu entries for inactive installs", () => {
 		const temp = home();
 		try {
@@ -724,29 +737,21 @@ describe("contracts/uninstall-lifecycle", () => {
 			const version = join(root, "versions", "0.9.5");
 			mkdirSync(version, { recursive: true });
 			const fakeHome = join(temp.root, "fake-home");
-			const agents = join(fakeHome, "Library", "LaunchAgents");
-			const appExec = join(fakeHome, "Applications", "PanCode.app", "Contents", "MacOS");
-			const startMenu = join(fakeHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
-			mkdirSync(agents, { recursive: true });
-			mkdirSync(appExec, { recursive: true });
-			mkdirSync(startMenu, { recursive: true });
-			const plist = join(agents, "dev.pancode.gui.0123456789ab.plist");
-			const macExec = join(appExec, "PanCode");
-			const lnk = join(startMenu, "PanCode.lnk");
-			writeFileSync(plist, `<plist><string>${version}/bin/node</string></plist>`);
-			writeFileSync(macExec, `#!/bin/sh\nexec '${version}/bin/node'\n`);
+			const plist = writeTree(
+				join(fakeHome, "Library/LaunchAgents/dev.pancode.gui.0123456789ab.plist"),
+				`<plist><string>${version}/bin/node</string></plist>`,
+			);
+			const macExec = writeTree(
+				join(fakeHome, "Applications/PanCode.app/Contents/MacOS/PanCode"),
+				`#!/bin/sh\nexec '${version}/bin/node'\n`,
+			);
 			// Leading byte exercises odd-aligned UTF-16LE strings inside a Windows Shell Link (.lnk).
-			writeFileSync(lnk, Buffer.concat([Buffer.from([0x4c]), Buffer.from(`${version}\\node.exe`, "utf16le")]));
-			const env = {
-				HOME: fakeHome,
-				APPDATA: join(fakeHome, "AppData", "Roaming"),
-				XDG_CONFIG_HOME: join(fakeHome, ".config"),
-				XDG_DATA_HOME: join(fakeHome, ".local", "share"),
-			};
-			const found = installRootServiceFiles(root, temp.stateDir, env);
-			ok(found.includes(plist), `LaunchAgent plist missing from ${found.join(", ")}`);
-			ok(found.includes(macExec), `PanCode.app executable missing from ${found.join(", ")}`);
-			ok(found.includes(lnk), `Windows Start Menu shortcut missing from ${found.join(", ")}`);
+			const lnk = writeTree(
+				join(fakeHome, "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/PanCode.lnk"),
+				Buffer.concat([Buffer.from([0x4c]), Buffer.from(`${version}\\node.exe`, "utf16le")]),
+			);
+			const found = installRootServiceFiles(root, temp.stateDir, fakeHomeEnv(fakeHome));
+			for (const file of [plist, macExec, lnk]) ok(found.includes(file), `${file} missing from ${found.join(", ")}`);
 		} finally {
 			temp.cleanup();
 		}
@@ -756,62 +761,42 @@ describe("contracts/uninstall-lifecycle", () => {
 		const temp = home();
 		try {
 			const fakeHome = join(temp.root, "orphan-home");
-			const env = {
-				HOME: fakeHome,
-				APPDATA: join(fakeHome, "AppData", "Roaming"),
-				LOCALAPPDATA: join(fakeHome, "AppData", "Local"),
-				XDG_CONFIG_HOME: join(fakeHome, ".config"),
-				XDG_DATA_HOME: join(fakeHome, ".local", "share"),
-			};
-			// Clean home reports zero orphans on all three platforms.
+			const env = fakeHomeEnv(fakeHome);
 			for (const platform of ["linux", "darwin", "win32"] as const)
 				deepStrictEqual(guiOrphanFindings(temp.stateDir, env, platform), []);
 
-			// Linux: orphaned systemd unit and orphaned desktop entry.
-			const systemdDir = join(fakeHome, ".config", "systemd", "user");
-			const appsDir = join(fakeHome, ".local", "share", "applications");
-			mkdirSync(systemdDir, { recursive: true });
-			mkdirSync(appsDir, { recursive: true });
-			writeFileSync(
-				join(systemdDir, "pancode-gui-0123456789ab.service"),
+			writeTree(
+				join(fakeHome, ".config/systemd/user/pancode-gui-0123456789ab.service"),
 				'ExecStart="/missing" "--persistent" "/missing/server.json"\n',
 			);
-			writeFileSync(join(appsDir, "dev.pancode.PanCode.desktop"), "[Desktop Entry]\n");
+			writeTree(join(fakeHome, ".local/share/applications/dev.pancode.PanCode.desktop"), "[Desktop Entry]\n");
 			const linuxOrphans = guiOrphanFindings(temp.stateDir, env, "linux");
 			strictEqual(linuxOrphans.length, 2);
 			ok(linuxOrphans.some((row) => row.detail.includes("pancode-gui-0123456789ab.service")));
 			ok(linuxOrphans.some((row) => row.detail.includes("desktop launcher")));
 
-			// macOS: orphaned LaunchAgent plist and orphaned PanCode.app; live XML-escaped custom LaunchAgent is not flagged.
-			const agentsDir = join(fakeHome, "Library", "LaunchAgents");
-			const macApp = join(fakeHome, "Applications", "PanCode.app", "Contents");
 			const ampBg = join(temp.root, "a & b", "background");
-			mkdirSync(agentsDir, { recursive: true });
-			mkdirSync(macApp, { recursive: true });
-			mkdirSync(ampBg, { recursive: true });
-			writeFileSync(join(ampBg, "owner.json"), "{}");
-			writeFileSync(
-				join(agentsDir, "dev.pancode.gui.0123456789ab.plist"),
+			writeTree(join(ampBg, "owner.json"), "{}");
+			writeTree(
+				join(fakeHome, "Library/LaunchAgents/dev.pancode.gui.0123456789ab.plist"),
 				"<plist><string>/missing/server.json</string></plist>",
 			);
-			writeFileSync(
-				join(agentsDir, "dev.pancode.gui.abcdef012345.plist"),
+			writeTree(
+				join(fakeHome, "Library/LaunchAgents/dev.pancode.gui.abcdef012345.plist"),
 				`<plist><string>${ampBg.replaceAll("&", "&amp;")}/server.json</string></plist>`,
 			);
-			writeFileSync(join(macApp, "Info.plist"), "<plist><string>dev.pancode.PanCode</string></plist>");
+			writeTree(
+				join(fakeHome, "Applications/PanCode.app/Contents/Info.plist"),
+				"<plist><string>dev.pancode.PanCode</string></plist>",
+			);
 			const macOrphans = guiOrphanFindings(temp.stateDir, env, "darwin");
 			strictEqual(macOrphans.length, 2);
 			ok(macOrphans.some((row) => row.detail.includes("dev.pancode.gui.0123456789ab.plist")));
 			ok(macOrphans.some((row) => row.detail.includes("PanCode.app")));
 
-			// Windows: orphaned Start Menu shortcut and LocalAppData helper folder (even if a stale windows.json lingers without owner.json).
-			const programsDir = join(fakeHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
-			const localGui = join(fakeHome, "AppData", "Local", "pancode", "gui", "0123456789abcdef");
-			mkdirSync(join(temp.stateDir, "gui", "background"), { recursive: true });
-			writeFileSync(join(temp.stateDir, "gui", "background", "windows.json"), "{}");
-			mkdirSync(programsDir, { recursive: true });
-			mkdirSync(localGui, { recursive: true });
-			writeFileSync(join(programsDir, "PanCode.lnk"), "shortcut");
+			writeTree(join(temp.stateDir, "gui/background/windows.json"), "{}");
+			writeTree(join(fakeHome, "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/PanCode.lnk"), "shortcut");
+			mkdirSync(join(fakeHome, "AppData/Local/pancode/gui/0123456789abcdef"), { recursive: true });
 			const winOrphans = guiOrphanFindings(temp.stateDir, env, "win32");
 			strictEqual(winOrphans.length, 2);
 			ok(winOrphans.some((row) => row.detail.includes("PanCode.lnk")));
