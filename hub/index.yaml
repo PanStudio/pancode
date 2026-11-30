@@ -324,10 +324,10 @@ entries:
       notebook."
     version: 0.2.0
     sourceUrl: packs/plugins/data-analytics
-    sha256: 961a7a44011364a241da2331690644a75d55c68e8a0a1cb603f545e5f31264dc
+    sha256: 47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 00d6c1a34fb4cc2cb855b3194c978808f1bd0c3306811ca5a84433c985e863d3
+    mcpDigest: 3361022874ab8af3a5efadf48545b1d44d14681a94754366cf22de29894258b9
     provides:
       - kind: agent
         name: dashboard-builder
