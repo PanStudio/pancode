@@ -47,7 +47,6 @@ entries:
         name: arena
         description: Run one prompt on 2 to 4 connection/models side by side, compare
           their work blind, vote, and keep standings.
-    default: true
   - kind: skill
     publisher: pancode
     name: arxiv-literature
@@ -188,7 +187,6 @@ entries:
         name: campaign
         description: Run one seeded project across a roster of models and report how
           each run ended, its gates, refusals and tokens.
-    default: true
   - kind: plugin
     publisher: panstudio
     name: cite-nexus
@@ -729,7 +727,6 @@ entries:
       - kind: extension
         name: music
         description: Focus radio in a dock pane below PanCode, played by cliamp.
-    default: true
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -911,7 +908,6 @@ entries:
         name: research
         description: Hill-climb one metric of a project check with agent runs, measured
           and kept only on a clear improvement.
-    default: true
   - kind: skill
     publisher: pancode
     name: resolve-merge-conflicts
