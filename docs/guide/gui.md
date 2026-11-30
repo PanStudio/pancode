@@ -394,7 +394,7 @@ The Board drill-in, in the Work group of a task's views, shows the same board vi
 
 Opening a dataset in the Data view (`d<n>`) adds a Preview table: the first 50 rows of a CSV or TSV file or of an `.xlsx` workbook's first sheet, with the column types and blank counts the session's profile recorded and a note when the file changed since. Under the answer of a settled turn that ran a tool that may change files, the figures written during that turn appear as pictures; a replayed turn shows none, and the Chart view still lists every figure.
 
-PanCode's own views refresh when the session's board facts are rewritten, which the server watches and announces as a `board.changed` event. A pack view marked to refresh on turns runs again after a settled turn that ran an edit, a deletion, a move, a command or an MCP or extension tool; a manual pack view runs only on `Refresh`. A pack view runs its trusted command on the server, from the session's workspace, under the same rules as in the terminal.
+PanCode's own views refresh when the session's board facts are rewritten, which the server watches and announces as a `board.changed` event. A pack view marked to refresh on turns runs again after a settled turn that ran an edit, a deletion, a move, a command or an MCP or extension tool; a manual pack view runs only on `Refresh`. A pack view runs its command on the server, from the session's workspace, under the same rules as in the terminal: a non-foreign plugin copy, in a folder whose plugins are trusted.
 
 ### File previews
 
