@@ -809,6 +809,8 @@ class Plan {
 	dateNotes(): string[] {
 		const out: string[] = [];
 		for (const [name, count] of this.unparsedDates) {
+			// A column the format never matched is not a date column; one declared format covers every column.
+			if (!this.formatsUsed.has(name)) continue;
 			const label = this.dates.get(this.index(name))?.label ?? "date";
 			out.push(`${name}: ${count} value(s) did not parse as ${label}`);
 		}
