@@ -19273,7 +19273,7 @@
 				}
 			}
 		},
-		"/api/sessions/{id}/board/datasets/{n}": {
+		"/api/sessions/{id}/board/datasets/{word}": {
 			"get": {
 				"operationId": "sessionBoardDataset",
 				"summary": "The first rows of a dataset the session touched, with the profile's column types and null counts",
@@ -19293,12 +19293,12 @@
 						}
 					},
 					{
-						"name": "n",
+						"name": "word",
 						"in": "path",
 						"required": true,
 						"schema": {
 							"type": "string",
-							"pattern": "^\\d{1,4}$"
+							"pattern": "^d[0-9a-f]{10}$"
 						}
 					}
 				],

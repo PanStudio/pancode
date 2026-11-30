@@ -78,7 +78,7 @@ serveWorker(async (call) => {
 		if (call.method === "board.store") return board.boardStoreFile(call.params);
 		if (call.method === "board.figures") return board.listBoardFigures(call.params);
 		if (call.method === "board.image") return board.readBoardImage(call.params, call.params.query);
-		if (call.method === "board.dataset") return board.previewBoardDataset(call.params, call.params.index);
+		if (call.method === "board.dataset") return board.previewBoardDataset(call.params, call.params.word);
 	}
 	if (call.method === "traces.read") return traces.read(call.params);
 	if (call.method === "telemetry.read") {

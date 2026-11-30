@@ -48,9 +48,11 @@ export async function changedWorkspaceFiles(
 	const found: ChangedFile[] = [];
 	const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
 	let entries = 0;
-	while (stack.length > 0) {
+	// Checked per entry: one flat folder of many matching files is a whole walk on its own.
+	const spent = () => entries >= WALK_MAX_ENTRIES || now() > deadline;
+	while (stack.length > 0 && !spent()) {
 		const next = stack.pop();
-		if (next === undefined || entries >= WALK_MAX_ENTRIES || now() > deadline) break;
+		if (next === undefined) break;
 		let listing: Dirent[];
 		try {
 			listing = await readdir(next.dir, { withFileTypes: true });
@@ -58,6 +60,7 @@ export async function changedWorkspaceFiles(
 			continue;
 		}
 		for (const entry of listing) {
+			if (spent()) break;
 			entries += 1;
 			if (entry.name.startsWith(".")) continue;
 			const path = join(next.dir, entry.name);

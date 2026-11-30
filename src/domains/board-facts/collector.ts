@@ -19,7 +19,14 @@ import {
 	type NotebookCells,
 	readNotebookCells,
 } from "./scan.js";
-import { boardFactsFile, mergeDatasets, mergeFigures, readBoardFactsStore, writeBoardFactsStore } from "./store.js";
+import {
+	BOARD_FIGURES_MAX,
+	boardFactsFile,
+	mergeDatasets,
+	mergeFigures,
+	readBoardFactsStore,
+	writeBoardFactsStore,
+} from "./store.js";
 import type { BoardDataset, BoardFigure, BoardQuery, DatasetTouch } from "./types.js";
 
 const NO_EFFECTS: ReadonlyArray<MiddlewareEffect> = [];
@@ -264,13 +271,23 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			if (!notebooks.has(path)) notebooks.set(path, await readNotebookCells(path));
 			return notebooks.get(path) ?? null;
 		};
-		const sourceText = async (path: string): Promise<string> => {
+		const sources = new Map<string, Promise<string>>();
+		const readSource = async (path: string): Promise<string> => {
 			if (path.toLowerCase().endsWith(".ipynb")) return (await notebookCells(path))?.code.join("\n") ?? "";
 			try {
 				return (await stat(path)).size > SCRIPT_TEXT_MAX_BYTES ? "" : await readFile(path, "utf8");
 			} catch {
 				return "";
 			}
+		};
+		/** A script's text, read once per pass however many images ask about it. */
+		const sourceText = (path: string): Promise<string> => {
+			let text = sources.get(path);
+			if (text === undefined) {
+				text = readSource(path);
+				sources.set(path, text);
+			}
+			return text;
 		};
 		/**
 		 * The script or notebook behind an image file: among the runs whose return covers its write time (a parallel
@@ -315,10 +332,18 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 				// Written and removed again within the turn.
 			}
 		}
+		// The store keeps the newest BOARD_FIGURES_MAX figures, so older images this turn wrote are not looked into.
+		const keptImages = new Set(
+			[...changedFiles.values()]
+				.filter((changed) => hasExtension(changed.path, IMAGE_EXTENSIONS))
+				.sort((a, b) => b.mtimeMs - a.mtimeMs)
+				.slice(0, BOARD_FIGURES_MAX),
+		);
 		const figures: BoardFigure[] = [];
 		for (const changed of changedFiles.values()) {
 			const at = new Date(changed.mtimeMs).toISOString();
 			if (hasExtension(changed.path, IMAGE_EXTENSIONS)) {
+				if (!keptImages.has(changed)) continue;
 				const by = await imageMadeBy(changed.path, changed.mtimeMs);
 				figures.push({ path: shown(changed.path), turn: turn.turn, at, ...(by !== undefined ? { madeBy: by } : {}) });
 			} else if (changed.path.toLowerCase().endsWith(".ipynb")) {

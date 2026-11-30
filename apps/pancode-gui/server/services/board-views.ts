@@ -63,8 +63,8 @@ export class BoardViewService {
 	async image(id: string, query: BoardImageQuery): Promise<BoardImage> {
 		return checked(BoardImage, await this.reads.call("board.image", { ...(await this.session(id)), query }));
 	}
-	async dataset(id: string, index: number): Promise<DatasetPreview> {
-		return checked(DatasetPreview, await this.reads.call("board.dataset", { ...(await this.session(id)), index }));
+	async dataset(id: string, word: string): Promise<DatasetPreview> {
+		return checked(DatasetPreview, await this.reads.call("board.dataset", { ...(await this.session(id)), word }));
 	}
 	private async watch(session: { cwd: string; sessionId: string }): Promise<void> {
 		const id = session.sessionId;

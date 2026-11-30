@@ -101,13 +101,11 @@ export function boardOpenWord(trail: BoardTrail): string | undefined {
 }
 
 /**
- * The dataset a Data view drill-down shows, as an index into the session's board facts: the core Data view names
- * dataset n `d<n>`. Null for any other view or word.
+ * The word of the dataset a Data view drill-down shows: the core Data view names each dataset `d` and ten hex digits
+ * of its path, and the preview is asked for by that word. Null for any other view or word.
  */
-export function boardDatasetIndex(view: string, open: string | undefined): number | null {
-	if (view !== "data" || open === undefined) return null;
-	const match = /^d(\d{1,4})$/u.exec(open);
-	return match ? Number(match[1]) : null;
+export function boardDatasetWord(view: string, open: string | undefined): string | null {
+	return view === "data" && open !== undefined && /^d[0-9a-f]{10}$/u.test(open) ? open : null;
 }
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;

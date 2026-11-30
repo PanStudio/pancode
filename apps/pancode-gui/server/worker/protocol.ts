@@ -68,7 +68,7 @@ export interface Methods {
 	"board.store": { params: { cwd: string; sessionId: string }; result: string | null };
 	"board.figures": { params: { cwd: string; sessionId: string }; result: unknown };
 	"board.image": { params: { cwd: string; sessionId: string; query: BoardImageQuery }; result: unknown };
-	"board.dataset": { params: { cwd: string; sessionId: string; index: number }; result: unknown };
+	"board.dataset": { params: { cwd: string; sessionId: string; word: string }; result: unknown };
 	"sessions.recover": {
 		params: { cwd: string; sessionId: string; pid: number; birth: string | null };
 		result: boolean;
