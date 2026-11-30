@@ -349,20 +349,22 @@ function itemText(xml: string): string {
 	return unescapeXml(text);
 }
 
-/** Built-in number formats that show a date or a time. */
-const DATE_FORMAT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
+/** Built-in number formats that show a date/time versus an elapsed duration. */
+const DATE_FORMAT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 50, 57]);
+const DURATION_FORMAT_IDS = new Set([45, 46, 47]);
 
-/** Whether a custom number format shows a date or time: a d, m, y, h or s outside quotes, escapes and colours. */
-function isDateFormat(code: string): boolean {
-	const bare = code
-		.replace(/"[^"]*"/gu, "")
-		.replace(/\\./gu, "")
-		.replace(/\[(?!h\]|m\]|s\])[^[\]]*\]/giu, "");
-	return /[dmyhs]/iu.test(bare) && !/^general$/iu.test(bare.trim());
+type StyleKind = "date" | "duration" | null;
+
+/** Whether a custom number format shows an elapsed duration (`[h]`, `[mm]`, `[ss]`) or a date/time. */
+function formatKind(code: string): StyleKind {
+	const unquoted = code.replace(/"[^"]*"/gu, "").replace(/\\./gu, "");
+	if (/\[(?:h+|m+|s+)\]/iu.test(unquoted)) return "duration";
+	const bare = unquoted.replace(/\[[^[\]]*\]/gu, "");
+	return /[dmyhs]/iu.test(bare) && !/^general$/iu.test(bare.trim()) ? "date" : null;
 }
 
-/** For each cell style index, whether it formats a number as a date. */
-function dateStyles(styles: string | null): boolean[] {
+/** For each cell style index, whether it formats a number as a date or as an elapsed duration. */
+function styleKinds(styles: string | null): StyleKind[] {
 	if (styles === null) return [];
 	const custom = new Map<number, string>();
 	for (const format of elements(styles, "numFmt")) {
@@ -373,8 +375,26 @@ function dateStyles(styles: string | null): boolean[] {
 	return [...elements(firstBody(styles, "cellXfs") ?? "", "xf")].map((xf) => {
 		const id = Number(attribute(xf.attributes, "numFmtId") ?? "0");
 		const code = custom.get(id);
-		return code !== undefined ? isDateFormat(code) : DATE_FORMAT_IDS.has(id);
+		if (code !== undefined) return formatKind(code);
+		if (DURATION_FORMAT_IDS.has(id)) return "duration";
+		return DATE_FORMAT_IDS.has(id) ? "date" : null;
 	});
+}
+
+/** Format an Excel elapsed duration (fractional days) as `H:MM:SS[.fff]`. */
+function formatExcelDuration(text: string): string {
+	const days = Number(text);
+	if (!Number.isFinite(days)) return text;
+	const sign = days < 0 ? "-" : "";
+	const totalMillis = Math.round(Math.abs(days) * 86_400_000);
+	const millis = totalMillis % 1000;
+	const totalSeconds = Math.floor(totalMillis / 1000);
+	const seconds = totalSeconds % 60;
+	const totalMinutes = Math.floor(totalSeconds / 60);
+	const minutes = totalMinutes % 60;
+	const hours = Math.floor(totalMinutes / 60);
+	const base = `${sign}${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+	return millis > 0 ? `${base}.${String(millis).padStart(3, "0").replace(/0+$/u, "")}` : base;
 }
 
 /** 0-based column of a cell reference such as `AB12`; null when it names none. */
@@ -400,10 +420,11 @@ interface Cell {
 	text: string;
 	cls: CellClass;
 	dateSerial: boolean;
+	durationSerial?: boolean;
 	error?: boolean;
 }
 
-function cellOf(attributes: string, body: string, shared: readonly string[], dates: readonly boolean[]): Cell {
+function cellOf(attributes: string, body: string, shared: readonly string[], styles: readonly StyleKind[]): Cell {
 	const type = attribute(attributes, "t") ?? "n";
 	const value = firstBody(body, "v");
 	switch (type) {
@@ -437,7 +458,9 @@ function cellOf(attributes: string, body: string, shared: readonly string[], dat
 		default: {
 			if (value === undefined || value.length === 0) return { text: "", cls: "empty", dateSerial: false };
 			const text = value.trim();
-			if (dates[Number(attribute(attributes, "s") ?? "0")] === true) return { text, cls: "date", dateSerial: true };
+			const kind = styles[Number(attribute(attributes, "s") ?? "0")] ?? null;
+			if (kind === "date") return { text, cls: "date", dateSerial: true };
+			if (kind === "duration") return { text, cls: "string", dateSerial: false, durationSerial: true };
 			return { text, cls: /^[+-]?\d+$/u.test(text) ? "integer" : "float", dateSerial: false };
 		}
 	}
@@ -490,7 +513,7 @@ interface Workbook {
 	sheet: string;
 	sheetPath: string;
 	shared: string[];
-	dates: boolean[];
+	styles: StyleKind[];
 	date1904: boolean;
 }
 
@@ -549,7 +572,7 @@ async function loadWorkbook(
 			shared.push(itemText(item.body ?? ""));
 		}
 	}
-	const dates = dateStyles(await text(stylesTarget === undefined ? "xl/styles.xml" : packagePath(stylesTarget)));
+	const styles = styleKinds(await text(stylesTarget === undefined ? "xl/styles.xml" : packagePath(stylesTarget)));
 	return {
 		path,
 		members,
@@ -557,7 +580,7 @@ async function loadWorkbook(
 		sheet: chosen.name,
 		sheetPath,
 		shared,
-		dates,
+		styles,
 		date1904,
 	};
 }
@@ -582,7 +605,7 @@ async function* sheetRows(
 			const column = columnOf(attribute(cell.attributes, "r")) ?? next;
 			next = column + 1;
 			if (column >= COLUMN_TRACK_CAP) continue;
-			cells[column] = cellOf(cell.attributes, cell.body ?? "", book.shared, book.dates);
+			cells[column] = cellOf(cell.attributes, cell.body ?? "", book.shared, book.styles);
 		}
 		work += 1;
 		yield cells;
@@ -733,6 +756,10 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 			onError();
 			return null;
 		}
+		if (cell.durationSerial) {
+			converted = true;
+			return { kind: "text", key: formatExcelDuration(cell.text) };
+		}
 		if (cell.dateSerial) {
 			converted = true;
 			return excelSerialCell(cell.text, book.date1904);
@@ -746,6 +773,7 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 	};
 	const raw = (cell: Cell | undefined, book: Workbook): unknown => {
 		if (cell === undefined || cell.cls === "empty" || cell.error) return null;
+		if (cell.durationSerial) return formatExcelDuration(cell.text);
 		if (cell.dateSerial) return excelSerialCell(cell.text, book.date1904)?.key ?? cell.text;
 		if (cell.cls === "integer" || cell.cls === "float")
 			return valueCell(Number(cell.text)) === null ? cell.text : Number(cell.text);

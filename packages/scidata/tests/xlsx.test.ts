@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import { inspectXlsx } from "../src/index.js";
-import { tabularStats } from "../src/tabular.js";
+import { tabularSelect, tabularStats } from "../src/tabular.js";
 import { xlsxTable } from "../src/xlsx.js";
 
 /** A zip of the named members, deflated, with flags set on every member (bit 0 marks encryption). */
@@ -180,4 +180,28 @@ it("treats xlsx error cells as missing with a skipped note", async (t) => {
 	const res = await tabularStats(xlsxTable(path, bytes.length), { aggregates: ["count:err", "sum:err"] });
 	deepStrictEqual(res.total, { "count:err": 1, "sum:err": 42 });
 	ok((res.notes as string[]).some((note) => note.includes("skipped 7 xlsx error cell(s) as missing")));
+});
+
+it("reads xlsx elapsed duration formats as durations rather than 1900 dates", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "xlsx-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const durBook = {
+		...workbook,
+		"xl/styles.xml":
+			'<styleSheet><numFmts><numFmt numFmtId="165" formatCode="[mm]:ss"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="46"/><xf numFmtId="165"/></cellXfs></styleSheet>',
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>dur</t></is></c><c r="B1" t="inlineStr"><is><t>mins</t></is></c></row>
+<row r="2"><c r="A2" s="1"><v>1.5</v></c><c r="B2" s="2"><v>0.04166666666666666</v></c></row>
+<row r="3"><c r="A3" s="1"><v>0.04166666666666666</v></c><c r="B3" s="2"><v>0.0006944444444444445</v></c></row>
+</sheetData></worksheet>`,
+	};
+	const path = join(dir, "durations.xlsx");
+	const bytes = zip(durBook);
+	writeFileSync(path, bytes);
+	const sel = await tabularSelect(xlsxTable(path, bytes.length), { columns: ["dur", "mins"] });
+	deepStrictEqual(sel.rows, [
+		["36:00:00", "1:00:00"],
+		["1:00:00", "0:01:00"],
+	]);
+	strictEqual(sel.dateFormats, undefined);
 });
