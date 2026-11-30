@@ -76,7 +76,8 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 	// The deferred dispatch engine: null until ready hands over its load, then settled once that load does.
 	let engine: Promise<void> | null = null;
 	let startEngine: (() => void) | null = null;
-	// Prompts held for the engine, by session: a plain session/cancel answers them `cancelled` and they never run.
+	let engineStartTimer: ReturnType<typeof setImmediate> | null = null;
+	// Prompts held for boot or the engine, by session: a plain session/cancel answers them `cancelled` and they never run.
 	const heldPrompts = new Map<string, Set<() => void>>();
 	const cancelHeldPrompts = (params: unknown): void => {
 		const sessionId = plainCancelSessionId(params);
@@ -84,10 +85,21 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		for (const cancel of heldPrompts.get(sessionId) ?? []) cancel();
 		heldPrompts.delete(sessionId);
 	};
-	transport.onNotification("session/cancel", cancelHeldPrompts);
-	// Every held request races the engine against the same kind of promise, so they resume in arrival order.
-	const engineGate = async (
-		pending: Promise<void>,
+	const unsubscribeCancel = transport.onNotification("session/cancel", cancelHeldPrompts);
+	const cancelEngineStart = (): void => {
+		startEngine = null;
+		if (engineStartTimer !== null) {
+			clearImmediate(engineStartTimer);
+			engineStartTimer = null;
+		}
+		heldPrompts.clear();
+		unsubscribeCancel();
+	};
+	transport.onClose(cancelEngineStart);
+	// Every held request races each pending stage against the same kind of promise, so they resume in arrival order.
+	// A prompt registers in heldPrompts before awaiting ready so a pipelined session/cancel is never dropped during boot.
+	const holdRequest = async (
+		waitReady: boolean,
 		method: string,
 		params: unknown,
 	): Promise<{ result: unknown } | undefined> => {
@@ -95,7 +107,8 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		const sessionId =
 			method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
 		if (sessionId === null) {
-			await Promise.race([pending]);
+			if (waitReady) await Promise.race([ready]);
+			if (engine !== null) await Promise.race([engine]);
 			return undefined;
 		}
 		let cancel = (): void => {};
@@ -106,7 +119,11 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		held.add(cancel);
 		heldPrompts.set(sessionId, held);
 		try {
-			return (await Promise.race([pending, cancelled])) === "cancelled"
+			if (waitReady && (await Promise.race([ready, cancelled])) === "cancelled") {
+				return { result: { stopReason: "cancelled" } };
+			}
+			if (engine === null) return undefined;
+			return (await Promise.race([engine, cancelled])) === "cancelled"
 				? { result: { stopReason: "cancelled" } }
 				: undefined;
 		} finally {
@@ -114,12 +131,8 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 			if (held.size === 0 && heldPrompts.get(sessionId) === held) heldPrompts.delete(sessionId);
 		}
 	};
-	const bootGate: AcpRequestGate = async (method, params) => {
-		await ready;
-		return engine === null ? undefined : await engineGate(engine, method, params);
-	};
-	const loadedGate: AcpRequestGate = async (method, params) =>
-		engine === null ? undefined : await engineGate(engine, method, params);
+	const bootGate: AcpRequestGate = (method, params) => holdRequest(true, method, params);
+	const loadedGate: AcpRequestGate = (method, params) => holdRequest(false, method, params);
 	transport.setRequestGuard((method, params) => {
 		if (boundRoot === null) return;
 		if (!["session/new", "session/load", "session/resume", "session/list"].includes(method)) return;
@@ -149,8 +162,13 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 			.boot(root, (loadDispatchEngine) => {
 				bootReady = true;
 				transport.setFallbackRequestHandler(null);
-				if (loadDispatchEngine === undefined) transport.setRequestGate(null);
-				else {
+				if (loadDispatchEngine === undefined) {
+					transport.setRequestGate(null);
+					unsubscribeCancel();
+				} else if (transport.closed) {
+					transport.setRequestGate(null);
+					cancelEngineStart();
+				} else {
 					let settle: { resolve(): void; reject(error: unknown): void } | null = null;
 					engine = new Promise<void>((resolveEngine, rejectEngine) => {
 						settle = { resolve: resolveEngine, reject: rejectEngine };
@@ -159,13 +177,18 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 					void engine.catch(() => undefined);
 					startEngine = () => {
 						startEngine = null;
+						if (transport.closed) return;
 						loadDispatchEngine().then(
 							() => {
 								transport.setRequestGate(null);
+								unsubscribeCancel();
 								settle?.resolve();
 							},
 							(error: unknown) => {
-								options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
+								unsubscribeCancel();
+								if (!transport.closed) {
+									options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
+								}
 								settle?.reject(engineLoadFailure(error));
 							},
 						);
@@ -210,7 +233,12 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 			return await transport.invokeRegistered(method, params);
 		} finally {
 			// The transport writes this answer synchronously once the handler settles; the load starts after it.
-			if (startEngine !== null) setImmediate(() => startEngine?.());
+			if (startEngine !== null && !transport.closed && engineStartTimer === null) {
+				engineStartTimer = setImmediate(() => {
+					engineStartTimer = null;
+					if (!transport.closed) startEngine?.();
+				});
+			}
 		}
 	};
 	transport.onRequest("initialize", (params) => handshake.initialize(params));
@@ -228,7 +256,10 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		await ready;
 		return await transport.invokeRegistered(method, params);
 	});
-	if (transport.closed) return 0;
+	if (transport.closed) {
+		cancelEngineStart();
+		return 0;
+	}
 	await new Promise<void>((resolveClosed) => transport.onClose(resolveClosed));
 	return bootResult === null ? 0 : await bootResult;
 }
