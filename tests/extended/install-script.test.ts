@@ -84,6 +84,8 @@ function writeBundle(scratch: string, directory: string, version: string): strin
 			'  if (process.env.GUI_STUB === "install-ok") {',
 			'    if (args[1] === "background" && args[2] === "status") console.log(JSON.stringify({ status: "absent" }));',
 			'    else if (args[1] === "background" && args[2] === "install") console.log(JSON.stringify({ status: "installed", windows: process.env.GUI_WINDOWS === "1" ? { status: "installed" } : { status: "skipped" } }));',
+			'  } else if (args[1] === "background" && args[2] === "status" && process.env.GUI_BG_DIR) {',
+			'    console.log(JSON.stringify({ status: "installed", directory: process.env.GUI_BG_DIR }));',
 			"  } else if (!args.includes('--handover')) { console.error('pancode: Background setup belongs to another installation. Run: pancode gui background install --handover'); process.exitCode = 1; } }",
 			"",
 		].join("\n"),
@@ -603,6 +605,16 @@ describe("contracts/install-script", () => {
 				ok(!res.guiCalls.includes("gui background open"), `${label} must not open GUI`);
 				strictEqual(res.termCalls.length, 0, `${label} must not start terminal`);
 			}
+
+			// A foreign background service is never treated as ready for this installation.
+			const foreignBg = join(root, "foreign-bg");
+			mkdirSync(foreignBg);
+			writeFileSync(join(foreignBg, "server.json"), JSON.stringify({ packageRoot: join(root, "other", "pkg") }));
+			const foreign = await runCase("foreign", [], { DISPLAY: ":0", GUI_STUB: "", GUI_BG_DIR: foreignBg });
+			strictEqual(foreign.code, 0, foreign.output);
+			match(foreign.output, /gui background install --handover/u);
+			ok(!foreign.output.includes("How would you like to start PanCode?"), foreign.output);
+			ok(!foreign.guiCalls.includes("gui background open"), String(foreign.guiCalls));
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

@@ -487,7 +487,19 @@ function Install-Pancode {
 				$ErrorActionPreference = "Continue"
 				try {
 					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
-					if ($LASTEXITCODE -eq 0 -and $status -and $status.status -eq "installed") { $alreadyInstalled = $true }
+					if ($LASTEXITCODE -eq 0 -and $status -and $status.status -eq "installed") {
+						$alreadyInstalled = $true
+						if ($status.directory) {
+							$cfg = Join-Path $status.directory "server.json"
+							if (Test-Path -LiteralPath $cfg) {
+								$pkg = [string](Get-Content -LiteralPath $cfg -Raw | ConvertFrom-Json).packageRoot
+								$versionsPrefix = (Join-Path $installRoot "versions").TrimEnd("\") + "\"
+								if (-not $pkg -or -not ([IO.Path]::GetFullPath($pkg)).StartsWith($versionsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+									$alreadyInstalled = $false
+								}
+							}
+						}
+					}
 				} catch { $alreadyInstalled = $false } finally { $ErrorActionPreference = $savedPreference }
 			}
 			if ($alreadyInstalled) {

@@ -558,11 +558,9 @@ offer_gui() {
 		is_desktop_session || return 0
 	fi
 	if [ "$install_gui" = ask ] && "$node_bin" "$entry" gui background status </dev/null >"$work/gui-status.out" 2>/dev/null &&
-		"$node_bin" -e 'try { process.exit(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).status === "installed" ? 0 : 1); } catch { process.exit(1); }' "$work/gui-status.out"; then
+		gui_status_win="$("$node_bin" -e 'const fs=require("node:fs"),p=require("node:path");try{const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(s.status!=="installed")process.exit(1);if(s.directory&&fs.existsSync(p.join(s.directory,"server.json"))){const real=x=>{try{return fs.realpathSync(x)}catch{return p.resolve(x)}};const pkg=JSON.parse(fs.readFileSync(p.join(s.directory,"server.json"),"utf8")).packageRoot;if(typeof pkg!=="string"||!real(pkg).startsWith(p.join(real(process.argv[2]),"versions")+p.sep))process.exit(1)}process.stdout.write(s.windows==="installed"?"1":"0")}catch{process.exit(1)}' "$work/gui-status.out" "$install_root")"; then
 		gui_ready=1
-		if "$node_bin" -e 'try { process.exit(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).windows === "installed" ? 0 : 1); } catch { process.exit(1); }' "$work/gui-status.out"; then
-			gui_windows=1
-		fi
+		gui_windows="$gui_status_win"
 		return 0
 	fi
 	# The command's report is JSON for scripts; the installer states the outcome in its own words. It never
