@@ -27,21 +27,21 @@ The validator is `validateBoardView` in [board-view.ts](../../src/core/views/boa
 ```json
 {
   "schema": "pancode.board.view/v1",
-  "title": "Lab d09",
+  "title": "Sales review",
   "subtitle": "Descriptive analysis with pandas",
   "updatedAt": "2026-11-29T21:40:00Z",
   "sections": [
     { "kind": "status", "title": "Checks", "rows": [
       { "label": "orders-total", "state": "ok", "detail": "8,412 rows" },
       { "label": "returns-rate", "state": "fail", "detail": "expected 0.071, got 0.069" },
-      { "label": "Lab d10", "state": "pending", "open": "d10" }
+      { "label": "Returns by region", "state": "pending", "open": "returns" }
     ] },
     { "kind": "keyValue", "rows": [ { "key": "Dataset", "value": "data/orders.csv" } ] },
     { "kind": "table", "columns": ["Region", "Sales", "Profit"],
       "rows": [["North", 120540.5, 18233], ["South", 98112, null], ["Total", 218652.5, 18233]],
       "highlight": 0, "open": ["north", "south", null] },
     { "kind": "image", "path": "out/sales_by_region.png", "alt": "Sales by region" },
-    { "kind": "image", "path": "lab.ipynb", "alt": "Monthly sales", "output": { "cell": 4, "index": 1 } },
+    { "kind": "image", "path": "analysis.ipynb", "alt": "Monthly sales", "output": { "cell": 4, "index": 1 } },
     { "kind": "text", "title": "Notes", "text": "Profit is a ratio of sums.\nReturns are joined by Order ID." }
   ]
 }
@@ -77,7 +77,7 @@ The `observer.board-facts` middleware (registered in `src/entry/boot/turn-hooks.
 
 - **During the turn**, after each tool call: the paths `read`, `write` and `edit` named, the scripts and notebooks a shell command ran (the same parser that decides whether a turn checked its files), dataset paths named on a command line, the `data` tool's path, the dataset files any other MCP call named: the host files its server's declared path arguments resolve to (`toolPathArguments` in the pack's `mcp.json`, such as the Excel server's `read_range` and `write_range` workbook), read or written as declared, or, for a server that declares none, the string arguments of a read-class call that end in a dataset extension; and the files and text of a query to a DuckDB MCP server (`mcp_<id>__execute_query` or `__query` on a server whose id holds `duckdb`).
 - **After the turn**, in one pass that yields to the event loop: when a call that can write files PanCode cannot name ran (`bash`, `run_script`, `dispatch`, whose workers write in the workspace, or an MCP tool not classed `read`), a bounded walk of the working directory (hidden folders, `node_modules`, `__pycache__`, `venv` and `site-packages` skipped; at most 20,000 entries, 8 levels and 1.5 seconds) finds images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`), notebooks and datasets (`.csv`, `.tsv`, `.parquet`, `.xlsx`, `.xls`, `.jsonl`, `.feather`) written since the turn started.
-- **Figures.** An image file is attributed (`madeBy`) to a script or notebook whose run returned after the file was written: the one whose source names the file, else the earliest such run. An inline script, such as a here-document fed to `python -`, names no file and claims nothing. A changed notebook yields one figure per image output, by cell number, cell id and output index (both counted from 1), attributed to the run that executed it, or executed the notebook it was written from (`lab.ipynb` for `lab.nbconvert.ipynb`).
+- **Figures.** An image file is attributed (`madeBy`) to a script or notebook whose run returned after the file was written: the one whose source names the file, else the earliest such run. An inline script, such as a here-document fed to `python -`, names no file and claims nothing. A changed notebook yields one figure per image output, by cell number, cell id and output index (both counted from 1), attributed to the run that executed it, or executed the notebook it was written from (`analysis.ipynb` for `analysis.nbconvert.ipynb`).
 - **Datasets.** Each touched dataset records how it was touched (`read`, `written`, `queried`). A script or notebook that ran also touches each dataset it names in a string literal (`pd.read_csv("data/orders.csv")`) or joins from quoted parts (`ROOT / "data" / "orders.csv"`, `os.path.join("data", "orders.csv")`), looked up from the run's directory, the script's folder and each folder above it up to the project root. Up to 20 a turn get a profile: rows (exact, or a lower bound when a size or time bound stopped the scan), and each column's name, type and null count. A CSV or TSV file is streamed through the `data` tool's reader. An `.xlsx` workbook of at most 8 MiB is profiled from its first sheet by the workbook reader in `packages/scidata` (`inspectXlsx`), which reads only the zip members it needs and refuses encryption, zip64 and other compression; a date-formatted column keeps Excel's serial numbers and reads `date (Excel serial)`. Other formats record their size.
 - **Bounds.** The store keeps the newest 200 figures and 100 datasets, the turn count and the last query. A resumed session continues it, a fork copies it, and deleting the session removes it.
 
@@ -120,7 +120,7 @@ Analysis code records what the session store cannot see, such as a dataset's gra
   "kind": "experiment",
   "id": "Ridge-3f2a9c1b",
   "at": "2026-11-29T21:52:10Z",
-  "source": "labs/d10/lab.ipynb",
+  "source": "notebooks/profit.ipynb",
   "experiment": {
     "model": "Ridge",
     "target": "Profit",
@@ -143,4 +143,4 @@ Analysis code records what the session store cannot see, such as a dataset's gra
 | `dataset` | `name` required; optional `path` (absolute or relative to the project root), `rows`, `columns` (at most 512 of `{name, type, nulls}`) and `grain` (`{keys: 1 to 32 names, holds: boolean, duplicates?}`). |
 | `experiment` | `model`, `target`, `features` (at most 256), `split` and `metric` (`{name, value, better: higher \| lower}`) required; optional `baseline` (`{name, value}`) and `leakage` (at most 32 notes). |
 
-Strings are 1 to 200 characters and counts are whole numbers from 0. A file over 64 KiB or one that does not validate is left out and counted, so a view can say how many were ignored; only the newest 500 files by modification time are read. A fact is marked stale, never deleted, when its `source` file or its dataset's `path` changed more than two seconds after `at`. Write a fact atomically: write a temporary file in the same folder, then rename it to `<kind>-<id>.json`.
+Strings are 1 to 200 characters and counts are whole numbers from 0. A link, a FIFO or any other entry that is not a regular file is skipped without being opened. A file over 64 KiB or one that does not validate is left out and counted, so a view can say how many were ignored; only the newest 500 files by modification time are read. A fact is marked stale, never deleted, when its `source` file or its dataset's `path` changed more than two seconds after `at`. Write a fact atomically: write a temporary file in the same folder, then rename it to `<kind>-<id>.json`.

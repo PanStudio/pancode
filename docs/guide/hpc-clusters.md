@@ -88,8 +88,8 @@ Everything lands in your home directory: the installed versions under
 `~/.local/bin`. A bundle is about 85 MB to download and about 330 MB unpacked,
 in roughly 20,000 files and directories, and the install root keeps the current and the previous
 version. The installer skips the
-Claude Agent SDK, about 224 MB, unless `--include-claude-sdk` is passed, and when it is
-provisioned it lands under the data root (`~/.local/share/pancode`), not under
+Claude Agent SDK, about 224 MB, unless `--include-claude-sdk` is passed or a configured
+`claude-sdk` connection uses it, and when it is provisioned it lands under the data root (`~/.local/share/pancode`), not under
 `--install-dir`. The installer refuses to start with under about 488 MB free at the
 install root. On a small home quota, put the install root on a project filesystem with
 `--install-dir /project/$USER/pancode` and keep the launcher in `~/.local/bin`. Compute nodes that mount the same home directory run

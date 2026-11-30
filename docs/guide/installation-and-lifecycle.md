@@ -308,7 +308,9 @@ Everything except the `claude-sdk` runtime works without the component: boot,
 startup. `--include-claude-sdk` (`-IncludeClaudeSdk`) makes the installer run
 `pancode programs install claude-sdk` after the package installs, and a failure
 there fails the install with the previous launcher still active. Without the flag,
-the component is needed when a `claude-sdk` connection is configured or a
+an install or upgrade provisions it once a configured connection uses the
+`claude-sdk` runtime ([SDK components configured connections need](#sdk-components-configured-connections-need)).
+Otherwise the component is needed when a `claude-sdk` connection is configured or a
 `claude-sdk` worker is dispatched, and at that moment
 [claude-sdk-install.ts](../../src/domains/install/claude-sdk-install.ts) looks
 for it in this order:
@@ -346,6 +348,30 @@ with `--json`, and does nothing when the component is already there. An installe
 uses the npm inside its bundle; an npm, pnpm, Bun or source install on Linux may use an `npm` on
 `PATH`. PanCode never downloads Node or npm for this, so without one the command fails and
 names `PANCODE_CLAUDE_SDK_DIR` as the other way in.
+
+### SDK components configured connections need
+
+`pancode upgrade --post-install`, which every installer runs unless
+`--no-post-install` is passed, and `pancode upgrade` restore the separate SDK
+components that configured connections use: `copilot-sdk` for a `copilot-sdk`
+connection and `claude-sdk` for a `claude-sdk` connection, the chat route's first
+([runtime-components.ts](../../src/domains/install/runtime-components.ts)). An
+`upgrade` that finds PanCode already current still restores them, and when it
+restored one or still lacks one it leaves `Nothing to do.` out of its
+`Already on <version>` line. A missing component prints
+`Restoring <id> component (needed by connection <connection>)...`, and a broken
+one is reinstalled from clean staging. A download that fails warns
+`Could not restore <id> (needed by connection <connection>): <reason>. Run: pancode programs install <id>`
+and leaves the install in place. A `PANCODE_CLAUDE_SDK_DIR` prefix without the
+SDK is never written: PanCode warns and names its administrator or the command.
+`upgrade --dry-run` names what it would restore.
+
+A component that is still missing then shows in three places. The installers'
+closing next steps name every configured connection whose component is missing
+or broken, with its command. `pancode doctor` reports it on the `chat` row and
+the `connection <id>` row, and probes nothing for that connection. A bare
+`pancode` whose chat route needs it exits 2 with the command
+([Chat route detection](configuration-and-connections.md#chat-route-detection)).
 
 ### Desktop app offer (Linux and WSL)
 
@@ -680,7 +706,9 @@ directory, a recorded version pin, and `--no-post-install`, because `upgrade`
 runs the post-install checks itself through the new entry. The installer keeps
 the recorded background-update choice. `upgrade` does not pass
 `--include-claude-sdk`, and an SDK component already provisioned stays in place; see
-[Lean install](#lean-install-the-claude-agent-sdk).
+[Lean install](#lean-install-the-claude-agent-sdk). The post-install checks then
+restore any SDK component a configured connection uses
+([SDK components configured connections need](#sdk-components-configured-connections-need)).
 
 A bare `upgrade` honors a version pin from an exact installer `--version` or a
 `--bundle` file. An explicit `pancode upgrade --channel latest|beta`

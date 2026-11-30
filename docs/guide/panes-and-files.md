@@ -42,7 +42,7 @@ closes its docks and leaves utility panes open:
   Interoperability](interop.md).
 - **The workers dock.** `Alt+W` opens or shows the workers dashboard in a dock to the right of the session and leaves the keyboard in PanCode. The dashboard lists a card for every live run and for the newest 24 finished runs. When the session pane is too narrow for the dock, or the pane host refuses the split, `Alt+W` opens the Fleet Runs board instead and says why. The dashboard, its keys and the per-run
   takeover are documented with the fleet in [Fleet Dispatch](fleet-dispatch.md). This page covers the utility panes and the dock contract below.
-- **The board dock.** `Alt+K` or `/board` opens the board to the right of the session: the analysis views that show what a turn produced and what a project's checks say, cycled with `Tab` inside the pane. It shares the right-hand column with the workers dock. See [The board dock](#the-board-dock).
+- **The board dock.** `Alt+K` or `/board` opens the board to the right of the session: the analysis views that show what a turn produced, cycled with `Tab` inside the pane. It shares the right-hand column with the workers dock. See [The board dock](#the-board-dock).
 - **Extension panes.** An installed extension can run its own program in a pane in the `extension` dock slot below the session. The [music pack](../../hub/packs/extensions/music/README.md) uses it for focus radio.
 - **Status and toasts.** In guest mode PanCode reports session state on the hosting pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A finished dispatch can raise a herdr toast per `interface.panes.notifications`, and a failed run also leaves a transcript notice.
 
@@ -309,7 +309,7 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 
 ## The board dock
 
-The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. Three views are PanCode's own: Data (the datasets the session read, wrote or queried, with their shape and grain), Chart (the figures its turns produced) and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. Each view is a [`pancode.board.view/v1`](../architecture/board-views.md) document.
+The board is one pane to the right of the session that shows views: titled documents of status rows, key and value rows, tables, image references and text. It has three views: Data (the datasets the session read, wrote or queried, with their shape and grain), Chart (the figures its turns produced) and Experiment (the project's model runs against their baselines), built from the [board facts](analytics.md#board-facts) PanCode records and analysis code writes. Each view is a [`pancode.board.view/v1`](../architecture/board-views.md) document.
 
 | Surface | What it does |
 | --- | --- |
