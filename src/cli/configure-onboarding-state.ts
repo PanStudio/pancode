@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
-import type { Candidate } from "../domains/install/setup-status.js";
+import type { RuntimeComponentId } from "../domains/install/components.js";
 import type { ProviderSupportEntry } from "../domains/providers/index.js";
 import { buildProviderSupportEntry, listProviderSupportEntries } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -13,7 +13,7 @@ import type { WireModelInventory } from "./configure-connection.js";
 import { buildDescriptor, connectionApiKeyRef } from "./configure-connection.js";
 import type { ConfigureWizardHost } from "./configure-host.js";
 import type { ConfigureCategory } from "./configure-layout.js";
-import type { DetectedChatRoute } from "./detect-chat-routes.js";
+import type { DetectedChatRoute, OnboardingOfferedRoute } from "./detect-chat-routes.js";
 import type { InstallPresenter } from "./install-presenter.js";
 
 export interface OnboardingStreams {
@@ -32,8 +32,14 @@ export type CredentialSource = "env" | "stored" | "keep" | "skip" | "oauth-conne
 export interface Answers {
 	mode: "first" | "add" | "edit";
 	/** Routes PanCode found before the first question, best first; only the first-run flow offers them. */
-	offered: ReadonlyArray<OfferedRoute>;
+	offered: OfferedRoute[];
 	detectedChatRoute?: DetectedChatRoute | undefined;
+	/** Vendor CLI executable resolved on PATH when the route came from CLI detection. */
+	detectedBinary?: string | undefined;
+	/** Subscription tier detected from non-secret vendor CLI metadata, when available. */
+	detectedTier?: string | undefined;
+	/** Separate SDK component that needs one-confirm install before connecting. */
+	needsComponent?: RuntimeComponentId | undefined;
 	/** The first-run flow's "What do you have?" answer. */
 	have?: Have | undefined;
 	/** The key screen supplied the credential, so the credential screens are not asked. */
@@ -91,11 +97,8 @@ export type StepOutcome =
 
 export type Have = "key" | "subscription" | "server" | "file" | "list";
 
-/** A route `collectSetupCandidates` found, with the runtime it runs on. */
-export interface OfferedRoute extends DetectedChatRoute {
-	kind: Candidate<ConnectionDescriptor>["source"];
-	owner?: string;
-}
+/** A route or ACP peer `collectOnboardingRoutes` found for screen one. */
+export type OfferedRoute = OnboardingOfferedRoute;
 
 /** `configure` and Add a connection with no preset runtime: both open on what the user has (first run also on what PanCode found). */
 export function asksWhatTheyHave(answers: Answers): boolean {
@@ -221,6 +224,38 @@ export function draftDescriptor(
 
 /** Rows of the first-run list, saying where each route came from in the user's words. */
 export function offeredRow(route: OfferedRoute): { label: string; hint: string } {
+	if (route.kind === "acp-peer") {
+		const label = route.accountLabel
+			? `Antigravity CLI (agy, ${route.accountLabel}), ACP peer only`
+			: "Antigravity CLI (agy), ACP peer only";
+		return { label, hint: "delegation only, never Panos or fleet" };
+	}
+	if (route.needsComponent === "copilot-sdk") {
+		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
+		const label = accountMatch
+			? `GitHub Copilot CLI (${accountMatch[1]}), install Copilot SDK`
+			: "GitHub Copilot CLI found, install Copilot SDK";
+		return { label, hint: "installs copilot-sdk component and connects in one step" };
+	}
+	if (route.needsComponent === "claude-sdk") {
+		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
+		const label = accountMatch
+			? `Claude CLI (${accountMatch[1]}), install Claude SDK`
+			: "Claude CLI found, install Claude SDK";
+		return { label, hint: "worker runtime; installs claude-sdk component and connects" };
+	}
+	if (route.runtime.id === "claude-sdk" && route.detectedBinary) {
+		return {
+			label: `Claude Agent SDK, ${route.source}`,
+			hint: route.model ? `worker runtime, model ${route.model}` : "worker runtime",
+		};
+	}
+	if (route.runtime.id === "codex-cli" && route.detectedBinary) {
+		return {
+			label: `Codex CLI, ${route.source}`,
+			hint: "unmediated worker runtime, trusted by default",
+		};
+	}
 	const name = route.runtime.displayName;
 	const label =
 		route.kind === "env-key"
@@ -244,6 +279,9 @@ export function offeredRow(route: OfferedRoute): { label: string; hint: string }
 /** Forget every connection answer, for a first-run choice that starts a different path. */
 export function clearConnection(answers: Answers): void {
 	answers.detectedChatRoute = undefined;
+	answers.detectedBinary = undefined;
+	answers.detectedTier = undefined;
+	answers.needsComponent = undefined;
 	answers.category = undefined;
 	answers.runtime = undefined;
 	answers.connectionId = undefined;

@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
-import { readSettings } from "../core/config.js";
-import { ensureClaudeAgentSdk } from "../domains/install/claude-sdk-install.js";
+import { readSettings, updateSettings } from "../core/config.js";
+import { initializePancodeHome } from "../core/init.js";
+import {
+	CLAUDE_AGENT_SDK_PACKAGE,
+	CLAUDE_AGENT_SDK_VERSION,
+	ensureClaudeAgentSdk,
+} from "../domains/install/claude-sdk-install.js";
+import { COPILOT_SDK_PACKAGE, COPILOT_SDK_VERSION } from "../domains/install/copilot-sdk-install.js";
+import { inspectRuntimeComponent } from "../domains/install/index.js";
 import { authStoragePath } from "../domains/providers/auth/index.js";
+import { prepareClaudeSdk } from "../domains/providers/claude-setup.js";
 import { prepareCopilotSdk } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
@@ -19,8 +27,10 @@ import {
 	offeredUrlFor,
 	PROTOCOL_COMPAT_RUNTIME_IDS,
 	plainConnectionProblem,
+	preferredModelFor,
 	probeReadings,
 	requiredUrlGuidance,
+	resolveSupportedWireModels,
 	runtimeProbe,
 	runtimesForCategory,
 } from "./configure-connection.js";
@@ -49,58 +59,145 @@ import { shortenPath } from "./install-presenter.js";
 import { inferKeyProvider } from "./key-prefix.js";
 import { credentialFileProtection } from "./shared.js";
 
+/** Register a detected Antigravity CLI as an ACP delegation peer only, never Panos or fleet. */
+async function confirmAntigravityPeer(
+	wizard: Wizard,
+	route: Extract<OfferedRoute, { kind: "acp-peer" }>,
+): Promise<"registered" | "back" | "quit"> {
+	const command = [route.acpEntry.command, ...route.acpEntry.args].join(" ");
+	const result = await wizard.select<"register" | "back">({
+		heading: [
+			"",
+			chalk.bold("Register Antigravity as an ACP delegation peer"),
+			route.accountLabel
+				? `Antigravity CLI (agy) was found (${route.accountLabel}).`
+				: "Antigravity CLI (agy) was found on this machine.",
+			"Antigravity is an ACP peer for delegation only, never Panos chat or fleet, until third-party harness access opens.",
+			`Command: ${command}`,
+		],
+		choices: [
+			{
+				value: "register",
+				label: "Register ACP peer",
+				hint: "adds antigravity to integrations.externalAgents.entries",
+			},
+			{ value: "back", label: "Not now", hint: "return without registering" },
+		],
+		initialIndex: 0,
+		railPrefix: wizard.rail,
+		backLabel: "back",
+		clearOnExit: true,
+		input: wizard.input,
+		output: wizard.output,
+	});
+	if (result.kind === "quit") return "quit";
+	if (result.kind === "back" || result.value === "back") return "back";
+	initializePancodeHome();
+	updateSettings((draft) => {
+		if (!draft.integrations.externalAgents.entries.some((entry) => entry.id === route.acpEntry.id)) {
+			draft.integrations.externalAgents.entries.push(structuredClone(route.acpEntry));
+		}
+	});
+	wizard.presenter.completedStep("registered Antigravity as an ACP delegation peer (`/run antigravity <task>`)");
+	wizard.answer("ACP peer", "antigravity (delegation only)");
+	return "registered";
+}
+
 /** Screen 1 when PanCode found something: each route it found, best first, and a way out to the rest. */
 export const OFFERED_STEP: Step = {
 	id: "offered",
 	applies: (answers) => asksWhatTheyHave(answers) && answers.offered.length > 0,
 	run: async (wizard, answers) => {
-		const chosen = answers.detectedChatRoute;
-		const previous = chosen ? answers.offered.findIndex((route) => route.connection === chosen.connection) : -1;
-		const result = await wizard.select<OfferedRoute | "other">({
-			heading: ["", chalk.bold("PanCode found a way to reach a model:")],
-			choices: [
-				...answers.offered.map((route) => ({ value: route, ...offeredRow(route) })),
-				{ value: "other" as const, label: "Set up something else", hint: "an API key, a subscription, or a server" },
-			],
-			// The row says where the route came from in full; the hint is only the model.
-			maxLabelWidth: 56,
-			initialIndex: previous >= 0 ? previous : answers.detectedChatRoute || answers.have ? answers.offered.length : 0,
-			railPrefix: wizard.rail,
-			backLabel: "cancel",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-		if (result.kind === "quit") return "quit";
-		if (result.kind === "back") return "back";
-		if (result.value === "other") {
-			if (answers.detectedChatRoute) clearConnection(answers);
-			return "next";
+		for (;;) {
+			if (answers.offered.length === 0) return "next";
+			const chosen = answers.detectedChatRoute;
+			const previous = chosen
+				? answers.offered.findIndex((route) => route.kind !== "acp-peer" && route.connection === chosen.connection)
+				: -1;
+			const result = await wizard.select<OfferedRoute | "other">({
+				heading: ["", chalk.bold("PanCode found a way to reach a model:")],
+				choices: [
+					...answers.offered.map((route) => ({ value: route, ...offeredRow(route) })),
+					{ value: "other" as const, label: "Set up something else", hint: "an API key, a subscription, or a server" },
+				],
+				// The row says where the route came from in full; the hint is only the model or role.
+				maxLabelWidth: 56,
+				initialIndex: previous >= 0 ? previous : answers.detectedChatRoute || answers.have ? answers.offered.length : 0,
+				railPrefix: wizard.rail,
+				backLabel: "cancel",
+				clearOnExit: true,
+				input: wizard.input,
+				output: wizard.output,
+			});
+			if (result.kind === "quit") return "quit";
+			if (result.kind === "back") return "back";
+			if (result.value === "other") {
+				if (answers.detectedChatRoute) clearConnection(answers);
+				return "next";
+			}
+			const route = result.value;
+			if (route.kind === "acp-peer") {
+				const peerOutcome = await confirmAntigravityPeer(wizard, route);
+				if (peerOutcome === "quit") return "quit";
+				if (peerOutcome === "registered") {
+					answers.offered = answers.offered.filter((entry) => entry !== route);
+					if (answers.offered.length === 0) return "next";
+				}
+				continue;
+			}
+			clearConnection(answers);
+			answers.have = undefined;
+			answers.detectedChatRoute = route;
+			answers.detectedBinary = route.detectedBinary;
+			answers.detectedTier = route.detectedTier;
+			answers.needsComponent = route.needsComponent;
+			answers.runtime = route.runtime;
+			answers.connectionId = route.connection.id;
+			answers.url = route.connection.url;
+			answers.model = route.model;
+			answers.apiKeyEnv = route.connection.auth?.apiKeyEnvVar;
+			answers.credential = answers.apiKeyEnv ? "env" : route.connection.auth?.apiKeyRef ? "keep" : undefined;
+			answers.contextWindow = route.connection.capabilities?.contextWindow;
+			answers.inventory =
+				route.detectedModels && route.detectedModels.length > 0
+					? { models: [...route.detectedModels], source: "probe" }
+					: {
+							models: route.model ? [route.model] : [],
+							source: route.kind === "local-server" ? "probe" : "catalog",
+						};
+			// A detected Copilot or Claude CLI route installs its SDK component (with one confirm) and connects now.
+			if (route.runtime.id === "copilot-sdk") {
+				const ready = await runCopilotStep(wizard, prepareCopilotSdk, { answers, fromDetected: true });
+				if (ready === "back") {
+					clearConnection(answers);
+					continue;
+				}
+				if (ready !== "next") return ready;
+				if (route.needsComponent === "copilot-sdk" || !route.detectedModels?.length) {
+					const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
+					if (live.models.length > 0) {
+						answers.inventory = live;
+						answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
+					}
+				}
+			} else if (route.runtime.id === "claude-sdk") {
+				const ready = await runClaudeSdkStep(wizard, prepareClaudeSdk, { answers });
+				if (ready === "back") {
+					clearConnection(answers);
+					continue;
+				}
+				if (ready !== "next") return ready;
+				const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
+				if (live.models.length > 0) {
+					answers.inventory = live;
+					answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
+				}
+			}
+			wizard.answer("Using", offeredRow(route).label);
+			// Detection read only the model list; the window the server publishes comes from the probe a typed address gets.
+			if (route.kind === "local-server") await readModelCapabilities(answers, route.runtime);
+			return "detected";
 		}
-		const route = result.value;
-		clearConnection(answers);
-		answers.have = undefined;
-		answers.detectedChatRoute = route;
-		answers.runtime = route.runtime;
-		answers.connectionId = route.connection.id;
-		answers.url = route.connection.url;
-		answers.model = route.model;
-		answers.apiKeyEnv = route.connection.auth?.apiKeyEnvVar;
-		answers.credential = answers.apiKeyEnv ? "env" : route.connection.auth?.apiKeyRef ? "keep" : undefined;
-		answers.contextWindow = route.connection.capabilities?.contextWindow;
-		answers.inventory = {
-			models: route.model ? [route.model] : [],
-			source: route.kind === "local-server" ? "probe" : "catalog",
-		};
-		wizard.answer("Using", offeredRow(route).label);
-		// Detection read only the model list; the window the server publishes comes from the probe a typed address gets.
-		if (route.kind === "local-server") await readModelCapabilities(answers, route.runtime);
-		// A detected Copilot login is re-read here, so the line naming the account it uses is shown.
-		if (route.runtime.id === "copilot-sdk") {
-			const ready = await COPILOT_STEP.run(wizard, answers);
-			if (ready !== "next") return ready;
-		}
-		return "detected";
 	},
 };
 
@@ -404,42 +501,103 @@ export const RUNTIME_STEP: Step = {
 	},
 };
 
+/** One-confirm Claude SDK component install and connect for both terminal and hosted (GUI) wizards. */
+export async function runClaudeSdkStep(
+	wizard: Wizard,
+	prepare: typeof prepareClaudeSdk = prepareClaudeSdk,
+	options: {
+		answers?: Answers;
+		inspectComponent?: typeof inspectRuntimeComponent;
+		ensureSdk?: typeof ensureClaudeAgentSdk;
+	} = {},
+): Promise<StepOutcome> {
+	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
+	if (inspect("claude-sdk").state !== "installed") {
+		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("claude"));
+		const confirm = await wizard.select<boolean>({
+			heading: [
+				"",
+				chalk.bold("Install Claude SDK component and connect"),
+				cliFound
+					? "Claude CLI was found on this machine."
+					: "The claude-sdk runtime needs the official Claude Agent SDK component.",
+				`Install ${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION} as a separate PanCode component and connect your existing Claude login?`,
+			],
+			choices: [
+				{ value: true, label: "Install and connect", hint: "installs the PanCode component and connects Claude SDK" },
+				{ value: false, label: "Not now", hint: "go back without installing" },
+			],
+			initialIndex: 0,
+			railPrefix: wizard.rail,
+			backLabel: "back",
+			clearOnExit: true,
+			input: wizard.input,
+			output: wizard.output,
+		});
+		if (confirm.kind === "quit") return "quit";
+		if (confirm.kind === "back" || !confirm.value) return "back";
+		wizard.presenter.step("Installing the Claude SDK component and connecting...");
+		wizard.host?.waiting?.("Installing the Claude SDK component and connecting…");
+	}
+	const print = (text: string) => wizard.output.write(`${text}\n`);
+	const ready = await prepare({
+		confirm: async () => true,
+		ensureSdk: options.ensureSdk ?? ensureClaudeAgentSdk,
+		print,
+	});
+	if (ready.ok) return "next";
+	wizard.presenter.fail(ready.message);
+	return "cancel";
+}
+
 export const SDK_STEP: Step = {
 	id: "claude-sdk",
 	applies: (answers) => answers.runtime?.id === "claude-sdk",
-	run: async (wizard) => {
-		try {
-			await ensureClaudeAgentSdk({
-				confirm: async (question) => {
-					const result = await wizard.select<boolean>({
-						heading: ["", question],
-						choices: [
-							{ value: true, label: "Install now" },
-							{ value: false, label: "Not now" },
-						],
-						initialIndex: 1,
-						railPrefix: wizard.rail,
-						backLabel: "back",
-						clearOnExit: true,
-						input: wizard.input,
-						output: wizard.output,
-					});
-					return result.kind === "selected" && result.value;
-				},
-			});
-			return "next";
-		} catch (error) {
-			wizard.presenter.fail(error instanceof Error ? error.message : String(error));
-			return "cancel";
-		}
-	},
+	run: (wizard, answers) => runClaudeSdkStep(wizard, prepareClaudeSdk, { answers }),
 };
 
-/** Copilot sign-in and SDK preparation for both terminal and hosted (GUI) wizards. */
+/** Copilot sign-in and one-confirm SDK component install for both terminal and hosted (GUI) wizards. */
 export async function runCopilotStep(
 	wizard: Wizard,
 	prepare: typeof prepareCopilotSdk = prepareCopilotSdk,
+	options: {
+		answers?: Answers;
+		fromDetected?: boolean;
+		inspectComponent?: typeof inspectRuntimeComponent;
+	} = {},
 ): Promise<StepOutcome> {
+	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
+	if (inspect("copilot-sdk").state !== "installed") {
+		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("copilot"));
+		const confirm = await wizard.select<boolean>({
+			heading: [
+				"",
+				chalk.bold("Install Copilot SDK component and connect"),
+				cliFound
+					? "GitHub Copilot CLI was found on this machine."
+					: "The copilot-sdk runtime needs the official GitHub Copilot SDK component.",
+				`Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 180 MB) as a separate PanCode component and connect your existing Copilot login?`,
+			],
+			choices: [
+				{
+					value: true,
+					label: "Install and connect",
+					hint: "installs the PanCode component and connects your Copilot login",
+				},
+				{ value: false, label: "Not now", hint: "go back without installing" },
+			],
+			initialIndex: 0,
+			railPrefix: wizard.rail,
+			backLabel: "back",
+			clearOnExit: true,
+			input: wizard.input,
+			output: wizard.output,
+		});
+		if (confirm.kind === "quit") return "quit";
+		if (confirm.kind === "back" || !confirm.value) return "back";
+		wizard.presenter.step("Installing the Copilot SDK component and connecting...");
+		wizard.host?.waiting?.("Installing the Copilot SDK component and connecting…");
+	}
 	let aborted: "back" | "quit" | null = null;
 	const choose = async <T>(
 		heading: string[],
@@ -501,12 +659,12 @@ export async function runCopilotStep(
 		aborted = null;
 		let hostedRetried = false;
 		const ready = await prepare({
-			confirm: (question) => ask(question),
-			// A terminal runs the official sign-in in place; a hosted wizard (the GUI) guides the operator
-			// through signing in from a terminal and re-checks without cancelling setup.
+			confirm: async () => true,
+			// Screen-one detected routes never start a login or OAuth flow; a hosted wizard only asks the operator
+			// to run the official CLI login in their own terminal and re-check.
 			...(wizard.host
 				? { signIn: async () => (hostedRetried = await hostedSignIn()) }
-				: wizard.input.isTTY
+				: !options.fromDetected && wizard.input.isTTY
 					? { signIn: () => offerCopilotSignIn({ confirm: (q) => ask(q, true), print }) }
 					: {}),
 			print,
@@ -527,7 +685,7 @@ export async function runCopilotStep(
 export const COPILOT_STEP: Step = {
 	id: "copilot-sdk",
 	applies: (answers) => answers.runtime?.id === "copilot-sdk",
-	run: (wizard) => runCopilotStep(wizard),
+	run: (wizard, answers) => runCopilotStep(wizard, prepareCopilotSdk, { answers }),
 };
 
 export const URL_STEP: Step = {
@@ -545,7 +703,11 @@ export const URL_STEP: Step = {
 		const local = supportFor(runtime).group === "local-http";
 		const required = runtime.requiredUrl;
 		const offered = serverPath ? undefined : offeredUrlFor(runtime);
-		const found = serverPath ? answers.offered.filter((route) => route.kind === "local-server") : [];
+		const found = serverPath
+			? answers.offered.filter(
+					(route): route is Exclude<OfferedRoute, { kind: "acp-peer" }> => route.kind === "local-server",
+				)
+			: [];
 		const recheck = answers.recheckUrl === true && !wizard.goingBack && answers.url !== undefined;
 		answers.recheckUrl = undefined;
 		const result: Awaited<ReturnType<Wizard["text"]>> = recheck

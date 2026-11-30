@@ -232,20 +232,8 @@ export async function runOnboardingWizard(
 		const settings = readSettings();
 		const { classifyDefaultConnection } = await import("./default-connection.js");
 		if (classifyDefaultConnection(settings).kind !== "usable") {
-			const { collectSetupCandidates } = await import("./detect-chat-routes.js");
-			const registry = getRuntimeRegistry();
-			for (const candidate of await collectSetupCandidates(settings)) {
-				const runtime = registry.get(candidate.connection.runtime);
-				if (!runtime) continue;
-				offered.push({
-					kind: candidate.source,
-					source: candidate.label,
-					runtime,
-					connection: candidate.connection,
-					...(candidate.model !== undefined ? { model: candidate.model } : {}),
-					...(candidate.owner !== undefined ? { owner: candidate.owner } : {}),
-				});
-			}
+			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
+			offered.push(...(await collectOnboardingRoutes(settings)));
 		}
 	}
 	const answers: Answers = {

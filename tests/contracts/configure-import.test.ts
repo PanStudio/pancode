@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { runBrowserConfigure } from "../../src/cli/configure-browser.js";
 import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
-import { runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
+import { OFFERED_STEP, runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
 import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
-import type { Wizard } from "../../src/cli/configure-onboarding-state.js";
+import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.js";
 import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
@@ -313,4 +313,112 @@ test("hosted Copilot step offers sign-in retry and provider back navigation inst
 		return { ok: false, message: "GitHub Copilot is not signed in." };
 	});
 	assert.equal(backOutcome, "back");
+});
+
+test("SDK components use one-confirm install and connect in CLI and GUI wizard, returning back when declined", async (t) => {
+	const home = await isolatePancodeEnv("pancode-onboard-sdk-confirm-");
+	t.after(() => home.restore());
+	initializePancodeHome();
+	registerBuiltinRuntimes(getRuntimeRegistry());
+
+	const missing = (id: "copilot-sdk" | "claude-sdk") => ({
+		id,
+		state: "missing" as const,
+		command: `pancode programs install ${id}`,
+	});
+
+	// Copilot: decline ("Not now" = index 1) installs nothing and returns back.
+	let copilotPrepared = 0;
+	const copilotDecline = fakeWizard([1]);
+	assert.equal(
+		await runCopilotStep(
+			copilotDecline.wizard,
+			async () => {
+				copilotPrepared += 1;
+				return { ok: true, account: { login: "octo", host: "https://github.com" } };
+			},
+			{ inspectComponent: missing },
+		),
+		"back",
+	);
+	assert.equal(copilotPrepared, 0);
+	assert.equal(copilotDecline.prompts.length, 1);
+	assert.ok(
+		copilotDecline.prompts[0]?.heading.some((line) => line.includes("Install Copilot SDK component and connect")),
+	);
+
+	// Copilot: confirm ("Install and connect" = index 0) runs install + connect in one step with confirm=true.
+	let copilotConfirmAnswered: boolean | undefined;
+	const copilotAccept = fakeWizard([0]);
+	assert.equal(
+		await runCopilotStep(
+			copilotAccept.wizard,
+			async (io) => {
+				copilotConfirmAnswered = await io.confirm?.("ignored duplicate prompt");
+				return { ok: true, account: { login: "octo", host: "https://github.com" } };
+			},
+			{ inspectComponent: missing },
+		),
+		"next",
+	);
+	assert.equal(copilotConfirmAnswered, true);
+	assert.equal(copilotAccept.prompts.length, 1);
+
+	// Claude: confirm ("Install and connect" = index 0) installs through ensureSdk in one confirm; decline returns back.
+	let claudeEnsured = 0;
+	const claudeDecline = fakeWizard([1]);
+	assert.equal(
+		await runClaudeSdkStep(claudeDecline.wizard, undefined, {
+			inspectComponent: missing,
+			ensureSdk: async () => {
+				claudeEnsured += 1;
+			},
+		}),
+		"back",
+	);
+	assert.equal(claudeEnsured, 0);
+
+	const claudeAccept = fakeWizard([0]);
+	assert.equal(
+		await runClaudeSdkStep(claudeAccept.wizard, undefined, {
+			inspectComponent: missing,
+			ensureSdk: async (opts) => {
+				claudeEnsured += 1;
+				assert.equal(await opts?.confirm?.("ignored duplicate prompt"), true);
+			},
+		}),
+		"next",
+	);
+	assert.equal(claudeEnsured, 1);
+	assert.equal(claudeAccept.prompts.length, 1);
+	assert.ok(claudeAccept.prompts[0]?.heading.some((line) => line.includes("Install Claude SDK component and connect")));
+
+	// Antigravity on screen one registers ACP peer only, never Panos chat or fleet.
+	const agyWizard = fakeWizard([0, 0]);
+	const answers: Answers = {
+		mode: "first",
+		offered: [
+			{
+				kind: "acp-peer",
+				peerId: "antigravity",
+				source: "agy CLI login (dev@example.test)",
+				binary: "/usr/bin/agy",
+				accountLabel: "dev@example.test",
+				acpEntry: {
+					id: "antigravity",
+					command: "agy",
+					args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
+				},
+			},
+		],
+	};
+	assert.equal(await OFFERED_STEP.run(agyWizard.wizard, answers), "next");
+	const saved = readSettings();
+	assert.equal(saved.chat.connection, null);
+	assert.equal(saved.fleet.default.connection, null);
+	assert.equal(saved.connections.length, 0);
+	assert.equal(
+		saved.integrations.externalAgents.entries.some((entry) => entry.id === "antigravity"),
+		true,
+	);
 });

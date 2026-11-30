@@ -57,6 +57,10 @@ export async function runBrowserConfigure(
 			pending = undefined;
 			send({ kind: "working" });
 		},
+		waiting: (label) => {
+			if (label) send({ kind: "message", text: clean(label) });
+			send({ kind: "working" });
+		},
 		clearMessages: () => send({ kind: "clear" }),
 		report: (text) => {
 			const value = instructions(text);
