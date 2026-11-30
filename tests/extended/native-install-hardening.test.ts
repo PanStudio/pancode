@@ -417,20 +417,12 @@ test("prune keeps versions named by macOS LaunchAgent, PanCode.app and Windows S
 		"AppData/Roaming/Microsoft/Windows/Start Menu/Programs/PanCode.lnk",
 		Buffer.concat([Buffer.from([0x4c]), Buffer.from(`${winLnkVer}/node.exe`, "utf16le")]),
 	);
-	for (const [name, value] of [
-		["HOME", fakeHome],
-		["APPDATA", join(fakeHome, "AppData/Roaming")],
-		["PANCODE_STATE_DIR", join(f.root, "home", "state")],
-		["XDG_CONFIG_HOME", join(fakeHome, ".config")],
-		["XDG_DATA_HOME", join(fakeHome, ".local/share")],
-	] as const) {
-		const saved = process.env[name];
-		process.env[name] = value;
-		t.after(() => {
-			if (saved === undefined) delete process.env[name];
-			else process.env[name] = saved;
-		});
-	}
+	f.isolateEnv({
+		HOME: fakeHome,
+		APPDATA: join(fakeHome, "AppData/Roaming"),
+		XDG_CONFIG_HOME: join(fakeHome, ".config"),
+		XDG_DATA_HOME: join(fakeHome, ".local/share"),
+	});
 	const result = lifecycle.prune(f.root, { inventory: () => ({ complete: true, texts: [] }) });
 	for (const kept of [macPlistVer, macAppVer, winLnkVer]) assert.equal(existsSync(kept), true);
 	assert.equal(existsSync(unused), false, "unreferenced version is pruned");
