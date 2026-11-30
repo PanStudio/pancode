@@ -200,7 +200,8 @@ export function createShellEgress(
 			const settings = deps.sandboxEgress?.();
 			if (settings === undefined || settings.main.mode === "open") return policy;
 			if (settings.main.mode === "off") return { ...policy, network: false };
-			const presetPacks = installedEgressPresetPacks(policy.writableRoots[0] ?? process.cwd());
+			const workspace = policy.readOnly === true ? process.cwd() : (policy.writableRoots[0] ?? process.cwd());
+			const presetPacks = installedEgressPresetPacks(workspace);
 			return {
 				...policy,
 				egress: {

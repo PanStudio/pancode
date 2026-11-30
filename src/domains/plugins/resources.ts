@@ -104,7 +104,6 @@ export function committedPluginSnapshot(cwd = process.cwd()): PluginSnapshot | u
 export function reloadPluginResources(cwd = process.cwd()): PluginSnapshot {
 	const key = keyFor(cwd);
 	const next = outsidePluginDiscoveryPass(() => buildPluginSnapshot(cwd, ++generation));
-	snapshots.delete(key);
 	snapshots.set(key, next);
 	return next;
 }
@@ -114,11 +113,11 @@ export function clearPluginSnapshots(): void {
 }
 
 provideEgressPresetPacks((cwd) => {
-	const snapshot = cwd !== undefined ? committedPluginSnapshot(cwd) : [...snapshots.values()].at(-1);
+	const snapshot = committedPluginSnapshot(cwd);
 	if (snapshot === undefined) return undefined;
 	const byPreset: Partial<Record<EgressPresetName, string[]>> = {};
 	for (const pack of snapshot.packages) {
-		if (!pack.valid || !pack.compatible || !pack.enabled) continue;
+		if (!pack.loadable) continue;
 		const declared = pack.manifest?.pancode.egressPresets;
 		if (!declared?.length) continue;
 		const ref = `${pack.kind ?? "plugin"}:${pack.id}`;

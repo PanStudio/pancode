@@ -12,6 +12,7 @@ import { readSettings, updateSettings } from "../../src/core/config.js";
 import { readLifecycleReceipts } from "../../src/core/hub-receipts.js";
 import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
 import { egressResultNote } from "../../src/core/sandbox/egress/bridge.js";
+import { installedEgressPresetPacks } from "../../src/core/sandbox/egress/policy.js";
 import { EGRESS_UNGRANTED } from "../../src/core/sandbox/egress/setup.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionBaseDir, listInstalledExtensions } from "../../src/domains/extensions/index.js";
@@ -920,18 +921,36 @@ describe("The hub lifecycle plans", () => {
 		deepStrictEqual(readSettings().safety.egress.main.presets, []);
 		equal(readPluginInstallRecord("analytics-egress", { cwd: root, scope: "user" })?.egressPresetsAdded, undefined);
 
-		// Reloaded snapshot feeds the pack name into egress refusal notes for ungranted package index hosts.
+		// Reloaded snapshot feeds the pack name into main-session refusal notes without leaking to callers without presetPacks (such as workers).
 		reloadPluginResources(root);
 		try {
+			const presetPacks = installedEgressPresetPacks(root);
+			const receipts = [
+				{
+					host: "pypi.org",
+					port: 443,
+					decision: "denied" as const,
+					reason: EGRESS_UNGRANTED,
+					code: "ungranted" as const,
+					count: 1,
+				},
+			];
 			const refusalNote = egressResultNote({
-				receipts: [
-					{ host: "pypi.org", port: 443, decision: "denied", reason: EGRESS_UNGRANTED, code: "ungranted", count: 1 },
-				],
+				receipts,
 				listeningPorts: [],
 				setupFailed: false,
 				denyHint: "grant it in safety.egress.main.presets",
+				...(presetPacks !== undefined ? { presetPacks } : {}),
 			});
 			match(refusalNote ?? "", /preset "pypi" \(declared by plugin:analytics-egress\) grants it/u);
+			const workerNote = egressResultNote({
+				receipts,
+				listeningPorts: [],
+				setupFailed: false,
+				denyHint: "the operator grants it in safety.egress.workers.allow or presets",
+			});
+			ok(!(workerNote ?? "").includes("analytics-egress"));
+			equal(installedEgressPresetPacks(path.join(root, "other-workspace")), undefined);
 		} finally {
 			clearPluginSnapshots();
 		}

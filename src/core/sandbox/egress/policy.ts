@@ -47,7 +47,7 @@ export function egressPresetForOrigin(origin: EgressOrigin): EgressPresetName | 
 }
 
 export type EgressPresetPacks = Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
-type EgressPresetPacksProvider = (cwd?: string) => EgressPresetPacks | undefined;
+type EgressPresetPacksProvider = (cwd: string) => EgressPresetPacks | undefined;
 
 let presetPacksProvider: EgressPresetPacksProvider | undefined;
 
@@ -57,7 +57,7 @@ export function provideEgressPresetPacks(provider: EgressPresetPacksProvider | u
 }
 
 /** Installed packs declaring each egress preset for `cwd`, when the host has registered a reader. */
-export function installedEgressPresetPacks(cwd?: string): EgressPresetPacks | undefined {
+export function installedEgressPresetPacks(cwd: string): EgressPresetPacks | undefined {
 	return presetPacksProvider?.(cwd);
 }
 
@@ -78,9 +78,8 @@ export function egressRefusalHint(
 	}
 	const base = denyHint?.trim() ?? "";
 	if (presets.length === 0) return base;
-	const resolvedPacks = presetPacks ?? presetPacksProvider?.();
 	const describePreset = (preset: EgressPresetName): string => {
-		const packs = resolvedPacks?.[preset];
+		const packs = presetPacks?.[preset];
 		return packs !== undefined && packs.length > 0 ? `"${preset}" (declared by ${packs.join(", ")})` : `"${preset}"`;
 	};
 	const presetHint =
