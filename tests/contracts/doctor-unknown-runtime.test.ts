@@ -87,6 +87,30 @@ test("a session with no prompt-cache verdict is information, not a warning that 
 	ok(!withDoctorCommand(row).detail.includes("configure"), withDoctorCommand(row).detail);
 });
 
+test("doctor reports unmediated tool-call posture for claude-code and codex-cli including opt-out", async (t) => {
+	const home = await isolatePancodeEnv("pancode-doctor-unmediated-");
+	t.after(() => home.restore());
+	mkdirSync(join(home.dir, "config"), { recursive: true });
+	writeFileSync(
+		join(home.dir, "config", "settings.yaml"),
+		[
+			"version: 2",
+			"connections:",
+			"  - { id: cc, runtime: claude-code, defaultModel: sonnet }",
+			"  - { id: cx, runtime: codex-cli, defaultModel: codex-cli-default, trustedUnmediated: false }",
+		].join("\n"),
+	);
+	const rows = await runDoctorModelChecks();
+	const cc = rows.find((row) => row.name === "connection cc");
+	const cx = rows.find((row) => row.name === "connection cx");
+	ok(cc && cx, "doctor reports both unmediated connections");
+	match(cc.detail, /PanCode does not gate this CLI's tool calls; write workers are trusted by default/u);
+	match(
+		cx.detail,
+		/PanCode does not gate this CLI's tool calls; write workers are disabled \(trustedUnmediated: false\)/u,
+	);
+});
+
 test("an untrusted project settings file sends the operator to trust review, not to agents validate", async (t) => {
 	const home = await isolatePancodeEnv("pancode-doctor-untrusted-");
 	t.after(() => home.restore());

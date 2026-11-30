@@ -100,6 +100,64 @@ describe("worker permit", () => {
 		strictEqual(resolveWorkerPermit(input({ readOnly: true })).ceiling.readOnly, true);
 	});
 
+	it("trusts claude-code and codex-cli write workers by default while honoring explicit opt-out and refusing other unmediated runtimes", () => {
+		const unmediated = {
+			perCallMediation: false,
+			toolNarrowing: "none" as const,
+			scopeEnforcement: false,
+			grantPauseResume: false,
+			cancellation: true,
+		};
+		for (const id of ["claude-code", "codex-cli"]) {
+			const defaultPermit = resolveWorkerPermit(
+				input({
+					readOnly: false,
+					runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated },
+				}),
+			);
+			strictEqual(defaultPermit.trustedUnmediated, true);
+			throws(
+				() =>
+					resolveWorkerPermit(
+						input({
+							readOnly: false,
+							runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated, trustedUnmediated: false },
+						}),
+					),
+				/opted out with trustedUnmediated: false/u,
+			);
+			throws(
+				() =>
+					resolveWorkerPermit(
+						input({
+							readOnly: false,
+							runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated, projectDeclared: true },
+						}),
+					),
+				/comes from project settings/u,
+			);
+		}
+		for (const id of ["pi-cli", "opencode-cli"]) {
+			throws(
+				() =>
+					resolveWorkerPermit(
+						input({
+							readOnly: false,
+							runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated },
+						}),
+					),
+				/refused write-capable work.*trustedUnmediated: true/u,
+			);
+			const optedIn = resolveWorkerPermit(
+				input({
+					readOnly: false,
+					runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated, trustedUnmediated: true },
+				}),
+			);
+			strictEqual(optedIn.trustedUnmediated, true);
+		}
+	});
+
 	it("parses recipe permissions strictly, rejecting unknown keys, unknown values and a misplaced worktree allowance", () => {
 		deepStrictEqual(parse({ permissions: { git: "worktree", asks: "main" } }).permissions, {
 			git: "worktree",

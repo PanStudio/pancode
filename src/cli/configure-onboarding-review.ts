@@ -5,6 +5,7 @@ import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";
 import { authStoragePath } from "../domains/providers/auth/index.js";
+import { isOrchestratorEligibleRuntime, runtimeEnforcement } from "../domains/providers/index.js";
 import { observeHostCapacityFacts, resolveLocalConcurrency } from "../domains/scheduling/local-capacity.js";
 import type { ChatTestOutcome, SendChatTest } from "./chat-test.js";
 import { chatTestFix } from "./chat-test.js";
@@ -48,9 +49,12 @@ export const REVIEW_STEP: Step = {
 	id: "review",
 	applies: () => true,
 	run: async (wizard, answers) => {
+		const chatEligible = answers.runtime !== undefined && isOrchestratorEligibleRuntime(answers.runtime);
+		const sendTest = chatEligible ? wizard.sendTest : null;
+		const unmediated = answers.runtime !== undefined && !runtimeEnforcement(answers.runtime).perCallMediation;
 		// With the test request on, setup ends on the test; the review sits behind "Connection and machine details".
-		if (wizard.sendTest && !answers.reviewing) {
-			const tested = await testBeforeSave(wizard, answers, wizard.sendTest);
+		if (sendTest && !answers.reviewing) {
+			const tested = await testBeforeSave(wizard, answers, sendTest);
 			if (tested !== "details") return tested;
 			answers.reviewing = true;
 		}
@@ -66,11 +70,22 @@ export const REVIEW_STEP: Step = {
 					truncate(`Connection: ${answers.connectionId}`, wizard.host ? 36 : 70),
 					truncate(`Model: ${answers.model}`, wizard.host ? 36 : 70),
 					...verificationSummary(answers),
-					wizard.sendTest ? "Save sends one short test message first." : "No generation or quality/tool tests.",
+					...(unmediated
+						? [
+								answers.runtime?.id === "claude-code" || answers.runtime?.id === "codex-cli"
+									? "Unmediated CLI: PanCode does not gate this CLI's tool calls; write workers are trusted by default."
+									: "Unmediated CLI: PanCode does not gate this CLI's tool calls.",
+							]
+						: []),
+					sendTest ? "Save sends one short test message first." : "No generation or quality/tool tests.",
 					"GPU/VRAM and model fit not checked.",
 					// Local worker capacity only matters when this machine runs the models.
 					...(answers.url !== undefined && isLoopbackUrl(answers.url) ? [`Automatic local workers: ${capacity.limit}`] : []),
-					answers.mode === "first" ? "Save sets the chat and fleet model." : "Existing routes stay in place.",
+					answers.mode === "first"
+						? chatEligible
+							? "Save sets the chat and fleet model."
+							: "Save registers this worker connection for fleet dispatch."
+						: "Existing routes stay in place.",
 				],
 				choices: [
 					{ value: "save", label: "Save connection" },
@@ -87,8 +102,8 @@ export const REVIEW_STEP: Step = {
 			});
 			if (result.kind !== "selected") return result.kind;
 			if (result.value === "model") return "model";
-			if (result.value === "save" && wizard.sendTest) {
-				const tested = await testBeforeSave(wizard, answers, wizard.sendTest);
+			if (result.value === "save" && sendTest) {
+				const tested = await testBeforeSave(wizard, answers, sendTest);
 				if (tested === "details") continue;
 				return tested;
 			}

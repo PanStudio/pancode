@@ -287,7 +287,7 @@ export async function runDoctorModelChecks(
 		{ getRuntimeRegistry, closestRuntimeId },
 		{ registerBuiltinRuntimes },
 		{ loadPluginRuntimes },
-		{ listKnownModelsForRuntime, readConnectionModelSnapshot, runtimeListsModelsLive },
+		{ listKnownModelsForRuntime, readConnectionModelSnapshot, runtimeEnforcement, runtimeListsModelsLive },
 	] = await Promise.all([
 		import("../../providers/registry.js"),
 		import("../../providers/runtimes/builtins.js"),
@@ -388,6 +388,15 @@ export async function runDoctorModelChecks(
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
 			observations.set(connection.id, observation);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
+			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
+				? ""
+				: runtime.id === "claude-code" || runtime.id === "codex-cli"
+					? connection.trustedUnmediated === false
+						? " PanCode does not gate this CLI's tool calls; write workers are disabled (trustedUnmediated: false)."
+						: " PanCode does not gate this CLI's tool calls; write workers are trusted by default (set trustedUnmediated: false to opt out)."
+					: connection.trustedUnmediated === true
+						? " PanCode does not gate this CLI's tool calls (trustedUnmediated: true)."
+						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
 				projectKeyUnset !== null
 					? {
@@ -405,7 +414,7 @@ export async function runDoctorModelChecks(
 									runtime.kind !== "http" && typeof runtime.probe === "function"
 										? "standard doctor does not run this runtime’s subprocess check; endpoint reachability is not verified"
 										: `${runtime.id} exposes no passive endpoint check, so reachability is not verified until a request`
-								}. No generation was attempted.`,
+								}.${unmediatedDetail} No generation was attempted.`,
 							}
 						: observation.probe.ok
 							? {
