@@ -76,18 +76,18 @@ test("the panel model draws only valid documents, drills into datasets and pins 
 	assert.equal(refused.sections[0]?.kind === "status" && refused.sections[0].rows[0]?.state, "fail");
 	const table = boardTableView({
 		kind: "table",
-		columns: ["Lab", "Score"],
+		columns: ["Model", "Score"],
 		rows: [
-			["L1", 9],
+			["M1", 9],
 			["Total", 9],
 		],
 		highlight: 0,
-		open: ["l1", null],
+		open: ["m1", null],
 	});
 	assert.deepEqual(
 		table.rows.map((row) => [row.open, row.highlighted]),
 		[
-			["l1", true],
+			["m1", true],
 			[undefined, false],
 		],
 	);
@@ -95,7 +95,7 @@ test("the panel model draws only valid documents, drills into datasets and pins 
 	assert.equal(boardDatasetWord("data", "d3d9bcd2da0"), "d3d9bcd2da0");
 	assert.equal(boardDatasetWord("data", "f3d9bcd2da0"), null);
 	assert.equal(boardDatasetWord("data", "d3"), null);
-	assert.equal(boardDatasetWord("plugin:analytics-classroom/lab", "d3d9bcd2da0"), null);
+	assert.equal(boardDatasetWord("experiment", "d3d9bcd2da0"), null);
 	assert.equal(
 		boardImageSource({ status: "image", path: "a.svg", mimeType: "image/svg+xml", data: "PHN2Zz4=", bytes: 5 }),
 		"data:image/svg+xml;base64,PHN2Zz4=",
