@@ -929,9 +929,11 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 	let web: GuiUninstall;
 	try {
 		const desktopPrefix =
-			process.env.XDG_DATA_HOME && isAbsolute(process.env.XDG_DATA_HOME)
-				? process.env.XDG_DATA_HOME
-				: join(homedir(), ".local/share");
+			process.platform === "darwin"
+				? join(homedir(), "Applications")
+				: process.env.XDG_DATA_HOME && isAbsolute(process.env.XDG_DATA_HOME)
+					? process.env.XDG_DATA_HOME
+					: join(homedir(), ".local/share");
 		web = await prepareGuiUninstall({ stateDir: dirs.state, desktopPrefix });
 	} catch (error) {
 		presenter.fail(error instanceof Error ? error.message : "Web installation ownership could not be checked.");

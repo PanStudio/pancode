@@ -21,6 +21,7 @@ import {
 	startBackground,
 	startCurrentBackground,
 	stopBackground,
+	ticketUrl,
 	tryStartBackground,
 	uninstallBackground,
 } from "../server/launcher/background.js";
@@ -227,6 +228,11 @@ test("background setup is a launchd agent on macOS and a logon task on Windows; 
 	assert.equal(mac.unitFile, `/Users/a & b/background/${mac.unit}.plist`);
 	const plist = backgroundUnit(config, mac.directory, "darwin");
 	assert.ok(plist.includes(`<string>${mac.unit}</string>`));
+	assert.ok(
+		plist.includes(
+			"<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>dev.pancode.PanCode</string>\n\t</array>",
+		),
+	);
 	assert.ok(plist.includes("<string>/Users/a &amp; b/background/server.json</string>"));
 	assert.ok(plist.includes("<key>RunAtLoad</key>\n\t<true/>") && plist.includes("<integer>63</integer>"));
 	assert.deepEqual(launchdCalls("stop", mac.unit, "/agent.plist", 501), [
@@ -255,6 +261,20 @@ test("background setup is a launchd agent on macOS and a logon task on Windows; 
 	assert.equal(shown(4), `FragmentPath=${win.unitFile}\nActiveState=active\nUnitFileState=enabled\nMainPID=0\n`);
 	assert.match(shown(3, "other.exe"), /^FragmentPath=task:\\PanCode\\pancode-gui-[a-f0-9]{12}\nActiveState=inactive/);
 	assert.match(taskStatus("{}", spec, win.unitFile), /^FragmentPath=\nActiveState=inactive\nUnitFileState=disabled/);
+	// Fresh Windows installs query Task Scheduler before unitFile exists on disk.
+	assert.match(
+		taskStatus("{}", null, win.unitFile, win.unit),
+		/^FragmentPath=\nActiveState=inactive\nUnitFileState=disabled/,
+	);
+	assert.match(
+		taskStatus(
+			JSON.stringify({ state: 3, enabled: true, execute: "other.exe", arguments: "" }),
+			null,
+			win.unitFile,
+			win.unit,
+		),
+		new RegExp(`^FragmentPath=task:\\\\PanCode\\\\${win.unit}\\n`),
+	);
 });
 
 test("persistent mode cannot accidentally become transient and service control accepts only fixed PanCode units", () => {
@@ -531,8 +551,8 @@ test("restart --if-idle restarts only an idle background app and says why it lef
 	assert.equal((await uninstallBackground(directory, control)).status, "absent");
 });
 
-test("a unit an earlier version rendered stays owned through token rotation, and install rewrites it in place", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "pancode-web-background-084-"));
+test("a unit file whose text drifts from the current rendering is rejected instead of tolerated", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-web-background-drift-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const directory = join(root, "background"),
 		files = backgroundPaths(directory);
@@ -544,23 +564,157 @@ test("a unit an earlier version rendered stays owned through token rotation, and
 		enabled ||= action === "enable";
 		return `FragmentPath=${enabled ? files.unitFile : ""}\nActiveState=active\nUnitFileState=linked\nMainPID=123\n`;
 	};
-	const ready = async () => ({ pancode: "0.8.5", idle: true });
+	const ready = async () => ({ pancode: "0.9.5", idle: true });
 	await installBackground(directory, config, control, ready);
-	// What an earlier version published: its own rendering, which spelled the product differently, blessed by its manifest.
-	const unit = backgroundUnit(config, directory).replace("PanCode", "Pancode");
-	await writeFile(files.unitFile, unit, { mode: 0o600 });
+	const drifted = backgroundUnit(config, directory).replace("PanCode", "Pancode");
+	await writeFile(files.unitFile, drifted, { mode: 0o600 });
 	const owner = JSON.parse(await readFile(files.manifest, "utf8"));
-	const blessed = { ...owner, unit: createHash("sha256").update(unit).digest("hex") };
+	const blessed = { ...owner, unit: createHash("sha256").update(drifted).digest("hex") };
 	await writeFile(files.manifest, JSON.stringify(blessed), { mode: 0o600 });
-	assert.equal((await backgroundStatus(directory, control, async () => true)).definition, "outdated");
-	await rotateBackgroundToken(files.config);
-	assert.equal(await readFile(files.unitFile, "utf8"), unit, "a start leaves the unit file to the service manager");
-	calls.length = 0;
-	await installBackground(directory, config, control, ready);
-	assert.equal(await readFile(files.unitFile, "utf8"), backgroundUnit(config, directory));
-	assert.deepEqual(calls, ["show", "reload", "enable"], "repaired without restarting the running app");
-	assert.equal((await backgroundStatus(directory, control, async () => true)).definition, "current");
+	await assert.rejects(
+		backgroundStatus(directory, control, async () => true),
+		/ownership/,
+	);
+	await assert.rejects(rotateBackgroundToken(files.config), /ownership/);
+	await assert.rejects(installBackground(directory, config, control, ready), /ownership/);
+	// Restoring the exact rendered unit and its hash restores ownership so uninstall cleans up.
+	const exact = backgroundUnit(config, directory);
+	await writeFile(files.unitFile, exact, { mode: 0o600 });
+	await writeFile(files.manifest, JSON.stringify({ ...owner, unit: createHash("sha256").update(exact).digest("hex") }), {
+		mode: 0o600,
+	});
 	assert.equal((await uninstallBackground(directory, control)).status, "absent");
+});
+
+test("macOS background lifecycle creates PanCode.app and LaunchAgent, refreshes on upgrade, removes cleanly and reinstalls", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-macos-background-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const appsDir = join(root, "Applications");
+	const files = backgroundPaths(directory, "darwin");
+	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry }, appsDir, {
+		PATH: "/usr/bin",
+	});
+	const calls: string[] = [];
+	let loaded = false;
+	const control: typeof controlService = async (action) => {
+		calls.push(action);
+		if (action === "enable") loaded = true;
+		if (action === "disable") loaded = false;
+		return `FragmentPath=${loaded ? files.unitFile : ""}\nActiveState=${loaded ? "active" : "inactive"}\nUnitFileState=${loaded ? "enabled" : "disabled"}\nMainPID=${loaded ? 42 : 0}\n`;
+	};
+	const ready = async () => ({ pancode: "0.9.5", idle: true });
+	const installed = await installBackground(directory, config, control, ready, { platform: "darwin" });
+	assert.equal(installed.status, "installed");
+	assert.match(installed.unit, /^dev\.pancode\.gui\.[a-f0-9]{12}$/);
+	const plistText = await readFile(files.unitFile, "utf8");
+	assert.ok(plistText.includes("<key>AssociatedBundleIdentifiers</key>"));
+	assert.ok(plistText.includes("<string>dev.pancode.PanCode</string>"));
+	const appPath = join(appsDir, "PanCode.app");
+	assert.ok((await readFile(join(appPath, "Contents/Info.plist"), "utf8")).includes("dev.pancode.PanCode"));
+	assert.equal(
+		(await readFile(join(appPath, "Contents/Resources/PanCode.icns"))).subarray(0, 4).toString("ascii"),
+		"icns",
+	);
+	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes("background"));
+	assert.ok(await readFile(join(directory, "macos-app.json"), "utf8"));
+	const status = await backgroundStatus(directory, control, ready, "darwin");
+	assert.equal(status.status, "installed");
+	assert.equal(status.desktop, "installed");
+	// Every open mints a fresh single-use ticket and never exposes the launch token.
+	let seq = 0;
+	const mint = async (port: number, token: string) => {
+		assert.equal(port, 4317);
+		assert.equal(token, config.token);
+		return `ticket_${String(++seq).padStart(36, "0")}`;
+	};
+	const url1 = await ticketUrl(directory, "http://127.0.0.1:4317/", mint, "darwin");
+	const url2 = await ticketUrl(directory, "http://127.0.0.1:4317/", mint, "darwin");
+	assert.notEqual(url1, url2);
+	assert.match(url1, /^http:\/\/127\.0\.0\.1:4317\/#ticket=ticket_/);
+	assert.ok(!url1.includes(config.token));
+	// Upgrade to a new entry refreshes the LaunchAgent definition and keeps PanCode.app valid.
+	const upgradedEntry = join(root, "upgraded-server.js");
+	await writeFile(upgradedEntry, "export {};\n");
+	const restarted = await restartBackgroundIfIdle(
+		directory,
+		control,
+		ready,
+		ready,
+		{ node: process.execPath, entry: upgradedEntry },
+		"darwin",
+	);
+	assert.equal(restarted.status, "restarted");
+	assert.ok((await readFile(files.unitFile, "utf8")).includes(upgradedEntry));
+	assert.ok((await readFile(join(appPath, "Contents/MacOS/PanCode"), "utf8")).includes(upgradedEntry));
+	// Uninstall boots out the LaunchAgent, removes PanCode.app and leaves no residue; reinstall then succeeds.
+	assert.equal((await uninstallBackground(directory, control, "darwin")).status, "absent");
+	assert.ok(calls.includes("disable"));
+	await assert.rejects(stat(appPath), { code: "ENOENT" });
+	await assert.rejects(stat(directory), { code: "ENOENT" });
+	const reinstalled = await installBackground(directory, config, control, ready, { platform: "darwin" });
+	assert.equal(reinstalled.status, "installed");
+	assert.equal((await uninstallBackground(directory, control, "darwin")).status, "absent");
+});
+
+test("Windows background lifecycle creates Start Menu entry and scheduled task, removes cleanly and reinstalls", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-background-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const files = backgroundPaths(directory, "win32");
+	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry, icon }, programs, {
+		PATH: "/usr/bin",
+	});
+	let registered = false;
+	const control: typeof controlService = async (action) => {
+		if (action === "enable") registered = true;
+		if (action === "disable") registered = false;
+		return `FragmentPath=${registered ? files.unitFile : ""}\nActiveState=${registered ? "active" : "inactive"}\nUnitFileState=${registered ? "enabled" : "disabled"}\nMainPID=0\n`;
+	};
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) {
+			await writeFile(
+				values.PANCODE_WIN_MENU_PATH,
+				JSON.stringify({
+					target: values.PANCODE_WIN_TARGET,
+					args: values.PANCODE_WIN_MENU_ARGS,
+					icon: values.PANCODE_WIN_ICON,
+				}),
+			);
+		}
+		return "";
+	};
+	const ready = async () => ({ pancode: "0.9.5", idle: true });
+	const folders = [programs, "", local] as const;
+	const installed = await installBackground(directory, config, control, ready, {
+		platform: "win32",
+		windowsFolders: folders,
+		runWindowsPowerShell: runPs,
+	});
+	assert.equal(installed.status, "installed");
+	assert.match(installed.unit, /^pancode-gui-[a-f0-9]{12}$/);
+	const shortcut = join(programs, "PanCode.lnk");
+	const written = JSON.parse(await readFile(shortcut, "utf8")) as { target: string; args: string; icon: string };
+	assert.ok(written.target.endsWith("conhost.exe"));
+	assert.ok(written.args.includes("background open --directory"));
+	assert.equal((await backgroundStatus(directory, control, ready, "win32")).desktop, "installed");
+	assert.equal((await uninstallBackground(directory, control, "win32", runPs)).status, "absent");
+	await assert.rejects(stat(shortcut), { code: "ENOENT" });
+	await assert.rejects(stat(directory), { code: "ENOENT" });
+	assert.equal(
+		(
+			await installBackground(directory, config, control, ready, {
+				platform: "win32",
+				windowsFolders: folders,
+				runWindowsPowerShell: runPs,
+			})
+		).status,
+		"installed",
+	);
+	assert.equal((await uninstallBackground(directory, control, "win32", runPs)).status, "absent");
 });
 
 test("explicit handover preserves a verified service identity and refuses active work", async (t) => {
