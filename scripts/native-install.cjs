@@ -58,8 +58,6 @@ function atomic(file, text, mode = 0o600) {
 	}
 }
 
-// src/core/xdg.ts resolvePancodeDirs for the two roots this helper reads. It runs before any
-// package is importable, so the order is repeated here.
 // On Windows the launcher is assets/windows-launcher's native exe, which starts what
 // pancode.launch names with the caller's command line unchanged. A pancode.cmd
 // would pass it through cmd.exe, which expands %NAME% and splits on & after an odd quote.
@@ -113,6 +111,7 @@ function installWindowsLauncher(cmd, launchText) {
 	return exe;
 }
 
+// Mirrors src/core/xdg.ts resolvePancodeDirs before any package is importable.
 function pancodeRoot(role) {
 	const specific = process.env[`PANCODE_${role.toUpperCase()}_DIR`]?.trim();
 	if (specific) return specific;
@@ -657,6 +656,35 @@ function describePrune(result) {
 	return lines;
 }
 
+function writeManifest(root, old, node, current, previous, launcher, opts) {
+	const bundle = bundleInfo(current);
+	atomic(
+		path.join(root, "install.json"),
+		`${JSON.stringify(
+			{
+				schema: SCHEMA,
+				kind: "pancode-installer",
+				node,
+				nodeVersion: bundle.node,
+				nodeBuild: bundle.target,
+				current,
+				previous,
+				launcher: writeLauncher(root, node, launcher),
+				channel: opts.channel ?? (old?.channel || "latest"),
+				manager: opts.manager ?? (old?.manager || ""),
+				pathAdded: old?.pathAdded === true,
+				pathEntry: old?.pathEntry || "",
+				versionPin: opts.pin,
+				...pinRecord(old, opts.pin, opts.pinSource),
+				autoUpdate: opts.autoUpdate,
+				installedAt: opts.installedAt || new Date().toISOString(),
+			},
+			null,
+			2,
+		)}\n`,
+	);
+}
+
 // A pin keeps the origin and time it was first set; reinstalling the same pin is not a new pin.
 function pinRecord(old, pin, source) {
 	if (!pin) return { pinSource: "", pinnedAt: "" };
@@ -820,34 +848,13 @@ async function main() {
 		const replaced = label(replacedVersion, old.current);
 		// A pin follows the operator to the version they rolled back to. Left on the
 		// replaced version, the next upgrade or installer run reinstalled exactly it.
-		const pin = old.versionPin ? packageVersion(old.previous) || old.versionPin : "";
-		const launcher = writeLauncher(root, node, old.launcher);
-		const bundle = bundleInfo(old.previous);
-		atomic(
-			path.join(root, "install.json"),
-			`${JSON.stringify(
-				{
-					schema: SCHEMA,
-					kind: "pancode-installer",
-					node,
-					nodeVersion: bundle.node,
-					nodeBuild: bundle.target,
-					current: old.previous,
-					previous: old.current,
-					launcher,
-					channel: old.channel || "latest",
-					manager: old.manager || "",
-					pathAdded: old.pathAdded === true,
-					pathEntry: old.pathEntry || "",
-					versionPin: pin,
-					...pinRecord(old, pin, "rollback"),
-					autoUpdate: false,
-					installedAt: old.installedAt || new Date().toISOString(),
-				},
-				null,
-				2,
-			)}\n`,
-		);
+		const pin = old.versionPin ? restoredVersion || old.versionPin : "";
+		writeManifest(root, old, node, old.previous, old.current, old.launcher, {
+			pin,
+			pinSource: "rollback",
+			autoUpdate: false,
+			installedAt: old.installedAt,
+		});
 		process.stdout.write(
 			`[install] rolled back to ${restored}; ${replaced} stays installed and another rollback returns to it\n` +
 				`[install] background updates disabled until explicitly enabled${pin ? `; pinned ${pin}` : ""}\n`,
@@ -885,37 +892,19 @@ async function main() {
 	check(node, current, postInstall === "1");
 	// Reinstalling the active bundle activates its own prefix again; the version before it stays the rollback target.
 	const previous = old?.current && !samePath(old.current, current) ? old.current : old?.previous || "";
+	const activePin = !pin || pin === "-" ? "" : pin;
+	const enableAuto = autoUpdate === "1" && !activePin;
 	// Activation has one commit point: launchers read this manifest on each invocation.
-	launcher = writeLauncher(root, node, launcher);
-	const bundle = bundleInfo(current);
-	atomic(
-		path.join(root, "install.json"),
-		`${JSON.stringify(
-			{
-				schema: SCHEMA,
-				kind: "pancode-installer",
-				node,
-				nodeVersion: bundle.node,
-				nodeBuild: bundle.target,
-				current,
-				previous,
-				launcher,
-				channel,
-				manager: process.env.PANCODE_INSTALL_MANAGER || old?.manager || "",
-				pathAdded: old?.pathAdded === true,
-				pathEntry: old?.pathEntry || "",
-				versionPin: pin === "-" ? "" : pin,
-				...pinRecord(old, pin === "-" ? "" : pin, pinSource || "version-flag"),
-				autoUpdate: autoUpdate === "1" && (!pin || pin === "-"),
-				installedAt: new Date().toISOString(),
-			},
-			null,
-			2,
-		)}\n`,
-	);
+	writeManifest(root, old, node, current, previous, launcher, {
+		channel,
+		manager: process.env.PANCODE_INSTALL_MANAGER || old?.manager || "",
+		pin: activePin,
+		pinSource: pinSource || "version-flag",
+		autoUpdate: enableAuto,
+	});
 	pruneQuietly(root, []);
 	process.stdout.write(
-		`[install] background updates ${autoUpdate === "1" && (!pin || pin === "-") ? "enabled" : "disabled"}${pin && pin !== "-" ? `; pinned ${pin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
+		`[install] background updates ${enableAuto ? "enabled" : "disabled"}${activePin ? `; pinned ${activePin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
 	);
 }
 
