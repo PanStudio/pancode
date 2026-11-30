@@ -28,15 +28,7 @@ def detect_chrome() -> dict[str, str | bool | None]:
         if candidate and Path(candidate).is_file():
             return {"found": True, "path": candidate, "source": f"env:{env_key}"}
 
-    names = (
-        "google-chrome",
-        "google-chrome-stable",
-        "chromium",
-        "chromium-browser",
-        "msedge",
-        "brave-browser",
-    )
-    for name in names:
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "msedge", "brave-browser"):
         hit = shutil.which(name)
         if hit:
             return {"found": True, "path": hit, "source": f"PATH:{name}"}
@@ -102,19 +94,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--chart", choices=("bar", "line", "hist", "scatter"), default="bar", help="Chart type for CSV mode")
     parser.add_argument("--x", dest="x_col", default=None, help="Category, date, or x-axis column")
     parser.add_argument("--y", dest="y_col", default=None, help="Measure or y-axis column")
-    parser.add_argument(
-        "--y-product",
-        nargs=2,
-        metavar=("COL_A", "COL_B"),
-        default=None,
-        help="Compute measure as COL_A * COL_B (for example Quantity UnitPrice)",
-    )
-    parser.add_argument(
-        "--agg",
-        choices=("sum", "mean", "count", "nunique", "none"),
-        default=None,
-        help="Aggregation for bar/line/entity-hist (default: sum for bar/line, none for hist/scatter)",
-    )
+    parser.add_argument("--y-product", nargs=2, metavar=("COL_A", "COL_B"), default=None,
+                        help="Compute measure as COL_A * COL_B (for example Quantity UnitPrice)")
+    parser.add_argument("--agg", choices=("sum", "mean", "count", "nunique", "none"), default=None,
+                        help="Aggregation for bar/line/entity-hist (default: sum for bar/line, none for hist/scatter)")
     parser.add_argument("--group-by", default=None, help="Entity column to aggregate to before hist/scatter")
     parser.add_argument("--time-freq", choices=("D", "W", "MS", "QS", "YS"), default=None, help="Date resample frequency for line")
     parser.add_argument("--top", type=int, default=None, help="Keep top N categories by value for bar charts")
@@ -124,12 +107,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--y-label", default=None, help="Explicit y-axis label with units")
     parser.add_argument("--out-html", type=Path, default=None, help="Output HTML path (for example out/chart.html)")
     parser.add_argument("--out-png", type=Path, default=None, help="Optional static PNG path (requires kaleido + Chrome)")
-    parser.add_argument(
-        "--include-plotlyjs",
-        choices=("true", "cdn"),
-        default="true",
-        help="Embed plotly.js for offline viewing (true) or reference CDN (cdn)",
-    )
+    parser.add_argument("--include-plotlyjs", choices=("true", "cdn"), default="true",
+                        help="Embed plotly.js for offline viewing (true) or reference CDN (cdn)")
     return parser.parse_args()
 
 
@@ -276,14 +255,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         table = table.sort_values(x_key).reset_index(drop=True)
         plotted_total = float(table[val_col].sum())
         title = args.title or f"{val_col} over {args.x_col}"
-        fig = px.line(
-            table,
-            x=x_key,
-            y=val_col,
-            markers=True,
-            title=title,
-            labels={x_key: args.x_label or args.x_col, val_col: args.y_label or val_col},
-        )
+        labels = {x_key: args.x_label or args.x_col, val_col: args.y_label or val_col}
+        fig = px.line(table, x=x_key, y=val_col, markers=True, title=title, labels=labels)
         extremes = _extremes(table, x_key, val_col, "x")
 
     elif args.chart == "hist":
@@ -303,13 +276,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     else:  # scatter
         title = args.title or f"{measure_name} vs {args.x_col}"
-        fig = px.scatter(
-            table,
-            x=args.x_col,
-            y=measure_name,
-            title=title,
-            labels={args.x_col: args.x_label or args.x_col, measure_name: args.y_label or measure_name},
-        )
+        labels = {args.x_col: args.x_label or args.x_col, measure_name: args.y_label or measure_name}
+        fig = px.scatter(table, x=args.x_col, y=measure_name, title=title, labels=labels)
         extremes = {
             "points_plotted": int(len(table)),
             "x_range": [round(float(table[args.x_col].min()), 4), round(float(table[args.x_col].max()), 4)],
