@@ -497,6 +497,7 @@ export class ViewOverlayView implements Component {
 	undoInput(): boolean {
 		if (this.focus !== "list") return false;
 		this.filterInput.applyEdit("undo");
+		this.filterInputEpoch += 1;
 		this.filterText = this.filterInput.getValue();
 		this.selectInitialFilterMatch();
 		return true;
@@ -510,14 +511,39 @@ export class ViewOverlayView implements Component {
 	private content: LoadedContent | null = null;
 	private loadToken = 0;
 	private refreshToken = 0;
+	private disposed = false;
 	private showProvenance = false;
 	private lastContentWidth = 80;
 	private lastContentBodyHeight = 1;
+	private filterInputEpoch = 0;
+	private filteredMemo: { artifacts: ViewArtifact[]; filterText: string; items: ViewArtifact[] } | null = null;
+	private groupedMemo: {
+		filtered: ViewArtifact[];
+		rows: RenderedViewRow[];
+		counts: Map<ViewArtifactCategory, number>;
+	} | null = null;
+	private renderMemo: {
+		key: string;
+		artifacts: ViewArtifact[];
+		content: LoadedContent | null;
+		renderedLines: readonly string[] | undefined;
+		detailLines: readonly string[] | undefined;
+		verification: ViewVerificationState | undefined;
+		lines: string[];
+	} | null = null;
 	private readonly verifications = new Map<string, ViewVerificationState>();
 
 	constructor(private readonly options: ViewOverlayOptions) {
 		this.filterText = options.initialFilter ?? "";
 		this.filterInput.handleInput(`\x1b[200~${this.filterText}\x1b[201~`);
+	}
+
+	dispose(): void {
+		if (this.disposed) return;
+		this.disposed = true;
+		this.refreshToken += 1;
+		this.loadToken += 1;
+		this.renderMemo = null;
 	}
 
 	private escClearsFilter(): boolean {
@@ -564,7 +590,28 @@ export class ViewOverlayView implements Component {
 	}
 
 	private filteredArtifacts(): ViewArtifact[] {
-		return artifactsInCategoryOrder(filterViewArtifacts(this.artifacts, this.filterText));
+		const cached = this.filteredMemo;
+		if (cached !== null && cached.artifacts === this.artifacts && cached.filterText === this.filterText) {
+			return cached.items;
+		}
+		const items = artifactsInCategoryOrder(filterViewArtifacts(this.artifacts, this.filterText));
+		this.filteredMemo = { artifacts: this.artifacts, filterText: this.filterText, items };
+		return items;
+	}
+
+	private groupedRows(filtered: ViewArtifact[]): {
+		rows: RenderedViewRow[];
+		counts: Map<ViewArtifactCategory, number>;
+	} {
+		const cached = this.groupedMemo;
+		if (cached !== null && cached.filtered === filtered) {
+			return { rows: cached.rows, counts: cached.counts };
+		}
+		const rows = groupedViewRows(filtered);
+		const counts = new Map<ViewArtifactCategory, number>();
+		for (const artifact of filtered) counts.set(artifact.category, (counts.get(artifact.category) ?? 0) + 1);
+		this.groupedMemo = { filtered, rows, counts };
+		return { rows, counts };
 	}
 
 	private selectedArtifact(): ViewArtifact | undefined {
@@ -806,7 +853,7 @@ export class ViewOverlayView implements Component {
 						});
 			return fitRows([...lines, ...empty], width, height);
 		}
-		const rows = groupedViewRows(filtered);
+		const { rows, counts } = this.groupedRows(filtered);
 		const selectedRow = rows.findIndex((row) => row.type === "item" && row.itemIndex === this.selectedIndex);
 		// One row under the window is the position row.
 		const rowHeight = Math.max(1, height - lines.length - 1);
@@ -819,7 +866,7 @@ export class ViewOverlayView implements Component {
 		const windowRows = rows.slice(this.listScrollOffset, this.listScrollOffset + rowHeight);
 		for (const row of windowRows) {
 			if (row.type === "group") {
-				const count = filtered.filter((artifact) => artifact.category === row.category).length;
+				const count = counts.get(row.category) ?? 0;
 				lines.push(
 					padAnsi(listGroupHeader(theme, `${categoryLabel(row.category)} (${count})`, width), width, GLYPH.ellipsis),
 				);
@@ -915,25 +962,78 @@ export class ViewOverlayView implements Component {
 
 	render(width: number): string[] {
 		const bodyHeight = Math.max(1, this.options.getBodyHeight());
+		const selected = this.selectedArtifact();
+		const selectedKey = selected ? artifactKey(selected) : "";
+		const verification = selected ? this.verifications.get(selectedKey) : undefined;
+		const contentMatches = selected === undefined ? this.content === null : this.content?.key === selectedKey;
+		const nowSec = this.artifacts.length > 0 ? Math.floor(Date.now() / 1000) : 0;
+		const cacheKey = (listScroll: number, contentScroll: number): string =>
+			[
+				width,
+				bodyHeight,
+				skinEpoch(),
+				this.focus,
+				this.loadingArtifacts ? 1 : 0,
+				this.artifactError ?? "",
+				this.filterText,
+				this.filterInputEpoch,
+				this.selectedIndex,
+				listScroll,
+				contentScroll,
+				this.showProvenance ? 1 : 0,
+				selectedKey,
+				this.content?.status ?? "",
+				this.content?.renderWidth ?? -1,
+				this.content?.renderEpoch ?? -1,
+				this.content?.details?.renderWidth ?? -1,
+				this.content?.details?.renderEpoch ?? -1,
+				nowSec,
+			].join("\0");
+		const memo = this.renderMemo;
+		if (
+			contentMatches &&
+			memo !== null &&
+			memo.artifacts === this.artifacts &&
+			memo.content === this.content &&
+			memo.renderedLines === this.content?.renderedLines &&
+			memo.detailLines === this.content?.details?.renderedLines &&
+			memo.verification === verification &&
+			memo.key === cacheKey(this.listScrollOffset, this.contentScrollOffset)
+		) {
+			return memo.lines;
+		}
+		let lines: string[];
 		if (viewUsesSinglePane(width)) {
 			if (bodyHeight < STACKED_MIN_HEIGHT) {
-				return this.focus === "content" ? this.renderContent(width, bodyHeight) : this.renderList(width, bodyHeight);
+				lines = this.focus === "content" ? this.renderContent(width, bodyHeight) : this.renderList(width, bodyHeight);
+			} else {
+				// List over preview, a light rule between them; the preview takes the odd row.
+				const listHeight = Math.floor((bodyHeight - 1) / 2);
+				lines = [
+					...this.renderList(width, listHeight),
+					rule(pancodeTheme(), width, { fillToken: "border" }),
+					...this.renderContent(width, bodyHeight - 1 - listHeight),
+				];
 			}
-			// List over preview, a light rule between them; the preview takes the odd row.
-			const listHeight = Math.floor((bodyHeight - 1) / 2);
-			return [
-				...this.renderList(width, listHeight),
-				rule(pancodeTheme(), width, { fillToken: "border" }),
-				...this.renderContent(width, bodyHeight - 1 - listHeight),
-			];
+		} else {
+			const separatorWidth = visibleWidth(SEPARATOR);
+			const leftWidth = Math.min(LEFT_PANE_MAX_WIDTH, Math.max(LEFT_PANE_MIN_WIDTH, Math.floor(width * 0.4)));
+			const rightWidth = Math.max(1, width - leftWidth - separatorWidth);
+			const list = this.renderList(leftWidth, bodyHeight);
+			const content = this.renderContent(rightWidth, bodyHeight);
+			const separator = pancodeTheme().fg("border", SEPARATOR);
+			lines = Array.from({ length: bodyHeight }, (_, index) => `${list[index] ?? ""}${separator}${content[index] ?? ""}`);
 		}
-		const separatorWidth = visibleWidth(SEPARATOR);
-		const leftWidth = Math.min(LEFT_PANE_MAX_WIDTH, Math.max(LEFT_PANE_MIN_WIDTH, Math.floor(width * 0.4)));
-		const rightWidth = Math.max(1, width - leftWidth - separatorWidth);
-		const list = this.renderList(leftWidth, bodyHeight);
-		const content = this.renderContent(rightWidth, bodyHeight);
-		const separator = pancodeTheme().fg("border", SEPARATOR);
-		return Array.from({ length: bodyHeight }, (_, index) => `${list[index] ?? ""}${separator}${content[index] ?? ""}`);
+		this.renderMemo = {
+			key: cacheKey(this.listScrollOffset, this.contentScrollOffset),
+			artifacts: this.artifacts,
+			content: this.content,
+			renderedLines: this.content?.renderedLines,
+			detailLines: this.content?.details?.renderedLines,
+			verification,
+			lines,
+		};
+		return lines;
 	}
 
 	handleInput(data: string): void {
@@ -989,12 +1089,15 @@ export class ViewOverlayView implements Component {
 		}
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 
 	/** The row under the cursor stays selected when it is still listed. */
 	private clearFilter(): void {
 		const selected = this.selectedArtifact();
 		this.filterInput.applyEdit("clear");
+		this.filterInputEpoch += 1;
 		this.filterText = this.filterInput.getValue();
 		const retainedIndex = selected
 			? this.filteredArtifacts().findIndex((artifact) => artifactKey(artifact) === artifactKey(selected))
@@ -1020,6 +1123,7 @@ export class ViewOverlayView implements Component {
 		}
 		const previous = this.filterText;
 		this.filterInput.handleInput(data);
+		this.filterInputEpoch += 1;
 		this.filterText = this.filterInput.getValue();
 		if (previous === this.filterText) return false;
 		this.selectInitialFilterMatch();
@@ -1052,13 +1156,14 @@ export class ViewOverlayView implements Component {
 
 	private verifySelected(): void {
 		const artifact = this.selectedArtifact();
-		if (!artifact?.verify) return;
+		if (!artifact?.verify || this.disposed) return;
 		const key = artifactKey(artifact);
 		this.verifications.set(key, { status: "running" });
 		this.options.requestRender?.();
 		void artifact
 			.verify()
 			.then((result) => {
+				if (this.disposed) return;
 				this.verifications.set(
 					key,
 					result.ok
@@ -1067,10 +1172,12 @@ export class ViewOverlayView implements Component {
 				);
 			})
 			.catch((err) => {
+				if (this.disposed) return;
 				const detail = err instanceof Error ? err.message : String(err);
 				this.verifications.set(key, { status: "fail", detail });
 			})
 			.finally(() => {
+				if (this.disposed) return;
 				const selected = this.selectedArtifact();
 				if (selected && artifactKey(selected) === key) {
 					this.loadToken += 1;
@@ -1124,5 +1231,11 @@ export function openViewOverlay(
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});
 	view.refresh();
-	return handle;
+	return {
+		...handle,
+		hide(): void {
+			view.dispose();
+			handle.hide();
+		},
+	};
 }

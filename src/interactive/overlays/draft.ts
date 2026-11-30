@@ -189,18 +189,32 @@ export function formatDraftOverlayBody(state: DraftOverlayState, width: number, 
 
 class DraftOverlayBody implements Component {
 	private readonly startedAt = Date.now();
+	private stateEpoch = 0;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(
 		readonly state: DraftOverlayState,
 		private readonly maxTextLines: number,
 	) {}
 
-	render(width: number): string[] {
-		this.state.elapsedMs = Date.now() - this.startedAt;
-		return formatDraftOverlayBody(this.state, width, this.maxTextLines);
+	touch(): void {
+		this.stateEpoch += 1;
 	}
 
-	invalidate(): void {}
+	render(width: number): string[] {
+		const streaming = !allSettled(this.state);
+		const elapsedMs = streaming ? Date.now() - this.startedAt : (this.state.elapsedMs ?? 0);
+		this.state.elapsedMs = elapsedMs;
+		const key = `${width}|${skinEpoch()}|${this.stateEpoch}|${streaming ? Math.floor(elapsedMs / 1000) : 0}`;
+		if (this.renderMemo?.key === key) return this.renderMemo.lines;
+		const lines = formatDraftOverlayBody(this.state, width, this.maxTextLines);
+		this.renderMemo = { key, lines };
+		return lines;
+	}
+
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 }
 
 /**
@@ -238,6 +252,7 @@ export function openDraftOverlay(tui: TUI, options: OpenDraftOverlayOptions): Dr
 		if (index < 0 || index >= state.candidates.length || index === state.selected) return;
 		state.selected = index;
 		state.scroll = 0;
+		body.touch();
 		tui.requestRender();
 	};
 
@@ -265,16 +280,19 @@ export function openDraftOverlay(tui: TUI, options: OpenDraftOverlayOptions): Dr
 			const jump = scrollJump(data, state.scroll);
 			if (jump !== null) {
 				state.scroll = jump;
+				body.touch();
 				tui.requestRender();
 				return;
 			}
 			if (matchesKey(data, "up")) {
 				state.scroll = Math.max(0, state.scroll - 1);
+				body.touch();
 				tui.requestRender();
 				return;
 			}
 			if (matchesKey(data, "down")) {
 				state.scroll += 1;
+				body.touch();
 				tui.requestRender();
 				return;
 			}
@@ -309,17 +327,20 @@ export function openDraftOverlay(tui: TUI, options: OpenDraftOverlayOptions): Dr
 			if (closed || index < 0 || index >= state.candidates.length) return;
 			state.candidates[index] = phase;
 			if (allSettled(state)) clearInterval(clock);
+			body.touch();
 			tui.requestRender();
 		},
 		setRoute(route) {
 			if (closed) return;
 			state.route = route;
+			body.touch();
 			tui.requestRender();
 		},
 		refuse(reason) {
 			if (closed) return;
 			state.refused = reason;
 			clearInterval(clock);
+			body.touch();
 			tui.requestRender();
 		},
 		hide(): void {
