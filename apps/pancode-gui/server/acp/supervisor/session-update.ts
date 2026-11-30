@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { Value } from "typebox/value";
 import { boundedText } from "../../../contracts/session-projection.js";
 import { BudgetBlock, MemoryCapture } from "../../../contracts/session-telemetry.js";
-import { Provenance, TurnDetails, Usage } from "../../../contracts/sessions.js";
+import { Provenance, type TimelineItem, TurnDetails, Usage } from "../../../contracts/sessions.js";
 import { isTranscriptNoticeKey, TRANSCRIPT_NOTICE_KIND } from "../../../contracts/transcript-notice.js";
 import {
 	ACP_AGENT_META_KEY,
@@ -17,7 +17,7 @@ import {
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
 } from "../../../contracts/wire.js";
-import { AppProblem } from "../../services/problem.js";
+import { AppProblem, checkSchema } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { FrameFault } from "../child-lifecycle.js";
 import { record } from "../client.js";
@@ -125,17 +125,17 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	}
 	if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
 		const details = Value.Clean(TurnDetails, { ...record(meta[ACP_TURN_META_KEY]) });
-		if (Value.Check(TurnDetails, details)) entry.replayDetails = details;
+		if (checkSchema(TurnDetails, details)) entry.replayDetails = details;
 	}
 	if (entry.replay !== null && meta[ACP_USAGE_META_KEY] !== undefined) {
 		const usage = Value.Clean(Usage, meta[ACP_USAGE_META_KEY]);
-		if (Value.Check(Usage, usage)) entry.replayUsage = usage;
+		if (checkSchema(Usage, usage)) entry.replayUsage = usage;
 	}
 	if (!entry.turnId) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
 	const origin = entry.replay === null ? ("live" as const) : ("replay" as const);
 	const attribution = meta[ACP_AGENT_META_KEY];
 	const projected = attribution === undefined ? undefined : Value.Clean(Provenance, attribution);
-	if (projected !== undefined && !Value.Check(Provenance, projected))
+	if (projected !== undefined && !checkSchema(Provenance, projected))
 		throw new FrameFault("attribution", "ACP agent attribution is invalid.");
 	const provenance = projected;
 	const common = {
@@ -202,9 +202,15 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	if (kind === "tool_call" || kind === "tool_call_update") {
 		if (typeof update.toolCallId !== "string" || update.toolCallId.length > 128)
 			throw new AppProblem("upstream_acp", "ACP tool identity is invalid.");
-		const previous = host
-			.snapshot(entry.id)
-			.timeline.find((item) => item.turnId === entry.turnId && item.toolCallId === update.toolCallId);
+		const timeline = host.snapshot(entry.id).timeline;
+		let previous: TimelineItem | undefined;
+		for (let i = timeline.length - 1; i >= 0; i--) {
+			const candidate = timeline[i];
+			if (candidate && candidate.turnId === entry.turnId && candidate.toolCallId === update.toolCallId) {
+				previous = candidate;
+				break;
+			}
+		}
 		const item = projectToolCall(update, update.toolCallId, meta, previous, entry.turnId, origin, provenance);
 		host.publish({ type: "turn.tool", payload: { resource: entry.id, revision: host.revision(entry.id), item } });
 		return;
