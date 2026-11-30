@@ -1017,19 +1017,19 @@ describe("The hub browser behavior", () => {
 	});
 
 	it("shows requested egress presets with exact hosts on the review card and routes Enter vs k to approve or decline", () => {
-		const addPlan = {
-			...hubPlanFixture({ operation: "install", ref: "plugin:data-analytics", scope: "user" }),
-			egress: {
-				action: "add" as const,
-				presets: [{ preset: "pypi" as const, origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
-				kept: [],
-				packs: ["plugin:data-analytics" as const],
-			},
-		};
+		const pypi = [{ preset: "pypi" as const, origins: ["pypi.org:443", "files.pythonhosted.org:443"] }];
+		const planFor = (operation: "install" | "remove", action: "add" | "remove") => ({
+			...hubPlanFixture({ operation, ref: "plugin:data-analytics", scope: "user" }),
+			egress: { action, presets: pypi, kept: [], packs: ["plugin:data-analytics" as const] },
+		});
+		const addPlan = planFor("install", "add");
+		const removePlan = planFor("remove", "remove");
+
 		const card = plain(formatHubPlanReview(addPlan, 100).join("\n"));
 		match(card, /Network egress/);
 		match(card, /pypi \(pypi\.org:443, files\.pythonhosted\.org:443\)/);
 		match(card, /skip egress/);
+		match(plain(formatHubPlanReview(removePlan, 100).join("\n")), /keep presets/);
 
 		const outcome = plain(
 			formatHubOutcome(
@@ -1037,7 +1037,7 @@ describe("The hub browser behavior", () => {
 					...hubApplyFixture(),
 					egress: {
 						status: "granted",
-						changed: [{ preset: "pypi", origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
+						changed: pypi,
 						notApplied: [],
 						kept: [],
 						message: "Added pypi (pypi.org:443, files.pythonhosted.org:443) to safety.egress.main.presets.",
@@ -1049,51 +1049,31 @@ describe("The hub browser behavior", () => {
 		match(outcome, /Added pypi \(pypi\.org:443, files\.pythonhosted\.org:443\) to safety\.egress\.main\.presets/);
 
 		const decisions: Array<string | undefined> = [];
-		let capturedInput: ((data: string) => void) | undefined;
-		const captureTui = {
-			requestRender: () => {},
-			showOverlay: (component: { handleInput?: (data: string) => void }) => {
-				capturedInput = (data: string) => component.handleInput?.(data);
-				return { hide: () => {}, setHidden: () => {}, focus: () => {} };
-			},
-		} as unknown as TUI;
-
-		openHubReviewOverlay(captureTui, {
-			plan: addPlan,
-			columns: 100,
-			commit: (_plan, egress) => {
-				decisions.push(egress);
-				return hubApplyFixture();
-			},
-			retryRefresh: () => ({ status: "not-applicable", reason: "none" }),
-			onCancel: () => {},
-			onDone: () => {},
-		});
-		capturedInput?.("\r");
-
-		const removePlan = {
-			...hubPlanFixture({ operation: "remove", ref: "plugin:data-analytics", scope: "user" }),
-			egress: {
-				action: "remove" as const,
-				presets: [{ preset: "pypi" as const, origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
-				kept: [],
-				packs: ["plugin:data-analytics" as const],
-			},
+		const press = (plan: ReturnType<typeof planFor>, key: string) => {
+			let onInput: ((data: string) => void) | undefined;
+			const tui = {
+				requestRender: () => {},
+				showOverlay: (component: { handleInput?: (data: string) => void }) => {
+					onInput = (data: string) => component.handleInput?.(data);
+					return { hide: () => {}, setHidden: () => {}, focus: () => {} };
+				},
+			} as unknown as TUI;
+			openHubReviewOverlay(tui, {
+				plan,
+				columns: 100,
+				commit: (_plan, egress) => {
+					decisions.push(egress);
+					return hubApplyFixture();
+				},
+				retryRefresh: () => ({ status: "not-applicable", reason: "none" }),
+				onCancel: () => {},
+				onDone: () => {},
+			});
+			onInput?.(key);
 		};
-		match(plain(formatHubPlanReview(removePlan, 100).join("\n")), /keep presets/);
-		openHubReviewOverlay(captureTui, {
-			plan: removePlan,
-			columns: 100,
-			commit: (_plan, egress) => {
-				decisions.push(egress);
-				return hubApplyFixture();
-			},
-			retryRefresh: () => ({ status: "not-applicable", reason: "none" }),
-			onCancel: () => {},
-			onDone: () => {},
-		});
-		capturedInput?.("k");
 
+		press(addPlan, "\r");
+		press(removePlan, "k");
 		deepStrictEqual(decisions, ["approve", "decline"]);
 	});
 });
