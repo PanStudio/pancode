@@ -21,94 +21,47 @@ pancode:
 
 # PanCode Hands-On Tour
 
-Walk the operator through PanCode using their real workspace. Keep every step
-short, concrete and read-only unless they ask to apply a setting. Never edit
-project files or install packs on your own during the tour.
+Walk the operator through PanCode on their real workspace. Keep every stop short, concrete and read-only unless they ask to apply a setting. Never edit project files or install packs on your own.
 
 ## Pacing with `ask_user`
 
-Use `ask_user` at natural checkpoints so the operator controls the pace. If
-`ask_user` is unavailable on this surface, run steps in order and summarize each
-one concisely.
-
-Open by asking which path they want:
+Use `ask_user` at each checkpoint so the operator sets the pace (if unavailable, run stops in order concisely). Open by asking whether they want:
 - Full 2-minute tour (Recommended)
-- Jump to one topic (workers, history tools, settings preview, or packs)
+- One topic (workers, history tools, settings preview, or packs)
 - Tailor PanCode settings for this project
 
-If they pick a single topic, run only that stop and finish cleanly. Stop as soon
-as they ask to end or move to real work.
+If they pick one topic, run only that stop and finish cleanly. Stop immediately if they ask to end or start real work.
 
 ## Stop 1: Inspect the workspace
 
-Inspect the actual repository using `code_nav` (mode `project` or `entries`),
-`grep`, or `read` on top-level manifest files (`package.json`, `pyproject.toml`,
-`Cargo.toml`, `go.mod`, or `README.md`). Summarize what you observed in three
-short lines: project stack, layout, and whether `PANCODE.md` exists. Mention
-that `/context init` builds a `PANCODE.md` handbook and codemap so future
-sessions start oriented.
-
-Ask with `ask_user` whether to continue to parallel workers, skip ahead, or stop.
+Inspect the repo with `code_nav` (`mode="project"` or `"entries"`), `grep`, or `read` on top-level manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `README.md`). Summarize in three lines: stack, layout, and whether `PANCODE.md` exists (note `/context init` builds `PANCODE.md` and the codemap). Ask with `ask_user` to continue, skip ahead, or stop.
 
 ## Stop 2: One read-only parallel `scout` dispatch
 
-Demonstrate delegation on this workspace with one parallel `dispatch` call using
-two bounded read-only `scout` tasks:
-- Task 1: summarize the main entry points and module layout with exact file paths.
-- Task 2: list the test suite, linters or build scripts and how checks are run.
+Run one parallel `dispatch` call with two bounded read-only `scout` tasks:
+- Entry points and module layout with exact file paths.
+- Test suite, linters, build scripts, and how checks run.
 
-Explain in two lines why this works smoothly: read-only parallel `scout` workers
-run side by side without modifying files, skip the plan approval card, and keep
-the main conversation context small. Spot-check one cited path from the worker
-results with `read` or `code_nav` before repeating it, then give a concise
-synthesis.
+Explain in two lines why this works smoothly: read-only `scout` workers run in parallel without editing files, skip the plan approval card, and keep main context small. Spot-check one cited path with `read` or `code_nav` before summarizing. Ask with `ask_user` to continue, skip ahead, or stop.
 
-Ask with `ask_user` whether to continue to `/view` and `/rewind`, skip ahead, or
-stop.
+## Stop 3: `/view` and `/rewind`
 
-## Stop 3: Inspect with `/view` and recover with `/rewind`
+Do not edit any file. Explain the session controls grounded in what just ran:
+- `/view`: inspect every tool call, worker output and full result (including the scouts above).
+- `/rewind`: undo file changes from earlier turns cleanly.
+- `/tree`: jump back before a detour so later turns drop it from context.
 
-Do not modify any file to demonstrate recovery. Explain the three session
-controls grounded in what just ran:
-- `/view` opens every tool call, worker output and full result from this
-  session (including the scout runs that just finished).
-- `/rewind` undoes file changes made in earlier turns of the session cleanly.
-- `/tree` jumps back to an earlier turn before a detour so later prompts leave
-  the detour out of context.
-
-Ask with `ask_user` whether to continue to a live settings preview, skip ahead,
-or stop.
+Ask with `ask_user` to continue, skip ahead, or stop.
 
 ## Stop 4: One `configure_pancode` preview
 
-Read live settings with `gateway(op="call", capability="context", args={scope: "settings"})`.
-Ask with `ask_user` which harmless reversible setting to preview (for example
-changing `interface.outputDetail` between `standard` and `detailed`, toggling
-`interface.demo`, or keeping current settings without a preview).
-
-If they choose a preview, call
-`gateway(op="call", capability="configure_pancode", args={action: "preview", ...})`
-and show the returned diff. Do not call `apply` unless they explicitly ask to
-apply it (at `default` autonomy, applying raises an approval card; in `yolo`,
-`configure_pancode` is preview-only). Point out `/settings` and `/model` for
-making the same changes directly.
+Read live settings with `gateway(op="call", capability="context", args={scope: "settings"})`. Ask with `ask_user` which reversible setting to preview (`interface.outputDetail`, `interface.demo`, or skip). If chosen, run `gateway(op="call", capability="configure_pancode", args={action: "preview", ...})` and show the diff. Do not call `apply` unless explicitly asked (`default` autonomy shows an approval card; `yolo` is preview-only). Mention `/settings` and `/model`.
 
 ## Stop 5: How bundled packs are suggested
 
-Inspect available packs with `gateway(op="call", capability="pancode_hub", args={})`
-(or pass `query` for a domain) or name the bundled packs relevant to their
-workspace from the catalog. Explain:
-- Specialist packs (`extension:arena` for blind model comparisons,
-  `extension:research` for metric hill-climbing, `extension:campaign` for model
-  trials, `extension:music` for focus radio, and domain plugins such as
-  `plugin:data-analytics`, `plugin:hpc`, `plugin:literature`,
-  `plugin:life-science`, `plugin:science-data` and `plugin:ts-simplify`) are not
-  installed by default.
-- Panos proposes a pack only when a task clearly benefits, never installs one on
-  its own, and respects a decline.
-- The operator reviews and installs packs through `/hub` or
-  `pancode hub install <kind>:<name> --user` (or `--project`), then runs
-  `/reload hub` if needed in the same session.
+Inspect available packs with `gateway(op="call", capability="pancode_hub", args={})` (or `query`) or cite relevant packs from `# Catalogs`:
+- Specialist extensions (`extension:arena`, `extension:research`, `extension:campaign`, `extension:music`) and domain plugins (`plugin:data-analytics`, `plugin:hpc`, `plugin:literature`, `plugin:life-science`, `plugin:science-data`, `plugin:ts-simplify`) are not installed by default.
+- Panos suggests a pack only when a task clearly benefits, never installs on its own, and respects a decline.
+- Operators install via `/hub` or `pancode hub install <kind>:<name> --user` (or `--project`), then `/reload hub` if needed.
 
-Close the tour cleanly once the last chosen stop completes: summarize what was
-covered in two lines and stop, ready for real work.
+Close in two lines summarizing what was covered, ready for real work.
