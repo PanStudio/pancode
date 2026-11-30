@@ -394,6 +394,7 @@ export function createAppInput(scope: ApplicationScope) {
 			if (leftBehind !== null) process.stderr.write(`${leftBehind}\n`);
 			try {
 				if (scope.dumpInputWedgeOnTerminate) process.off("SIGTERM", scope.dumpInputWedgeOnTerminate);
+				scope.disposeSessionFileListeners();
 				await operatorExtensions?.dispose();
 				// Finish terminal release before the exit handoff can start another reader.
 				if (lease) await lease.close();

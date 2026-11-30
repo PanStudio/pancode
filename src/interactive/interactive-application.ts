@@ -143,10 +143,13 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 	const sessionFile = deps.sessionFile
 		? createSessionFileRecorder({ path: deps.sessionFile, snapshot: () => exitSummary.snapshot(), cwd: process.cwd() })
 		: null;
+	const sessionFileCleanups: Array<() => void> = [];
 	if (sessionFile) {
 		// The live record follows the permission card the operator sees; chat events reach it through the ingress below.
-		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload));
-		deps.bus.subscribe("approval.resolved", () => sessionFile.observeApprovalResolved());
+		sessionFileCleanups.push(
+			deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
+			deps.bus.subscribe("approval.resolved", () => sessionFile.observeApprovalResolved()),
+		);
 		// A clean exit records first with what ended it; a signal records in the drain while the session is still
 		// readable; anything else that ends the process records at exit. /restart hands the record to its child.
 		const recordAt = (code: number): void => {
@@ -154,8 +157,13 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			sessionFile.record(sessionFileOutcomeForExitCode(code), code);
 		};
 		getTerminationCoordinator().onDrain(() => recordAt(getTerminationCoordinator().getExitCode()));
-		process.once("exit", (code) => recordAt(code));
+		const onProcessExit = (code: number): void => recordAt(code);
+		process.once("exit", onProcessExit);
+		sessionFileCleanups.push(() => process.off("exit", onProcessExit));
 	}
+	const disposeSessionFileListeners = (): void => {
+		for (const cleanup of sessionFileCleanups.splice(0)) cleanup();
+	};
 	let overlayLifecycle: OverlayLifecycleController;
 	const scope: ApplicationScope = {
 		deps,
@@ -170,6 +178,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		recordChatEventIngress,
 		exitSummary,
 		sessionFile,
+		disposeSessionFileListeners,
 		refreshLiveWorkspaceGit,
 		renderTrace,
 		dumpInputWedgeOnTerminate,
