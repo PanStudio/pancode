@@ -739,8 +739,11 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 			return excelSerialCell(cell.text, book.date1904);
 		}
 		if (cell.cls === "empty") return null;
-		if (cell.cls === "integer" || cell.cls === "float") return valueCell(Number(cell.text));
-		if (cell.cls === "boolean") return { kind: "boolean", key: cell.text === "TRUE" ? "true" : "false" };
+		if (cell.cls === "integer" || cell.cls === "float") {
+			const num = valueCell(Number(cell.text));
+			return num === null ? null : { ...num, raw: cell.text };
+		}
+		if (cell.cls === "boolean") return { kind: "boolean", key: cell.text === "TRUE" ? "true" : "false", raw: cell.text };
 		return textCell(cell.text);
 	};
 	const raw = (cell: Cell | undefined, book: Workbook): unknown => {

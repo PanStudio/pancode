@@ -179,3 +179,24 @@ it("decodes Parquet DECIMAL values from unscaled bytes and scale without floatin
 	});
 	deepStrictEqual(eq.total, { count: 1 });
 });
+
+it("string operators contains and starts_with match original cell text before date, number and boolean normalization", async () => {
+	const source = table(
+		["when", "price", "flag"],
+		[
+			["13/1/2011", "5.0", "TRUE"],
+			["1/2/2011", "5.50", "true"],
+			["12/12/2011", "+3", "False"],
+		],
+	);
+	const count = async (where: Record<string, unknown>): Promise<unknown> =>
+		((await tabularStats(source, { where, aggregates: ["count"] })).total as Record<string, unknown>).count;
+	deepStrictEqual(
+		[
+			await count({ when: { contains: "/2011" } }),
+			await count({ price: { contains: ".0" } }),
+			await count({ flag: { starts_with: "T" } }),
+		],
+		[3, 1, 1],
+	);
+});

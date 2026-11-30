@@ -40,6 +40,8 @@ export interface Cell {
 	kind: CellKind;
 	/** Canonical text: the shortest decimal for a number, `YYYY-MM-DD[ HH:MM:SS[.mmm]]` for a date. */
 	key: string;
+	/** Original cell text before normalization; string operators test this. */
+	raw?: string;
 	/** The date format the cell was read with. */
 	format?: string;
 }
@@ -130,16 +132,16 @@ function numberKey(text: string): string | null {
 /** A cell from source text, classified the same way for every format. */
 export function textCell(text: string): Cell | null {
 	if (text.length === 0) return null;
-	if (PLAIN_INTEGER.test(text)) return { kind: "number", key: text === "-0" ? "0" : text };
-	if (SENTINEL_TOKENS.has(text)) return { kind: "sentinel", key: text };
+	if (PLAIN_INTEGER.test(text)) return { kind: "number", key: text === "-0" ? "0" : text, raw: text };
+	if (SENTINEL_TOKENS.has(text)) return { kind: "sentinel", key: text, raw: text };
 	if (text.length <= MAX_NUMBER_LITERAL_CHARS && NUMBER_LITERAL.test(text) && !LEADING_ZERO.test(text)) {
 		const key = numberKey(text);
-		if (key !== null) return { kind: "number", key };
+		if (key !== null) return { kind: "number", key, raw: text };
 	}
-	if (BOOLEAN_TEXT.test(text)) return { kind: "boolean", key: text.toLowerCase() };
+	if (BOOLEAN_TEXT.test(text)) return { kind: "boolean", key: text.toLowerCase(), raw: text };
 	const iso = isoDateKey(text);
-	if (iso !== null) return { kind: "date", key: iso, format: ISO_FORMAT };
-	return { kind: "text", key: text };
+	if (iso !== null) return { kind: "date", key: iso, raw: text, format: ISO_FORMAT };
+	return { kind: "text", key: text, raw: text };
 }
 
 /** An exact decimal cell from an unscaled integer and decimal scale (Parquet DECIMAL). */
@@ -718,7 +720,7 @@ class Plan {
 			const dates = this.dates.get(this.needed[slot] as number);
 			if (dates !== undefined) {
 				const key = dates.parse(cell.key);
-				if (key !== null) cell = { kind: "date", key, format: dates.label };
+				if (key !== null) cell = { kind: "date", key, raw: cell.raw ?? cell.key, format: dates.label };
 			}
 		}
 		if (cell !== null && cell.kind === "date") this.noteFormat(slot, cell.format ?? ISO_FORMAT);
@@ -830,9 +832,9 @@ function test(condition: Condition, cell: Cell | null): boolean {
 		case "in":
 			return condition.set?.has(cell.key) === true;
 		case "starts_with":
-			return cell.key.startsWith(condition.given as string);
+			return (cell.raw ?? cell.key).startsWith(condition.given as string);
 		case "contains":
-			return cell.key.includes(condition.given as string);
+			return (cell.raw ?? cell.key).includes(condition.given as string);
 		default: {
 			const bound = condition.cell;
 			if (bound === null || cell.kind !== bound.kind) return false;
