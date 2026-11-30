@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { parse, stringify } from "yaml";
+import { preferredModelFor } from "../../src/cli/configure-connection.js";
 import { assignConnection } from "../../src/cli/configure-routing.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
@@ -198,4 +199,69 @@ test("fleet routing to a connection on an unregistered runtime warns and saves n
 	);
 	assert.match(warning, /runtime 'no-such-runtime' is not registered/u);
 	assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("filtered non-chat models do not shift model focus or saved wire id", async (t) => {
+	const home = await isolatePancodeEnv("pancode-configure-filtered-models-");
+	t.after(() => home.restore());
+	registerBuiltinRuntimes(getRuntimeRegistry());
+	const server = createServer((request, response) => {
+		response.setHeader("content-type", "application/json");
+		if (request.url === "/v1/models") {
+			response.end(
+				JSON.stringify({
+					data: [{ id: "text-embedding-3-small" }, { id: "chat-a" }, { id: "chat-b" }],
+				}),
+			);
+			return;
+		}
+		response.statusCode = 404;
+		response.end("{}");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(async () => {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+	const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	const file = join(home.dir, "config/settings.yaml");
+	mkdirSync(join(home.dir, "config"), { recursive: true });
+	writeFileSync(
+		file,
+		stringify({
+			version: 2,
+			connections: [{ id: "srv", runtime: "openai-compat", url }],
+			chat: { connection: "srv", model: "chat-b" },
+		}),
+	);
+	let observedInitial: string | undefined;
+	await assignConnection(
+		{
+			rl: {
+				async choose(label, choices, current) {
+					if (label === "Chat connection") {
+						const first = choices[0];
+						assert.ok(first);
+						return first;
+					}
+					assert.deepEqual(choices, ["chat-a", "chat-b"]);
+					observedInitial = current;
+					return "chat-a";
+				},
+			},
+			out: new PassThrough(),
+			ok() {},
+			warn(message) {
+				assert.fail(message);
+			},
+		},
+		"chat",
+	);
+	assert.equal(observedInitial, "chat-b", "initial focus must match the current chat wire id");
+	const saved = parse(readFileSync(file, "utf8"));
+	assert.equal(saved.chat.model, "chat-a", "picked chat model must save its own wire id, not the filtered embedding id");
+	assert.equal(
+		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "live" }),
+		"chat-a",
+	);
 });

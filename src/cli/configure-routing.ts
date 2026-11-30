@@ -53,17 +53,18 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 				? settings.fleet.default.connection
 				: settings.context.memory.connection;
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
-	const connectionChoices = connections.map(
-		(connection) =>
-			`${connection.id} · ${getRuntimeRegistry().get(connection.runtime)?.displayName ?? connection.runtime} · ${
-				connection.defaultModel ?? "no default model"
-			}`,
-	);
+	const connectionOptions = connections.map((connection) => ({
+		connection,
+		label: `${connection.id} · ${getRuntimeRegistry().get(connection.runtime)?.displayName ?? connection.runtime} · ${
+			connection.defaultModel ?? "no default model"
+		}`,
+	}));
+	const connectionChoices = connectionOptions.map((option) => option.label);
 	const chatRoute = "Chat route · no memory model set";
 	const currentChoice =
 		role === "memory" && !currentConnection
 			? chatRoute
-			: (connectionChoices[connections.findIndex((connection) => connection.id === currentConnection)] ??
+			: (connectionOptions.find((option) => option.connection.id === currentConnection)?.label ??
 				connectionChoices[0] ??
 				"");
 	const choice = await io.rl.choose(
@@ -77,8 +78,8 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.ok("Proactive memory uses the chat route because no memory model is set");
 		return;
 	}
-	const connection = connections[connectionChoices.indexOf(choice)];
 	if (choice === null) return;
+	const connection = connectionOptions.find((option) => option.label === choice)?.connection;
 	if (!connection) {
 		io.warn("Choose one of the listed connections; nothing changed.");
 		return;
@@ -98,21 +99,22 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 			inventory.source === "probe" ? `${inventory.models.length} read live now` : (note ?? "no model list available")
 		}\n`,
 	);
+	const pickerModels = chatPickerModels(inventory);
 	const defaultIsSelectable =
 		connection.defaultModel !== undefined &&
 		(inventory.source !== "probe" || inventory.models.includes(connection.defaultModel));
-	if (inventory.models.length === 0 && !defaultIsSelectable) {
+	if (pickerModels.length === 0 && !defaultIsSelectable) {
 		io.warn(
 			`No selectable models could be read for ${connection.id}. Open Connections, edit it, and retry after the endpoint is available.`,
 		);
 		return;
 	}
 	const useDefault = `Use connection default · ${connection.defaultModel ?? "automatic"}`;
-	const modelChoices = chatPickerModels(inventory).map((model) => {
-		const display = inventory.labels?.[model];
-		return display && display !== model ? `${model} — ${display}` : model;
+	const modelOptions = pickerModels.map((id) => {
+		const display = inventory.labels?.[id];
+		return { id, label: display && display !== id ? `${id} — ${display}` : id };
 	});
-	const choices = [...(defaultIsSelectable ? [useDefault] : []), ...modelChoices];
+	const choices = [...(defaultIsSelectable ? [useDefault] : []), ...modelOptions.map((option) => option.label)];
 	const currentModel =
 		role === "chat"
 			? settings.chat.model
@@ -123,13 +125,13 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		currentModel === null || currentModel === connection.defaultModel
 			? defaultIsSelectable
 				? useDefault
-				: (modelChoices[0] ?? "")
-			: (modelChoices[inventory.models.indexOf(currentModel ?? "")] ?? choices[0] ?? "");
+				: (modelOptions[0]?.label ?? "")
+			: (modelOptions.find((option) => option.id === currentModel)?.label ?? choices[0] ?? "");
 	const modelChoice = await io.rl.choose(`${label} model`, choices, initial, choices.length > 8);
 	if (modelChoice === null) return;
-	const modelIndex = modelChoices.indexOf(modelChoice);
-	const model = modelChoice === useDefault ? null : modelIndex >= 0 ? (inventory.models[modelIndex] ?? null) : null;
-	if (modelChoice !== useDefault && modelIndex < 0) {
+	const selected = modelOptions.find((option) => option.label === modelChoice);
+	const model = modelChoice === useDefault ? null : (selected?.id ?? null);
+	if (modelChoice !== useDefault && !selected) {
 		io.warn("Choose a model from the listed inventory; nothing changed.");
 		return;
 	}
