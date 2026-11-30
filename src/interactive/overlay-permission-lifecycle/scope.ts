@@ -111,8 +111,6 @@ export interface OverlayPermissionLifecycleDeps {
 	 * Worker escalations keep their own `fleet.permissions.escalate.timeoutMs`.
 	 */
 	getUnattendedWindowMs?(): number;
-	/** Wall-clock ms of the operator's last keystroke, used to clear the away latch between cards. */
-	lastOperatorInputAt?(): number;
 	/** Monotonic timers for the countdowns; tests inject a manual clock. */
 	unattendedTimers?: UnattendedTimers;
 }

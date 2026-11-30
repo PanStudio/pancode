@@ -56,9 +56,7 @@ export function permissionCardWindowMs(
 	timeoutMs: number | undefined,
 	context: { yolo: boolean; away: boolean; settingsChange?: boolean },
 ): number {
-	let ms = unattendedWindowMs(timeoutMs);
-	if (ms === 0 && (context.yolo || context.settingsChange === true)) ms = YOLO_ASK_WINDOW_FLOOR_SECONDS * 1000;
-	return ms > 0 && context.away ? Math.min(ms, AWAY_ASK_WINDOW_MS) : ms;
+	return askUserWindowMs(timeoutMs, { yolo: context.yolo || context.settingsChange === true, away: context.away });
 }
 
 /**

@@ -29,8 +29,8 @@ export function createMainCountdowns(
 	const { deps, state, onScreenRequestId } = scope;
 	/** Unattended countdowns of parked main-agent calls, by approval request id. */
 	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown }>();
-	/** Wall-clock ms when a card last lapsed with no operator answer; cleared on operator presence or answer. */
-	let awaySince: number | null = null;
+	/** Set after a card lapses with no operator answer; cleared on operator presence or card answer. */
+	let away = false;
 	/** Request id whose on-screen timeout is closing the overlay, so drop() keeps the away latch set. */
 	let timedOutId: string | null = null;
 
@@ -42,7 +42,7 @@ export function createMainCountdowns(
 	const drop = (requestId: string | undefined): void => {
 		if (requestId === undefined) return;
 		if (requestId === timedOutId) timedOutId = null;
-		else awaySince = null;
+		else away = false;
 		cancelEntry(requestId);
 	};
 
@@ -89,7 +89,7 @@ export function createMainCountdowns(
 		const entry = countdowns.get(requestId);
 		countdowns.delete(requestId);
 		if (entry === undefined) return;
-		awaySince = Date.now();
+		away = true;
 		if (onScreenRequestId() === requestId) {
 			// The close answers through onPermissionOverlayClosed, the same path
 			// an operator's key takes, so the next parked call is presented after.
@@ -111,8 +111,6 @@ export function createMainCountdowns(
 		if (countdowns.has(requestId)) return;
 		const axisRule = meta.axis.startsWith("net:") ? meta.axis.slice("net:".length) : undefined;
 		const settingsChange = isSettingsConfirmationRule(axisRule) || tool === ToolNames.ConfigurePancode;
-		const lastInput = deps.lastOperatorInputAt?.();
-		const away = awaySince !== null && (lastInput === undefined || lastInput < awaySince);
 		const windowMs = permissionCardWindowMs(deps.getUnattendedWindowMs?.(), {
 			yolo: deps.getAutonomy() === "yolo",
 			away,
@@ -146,7 +144,7 @@ export function createMainCountdowns(
 		};
 
 	const notePresence = (): boolean => {
-		awaySince = null;
+		away = false;
 		const onScreen = onScreenRequestId();
 		let changed = false;
 		for (const [requestId, entry] of countdowns) {
