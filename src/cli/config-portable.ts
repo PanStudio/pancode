@@ -20,6 +20,7 @@ import { settingsValuesEqual } from "../core/config.js";
 import { readPancodeVersion, resolvePackageRoot } from "../core/package-root.js";
 import { AUTHORIZATION_SHAPE, holdsCredentialShape } from "../core/secret-shapes.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
+import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
@@ -354,6 +355,17 @@ export function diffPortableImport(
 		{ context: 3 },
 	).trimEnd();
 	return { candidate: revalidated.settings, changedPaths, unifiedDiff };
+}
+
+export interface TextSink {
+	write(chunk: string): unknown;
+}
+
+export function describeSettingsError(error: unknown): string {
+	if (error instanceof SettingsValidationError) {
+		return error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
+	}
+	return error instanceof Error ? error.message : String(error);
 }
 
 /** Resolve a bundled preset slug (`minimal`, `everyday`, `fleet`) to its packaged YAML path, or null. */

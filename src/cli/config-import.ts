@@ -18,9 +18,11 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { StateFileLockTimeoutError } from "../core/state-file-lock.js";
 import {
 	BUNDLED_SETTINGS_PRESETS,
+	describeSettingsError,
 	diffPortableImport,
 	parsePortableSettingsExport,
 	resolveBundledPresetPath,
+	type TextSink,
 } from "./config-portable.js";
 import { confirmAction } from "./lib/confirm.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -29,10 +31,6 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 const IMPORT_PATH = ["config", "import"] as const;
-
-interface TextSink {
-	write(chunk: string): unknown;
-}
 
 export interface ConfigImportOptions {
 	cwd?: string;
@@ -44,18 +42,9 @@ export interface ConfigImportOptions {
 	stderr?: TextSink;
 }
 
-function describeError(error: unknown): string {
-	if (error instanceof SettingsValidationError) {
-		return error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
-	}
-	return error instanceof Error ? error.message : String(error);
-}
-
 function resolveImportSource(target: string, cwd: string): { label: string; rawText: string } | { notFound: string } {
 	const bundled = resolveBundledPresetPath(target);
-	if (bundled !== null) {
-		return { label: `preset:${target}`, rawText: readFileSync(bundled, "utf8") };
-	}
+	if (bundled !== null) return { label: `preset:${target}`, rawText: readFileSync(bundled, "utf8") };
 	const file = resolve(cwd, target);
 	try {
 		return { label: file, rawText: readFileSync(file, "utf8") };
@@ -75,30 +64,22 @@ export async function runConfigImportCommand(
 ): Promise<number> {
 	const stdout = options.stdout ?? process.stdout;
 	const stderr = options.stderr ?? process.stderr;
-	const streams = { stdout, stderr };
-	const cwd = options.cwd ?? process.cwd();
 	const jsonAsked = args.includes("--json");
 	const fail = (slug: ErrorSlug, message: string, code: number): number => {
-		writeCliFailure({ path: IMPORT_PATH, slug, message, json: jsonAsked }, streams);
+		writeCliFailure({ path: IMPORT_PATH, slug, message, json: jsonAsked }, { stdout, stderr });
 		return code;
 	};
-	const parsed = parseCommandFlags(args, {
-		json: { kind: "boolean" },
-	});
+	const parsed = parseCommandFlags(args, { json: { kind: "boolean" } });
 	if (!parsed.ok) return fail(parsed.slug, parsed.message, EXIT_CODES.notStarted);
-	if (parsed.positional.length !== 1) {
-		return fail("usage", "expects one <file-or-preset>", EXIT_CODES.notStarted);
-	}
-	const target = parsed.positional[0] as string;
-	const json = parsed.flags.json === true;
+	if (parsed.positional.length !== 1) return fail("usage", "expects one <file-or-preset>", EXIT_CODES.notStarted);
 
 	let source: { label: string; rawText: string };
 	try {
-		const resolved = resolveImportSource(target, cwd);
+		const resolved = resolveImportSource(parsed.positional[0] as string, options.cwd ?? process.cwd());
 		if ("notFound" in resolved) return fail("not_found", resolved.notFound, EXIT_CODES.failed);
 		source = resolved;
 	} catch (error) {
-		return fail("io", describeError(error), EXIT_CODES.failed);
+		return fail("io", describeSettingsError(error), EXIT_CODES.failed);
 	}
 
 	const checked = parsePortableSettingsExport(source.rawText);
@@ -110,19 +91,23 @@ export async function runConfigImportCommand(
 	try {
 		current = readSettings();
 	} catch (error) {
-		const slug: ErrorSlug = error instanceof SettingsValidationError ? "not_configured" : "io";
-		return fail(slug, describeError(error), EXIT_CODES.failed);
+		return fail(
+			error instanceof SettingsValidationError ? "not_configured" : "io",
+			describeSettingsError(error),
+			EXIT_CODES.failed,
+		);
 	}
 
 	let plan: ReturnType<typeof diffPortableImport>;
 	try {
 		plan = diffPortableImport(current, checked.document, checked.leafPaths);
 	} catch (error) {
-		return fail("usage", `imported settings are invalid: ${describeError(error)}`, EXIT_CODES.notStarted);
+		return fail("usage", `imported settings are invalid: ${describeSettingsError(error)}`, EXIT_CODES.notStarted);
 	}
 
+	const json = parsed.flags.json === true;
 	const userSettingsFile = settingsPath();
-	if (plan.changedPaths.length === 0) {
+	const emitOutcome = (applied: boolean, text: string): number => {
 		if (json) {
 			writeJson(
 				stdout,
@@ -130,25 +115,28 @@ export async function runConfigImportCommand(
 					name: checked.document.name,
 					source: source.label,
 					file: userSettingsFile,
-					applied: false,
-					changedCount: 0,
-					changedPaths: [],
-					diff: "",
+					applied,
+					changedCount: plan.changedPaths.length,
+					changedPaths: plan.changedPaths,
+					diff: plan.unifiedDiff,
 				}),
 			);
 		} else {
-			stdout.write(`No settings changed; '${checked.document.name}' already matches ${userSettingsFile}.\n`);
+			stdout.write(text);
 		}
 		return EXIT_CODES.success;
+	};
+
+	if (plan.changedPaths.length === 0) {
+		return emitOutcome(false, `No settings changed; '${checked.document.name}' already matches ${userSettingsFile}.\n`);
 	}
 
 	// Show the unified diff before asking for approval; keep stdout clean for JSON callers.
-	if (!json) {
-		stdout.write(`Proposed import '${checked.document.name}' (${source.label}) -> ${userSettingsFile}:\n`);
-		stdout.write(`${plan.unifiedDiff}\n`);
-	} else {
-		stderr.write(`${plan.unifiedDiff}\n`);
-	}
+	if (json) stderr.write(`${plan.unifiedDiff}\n`);
+	else
+		stdout.write(
+			`Proposed import '${checked.document.name}' (${source.label}) -> ${userSettingsFile}:\n${plan.unifiedDiff}\n`,
+		);
 
 	// Never silent: yes is always false, so unattended runs auto-deny in both default and yolo,
 	// and attended runs always require explicit operator confirmation regardless of autonomy.
@@ -159,51 +147,38 @@ export async function runConfigImportCommand(
 		...(options.ask !== undefined ? { ask: options.ask } : {}),
 	});
 	if (!approval.proceed) {
-		const message =
+		return fail(
+			approval.slug,
 			approval.slug === "confirmation_required"
 				? "settings import requires an attended operator to approve the diff; no changes were written"
-				: "settings import declined by operator; no changes were written";
-		return fail(approval.slug, message, approval.exitCode);
+				: "settings import declined by operator; no changes were written",
+			approval.exitCode,
+		);
 	}
-
-	const expectedBefore = new Map(plan.changedPaths.map((path) => [path, getAtPath(current, path)]));
-	const incomingValues = new Map(plan.changedPaths.map((path) => [path, getAtPath(plan.candidate, path)]));
 
 	try {
 		updateSettings((fresh) => {
-			for (const [path, beforeValue] of expectedBefore) {
-				if (!settingsValuesEqual(getAtPath(fresh, path), beforeValue)) {
+			for (const path of plan.changedPaths) {
+				if (!settingsValuesEqual(getAtPath(fresh, path), getAtPath(current, path))) {
 					throw new Error(`saved setting '${path}' changed during approval; review and retry the import`);
 				}
 			}
-			for (const [path, nextValue] of incomingValues) {
-				setAtPath(fresh, path, structuredClone(nextValue));
+			for (const path of plan.changedPaths) {
+				setAtPath(fresh, path, structuredClone(getAtPath(plan.candidate, path)));
 			}
 			return fresh;
 		});
 	} catch (error) {
-		const slug: ErrorSlug = error instanceof StateFileLockTimeoutError ? "busy" : "io";
-		const code = error instanceof StateFileLockTimeoutError ? EXIT_CODES.notReady : EXIT_CODES.failed;
-		return fail(slug, describeError(error), code);
+		const lockTimeout = error instanceof StateFileLockTimeoutError;
+		return fail(
+			lockTimeout ? "busy" : "io",
+			describeSettingsError(error),
+			lockTimeout ? EXIT_CODES.notReady : EXIT_CODES.failed,
+		);
 	}
 
-	if (json) {
-		writeJson(
-			stdout,
-			jsonDocument({
-				name: checked.document.name,
-				source: source.label,
-				file: userSettingsFile,
-				applied: true,
-				changedCount: plan.changedPaths.length,
-				changedPaths: plan.changedPaths,
-				diff: plan.unifiedDiff,
-			}),
-		);
-	} else {
-		stdout.write(
-			`Applied ${plan.changedPaths.length} setting change(s) from '${checked.document.name}' to ${userSettingsFile}.\n`,
-		);
-	}
-	return EXIT_CODES.success;
+	return emitOutcome(
+		true,
+		`Applied ${plan.changedPaths.length} setting change(s) from '${checked.document.name}' to ${userSettingsFile}.\n`,
+	);
 }
