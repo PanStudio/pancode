@@ -22,10 +22,26 @@
 - Outside a Git repository, a session started in a subfolder of a folder that holds `.pancode/` or `PANCODE.md` uses that folder's settings, safety policy, plugins and handbooks. The walk stops below the home directory, stays inside the user profile on Windows, and on Linux and macOS passes over a marked folder another user owns or can write. `pancode doctor --verbose` shows a `project root` row and the TUI launchpad a `project` line when the root is not the working directory.
 - The project trust card says `This project has its own PanCode configuration.`, so a configured folder outside Git is no longer called a repository.
 - The notice for untrusted project plugins names `/trust` in a session as well as `pancode config trust plugins` in a shell.
-- `chat.replyLanguage` sets the language of the main session's prose replies as a BCP 47 tag such as `el`, `en` or `pt-BR`. The attended and headless prompts name it, such as `Greek (el)`, and keep code, commands, file names, column names, identifiers and quoted output as written. A change applies from the next turn of the same session; unset, the reply follows the language you write in. Workers are not told. It is Reply language in `/settings` under Chat and display.
+- `chat.replyLanguage` sets the language of the main session's prose replies as a BCP 47 tag such as `de`, `en` or `pt-BR`. The attended and headless prompts name it, such as `German (de)`, and keep code, commands, file names, column names, identifiers and quoted output as written. A change applies from the next turn of the same session; unset, the reply follows the language you write in. Workers are not told. It is Reply language in `/settings` under Chat and display.
 - `pancode gui --token-stdin` exits on SIGTERM instead of staying alive on its open stdin.
 - `verify` in a workspace with no declared or derived check shows `no checks declared` in the TUI and `No checks declared` in the desktop app, instead of a failure.
 - While `fleet.permissions.mode` is `deny`, the TUI footer's tips and Capabilities list stop suggesting `/run`, `/loop` and `/tasks`.
+- A `/rewind` preview or restore that fails no longer leaves rewind stuck on its preview.
+- Code highlighting in the desktop app tries a grammar again after it failed to load, instead of leaving code plain until the page reloads.
+
+### Install and upgrade
+
+- An install, `pancode upgrade` and `pancode upgrade --post-install` restore the `copilot-sdk` and `claude-sdk` components that configured connections use, also when PanCode is already current. A download that fails, or a `PANCODE_CLAUDE_SDK_DIR` prefix that lacks the SDK, warns with the command to run and leaves the install in place. `--include-claude-sdk` still provisions the Claude Agent SDK before any connection uses it.
+- A bare `pancode` whose chat route needs a component that is missing or broken exits 2 with the connection, the component and `pancode programs install <component>`, keeps the saved route and uses no other connection. A start without a terminal prints the same sentence on stderr. The `chat` and `connection <id>` rows of `pancode doctor` report it, and the installer's next steps name every configured connection whose component is missing.
+- `pancode doctor`, `doctor --json` and `pancode auth status` report a broken `copilot-sdk` component with the reinstall command instead of exiting 1 on it.
+- `pancode programs install` replaces a broken `browser`, `copilot-sdk` or `claude-sdk` component in your own component folder instead of failing on it.
+
+### Security
+
+- Through the desktop app's machine switcher, `/api/auth/launch-ticket` is refused with 404 like the other credential routes, so a window can no longer mint a launch ticket on another machine through this machine's node proxy.
+- The desktop app's file previews, board pictures and launcher files, the TUI's tool screenshots, browser screenshots and board fact files are opened without following a symbolic link or waiting on a FIFO, and are read only up to their size limit. `vision` and `@file` references check that the file they opened is a regular file within its limit, so a file swapped for a FIFO cannot hang them.
+- `read` on a zip or tar archive replaces terminal control bytes in entry names and checks a zip's central directory against the file's bounds.
+- An image whose WebP or TIFF metadata is malformed no longer hangs the image reader.
 
 ### Models and providers
 
@@ -34,13 +50,13 @@
 
 ### Data analytics packs
 
-- New first-party pack `plugin:data-analytics` for tabular data analysis in Python, English only and without a dataset: thirteen skills (starting an analysis project, grain checks, descriptive pandas, honest charts, Tableau reconciliation and calculations, machine-learning baselines, customer clustering, a rerunnable project notebook, time-series forecasts, cohort retention, Pareto and RFM, and choosing between SQL, a workbook and pandas) with tested helper scripts, the DuckDB and Excel MCP servers started through `uvx`, the agents `data-analyst`, `chart-reviewer` and `data-quality` (the last two read-only), and an `analysis-project` skill that copies a pinned uv project (pandas, scikit-learn, statsmodels, matplotlib, openpyxl and Jupyter), a `PANCODE.md` with the working rule and an empty `data/` into a folder you name, running `uv sync` only when you say so.
+- New first-party pack `plugin:data-analytics` for tabular data analysis in Python, English only and without a dataset: thirteen skills (starting an analysis project, grain checks, descriptive pandas, honest charts, Tableau reconciliation and calculations, machine-learning baselines, customer clustering, a rerunnable project notebook, time-series forecasts, cohort retention, Pareto and RFM, and choosing between SQL, a workbook and pandas) with tested helper scripts, the DuckDB and Excel MCP servers started through `uvx`, the agents `data-analyst`, `chart-reviewer` and `data-quality` (the last two read-only). Its `analysis-project` skill copies a pinned uv project (pandas, scikit-learn, statsmodels, matplotlib, openpyxl and Jupyter), a `PANCODE.md` with the working rule and an empty `data/` into a folder you name, running `uv sync` only when you say so.
 - `grain_report.py` writes a dataset fact for the board (rows, columns with types and null counts, the grain it tested and its duplicate keys), and the `ml-baseline` skill ends an evaluation by writing an experiment fact (model, target, features, split, metric, baseline and leakage notes). `read_tableau_export.py` takes a repeatable `--total-label` for grand-total rows a workbook renamed.
 
 ### The board
 
 - A board dock beside the session shows analysis views. `Alt+K` or `/board` shows or parks it, two quick taps or `/board close` close it, `/board <view>` opens it on one view, and `interface.panes.layout: board` opens it at boot. It shares the right-hand column with the workers dock, so `Alt+W` and `Alt+K` swap them. In the pane, `Tab` cycles views, `1` to `9` jump, `Enter` opens a row one level down and `Left` goes back, `r` runs the view again and `q` parks it. The shown view runs again after a turn that may have changed files. `interface.panes.board.ratio` sets its share of the width.
-- PanCode's own board views: Data lists the datasets the session touched with their shape and grain and opens to their columns, Chart shows the newest figure and lists the others, and Experiment lists the project's model runs against their baselines, marking the best per target and metric among runs without leakage flags and failing a run that does not beat its baseline or carries leakage flags.
+- The board has three views: Data lists the datasets the session touched with their shape and grain and opens to their columns, Chart shows the newest figure and lists the others, and Experiment lists the project's model runs against their baselines, marking the best per target and metric among runs without leakage flags and failing a run that does not beat its baseline or carries leakage flags.
 - `/board <view>` also takes a view's title, in any case.
 - A table row in a board view can open one level down, as a status row can.
 - The board's core views refresh as soon as PanCode has stored a turn's facts, so they show the turn that just ended. A dataset a script builds from quoted parts, such as `ROOT / "data" / "orders.csv"`, counts as touched, and so does a workbook or data file an MCP call names through its server's declared path arguments, such as the Excel server's `read_range`.
@@ -62,16 +78,17 @@
 
 ### Skills, hub and MCP
 
-- Skill triggers and marketplace offers match regardless of accents and of a Greek final sigma, so `παλινδρόμηση` and `παλινδρομηση` match the same trigger.
+- Skill triggers and marketplace offers match regardless of accents and of a word-final sigma, so `résumé` and `resume` match the same trigger.
 - `pancode hub install` installs every pack the named pack requires (`extensions["dev.pancode"].requires`) first, in the same scope, after the same pin and digest checks, and name the pack that required each (`; required by plugin:x`, and Required by in the TUI review and the desktop app's plan). A requirement no index holds, a cycle or a pin mismatch refuses the whole install before anything is written. The install record keeps `requiredBy`, and the project trust card and `pancode config trust plugins` show it. `--with-requirements` and the desktop app's re-plan button are gone. `pnpm hub:check` refuses a requirement the index does not hold, and the site catalog shows a pack's requirements.
 - `pancode hub components` and `hub list` queries typed without accents or in capitals match accented triggers.
 - A catalog install records its catalog reference, not the directory it resolved to, so a project's plugin state holds no path of the machine that installed it.
 - `${WORKSPACE_ROOT}`, the session's project root, expands in a plugin `mcp.json` server's `args`, `env` values and `cwd`, beside `${PLUGIN_ROOT}` and `${PLUGIN_DATA}`. The marketplace `.mcp.json` writes it as `.`.
+- New first-party pack `plugin:ts-simplify`: the `ts-simplify` skill for behavior-preserving TypeScript and JavaScript simplification (dead code, single-use abstractions, duplicate helpers and needless indirection go; features, exact types and speed stay) and the `ts-simplifier` worker agent, which applies it one checked step at a time and reports the candidates it declined.
 - `pnpm hub:pin` refuses a pack that holds a directory with no file under it, because Git does not carry it and a clean clone would not match the pin.
 
 ### Windows
 
-- Commands run by `bash`, `run_script` and other tool launches get `PYTHONUTF8=1` unless `PYTHONUTF8` or `PYTHONIOENCODING` is set, so Python prints Greek and other non-ASCII text instead of failing on the ANSI code page.
+- Commands run by `bash`, `run_script` and other tool launches get `PYTHONUTF8=1` unless `PYTHONUTF8` or `PYTHONIOENCODING` is set, so Python prints non-ASCII text instead of failing on the ANSI code page.
 - Program lookup honors `PATHEXT` and skips the Microsoft Store `python*.exe` redirects under `WindowsApps`; other App Execution Aliases there, such as `winget.exe`, still resolve. `run_script` and `pancode doctor` resolve `python3` to `python.exe` or the Python Launcher (`py -3`) when no real `python3` is on `PATH`.
 - The external editor opens a file whose path holds spaces whole, without Node's shell-argument deprecation warning, so `Alt+G` and Edit settings file work on Windows paths such as `C:\Users\First Last\...`.
 - The installer's next step reads `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts.

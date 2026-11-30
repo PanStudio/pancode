@@ -80,8 +80,10 @@ it, or an image output of a notebook it ran, by cell), the datasets it read,
 wrote or queried (with rows, columns, column types and null counts for CSV,
 TSV and `.xlsx` files), and the last DuckDB query. It records names, counts and query text,
 never cell values. The record follows the session through resume and fork.
-Recording starts with the turn after the board first opens in the session; a
-session whose board never opens records nothing. Fact files that analysis
+Recording starts with the turn after the board first opens in the session, on
+any surface: the first view that loads creates the session's empty board store,
+and the store's existence is what turns recording on, also across a resume, a
+fork or another process. A session whose board never opens records nothing. Fact files that analysis
 scripts write are kept either way.
 
 Analysis code can add what PanCode cannot see from outside, such as a
@@ -93,7 +95,9 @@ In the data-analytics pack, `grain_report.py` writes a dataset fact (rows,
 columns, the grain it tested and how many keys repeat), and the `ml-baseline`
 skill ends each evaluation by writing an experiment fact (model, target,
 features, split, metric, baseline and leakage notes); a rerun replaces its
-fact. A fact whose source or data file changed later reads as stale.
+fact. The `PANCODE.md` the `analysis-project` skill copies tells the model that
+these scripts record facts there. A fact whose source or data file changed later
+reads as stale.
 
 The Data view lists each dataset the session touched with its shape and grain
 and opens to its columns; the Chart view shows the newest figure and lists the

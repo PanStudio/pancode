@@ -306,6 +306,20 @@ Run `/reload hub` in a running session afterwards.
 
 `grain_report.py` and the run record step of `ml-baseline` also write [board facts](analytics.md#board-facts) for the Data and Experiment views.
 
+## TypeScript simplify pack
+
+`plugin:ts-simplify`, published by `pancode` at tier `core`, carries one doctrine for behavior-preserving simplification of TypeScript and JavaScript. It is not installed automatically.
+
+| Pack | Skills | Agents | Needs |
+| --- | --- | --- | --- |
+| `plugin:ts-simplify` (0.1.0) | `ts-simplify` | `ts-simplifier`, a `workspace-edit` worker with the `git: worktree` allowance | the project's own typecheck, lint and test checks |
+
+```bash
+pancode hub install plugin:ts-simplify --project
+```
+
+The `ts-simplify` skill keeps features, public behavior, exact types and speed unchanged, and removes dead code, single-use abstractions, duplicate helpers, needless indirection, impossible-state branches and narrating comments. It lists the equivalence traps that make two forms differ (`||` against `??`, `await` inside `try`, key order, a lazy import made static), the anti-patterns it refuses and a checklist for each step. `/skill ts-simplify <target>` applies it in the main session for a file or two. For a directory or a branch diff, the skill dispatches `ts-simplifier`, which records a baseline for each check, makes one simplification at a time with the check that covers it, reverts a step that fails, commits only when the task allows it, and reports the candidates it declined with the behavior each would change. A project's own instructions outrank the skill.
+
 ## Community packs
 
 A community pack lives in its owner's public repository and enters the hub as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact commit, the subdirectory, the tree digest, the licence and a tier. `pnpm hub:pin` fetches that commit, refuses a tree whose digest differs, and writes the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Submissions start at `listed`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
