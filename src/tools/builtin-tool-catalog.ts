@@ -565,7 +565,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 		uiLabel: "Configure",
 		resultSizePolicy: { kind: "exact", maxBytes: 8_192 },
 		promptHint:
-			"When asked to change PanCode settings or add a connection, call configure_pancode through gateway. Preview first, then apply the returned proposal id; the operator approves the exact diff on a card. Headless, read-only and yolo sessions only preview: hand the operator the diff and steps. Never run pancode configure, connections or auth from bash.",
+			"When asked to change PanCode settings or add a connection, call configure_pancode through gateway. Preview first, then apply the returned proposal id; the operator approves the exact diff on a card. Headless and read-only sessions only preview: hand the operator the diff and steps. Never run pancode configure, connections or auth from bash.",
 	},
 	[ToolNames.RestartSession]: {
 		objective: "Restart PanCode on a rebuilt build of this tree and continue the task, after the operator approves.",

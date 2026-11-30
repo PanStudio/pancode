@@ -455,8 +455,8 @@ export function sessionHasContext(inputs: SessionPromptInputs): boolean {
 
 /**
  * How the model changes a setting the operator asked for. configure_pancode is a
- * gateway capability. An attended session at default previews and applies
- * after the operator approves the diff card; headless, read-only and yolo
+ * gateway capability. An attended session at default or yolo previews and
+ * applies after the operator approves the diff card; headless and read-only
  * sessions preview only and hand the operator the diff and steps.
  */
 function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string): string {
@@ -466,7 +466,7 @@ function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string
 		toolSurfaceHasTool(inputs.toolNames, "gateway") &&
 		turnAllowsTool(inputs.turnConstraints, "configure_pancode")
 	)
-		return autonomyLevel === "yolo" || inputs.headless === true || inputs.turnConstraints?.readOnly === true
+		return inputs.headless === true || inputs.turnConstraints?.readOnly === true
 			? 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply it: show the operator the returned diff and steps. Never run pancode configure, connections or auth commands yourself.'
 			: 'To change a PanCode setting or add a connection, call gateway(op="call", capability="configure_pancode") with action="preview", then apply the returned proposal id. The operator approves the exact diff on a card, and a stale or refused proposal changes nothing. Never run pancode configure, connections or auth commands yourself.';
 	return "Changing a setting is the operator's step: name the /settings area or the pancode configure command that changes it.";
