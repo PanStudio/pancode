@@ -126,6 +126,16 @@ describe("worker permit", () => {
 					),
 				/opted out with trustedUnmediated: false/u,
 			);
+			throws(
+				() =>
+					resolveWorkerPermit(
+						input({
+							readOnly: false,
+							runtime: { id, connectionId: `${id}-conn`, enforcement: unmediated, projectDeclared: true },
+						}),
+					),
+				/comes from project settings/u,
+			);
 		}
 		for (const id of ["pi-cli", "opencode-cli"]) {
 			throws(
