@@ -155,6 +155,22 @@ function formatDiffLine(change: SettingsLeafChange): string {
 
 type RoleMapAction = "apply" | "apply-proposals" | "skip";
 
+async function previewRoleBatch(
+	tool: ReturnType<typeof createConfigurePancodeTool>,
+	wizard: Wizard,
+	changes: ReadonlyArray<SettingsLeafChange>,
+): Promise<string | null | undefined> {
+	const preview = await tool.run({
+		action: "preview",
+		changes: changes.map((change) => ({ path: change.path, value: change.value })),
+	});
+	if (preview.kind !== "ok") {
+		wizard.presenter.warn(`Could not preview model role assignments: ${preview.message}`);
+		return undefined;
+	}
+	return PROPOSAL_ID_PATTERN.exec(preview.output)?.[1] ?? null;
+}
+
 /**
  * Resolve model role assignments for a newly chosen subscription connection, preview the batch
  * diff through `configure_pancode`, and apply all changes atomically on one approval. Same-family
@@ -182,15 +198,9 @@ export async function offerRoleMapAssignment(
 	const tool = createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" });
 	let primaryProposalId: string | null = null;
 	if (diff.changes.length > 0) {
-		const preview = await tool.run({
-			action: "preview",
-			changes: diff.changes.map((change) => ({ path: change.path, value: change.value })),
-		});
-		if (preview.kind !== "ok") {
-			wizard.presenter.warn(`Could not preview model role assignments: ${preview.message}`);
-			return;
-		}
-		primaryProposalId = PROPOSAL_ID_PATTERN.exec(preview.output)?.[1] ?? null;
+		const previewed = await previewRoleBatch(tool, wizard, diff.changes);
+		if (previewed === undefined) return;
+		primaryProposalId = previewed;
 	}
 	if (primaryProposalId === null && diff.proposals.length === 0) return;
 
@@ -252,15 +262,9 @@ export async function offerRoleMapAssignment(
 			acceptedProposals: diff.proposals.map((entry) => entry.role),
 		});
 		if (merged.changes.length === 0) return;
-		const mergedPreview = await tool.run({
-			action: "preview",
-			changes: merged.changes.map((change) => ({ path: change.path, value: change.value })),
-		});
-		if (mergedPreview.kind !== "ok") {
-			wizard.presenter.warn(`Could not preview model role assignments: ${mergedPreview.message}`);
-			return;
-		}
-		applyProposalId = PROPOSAL_ID_PATTERN.exec(mergedPreview.output)?.[1] ?? null;
+		const mergedProposalId = await previewRoleBatch(tool, wizard, merged.changes);
+		if (mergedProposalId === undefined) return;
+		applyProposalId = mergedProposalId;
 		appliedCount = merged.changes.length;
 	}
 	if (applyProposalId === null) return;

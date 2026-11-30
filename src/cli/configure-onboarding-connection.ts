@@ -150,7 +150,6 @@ export const OFFERED_STEP: Step = {
 			answers.detectedChatRoute = route;
 			answers.detectedBinary = route.detectedBinary;
 			answers.detectedTier = route.detectedTier;
-			answers.needsComponent = route.needsComponent;
 			answers.runtime = route.runtime;
 			answers.connectionId = route.connection.id;
 			answers.url = route.connection.url;
@@ -166,34 +165,24 @@ export const OFFERED_STEP: Step = {
 							source: route.kind === "local-server" ? "probe" : "catalog",
 						};
 			// A detected Copilot or Claude CLI route installs its SDK component (with one confirm) and connects now.
-			if (route.runtime.id === "copilot-sdk") {
-				const ready = await runCopilotStep(wizard, prepareCopilotSdk, { answers, fromDetected: true });
+			if (route.runtime.id === "copilot-sdk" || route.runtime.id === "claude-sdk") {
+				const ready =
+					route.runtime.id === "copilot-sdk"
+						? await runCopilotStep(wizard, prepareCopilotSdk, { answers, fromDetected: true })
+						: await runClaudeSdkStep(wizard, prepareClaudeSdk, { answers });
 				if (ready === "back") {
 					clearConnection(answers);
 					continue;
 				}
 				if (ready !== "next") return ready;
-				const installedNow = route.needsComponent === "copilot-sdk";
+				const installedNow = route.needsComponent !== undefined;
 				delete route.needsComponent;
-				if (installedNow || !route.detectedModels?.length) {
+				if (route.runtime.id === "claude-sdk" || installedNow || !route.detectedModels?.length) {
 					const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
 					if (live.models.length > 0) {
 						answers.inventory = live;
 						answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
 					}
-				}
-			} else if (route.runtime.id === "claude-sdk") {
-				const ready = await runClaudeSdkStep(wizard, prepareClaudeSdk, { answers });
-				if (ready === "back") {
-					clearConnection(answers);
-					continue;
-				}
-				if (ready !== "next") return ready;
-				delete route.needsComponent;
-				const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
-				if (live.models.length > 0) {
-					answers.inventory = live;
-					answers.model = preferredModelFor(live, supportFor(route.runtime)) ?? live.models[0] ?? answers.model;
 				}
 			}
 			wizard.answer("Using", offeredRow(route).label);
@@ -504,6 +493,58 @@ export const RUNTIME_STEP: Step = {
 	},
 };
 
+const SDK_COMPONENT_PROMPTS = {
+	"claude-sdk": {
+		binary: "claude",
+		title: "Install Claude SDK component and connect",
+		foundLine: "Claude CLI was found on this machine.",
+		missingLine: "The claude-sdk runtime needs the official Claude Agent SDK component.",
+		installLine: `Install ${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION} as a separate PanCode component and connect your existing Claude login?`,
+		confirmHint: "installs the PanCode component and connects Claude SDK",
+		waitingStep: "Installing the Claude SDK component and connecting...",
+		waitingHost: "Installing the Claude SDK component and connecting…",
+	},
+	"copilot-sdk": {
+		binary: "copilot",
+		title: "Install Copilot SDK component and connect",
+		foundLine: "GitHub Copilot CLI was found on this machine.",
+		missingLine: "The copilot-sdk runtime needs the official GitHub Copilot SDK component.",
+		installLine: `Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 180 MB) as a separate PanCode component and connect your existing Copilot login?`,
+		confirmHint: "installs the PanCode component and connects your Copilot login",
+		waitingStep: "Installing the Copilot SDK component and connecting...",
+		waitingHost: "Installing the Copilot SDK component and connecting…",
+	},
+} as const;
+
+async function confirmSdkComponentInstall(
+	wizard: Wizard,
+	componentId: keyof typeof SDK_COMPONENT_PROMPTS,
+	answers: Answers | undefined,
+	inspect: typeof inspectRuntimeComponent,
+): Promise<"installed" | "confirmed" | "back" | "quit"> {
+	if (inspect(componentId).state === "installed") return "installed";
+	const copy = SDK_COMPONENT_PROMPTS[componentId];
+	const cliFound = Boolean(answers?.detectedBinary || findExecutableOnPath(copy.binary));
+	const confirm = await wizard.select<boolean>({
+		heading: ["", chalk.bold(copy.title), cliFound ? copy.foundLine : copy.missingLine, copy.installLine],
+		choices: [
+			{ value: true, label: "Install and connect", hint: copy.confirmHint },
+			{ value: false, label: "Not now", hint: "go back without installing" },
+		],
+		initialIndex: 0,
+		railPrefix: wizard.rail,
+		backLabel: "back",
+		clearOnExit: true,
+		input: wizard.input,
+		output: wizard.output,
+	});
+	if (confirm.kind === "quit") return "quit";
+	if (confirm.kind === "back" || !confirm.value) return "back";
+	wizard.presenter.step(copy.waitingStep);
+	wizard.host?.waiting?.(copy.waitingHost);
+	return "confirmed";
+}
+
 /** One-confirm Claude SDK component install and connect for both terminal and hosted (GUI) wizards. */
 export async function runClaudeSdkStep(
 	wizard: Wizard,
@@ -514,39 +555,16 @@ export async function runClaudeSdkStep(
 		ensureSdk?: typeof ensureClaudeAgentSdk;
 	} = {},
 ): Promise<StepOutcome> {
-	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
-	let confirmedInstall = false;
-	if (inspect("claude-sdk").state !== "installed") {
-		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("claude"));
-		const confirm = await wizard.select<boolean>({
-			heading: [
-				"",
-				chalk.bold("Install Claude SDK component and connect"),
-				cliFound
-					? "Claude CLI was found on this machine."
-					: "The claude-sdk runtime needs the official Claude Agent SDK component.",
-				`Install ${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION} as a separate PanCode component and connect your existing Claude login?`,
-			],
-			choices: [
-				{ value: true, label: "Install and connect", hint: "installs the PanCode component and connects Claude SDK" },
-				{ value: false, label: "Not now", hint: "go back without installing" },
-			],
-			initialIndex: 0,
-			railPrefix: wizard.rail,
-			backLabel: "back",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-		if (confirm.kind === "quit") return "quit";
-		if (confirm.kind === "back" || !confirm.value) return "back";
-		confirmedInstall = true;
-		wizard.presenter.step("Installing the Claude SDK component and connecting...");
-		wizard.host?.waiting?.("Installing the Claude SDK component and connecting…");
-	}
+	const installState = await confirmSdkComponentInstall(
+		wizard,
+		"claude-sdk",
+		options.answers,
+		options.inspectComponent ?? inspectRuntimeComponent,
+	);
+	if (installState === "quit" || installState === "back") return installState;
 	const print = (text: string) => wizard.output.write(`${text}\n`);
 	const ready = await prepare({
-		...(confirmedInstall ? { confirm: async () => true } : {}),
+		...(installState === "confirmed" ? { confirm: async () => true } : {}),
 		ensureSdk: options.ensureSdk ?? ensureClaudeAgentSdk,
 		print,
 	});
@@ -571,40 +589,14 @@ export async function runCopilotStep(
 		inspectComponent?: typeof inspectRuntimeComponent;
 	} = {},
 ): Promise<StepOutcome> {
-	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
-	let confirmedInstall = false;
-	if (inspect("copilot-sdk").state !== "installed") {
-		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("copilot"));
-		const confirm = await wizard.select<boolean>({
-			heading: [
-				"",
-				chalk.bold("Install Copilot SDK component and connect"),
-				cliFound
-					? "GitHub Copilot CLI was found on this machine."
-					: "The copilot-sdk runtime needs the official GitHub Copilot SDK component.",
-				`Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 180 MB) as a separate PanCode component and connect your existing Copilot login?`,
-			],
-			choices: [
-				{
-					value: true,
-					label: "Install and connect",
-					hint: "installs the PanCode component and connects your Copilot login",
-				},
-				{ value: false, label: "Not now", hint: "go back without installing" },
-			],
-			initialIndex: 0,
-			railPrefix: wizard.rail,
-			backLabel: "back",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-		if (confirm.kind === "quit") return "quit";
-		if (confirm.kind === "back" || !confirm.value) return "back";
-		confirmedInstall = true;
-		wizard.presenter.step("Installing the Copilot SDK component and connecting...");
-		wizard.host?.waiting?.("Installing the Copilot SDK component and connecting…");
-	}
+	const installState = await confirmSdkComponentInstall(
+		wizard,
+		"copilot-sdk",
+		options.answers,
+		options.inspectComponent ?? inspectRuntimeComponent,
+	);
+	if (installState === "quit" || installState === "back") return installState;
+	const confirmedInstall = installState === "confirmed";
 	let aborted: "back" | "quit" | null = null;
 	const choose = async <T>(
 		heading: string[],

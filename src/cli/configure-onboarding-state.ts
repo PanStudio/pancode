@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
-import type { RuntimeComponentId } from "../domains/install/components.js";
 import type { ProviderSupportEntry } from "../domains/providers/index.js";
 import { buildProviderSupportEntry, listProviderSupportEntries } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
@@ -38,8 +37,6 @@ export interface Answers {
 	detectedBinary?: string | undefined;
 	/** Subscription tier detected from non-secret vendor CLI metadata, when available. */
 	detectedTier?: string | undefined;
-	/** Separate SDK component that needs one-confirm install before connecting. */
-	needsComponent?: RuntimeComponentId | undefined;
 	/** The first-run flow's "What do you have?" answer. */
 	have?: Have | undefined;
 	/** The key screen supplied the credential, so the credential screens are not asked. */
@@ -281,7 +278,6 @@ export function clearConnection(answers: Answers): void {
 	answers.detectedChatRoute = undefined;
 	answers.detectedBinary = undefined;
 	answers.detectedTier = undefined;
-	answers.needsComponent = undefined;
 	answers.category = undefined;
 	answers.runtime = undefined;
 	answers.connectionId = undefined;
