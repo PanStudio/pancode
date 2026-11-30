@@ -119,6 +119,14 @@ describe("leaf commands answer --help", { concurrency: 4 }, () => {
 			.find((leaf) => leaf.path.join(" ") === "auth login")
 			?.flags.find((f) => f.name === "--method");
 		deepEqual(method?.value, ["browser", "device"], "help --json: auth login --method");
+		const adoptKind = doc.leaves
+			.find((leaf) => leaf.path.join(" ") === "interop adopt")
+			?.flags.find((f) => f.name === "--kind");
+		deepEqual(
+			adoptKind?.value,
+			["skill", "agent", "prompt", "plugin", "mcp", "hook", "instructions"],
+			"help --json: interop adopt --kind",
+		);
 		// c-r-help-enum: a parenthesized group's flags share the value after it and conflict with each other; a
 		// positional in a top-level alternation is optional; a capitals metavariable with digits is a value.
 		const leaf = (path: string) => doc.leaves.find((entry) => entry.path.join(" ") === path);
