@@ -21,6 +21,7 @@ export function createPresentationTickers(
 		| "panelsStage"
 		| "factsStage"
 		| "footerStage"
+		| "autocompleteStage"
 		| "localBashStartedAt"
 		| "tickersStopped"
 		| "loopSnapshot"
@@ -119,6 +120,7 @@ export function createPresentationTickers(
 		unsubscribeProfile();
 		unsubscribeProjection();
 		for (const off of unsubscribeTelemetry) off();
+		scope.autocompleteStage.dispose();
 		if (scope.dropCheck) clearTimeout(scope.dropCheck);
 		contextActivityStore.unsubscribe();
 		unsubscribeLoops?.();

@@ -309,6 +309,9 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 		get editorStage() {
 			return editorStage;
 		},
+		get autocompleteStage() {
+			return autocompleteStage;
+		},
 	};
 	const loopsStage = createPresentationLoops(scope);
 	const { resetLoopJobs } = loopsStage;
@@ -335,7 +338,7 @@ export function createInteractivePresentation(deps: InteractivePresentationDeps)
 	const footerStage = createPresentationFooter(scope);
 	const editorStage = createPresentationEditor(scope);
 	const { announceSettingChanges, editor, editorChrome, readSettingState } = editorStage;
-	createPresentationAutocomplete(scope);
+	const autocompleteStage = createPresentationAutocomplete(scope);
 	const { chatRenderer, dispatchBoard, io, root } = createPresentationLayout(scope);
 	const { disposeBeforeStatus, disposeStatus, stopTickers } = createPresentationTickers(scope);
 	return {

@@ -54,6 +54,7 @@ export function createAppInput(scope: ApplicationScope) {
 		terminalColors,
 		loopJobs,
 		attachController,
+		stopLivePromptsCache,
 	} = scope.appPresentation;
 	const { eventProjection, recordFeature, cancelSubmitExpansions } = scope.appProjection;
 	const { steerReceipts, editorSubmit, interactiveTickers, suspendTerminalAsync } = scope.appEditor;
@@ -317,6 +318,7 @@ export function createAppInput(scope: ApplicationScope) {
 				devSession?.dispose();
 				void operatorExtensions?.dispose();
 				loopJobs?.dispose();
+				stopLivePromptsCache();
 				programStatus.dispose();
 				terminalColors.dispose();
 				detachYaziBridge?.();

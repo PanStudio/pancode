@@ -13,12 +13,16 @@ import type { FileReferenceCompletionSource } from "../file-reference-completion
 import { createFileReferenceCompletionSource } from "../file-reference-completion.js";
 import { resolveThinkingCapability } from "../interactive-slash-runtime.js";
 import { mcpPromptArgumentSource, mcpPromptTemplates, mcpReferenceSource } from "../mcp-completion.js";
-import type { CompletionValue, createSlashCommandAutocompleteProvider } from "../slash-autocomplete.js";
+import type {
+	CompletionValue,
+	createSlashCommandAutocompleteProvider,
+	PromptCommandTemplate,
+} from "../slash-autocomplete.js";
 import { GLYPH } from "../theme/index.js";
 import type { PresentationScope } from "./scope.js";
 
-/** How long one `/skill <name>` listing serves later keystrokes. */
-const SKILL_COMPLETION_TTL_MS = 2_000;
+/** How long one prompt, skill, or playbook listing serves later keystrokes. */
+const COMPLETION_CACHE_TTL_MS = 2_000;
 const LIVE_RUN_STATUSES: ReadonlySet<string> = new Set(["enqueued", "running", "cancelling", "retrying"]);
 
 function runAge(settledAtMs: number | undefined): string {
@@ -36,11 +40,19 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 	const { dispatchBoardStore } = scope.panelsStage;
 	const { notify } = scope.factsStage;
 	const { editor } = scope.editorStage;
+	let promptCompletions: { cwd: string; at: number; items: ReadonlyArray<PromptCommandTemplate> } | undefined;
 	let skillCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
 	let playbookCompletions: { cwd: string; at: number; items: CompletionValue[] } | undefined;
 	let pathSource: { cwd: string; source: FileReferenceCompletionSource } | undefined;
 	/** The removed workspace already announced, so the notice shows once and not per keystroke. */
 	let goneCwd: string | undefined;
+	const unsubscribePlugins =
+		typeof deps.bus?.subscribe === "function"
+			? deps.bus.subscribe("plugin.reloaded", () => {
+					promptCompletions = undefined;
+					skillCompletions = undefined;
+				})
+			: undefined;
 	const settingKeys = (record: Readonly<Record<string, unknown>> | undefined, description: string): CompletionValue[] =>
 		Object.keys(record ?? {}).map((key) => ({ id: key, value: key, label: key, description }));
 	const runValues = (finishedOnly: boolean): CompletionValue[] =>
@@ -59,18 +71,26 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 		isTurnInFlight: () => deps.chat.isStreaming(),
 		commandCounts: () => peekHarnessProfile().profile.features,
 		// Completion runs per keystroke and only names templates, so it reads the
-		// committed plugin snapshot; submitting one verifies its tree first.
+		// committed plugin snapshot with the same short memo as skills and playbooks;
+		// submitting one verifies its tree first.
 		promptTemplates: () => {
 			const cwd = getCwd();
-			if (goneCwd !== cwd && !existsSync(cwd)) {
-				goneCwd = cwd;
-				notify(
-					"warning",
-					`The workspace directory no longer exists, so completion lists built-in commands only; restart PanCode in an existing directory (${cwd}).`,
-					"workspace:missing",
-				);
+			const now = Date.now();
+			let templates: ReadonlyArray<PromptCommandTemplate>;
+			if (promptCompletions?.cwd === cwd && now - promptCompletions.at < COMPLETION_CACHE_TTL_MS) {
+				templates = promptCompletions.items;
+			} else {
+				if (goneCwd !== cwd && !existsSync(cwd)) {
+					goneCwd = cwd;
+					notify(
+						"warning",
+						`The workspace directory no longer exists, so completion lists built-in commands only; restart PanCode in an existing directory (${cwd}).`,
+						"workspace:missing",
+					);
+				}
+				templates = deps.resources?.promptsForDisplay(cwd).items ?? [];
+				promptCompletions = { cwd, at: now, items: templates };
 			}
-			const templates = deps.resources?.promptsForDisplay(cwd).items ?? [];
 			return deps.mcpSubmit ? [...templates, ...mcpPromptTemplates(deps.mcpSubmit, templates)] : templates;
 		},
 		...(deps.mcpSubmit
@@ -125,11 +145,11 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				),
 			// Runs per keystroke while `/skill <name>` is typed. It only names skills, so
 			// it skips the tree digest, and the short memo spares a large catalog a rescan
-			// per key. A skill added or reloaded shows within SKILL_COMPLETION_TTL_MS.
+			// per key. A skill added or reloaded shows within COMPLETION_CACHE_TTL_MS.
 			skills: async () => {
 				const cwd = getCwd();
 				const now = Date.now();
-				if (skillCompletions?.cwd === cwd && now - skillCompletions.at < SKILL_COMPLETION_TTL_MS)
+				if (skillCompletions?.cwd === cwd && now - skillCompletions.at < COMPLETION_CACHE_TTL_MS)
 					return skillCompletions.items;
 				const items = (deps.resources?.skillsForDisplay(cwd).items ?? []).map((skill) => ({
 					id: skill.name,
@@ -173,7 +193,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 			playbooks: async () => {
 				const cwd = getCwd();
 				const now = Date.now();
-				if (playbookCompletions?.cwd === cwd && now - playbookCompletions.at < SKILL_COMPLETION_TTL_MS)
+				if (playbookCompletions?.cwd === cwd && now - playbookCompletions.at < COMPLETION_CACHE_TTL_MS)
 					return playbookCompletions.items;
 				const items = listPlaybooks(cwd).map((listing) => ({
 					id: listing.name,
@@ -219,4 +239,9 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 		},
 	});
 	editor.setAutocompleteProvider(autocomplete);
+	return {
+		dispose: () => {
+			unsubscribePlugins?.();
+		},
+	};
 }
