@@ -1647,7 +1647,7 @@ export async function tabularSelect(
 			notes: [
 				...(hasMore && outcome.end.stoppedBy === null
 					? [
-							`stopped early after ${shown} matching row(s) (limit ${limit}); rowsMatched is null — use op=stats with aggregates ["count"] for the exact match count`,
+							`stopped early after ${shown} matching row(s) (limit ${limit}); rowsMatched is null, so use op=stats with aggregates ["count"] for the exact match count`,
 						]
 					: []),
 				...(byteCut ? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`] : []),
