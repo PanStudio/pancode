@@ -51,6 +51,7 @@ export {
 	pluginBaseDir,
 	pluginStatePath,
 	readPluginInstallRecord,
+	recordPluginEgressPresetsAdded,
 	removePlugin,
 	repairPluginInstallRecords,
 	updatePlugin,

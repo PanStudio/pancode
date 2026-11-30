@@ -5,6 +5,8 @@ import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
+import type { EgressPresetName } from "../../core/sandbox/types.js";
+import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
 import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
@@ -116,18 +118,38 @@ function packRequirements(value: unknown, name: string): void {
 	});
 }
 
+const KNOWN_EGRESS_PRESETS: ReadonlySet<string> = new Set(EGRESS_PRESET_NAMES);
+
+/** Built-in egress preset names a pack requests; arbitrary hosts and unknown names are refused. */
+function packEgressPresets(value: unknown): EgressPresetName[] {
+	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].egressPresets`;
+	if (!Array.isArray(value))
+		throw new Error(`${at} must be a list of known egress preset names (${EGRESS_PRESET_NAMES.join(", ")})`);
+	const presets: EgressPresetName[] = [];
+	value.forEach((entry: unknown, index) => {
+		if (typeof entry !== "string" || !KNOWN_EGRESS_PRESETS.has(entry))
+			throw new Error(
+				`${at}[${index}]: ${JSON.stringify(entry)} is not a known egress preset; arbitrary hosts are not allowed (known: ${EGRESS_PRESET_NAMES.join(", ")})`,
+			);
+		if (value.indexOf(entry) !== index) throw new Error(`${at}[${index}]: ${entry} is listed twice`);
+		presets.push(entry as EgressPresetName);
+	});
+	return presets;
+}
+
 function pancodeConfiguration(value: unknown, root: string, name: string): PancodePluginConfiguration {
 	if (value !== undefined && !isRecord(value)) throw new Error(`${PLUGIN_EXTENSION_KEY} must be an object`);
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
 		raw,
-		new Set(["manifestVersion", "kind", "requires", "compatibility", "resources", "components"]),
+		new Set(["manifestVersion", "kind", "requires", "egressPresets", "compatibility", "resources", "components"]),
 		PLUGIN_EXTENSION_KEY,
 	);
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
 	const kind = raw.kind ?? "plugin";
 	if (!isHubKind(kind) || kind === "extension") throw new Error("package kind must be plugin or skill");
 	if (raw.requires !== undefined) packRequirements(raw.requires, name);
+	const egressPresets = raw.egressPresets !== undefined ? packEgressPresets(raw.egressPresets) : undefined;
 	let compatibility: PancodePluginConfiguration["compatibility"];
 	if (raw.compatibility !== undefined) {
 		if (!isRecord(raw.compatibility)) throw new Error("compatibility must be an object");
@@ -211,6 +233,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 		resources,
 		components: inventory,
 		...(raw.requires ? { requires: raw.requires as HubRequirementRef[] } : {}),
+		...(egressPresets?.length ? { egressPresets } : {}),
 		...(compatibility ? { compatibility } : {}),
 	};
 }

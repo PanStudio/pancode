@@ -130,7 +130,7 @@ export function createHubModalFlows(ctx: HubModalFlowsContext): HubModalFlows {
 		const review = openReview(ctx.tui, {
 			plan,
 			columns: ctx.columns(),
-			commit: (accepted) => ctx.lifecycle.apply(accepted),
+			commit: (accepted, egress) => ctx.lifecycle.apply(accepted, egress ? { egress } : undefined),
 			retryRefresh: () => ctx.lifecycle.retryRefresh(ctx.cwd),
 			onCancel: () => {
 				child = null;

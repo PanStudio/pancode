@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { BlockList, isIP } from "node:net";
 import type { EgressPresetName } from "../types.js";
+import { EGRESS_PRESET_NAMES } from "../types.js";
 
 /** One exact origin: a canonical host (IPv6 without brackets) and a port. */
 export interface EgressOrigin {
@@ -29,6 +30,63 @@ const EGRESS_PRESETS: Readonly<Record<EgressPresetName, readonly string[]>> = {
 
 export function originKey(origin: EgressOrigin): string {
 	return `${isIP(origin.host) === 6 ? `[${origin.host}]` : origin.host}:${origin.port}`;
+}
+
+/** Exact `host:port` origins granted by one named egress preset. */
+export function egressPresetOrigins(preset: EgressPresetName): readonly string[] {
+	return EGRESS_PRESETS[preset];
+}
+
+/** Built-in egress preset whose host list includes `origin`, or null when none does. */
+export function egressPresetForOrigin(origin: EgressOrigin): EgressPresetName | null {
+	const key = originKey(origin);
+	for (const name of EGRESS_PRESET_NAMES) {
+		if (EGRESS_PRESETS[name].includes(key)) return name;
+	}
+	return null;
+}
+
+export type EgressPresetPacks = Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+type EgressPresetPacksProvider = (cwd: string) => EgressPresetPacks | undefined;
+
+let presetPacksProvider: EgressPresetPacksProvider | undefined;
+
+/** Register the host reader of installed packs declaring each egress preset, keeping workers free of plugin imports. */
+export function provideEgressPresetPacks(provider: EgressPresetPacksProvider | undefined): void {
+	presetPacksProvider = provider;
+}
+
+/** Installed packs declaring each egress preset for `cwd`, when the host has registered a reader. */
+export function installedEgressPresetPacks(cwd: string): EgressPresetPacks | undefined {
+	return presetPacksProvider?.(cwd);
+}
+
+/**
+ * Refusal hint for ungranted origins. When any refused origin belongs to a
+ * built-in package index preset, names the preset (and any installed pack that
+ * declares it) ahead of the base `denyHint`.
+ */
+export function egressRefusalHint(
+	origins: readonly EgressOrigin[],
+	denyHint?: string,
+	presetPacks?: EgressPresetPacks,
+): string {
+	const presets: EgressPresetName[] = [];
+	for (const origin of origins) {
+		const preset = egressPresetForOrigin(origin);
+		if (preset !== null && !presets.includes(preset)) presets.push(preset);
+	}
+	const base = denyHint?.trim() ?? "";
+	if (presets.length === 0) return base;
+	const describePreset = (preset: EgressPresetName): string => {
+		const packs = presetPacks?.[preset];
+		return packs !== undefined && packs.length > 0 ? `"${preset}" (declared by ${packs.join(", ")})` : `"${preset}"`;
+	};
+	const presetHint =
+		presets.length === 1
+			? `preset ${describePreset(presets[0] as EgressPresetName)} grants it`
+			: `presets ${presets.map(describePreset).join(", ")} grant them`;
+	return base !== "" ? `${presetHint}; ${base}` : presetHint;
 }
 
 /**
