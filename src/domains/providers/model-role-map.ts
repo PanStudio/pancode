@@ -64,6 +64,32 @@ export interface VendorSubscriptionIndex {
 	readonly tiers: Readonly<Record<string, SubscriptionTierSpec>>;
 }
 
+const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
+	fable: "fable-class",
+	opus: "opus-class",
+	sonnet: "sonnet-class",
+	haiku: "haiku-class",
+};
+
+const GPT_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
+	astra: "fable-class",
+	sol: "opus-class",
+	terra: "sonnet-class",
+	codex: "sonnet-class",
+	luna: "haiku-class",
+	mini: "haiku-class",
+	nano: "haiku-class",
+};
+
+const GEMINI_LINE_CLASSES: Readonly<Record<string, readonly [ModelClass, ...ModelClass[]]>> = {
+	carbon: ["fable-class"],
+	neon: ["opus-class", "sonnet-class"],
+	argon: ["sonnet-class"],
+	pro: ["sonnet-class"],
+	hydrogen: ["haiku-class"],
+	flash: ["haiku-class"],
+};
+
 function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
 	const major = Number(majorText ?? "0");
 	const minor = Number(minorText ?? "0");
@@ -71,13 +97,6 @@ function parseVersionRank(majorText: string | undefined, minorText: string | und
 	// Prefer base release ids over specialized suffixes (for example healthcare or fast preview) at the same version.
 	return major * 1000 + minor - (hasSuffix ? 0.5 : 0);
 }
-
-const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
-	fable: "fable-class",
-	opus: "opus-class",
-	sonnet: "sonnet-class",
-	haiku: "haiku-class",
-};
 
 /**
  * Classify a wire model id into its family, role class labels, and relative rank.
@@ -103,47 +122,42 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 		/^claude-(fable|opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?=$|[-.]))?(?:[-.]([\w.-]+))?$/u.exec(lower) ??
 		/^claude-(\d+)(?:[.-](\d{1,2}))?-(opus|sonnet|haiku)(?:[-.]([\w.-]+))?$/u.exec(lower);
 	if (claude) {
-		const legacyOrder = claude[1] !== undefined && /^\d+$/u.test(claude[1]);
-		const line = (legacyOrder ? claude[3] : claude[1]) ?? "";
+		const legacy = claude[1] !== undefined && /^\d+$/u.test(claude[1]);
+		const line = (legacy ? claude[3] : claude[1]) ?? "";
 		const rank = parseVersionRank(
-			legacyOrder ? claude[1] : claude[2],
-			legacyOrder ? claude[2] : claude[3],
+			legacy ? claude[1] : claude[2],
+			legacy ? claude[2] : claude[3],
 			hasBracketSuffix || Boolean(claude[4]),
 		);
-		const modelClass = CLAUDE_LINE_CLASS[line] ?? "haiku-class";
-		return { id: stripped, family: "anthropic", classes: [modelClass], rank };
+		return { id: stripped, family: "anthropic", classes: [CLAUDE_LINE_CLASS[line] ?? "haiku-class"], rank };
 	}
 
 	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:[-.]([\w.-]+))?$/u.exec(
 		lower,
 	);
 	if (gpt) {
-		const line = gpt[3];
+		const line = gpt[3] ?? "";
 		const suffix = gpt[4];
-		const rank = parseVersionRank(gpt[1], gpt[2], hasBracketSuffix || Boolean(suffix));
-		const miniSuffix = suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
-		const modelClass: ModelClass =
-			line === "astra"
-				? "fable-class"
-				: line === "sol"
-					? "opus-class"
-					: line === "terra" || (line === "codex" && !miniSuffix)
-						? "sonnet-class"
-						: "haiku-class";
-		return { id: stripped, family: "openai", classes: [modelClass], rank };
+		const miniCodex = line === "codex" && suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
+		const modelClass = miniCodex ? "haiku-class" : (GPT_LINE_CLASS[line] ?? "haiku-class");
+		return {
+			id: stripped,
+			family: "openai",
+			classes: [modelClass],
+			rank: parseVersionRank(gpt[1], gpt[2], hasBracketSuffix || Boolean(suffix)),
+		};
 	}
 
 	const gemini =
 		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:[-.]([\w.-]+))?$/u.exec(lower);
 	if (gemini) {
-		const line = gemini[3];
-		const rank = parseVersionRank(gemini[1], gemini[2], hasBracketSuffix || Boolean(gemini[4]));
-		if (line === "neon") {
-			return { id: stripped, family: "google", classes: ["opus-class", "sonnet-class"], rank };
-		}
-		const modelClass: ModelClass =
-			line === "carbon" ? "fable-class" : line === "argon" || line === "pro" ? "sonnet-class" : "haiku-class";
-		return { id: stripped, family: "google", classes: [modelClass], rank };
+		const classes = GEMINI_LINE_CLASSES[gemini[3] ?? ""] ?? (["haiku-class"] as const);
+		return {
+			id: stripped,
+			family: "google",
+			classes,
+			rank: parseVersionRank(gemini[1], gemini[2], hasBracketSuffix || Boolean(gemini[4])),
+		};
 	}
 
 	return null;
@@ -504,74 +518,49 @@ export interface PanCodeRoleDefinition {
 	readonly agentIds: ReadonlyArray<string>;
 }
 
-/**
- * Role mapping across PanCode's chat loop, side surfaces, and all 16 built-in agents:
- * - opus-class: Panos main chat; critical verdicts and deep advisory/diagnostic roles (`oracle`, `debugger`).
- * - haiku-class: simple shadow agents, context bootstrap, wiki repair, memory, and portable compaction.
- * - sonnet-class: verifiers, testers, reviewers, and token-heavy workers (`fleet.default` + worker profile).
- * - fable-class: architect and serious long-horizon design work.
- */
+function roleDef(
+	id: PanCodeRoleId,
+	label: string,
+	desiredClass: ModelClass,
+	requiresChatRuntime: boolean,
+	fleetProfileKey?: string,
+	agentIds: ReadonlyArray<string> = [],
+): PanCodeRoleDefinition {
+	return { id, label, desiredClass, requiresChatRuntime, ...(fleetProfileKey ? { fleetProfileKey } : {}), agentIds };
+}
+
+/** Role mapping across PanCode's chat loop, side surfaces, and all 16 built-in agents. */
 export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
-	{
-		id: "panos-chat",
-		label: "Panos main chat",
-		desiredClass: "opus-class",
-		requiresChatRuntime: true,
-		agentIds: [],
-	},
-	{
-		id: "critical-verdicts",
-		label: "Critical safety and release verdicts",
-		desiredClass: "opus-class",
-		requiresChatRuntime: false,
-		fleetProfileKey: "critical",
-		agentIds: ["oracle", "debugger"],
-	},
-	{
-		id: "harness-mechanics",
-		label: "Shadow agents, context bootstrap, and harness mechanics",
-		desiredClass: "haiku-class",
-		requiresChatRuntime: false,
-		fleetProfileKey: "harness",
-		agentIds: ["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"],
-	},
-	{
-		id: "memory",
-		label: "Proactive memory",
-		desiredClass: "haiku-class",
-		requiresChatRuntime: true,
-		agentIds: [],
-	},
-	{
-		id: "portable-compaction",
-		label: "Portable compaction",
-		desiredClass: "haiku-class",
-		requiresChatRuntime: true,
-		agentIds: [],
-	},
-	{
-		id: "workers",
-		label: "Verifiers, testers, reviewers, and token-heavy workers",
-		desiredClass: "sonnet-class",
-		requiresChatRuntime: false,
-		fleetProfileKey: "worker",
-		agentIds: ["verifier", "tester", "reviewer", "coder", "documenter", "wiki-writer", "git-master"],
-	},
-	{
-		id: "architect",
-		label: "Architect and serious work",
-		desiredClass: "fable-class",
-		requiresChatRuntime: false,
-		fleetProfileKey: "architect",
-		agentIds: ["architect"],
-	},
+	roleDef("panos-chat", "Panos main chat", "opus-class", true),
+	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical", [
+		"oracle",
+		"debugger",
+	]),
+	roleDef(
+		"harness-mechanics",
+		"Shadow agents, context bootstrap, and harness mechanics",
+		"haiku-class",
+		false,
+		"harness",
+		["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"],
+	),
+	roleDef("memory", "Proactive memory", "haiku-class", true),
+	roleDef("portable-compaction", "Portable compaction", "haiku-class", true),
+	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "worker", [
+		"verifier",
+		"tester",
+		"reviewer",
+		"coder",
+		"documenter",
+		"wiki-writer",
+		"git-master",
+	]),
+	roleDef("architect", "Architect and serious work", "fable-class", false, "architect", ["architect"]),
 ];
 
 /**
  * Fallback class order within the same family when `desiredClass` is absent on the seat.
- * Stepping down is preferred for opus-class and fable-class so seats never silently jump into
- * higher-cost classes when a nearer tier exists; sonnet-class prefers opus-class before haiku-class
- * so verification and review retain quality.
+ * Stepping down avoids jumping into higher-cost classes for opus/fable; sonnet prefers opus before haiku for quality.
  */
 const SAME_FAMILY_FALLBACK_ORDER: Readonly<Record<ModelClass, ReadonlyArray<ModelClass>>> = {
 	"fable-class": ["opus-class", "sonnet-class", "haiku-class"],
@@ -580,32 +569,20 @@ const SAME_FAMILY_FALLBACK_ORDER: Readonly<Record<ModelClass, ReadonlyArray<Mode
 	"haiku-class": ["sonnet-class", "opus-class", "fable-class"],
 };
 
-export interface SubscriptionConnectionInput {
-	/** Saved PanCode connection id in settings.yaml. */
+export interface SubscriptionConnectionInput extends TierModelQueryOptions {
 	connectionId: string;
 	vendor: SubscriptionVendor;
-	/** PanCode runtime id (e.g. "copilot-sdk", "anthropic-max", "openai-codex", "claude-sdk"). */
 	runtimeId?: string;
-	/** Explicit override for whether this connection can serve chat, memory, and compaction. */
 	chatEligible?: boolean;
-	/** Subscription tier id in SUBSCRIPTION_MODEL_INDEX[vendor].tiers. */
 	tier?: string;
-	/**
-	 * Model ids reported by the vendor's official CLI or SDK for the user's signed-in seat.
-	 * When supplied, this list is authoritative over the static tier table.
-	 */
+	/** Model ids reported by the vendor's official CLI or SDK; authoritative over the static tier table when supplied. */
 	reportedModels?: ReadonlyArray<string>;
-	/** Preferred model family on multi-family seats such as GitHub Copilot. */
 	preferredFamily?: ModelFamily;
-	/** Include models on this tier that bill separate usage credits (default false). */
-	includeUsageCreditModels?: boolean;
-	/** Include models on this tier that require organization admin opt-in (default false). */
-	includeAdminOptInModels?: boolean;
 }
 
 export interface ResolveRoleMapInput {
 	primary: SubscriptionConnectionInput;
-	/** Other connected subscriptions that may be proposed (never silently routed) when the primary seat lacks the family. */
+	/** Other connected subscriptions proposed (never silently routed) when the primary seat lacks the family. */
 	otherConnections?: ReadonlyArray<SubscriptionConnectionInput>;
 }
 
@@ -617,12 +594,7 @@ export interface AssignedRoleRoute {
 	readonly assignedClass: ModelClass;
 }
 
-export interface CrossSubscriptionProposal {
-	readonly connectionId: string;
-	readonly vendor: SubscriptionVendor;
-	readonly modelId: string;
-	readonly family: ModelFamily;
-	readonly assignedClass: ModelClass;
+export interface CrossSubscriptionProposal extends AssignedRoleRoute {
 	readonly matchKind: "same-family-exact" | "same-family-fallback" | "other-family-exact" | "other-family-fallback";
 	readonly reason: string;
 }
@@ -634,46 +606,23 @@ export interface AntigravityPeerDelegationNote {
 	readonly reason: string;
 }
 
-export type RoleAssignment =
-	| {
-			readonly role: PanCodeRoleId;
-			readonly desiredClass: ModelClass;
-			readonly resolution: "exact";
-			readonly assigned: AssignedRoleRoute;
-			readonly reason: string;
-	  }
-	| {
-			readonly role: PanCodeRoleId;
-			readonly desiredClass: ModelClass;
-			readonly resolution: "same-family-fallback";
-			readonly assigned: AssignedRoleRoute;
-			readonly reason: string;
-	  }
-	| {
-			readonly role: PanCodeRoleId;
-			readonly desiredClass: ModelClass;
-			readonly resolution: "cross-subscription-proposal";
-			readonly assigned: null;
-			readonly proposal: CrossSubscriptionProposal;
-			readonly reason: string;
-	  }
-	| {
-			readonly role: PanCodeRoleId;
-			readonly desiredClass: ModelClass;
-			readonly resolution: "acp-peer-only";
-			readonly assigned: null;
-			readonly acpPeerId: "antigravity";
-			readonly reason: string;
-	  }
-	| {
-			readonly role: PanCodeRoleId;
-			readonly desiredClass: ModelClass;
-			readonly resolution: "unassigned";
-			readonly assigned: null;
-			readonly reason: string;
-			/** When a multi-family primary seat lacks the requested family and no other subscription can help. */
-			readonly sameSeatAlternative?: AssignedRoleRoute;
-	  };
+interface RoleAssignmentBase {
+	readonly role: PanCodeRoleId;
+	readonly desiredClass: ModelClass;
+	readonly reason: string;
+}
+
+export type RoleAssignment = RoleAssignmentBase &
+	(
+		| { readonly resolution: "exact" | "same-family-fallback"; readonly assigned: AssignedRoleRoute }
+		| {
+				readonly resolution: "cross-subscription-proposal";
+				readonly assigned: null;
+				readonly proposal: CrossSubscriptionProposal;
+		  }
+		| { readonly resolution: "acp-peer-only"; readonly assigned: null; readonly acpPeerId: "antigravity" }
+		| { readonly resolution: "unassigned"; readonly assigned: null; readonly sameSeatAlternative?: AssignedRoleRoute }
+	);
 
 export interface SubscriptionRoleMap {
 	readonly indexDate: string;
@@ -718,21 +667,10 @@ function prepareConnection(input: SubscriptionConnectionInput): PreparedConnecti
 		return { input, chatEligible, models, inventorySource: "cli-reported" };
 	}
 	if (input.tier !== undefined && tierSpecFor(input.vendor, input.tier) !== undefined) {
-		const entries = listTierModels(input.vendor, input.tier, {
-			...(input.includeUsageCreditModels !== undefined
-				? { includeUsageCreditModels: input.includeUsageCreditModels }
-				: {}),
-			...(input.includeAdminOptInModels !== undefined ? { includeAdminOptInModels: input.includeAdminOptInModels } : {}),
-		});
 		return {
 			input,
 			chatEligible,
-			models: entries.map((entry) => ({
-				id: entry.id,
-				family: entry.family,
-				classes: entry.classes,
-				rank: entry.rank,
-			})),
+			models: listTierModels(input.vendor, input.tier, input),
 			inventorySource: "tier-index",
 		};
 	}
@@ -743,40 +681,45 @@ function resolvePreferredFamily(prepared: PreparedConnection): ModelFamily {
 	if (prepared.input.preferredFamily !== undefined) return prepared.input.preferredFamily;
 	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[prepared.input.vendor];
 	if (!vendorSpec.multiFamily) return vendorSpec.defaultFamily;
-	for (const family of MODEL_FAMILIES) {
-		if (prepared.models.some((model) => model.family === family)) return family;
-	}
-	return vendorSpec.defaultFamily;
+	return (
+		MODEL_FAMILIES.find((family) => prepared.models.some((model) => model.family === family)) ?? vendorSpec.defaultFamily
+	);
 }
 
-function bestModelForClass(
-	models: ReadonlyArray<ClassifiedModel>,
-	family: ModelFamily,
-	targetClass: ModelClass,
-): ClassifiedModel | null {
-	let best: ClassifiedModel | null = null;
-	for (const model of models) {
-		if (model.family !== family || !model.classes.includes(targetClass)) continue;
-		if (best === null || model.rank > best.rank) best = model;
-	}
-	return best;
+interface FamilyMatch {
+	readonly model: ClassifiedModel;
+	readonly assignedClass: ModelClass;
+	readonly fallbackStep: number;
 }
 
 function selectInFamily(
 	models: ReadonlyArray<ClassifiedModel>,
 	family: ModelFamily,
 	desiredClass: ModelClass,
-): { model: ClassifiedModel; assignedClass: ModelClass; fallbackStep: number } | null {
-	const exact = bestModelForClass(models, family, desiredClass);
-	if (exact !== null) return { model: exact, assignedClass: desiredClass, fallbackStep: 0 };
-	const order = SAME_FAMILY_FALLBACK_ORDER[desiredClass];
-	for (let index = 0; index < order.length; index += 1) {
-		const fallbackClass = order[index];
-		if (!fallbackClass) continue;
-		const candidate = bestModelForClass(models, family, fallbackClass);
-		if (candidate !== null) return { model: candidate, assignedClass: fallbackClass, fallbackStep: index + 1 };
+): FamilyMatch | null {
+	const classes = [desiredClass, ...SAME_FAMILY_FALLBACK_ORDER[desiredClass]];
+	for (let step = 0; step < classes.length; step += 1) {
+		const target = classes[step];
+		if (!target) continue;
+		let best: ClassifiedModel | null = null;
+		for (const model of models) {
+			if (model.family === family && model.classes.includes(target) && (best === null || model.rank > best.rank)) {
+				best = model;
+			}
+		}
+		if (best !== null) return { model: best, assignedClass: target, fallbackStep: step };
 	}
 	return null;
+}
+
+function toRoute(conn: PreparedConnection, match: FamilyMatch, family: ModelFamily): AssignedRoleRoute {
+	return {
+		connectionId: conn.input.connectionId,
+		vendor: conn.input.vendor,
+		modelId: match.model.id,
+		family,
+		assignedClass: match.assignedClass,
+	};
 }
 
 function pickCrossSubscriptionProposal(
@@ -784,55 +727,35 @@ function pickCrossSubscriptionProposal(
 	preferredFamily: ModelFamily,
 	others: ReadonlyArray<PreparedConnection>,
 ): CrossSubscriptionProposal | null {
-	const eligible = others.filter(
-		(candidate) =>
-			SUBSCRIPTION_MODEL_INDEX[candidate.input.vendor].eligibility === "panos-and-fleet" &&
-			(!role.requiresChatRuntime || candidate.chatEligible),
-	);
-
+	const families = [preferredFamily, ...MODEL_FAMILIES.filter((family) => family !== preferredFamily)];
 	// Prefer same-family over other-family, then closer fallback class, then higher version rank within the same family.
-	let best: { sameFamily: boolean; fallbackStep: number; rank: number; proposal: CrossSubscriptionProposal } | null =
-		null;
-	for (const candidate of eligible) {
-		const familiesToCheck: ReadonlyArray<ModelFamily> = [
-			preferredFamily,
-			...MODEL_FAMILIES.filter((family) => family !== preferredFamily),
-		];
-		for (const family of familiesToCheck) {
+	let best: { conn: PreparedConnection; family: ModelFamily; match: FamilyMatch; sameFamily: boolean } | null = null;
+	for (const candidate of others) {
+		if (role.requiresChatRuntime && !candidate.chatEligible) continue;
+		for (const family of families) {
 			const match = selectInFamily(candidate.models, family, role.desiredClass);
 			if (!match) continue;
 			const sameFamily = family === preferredFamily;
-			const exact = match.fallbackStep === 0;
-			const matchKind: CrossSubscriptionProposal["matchKind"] = sameFamily
-				? exact
-					? "same-family-exact"
-					: "same-family-fallback"
-				: exact
-					? "other-family-exact"
-					: "other-family-fallback";
-			const proposal: CrossSubscriptionProposal = {
-				connectionId: candidate.input.connectionId,
-				vendor: candidate.input.vendor,
-				modelId: match.model.id,
-				family,
-				assignedClass: match.assignedClass,
-				matchKind,
-				reason: `Propose ${candidate.input.connectionId}/${match.model.id} (${family} ${match.assignedClass}) from connected ${candidate.input.vendor} subscription for explicit operator approval.`,
-			};
 			const beatsBest =
 				best === null ||
 				(sameFamily && !best.sameFamily) ||
 				(sameFamily === best.sameFamily &&
-					(match.fallbackStep < best.fallbackStep ||
-						(match.fallbackStep === best.fallbackStep && family === best.proposal.family && match.model.rank > best.rank)));
-			if (beatsBest) {
-				best = { sameFamily, fallbackStep: match.fallbackStep, rank: match.model.rank, proposal };
-			}
+					(match.fallbackStep < best.match.fallbackStep ||
+						(match.fallbackStep === best.match.fallbackStep &&
+							family === best.family &&
+							match.model.rank > best.match.model.rank)));
+			if (beatsBest) best = { conn: candidate, family, match, sameFamily };
 			// Within one candidate connection, stop checking other families once preferredFamily matches.
 			if (sameFamily) break;
 		}
 	}
-	return best?.proposal ?? null;
+	if (!best) return null;
+	const route = toRoute(best.conn, best.match, best.family);
+	return {
+		...route,
+		matchKind: `${best.sameFamily ? "same-family" : "other-family"}-${best.match.fallbackStep === 0 ? "exact" : "fallback"}`,
+		reason: `Propose ${route.connectionId}/${route.modelId} (${route.family} ${route.assignedClass}) from connected ${route.vendor} subscription for explicit operator approval.`,
+	};
 }
 
 function sameSeatOtherFamilyAlternative(
@@ -841,42 +764,35 @@ function sameSeatOtherFamilyAlternative(
 	role: PanCodeRoleDefinition,
 ): AssignedRoleRoute | undefined {
 	if (role.requiresChatRuntime && !primary.chatEligible) return undefined;
-	let best: { fallbackStep: number; route: AssignedRoleRoute } | undefined;
+	let best: { match: FamilyMatch; family: ModelFamily } | undefined;
 	for (const family of MODEL_FAMILIES) {
 		if (family === preferredFamily) continue;
 		const match = selectInFamily(primary.models, family, role.desiredClass);
-		if (!match) continue;
-		if (best === undefined || match.fallbackStep < best.fallbackStep) {
-			best = {
-				fallbackStep: match.fallbackStep,
-				route: {
-					connectionId: primary.input.connectionId,
-					vendor: primary.input.vendor,
-					modelId: match.model.id,
-					family,
-					assignedClass: match.assignedClass,
-				},
-			};
-		}
+		if (match && (best === undefined || match.fallbackStep < best.match.fallbackStep)) best = { match, family };
 	}
-	return best?.route;
+	return best ? toRoute(primary, best.match, best.family) : undefined;
 }
 
 /**
- * Pure subscription-to-role resolver.
- *
- * Assigns each PanCode role to the best matching model of the preferred family on the primary
- * connection, falls back to the next best model of that same family on the same seat, and when
- * that seat cannot cover the role, proposes a model from another connected subscription without
- * ever creating a silent cross-account route. Antigravity receives no Panos or fleet role.
+ * Pure subscription-to-role resolver. Assigns each role to the primary seat's preferred family
+ * (exact then same-family fallback), or proposes another connected subscription without silent
+ * cross-account routing. Antigravity receives no Panos or fleet role.
  */
 export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): SubscriptionRoleMap {
 	const primary = prepareConnection(input.primary);
 	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[input.primary.vendor];
 	const preferredFamily = resolvePreferredFamily(primary);
+	const base = {
+		indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
+		primaryConnectionId: input.primary.connectionId,
+		primaryVendor: input.primary.vendor,
+		...(input.primary.tier !== undefined ? { primaryTier: input.primary.tier } : {}),
+		preferredFamily,
+		inventorySource: primary.inventorySource,
+	};
 
 	if (vendorSpec.eligibility === "acp-peer-only") {
-		const delegation: AntigravityPeerDelegationNote = {
+		const acpPeerDelegation: AntigravityPeerDelegationNote = {
 			peerId: "antigravity",
 			command: "agy",
 			args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
@@ -895,54 +811,34 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 				},
 			]),
 		) as Record<PanCodeRoleId, RoleAssignment>;
-		return {
-			indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
-			primaryConnectionId: input.primary.connectionId,
-			primaryVendor: input.primary.vendor,
-			...(input.primary.tier !== undefined ? { primaryTier: input.primary.tier } : {}),
-			preferredFamily,
-			inventorySource: primary.inventorySource,
-			acpPeerOnly: true,
-			acpPeerDelegation: delegation,
-			roles,
-		};
+		return { ...base, acpPeerOnly: true, acpPeerDelegation, roles };
 	}
 
 	const others = (input.otherConnections ?? [])
-		.filter((candidate) => candidate.connectionId !== input.primary.connectionId)
+		.filter(
+			(candidate) =>
+				candidate.connectionId !== input.primary.connectionId &&
+				SUBSCRIPTION_MODEL_INDEX[candidate.vendor].eligibility === "panos-and-fleet",
+		)
 		.map(prepareConnection);
 
 	const roles = {} as Record<PanCodeRoleId, RoleAssignment>;
 	for (const role of PANCODE_ROLE_DEFINITIONS) {
 		const runtimeBlocked = role.requiresChatRuntime && !primary.chatEligible;
-		if (!runtimeBlocked) {
-			const match = selectInFamily(primary.models, preferredFamily, role.desiredClass);
-			if (match) {
-				const assigned: AssignedRoleRoute = {
-					connectionId: primary.input.connectionId,
-					vendor: primary.input.vendor,
-					modelId: match.model.id,
-					family: preferredFamily,
-					assignedClass: match.assignedClass,
-				};
-				roles[role.id] =
-					match.fallbackStep === 0
-						? {
-								role: role.id,
-								desiredClass: role.desiredClass,
-								resolution: "exact",
-								assigned,
-								reason: `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`,
-							}
-						: {
-								role: role.id,
-								desiredClass: role.desiredClass,
-								resolution: "same-family-fallback",
-								assigned,
-								reason: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
-							};
-				continue;
-			}
+		const match = runtimeBlocked ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
+		if (match) {
+			const assigned = toRoute(primary, match, preferredFamily);
+			const exact = match.fallbackStep === 0;
+			roles[role.id] = {
+				role: role.id,
+				desiredClass: role.desiredClass,
+				resolution: exact ? "exact" : "same-family-fallback",
+				assigned,
+				reason: exact
+					? `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`
+					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
+			};
+			continue;
 		}
 
 		const proposal = pickCrossSubscriptionProposal(role, preferredFamily, others);
@@ -961,7 +857,7 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 			continue;
 		}
 
-		const alternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
+		const sameSeatAlternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
 		const reason = runtimeBlocked
 			? `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only and no chat-eligible connected subscription was supplied.`
 			: primary.inventorySource === "none"
@@ -973,20 +869,11 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 			resolution: "unassigned",
 			assigned: null,
 			reason,
-			...(alternative !== undefined ? { sameSeatAlternative: alternative } : {}),
+			...(sameSeatAlternative !== undefined ? { sameSeatAlternative } : {}),
 		};
 	}
 
-	return {
-		indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
-		primaryConnectionId: input.primary.connectionId,
-		primaryVendor: input.primary.vendor,
-		...(input.primary.tier !== undefined ? { primaryTier: input.primary.tier } : {}),
-		preferredFamily,
-		inventorySource: primary.inventorySource,
-		acpPeerOnly: false,
-		roles,
-	};
+	return { ...base, acpPeerOnly: false, roles };
 }
 
 /** Existing settings leaves only; this module never introduces new settings keys. */
