@@ -566,6 +566,14 @@ describe("memory guardian gate", () => {
 			endpoint: { occupied: 0, admissionLimit: 1, prefillTokensPerSecond: null, generationTokensPerSecond: null },
 		};
 		const measured = { occupied: 0, admissionLimit: 1, prefillTokensPerSecond: 1_000 };
+		const overShare = {
+			share: 0.15,
+			automatic: true,
+			automaticCalls: 5,
+			sideOutputTokens: 5000,
+			mainOutputTokens: 1000,
+			premium: null,
+		};
 		const haiku = {
 			...metered,
 			...resolveEffectivePricing({ id: "api", runtime: "anthropic" }, anthropic, "claude-haiku-5-5"),
@@ -685,14 +693,7 @@ describe("memory guardian gate", () => {
 						},
 					},
 					session: { spendUsd: 500, ceilingUsd: 5 },
-					sideShare: {
-						share: 0.15,
-						automatic: true,
-						automaticCalls: 5,
-						sideOutputTokens: 5000,
-						mainOutputTokens: 1000,
-						premium: null,
-					},
+					sideShare: overShare,
 				},
 				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
 			],
@@ -708,46 +709,18 @@ describe("memory guardian gate", () => {
 						},
 					},
 					session: { spendUsd: 500, ceilingUsd: 5 },
-					sideShare: {
-						share: 0.15,
-						automatic: true,
-						automaticCalls: 5,
-						sideOutputTokens: 5000,
-						mainOutputTokens: 1000,
-						premium: null,
-					},
+					sideShare: overShare,
 				},
 				{ admit: true, kind: "local", timeoutMs: 60_000 },
 			],
 			[
 				"subscription quota route ignores sideShare governor",
-				{
-					route: quota,
-					quota: window(10),
-					sideShare: {
-						share: 0.15,
-						automatic: true,
-						automaticCalls: 5,
-						sideOutputTokens: 5000,
-						mainOutputTokens: 1000,
-						premium: null,
-					},
-				},
+				{ route: quota, quota: window(10), sideShare: overShare },
 				{ admit: true, kind: "quota", timeoutMs: 60_000 },
 			],
 			[
 				"pay-per-token metered route enforces sideShare governor",
-				{
-					route: metered,
-					sideShare: {
-						share: 0.15,
-						automatic: true,
-						automaticCalls: 5,
-						sideOutputTokens: 5000,
-						mainOutputTokens: 1000,
-						premium: null,
-					},
-				},
+				{ route: metered, sideShare: overShare },
 				{ admit: false, kind: "metered", reason: "side_share" },
 			],
 		];
