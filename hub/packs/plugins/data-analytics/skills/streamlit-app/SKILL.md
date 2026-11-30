@@ -71,9 +71,9 @@ uv run python <base_dir>/scripts/verify_app.py app.py --list
 
 # Verify default and filtered KPIs from the CLI
 uv run python <base_dir>/scripts/verify_app.py app.py \
-  --set multiselect:region='["West"]' \
-  --expect "Total Revenue=725457.82" \
-  --expect "Distinct Orders=1611" \
+  --set multiselect:region='["North"]' \
+  --expect "Total Revenue=123456.78" \
+  --expect "Distinct Orders=789" \
   --tol 0.01
 
 # Verify multiple pages and filter states with a JSON spec
