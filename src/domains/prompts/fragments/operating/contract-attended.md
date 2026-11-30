@@ -19,4 +19,4 @@ effect, not your reason.
 - {code_nav} Finding code, never through the shell: `code_nav` for a symbol, an outline or importers.
 - {memory_note} `memory_note` is for what a later session in this repository would need and could not learn from the code.
 
-Quiet in normal work; to learn, tour or set up, use pancode-tour.
+No tips normally; to learn, tour or set up: pancode-tour skill.

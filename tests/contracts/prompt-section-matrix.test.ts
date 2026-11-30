@@ -595,7 +595,7 @@ const rows: Row[] = [
 					profile,
 					...(demo === undefined ? {} : { session: { coordinatorCapabilities: [], demo } }),
 				},
-				present: ["Quiet in normal work", "pancode-tour"],
+				present: ["No tips normally", "pancode-tour skill"],
 				absent: ["## Demo guidance", "The harness shows capability tips itself"],
 			}),
 		),
