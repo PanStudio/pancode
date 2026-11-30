@@ -101,7 +101,8 @@ async function fdFind(
 	const result = await spawnLineStream(fdPath, buildFdArgs(pattern, searchPath, includeIgnored), {
 		...(signal ? { signal } : {}),
 		onStderrLine: diagnostics.onLine,
-		onLine(line, stop) {
+		onLine(rawLine, stop) {
+			const line = rawLine.replace(/\r$/, "");
 			if (line.length === 0 || !allows(resolve(searchPath, line))) return;
 			lines.push(line);
 			if (lines.length >= collectLimit) stop();
@@ -126,15 +127,12 @@ async function fdFind(
 			message: `find: fd rejected the search or failed (exit code ${result.exitCode}). Check the glob and search path.${rejectionSuffix(diagnostics.rejectionDetail)}`,
 		};
 	}
-	const paths = lines
-		.map((rawLine) => rawLine.replace(/\r$/, ""))
-		.filter((line) => line.length > 0)
-		.map((line) => {
-			const hadTrailingSlash = line.endsWith("/") || line.endsWith("\\");
-			let relPath = relative(searchPath, line);
-			if (hadTrailingSlash && !relPath.endsWith("/")) relPath += "/";
-			return toPosixPath(relPath);
-		});
+	const paths = lines.map((line) => {
+		const hadTrailingSlash = line.endsWith("/") || line.endsWith("\\");
+		let relPath = relative(searchPath, line);
+		if (hadTrailingSlash && !relPath.endsWith("/")) relPath += "/";
+		return toPosixPath(relPath);
+	});
 	return { ok: true, paths, launch: result.launch };
 }
 
@@ -481,9 +479,7 @@ export const findTool: ToolSpec = {
 			}
 			const packed = packedFind(pattern, searchPath, collectedPaths, collectLimit, pathFilter.allows);
 			if (packed) collectedPaths = [...collectedPaths, ...packed.paths];
-			collectedPaths = collectedPaths.filter((entry) => pathFilter.allows(join(searchPath, entry)));
-			const kept = new Set(collectedPaths);
-			const packedPaths = new Set(packed?.paths.filter((entry) => kept.has(entry)) ?? []);
+			const packedPaths = new Set(packed?.paths ?? []);
 			const collectedCount = collectedPaths.length;
 			const ordered: OrderedPaths =
 				order === "mtime"
