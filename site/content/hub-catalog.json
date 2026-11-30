@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "50ef9e41d82217821f3a1edc412d3a7e762e336f633464d8d8931dd973b19a02",
-		"rows": 50,
+		"sha256": "794fc9c2a839e7f594063f318e6b808be3f3840c4bfaedd556479c2439b7ad9f",
+		"rows": 51,
 		"revoked": 0
 	},
 	"rows": [
@@ -136,15 +136,15 @@
 			"kind": "plugin",
 			"name": "data-analytics",
 			"publisher": "pancode",
-			"version": "0.1.0",
-			"description": "General data analytics pack: 13 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a skill that starts a pinned uv analysis project.",
+			"version": "0.2.0",
+			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "b2e1cf68fed847c0bf16eeca97c5be9b76fb2bd427f62cfc7708c5b01ea0c434",
+			"sha256": "47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
@@ -528,6 +528,21 @@
 			},
 			"sha256": "b4bc80302ab19cbbd602e7f769a898f9e73ccfd4784efa5cca82e340b880925c",
 			"install": "pancode hub install skill:pancode-test"
+		},
+		{
+			"kind": "skill",
+			"name": "pancode-tour",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
+			"category": "meta",
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/skills/meta/pancode-tour"
+			},
+			"sha256": "16cbb2b68bb3ecdeb4908a1cb7d1d00a7d2aedb3722bf3dc0dfe7f34250b5bed",
+			"install": "pancode hub install skill:pancode-tour"
 		},
 		{
 			"kind": "skill",
