@@ -1274,32 +1274,40 @@ function buildChangesForRoutes(
 
 	const nextProfiles: PancodeSettings["fleet"]["profiles"] = structuredClone(current.fleet.profiles);
 	const nextAgentProfiles: PancodeSettings["fleet"]["agentProfiles"] = { ...current.fleet.agentProfiles };
-	let touchedProfiles = false;
-	let touchedAgents = false;
+	let profilesChanged = false;
+	let agentsChanged = false;
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		if (!roleDef.fleetProfileKey) continue;
 		const route = routes[roleDef.id];
 		if (!route) continue;
 		const existing = nextProfiles[roleDef.fleetProfileKey];
 		const thinkingLevel: ThinkingLevel = existing?.thinkingLevel ?? "off";
-		nextProfiles[roleDef.fleetProfileKey] = {
-			connection: route.connectionId,
-			model: route.modelId,
-			thinkingLevel,
-			...(existing?.node !== undefined ? { node: existing.node } : {}),
-		};
-		touchedProfiles = true;
+		if (
+			existing?.connection !== route.connectionId ||
+			existing?.model !== route.modelId ||
+			existing?.thinkingLevel !== thinkingLevel
+		) {
+			nextProfiles[roleDef.fleetProfileKey] = {
+				connection: route.connectionId,
+				model: route.modelId,
+				thinkingLevel,
+				...(existing?.node !== undefined ? { node: existing.node } : {}),
+			};
+			profilesChanged = true;
+		}
 		for (const agentId of roleDef.agentIds) {
-			nextAgentProfiles[agentId] = roleDef.fleetProfileKey;
-			touchedAgents = true;
+			if (nextAgentProfiles[agentId] !== roleDef.fleetProfileKey) {
+				nextAgentProfiles[agentId] = roleDef.fleetProfileKey;
+				agentsChanged = true;
+			}
 		}
 	}
 	// Profiles always precede agentProfiles because applyControlValue rejects bindings to missing profiles.
-	if (touchedProfiles && JSON.stringify(current.fleet.profiles) !== JSON.stringify(nextProfiles)) {
+	if (profilesChanged) {
 		changes.push(makeChange("fleet.profiles", current.fleet.profiles, nextProfiles, JSON.stringify(nextProfiles)));
 		patch.fleet = { ...patch.fleet, profiles: nextProfiles };
 	}
-	if (touchedAgents && JSON.stringify(current.fleet.agentProfiles) !== JSON.stringify(nextAgentProfiles)) {
+	if (agentsChanged) {
 		changes.push(
 			makeChange("fleet.agentProfiles", current.fleet.agentProfiles, nextAgentProfiles, JSON.stringify(nextAgentProfiles)),
 		);

@@ -572,8 +572,14 @@ describe("role map settings diff builder", () => {
 		strictEqual(applied.context.compaction.provider, "off");
 		strictEqual(applied.context.compaction.model, "codex-plus/gpt-6-luna");
 
-		// Re-building the diff against the applied settings is a no-op.
-		const idempotent = buildRoleMapSettingsDiff(plan, applied);
+		// Re-building the diff against the applied settings (even with reordered profile keys) is a no-op.
+		const reordered = structuredClone(applied);
+		reordered.fleet.profiles.worker = {
+			model: "gpt-6.1-terra",
+			thinkingLevel: "medium",
+			connection: "codex-plus",
+		};
+		const idempotent = buildRoleMapSettingsDiff(plan, reordered);
 		deepStrictEqual(idempotent.changes, []);
 		deepStrictEqual(idempotent.patch, {});
 	});
