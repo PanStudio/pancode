@@ -1070,6 +1070,16 @@ describe("The hub lifecycle plans", () => {
 		);
 		equal(declinedDisable.egress?.status, "declined");
 		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
+		// Updating a disabled pack never plans an egress grant until it is enabled.
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = ["github"];
+		});
+		const disabledUpdate = planHubAction({ operation: "update", ref: "plugin:pack-second", scope: "user", cwd: root });
+		equal(disabledUpdate.egress, undefined);
+		releaseHubAction(disabledUpdate);
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = ["github", "pypi"];
+		});
 		const removeAfterKeep = planHubAction({ operation: "remove", ref: "plugin:pack-second", scope: "user", cwd: root });
 		equal(removeAfterKeep.egress?.action, "none");
 		applyHubAction(removeAfterKeep, { egress: "approve" });

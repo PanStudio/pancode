@@ -119,14 +119,14 @@ function readAddedPresets(name: string, cwd: string): EgressPresetName[] {
 	}
 }
 
-/** Enabled valid user-scope packs other than `excluding` that declare each preset. */
+/** Enabled valid compatible user-scope packs other than `excluding` that declare each preset. */
 function otherEnabledUserPacksByPreset(
 	installed: ReadonlyArray<InstalledPlugin>,
 	excluding: HubPackIdentity,
 ): Map<EgressPresetName, InstalledPlugin[]> {
 	const map = new Map<EgressPresetName, InstalledPlugin[]>();
 	for (const item of installed) {
-		if (item.scope !== "user" || !item.enabled || !item.valid) continue;
+		if (item.scope !== "user" || !item.enabled || !item.valid || !item.compatible) continue;
 		if (item.id === excluding.name && hubNamespace(item.kind) === hubNamespace(excluding.kind)) continue;
 		for (const preset of item.manifest?.pancode.egressPresets ?? []) {
 			map.set(preset, [...(map.get(preset) ?? []), item]);
@@ -164,11 +164,19 @@ export function planHubEgress(input: {
 	const activeSteps = input.steps.filter((step) => !step.refusal && step.identity.kind !== "extension");
 	if (activeSteps.length === 0) return undefined;
 
-	const grantSteps = activeSteps.filter(
-		(step) =>
-			(step.operation === "install" || step.operation === "update" || step.operation === "enable") &&
-			(reviewFor(step)?.egressPresets?.length ?? 0) > 0,
-	);
+	const grantSteps = activeSteps.filter((step) => {
+		if ((reviewFor(step)?.egressPresets?.length ?? 0) === 0) return false;
+		if (step.operation === "install" || step.operation === "enable") return true;
+		if (step.operation !== "update") return false;
+		// Updating a disabled copy keeps it disabled, so it must not request egress grants until enabled.
+		const copy = input.installed.find(
+			(item) =>
+				item.id === step.identity.name &&
+				hubNamespace(item.kind) === hubNamespace(step.identity.kind) &&
+				item.scope === step.identity.scope,
+		);
+		return copy?.enabled !== false;
+	});
 	if (grantSteps.length > 0) {
 		const packs = grantSteps.map((step) => step.identity.ref);
 		const allPresets = grantSteps.flatMap((step) => reviewFor(step)?.egressPresets?.map((e) => e.preset) ?? []);
@@ -181,7 +189,8 @@ export function planHubEgress(input: {
 				.filter((step) => step.identity.scope === "user")
 				.flatMap((step) => reviewFor(step)?.egressPresets?.map((e) => e.preset) ?? []),
 		);
-		const current = readUserMainPresets(input.diagnostics) ?? new Set<EgressPresetName>();
+		const current = readUserMainPresets(input.diagnostics);
+		if (current === null) return undefined;
 		const missing = userEntries.filter((entry) => !current.has(entry.preset));
 		const kept: HubKeptEgressPreset[] = userEntries
 			.filter((entry) => current.has(entry.preset))
@@ -399,14 +408,33 @@ function applyRevokeEgress(
 	}
 
 	const current = readUserMainPresets();
-	const removable = addedByPack.filter((preset) => !transferred.has(preset) && (current?.has(preset) ?? false));
+	const removable = addedByPack.filter(
+		(preset) => !transferred.has(preset) && (current === null || current.has(preset)),
+	);
 	const removableEntries = presetEntries(removable);
-	const keptLive: HubKeptEgressPreset[] = egressPlan.kept.map((item) => {
+	const keptByPreset = new Map<EgressPresetName, HubKeptEgressPreset>();
+	for (const item of egressPlan.kept) {
 		const liveOthers = otherDeclaring.get(item.preset);
-		return liveOthers?.length
-			? { preset: item.preset, origins: item.origins, reason: "declared-by-pack", by: liveOthers.map(packRefOf) }
-			: item;
-	});
+		keptByPreset.set(
+			item.preset,
+			liveOthers?.length
+				? { preset: item.preset, origins: item.origins, reason: "declared-by-pack", by: liveOthers.map(packRefOf) }
+				: item,
+		);
+	}
+	for (const preset of transferred) {
+		if (keptByPreset.has(preset)) continue;
+		const liveOthers = otherDeclaring.get(preset);
+		if (liveOthers?.length) {
+			keptByPreset.set(preset, {
+				preset,
+				origins: [...egressPresetOrigins(preset)],
+				reason: "declared-by-pack",
+				by: liveOthers.map(packRefOf),
+			});
+		}
+	}
+	const keptLive = [...keptByPreset.values()];
 
 	if (removableEntries.length === 0) {
 		if (revokeOutcome.operation === "disable" && transferred.size > 0) {
