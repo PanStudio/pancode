@@ -429,7 +429,8 @@ export function composeWorkerSandboxInvocation(
 				}
 			: {}),
 		// Under bubblewrap the private /tmp is the only scratch space outside the
-		// writable roots, and an inherited TMPDIR elsewhere would be read-only.
+		// writable roots, and inherited temp/tool cache paths under the read-only
+		// home (such as ~/.cache/uv or ~/.config/matplotlib) fail with EROFS.
 		// macOS keeps its per-user TMPDIR, which the seatbelt profile allows.
 		...(availability.backend === "bwrap"
 			? {
@@ -437,6 +438,13 @@ export function composeWorkerSandboxInvocation(
 						TMPDIR: "/tmp",
 						TMP: "/tmp",
 						TEMP: "/tmp",
+						XDG_CACHE_HOME: "/tmp/cache",
+						UV_CACHE_DIR: "/tmp/uv-cache",
+						PIP_CACHE_DIR: "/tmp/pip-cache",
+						npm_config_cache: "/tmp/npm-cache",
+						MPLCONFIGDIR: "/tmp/matplotlib",
+						JUPYTER_CONFIG_DIR: "/tmp/jupyter",
+						IPYTHONDIR: "/tmp/ipython",
 						...(egressBridge ? egressProxyEnv(EGRESS_PROXY_PORT) : {}),
 					},
 				}
