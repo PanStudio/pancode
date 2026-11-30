@@ -400,6 +400,18 @@ export function headerLooksLikeNames(record: ReadonlyArray<string>): boolean {
 	return record.length > 0 && record.every((cell) => cell.trim().length > 0 && classifyCell(cell.trim()) === "string");
 }
 
+/** Disclosure when `header: "auto"` reads an all-numeric first row as data instead of a header. */
+export function numericHeaderNote(record: ReadonlyArray<string>): string | null {
+	if (record.length === 0) return null;
+	const allNumeric = record.every((cell) => {
+		const cls = classifyCell(cell.trim());
+		return cls === "integer" || cls === "float";
+	});
+	if (!allNumeric) return null;
+	const preview = record.slice(0, 5).join(", ") + (record.length > 5 ? ", ..." : "");
+	return `first row (${preview}) is all numeric and was read as data under header="auto"; pass header: true if it is a header row`;
+}
+
 function defaultColumnName(index: number): string {
 	return `column_${index + 1}`;
 }
@@ -711,6 +723,7 @@ class HeaderResolver {
 	fieldCount = 0;
 	settled = false;
 	pending: FirstRecord | null = null;
+	note: string | null = null;
 
 	constructor(private readonly option: CsvHeaderOption) {}
 
@@ -735,6 +748,7 @@ class HeaderResolver {
 			this.settle(first.fields, "detected", first.fields.length);
 			return [{ fields, line }];
 		}
+		this.note = numericHeaderNote(first.fields);
 		this.settle(null, "none", first.fields.length);
 		return [first, { fields, line }];
 	}
@@ -927,6 +941,7 @@ export async function inspectCsv(
 	if (stats.bom) notes.push(BOM_NOTE);
 	if (sampled) notes.push(sampledNotice(state.dataRows, "rows"));
 	if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+	if (headers.note !== null) notes.push(headers.note);
 	if (state.columnsTruncated) notes.push(`column tracking capped at ${COLUMN_TRACK_CAP} columns`);
 	if (state.raggedCount > 0) {
 		notes.push(`${state.raggedCount} row(s) have a field count other than ${headers.fieldCount}`);
@@ -1080,6 +1095,7 @@ export async function selectCsv(path: string, options: CsvSelectOptions = {}): P
 	const notes: string[] = [];
 	if (stats.bom) notes.push(BOM_NOTE);
 	if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+	if (headers.note !== null) notes.push(headers.note);
 	return {
 		ok: true,
 		format,
@@ -1250,6 +1266,7 @@ export function csvTable(path: string, options: CsvTableOptions = {}): TabularSo
 			const notes: string[] = [];
 			if (stats.bom) notes.push(BOM_NOTE);
 			if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+			if (headers.note !== null) notes.push(headers.note);
 			if (ragged > 0)
 				notes.push(`${ragged} row(s) have a field count other than ${headers.fieldCount}; a missing field reads as null`);
 			return { bytes: stats.bytesRead, stoppedBy, notes };

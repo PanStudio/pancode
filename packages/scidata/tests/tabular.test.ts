@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "node:test";
+import { csvTable } from "../src/csv.js";
 import { type ParquetLibrary, selectParquet, statsParquet } from "../src/parquet.js";
 import { GROUP_CAP, type TabularSource, tabularSelect, tabularStats, textCell } from "../src/tabular.js";
 
@@ -514,4 +518,21 @@ it("sorts null group aggregates last in both directions and counts skipped non-n
 		["c", 9],
 		["b", null],
 	]);
+});
+
+it("notes when an all-numeric first row is read as data under auto header detection", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "tabular-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "numhead.csv");
+	writeFileSync(path, "2019,2020\n1,2\n3,4\n");
+	const autoTable = csvTable(path);
+	if ("ok" in autoTable) throw new Error(autoTable.message);
+	const auto = await tabularStats(autoTable, { aggregates: ["count"] });
+	deepStrictEqual(auto.total, { count: 3 });
+	ok((auto.notes as string[]).some((note) => note.includes("all numeric") && note.includes("header: true")));
+	const explicitTable = csvTable(path, { header: true });
+	if ("ok" in explicitTable) throw new Error(explicitTable.message);
+	const explicit = await tabularStats(explicitTable, { aggregates: ["count"] });
+	deepStrictEqual(explicit.total, { count: 2 });
+	deepStrictEqual(explicit.notes, []);
 });

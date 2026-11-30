@@ -18,7 +18,7 @@ import { createReadStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { createInflateRaw } from "node:zlib";
-import { type CsvHeaderOption, headerLooksLikeNames } from "./csv.js";
+import { type CsvHeaderOption, headerLooksLikeNames, numericHeaderNote } from "./csv.js";
 import {
 	type CellClass,
 	type ColumnType,
@@ -619,6 +619,7 @@ async function* sheetRows(
  */
 class SheetLayout {
 	header: string[] | null = null;
+	note: string | null = null;
 	private started = false;
 
 	constructor(private readonly option: CsvHeaderOption) {}
@@ -633,6 +634,7 @@ class SheetLayout {
 				this.header = names;
 				return null;
 			}
+			if (this.option === "auto") this.note = numericHeaderNote(names);
 		}
 		return cells;
 	}
@@ -686,6 +688,7 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 	const notes: string[] = [];
 	if (serials.some(Boolean)) notes.push("date columns hold Excel serial day numbers (days since 1899-12-30)");
 	if (errorCells > 0) notes.push(`skipped ${errorCells} xlsx error cell(s) as missing`);
+	if (layout.note !== null) notes.push(layout.note);
 	const columns: XlsxColumnReport[] = Array.from({ length: Math.max(width, header?.length ?? 0) }, (_, index) => {
 		const histogram = histograms[index] ?? emptyCellHistogram();
 		// A column that first appears below the top was blank in every row read before it.
@@ -823,11 +826,10 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 				if (!visit(cells)) break;
 			}
 			announce(0);
-			return {
-				bytes,
-				stoppedBy,
-				notes: errorCells > 0 ? [`skipped ${errorCells} xlsx error cell(s) as missing`] : [],
-			};
+			const notes: string[] = [];
+			if (errorCells > 0) notes.push(`skipped ${errorCells} xlsx error cell(s) as missing`);
+			if (layout.note !== null) notes.push(layout.note);
+			return { bytes, stoppedBy, notes };
 		},
 	};
 }
