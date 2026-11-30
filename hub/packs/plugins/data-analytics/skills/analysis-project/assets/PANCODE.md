@@ -17,11 +17,11 @@ Follow **Prompt -> Code -> Result -> Check -> Interpret** on every analytical qu
 - `data/`: place raw input datasets here (CSV, Parquet, Excel). Treat `data/` as read-only; never edit raw input files in place.
 - `out/`: write all generated artifacts here (charts, cleaned tables, exported spreadsheets, executed notebooks, reports).
 - Do not modify `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` or files under `.pancode/` without explicit user approval.
-- The pack's helper scripts (`grain_report.py`, the `ml-baseline` recording cell) write board facts to `$PANCODE_BOARD_FACTS` when PanCode sets it; running them is expected.
+- The pack's helper scripts (`grain_report.py`, the `modelling` run record cell) write board facts to `$PANCODE_BOARD_FACTS` when PanCode sets it; running them is expected.
 - Never include API keys, credentials or personal data in notebooks, scripts or reports.
 
 ## Skills, agents and MCP servers (`plugin:data-analytics`)
 
-- **Skills** (`/skill <name>` or `/hub`): `analysis-project`, `grain-check`, `pandas-descriptive`, `chart-check`, `plotly-charts`, `streamlit-app`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm`, `sql-excel`.
+- **Skills** (`/skill <name>` or `/hub`): `analysis-project`, `grain-check`, `pandas-descriptive`, `charts`, `streamlit-app`, `tableau`, `modelling`, `customer-analytics`, `sql-excel`.
 - **Agents** (`pancode agents` / dispatch): `data-analyst` (plans and executes analyses under this working rule), `dashboard-builder` (builds interactive Plotly charts and AppTest-verified Streamlit dashboards), `dashboard-reviewer` (read-only check of saved charts and Streamlit apps against backing numbers), `data-quality` (read-only audit of grain, nulls, duplicates and joins).
 - **Local MCP servers** (`mcp.json`, launched through `uvx` once trusted): `duckdb` (in-memory SQL over local files) and `excel` (read/write `.xlsx` workbooks scoped to this workspace).

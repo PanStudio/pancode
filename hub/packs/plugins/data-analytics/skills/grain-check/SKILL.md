@@ -1,6 +1,6 @@
 ---
 name: grain-check
-description: "Establishes what one row of a table represents (order line, order, customer, product, month) before counting, summing, averaging or joining, and catches grain errors: counting lines as orders, adding distinct counts across groups, averaging ratios, fan-out joins, and partial periods. Not for matching a Tableau view number by number; use tableau-reconcile."
+description: "Establishes what one row of a table represents (order line, order, customer, product, month) before counting, summing, averaging or joining, and catches grain errors: counting lines as orders, adding distinct counts across groups, averaging ratios, fan-out joins, and partial periods. Not for matching a Tableau view number by number; use tableau."
 triggers:
   - what does one row represent
   - check the grain
@@ -43,4 +43,4 @@ Before merging two tables, state each side's grain and join key, and pass `valid
 
 A model's row is its unit of prediction: every feature must exist at that grain and be known before the outcome occurs. A customer clustering table must be aggregated to one row per customer ID with explicit rules before fitting. Every chart mark must match the grain stated in its title and axis labels.
 
-When two analyses or tools disagree, audit grain first; then use `tableau-reconcile` if reconciling against a Tableau export.
+When two analyses or tools disagree, audit grain first; then use `tableau` if reconciling against a Tableau export.
