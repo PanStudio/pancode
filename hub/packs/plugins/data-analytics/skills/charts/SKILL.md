@@ -38,8 +38,9 @@ before saving any chart. Dashboard charts belong to `streamlit-app`.
 | Share of a whole | sorted bar of percentages | Avoid pie charts with more than three slices |
 
 No dual axes, no 3D and no stacked bars unless showing parts of a whole. Bar axes start at zero. Titles, axis labels
-and Plotly hover text carry explicit units (currency, orders, %, count). Use pinned libraries; install nothing without
-approval.
+and Plotly hover text carry explicit units (currency, orders, %, count). Group items by stable ID/code (attaching the
+most frequent description only as a label), state any excluded dominant outlier's share in the title/prose, and check
+active days before calling a partial final period a drop. Use pinned libraries; install nothing without approval.
 
 ## 3. Static PNG with matplotlib
 
@@ -62,33 +63,36 @@ Save PNGs under `out/` with short names; in `uv run python` scripts set `Agg` be
 
 ## 4. Interactive HTML with Plotly: the bundled helper first
 
-For any single CSV bar, line, histogram or scatter chart, run the bundled helper before writing Plotly code. It prints
-the backing table, reconciliation and extremes, enforces the section 2 rules, writes standalone HTML under `out/`, and
-writes a PNG only when Kaleido (`uv sync --extra export`) and Chrome/Chromium are both found (otherwise saying why it
-kept only HTML):
+Standalone interactive HTML (`include_plotlyjs=True`, the default) is the primary Plotly output and needs neither
+Kaleido nor Chrome; do not ask to install them unless static PNG export was requested. For any single CSV bar, line,
+histogram or scatter chart, run the bundled helper before writing Plotly code. It prints the backing table,
+reconciliation and extremes (plus `date_range` for `--time-freq` line charts), enforces section 2 rules, writes HTML
+under `out/`, and writes a PNG only when Kaleido (`uv sync --extra export`) and Chrome/Chromium are both found:
 
 ```bash
 uv run python <base_dir>/scripts/plotly_chart.py --check-env   # plotly, kaleido and Chrome availability
 uv run python <base_dir>/scripts/plotly_chart.py data/transactions.csv \
   --chart bar --x Category --y Amount --agg sum \
   --title "Revenue by Category" --x-label "Revenue (currency)" \
-  --out-html out/revenue_by_category.html --out-png out/revenue_by_category.png
+  --out-html out/revenue_by_category.html
 ```
 
 Flags: `--chart bar|line|hist|scatter`, `--y-product Quantity UnitPrice`, `--group-by "Order ID"` (per-entity grain
-before hist/scatter), `--time-freq MS` (line resample), `--keep-order` (natural order), `--include-plotlyjs cdn` (only
-when online and size matters; default embeds plotly.js offline). A histogram plots `--x`, or a measure without `--x`:
+before hist/scatter), `--time-freq MS` (line resample), `--top N`, `--keep-order` (natural order), `--out-png`,
+`--include-plotlyjs cdn` (only online when file size matters). A histogram plots `--x`, or a measure without `--x`:
 `--chart hist --y-product Quantity UnitPrice --group-by InvoiceNo` gives one value per order. Quote the report's
 `reconciliation`: `source_total`, `plotted_total` and `difference`; with `--top` also `table_total` and
-`top.plotted_share_pct`; for hist and scatter `bad_source_rows` and `rows_without_group_key`. Write Plotly code yourself
-only when the helper cannot express the chart (computed notebook table, multi-trace, facets, annotations), then export
-via the helper:
+`top.plotted_share_pct`; for hist and scatter `bad_source_rows` and `rows_without_group_key`. Write Plotly code
+directly when the helper cannot express the chart (computed notebook table, multi-series `color=...` with legend
+toggle, facets, or partial-period annotations); save standalone HTML directly (`fig.write_html(OUT / "name.html",
+include_plotlyjs=True)`), or pass `--fig-json` to the helper when exporting a PNG too:
 
 ```python
-fig = px.bar(table.sort_values("Amount"), x="Amount", y="Category", orientation="h",
-             title="Revenue by Category (all periods)", labels={"Amount": "Revenue (currency)", "Category": ""})
-fig.update_xaxes(rangemode="tozero")
-fig.write_json("out/custom_fig.json")  # then: plotly_chart.py --fig-json out/custom_fig.json --out-html ... --out-png ...
+fig = px.line(monthly, x="Month", y="Revenue", color="Country", markers=True,
+              title="Monthly net revenue (GBP)", labels={"Revenue": "Net revenue (GBP)"})
+fig.add_annotation(x="2011-12", y=dec_val, text="partial month (1-9 Dec)", showarrow=True, ay=-40)
+fig.update_yaxes(rangemode="tozero")
+fig.write_html(OUT / "monthly_revenue.html", include_plotlyjs=True)
 ```
 
 Never write chart JSON to `PANCODE_BOARD_FACTS` (`pancode.board.fact/v1` defines only `dataset` and `experiment`; PanCode records PNGs written under `out/` automatically).

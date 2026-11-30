@@ -37,8 +37,13 @@ State the tool choice before running. When `duckdb` or `excel` MCP tools are not
 
 | Excel | pandas | Watch out |
 |---|---|---|
+| `COUNTA(A:A)` (minus header) | `len(df)` | Counts rows/lines, not distinct orders or customers |
+| `COUNTA(UNIQUE(A:A))` | `df["InvoiceNo"].nunique()` | `nunique()` skips blanks; `len(df["ID"].unique())` counts `NaN` as an extra entity |
+| `COUNTIF(A:A, "C*")` | `df["InvoiceNo"].str.startswith("C").sum()` | Load code/ID columns as `dtype="string"` before `.str` checks |
+| Calculated column `=D2*F2` | `df["Revenue"] = df["Quantity"] * df["UnitPrice"]` | Vectorised over every row; state whether cancellations/negatives stay in |
 | `VLOOKUP` / `XLOOKUP` | `df.merge(lookup, on="Key", how="left", validate="many_to_one")` | Excel silently takes the first match; `merge` fans out on duplicate keys unless `validate=` catches it |
 | `SUMIFS` / `COUNTIFS` / `AVERAGEIFS` | `df.loc[mask].groupby("Category")["Sales"].sum()` (or `.size()`, `.nunique()`, `.mean()`) | State whether `COUNTIFS` counts lines (`size`) or distinct entities (`nunique`) |
+| `AVERAGE` | `df.groupby("Order ID")["Revenue"].sum().mean()` (per order) | `df["Revenue"].mean()` is the line average, not average order value |
 | `PivotTable` | `pd.pivot_table(df, index="Region", columns="Year", values="Sales", aggfunc="sum", margins=True)` | Check `margins=True` denominator for averages and ratios |
 | AutoFilter | `df.loc[(df["Region"] == "East") & (df["Sales"] > 0)]` | Print rows kept vs original |
 | `IF` / `IFS` conditional column | `np.where(cond, a, b)` or `np.select(conds, choices, default=...)` | Check null handling (`NaN` evaluates False in comparisons) |
@@ -48,6 +53,8 @@ State the tool choice before running. When `duckdb` or `excel` MCP tools are not
 ## 3. Traps where Excel and pandas disagree
 
 - **Blank vs zero:** Excel `AVERAGE` skips blanks (matching pandas `.mean()`), while Excel `+` and `SUM` treat blanks as `0`; pandas `a + b` produces `NaN` unless `.fillna(0)` is explicit.
+- **Float-coded IDs with blanks:** an integer ID column containing empty cells loads in pandas as `float64` (`17850.0`); pass `dtype={"CustomerID": "Int64"}` (nullable integer) or `"string"` so IDs stay clean labels.
+- **Re-saving raw CSVs from Excel:** opening a CSV in Excel and saving it rewrites dates, strips leading zeros and converts exponent-looking IDs; keep raw CSVs read-only and never save them from Excel.
 - **Text-typed numbers:** currency signs, commas, spaces or leading apostrophes (`'00123`) load as text in pandas; Excel coerces text in `+` yet skips it in `SUM`/`AVERAGE`. Clean numeric columns with `pd.to_numeric(..., errors="coerce")` and count new `NaN`s; keep IDs and postal codes as `dtype="string"`.
 - **Merged headers and title banners:** `pd.read_excel` puts a merged label only in the top-left cell and leaves the rest `NaN`. Inspect the sheet first (`excel` MCP `describe_workbook`/`read_range`), then pass explicit `header=` (0-indexed header row) or forward-fill multi-row headers.
 - **Hidden and filtered rows:** Excel `SUBTOTAL` skips hidden rows; `pd.read_excel` reads every row including hidden ones. Check `ws.row_dimensions[r].hidden` in `openpyxl` whenever a sheet uses AutoFilter or hidden rows.

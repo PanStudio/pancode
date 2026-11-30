@@ -33,22 +33,28 @@ One question, one concise step: compute the result with units (currency, orders,
 
 ## 3. Common recipes
 
-Load CSVs once with explicit dates and string IDs/codes:
+Load CSVs once with explicit dates, string codes and nullable integer IDs (numeric IDs with blanks become `float64` like `17850.0` without `Int64` or `string`):
 
 ```python
-df = pd.read_csv(ROOT / "data" / "orders.csv", parse_dates=["Order Date", "Ship Date"], dtype={"Postal Code": "string"})
+df = pd.read_csv(
+    ROOT / "data" / "transactions.csv",
+    parse_dates=["InvoiceDate"],
+    dtype={"InvoiceNo": "string", "StockCode": "string", "CustomerID": "Int64"},
+)
 ```
 
 | Question | pandas | BI / Tableau equivalent | Trap |
 |---|---|---|---|
 | Row count | `len(df)` | Table `(Count)` | Counts rows/lines, not distinct orders |
-| Distinct entities | `df["Order ID"].nunique()` | `COUNTD(Order ID)` | `count()` counts non-null rows, not distinct IDs |
-| Total by dimension | `df.groupby("Category")["Sales"].sum()` | Dimension on Rows, `SUM(Sales)` | Sort and state units |
-| Filter | `df[df["Discount"] > 0]` or `df.query(...)` | Filters shelf | Always print rows kept vs original |
+| Distinct entities | `df["Order ID"].nunique()` | `COUNTD(Order ID)` | `count()` counts non-null rows; `len(df["ID"].unique())` counts `NaN` as one extra entity |
+| Prefix / scope split | `cancel = df["InvoiceNo"].str.startswith("C")`; compute gross (`~cancel`), cancelled (`cancel`), net (all) | Conditional filter / set | Verify `gross + cancelled == net`; never report net as bare "sales" |
+| Total by dimension | `df.groupby("Category")["Sales"].sum()` | Dimension on Rows, `SUM(Sales)` | Sort and state units; group by stable ID/code (`StockCode`), attaching the most frequent description only as a label |
+| Filter | `df[df["Discount"] > 0]` or `df["StockCode"].str.match(r"^\d")` | Filters shelf | Always print rows kept vs original; state excluded dominant categories and their share |
 | Cross-tab | `pd.pivot_table(df, index="Region", columns=df["Order Date"].dt.year, values="Sales", aggfunc="sum", margins=True)` | Rows x Columns with Grand Totals | `margins=True` adds Grand Totals |
 | Per-entity average | `df.groupby("Order ID")["Sales"].sum().mean()` | `SUM([Sales]) / COUNTD([Order ID])` | `df["Sales"].mean()` is average per row/line |
 | Ratio / margin | `g["Profit"].sum() / g["Sales"].sum()` | `SUM([Profit]) / SUM([Sales])` | Averaging row-level ratios weights small and large rows equally |
 | Percent of total | `s / s.sum()` | Quick Table Calc -> Percent of Total | State the denominator (row, column or entire table) |
+| Partial period rate | `days = df.groupby(month)["Date"].agg(lambda s: s.dt.normalize().nunique()); monthly / days` | Active days per period | Check `min()`/`max()` dates; compare an incomplete edge month per active day, never as a full month |
 | Running total | `sort_values(...)` then `.cumsum()` | Quick Table Calc -> Running Total | Always sort explicitly before `.cumsum()` |
 | Validated join | `df.merge(other, on="Order ID", how="left", validate="many_to_one")` | Relationship on key | Check `len()` before/after and inspect unmatched keys |
 | Entity distribution | aggregate per entity first, then `pd.cut(values, bins=..., right=False)` | `{FIXED [Order ID] : SUM([Sales])}` + bins | Left-closed bins match Tableau; binning raw lines answers a different question |
