@@ -17,7 +17,7 @@ triggers:
 
 # Build and verify a Streamlit analytics dashboard
 
-Profile raw inputs and check baseline/filtered KPIs with PanCode's built-in `data` tool first (`op="inspect"` for `.xlsx` sheets; `op="stats"` with `where`, `group_by` and `aggregates` such as `sum:Quantity*UnitPrice` and `count_distinct:InvoiceNo`, checking `complete: true` and `distinctEstimated`, passing `date_format` if dates are ambiguous; never take counts from early-stopping `op="select"`). Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
+Profile raw inputs with PanCode's built-in `data` tool first (`op="stats"`). Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
 
 ## 1. Project structure, theming and branding
 
@@ -63,7 +63,7 @@ def get_data(path: Path) -> pd.DataFrame:
     return load_table(str(path), path.stat().st_mtime_ns)
 ```
 
-Compute sidebar filters once (`multiselect`, `date_input`, `checkbox`/`toggle`), guard empty filter results (`if filtered.empty: st.warning("No rows match these filters."); st.stop()`), and drive **every** `st.metric`, `st.plotly_chart(fig, width="stretch")`, and backing `st.expander("Data table")` / `st.download_button` from `filtered`. Show active row and distinct entity counts beside KPIs so grain stays visible, and format KPI values in full (thousands separators, two decimals, currency symbol or ISO code such as `GBP`/`EUR` — never abbreviated `$1.2M`, which hides discrepancies).
+Compute sidebar filters once (`multiselect`, `date_input`, `checkbox`/`toggle`), guard empty filter results (`if filtered.empty: st.warning("No rows match these filters."); st.stop()`), and drive **every** `st.metric`, `st.plotly_chart(fig, width="stretch")`, and backing `st.expander("Data table")` / `st.download_button` from `filtered`. Show active row and distinct entity counts beside KPIs so grain stays visible, and format KPI values in full (thousands separators, two decimals, currency symbol or ISO code such as `GBP`/`EUR`), never abbreviated like `$1.2M`, which hides discrepancies.
 
 For multi-page apps (`pages/`), keep filters alive across page switches by mirroring selections into non-widget `st.session_state` keys inside `render_sidebar(df)` (seed the widget from `st.session_state["state_country"]` and update it via `on_change`), because Streamlit clears widget keys not rendered on the current page.
 
@@ -79,7 +79,7 @@ uv run python <base_dir>/scripts/verify_app.py app.py \
 uv run python <base_dir>/scripts/verify_app.py app.py --spec out/dashboard_checks.json
 ```
 
-Compute expected numbers independently from the raw file (via `data(op="stats")` when `complete: true` and filters map to `where`, or a standalone pandas snippet — never importing app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
+Compute expected numbers independently from the raw file (with `data(op="stats")` when the filters map to `where` and `aggregates` such as `sum:Quantity*UnitPrice` or `count_distinct:InvoiceNo`, otherwise a standalone pandas snippet; never import app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
 
 ## 4. Run the app for the user
 

@@ -25,7 +25,7 @@ before saving any chart. Dashboard charts belong to `streamlit-app`.
 ## 1. Question, grain and backing table
 
 1. State the analytical question in one sentence, plus the grain (what one bar, point or bin represents) and measure (`SUM`, distinct count, per-entity total).
-2. Profile raw columns with PanCode's built-in `data` tool first (`op="stats"` for types, nulls and earliest/latest dates to catch partial periods; `where`, `group_by` — nulls sort last — and `aggregates` such as `sum:Quantity*UnitPrice` with `complete: true` as an exact check on the chart's backing table, passing `date_format` if dates are ambiguous and never taking counts from early-stopping `op="select"`). Build and print the backing table in pandas (all rows up to ~20; otherwise head, tail and total) before plotting.
+2. Profile raw columns with PanCode's built-in `data` tool first: `op="stats"` gives types, nulls and earliest/latest dates to catch partial periods, and with `where`, `group_by` and `aggregates` such as `sum:Quantity*UnitPrice` it is an exact check on the chart's backing table when `complete: true`. Build and print the backing table in pandas (all rows up to ~20; otherwise head, tail and total) before plotting.
 
 ## 2. Pick the chart
 
