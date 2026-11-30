@@ -215,9 +215,9 @@ effects retain read class without granting source-workspace mutation authority.
 Registration is conditional on wiring: `context` answers its workspace scope
 from the bound session contract, or in a worker from a fresh probe of the
 worker's own cwd that is never saved into the dispatching session, `dispatch`/`monitor`/`steer` register only
-with a dispatch contract, `ask_user` registers only when an interactive handler
-exists, `configure_pancode` registers with apply on an interactive session and
-preview-only on a headless main session, `restart_session` registers on an interactive session only when the working directory is PanCode's own source tree and the session runs from that build, `report` registers only on the main session's registry when its report host is bound, `ledger` registers for a worker that bound its
+with a dispatch contract, `ask_user` registers only when an interactive or `--answers` handler
+exists, `configure_pancode` registers with apply/rollback on an attended interactive session and
+preview-only on a headless main session (including `--answers`), `restart_session` registers on an attended interactive session only when the working directory is PanCode's own source tree and the session runs from that build, `report` registers only on the main session's registry when its report host is bound, `ledger` registers for a worker that bound its
 dispatch's agent-ledger port and for a session that has a dispatch contract
 (there it is gateway-placed and adds no startup prompt entry), and `panes` registers
 only when a pane host answered detection and the mux is live. `web_read` and `web_fetch` are omitted when

@@ -813,7 +813,8 @@ kind from its resolved pricing and runtime; there is no setting for it.
   is skipped with `cost_ceiling`.
 - **Quota** routes bill a subscription PanCode reads usage for (Codex, Anthropic
   OAuth, Claude Code). GitHub Copilot quota is shown in `/usage` but never gates
-  a background step. A step is skipped with `quota_window` while
+  a background step, and subscription-funded routes never enter the metered USD
+  spend path even when catalog rates exist. A step is skipped with `quota_window` while
   the binding window is at or past the warning level `/usage` draws, and with
   `quota_retry` while the usage endpoint's 429 retry interval runs. PanCode never
   fetches usage for this. A missing, stale or unusable reading defers the step
@@ -827,8 +828,8 @@ kind from its resolved pricing and runtime; there is no setting for it.
   the step is skipped with `time_budget`. With no measurement yet the deadline
   is `context.memory.timeoutMs`.
 
-On every route kind, `context.memory.sideShare` caps what automatic memory may
-spend. A session's first three automatic memory calls always run. After them a
+On pay-per-token (`metered`) routes, `context.memory.sideShare` caps what automatic memory may
+spend (subscription-funded, local and unpriced routes are exempt). A session's first three automatic memory calls always run. After them a
 further call is skipped with `side_share` while the session's settled memory
 output tokens, plus the output budget of each memory call still in flight,
 exceed that share of its settled main output tokens. On a route that reports
