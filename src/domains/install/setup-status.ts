@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { unsetKeyVariableSentence } from "../../core/project-connection-urls.js";
+import { missingRuntimeComponent, type RuntimeComponentId, runtimeComponentInstallCommand } from "./components.js";
 
 /**
  * One answer to "can this home chat, and if not, what is the one missing thing?".
@@ -50,6 +51,14 @@ export type Missing =
 	| { kind: "model"; connection: string; model?: string }
 	/** The connection's runtime cannot drive a chat session. */
 	| { kind: "runtime"; connection: string; runtime: string }
+	/** The connection's runtime needs a separately installed component that is absent or broken. */
+	| {
+			kind: "component";
+			connection: string;
+			component: RuntimeComponentId;
+			preparedPrefix?: string;
+			broken?: string;
+	  }
 	| { kind: "untested"; connection: string };
 
 /** A route PanCode found that the user has not chosen yet. `connection` is the draft entry choosing it would save. */
@@ -75,6 +84,13 @@ export interface SetupConnectionFacts {
 	defaultModel?: string;
 	/** False when the runtime is unknown or cannot drive the main agent. */
 	drivesChat: boolean;
+	/** Absent when the runtime needs no separate component. */
+	component?: {
+		id: RuntimeComponentId;
+		available: boolean;
+		preparedPrefix?: string;
+		broken?: string;
+	};
 	/** Absent when the connection needs no credential. */
 	credential?: {
 		available: boolean;
@@ -122,6 +138,16 @@ export function setupStatus<ConnectionDraft = unknown>(
 	if (!connection.drivesChat) {
 		missing.push({ kind: "runtime", connection: connection.id, runtime: connection.runtime });
 	} else {
+		const component = connection.component;
+		if (component !== undefined && !component.available) {
+			missing.push({
+				kind: "component",
+				connection: connection.id,
+				component: component.id,
+				...(component.preparedPrefix !== undefined ? { preparedPrefix: component.preparedPrefix } : {}),
+				...(component.broken !== undefined ? { broken: component.broken } : {}),
+			});
+		}
 		if (model === undefined) missing.push({ kind: "model", connection: connection.id });
 		const credential = connection.credential;
 		if (credential !== undefined && !credential.available) {
@@ -220,6 +246,25 @@ export function describeMissing(
 			return {
 				sentence: `Connection '${missing.connection}' runs on '${missing.runtime}', which cannot drive the main agent.`,
 			};
+		case "component": {
+			const command = runtimeComponentInstallCommand(missing.component);
+			if (missing.preparedPrefix !== undefined) {
+				return {
+					sentence: `${missing.connection} needs the ${missing.component} component, which is missing from PANCODE_CLAUDE_SDK_DIR (${missing.preparedPrefix}). Ask its administrator to provision it, or unset PANCODE_CLAUDE_SDK_DIR and run: ${command}`,
+					command,
+				};
+			}
+			if (missing.broken !== undefined) {
+				return {
+					sentence: `${missing.connection} needs the ${missing.component} component, whose install is broken (${missing.broken}). Run: ${command}`,
+					command,
+				};
+			}
+			return {
+				sentence: `${missing.connection} needs the ${missing.component} component, which is not installed. Run: ${command}`,
+				command,
+			};
+		}
 		case "untested":
 			return { sentence: `${missing.connection} has not answered a request yet.` };
 	}
@@ -237,6 +282,8 @@ export function missingFromConnectionStatus(status: {
 }): Missing | null {
 	const connection = status.connection;
 	if (!status.available) {
+		const component = missingRuntimeComponent(status.reason);
+		if (component !== null) return { kind: "component", connection: connection.id, component };
 		const provider = /^missing auth \((?:\S+ or )?store:([^)\s]+)\)$/u.exec(status.reason.trim())?.[1];
 		if (provider === undefined) return null;
 		const variable = connection.auth?.apiKeyEnvVar?.trim();

@@ -17,6 +17,7 @@ import {
 	describeKeptChatRoute,
 	describeVerdict,
 	homeIsReturning,
+	type RuntimeComponentInspector,
 } from "./default-connection.js";
 import { terminalColumns, wrapPlain } from "./text-layout.js";
 
@@ -77,6 +78,7 @@ async function stdinHasData(waitMs = 150): Promise<boolean> {
 
 export interface PancodeCommandDependencies {
 	bootOrchestrator: typeof import("../entry/orchestrator.js").bootOrchestrator;
+	inspectRuntimeComponent?: RuntimeComponentInspector;
 }
 
 const DEFAULT_DEPENDENCIES: PancodeCommandDependencies = {
@@ -85,6 +87,10 @@ const DEFAULT_DEPENDENCIES: PancodeCommandDependencies = {
 		return bootOrchestrator(options);
 	},
 };
+
+function missingComponentExitMessage(verdict: ReturnType<typeof classifyDefaultConnection>): string {
+	return `${describeVerdict(verdict)}\nYour saved chat route is kept and no other connection is used. Or run \`pancode configure\` to choose another route.\n`;
+}
 
 export async function runPancodeCommand(
 	requested: BootOptions = {},
@@ -202,14 +208,23 @@ export async function runPancodeCommand(
 		startupSettings = layered.settings;
 		const verdict = classifyDefaultConnection(
 			options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
+			deps.inspectRuntimeComponent,
 		);
 		let detected = false;
 		// A saved chat route stays the user's choice when it cannot be used: no
 		// other connection is borrowed for the session. One that only lacks its
 		// credential still opens, unavailable; one that cannot drive a session at
-		// all stops here with the reason. An unset route keeps discovery below.
-		const keptRoute = existingHome && verdict.kind !== "usable" && verdict.kind !== "no-connection";
+		// all (or lacks its runtime SDK component) stops here with the reason and
+		// command. An unset route keeps discovery below.
+		const keptRoute =
+			(existingHome || verdict.kind === "missing-component") &&
+			verdict.kind !== "usable" &&
+			verdict.kind !== "no-connection";
 		if (keptRoute) {
+			if (verdict.kind === "missing-component") {
+				process.stderr.write(missingComponentExitMessage(verdict));
+				return 2;
+			}
 			if (verdict.kind !== "missing-credential") {
 				process.stderr.write(
 					`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
@@ -251,11 +266,24 @@ export async function runPancodeCommand(
 			if (configuredWarning !== null && configuredWarning !== projectWarning) writeDiagnostic(configuredWarning);
 			projectWarning = configuredWarning;
 			startupSettings = configuredLayers.settings;
-			const configuredVerdict = classifyDefaultConnection(startupSettings);
+			const configuredVerdict = classifyDefaultConnection(startupSettings, deps.inspectRuntimeComponent);
 			if (configuredVerdict.kind !== "usable" && configuredVerdict.kind !== "missing-credential") {
 				process.stderr.write(`${describeVerdict(configuredVerdict)} Configuration did not complete; startup canceled.\n`);
 				return 2;
 			}
+		}
+	} else if (!options.headless && !options.acp) {
+		try {
+			const effective = readLayeredSettings(process.cwd()).settings;
+			const verdict = classifyDefaultConnection(
+				options.route === undefined ? effective : applyRouteOverlay(effective, options.route),
+				deps.inspectRuntimeComponent,
+			);
+			if (verdict.kind === "missing-component") {
+				process.stderr.write(`${describeVerdict(verdict)}\n`);
+			}
+		} catch {
+			// Unreadable settings surface through the normal boot path.
 		}
 	}
 	if (deferWorkspaceCheck) {
@@ -289,6 +317,14 @@ export async function runPancodeCommand(
 			if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 			projectWarning = warning;
 			startupSettings = trusted.settings;
+			const trustedVerdict = classifyDefaultConnection(
+				options.route === undefined ? startupSettings : applyRouteOverlay(startupSettings, options.route),
+				deps.inspectRuntimeComponent,
+			);
+			if (trustedVerdict.kind === "missing-component") {
+				process.stderr.write(missingComponentExitMessage(trustedVerdict));
+				return 2;
+			}
 		}
 		// The per-file notices are held after the card: a skipped card is answered by the header's `/trust`
 		// reminder, and a trusted project names what its connections still need, also after `/trust`'s restart.

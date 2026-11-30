@@ -36,6 +36,7 @@ import {
 	parseReleaseVersion,
 	releaseVersionUrl,
 } from "../domains/install/release-version.js";
+import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-components.js";
 import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";
 import { getVersionInfo } from "../domains/install/version.js";
@@ -399,14 +400,21 @@ async function runPostInstallUpgrade(
 		...process.env,
 		...UPGRADE_CHILD_ENV,
 	});
-	let report: { steps: Array<{ type: string; message: string }>; warnings: string[] };
+	let report: {
+		steps: Array<{ type: string; message: string }>;
+		warnings: string[];
+		advice?: Array<{ lead: string; command: string }>;
+	};
 	try {
 		report = JSON.parse(output);
 		if (
 			!Array.isArray(report?.steps) ||
 			!report.steps.every((step) => step && typeof step.type === "string" && typeof step.message === "string") ||
 			!Array.isArray(report.warnings) ||
-			!report.warnings.every((warning) => typeof warning === "string")
+			!report.warnings.every((warning) => typeof warning === "string") ||
+			(report.advice !== undefined &&
+				(!Array.isArray(report.advice) ||
+					!report.advice.every((item) => item && typeof item.lead === "string" && typeof item.command === "string")))
 		)
 			throw new Error("Invalid post-install report");
 	} catch {
@@ -419,6 +427,7 @@ async function runPostInstallUpgrade(
 		else if (step.type === "note") presenter.note(step.message);
 	}
 	for (const warning of report.warnings) presenter.warn(warning);
+	for (const item of report.advice ?? []) presenter.commandAdvice(item.lead, item.command);
 }
 
 /** Whether the default background directory holds an app; a path that cannot be looked at says why. */
@@ -493,6 +502,7 @@ export interface UpgradeDependencies {
 	runInstallerUpgrade: typeof runInstallerUpgrade;
 	runDoctorFixAfterInstall: typeof runDoctorFixAfterInstall;
 	runPostInstallUpgrade: typeof runPostInstallUpgrade;
+	restoreRuntimeComponents: typeof restoreConfiguredRuntimeComponents;
 	runBackgroundRestart: typeof runBackgroundRestart;
 	runRestart: typeof runRestart;
 	isInteractive: () => boolean;
@@ -505,6 +515,7 @@ const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
 	runInstallerUpgrade,
 	runDoctorFixAfterInstall,
 	runPostInstallUpgrade,
+	restoreRuntimeComponents: restoreConfiguredRuntimeComponents,
 	runBackgroundRestart,
 	runRestart,
 	isInteractive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -839,7 +850,10 @@ export async function runUpgradeCommand(
 			presenter.step(`Current version: ${before}`);
 			presenter.step(`Available version: ${available}`);
 			if (comparison < 0) presenter.note(`Installed ${before} is newer than ${opts.channel} (${available}); keeping it.`);
-			presenter.warn(`Already on ${before}. Nothing to do.`);
+			const components = await deps.restoreRuntimeComponents(presenter, { dryRun: opts.dryRun });
+			if (components.restored.length === 0 && components.missing.length === 0)
+				presenter.warn(`Already on ${before}. Nothing to do.`);
+			else presenter.note(`Already on ${before}.`);
 			if (opts.dryRun && opts.restart) presenter.note(RELAUNCH_PREVIEW);
 			if (opts.dryRun) presenter.warn("Dry run: no changes made");
 			return unchanged();
@@ -969,7 +983,10 @@ export async function runUpgradeCommand(
 		presenter.note(`Installed ${before} is newer than ${opts.channel} (${availableVersion}); keeping it.`);
 
 	if (!opts.postInstall && versionIsCurrent) {
-		presenter.warn(`Already on ${before}. Nothing to do.`);
+		const components = await deps.restoreRuntimeComponents(presenter, { dryRun: opts.dryRun });
+		if (components.restored.length === 0 && components.missing.length === 0)
+			presenter.warn(`Already on ${before}. Nothing to do.`);
+		else presenter.note(`Already on ${before}.`);
 		if (method === "source") sourceAdvice();
 		if (opts.dryRun && opts.restart) presenter.note(RELAUNCH_PREVIEW);
 		if (opts.dryRun) presenter.warn("Dry run: no changes made");
@@ -1013,6 +1030,7 @@ export async function runUpgradeCommand(
 				);
 			}
 		}
+		await deps.restoreRuntimeComponents(presenter, { dryRun: true });
 		presenter.note(`Would refresh ${describeRefresh()}.`);
 		if (opts.restart) presenter.note(RELAUNCH_PREVIEW);
 		presenter.warn("Dry run: no changes made");
@@ -1096,6 +1114,7 @@ export async function runUpgradeCommand(
 		}
 	}
 
+	await deps.restoreRuntimeComponents(presenter, { dryRun: false });
 	if (opts.postInstall) await giveDefaultPacks(presenter);
 	else if (method === "source") sourceAdvice();
 

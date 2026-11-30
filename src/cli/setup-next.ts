@@ -7,9 +7,15 @@
  */
 import { readSettings } from "../core/config.js";
 import { readPancodeVersion } from "../core/package-root.js";
+import {
+	formatComponentConnections,
+	missingRuntimeComponents,
+	type RuntimeComponentInspection,
+} from "../domains/install/runtime-components.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
+import type { RuntimeComponentInspector } from "./default-connection.js";
 
 const INDENT = "       ";
 
@@ -26,10 +32,31 @@ function foundName(candidate: Candidate<ConnectionDescriptor>): string {
 	}
 }
 
+function extraMissingComponentLines(
+	settings: ReturnType<typeof readSettings>,
+	alreadyNamed: string | null,
+	inspect?: RuntimeComponentInspector,
+): string[] {
+	return missingRuntimeComponents(settings, inspect)
+		.filter((entry) => entry.id !== alreadyNamed)
+		.map((entry) => {
+			const who = formatComponentConnections(entry.connections);
+			const inspection: RuntimeComponentInspection = entry.inspection;
+			if (inspection.state === "broken") {
+				return `${INDENT}Configured ${who} needs the ${entry.id} component, whose install is broken (${inspection.error}). Run: ${inspection.command}`;
+			}
+			if (inspection.state === "missing" && inspection.preparedPrefix !== undefined) {
+				return `${INDENT}Configured ${who} needs the ${entry.id} component, which is missing from PANCODE_CLAUDE_SDK_DIR (${inspection.preparedPrefix}). Run: ${inspection.command}`;
+			}
+			return `${INDENT}Configured ${who} needs the ${entry.id} component, which is not installed. Run: ${inspection.command}`;
+		});
+}
+
 /** The closing lines for the current state; the installer adds the PATH lines after them. */
 export async function nextStepLines(
 	probe: { readJson?: (url: string, signal: AbortSignal) => Promise<unknown> } = {},
 	platform: NodeJS.Platform = process.platform,
+	inspect?: RuntimeComponentInspector,
 ): Promise<string[]> {
 	// Windows PowerShell 5.1 rejects `&&`; `;` runs in PowerShell 5.1 and 7 alike.
 	const nextCommand = platform === "win32" ? "cd <your project>; pancode" : "cd <your project> && pancode";
@@ -42,17 +69,20 @@ export async function nextStepLines(
 		return lines;
 	}
 	const { classifyDefaultConnection, firstMissing } = await import("./default-connection.js");
-	if (classifyDefaultConnection(settings).kind === "usable") {
+	if (classifyDefaultConnection(settings, inspect).kind === "usable") {
 		lines.push(
 			`${INDENT}Chat uses ${settings.chat.connection}${settings.chat.model ? ` / ${settings.chat.model}` : ""}.`,
 		);
+		lines.push(...extraMissingComponentLines(settings, null, inspect));
 		return lines;
 	}
-	const missing = firstMissing(settings);
+	const missing = firstMissing(settings, inspect);
 	if (missing !== null) {
 		const described = describeMissing(missing);
 		lines.push(`${INDENT}${described.sentence}`);
-		if (described.command) lines.push(`${INDENT}Run: ${described.command}`);
+		if (described.command && !described.sentence.includes(described.command))
+			lines.push(`${INDENT}Run: ${described.command}`);
+		lines.push(...extraMissingComponentLines(settings, missing.kind === "component" ? missing.component : null, inspect));
 		return lines;
 	}
 	const { getRuntimeRegistry } = await import("../domains/providers/registry.js");
@@ -64,6 +94,7 @@ export async function nextStepLines(
 	lines.push(
 		`${INDENT}The first launch sets up a model.${found.length > 0 ? ` Found: ${[...new Set(found)].join(", ")}.` : ""}`,
 	);
+	lines.push(...extraMissingComponentLines(settings, null, inspect));
 	return lines;
 }
 

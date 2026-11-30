@@ -67,7 +67,12 @@ import {
 	type YoloConfinement,
 } from "../lib/autonomy/autonomy.js";
 import { droppedScratchRoots, effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
-import { classifyDefaultConnection, describeVerdict, firstMissing } from "./default-connection.js";
+import {
+	classifyDefaultConnection,
+	describeVerdict,
+	firstMissing,
+	type RuntimeComponentInspector,
+} from "./default-connection.js";
 import { copilotSignInReport } from "./doctor-copilot.js";
 import { dispatchAdmissionFindings } from "./doctor-dispatch-admission.js";
 import { hpcToolchainFindings } from "./doctor-hpc.js";
@@ -508,7 +513,11 @@ const UNCONFIGURED = `cannot run yet: no model connection is configured; ${SETUP
  * home still exits 0. A home that names a chat connection its route cannot reach
  * gets an error, so a script sees exit 1.
  */
-export function chatReadinessFinding(untouched: boolean, connectionRows: ReadonlyArray<DoctorFinding>): DoctorFinding {
+export function chatReadinessFinding(
+	untouched: boolean,
+	connectionRows: ReadonlyArray<DoctorFinding>,
+	inspectComponent?: RuntimeComponentInspector,
+): DoctorFinding {
 	const warn = (detail: string): DoctorFinding => ({ ok: true, level: "warn", name: "chat", detail });
 	const broken = (detail: string): DoctorFinding => ({ ok: false, level: "error", name: "chat", detail });
 	// No settings to read, and reading them through the ensuring accessors
@@ -522,13 +531,17 @@ export function chatReadinessFinding(untouched: boolean, connectionRows: Readonl
 		return warn("cannot run until settings.yaml loads; the settings.yaml row says why");
 	}
 	const settings = layered.settings;
-	const verdict = classifyDefaultConnection(settings);
+	const verdict = classifyDefaultConnection(settings, inspectComponent);
 	if (verdict.kind === "no-connection") return warn(UNCONFIGURED);
 	if (verdict.kind === "ineligible-runtime") {
 		return broken(`cannot run: ${describeVerdict(verdict)} Run \`pancode configure\` to choose a chat connection.`);
 	}
 	const connectionId = settings.chat.connection ?? "";
 	const model = settings.chat.model?.trim();
+	if (verdict.kind === "missing-component") {
+		const route = model ? `connection '${connectionId}', model '${model}'` : `connection '${connectionId}'`;
+		return broken(`${route}; ${describeVerdict(verdict)}`);
+	}
 	if (!model) return broken(`cannot run yet: ${describeMissing({ kind: "model", connection: connectionId }).sentence}`);
 	const route = `connection '${connectionId}', model '${model}'`;
 	if (verdict.kind === "missing-credential") {

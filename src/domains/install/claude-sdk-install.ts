@@ -13,13 +13,14 @@ import {
 	componentNpmEnv,
 	componentSearchDirs,
 	operatorComponentDir,
+	runtimeComponentInstallCommand,
 	usesOperatorComponents,
 } from "./components.js";
 import { inspectInstallation } from "./install-method.js";
 
 export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_AGENT_SDK_VERSION = "0.3.292";
-const CLAUDE_AGENT_SDK_INSTALL_COMMAND = "pancode programs install claude-sdk";
+const CLAUDE_AGENT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("claude-sdk");
 
 export interface ClaudeSdkInstallOptions {
 	confirm?: (question: string) => Promise<boolean>;
@@ -125,7 +126,13 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 	return withStateFileLock(
 		target,
 		async () => {
-			if (resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE)) return target;
+			let present = false;
+			try {
+				present = resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE) !== null;
+			} catch {
+				// A broken install in this user's own component prefix is replaced from clean staging below.
+			}
+			if (present) return target;
 			const installation = inspectInstallation();
 			const node = installation.installer?.node ?? process.execPath;
 			const npm = claudeSdkNpmCommand(node, installation.installer !== undefined);
@@ -162,6 +169,7 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 				const sdk = await import(pathToFileURL(entry).href);
 				if (typeof sdk.query !== "function") throw new Error("Provisioned Claude SDK does not export query.");
 				options.signal?.throwIfAborted();
+				rmSync(target, { recursive: true, force: true });
 				renameSync(staging, target);
 				return target;
 			} finally {

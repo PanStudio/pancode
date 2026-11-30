@@ -18,7 +18,10 @@ import { credentialsPresent } from "../../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../../providers/probe/fingerprint.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../providers/types/runtime-descriptor.js";
+import { runtimeComponentForRuntime } from "../components.js";
 import type { DoctorFinding } from "../doctor.js";
+import { inspectRuntimeComponent } from "../runtime-components.js";
+import { describeMissing } from "../setup-status.js";
 import { systemOneFindings } from "./system-one.js";
 
 export async function runDoctorRuntimeChecks(): Promise<DoctorFinding[]> {
@@ -348,6 +351,29 @@ export async function runDoctorModelChecks(
 			} catch (error) {
 				credentialAvailable = false;
 				credentialDetail = `credential status unreadable: ${error instanceof Error ? error.message : String(error)}`;
+			}
+			// A separate runtime component that is missing or broken stops both probing and execution, for HTTP and SDK runtimes alike.
+			const componentId = runtimeComponentForRuntime(runtime.id);
+			const componentState = componentId === null ? null : inspectRuntimeComponent(componentId);
+			if (componentState !== null && componentState.state !== "installed") {
+				observations.set(connection.id, null);
+				const missingDetail = describeMissing({
+					kind: "component",
+					connection: connection.id,
+					component: componentState.id,
+					...(componentState.state === "missing" && componentState.preparedPrefix !== undefined
+						? { preparedPrefix: componentState.preparedPrefix }
+						: {}),
+					...(componentState.state === "broken" ? { broken: componentState.error } : {}),
+				}).sentence;
+				return [
+					{
+						ok: !active,
+						...(!active ? { level: "warn" as const } : {}),
+						name: `connection ${connection.id}`,
+						detail: `${missingDetail}. ${credentialDetail}.`,
+					},
+				];
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(connection, runtime);
