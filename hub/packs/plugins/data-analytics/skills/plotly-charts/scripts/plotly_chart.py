@@ -133,6 +133,13 @@ def _preview_rows(frame: pd.DataFrame) -> list[dict[str, object]]:
     return rows
 
 
+def _category_labels(values: pd.Series) -> pd.Series:
+    """Label categories as text, showing an ID column read as float (13694.0) as 13694."""
+    if pd.api.types.is_float_dtype(values) and (values.dropna() % 1 == 0).all():
+        values = values.astype("Int64")
+    return values.astype("string").fillna("(Missing)")
+
+
 def _extremes(table: pd.DataFrame, key: str, val_col: str, key_name: str) -> dict[str, object]:
     picks = {"max": int(table[val_col].idxmax()), "min": int(table[val_col].idxmin())}
     return {
@@ -228,7 +235,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         source_total = plotted_total = float(len(table))
 
     if args.chart == "bar":
-        table[args.x_col] = table[args.x_col].fillna("(Missing)").astype(str)
+        table[args.x_col] = _category_labels(table[args.x_col])
         if not args.keep_order:
             table = table.sort_values(val_col, ascending=False).reset_index(drop=True)
         full_total = float(table[val_col].sum())
