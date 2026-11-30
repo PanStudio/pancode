@@ -9,6 +9,7 @@
 	"extensions": {
 		"dev.pancode": {
 			"manifestVersion": 1,
+			"egressPresets": ["pypi"],
 			"resources": {
 				"skills": "skills",
 				"agents": "native/agents"

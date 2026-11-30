@@ -22,4 +22,5 @@ General-purpose tabular data analytics pack for PanCode.
 - **2 local MCP servers** (`mcp.json`):
   - `duckdb` (`mcp-server-motherduck==1.1.1`, in-memory `:memory:`): ad-hoc SQL over local CSV and Parquet files via `uvx`.
   - `excel` (`excel-mcp-server==2.3.7`, scoped to `${WORKSPACE_ROOT}`): read and write `.xlsx` workbooks with formulas, charts and PivotTables via `uvx`.
+- **Network egress** (`plugin.json`): declares PanCode's built-in `pypi` egress preset (`pypi.org`, `files.pythonhosted.org`) for `uv sync` and the first `uvx` launch of each MCP server. A user-scope install asks before adding it to `safety.egress.main.presets`; a project-scope install never changes user settings.
 - **Board facts**: when PanCode runs them, `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `modelling`'s run record step records model and baseline runs, as `pancode.board.fact/v1` files in the folder `PANCODE_BOARD_FACTS` names (in PanCode's state directory, never in the project) for PanCode's Data and Experiment board views. Run elsewhere, they record nothing.
