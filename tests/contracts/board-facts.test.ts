@@ -80,6 +80,8 @@ test("fact files: valid records are kept, invalid ones counted, and a changed so
 
 test("collector: a turn's figures name the script or notebook cell that made them, and turns keep counting", async () => {
 	const store = join(root, "store.json");
+	// The session's board opened before this turn: its store exists, so the collector records.
+	writeFileSync(store, JSON.stringify({ version: 1, turns: 0, figures: [], datasets: [] }));
 	const workspace = join(root, "project");
 	mkdirSync(join(workspace, "scripts"), { recursive: true });
 	mkdirSync(join(workspace, "data"));
