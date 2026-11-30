@@ -330,11 +330,14 @@ export function redactSecretsText(
 
 const EXISTING_MARKER_RE = /\[redacted:[a-z-]+\]/gu;
 const RESTORE_MARKER_RE = /\uE000([\uE100-\uF8FF])/gu;
+/** Distinct markers one `\uE000` plus `\uE100`..`\uF8FF` placeholder can name. */
+const MARKER_PLACEHOLDERS_MAX = 0xf8ff - 0xe100 + 1;
 
 /**
  * {@link redactSecretsText} for text that may already hold `[redacted:…]` markers, which it keeps byte for byte instead of
  * re-redacting `TOKEN=[redacted:sk-key]` as `[redacted:assignment]` and counting it twice. Each distinct marker is masked as
  * `\uE000` plus one private-use codepoint from `\uE100`, the shape `REDACTED_USERINFO_RE` in `lib/secrets/redaction.ts` accepts.
+ * A marker past the last codepoint stays in the text as written, where it may be redacted again but never lost.
  */
 export function redactSecretsPreservingMarkers(text: string, tally: RedactionTally): string {
 	const markers: string[] = [];
@@ -342,6 +345,7 @@ export function redactSecretsPreservingMarkers(text: string, tally: RedactionTal
 	const masked = text.replace(EXISTING_MARKER_RE, (marker) => {
 		let placeholder = placeholderByMarker.get(marker);
 		if (placeholder === undefined) {
+			if (markers.length === MARKER_PLACEHOLDERS_MAX) return marker;
 			placeholder = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
 			markers.push(marker);
 			placeholderByMarker.set(marker, placeholder);
