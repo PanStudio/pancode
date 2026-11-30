@@ -571,12 +571,17 @@ describe("contracts/install-script", () => {
 			ok(graphical.guiCalls.includes("gui background open"), String(graphical.guiCalls));
 			strictEqual(graphical.termCalls.length, 0);
 
-			// WSL desktop names the Windows Start Menu.
+			// WSL desktop names the Windows Start Menu only when Windows launcher setup succeeded.
 			const wsl = await runCase("wsl", [], { WSL_DISTRO_NAME: "Ubuntu", GUI_WINDOWS: "1" }, "1");
 			strictEqual(wsl.code, 0, wsl.output);
 			ok(!wsl.output.includes("desktop app installed"), wsl.output);
 			match(wsl.output, /Windows Start Menu/u);
 			ok(wsl.guiCalls.includes("gui background open"), String(wsl.guiCalls));
+
+			const wslNoWin = await runCase("wsl-no-win", [], { WSL_DISTRO_NAME: "Ubuntu" }, "1");
+			strictEqual(wslNoWin.code, 0, wslNoWin.output);
+			ok(!wslNoWin.output.includes("Windows Start Menu"), wslNoWin.output);
+			match(wslNoWin.output, /open PanCode any time from your app launcher/u);
 
 			// Terminal answer starts pancode after releasing the install lock.
 			const terminal = await runCase("terminal", [], { WAYLAND_DISPLAY: "wayland-0" }, "2");

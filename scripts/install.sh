@@ -457,7 +457,7 @@ is_desktop_session() {
 
 graphical_app_location() {
 	gui_os="$(uname -s 2>/dev/null || echo unknown)"
-	if [ "$gui_windows" = 1 ] || [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ]; then
+	if [ "$gui_windows" = 1 ]; then
 		printf '%s\n' "the Windows Start Menu (PanCode) or your app launcher"
 	elif [ "$gui_os" = Darwin ]; then
 		printf '%s\n' "Finder > Applications > PanCode (~/Applications/PanCode.app)"
