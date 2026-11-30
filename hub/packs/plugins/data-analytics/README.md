@@ -12,9 +12,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `plotly-charts`: build and verify interactive Plotly charts under the same table-first discipline, saving standalone HTML under `out/` and exporting static PNG via Kaleido only when Chrome is detected (`scripts/plotly_chart.py`).
   - `streamlit-app`: build single- and multi-page (`pages/`) Streamlit dashboards with mtime-keyed `@st.cache_data`, sidebar filters, KPI metrics, Plotly charts, theming in `.streamlit/config.toml`, and mandatory headless KPI checks via `streamlit.testing.v1.AppTest` (`scripts/verify_app.py`).
   - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
-  - `ml-baseline`: supervised regression and classification with train/test split, honest baselines, pipelines and leakage checks.
-  - `customer-clustering`: customer-level k-means segmentation with scaling, elbow and silhouette checks, seed stability and plain profiles.
-  - `time-series-forecast`: monthly smoothing, seasonal decomposition and ETS holdout evaluation with prediction intervals (`scripts/ets_holdout.py`).
+  - `modelling`: supervised regression and classification against honest baselines with leakage checks, customer-level k-means clustering with silhouette and seed-stability checks, and monthly ETS forecasts on a chronological holdout with prediction intervals (`scripts/ets_holdout.py`).
   - `cohort-retention`: New vs Returning counts and acquisition cohort retention matrices (`scripts/cohort_table.py`).
   - `pareto-rfm`: Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/pareto_rfm.py`).
   - `sql-excel`: choose between local DuckDB SQL MCP, Excel workbook MCP and pandas notebooks.
@@ -26,4 +24,4 @@ General-purpose tabular data analytics pack for PanCode.
 - **2 local MCP servers** (`mcp.json`):
   - `duckdb` (`mcp-server-motherduck==1.1.1`, in-memory `:memory:`): ad-hoc SQL over local CSV and Parquet files via `uvx`.
   - `excel` (`excel-mcp-server==2.3.7`, scoped to `${WORKSPACE_ROOT}`): read and write `.xlsx` workbooks with formulas, charts and PivotTables via `uvx`.
-- **Board facts**: when PanCode runs them, `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `ml-baseline` records model and baseline runs, as `pancode.board.fact/v1` files in the folder `PANCODE_BOARD_FACTS` names (in PanCode's state directory, never in the project) for PanCode's Data and Experiment board views. Run elsewhere, they record nothing.
+- **Board facts**: when PanCode runs them, `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `modelling`'s run record step records model and baseline runs, as `pancode.board.fact/v1` files in the folder `PANCODE_BOARD_FACTS` names (in PanCode's state directory, never in the project) for PanCode's Data and Experiment board views. Run elsewhere, they record nothing.

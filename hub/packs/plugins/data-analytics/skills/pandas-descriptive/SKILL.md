@@ -1,6 +1,6 @@
 ---
 name: pandas-descriptive
-description: "Descriptive analysis of tabular datasets with pandas: load with explicit dtypes and date parsing, filter with row counts, groupby, pivot tables, validated joins, percent of total, running totals, aggregate margins and per-entity distributions. Not for models, forecasts or segments (use ml-baseline, time-series-forecast, cohort-retention, pareto-rfm or customer-clustering) or diagnosing BI discrepancies (use tableau)."
+description: "Descriptive analysis of tabular datasets with pandas: load with explicit dtypes and date parsing, filter with row counts, groupby, pivot tables, validated joins, percent of total, running totals, aggregate margins and per-entity distributions. Not for models, forecasts or segments (use modelling, cohort-retention or pareto-rfm) or diagnosing BI discrepancies (use tableau)."
 triggers:
   - pandas
   - groupby
