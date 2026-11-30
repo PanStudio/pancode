@@ -261,7 +261,7 @@ The installer always runs `pancode programs install herdr --json`, as `install.p
 
 `install.cmd` has no options of its own. It passes its arguments to
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
-`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers release the install lock and ask `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
+`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
 about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
@@ -329,7 +329,7 @@ for it in this order:
 
 When none resolves:
 
-- **An operator who can answer.** The onboarding and configure wizard asks once under `Install Claude SDK component and connect` with **Install and connect** and **Not now** (default **Install and connect**; when `claude` CLI is detected on screen one, confirming installs the component and connects the existing Claude login in one step). The line-prompt connection setup and an attended dispatch ask once:
+- **An operator who can answer.** The onboarding and configure wizard asks once, `Install Claude SDK component and connect`, with **Install and connect** (the default) and **Not now**; confirming installs the component and connects your existing Claude login. The line-prompt connection setup and an attended dispatch ask once:
   `The Claude SDK runtime needs a separate component. Install it now?`
   An attended dispatch offers **Install now** and **Not now**, and the line prompt
   takes yes or no; those default to declining. Accepting runs the Node that runs PanCode
@@ -387,7 +387,7 @@ The installer does not echo the command's JSON report. After a successful setup 
 
 On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
 
-Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer releases its install lock and prompts `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Choosing 1 runs `gui background open`; choosing 2 launches the terminal UI; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
+Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Choosing 1 runs `gui background open`; choosing 2 launches the terminal UI; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
 
 ### Start, change settings, or recover
 
@@ -1054,7 +1054,7 @@ in a shell startup file that mentions PanCode is reported as a `Shell config` ro
 edited. The candidates are the files `install.sh` writes: `~/.bashrc`, `~/.zshrc`,
 `$ZDOTDIR/.zshrc` when `ZDOTDIR` is absolute, `~/.profile`, `~/.config/fish/config.fish`, and `$XDG_CONFIG_HOME/fish/config.fish` when `XDG_CONFIG_HOME` is absolute. A file is reported when it contains `pancode` or
 `PANCODE`. On Windows, the user `PATH` entry `install.ps1` added is removed whenever its
-manifest records `pathAdded`, matching the directory with trailing slashes normalized, and subject to the same shared-directory and failure guards (kept when other files share the bin directory beyond PanCode's own launcher files or when an earlier removal failed). On Windows, where a running `node.exe`
+manifest records `pathAdded`, under the same shared-directory and failure guards. On Windows, where a running `node.exe`
 is locked, the launcher and the installed versions are removed a few seconds after the command exits.
 
 For an npm global install on Linux or macOS, uninstall runs
