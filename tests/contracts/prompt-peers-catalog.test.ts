@@ -45,13 +45,14 @@ async function promptCompiler(t: TestContext, record: InteropAgentRecord, tools:
 	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
 	await bundle.extension.start();
 	t.after(() => bundle.extension.stop?.());
-	return async (contextWindow?: number) => {
+	return async (contextWindow?: number, extra?: Partial<SessionPromptInputs>) => {
 		const sessionInputs: SessionPromptInputs = {
 			coordinatorCapabilities: [...tools],
 			toolNames: [...tools],
 			providerSupportsTools: true,
 			promptProfile: "v2",
 			...(contextWindow !== undefined ? { contextWindow } : {}),
+			...extra,
 		};
 		return (await bundle.contract.compileSessionPrompt({ sessionId: "peers", cwd, autonomy: "default", sessionInputs }))
 			.systemPrompt;
@@ -94,31 +95,8 @@ for (const [why, record, tools] of [
 }
 
 it("lists uninstalled bundled specialist packs on attended sessions that reach pancode_hub, and omits them headless", async (t) => {
-	const env = await isolatePancodeEnv("pancode-bundled-packs-catalog-");
-	t.after(() => env.restore());
-	const cwd = path.join(env.dir, "repo");
-	mkdirSync(cwd);
-	const context = {
-		bus: createTelemetryHub(),
-		getContract: () => undefined,
-	} as unknown as DomainContext;
-	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
-	await bundle.extension.start();
-	t.after(() => bundle.extension.stop?.());
-	const baseInputs: SessionPromptInputs = {
-		coordinatorCapabilities: ["gateway", "pancode_hub"],
-		toolNames: ["gateway"],
-		providerSupportsTools: true,
-		promptProfile: "v2",
-	};
-	const attended = (
-		await bundle.contract.compileSessionPrompt({
-			sessionId: "packs-a",
-			cwd,
-			autonomy: "default",
-			sessionInputs: baseInputs,
-		})
-	).systemPrompt;
+	const compile = await promptCompiler(t, claude(undefined), ["gateway", "pancode_hub"]);
+	const attended = await compile(undefined, { toolNames: ["gateway"] });
 	ok(
 		attended.includes("Bundled packs (not installed; propose installing one only when the task clearly benefits"),
 		attended,
@@ -127,13 +105,6 @@ it("lists uninstalled bundled specialist packs on attended sessions that reach p
 		ok(attended.includes(`- ${ref}:`), `expected ${ref} in attended catalog`);
 	}
 	ok(!attended.includes("extension:local-status"), "example extension stays out of specialist pack suggestions");
-	const headless = (
-		await bundle.contract.compileSessionPrompt({
-			sessionId: "packs-h",
-			cwd,
-			autonomy: "default",
-			sessionInputs: { ...baseInputs, headless: true },
-		})
-	).systemPrompt;
+	const headless = await compile(undefined, { toolNames: ["gateway"], headless: true });
 	ok(!headless.includes("Bundled packs ("), "headless session omits bundled pack suggestions");
 });
