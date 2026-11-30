@@ -105,21 +105,61 @@ function canonicalizeCandidate(target: string): string {
 	}
 }
 
-function projectMarkerHint(dir: string): string | null {
-	for (const marker of PROJECT_MARKERS) {
-		if (existsSync(path.join(dir, marker))) {
-			return marker === ".git" ? "git repository" : "project";
+function validateFolderPath(raw: string, canonical: string, canonicalHome: string, mustExist: boolean): string | null {
+	if (raw.trim().length === 0) return mustExist ? "Enter a folder path." : "Enter a folder path to create.";
+	const resolved = expandFolderInput(raw, canonical, canonicalHome);
+	let target: string;
+	if (mustExist) {
+		if (!existsSync(resolved)) return `Folder not found: ${resolved}`;
+		try {
+			if (!statSync(resolved).isDirectory()) return `Not a folder: ${resolved}`;
+			target = realpathSync(resolved);
+		} catch (err) {
+			return err instanceof Error ? err.message : String(err);
 		}
+	} else {
+		if (existsSync(resolved)) {
+			try {
+				if (!statSync(resolved).isDirectory()) return `A file already exists at ${resolved}`;
+			} catch (err) {
+				return err instanceof Error ? err.message : String(err);
+			}
+		}
+		target = canonicalizeCandidate(resolved);
+	}
+	const targetConcern = workspaceConcern(target, canonicalHome);
+	if (targetConcern === "home") {
+		return mustExist
+			? "Choose a project folder inside home rather than home itself."
+			: "Choose a subfolder inside home rather than home itself.";
+	}
+	if (targetConcern === "system") {
+		return mustExist
+			? "Choose a project folder rather than a system or shared folder."
+			: "Cannot use a system or shared folder as a project folder.";
 	}
 	return null;
 }
 
-function displayUnderHome(dir: string, canonicalHome: string): string {
-	const rel = path.relative(canonicalHome, dir);
-	if (rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-		return `~/${rel.split(path.sep).join("/")}`;
-	}
-	return dir;
+function workspaceHeading(
+	canonical: string,
+	concern: Exclude<WorkspaceConcern, null>,
+	title: string,
+	closing: string,
+): string[] {
+	return [
+		"",
+		title,
+		"",
+		`  ${sanitizeCallTargetText(canonical)}`,
+		"",
+		concern === "home"
+			? "This is your home folder. It includes personal files and application settings."
+			: "This is a system or shared folder. Changes here can affect more than one project.",
+		"PanCode can read files and, depending on permissions, edit files and run commands.",
+		closing,
+		"",
+	];
 }
 
 function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; label: string; hint: string }> {
@@ -150,10 +190,13 @@ function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; lab
 				continue;
 			}
 			if (seen.has(real) || workspaceConcern(real, canonicalHome) !== null) continue;
-			const hint = projectMarkerHint(real);
-			if (hint !== null) {
+			const marker = PROJECT_MARKERS.find((item) => existsSync(path.join(real, item)));
+			if (marker !== undefined) {
 				seen.add(real);
-				candidates.push({ dir: real, label: displayUnderHome(real, canonicalHome), hint });
+				const rel = path.relative(canonicalHome, real);
+				const label =
+					rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join("/")}` : real;
+				candidates.push({ dir: real, label, hint: marker === ".git" ? "git repository" : "project" });
 				continue;
 			}
 			if (depth === 0 && COMMON_PROJECT_CONTAINERS.has(name.toLowerCase())) containers.push(real);
@@ -162,8 +205,7 @@ function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; lab
 
 	inspectDir(canonicalHome, 0);
 	for (const container of containers) inspectDir(container, 1);
-	candidates.sort((a, b) => a.label.localeCompare(b.label));
-	return candidates.slice(0, MAX_SUGGESTED_PROJECTS);
+	return candidates.sort((a, b) => a.label.localeCompare(b.label)).slice(0, MAX_SUGGESTED_PROJECTS);
 }
 
 type AfterSetupChoice =
@@ -179,19 +221,26 @@ async function promptAfterSetupWorkspace(
 	concern: Exclude<WorkspaceConcern, null>,
 	io: { select: typeof promptSelect; text: typeof promptText; chdir: (dir: string) => void },
 ): Promise<boolean> {
-	const suggested = concern === "home" ? discoverProjectFolders(canonicalHome) : [];
-	const baseHeading = [
-		"",
+	const baseHeading = workspaceHeading(
+		canonical,
+		concern,
 		"Choose a project folder",
-		"",
-		`  ${sanitizeCallTargetText(canonical)}`,
-		"",
-		concern === "home"
-			? "This is your home folder. It includes personal files and application settings."
-			: "This is a system or shared folder. Changes here can affect more than one project.",
-		"PanCode can read files and, depending on permissions, edit files and run commands.",
 		"Pick a project folder to open now, enter a path, or create a new folder.",
-		"",
+	);
+	const choices: Array<{ value: AfterSetupChoice; label: string; hint?: string }> = [
+		...(concern === "home" ? discoverProjectFolders(canonicalHome) : []).map((item) => ({
+			value: { kind: "open", dir: item.dir } satisfies AfterSetupChoice,
+			label: sanitizeCallTargetText(item.label),
+			hint: item.hint,
+		})),
+		{ value: { kind: "enter" }, label: "Enter an existing project folder path", hint: "~/... or absolute path" },
+		{
+			value: { kind: "create" },
+			label: "Create a new project folder",
+			hint: "creates the folder and opens PanCode there",
+		},
+		{ value: { kind: "stay" }, label: "Open this folder anyway" },
+		{ value: { kind: "exit" }, label: "Exit for now", hint: "cd into a project and run pancode later" },
 	];
 	let lastError: string | null = null;
 	const tryEnter = (target: string, create: boolean): boolean => {
@@ -208,26 +257,6 @@ async function promptAfterSetupWorkspace(
 	for (;;) {
 		const heading = lastError ? [...baseHeading, lastError, ""] : baseHeading;
 		lastError = null;
-		const choices: Array<{ value: AfterSetupChoice; label: string; hint?: string }> = [
-			...suggested.map((item) => ({
-				value: { kind: "open", dir: item.dir } as AfterSetupChoice,
-				label: sanitizeCallTargetText(item.label),
-				hint: item.hint,
-			})),
-			{
-				value: { kind: "enter" },
-				label: "Enter an existing project folder path",
-				hint: "~/... or absolute path",
-			},
-			{
-				value: { kind: "create" },
-				label: "Create a new project folder",
-				hint: "creates the folder and opens PanCode there",
-			},
-			{ value: { kind: "stay" }, label: "Open this folder anyway" },
-			{ value: { kind: "exit" }, label: "Exit for now", hint: "cd into a project and run pancode later" },
-		];
-
 		const result = await io.select<AfterSetupChoice>({
 			heading,
 			choices,
@@ -241,60 +270,20 @@ async function promptAfterSetupWorkspace(
 			if (tryEnter(result.value.dir, false)) return true;
 			continue;
 		}
-
-		if (result.value.kind === "enter") {
-			const entered = await io.text({
-				heading: ["", "Project folder path"],
-				hint: "path to an existing project folder (~/... or absolute)",
-				backLabel: "back",
-				clearOnExit: true,
-				validate: (value) => {
-					if (value.trim().length === 0) return "Enter a folder path.";
-					const resolved = expandFolderInput(value, canonical, canonicalHome);
-					if (!existsSync(resolved)) return `Folder not found: ${resolved}`;
-					let targetConcern: WorkspaceConcern;
-					try {
-						if (!statSync(resolved).isDirectory()) return `Not a folder: ${resolved}`;
-						targetConcern = workspaceConcern(realpathSync(resolved), canonicalHome);
-					} catch (err) {
-						return err instanceof Error ? err.message : String(err);
-					}
-					if (targetConcern === "home") return "Choose a project folder inside home rather than home itself.";
-					if (targetConcern === "system") return "Choose a project folder rather than a system or shared folder.";
-					return null;
-				},
-			});
-			if (entered.kind === "quit") return false;
-			if (entered.kind === "back") continue;
-			if (tryEnter(expandFolderInput(entered.value, canonical, canonicalHome), false)) return true;
-			continue;
-		}
-
-		const created = await io.text({
-			heading: ["", "New project folder"],
-			...(concern === "home" ? { placeholder: "~/projects/my-project" } : {}),
-			hint: "creates the folder if it does not exist and opens PanCode there",
+		const creating = result.value.kind === "create";
+		const answer = await io.text({
+			heading: ["", creating ? "New project folder" : "Project folder path"],
+			...(creating && concern === "home" ? { placeholder: "~/projects/my-project" } : {}),
+			hint: creating
+				? "creates the folder if it does not exist and opens PanCode there"
+				: "path to an existing project folder (~/... or absolute)",
 			backLabel: "back",
 			clearOnExit: true,
-			validate: (value) => {
-				if (value.trim().length === 0) return "Enter a folder path to create.";
-				const resolved = expandFolderInput(value, canonical, canonicalHome);
-				if (existsSync(resolved)) {
-					try {
-						if (!statSync(resolved).isDirectory()) return `A file already exists at ${resolved}`;
-					} catch (err) {
-						return err instanceof Error ? err.message : String(err);
-					}
-				}
-				const targetConcern = workspaceConcern(canonicalizeCandidate(resolved), canonicalHome);
-				if (targetConcern === "home") return "Choose a subfolder inside home rather than home itself.";
-				if (targetConcern === "system") return "Cannot use a system or shared folder as a project folder.";
-				return null;
-			},
+			validate: (value) => validateFolderPath(value, canonical, canonicalHome, !creating),
 		});
-		if (created.kind === "quit") return false;
-		if (created.kind === "back") continue;
-		if (tryEnter(expandFolderInput(created.value, canonical, canonicalHome), true)) return true;
+		if (answer.kind === "quit") return false;
+		if (answer.kind === "back") continue;
+		if (tryEnter(expandFolderInput(answer.value, canonical, canonicalHome), creating)) return true;
 	}
 }
 
@@ -311,33 +300,26 @@ export async function confirmStartupWorkspace(
 	const canonicalHome = realpathSync(options.home ?? homedir());
 	const concern = workspaceConcern(canonical, canonicalHome);
 	if (concern === null) return true;
-	const heading = [
-		"",
+	const isInteractive = (options.canSelect ?? canSelect)();
+	const select = options.select ?? promptSelect;
+	const text = options.text ?? promptText;
+	const chdir = options.chdir ?? ((dir: string) => process.chdir(dir));
+	if (isInteractive && options.afterSetup) {
+		return promptAfterSetupWorkspace(canonical, canonicalHome, concern, { select, text, chdir });
+	}
+	const heading = workspaceHeading(
+		canonical,
+		concern,
 		"Open this workspace?",
-		"",
-		`  ${sanitizeCallTargetText(canonical)}`,
-		"",
-		concern === "home"
-			? "This is your home folder. It includes personal files and application settings."
-			: "This is a system or shared folder. Changes here can affect more than one project.",
-		"PanCode can read files and, depending on permissions, edit files and run commands.",
 		options.afterSetup
 			? "PanCode works in a project folder: cd into one and run pancode there."
 			: "Open a project folder instead if you did not intend this scope.",
-		"",
-	];
-	const interactive = options.canSelect ?? canSelect;
-	if (!interactive()) {
+	);
+	if (!isInteractive) {
 		process.stderr.write(
 			`${heading.join("\n")}\nStart from a project folder or use a terminal to confirm this workspace.\n`,
 		);
 		return false;
-	}
-	const select = options.select ?? promptSelect;
-	const text = options.text ?? promptText;
-	const chdir = options.chdir ?? ((dir: string) => process.chdir(dir));
-	if (options.afterSetup) {
-		return promptAfterSetupWorkspace(canonical, canonicalHome, concern, { select, text, chdir });
 	}
 	const result = await select({
 		heading,
