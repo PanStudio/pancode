@@ -8,7 +8,7 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
 import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
-import { isProjectFolderName, PLUGIN_EXTENSION_KEY, pluginContentDigestWithCapture } from "./integrity.js";
+import { pluginContentDigestWithCapture } from "./integrity.js";
 import type {
 	PancodePluginConfiguration,
 	PluginCandidate,
@@ -21,7 +21,7 @@ import type {
 } from "./types.js";
 
 export const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
-export { PLUGIN_EXTENSION_KEY };
+export const PLUGIN_EXTENSION_KEY = "dev.pancode";
 export const PLUGIN_RESOURCE_KINDS: readonly PluginResourceKind[] = ["skills", "prompts", "agents", "playbooks"];
 const COMPONENT_KINDS = new Set(["prompt", "agent", "skill", "playbook", "script", "resource", "tool"]);
 const ROOT_KEYS = new Set([
@@ -121,7 +121,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
 		raw,
-		new Set(["manifestVersion", "kind", "requires", "compatibility", "project", "resources", "components"]),
+		new Set(["manifestVersion", "kind", "requires", "compatibility", "resources", "components"]),
 		PLUGIN_EXTENSION_KEY,
 	);
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
@@ -161,27 +161,6 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 			path.resolve(root, relative) !== path.join(path.resolve(root), "skills")
 		)
 			throw new Error("portable skills must use the root skills directory");
-	}
-	let project: PancodePluginConfiguration["project"];
-	if (raw.project !== undefined) {
-		if (kind !== "plugin") throw new Error("only a plugin package may declare a project folder");
-		if (!isRecord(raw.project)) throw new Error("project must be an object");
-		requireKeys(raw.project, new Set(["path", "sha256", "pancode"]), "project");
-		const { path: folder, sha256, pancode } = raw.project;
-		if (typeof folder !== "string" || !isProjectFolderName(folder))
-			throw new Error("project.path must name one top-level folder of the package");
-		if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256))
-			throw new Error("project.sha256 must be a lowercase SHA-256 hex digest");
-		if (Object.values(resources).some((resource) => resource.split(/[\\/]/u)[0] === folder))
-			throw new Error("project.path must not hold a resource directory");
-		if (
-			pancode !== undefined &&
-			(typeof pancode !== "string" ||
-				path.isAbsolute(pancode) ||
-				pancode.split(/[\\/]/u).some((part) => part === ".." || part === "" || part === "."))
-		)
-			throw new Error("project.pancode must name a folder inside the project folder");
-		project = { path: folder, sha256, ...(pancode !== undefined ? { pancode } : {}) };
 	}
 	const inventory = components(raw.components, root);
 	const componentRoots: Partial<Record<PluginComponentKind, PluginResourceKind>> = {
@@ -233,7 +212,6 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 		components: inventory,
 		...(raw.requires ? { requires: raw.requires as HubRequirementRef[] } : {}),
 		...(compatibility ? { compatibility } : {}),
-		...(project ? { project } : {}),
 	};
 }
 

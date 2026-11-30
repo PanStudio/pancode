@@ -48,12 +48,6 @@ export const leaves = [
 		usage: "hub install <path|kind:name|name> [--user|--project] [--from <index.yaml>] [--force] [--dry-run] [--json]",
 	}),
 	defineCommandSpec({
-		path: ["hub", "new"],
-		summary: "create a project from a plugin's project folder and install the plugin into it",
-		hidden: false,
-		usage: "hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--json]",
-	}),
-	defineCommandSpec({
 		path: ["hub", "import"],
 		summary: "review and import a plugin pack or a bare skill from a local directory or a GitHub tree URL",
 		hidden: false,

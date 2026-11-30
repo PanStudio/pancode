@@ -18612,7 +18612,7 @@
 		"/api/sessions/{id}/board/views/load": {
 			"post": {
 				"operationId": "loadSessionBoardView",
-				"summary": "Load one board view, or one level down with a status row's open word; a pack view runs its trusted command here",
+				"summary": "Load one board view, or one level down with a status row's open word",
 				"security": [
 					{
 						"bearer": []

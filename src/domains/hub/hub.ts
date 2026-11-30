@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { readSettings, updateSettings } from "../../core/config.js";
 import { type LifecycleContext, recordLifecycleReceipt } from "../../core/hub-receipts.js";
 import { packRevokedMessage, revokedHubDigests } from "../../core/hub-revocations.js";
 import { gitVia } from "../../core/internal-git-run.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
 import { publisherCollision } from "../../core/package-publisher.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
@@ -40,7 +39,6 @@ import {
 	type PluginMutationResult,
 	type PluginScope,
 	pluginContentDigest,
-	projectFolderDigest,
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
@@ -50,7 +48,6 @@ import {
 	installedCopiesNamed,
 	listInstalledHubPacks as listInstalledPlugins,
 	readHubInstallRecord,
-	readHubManifest,
 } from "./hub-packs.js";
 import { remoteIndexRows } from "./hub-trust.js";
 import { type HubPackValidationResult, validateHubPack } from "./hub-validation.js";
@@ -595,89 +592,6 @@ export function installHubPlan(plan: HubInstallPlan): HubInstallResult {
 }
 
 /** Existing paths beat catalog IDs, including a directory named like a curated plugin. */
-export interface HubProjectCopy {
-	/** The pack ref to install into the new project: an absolute path for a local pack, else as given. */
-	ref: string;
-	target: string;
-	folder: string;
-	/** The `.pancode/` files written from the project's `pancode` folder, relative to `target`. */
-	settings: string[];
-	/** Undo the copy: removes the folder when `hub new` created it, else empties it again. */
-	discard: () => void;
-}
-
-/**
- * `hub new`: copy a plugin's declared project folder into a new or empty
- * directory, verified against the digest its manifest pins, before the plugin
- * is installed there at project scope. Refuses a pack without a project
- * folder and a target that holds anything.
- */
-export function copyHubProject(
-	ref: string,
-	targetDir: string,
-	options: { cwd?: string; catalog?: string } = {},
-): HubProjectCopy {
-	const cwd = options.cwd ?? process.cwd();
-	const target = path.resolve(cwd, targetDir);
-	const local = pluginLocalPath(ref, cwd);
-	const installRef = existsSync(local) ? local : ref;
-	const entry = resolveHubPack(installRef, { cwd, ...(options.catalog ? { catalog: options.catalog } : {}) });
-	if (entry.kind !== "plugin") throw new Error(`${hubEntryRef(entry)} is not a plugin, so it carries no project folder`);
-	const created = !existsSync(target);
-	if (!created && (!statSync(target).isDirectory() || readdirSync(target).length > 0))
-		throw new Error(`${target} is not empty; hub new creates a project only in a new or empty directory`);
-	const plan = planHubInstall(entry, { cwd: target, scope: "project" });
-	try {
-		const project = readHubManifest(plan.sourceRoot as string).manifest?.pancode.project;
-		if (!project)
-			throw new Error(`${hubEntryRef(entry)} carries no project folder; use pancode hub install ${ref} --project`);
-		const source = path.join(plan.sourceRoot as string, project.path);
-		if (!existsSync(source) || projectFolderDigest(source) !== project.sha256)
-			throw new Error(`${hubEntryRef(entry)}: project ${project.path} is missing or does not match its pin`);
-		makeDirectorySync(target);
-		let settings: string[] = [];
-		const discard = (): void => {
-			if (created) rmSync(target, { recursive: true, force: true });
-			else for (const item of readdirSync(target)) rmSync(path.join(target, item), { recursive: true, force: true });
-		};
-		try {
-			for (const item of readdirSync(source))
-				cpSync(path.join(source, item), path.join(target, item), {
-					recursive: true,
-					verbatimSymlinks: true,
-					errorOnExist: true,
-					force: false,
-				});
-			if (projectFolderDigest(target) !== project.sha256)
-				throw new Error(`the copy of ${project.path} differs from its pin`);
-			if (project.pancode !== undefined) settings = writeProjectPancodeFiles(target, project.pancode);
-		} catch (error) {
-			discard();
-			throw error;
-		}
-		return { ref: installRef, target, folder: project.path, settings, discard };
-	} finally {
-		releaseHubPlan(plan);
-	}
-}
-
-/**
- * The project-scope settings a pack ships for its project: only `settings.yaml` and `safety.yaml` from the declared
- * folder, written to `.pancode/` as a pack's ZIP carries them. They take effect after the operator's /trust review,
- * like any project settings PanCode did not write itself.
- */
-function writeProjectPancodeFiles(target: string, folder: string): string[] {
-	const written: string[] = [];
-	for (const name of ["settings.yaml", "safety.yaml"]) {
-		const source = path.join(target, folder, name);
-		if (!existsSync(source)) continue;
-		makeDirectorySync(path.join(target, ".pancode"));
-		cpSync(source, path.join(target, ".pancode", name), { errorOnExist: true, force: false });
-		written.push(path.join(".pancode", name));
-	}
-	return written;
-}
-
 export function resolveHubPack(
 	source: string,
 	options: { cwd?: string; catalog?: string; catalogOnly?: boolean } = {},

@@ -133,14 +133,13 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   `science-data` plugin one for dataset catalogs. `pancode hub install
   plugin:hpc` adds it, and Claude Code and Codex can run the same servers.
   [Science packs](docs/guide/panhub.md#science-packs)
-- **Data analytics.** `pancode hub new plugin:data-analytics <dir>` starts a
-  pinned uv Python project with skills for pandas, charts, scikit-learn and
-  time series, DuckDB and Excel MCP servers and three analytics agents.
-  `Alt+K` opens the board, where packs show analysis views beside the
-  session, `pancode prepare` readies the project to run offline, and in VS
-  Code's terminal PanCode draws charts inline when the terminal's image setting
-  is on and opens files in the editor.
-  [Data analytics](docs/guide/analytics.md)
+- **Data analytics.** `pancode hub install plugin:data-analytics --project`
+  adds skills for pandas, charts, scikit-learn and time series, DuckDB and
+  Excel MCP servers, three analytics agents, and a skill that starts a pinned
+  uv Python project on request. `Alt+K` opens the board, where PanCode shows
+  the session's data, charts and model runs, and in VS Code's terminal PanCode
+  draws charts inline when the terminal's image setting is on and opens files
+  in the editor. [Data analytics](docs/guide/analytics.md)
 - **ACP beside other agents.** `pancode acp` serves PanCode to ACP editors, and
   Panos can delegate a task to an installed coding agent, and
   `pancode interop adopt` brings that agent's skills, agents and prompts in

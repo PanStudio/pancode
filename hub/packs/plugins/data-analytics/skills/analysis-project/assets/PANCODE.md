@@ -1,6 +1,6 @@
 # Data Analytics Project (PanCode)
 
-This folder is a pinned Python data-analytics workspace scaffolded from `plugin:data-analytics`. Follow the working rules below in every session.
+This folder is a pinned Python data-analytics workspace copied from the `analysis-project` skill of `plugin:data-analytics`. Follow the working rules below in every session.
 
 ## Working rule
 
@@ -17,11 +17,11 @@ Follow **Prompt -> Code -> Result -> Check -> Interpret** on every analytical qu
 - `data/`: place raw input datasets here (CSV, Parquet, Excel). Treat `data/` as read-only; never edit raw input files in place.
 - `out/`: write all generated artifacts here (charts, cleaned tables, exported spreadsheets, executed notebooks, reports).
 - Do not modify `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` or files under `.pancode/` without explicit user approval.
-- `.pancode-board/` holds the records the pack's scripts write for PanCode's board (`grain_report.py`, the `ml-baseline` recording cell); running them is expected, and nothing else writes there.
+- The pack's helper scripts (`grain_report.py`, the `ml-baseline` recording cell) write board facts to `$PANCODE_BOARD_FACTS` when PanCode sets it; running them is expected.
 - Never include API keys, credentials or personal data in notebooks, scripts or reports.
 
 ## Skills, agents and MCP servers (`plugin:data-analytics`)
 
-- **Skills** (`/skill <name>` or `/hub`): `grain-check`, `pandas-descriptive`, `chart-check`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm`, `sql-excel`.
+- **Skills** (`/skill <name>` or `/hub`): `analysis-project`, `grain-check`, `pandas-descriptive`, `chart-check`, `tableau-reconcile`, `tableau-calcs`, `ml-baseline`, `customer-clustering`, `project-notebook`, `time-series-forecast`, `cohort-retention`, `pareto-rfm`, `sql-excel`.
 - **Agents** (`pancode agents` / dispatch): `data-analyst` (plans and executes analyses under this working rule), `chart-reviewer` (read-only check of a saved chart against its numbers), `data-quality` (read-only audit of grain, nulls, duplicates and joins).
 - **Local MCP servers** (`mcp.json`, launched through `uvx` once trusted): `duckdb` (in-memory SQL over local files) and `excel` (read/write `.xlsx` workbooks scoped to this workspace).

@@ -4,7 +4,8 @@ General-purpose tabular data analytics pack for PanCode.
 
 ## What this pack includes
 
-- **12 skills** (`skills/`):
+- **13 skills** (`skills/`):
+  - `analysis-project`: start a new analysis project by copying a pinned uv project (`assets/`: `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, `data/README.md`) into a folder the user names, syncing it only with the user's go.
   - `grain-check`: establish what one row represents before counting, summing, averaging or joining (`scripts/grain_report.py`).
   - `pandas-descriptive`: descriptive analysis in pandas with explicit types, filters, groupby, pivots, validated joins, ratios of sums and distributions.
   - `chart-check`: print the table behind a figure first, choose an honest chart type, label units, save under `out/` and verify totals and plotted values.
@@ -25,4 +26,3 @@ General-purpose tabular data analytics pack for PanCode.
   - `duckdb` (`mcp-server-motherduck==1.1.1`, in-memory `:memory:`): ad-hoc SQL over local CSV and Parquet files via `uvx`.
   - `excel` (`excel-mcp-server==2.3.7`, scoped to `${WORKSPACE_ROOT}`): read and write `.xlsx` workbooks with formulas, charts and PivotTables via `uvx`.
 - **Board facts**: when PanCode runs them, `grain-check`'s `scripts/grain_report.py` records dataset profiles and grain checks, and `ml-baseline` records model and baseline runs, as `pancode.board.fact/v1` files in the folder `PANCODE_BOARD_FACTS` names (in PanCode's state directory, never in the project) for PanCode's Data and Experiment board views. Run elsewhere, they record nothing.
-- **Neutral starter project** (`starter/`): scaffold a new project with `pancode hub new plugin:data-analytics <dir>`. It ships a pinned `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, project settings/safety templates and an empty `data/` folder with instructions. No dataset is bundled.

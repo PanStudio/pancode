@@ -673,15 +673,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}
 		}
 		try {
-			// A declared project folder is a template for `hub new`, never part of the installed copy.
-			const project = manifest.pancode.project ? path.join(source, manifest.pancode.project.path) : undefined;
-			cpSync(source, staging, {
-				recursive: true,
-				verbatimSymlinks: true,
-				errorOnExist: true,
-				force: false,
-				...(project ? { filter: (file: string) => file !== project && !file.startsWith(`${project}${path.sep}`) } : {}),
-			});
+			cpSync(source, staging, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
 			const staged = readPluginManifest(staging);
 			if (!staged.valid || staged.manifest?.name !== manifest.name || staged.contentDigest !== digest)
 				throw new Error("staged plugin differs from the verified source tree");
