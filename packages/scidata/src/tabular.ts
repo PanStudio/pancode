@@ -1204,6 +1204,7 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 		},
 	);
 	const limits = limitsFor(options);
+	const estimatedColumns = profiles.filter((column) => column.values.estimated).map((column) => column.name);
 	const totalSentinels = profiles.reduce(
 		(sum, column) => sum + [...column.sentinels.values()].reduce((colSum, count) => colSum + count, 0),
 		0,
@@ -1219,6 +1220,11 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 		stdDefinition: "population (ddof=0)",
 		notes: [
 			"count is present values; nulls are empty cells; sentinels (NA, NaN, ...) are counted apart and left out of distinct, top and the numbers",
+			...(estimatedColumns.length > 0
+				? [
+						`${estimatedColumns.join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)`,
+					]
+				: []),
 			...(totalSentinels > 0 ? [`${totalSentinels} missing-value marker(s) were treated as missing`] : []),
 			...(topValues < TOP_VALUES ? [`top values were cut to ${topValues} per column to fit the result`] : []),
 			...(columnCount < profiles.length
@@ -1439,17 +1445,16 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	);
 	const limits = limitsFor(options);
 	const totalValues = total.map((acc) => acc.value());
-	const estimated = new Set<string>();
+	const totalEstimated = new Set<string>();
+	const groupEstimated = new Set<string>();
 	const skipped = new Map<string, number>();
 	const missing = new Map<string, number>();
-	const note = (accs: Accumulator[], includeTotals: boolean): void =>
-		accs.forEach((acc, index) => {
-			const name = aggregates[index]?.name as string;
-			if (acc.estimated) estimated.add(name);
-			if (includeTotals && acc.missing > 0) missing.set(name, (missing.get(name) ?? 0) + acc.missing);
-			if (includeTotals && acc.skipped > 0) skipped.set(name, (skipped.get(name) ?? 0) + acc.skipped);
-		});
-	note(total, true);
+	total.forEach((acc, index) => {
+		const name = aggregates[index]?.name as string;
+		if (acc.estimated) totalEstimated.add(name);
+		if (acc.missing > 0) missing.set(name, acc.missing);
+		if (acc.skipped > 0) skipped.set(name, acc.skipped);
+	});
 	const head: Record<string, unknown> = {
 		mode: "aggregate",
 		...passFields(outcome, limits.maxBytes),
@@ -1458,14 +1463,33 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	const totalRecord = Object.fromEntries(
 		aggregates.map((spec, index) => [spec.name, renderCell(totalValues[index] ?? null)]),
 	);
+	const estimateNotes = (): string[] => {
+		if (keySlots.length === 0) {
+			return totalEstimated.size > 0
+				? [
+						`${[...totalEstimated].join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)`,
+					]
+				: [];
+		}
+		const onlyTotal = [...totalEstimated].filter((name) => !groupEstimated.has(name));
+		const withGroups = [...groupEstimated];
+		return [
+			...(onlyTotal.length > 0
+				? [
+						`${onlyTotal.join(", ")}: total past ${DISTINCT_EXACT_CAP} distinct values is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error); per-group counts at or below ${DISTINCT_EXACT_CAP} are exact`,
+					]
+				: []),
+			...(withGroups.length > 0
+				? [
+						`${withGroups.join(", ")}: values past ${DISTINCT_EXACT_CAP} distinct are a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error); counts at or below ${DISTINCT_EXACT_CAP} are exact`,
+					]
+				: []),
+		];
+	};
 	const tail = (shown: number): Record<string, unknown> => ({
 		...(plan.dateFormats() !== undefined ? { dateFormats: plan.dateFormats() } : {}),
 		notes: [
-			...(estimated.size > 0
-				? [
-						`${[...estimated].join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (about 1% error)`,
-					]
-				: []),
+			...estimateNotes(),
 			...[...missing].map(([name, count]) => `${name} treated ${count} missing-value marker(s) as missing`),
 			...[...skipped].map(([name, count]) => `${name} skipped ${count} non-numeric cells`),
 			...(shown < limit && offset + shown < groups.size
@@ -1480,7 +1504,9 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	const ordered = [...groups.values()];
 	for (const group of ordered) {
 		group.values = [...group.keys, ...group.accumulators.map((acc) => acc.value())];
-		note(group.accumulators, false);
+		group.accumulators.forEach((acc, index) => {
+			if (acc.estimated) groupEstimated.add(aggregates[index]?.name as string);
+		});
 	}
 	ordered.sort((a, b) => {
 		const left = a.values?.[orderAt] ?? null;

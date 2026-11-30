@@ -84,6 +84,19 @@ it("distinct counts turn into a flagged estimate past the exact cap, and group_b
 	]);
 	ok(((grouped.total as Record<string, number>)["count_distinct:key"] as number) > 145_000);
 	ok((grouped.notes as string[]).some((note) => note.includes("HyperLogLog estimate")));
+	ok(
+		(grouped.notes as string[]).some(
+			(note) => note.includes("2.5% error") && note.includes("per-group counts") && !note.includes("about 1%"),
+		),
+	);
+	const small = await tabularStats(table(["key", "half"], many.slice(0, 100)), {
+		groupBy: ["half"],
+		aggregates: ["count_distinct:key"],
+	});
+	strictEqual(
+		(small.notes as string[]).some((note) => note.includes("HyperLogLog")),
+		false,
+	);
 	const past = Array.from({ length: GROUP_CAP + 1 }, (_, index) => [`k${index}`, "0"]);
 	await rejects(tabularStats(table(["key", "half"], past), { groupBy: ["key"] }), /more than 100000 groups/u);
 });
