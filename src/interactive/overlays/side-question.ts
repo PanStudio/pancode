@@ -177,6 +177,7 @@ export class SideQuestionOverlayBody implements Component {
 export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverlayOptions): SideQuestionOverlaySession {
 	const body = new SideQuestionOverlayBody(options.question, Date.now, options.isRunLive);
 	let settled = false;
+	let closed = false;
 	const handle = showPancodeOverlayFrame(tui, body, {
 		anchor: "center",
 		width: sideQuestionOverlayWidth(options.columns),
@@ -192,17 +193,19 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 	return {
 		...handle,
 		setAnswer(text: string): void {
-			if (settled) return;
+			if (settled || closed) return;
 			body.set({ kind: "streaming", text });
 			body.invalidate();
 			tui.requestRender();
 		},
 		setRoute(route: string): void {
+			if (closed) return;
 			body.route = route;
 			body.invalidate();
 			tui.requestRender();
 		},
 		settle(phase: SideQuestionOverlayPhase): void {
+			if (closed) return;
 			settled = true;
 			clearInterval(clock);
 			body.set(phase);
@@ -210,6 +213,8 @@ export function openSideQuestionOverlay(tui: TUI, options: OpenSideQuestionOverl
 			tui.requestRender();
 		},
 		hide(): void {
+			if (closed) return;
+			closed = true;
 			clearInterval(clock);
 			options.onClose();
 			handle.hide();

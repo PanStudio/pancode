@@ -220,8 +220,9 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 	const clearTimer = deps.clearInterval ?? ((handle: unknown) => clearInterval(handle as NodeJS.Timeout));
 	let follower: CollectivesViewFollower | null = null;
 	let timer: unknown;
+	let closed = false;
 	const refresh = (): void => {
-		if (follower === null) return;
+		if (closed || follower === null) return;
 		body.update(collectivesModel(follower.snapshot()));
 		deps.requestRender();
 	};
@@ -232,6 +233,7 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 			follower = (deps.follow ?? ((onUpdate) => defaultFollow(deps, sessionId, onUpdate)))(refresh);
 			body.update(collectivesModel(follower.snapshot()));
 			timer = setTimer(() => {
+				if (closed) return;
 				try {
 					follower?.pull();
 				} catch (error) {
@@ -239,6 +241,7 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 					deps.requestRender();
 				}
 			}, COLLECTIVES_POLL_MS);
+			(timer as { unref?: () => void } | undefined)?.unref?.();
 		} catch (error) {
 			body.fail(`The collectives ledger could not be read: ${errorText(error)}.`);
 		}
@@ -253,6 +256,8 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 	return {
 		...handle,
 		hide: () => {
+			if (closed) return;
+			closed = true;
 			if (timer !== undefined) clearTimer(timer);
 			timer = undefined;
 			follower?.stop();

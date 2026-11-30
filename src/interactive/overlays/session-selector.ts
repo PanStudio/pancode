@@ -448,6 +448,7 @@ function createSessionOverlayBox(
 			pendingEscape = "";
 			escapeOnce();
 		}, options.escapeGraceMs ?? SESSION_ESCAPE_GRACE_MS);
+		pendingEscapeTimer.unref?.();
 	}
 
 	function dispatchResolvedInput(data: string): void {
