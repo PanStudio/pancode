@@ -754,8 +754,30 @@ test("settings change cards enforce the unattended floor when unattendedAfterMs 
 			);
 			await tick();
 			strictEqual(countdowns[3]?.(), floorMs, `${autonomy}: presence clears the away latch`);
-			lifecycle.cancel();
-			strictEqual((await fourth).kind, "blocked");
+			if (autonomy === "default") {
+				// Lapse again, then answer an untimed non-settings card: that answer must also clear the away latch.
+				clock.advance(floorMs);
+				strictEqual((await fourth).kind, "blocked");
+				const untimed = registry.invoke(
+					{ tool: ToolNames.Write, args: { path: join(base, "outside.txt"), content: "x\n" } },
+					{ turnId: "turn-1" },
+				);
+				await tick();
+				strictEqual(countdowns[4]?.(), null, "default non-settings card with 0 window stays untimed");
+				lifecycle.cancel();
+				strictEqual((await untimed).kind, "blocked");
+				const fifth = registry.invoke(
+					{ tool: ToolNames.Write, args: { path: ".pancode/hooks.local.yaml", content: "[]\n" } },
+					{ turnId: "turn-1" },
+				);
+				await tick();
+				strictEqual(countdowns[5]?.(), floorMs, "answering an untimed card clears the away latch");
+				lifecycle.cancel();
+				strictEqual((await fifth).kind, "blocked");
+			} else {
+				lifecycle.cancel();
+				strictEqual((await fourth).kind, "blocked");
+			}
 		} finally {
 			lifecycle.dispose();
 			process.chdir(originalCwd);

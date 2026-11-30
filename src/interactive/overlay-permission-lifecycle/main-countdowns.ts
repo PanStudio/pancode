@@ -31,6 +31,8 @@ export function createMainCountdowns(
 	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown }>();
 	/** Wall-clock ms when a card last lapsed with no operator answer; cleared on operator presence or answer. */
 	let awaySince: number | null = null;
+	/** Request id whose on-screen timeout is closing the overlay, so drop() keeps the away latch set. */
+	let timedOutId: string | null = null;
 
 	const cancelEntry = (requestId: string): void => {
 		countdowns.get(requestId)?.countdown.cancel();
@@ -39,9 +41,8 @@ export function createMainCountdowns(
 
 	const drop = (requestId: string | undefined): void => {
 		if (requestId === undefined) return;
-		// An expired card already removed its entry in expireUnattended, so a
-		// present entry here means the operator answered or stopped the card.
-		if (countdowns.has(requestId)) awaySince = null;
+		if (requestId === timedOutId) timedOutId = null;
+		else awaySince = null;
 		cancelEntry(requestId);
 	};
 
@@ -92,6 +93,7 @@ export function createMainCountdowns(
 		if (onScreenRequestId() === requestId) {
 			// The close answers through onPermissionOverlayClosed, the same path
 			// an operator's key takes, so the next parked call is presented after.
+			timedOutId = requestId;
 			state.timedOut = entry;
 			deps.closeOverlay();
 			return;
