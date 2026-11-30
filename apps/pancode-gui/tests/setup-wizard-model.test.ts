@@ -196,3 +196,48 @@ test("a wizard field row keeps its button at the input's height when the field c
 	const css = readFileSync(new URL("../client/wizard/wizard.css", import.meta.url), "utf8");
 	assert.match(css, /\.wizard-field__row \{[^}]*align-items: flex-start;/);
 });
+
+test("component install, model role map, and unmediated notices map to dedicated wizard views", () => {
+	const install = stepFor(
+		select(
+			[
+				"Install Copilot SDK component and connect",
+				"GitHub Copilot CLI was found on this machine.",
+				"Install @github/copilot-sdk@1.0.26 (about 180 MB) as a separate PanCode component and connect your existing Copilot login?",
+			],
+			["Install and connect", "Not now"],
+		),
+	);
+	assert.equal(install.kind, "component-install");
+	if (install.kind !== "component-install") return;
+	assert.equal(install.stage, "connect");
+	assert.equal(install.install?.label, "Install and connect");
+	assert.equal(install.decline?.label, "Not now");
+	assert.equal(workingLabel(readMessages([]), install), "Installing the SDK component and connecting");
+
+	const roleMap = stepFor(
+		select(
+			[
+				"Apply model role assignments",
+				"Panos main chat: copilot/claude-sonnet-5.5 (same-family fallback from opus-class)",
+				"Settings diff:",
+				"chat.model: gpt-6-luna -> claude-sonnet-5.5",
+				"Cross-subscription suggestions are proposals only and apply only if you select them below.",
+			],
+			["Apply role assignments", "Apply with cross-subscription suggestions", "Skip for now"],
+		),
+	);
+	assert.equal(roleMap.kind, "role-map");
+	if (roleMap.kind !== "role-map") return;
+	assert.equal(roleMap.stage, "test");
+	assert.deepEqual(roleMap.roles, ["Panos main chat: copilot/claude-sonnet-5.5 (same-family fallback from opus-class)"]);
+	assert.deepEqual(roleMap.diff, ["chat.model: gpt-6-luna -> claude-sonnet-5.5"]);
+	assert.equal(roleMap.apply?.label, "Apply role assignments");
+	assert.equal(roleMap.applyWithProposals?.label, "Apply with cross-subscription suggestions");
+	assert.equal(roleMap.skip?.label, "Skip for now");
+	assert.equal(workingLabel(readMessages([]), roleMap), "Applying model role assignments");
+
+	const unmediated =
+		"PanCode does not gate Codex CLI (managed headless)'s tool calls; write workers are trusted by default (set trustedUnmediated: false on codex-cli in settings.yaml to opt out).";
+	assert.deepEqual(readMessages([unmediated]).warnings, [unmediated]);
+});

@@ -531,12 +531,12 @@ export function DetectedStep({ view, busy, send }: StepProps<Of<"detected">>) {
 	);
 }
 
-/** The routes PanCode found before asking anything. Picking one goes straight to its test request. */
+/** The routes PanCode found before asking anything. */
 export function OfferedStep({ view, busy, send }: StepProps<Of<"offered">>) {
 	return (
 		<Step
 			title="PanCode found a way to reach a model."
-			lede={<p>Pick one, and it gets one short test message before anything is saved.</p>}
+			lede={<p>Pick a detected runtime, subscription, or connection to continue.</p>}
 			actions={
 				view.other ? (
 					<button
@@ -909,6 +909,105 @@ export function DetailsStep({ view, busy, send }: StepProps<Of<"details">>) {
 					<li key={line}>{line}</li>
 				))}
 			</ul>
+		</Step>
+	);
+}
+
+export function ComponentInstallStep({ view, busy, send }: StepProps<Of<"component-install">>) {
+	return (
+		<Step
+			title={view.title}
+			lede={view.details.map((line) => <p key={line}>{line}</p>)}
+			actions={
+				<>
+					{view.install ? (
+						<button
+							type="button"
+							className="primary wizard-button"
+							data-autofocus
+							disabled={busy}
+							onClick={() => view.install && send(selectAnswer(view.prompt, view.install))}
+						>
+							{view.install.label}
+						</button>
+					) : null}
+					{view.decline ? (
+						<button
+							type="button"
+							className="wizard-quiet"
+							disabled={busy}
+							onClick={() => view.decline && send(selectAnswer(view.prompt, view.decline))}
+						>
+							{view.decline.label}
+						</button>
+					) : null}
+				</>
+			}
+		/>
+	);
+}
+
+export function RoleMapStep({ view, busy, send }: StepProps<Of<"role-map">>) {
+	const primaryChoice = view.apply ?? view.applyWithProposals;
+	return (
+		<Step
+			title="Apply model role assignments"
+			wide
+			lede={<p>Review the role assignments for this subscription and apply all changes in one batch.</p>}
+			actions={
+				<>
+					{view.apply ? (
+						<button
+							type="button"
+							className="primary wizard-button"
+							data-autofocus
+							disabled={busy}
+							onClick={() => view.apply && send(selectAnswer(view.prompt, view.apply))}
+						>
+							{view.apply.label}
+						</button>
+					) : null}
+					{view.applyWithProposals ? (
+						<button
+							type="button"
+							className={primaryChoice === view.applyWithProposals ? "primary wizard-button" : "wizard-quiet"}
+							{...(primaryChoice === view.applyWithProposals ? { "data-autofocus": true } : {})}
+							disabled={busy}
+							onClick={() => view.applyWithProposals && send(selectAnswer(view.prompt, view.applyWithProposals))}
+						>
+							{view.applyWithProposals.label}
+						</button>
+					) : null}
+					{view.skip ? (
+						<button
+							type="button"
+							className="wizard-quiet"
+							disabled={busy}
+							onClick={() => view.skip && send(selectAnswer(view.prompt, view.skip))}
+						>
+							{view.skip.label}
+						</button>
+					) : null}
+				</>
+			}
+		>
+			{view.roles.length > 0 ? (
+				<ul className="wizard-notes" aria-label="Role assignments">
+					{view.roles.map((line) => (
+						<li key={line}>{line}</li>
+					))}
+				</ul>
+			) : null}
+			{view.diff.length > 0 ? (
+				<ul className="wizard-notes" aria-label="Settings diff">
+					{view.diff.map((line) => (
+						<li key={line} className="wizard-mono">
+							{line}
+						</li>
+					))}
+				</ul>
+			) : null}
+			{view.proposalNote ? <p className="wizard-hint">{view.proposalNote}</p> : null}
 		</Step>
 	);
 }
