@@ -20,8 +20,13 @@ import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../../domains/extensions/envelope-review.js";
 import {
 	describeHubPair,
+	formatEgressPresetList,
 	type HubActionPlan,
 	type HubApplyResult,
+	type HubEgressApproval,
+	type HubEgressOutcome,
+	type HubEgressPlan,
+	type HubKeptEgressPreset,
 	type HubPlanStep,
 	type HubRefreshResult,
 	type HubStepOutcome,
@@ -233,9 +238,16 @@ const APPLY_CONSEQUENCE: Record<HubActionPlan["request"]["operation"], string> =
 };
 
 /** The keys every review answers to, with what each one does. */
-function reviewChoices(applicable: boolean, verb: string, consequence: string, detail: boolean): Choice[] {
+function reviewChoices(
+	applicable: boolean,
+	verb: string,
+	consequence: string,
+	detail: boolean,
+	secondary?: Choice,
+): Choice[] {
 	return [
 		...(applicable ? [{ key: "Enter", verb, consequence, tone: "action" as const }] : []),
+		...(applicable && secondary ? [secondary] : []),
 		// The rows say what Esc does now: with the paths open it hides them, the way the rail says.
 		detail
 			? { key: "Esc", verb: "back to review", consequence: "closes the paths; nothing changes" }
@@ -246,6 +258,52 @@ function reviewChoices(applicable: boolean, verb: string, consequence: string, d
 			consequence: detail ? "back to the review" : "shows paths and digests",
 		},
 	];
+}
+
+function keptPresetLine(entry: HubKeptEgressPreset): string {
+	const base = `${entry.preset} (${entry.origins.join(", ")})`;
+	if (entry.reason === "declared-by-pack" && entry.by?.length)
+		return `${base}: still declared by ${entry.by.map(refWords).join(", ")}`;
+	if (entry.reason === "operator-set") return `${base}: set by operator before install`;
+	return `${base}: already in safety.egress.main.presets`;
+}
+
+function egressPlanFacts(egress: HubEgressPlan): Fact[] {
+	const theme = pancodeTheme();
+	const facts: Fact[] = [];
+	if (egress.action === "add") {
+		facts.push({
+			label: "Adds presets",
+			value: statusChip(theme, "warning", `safety.egress.main.presets: ${formatEgressPresetList(egress.presets)}`),
+		});
+		if (egress.kept.length > 0)
+			facts.push({ label: "Already granted", value: formatEgressPresetList(egress.kept), tone: "muted" });
+		facts.push({ label: "Scope", value: "user settings only; workers' egress is untouched", tone: "muted" });
+	} else if (egress.action === "remove") {
+		facts.push({
+			label: "Removes presets",
+			value: statusChip(theme, "warning", `safety.egress.main.presets: ${formatEgressPresetList(egress.presets)}`),
+		});
+		for (const item of egress.kept) facts.push({ label: "Keeps", value: keptPresetLine(item), tone: "muted" });
+	} else if (egress.action === "project-ignored") {
+		facts.push({ label: "Requests", value: formatEgressPresetList(egress.presets), tone: "info" });
+		facts.push({
+			label: "Not applied",
+			value: "project-scope packs never change user settings; add to safety.egress.main.presets yourself if needed",
+			tone: "muted",
+		});
+	} else {
+		for (const item of egress.kept) facts.push({ label: "Unchanged", value: keptPresetLine(item), tone: "muted" });
+	}
+	return facts;
+}
+
+function egressOutcomeChip(egress: HubEgressOutcome): string {
+	const theme = pancodeTheme();
+	if (egress.status === "granted" || egress.status === "removed") return statusChip(theme, "ok", egress.message);
+	if (egress.status === "failed") return statusChip(theme, "error", egress.message);
+	if (egress.status === "unchanged") return chip(theme, egress.message, "muted");
+	return statusChip(theme, "warning", egress.message);
 }
 
 /**
@@ -269,6 +327,27 @@ export function formatHubPlanReview(
 	const plan = displaySafe(rawPlan);
 	const detail = options.detail === true;
 	const target = plan.steps.at(-1);
+	const egressAction = plan.egress?.action;
+	const enterConsequence =
+		egressAction === "add"
+			? `${APPLY_CONSEQUENCE[plan.request.operation]} and adds the listed egress presets to user settings`
+			: egressAction === "remove"
+				? `${APPLY_CONSEQUENCE[plan.request.operation]} and removes the listed presets this pack added`
+				: `${APPLY_CONSEQUENCE[plan.request.operation]}, then shows what PanCode loads afterwards`;
+	const secondaryChoice: Choice | undefined =
+		egressAction === "add"
+			? {
+					key: "k",
+					verb: "skip egress",
+					consequence: `${APPLY_CONSEQUENCE[plan.request.operation]} without changing safety.egress.main.presets`,
+				}
+			: egressAction === "remove"
+				? {
+						key: "k",
+						verb: "keep presets",
+						consequence: `${APPLY_CONSEQUENCE[plan.request.operation]} and keeps the listed egress presets`,
+					}
+				: undefined;
 	const rows: string[] = [
 		...headline(
 			"decisionQuestion",
@@ -287,12 +366,7 @@ export function formatHubPlanReview(
 		),
 		...choiceRows(
 			theme,
-			reviewChoices(
-				plan.applicable,
-				plan.request.operation,
-				`${APPLY_CONSEQUENCE[plan.request.operation]}, then shows what PanCode loads afterwards`,
-				detail,
-			),
+			reviewChoices(plan.applicable, plan.request.operation, enterConsequence, detail, secondaryChoice),
 			width,
 		),
 	];
@@ -311,6 +385,10 @@ export function formatHubPlanReview(
 			),
 		);
 	});
+	if (plan.egress) {
+		rows.push(sectionRule(theme, width, "Network egress"));
+		rows.push(...factRows(theme, egressPlanFacts(plan.egress), width, FACT_OPTIONS));
+	}
 	if (plan.diagnostics.length > 0) {
 		rows.push(sectionRule(theme, width, "Diagnostics", { meta: String(plan.diagnostics.length) }));
 		for (const diagnostic of plan.diagnostics)
@@ -502,7 +580,7 @@ export function formatHubOutcome(rawResult: HubApplyResult, width: number): stri
 	const result = displaySafe(rawResult);
 	const rows: string[] = [
 		...headline(result.failed > 0 ? "error" : "success", hubOutcomeHeadline(result), width),
-		...chipRows(theme, [refreshChip(result.refresh)], width),
+		...chipRows(theme, [refreshChip(result.refresh), result.egress ? egressOutcomeChip(result.egress) : null], width),
 		...choiceRows(
 			theme,
 			[
@@ -762,6 +840,8 @@ interface ReviewOverlaySpec {
 	review: (width: number, detail: boolean) => string[];
 	/** Apply, and return the body the outcome half renders. Called only after Enter. */
 	commit: () => (width: number) => string[];
+	/** Optional secondary apply choice (for example keeping or skipping egress presets). */
+	secondary?: { key: string; verb: string; commit: () => (width: number) => string[] };
 	/** Refresh only; returns the replacement outcome body. Never repeats a write. */
 	retryRefresh: () => (width: number) => string[];
 	/** Whether the outcome's refresh failed, which is when the footer offers R. */
@@ -820,6 +900,14 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 					tui.requestRender();
 					return;
 				}
+				if (spec.secondary && data === spec.secondary.key) {
+					if (!spec.applicable) return;
+					settled = true;
+					body.outcome = spec.secondary.commit();
+					body.reset();
+					tui.requestRender();
+					return;
+				}
 				if (matchesKey(data, "escape")) {
 					backOutOneLayer(reviewLayers());
 					return;
@@ -854,6 +942,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 				: buildResponsiveHint(
 						[
 							...(spec.applicable ? [{ key: "Enter", verb: spec.verb }] : []),
+							...(spec.applicable && spec.secondary ? [{ key: spec.secondary.key, verb: spec.secondary.verb }] : []),
 							{ key: "Tab", verb: body.detail ? "hide paths" : "paths" },
 						],
 						escapeHintEntry(reviewLayers()) ?? { key: "Esc", verb: "cancel" },
@@ -873,7 +962,7 @@ export interface OpenHubReviewOptions {
 	plan: HubActionPlan;
 	columns: number;
 	/** Apply the reviewed plan. Called only after the operator accepts. */
-	commit: (plan: HubActionPlan) => HubApplyResult;
+	commit: (plan: HubActionPlan, egress?: HubEgressApproval) => HubApplyResult;
 	/** Refresh only, for a failed or skipped session refresh. */
 	retryRefresh: () => HubRefreshResult;
 	/** Cancel before commit: nothing was written; the caller releases the staged source. */
@@ -884,6 +973,8 @@ export interface OpenHubReviewOptions {
 
 export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): OverlayHandle {
 	let applied: HubApplyResult | null = null;
+	const egressAction = options.plan.egress?.action;
+	const hasEgressChoice = egressAction === "add" || egressAction === "remove";
 	return openReviewOverlay(tui, {
 		title: `Hub ${options.plan.request.operation}`,
 		verb: options.plan.request.operation,
@@ -891,9 +982,21 @@ export function openHubReviewOverlay(tui: TUI, options: OpenHubReviewOptions): O
 		applicable: options.plan.applicable,
 		review: (width, detail) => formatHubPlanReview(options.plan, width, { detail }),
 		commit: () => {
-			applied = options.commit(options.plan);
+			applied = options.commit(options.plan, hasEgressChoice ? "approve" : undefined);
 			return (width) => formatHubOutcome(applied as HubApplyResult, width);
 		},
+		...(hasEgressChoice
+			? {
+					secondary: {
+						key: "k",
+						verb: egressAction === "add" ? "skip egress" : "keep presets",
+						commit: () => {
+							applied = options.commit(options.plan, "decline");
+							return (width) => formatHubOutcome(applied as HubApplyResult, width);
+						},
+					},
+				}
+			: {}),
 		retryRefresh: () => {
 			const refresh = options.retryRefresh();
 			applied = applied ? { ...applied, refresh } : applied;

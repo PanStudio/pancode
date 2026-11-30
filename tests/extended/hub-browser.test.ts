@@ -28,7 +28,11 @@ import {
 	hubTruncationNotice,
 	selectForCategory,
 } from "../../src/interactive/overlays/hub-model.js";
-import { formatHubOutcome, formatHubPlanReview } from "../../src/interactive/overlays/hub-review.js";
+import {
+	formatHubOutcome,
+	formatHubPlanReview,
+	openHubReviewOverlay,
+} from "../../src/interactive/overlays/hub-review.js";
 import {
 	type ListOverlayHandle,
 	type ListOverlayOptions,
@@ -1010,5 +1014,86 @@ describe("The hub browser behavior", () => {
 		state.options.globalActions?.o?.();
 		equal(state.imports, 1);
 		match(state.notices.map(([, text]) => text).join(" "), /before anything is written/);
+	});
+
+	it("shows requested egress presets with exact hosts on the review card and routes Enter vs k to approve or decline", () => {
+		const addPlan = {
+			...hubPlanFixture({ operation: "install", ref: "plugin:data-analytics", scope: "user" }),
+			egress: {
+				action: "add" as const,
+				presets: [{ preset: "pypi" as const, origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
+				kept: [],
+				packs: ["plugin:data-analytics" as const],
+			},
+		};
+		const card = plain(formatHubPlanReview(addPlan, 100).join("\n"));
+		match(card, /Network egress/);
+		match(card, /pypi \(pypi\.org:443, files\.pythonhosted\.org:443\)/);
+		match(card, /skip egress/);
+
+		const outcome = plain(
+			formatHubOutcome(
+				{
+					...hubApplyFixture(),
+					egress: {
+						status: "granted",
+						changed: [{ preset: "pypi", origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
+						notApplied: [],
+						kept: [],
+						message: "Added pypi (pypi.org:443, files.pythonhosted.org:443) to safety.egress.main.presets.",
+					},
+				},
+				100,
+			).join("\n"),
+		);
+		match(outcome, /Added pypi \(pypi\.org:443, files\.pythonhosted\.org:443\) to safety\.egress\.main\.presets/);
+
+		const decisions: Array<string | undefined> = [];
+		let capturedInput: ((data: string) => void) | undefined;
+		const captureTui = {
+			requestRender: () => {},
+			showOverlay: (component: { handleInput?: (data: string) => void }) => {
+				capturedInput = (data: string) => component.handleInput?.(data);
+				return { hide: () => {}, setHidden: () => {}, focus: () => {} };
+			},
+		} as unknown as TUI;
+
+		openHubReviewOverlay(captureTui, {
+			plan: addPlan,
+			columns: 100,
+			commit: (_plan, egress) => {
+				decisions.push(egress);
+				return hubApplyFixture();
+			},
+			retryRefresh: () => ({ status: "not-applicable", reason: "none" }),
+			onCancel: () => {},
+			onDone: () => {},
+		});
+		capturedInput?.("\r");
+
+		const removePlan = {
+			...hubPlanFixture({ operation: "remove", ref: "plugin:data-analytics", scope: "user" }),
+			egress: {
+				action: "remove" as const,
+				presets: [{ preset: "pypi" as const, origins: ["pypi.org:443", "files.pythonhosted.org:443"] }],
+				kept: [],
+				packs: ["plugin:data-analytics" as const],
+			},
+		};
+		match(plain(formatHubPlanReview(removePlan, 100).join("\n")), /keep presets/);
+		openHubReviewOverlay(captureTui, {
+			plan: removePlan,
+			columns: 100,
+			commit: (_plan, egress) => {
+				decisions.push(egress);
+				return hubApplyFixture();
+			},
+			retryRefresh: () => ({ status: "not-applicable", reason: "none" }),
+			onCancel: () => {},
+			onDone: () => {},
+		});
+		capturedInput?.("k");
+
+		deepStrictEqual(decisions, ["approve", "decline"]);
 	});
 });
