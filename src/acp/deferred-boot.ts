@@ -46,6 +46,10 @@ function engineLoadFailure(error: unknown): AcpRequestError {
 	});
 }
 
+function closedTransportError(): AcpRequestError {
+	return new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+}
+
 function canonicalDirectory(value: unknown): string {
 	if (typeof value !== "string" || !isAbsolute(value)) {
 		throw new AcpRequestError(-32602, "session cwd must be an absolute existing directory", { code: "invalid_params" });
@@ -75,8 +79,13 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 	});
 	// The deferred dispatch engine: null until ready hands over its load, then settled once that load does.
 	let engine: Promise<void> | null = null;
+	let settleEngine: { resolve(): void; reject(error: unknown): void } | null = null;
 	let startEngine: (() => void) | null = null;
 	let engineStartTimer: ReturnType<typeof setImmediate> | null = null;
+	let markClosed: (() => void) | null = null;
+	const closed = new Promise<"closed">((resolveClosed) => {
+		markClosed = () => resolveClosed("closed");
+	});
 	// Prompts held for boot or the engine, by session: a plain session/cancel answers them `cancelled` and they never run.
 	const heldPrompts = new Map<string, Set<() => void>>();
 	const cancelHeldPrompts = (params: unknown): void => {
@@ -94,6 +103,9 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		}
 		heldPrompts.clear();
 		unsubscribeCancel();
+		markClosed?.();
+		settleEngine?.reject(closedTransportError());
+		settleEngine = null;
 	};
 	transport.onClose(cancelEngineStart);
 	// Every held request races each pending stage against the same kind of promise, so they resume in arrival order.
@@ -103,12 +115,15 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		method: string,
 		params: unknown,
 	): Promise<{ result: unknown } | undefined> => {
+		if (transport.closed) throw closedTransportError();
 		if (method === ACP_SESSION_CANCEL_METHOD) cancelHeldPrompts(params);
 		const sessionId =
 			method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
 		if (sessionId === null) {
-			if (waitReady) await Promise.race([ready]);
-			if (engine !== null) await Promise.race([engine]);
+			if (waitReady && (await Promise.race([ready, closed])) === "closed") throw closedTransportError();
+			if (transport.closed) throw closedTransportError();
+			if (engine !== null && (await Promise.race([engine, closed])) === "closed") throw closedTransportError();
+			if (transport.closed) throw closedTransportError();
 			return undefined;
 		}
 		let cancel = (): void => {};
@@ -119,13 +134,16 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		held.add(cancel);
 		heldPrompts.set(sessionId, held);
 		try {
-			if (waitReady && (await Promise.race([ready, cancelled])) === "cancelled") {
-				return { result: { stopReason: "cancelled" } };
+			if (waitReady) {
+				const stage = await Promise.race([ready, cancelled, closed]);
+				if (stage === "cancelled") return { result: { stopReason: "cancelled" } };
+				if (stage === "closed" || transport.closed) throw closedTransportError();
 			}
 			if (engine === null) return undefined;
-			return (await Promise.race([engine, cancelled])) === "cancelled"
-				? { result: { stopReason: "cancelled" } }
-				: undefined;
+			const stage = await Promise.race([engine, cancelled, closed]);
+			if (stage === "cancelled") return { result: { stopReason: "cancelled" } };
+			if (stage === "closed" || transport.closed) throw closedTransportError();
+			return undefined;
 		} finally {
 			held.delete(cancel);
 			if (held.size === 0 && heldPrompts.get(sessionId) === held) heldPrompts.delete(sessionId);
@@ -169,9 +187,8 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 					transport.setRequestGate(null);
 					cancelEngineStart();
 				} else {
-					let settle: { resolve(): void; reject(error: unknown): void } | null = null;
 					engine = new Promise<void>((resolveEngine, rejectEngine) => {
-						settle = { resolve: resolveEngine, reject: rejectEngine };
+						settleEngine = { resolve: resolveEngine, reject: rejectEngine };
 					});
 					// Held and later requests observe the failure through the gate; nothing else awaits it.
 					void engine.catch(() => undefined);
@@ -182,14 +199,17 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 							() => {
 								transport.setRequestGate(null);
 								unsubscribeCancel();
-								settle?.resolve();
+								if (transport.closed) settleEngine?.reject(closedTransportError());
+								else settleEngine?.resolve();
+								settleEngine = null;
 							},
 							(error: unknown) => {
 								unsubscribeCancel();
 								if (!transport.closed) {
 									options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
 								}
-								settle?.reject(engineLoadFailure(error));
+								settleEngine?.reject(transport.closed ? closedTransportError() : engineLoadFailure(error));
+								settleEngine = null;
 							},
 						);
 					};
@@ -229,6 +249,7 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		}
 		beginBoot(root);
 		await ready;
+		if (transport.closed) return undefined;
 		try {
 			return await transport.invokeRegistered(method, params);
 		} finally {
@@ -254,12 +275,13 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
 		await ready;
+		if (transport.closed) return undefined;
 		return await transport.invokeRegistered(method, params);
 	});
 	if (transport.closed) {
 		cancelEngineStart();
 		return 0;
 	}
-	await new Promise<void>((resolveClosed) => transport.onClose(resolveClosed));
+	await closed;
 	return bootResult === null ? 0 : await bootResult;
 }

@@ -592,3 +592,95 @@ test("ACP session/cancel ends a pipelined prompt held behind session/load before
 		await acp.close();
 	}
 });
+
+test("ACP never invokes booting or held requests after transport close", async () => {
+	// Case 1: transport closes while boot is still running, with pipelined requests held at bootGate.
+	let finishBoot!: () => void;
+	const bootGate = new Promise<void>((resolve) => {
+		finishBoot = resolve;
+	});
+	const bootInput = new PassThrough();
+	const bootOutput = new PassThrough();
+	const bootTransport = createStdioServerTransport({ input: bootInput, output: bootOutput });
+	const bootInvoked: string[] = [];
+	const bootDiagnostics: string[] = [];
+	const bootDone = serveDeferredAcp({
+		transport: bootTransport,
+		handshake: createAcpHandshake({
+			session: true,
+			loadSession: true,
+			settings: false,
+			providers: false,
+			steer: false,
+			dispatch: true,
+			toolRegistry: false,
+			bus: false,
+		}),
+		launchCwd: process.cwd(),
+		diagnostic: (line) => bootDiagnostics.push(line),
+		boot: async (_cwd, ready) => {
+			await bootGate;
+			bootTransport.onRequest("session/new", () => {
+				bootInvoked.push("session/new");
+				return { sessionId: "s1" };
+			});
+			bootTransport.onRequest("session/prompt", () => {
+				bootInvoked.push("session/prompt");
+				return { stopReason: "end_turn" };
+			});
+			bootTransport.onRequest("session/set_model", () => {
+				bootInvoked.push("session/set_model");
+				return {};
+			});
+			ready(async () => {
+				bootInvoked.push("load");
+			});
+			return 0;
+		},
+	});
+	try {
+		bootInput.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } })}\n`,
+		);
+		bootInput.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: process.cwd(), mcpServers: [] } })}\n`,
+		);
+		bootInput.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [] } })}\n`,
+		);
+		bootInput.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/set_model", params: { sessionId: "s1", modelId: "m" } })}\n`,
+		);
+		await new Promise((resolve) => setImmediate(resolve));
+		bootTransport.close();
+		finishBoot();
+		await bootDone;
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		deepStrictEqual(bootInvoked, []);
+		deepStrictEqual(bootDiagnostics, []);
+	} finally {
+		finishBoot();
+		bootTransport.close();
+		await bootDone;
+	}
+
+	// Case 2: transport closes while loadDispatchEngine is in flight with held requests, and load then resolves.
+	const engine = heldLoad();
+	const duringLoad = deferredEngine(engine.load);
+	try {
+		await duringLoad.bind();
+		duringLoad.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		duringLoad.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		await new Promise((resolve) => setImmediate(resolve));
+		await duringLoad.close();
+		engine.release();
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		ok(!duringLoad.events.some((event) => event.startsWith("prompt:") || event === "set_model"));
+		deepStrictEqual(duringLoad.diagnostics, []);
+	} finally {
+		engine.release();
+		await duringLoad.close();
+	}
+});

@@ -1217,8 +1217,8 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 			answer(handlerErrorFrame(id, err, this.diagnostics));
 			return;
 		}
-		// Cancelled while it waited at the gate: it was answered -32800 and never starts.
-		if (request.cancelled) {
+		// Cancelled or closed while it waited at the gate: never starts.
+		if (request.cancelled || this.closed) {
 			answer(null);
 			return;
 		}
