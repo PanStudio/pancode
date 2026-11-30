@@ -433,7 +433,7 @@ Runs one workspace script through safe-exec, with stdout/stderr logs and a prove
 
 | Argument | Contract |
 | --- | --- |
-| `interpreter` | Required PATH name: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby`, or `octave`; paths refused. On Windows `python3` falls back to `python.exe` and then the Python Launcher (`py -3`) when no real `python3` is on `PATH`. |
+| `interpreter` | Required PATH name: `python3`, `python`, `node`, `bash`, `sh`, `Rscript`, `julia`, `perl`, `ruby`, or `octave`; paths refused. `python` and `python3` run the workspace's `.venv` interpreter first when there is one (`.venv/bin/python` or `.venv/bin/python3`, `.venv\Scripts\python.exe` on Windows), so a uv or venv project's packages are importable, and only then `PATH`. On Windows `python3` falls back to `python.exe` and then the Python Launcher (`py -3`) when no real `python3` is on `PATH`. |
 | `script` | Required regular file inside workspace; symlink escapes refused. A contained call at `default` and a call at `yolo` may name a script outside it. |
 | `args`, `interpreter_args` | Optional string arrays, max 64 items/4096 UTF-8 bytes each, no NUL. Interpreter args precede script. Omission defaults Python to `-u`; explicit `[]` suppresses it. |
 | `cwd` | Workspace-relative directory, default root; symlink escapes refused, except in a contained call at `default` or at `yolo`. |

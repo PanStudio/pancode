@@ -11,6 +11,7 @@
 - An `edit` whose `oldText` holds the heading `read` shows above a notebook cell is refused with the `cells` call that would do it, `read` says cell numbers count from 1 and the id is the safer handle, and the result names every cell the edit touched.
 - A finished notebook edit in the TUI shows its diff, not the raw `cells` argument; a failed one still shows the arguments.
 - `code_nav` `outline`, `deps` and `dependents` on a notebook point to `read`, since the code map does not index notebooks.
+- `run_script` with `python` or `python3` runs the workspace's `.venv` interpreter before the one on `PATH`, so a uv or venv project's packages import without `uv run`.
 - The `data` tool classifies a column value as a date only when it is a real calendar date, so `2024-02-30` reads as text, and checks the time and offset of a timestamp the same way.
 - The `data` tool reads CSV and JSON files in steps that hand control back between them, so reading a large file no longer holds up the terminal.
 - Inside the main-session sandbox, Jupyter, IPython and matplotlib get their own directories in the sandbox cache (`JUPYTER_CONFIG_DIR`, `IPYTHONDIR`, `MPLCONFIGDIR`), so a contained `jupyter nbconvert --execute` no longer exits 1 trying to create `~/.jupyter`, and matplotlib keeps its font cache between runs.
@@ -85,6 +86,7 @@
 - Program lookup honors `PATHEXT` and skips the Microsoft Store `python*.exe` redirects under `WindowsApps`; other App Execution Aliases there, such as `winget.exe`, still resolve. `run_script` and `pancode doctor` resolve `python3` to `python.exe` or the Python Launcher (`py -3`) when no real `python3` is on `PATH`.
 - The external editor opens a file whose path holds spaces whole, without Node's shell-argument deprecation warning, so `Alt+G` and Edit settings file work on Windows paths such as `C:\Users\First Last\...`.
 - The installer's next step reads `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts.
+- A cold launch whose first pane-host ping timed out while plugins and skills were still loading, as happens on NTFS, pings once more before running without panes.
 - The desktop launcher's icon file is named after its content hash, so the Start Menu and Explorer show a new icon after an update; a reinstall deletes the old file.
 - `install.ps1` no longer ends the console host of the shell that ran it, which made the next command in that window fail after `irm https://pancode.dev/install.ps1 | iex`.
 
