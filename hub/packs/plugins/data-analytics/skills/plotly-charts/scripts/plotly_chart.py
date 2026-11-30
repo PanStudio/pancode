@@ -153,7 +153,7 @@ def _preview_rows(frame: pd.DataFrame) -> list[dict[str, object]]:
     return rows
 
 
-def _run_fig_json_mode(args: argparse.Namespace) -> None:
+def _run_fig_json_mode(args: argparse.Namespace) -> tuple[object, dict[str, object]]:
     if not args.fig_json.exists():
         raise SystemExit(f"Figure JSON not found: {args.fig_json}")
     if args.out_html is None:
@@ -162,23 +162,16 @@ def _run_fig_json_mode(args: argparse.Namespace) -> None:
     import plotly.io as pio
 
     fig = pio.from_json(args.fig_json.read_text(encoding="utf-8"))
-    args.out_html.parent.mkdir(parents=True, exist_ok=True)
-    include_js: bool | str = True if args.include_plotlyjs == "true" else "cdn"
-    fig.write_html(str(args.out_html), include_plotlyjs=include_js)
-
-    png_status = export_static_png(fig, args.out_png) if args.out_png is not None else None
-    report = {
+    return fig, {
         "mode": "fig_json",
         "source": str(args.fig_json),
         "trace_count": len(fig.data),
         "title": fig.layout.title.text if fig.layout.title else None,
         "html_path": str(args.out_html),
-        "png": png_status,
     }
-    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
-def _build_csv_chart(args: argparse.Namespace) -> None:
+def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object]]:
     if args.csv_path is None or not args.csv_path.exists():
         raise SystemExit(f"Input CSV not found: {args.csv_path}")
     if args.out_html is None:
@@ -353,10 +346,6 @@ def _build_csv_chart(args: argparse.Namespace) -> None:
         }
 
     fig.update_layout(template="plotly_white", margin=dict(l=20, r=20, t=55, b=35))
-    args.out_html.parent.mkdir(parents=True, exist_ok=True)
-    include_js: bool | str = True if args.include_plotlyjs == "true" else "cdn"
-    fig.write_html(str(args.out_html), include_plotlyjs=include_js)
-    png_status = export_static_png(fig, args.out_png) if args.out_png is not None else None
 
     diff = None
     matches = None
@@ -364,7 +353,7 @@ def _build_csv_chart(args: argparse.Namespace) -> None:
         diff = round(plotted_total - source_total, 6)
         matches = abs(diff) <= 1e-4
 
-    report = {
+    return fig, {
         "mode": "csv",
         "meta": {
             "source": str(args.csv_path),
@@ -385,9 +374,7 @@ def _build_csv_chart(args: argparse.Namespace) -> None:
         },
         "extremes": extremes,
         "html_path": str(args.out_html),
-        "png": png_status,
     }
-    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
 def main() -> None:
@@ -397,10 +384,12 @@ def main() -> None:
         return
     if importlib.util.find_spec("plotly") is None:
         raise SystemExit("plotly is not installed in this environment (run `uv sync`).")
-    if args.fig_json is not None:
-        _run_fig_json_mode(args)
-        return
-    _build_csv_chart(args)
+    fig, report = _run_fig_json_mode(args) if args.fig_json is not None else _build_csv_chart(args)
+    args.out_html.parent.mkdir(parents=True, exist_ok=True)
+    include_js: bool | str = True if args.include_plotlyjs == "true" else "cdn"
+    fig.write_html(str(args.out_html), include_plotlyjs=include_js)  # type: ignore[attr-defined]
+    report["png"] = export_static_png(fig, args.out_png) if args.out_png is not None else None
+    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
 if __name__ == "__main__":
