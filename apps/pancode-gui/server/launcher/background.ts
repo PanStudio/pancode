@@ -73,11 +73,8 @@ function defaultDesktopPrefix(platform: string = process.platform, env: NodeJS.P
 	if (platform === "darwin") return defaultMacosApplicationsDir(env);
 	if (platform === "win32")
 		return join(
-			env.APPDATA || join(env.USERPROFILE || env.HOME || homedir(), "AppData", "Roaming"),
-			"Microsoft",
-			"Windows",
-			"Start Menu",
-			"Programs",
+			env.APPDATA || join(env.USERPROFILE || env.HOME || homedir(), "AppData/Roaming"),
+			"Microsoft/Windows/Start Menu/Programs",
 		);
 	return xdgBaseDir(env.XDG_DATA_HOME, join(homedir(), ".local/share"));
 }
@@ -130,47 +127,35 @@ async function publishOwned(
 	rewriteUnit = true,
 	platform: NodeJS.Platform = process.platform,
 ) {
-	return withPublishLock(directory, () =>
-		publishOwnedUnlocked(directory, config, files, replace, rewriteUnit, platform),
-	);
-}
-async function publishOwnedUnlocked(
-	directory: string,
-	config: BackgroundConfig,
-	files: Files,
-	replace: boolean,
-	rewriteUnit: boolean,
-	platform: NodeJS.Platform,
-) {
-	const configText = `${JSON.stringify(config, null, 2)}\n`;
-	const unit = backgroundUnit(config, directory, platform);
-	const unitName = basename(files.unitFile);
-	const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
-	try {
-		await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
-		await readBackgroundConfig(join(staging, "server.json"));
-		if (rewriteUnit) await writeFile(join(staging, unitName), unit, { flag: "wx", mode: 0o600 });
-		await writeFile(
-			join(staging, "owner.json"),
-			`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
-			{ flag: "wx", mode: 0o600 },
-		);
-		if (replace) {
-			// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
-			await rename(join(staging, "server.json"), files.config);
-			if (rewriteUnit) await rename(join(staging, unitName), files.unitFile);
-			await rename(join(staging, "owner.json"), files.manifest);
-		} else {
-			if (process.platform === "win32") {
+	return withPublishLock(directory, async () => {
+		const configText = `${JSON.stringify(config, null, 2)}\n`;
+		const unit = backgroundUnit(config, directory, platform);
+		const unitName = basename(files.unitFile);
+		const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
+		try {
+			await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
+			await readBackgroundConfig(join(staging, "server.json"));
+			if (rewriteUnit) await writeFile(join(staging, unitName), unit, { flag: "wx", mode: 0o600 });
+			await writeFile(
+				join(staging, "owner.json"),
+				`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
+				{ flag: "wx", mode: 0o600 },
+			);
+			if (replace) {
+				// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
+				await rename(join(staging, "server.json"), files.config);
+				if (rewriteUnit) await rename(join(staging, unitName), files.unitFile);
+				await rename(join(staging, "owner.json"), files.manifest);
+			} else {
 				// Windows rename refuses an existing directory even when empty; rmdir still refuses a non-empty one.
-				await rmdir(directory);
+				if (process.platform === "win32") await rmdir(directory);
+				// Rename publishes all three files together and refuses a nonempty competing directory.
+				await rename(staging, directory);
 			}
-			// Rename publishes all three files together and refuses a nonempty competing directory.
-			await rename(staging, directory);
+		} finally {
+			await rm(staging, { recursive: true, force: true });
 		}
-	} finally {
-		await rm(staging, { recursive: true, force: true });
-	}
+	});
 }
 
 const OWNER_VERSION = 2;
@@ -418,13 +403,7 @@ export async function inspectBackground(
 	const foreign = !(await sameInstallation(state.config.packageRoot, config.packageRoot));
 	const moved = !sameLaunch(state.config.launch, config.launch);
 	let status = await backgroundStatus(directory, undefined, undefined, platform);
-	const desktopMissing =
-		platform === "linux"
-			? status.desktop === "absent"
-			: platform === "darwin"
-				? status.desktop !== "installed"
-				: status.windows !== "installed";
-	const needsRepair = foreign || moved || desktopMissing || status.windows === "absent" || !status.ready;
+	const needsRepair = foreign || moved || status.desktop !== "installed" || status.windows === "absent" || !status.ready;
 	if (fix && needsRepair) {
 		await installBackground(directory, config, undefined, undefined, { handover: true, platform });
 		if (platform === "linux")
