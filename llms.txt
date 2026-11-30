@@ -10,7 +10,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on Windows (best effort) in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 22.19 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; then run `pancode` for the terminal or `pancode gui --open` for the desktop alpha.
-- Current release: v0.9.4. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.5. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -27,6 +27,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Memory and lessons](https://pancode.dev/docs/guide/proactive-memory.html): See what PanCode remembers, approve lessons, or turn memory off.
 - [Files and terminal panes](https://pancode.dev/docs/guide/panes-and-files.html): Attach files and open companion terminal panes.
 - [The desktop app](https://pancode.dev/docs/guide/gui.html): Open the desktop alpha, keep tasks in one window, and read the Session column.
+- [Data analytics with PanCode](https://pancode.dev/docs/guide/analytics.html): Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.
 - [Require project checks](https://pancode.dev/docs/guide/quality-policy.html): Choose the declared checks a change requires and inspect verification freshness.
 - [Climb a metric, compare models](https://pancode.dev/docs/guide/research-and-arena.html): Improve a measured number with verified research campaigns, and compare models blind in the arena.
 - [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html): Run one task from a script or CI job, read its exit code, and parse its JSON output.

@@ -145,6 +145,20 @@
     "url": "/docs/guide/gui.html"
   },
   {
+    "path": "guide/analytics.md",
+    "title": "Data analytics with PanCode",
+    "group": "Everyday use",
+    "excerpt": "Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.",
+    "headings": [
+      "Query tables directly",
+      "Start a project with the data-analytics pack",
+      "Ask PanCode to analyse a dataset",
+      "Follow outputs on the board",
+      "Limits"
+    ],
+    "url": "/docs/guide/analytics.html"
+  },
+  {
     "path": "guide/panstore.md",
     "title": "Keep results in PanStore",
     "group": "Store and hub",

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Yamn0WSUYzztBuAOSzl4ivQWP1am0zz+IWyfxpfTGs4=' https://www.googletagmanager.com; style-src 'self'; img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com; font-src 'self'; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Data analytics with PanCode</title><meta name="description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta name="color-scheme" content="dark light"><meta name="pancode-default-theme" content="dark"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#0e1113"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1113">
+<link rel="canonical" href="https://pancode.dev/docs/guide/analytics.html"><link rel="manifest" href="/site.webmanifest"><link rel="icon" href="/favicon.ico?v=52cb756433" sizes="16x16 32x32 48x48"><link rel="icon" href="/assets/brand/pancode-mark-small.svg?v=59a3bf7f66" type="image/svg+xml"><link rel="apple-touch-icon" href="/assets/responsive/pancode-icon-180.png?v=8cfff2e4d9" sizes="180x180"><link rel="author" href="/humans.txt">
+<link rel="preload" href="/assets/fonts/instrument-sans.woff2?v=2ee17598a9" as="font" type="font/woff2" crossorigin><link rel="preload" href="/assets/fonts/schibsted-grotesk.woff2?v=4c8b93f431" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/site.css?v=0198e33640"><link rel="stylesheet" href="/css/art.css?v=e571ac33f3"><script>// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+// Runs before first paint; explicit choices take priority over the sanctioned default.
+(() => {
+	const defaultTheme = document.querySelector('meta[name="pancode-default-theme"]')?.content ?? "dark";
+	const requested = new URLSearchParams(location.search).get("theme");
+	let saved;
+	try {
+		saved = localStorage.getItem("pancode-theme");
+	} catch {
+		/* Storage is optional. */
+	}
+	const theme = ["light", "dark"].includes(requested)
+		? requested
+		: ["light", "dark"].includes(saved)
+			? saved
+			: defaultTheme === "system"
+				? matchMedia("(prefers-color-scheme: light)").matches
+					? "light"
+					: "dark"
+				: defaultTheme === "light"
+					? "light"
+					: "dark";
+	document.documentElement.dataset.theme = theme;
+	const paper = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+	for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = paper;
+})();</script><script src="/js/analytics.js?v=729082091e" data-ga4="G-65SSCG9E0G" defer></script>
+<meta property="og:locale" content="en_US"><meta property="og:site_name" content="PanCode"><meta property="og:type" content="article"><meta property="og:url" content="https://pancode.dev/docs/guide/analytics.html"><meta property="og:title" content="Data analytics with PanCode"><meta property="og:description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta property="og:image" content="https://pancode.dev/assets/social/gui-task.png"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="PanCode"><meta property="article:published_time" content="2026-11-30T17:08:08-06:00"><meta property="article:modified_time" content="2026-11-30T17:08:08-06:00">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Data analytics with PanCode"><meta name="twitter:description" content="Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode&#39;s data tool, use the data-analytics pack, and review outputs on the board."><meta name="twitter:image" content="https://pancode.dev/assets/social/gui-task.png"><meta name="twitter:image:alt" content="PanCode">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://pancode.dev/#site","name":"PanCode","url":"https://pancode.dev/","description":"PanCode is one harness for the models and coding agents you already use. Panos, its orchestrator agent, routes work across providers, sandboxes commands, checks finished work against what ran, keeps memory and runs fleets of workers, in the terminal, in scripts and CI, in ACP editors and on the desktop (alpha). It installs on HPC login nodes without root and ships checks for numerical work.","inLanguage":"en","publisher":{"@id":"https://pancode.dev/#publisher"},"copyrightHolder":{"@id":"https://pancode.dev/#founder"},"copyrightYear":2026},{"@type":"TechArticle","@id":"https://pancode.dev/docs/guide/analytics.html#page","name":"Data analytics with PanCode","description":"Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode's data tool, use the data-analytics pack, and review outputs on the board.","url":"https://pancode.dev/docs/guide/analytics.html","isPartOf":{"@id":"https://pancode.dev/#site"},"inLanguage":"en","primaryImageOfPage":{"@type":"ImageObject","url":"https://pancode.dev/assets/social/gui-task.png","width":1200,"height":630},"datePublished":"2026-11-30T17:08:08-06:00","dateModified":"2026-11-30T17:08:08-06:00","headline":"Data analytics with PanCode","mainEntityOfPage":"https://pancode.dev/docs/guide/analytics.html","author":{"@id":"https://pancode.dev/#founder"},"publisher":{"@id":"https://pancode.dev/#publisher"},"image":["https://pancode.dev/assets/social/gui-task.png"],"about":{"@id":"https://pancode.dev/#application"},"breadcrumb":{"@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs"}},{"@type":"Organization","@id":"https://pancode.dev/#publisher","name":"PanStudio","url":"https://pancode.dev/","founder":{"@id":"https://pancode.dev/#founder"}},{"@type":"Person","@id":"https://pancode.dev/#founder","name":"Anthony Kougkas","url":"https://akougkas.io/","jobTitle":"Founder, PanStudio"},{"@type":"BreadcrumbList","@id":"https://pancode.dev/docs/guide/analytics.html#breadcrumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"PanCode","item":"https://pancode.dev/"},{"@type":"ListItem","position":2,"name":"Docs","item":"https://pancode.dev/docs.html"},{"@type":"ListItem","position":3,"name":"Data analytics with PanCode","item":"https://pancode.dev/docs/guide/analytics.html"}]}]}</script></head><body>
+<a class="skip" href="#content">Skip to content</a><section class="consent" data-consent hidden aria-label="Analytics choice">
+  <p>pancode.dev uses Google Analytics. Accept lets it set cookies to tell return visits apart; Decline keeps it cookieless. <a href="/privacy.html">Privacy</a></p>
+  <div class="consent-actions"><button class="btn btn-small" type="button" data-consent-choice="granted">Accept</button><button class="btn-small consent-decline" type="button" data-consent-choice="denied">Decline</button></div>
+</section><header class="mast">
+  <div class="mast-row page">
+    <a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a>
+    <nav class="nav" aria-label="Primary"><a href="/">Overview</a><a href="/docs.html" aria-current="page">Docs</a><a href="/learn.html">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a></nav>
+    <div class="mast-actions"><a class="source-link" href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme"><span class="theme-icon" aria-hidden="true"><svg class="theme-sun" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4.25" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2.25M12 19.25v2.25M2.5 12h2.25M19.25 12h2.25M5.28 5.28l1.6 1.6M17.12 17.12l1.6 1.6M5.28 18.72l1.6-1.6M17.12 6.88l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg><svg class="theme-moon" viewBox="0 0 24 24" focusable="false"><path d="M20 14.6A8.25 8.25 0 0 1 9.4 4a8.25 8.25 0 1 0 10.6 10.6Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg></span></button><a class="btn btn-small" href="/#start">Install</a><details class="nav-more"><summary>Menu</summary><nav aria-label="Mobile"><a href="/">Overview</a><a href="/docs.html" aria-current="page">Docs</a><a href="/learn.html">Tutorials</a><a href="/research.html">Research</a><a href="/hub.html">PanHub</a><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a><a href="/#start">Install</a></nav></details></div>
+  </div>
+</header>
+<main class="page docs-layout" id="content">
+  <aside class="docs-sidebar" aria-label="Documentation"><details class="docs-menu"><summary>Browse documentation</summary><div class="docs-menu-body"><a class="docs-home" href="/docs.html">PanCode docs</a><label class="search-label" for="doc-search">Find a guide</label><input id="doc-search" type="search" placeholder="Search topics…" aria-describedby="search-status" /><p class="search-status" id="search-status" role="status"></p><ul class="search-hits" id="search-hits"></ul><noscript><p class="caption">Browse the guides below. Search requires JavaScript.</p></noscript><div id="all-docs"><details class="doc-nav-group" open><summary>Start</summary><a href="/docs.html">Install PanCode</a>
+<a href="/docs/guide/hpc-clusters.html">Install on a cluster</a>
+<a href="/docs/guide/configuration-and-connections.html">Connect a model</a></details>
+<details class="doc-nav-group" open><summary>Everyday use</summary><a href="/docs/guide/commands-and-modes.html">Commands and shortcuts</a>
+<a href="/docs/guide/tool-usage.html">Tools and permissions</a>
+<a href="/docs/guide/sandbox-and-safety.html">Sandbox and safety</a>
+<a href="/docs/guide/context-continuity.html">Save and resume work</a>
+<a href="/docs/guide/proactive-memory.html">Memory and lessons</a>
+<a href="/docs/guide/panes-and-files.html">Files and terminal panes</a>
+<a href="/docs/guide/gui.html">The desktop app</a>
+<a href="/docs/guide/analytics.html" aria-current="page">Data analytics with PanCode</a>
+<a href="/docs/guide/quality-policy.html">Require project checks</a>
+<a href="/docs/guide/research-and-arena.html">Climb a metric, compare models</a>
+<a href="/docs/guide/exit-codes-and-output.html">Automate with pancode run</a>
+<a href="/docs/guide/semantic-context.html">Semantic context</a>
+<a href="/docs/guide/built-in-agents.html">Built-in and custom agents</a></details>
+<details class="doc-nav-group"><summary>Store and hub</summary><a href="/docs/guide/panstore.html">Keep results in PanStore</a>
+<a href="/docs/guide/panhub.html">Packs from PanHub</a></details>
+<details class="doc-nav-group"><summary>Extend PanCode</summary><a href="/docs/guide/fleet-dispatch.html">Workers and fleets</a>
+<a href="/docs/guide/plugins.html">Install plugins</a>
+<a href="/docs/guide/harness-extensions.html">Write and install extensions</a>
+<a href="/docs/guide/sdk.html">Extension API (unstable)</a>
+<a href="/docs/guide/interop.html">Editors and other agents</a></details>
+<details class="doc-nav-group"><summary>Reference</summary><a href="/docs/guide/doctor.html">Check your installation</a>
+<a href="/docs/guide/troubleshooting.html">Troubleshooting</a>
+<a href="/docs/guide/configuration-reference.html">Configuration essentials</a>
+<a href="/docs/guide/environment-variables.html">Environment essentials</a>
+<a href="/docs/guide/system-one.html">System One decision models</a>
+<a href="/docs/guide/information-flow.html">Information flow</a>
+<a href="/docs/guide/glossary.html">Glossary</a></details></div></div></details></aside>
+  <article class="doc-article"><div class="doc-toolbar"><p id="doc-path">Data analytics with PanCode</p><a id="doc-github" href="https://github.com/PanStudio/pancode/blob/d32080f3d09de1327daccecbc4d570628c7c3316/docs/guide/analytics.md">Read the full guide <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></div><div class="doc" id="doc" data-doc="guide/analytics.md"><details class="doc-toc-mobile"><summary>On this page</summary><a href="#query-tables-directly">Query tables directly</a>
+<a href="#start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</a>
+<a href="#ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</a>
+<a href="#follow-outputs-on-the-board">Follow outputs on the board</a>
+<a href="#limits">Limits</a></details><h1 id="data-analytics-with-pancode">Data analytics with PanCode</h1>
+<p>Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.</p>
+<h2 id="query-tables-directly">Query tables directly</h2>
+<p>PanCode&#39;s built-in <code>data</code> tool profiles, filters and aggregates CSV, TSV, <code>.xlsx</code> and Parquet files without loading them whole or running Python. <code>inspect</code> reads schemas and workbook sheets. <code>stats</code> profiles columns, counts rows matching <code>where</code>, and runs <code>group_by</code> aggregates (<code>count</code>, <code>count_distinct</code>, <code>sum</code>, <code>mean</code>, <code>min</code>, <code>max</code>, and <code>A*B</code> products) with a reconciled grand <code>total</code>.</p>
+<p>Sums, means and standard deviations use exact decimal arithmetic, including Parquet <code>DECIMAL</code> columns. Missing-value sentinels (such as <code>NA</code>, <code>N/A</code>, <code>null</code>, <code>None</code>, <code>-</code> and <code>.xlsx</code> error cells) are counted apart from empty cells. Ambiguous day/month date columns are flagged in profiles and refused by <code>where</code> or <code>min</code>/<code>max</code> until <code>date_format</code> is given. See <a href="/docs/guide/tool-usage.html">Tools and permissions</a> for every operator and format.</p>
+<h2 id="start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</h2>
+<div class="code-block"><p class="code-label eyebrow">Shell</p><pre tabindex="0" aria-label="Code example 1"><code class="language-sh">mkdir my-analysis
+cd my-analysis
+pancode hub install plugin:data-analytics --project
+pancode</code></pre></div>
+<p><code>plugin:data-analytics</code> (0.2.0) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (<code>data-analyst</code>, <code>dashboard-builder</code>, <code>dashboard-reviewer</code> and <code>data-quality</code>), and local DuckDB and Excel MCP servers via <code>uvx</code>.</p>
+<p>Ask PanCode to start an analysis project in the folder. The <code>analysis-project</code> skill copies a pinned <code>uv</code> project (<code>pyproject.toml</code>, <code>uv.lock</code>, <code>.python-version</code> for Python 3.12), a <code>PANCODE.md</code> handbook and an empty <code>data/</code> directory, running <code>uv sync</code> only when you approve.</p>
+<h2 id="ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</h2>
+<blockquote>
+<p>Profile <code>data/orders.csv</code>, check the grain, and reconcile sales and order counts by region against the grand total.</p>
+</blockquote>
+<p>The pack&#39;s skills and agents query tables with the <code>data</code> tool first, then use pandas, Plotly and Streamlit through <code>uv run</code> for joins, models, figures, notebooks and dashboards. To reply in another language while keeping code, file names and column names as written, set <code>chat.replyLanguage</code> in <a href="/docs/guide/configuration-and-connections.html">Settings</a>.</p>
+<h2 id="follow-outputs-on-the-board">Follow outputs on the board</h2>
+<p>Press <code>Alt+K</code> or run <code>/board</code> in a terminal with panes to open the board dock (or <code>/view board</code> without panes, and the Board drill-in in <a href="/docs/guide/gui.html">the desktop app</a>). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.</p>
+<p>In VS Code, Cursor, Windsurf and VSCodium integrated terminals, PanCode stays in the plain terminal by default. Enabling <code>terminal.integrated.enableImages</code> with the WebGL renderer draws figures inline, and pressing <code>o</code> in <code>/view</code> opens an artifact in the running editor window.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li><code>data</code> passes stream up to <code>max_bytes</code> (default 256 MiB) or 60 s; check <code>complete: true</code> before treating results as whole-table totals.</li>
+<li><code>select</code> with <code>where</code> stops early at <code>limit</code> with <code>rowsMatched: null</code>; use <code>stats</code> with <code>aggregates: [&quot;count&quot;]</code> for exact counts.</li>
+<li>Distinct counts are exact up to 100,000 per column or group (then a flagged HyperLogLog estimate), and <code>group_by</code> caps at 100,000 groups.</li>
+<li>Running <code>uv sync</code> and the first <code>uvx</code> launch of the DuckDB or Excel server need network access and <code>uv</code> on <code>PATH</code>; the pack declares the <code>pypi</code> egress preset, which user installs review before adding to <code>safety.egress.main.presets</code> and project installs never apply to user settings.</li>
+<li>Session board recording starts once the board opens in a session; analysis scripts writing to <code>PANCODE_BOARD_FACTS</code> record facts either way.</li>
+</ul>
+</div><div class="doc-end"><span>Updated <time datetime="2026-11-30T17:08:08-06:00">November 30, 2026</time></span><a id="doc-snapshot-source" href="https://github.com/PanStudio/pancode/tree/d32080f3d09de1327daccecbc4d570628c7c3316" data-source-version="0.9.5" data-source-ref="d32080f3d09de1327daccecbc4d570628c7c3316" data-source-commit="d32080f3d09de1327daccecbc4d570628c7c3316">Guide to v0.9.5</a><a href="https://github.com/PanStudio/pancode/issues">Suggest an improvement <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></div></article>
+  <aside class="docs-toc" aria-label="On this page"><h2>On this page</h2><a href="#query-tables-directly">Query tables directly</a>
+<a href="#start-a-project-with-the-data-analytics-pack">Start a project with the data-analytics pack</a>
+<a href="#ask-pancode-to-analyse-a-dataset">Ask PanCode to analyse a dataset</a>
+<a href="#follow-outputs-on-the-board">Follow outputs on the board</a>
+<a href="#limits">Limits</a></aside>
+</main><footer class="colophon page">
+  <div class="footer-top"><a class="brand" href="/" aria-label="PanCode home"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="4 4 56 56" aria-hidden="true" focusable="false"><path class="mark-left" d="M6.04 10.72L30.45 60L18 60A14 14 0 0 1 4 46L4 18A14 14 0 0 1 6.04 10.72Z"/><path class="mark-top" d="M18 4L46 4A14 14 0 0 1 54.34 6.76L46.55 22.5L17.45 22.5L9.66 6.76A14 14 0 0 1 18 4Z"/><path class="mark-right" d="M33.55 60L57.96 10.72A14 14 0 0 1 60 18L60 46A14 14 0 0 1 46 60L33.55 60Z"/><path class="mark-point" d="M19.93 27.5L44.07 27.5L32 51.87L19.93 27.5Z"/></svg><span class="brand-name"><span class="brand-pan">Pan</span><span class="brand-code">Code</span></span></a><p>One harness for your models and agents.</p></div>
+  <nav class="footer-links" aria-label="Footer">
+    <div><p class="eyebrow">Start</p><ul><li><a href="/#start">Install</a></li><li><a href="/tutorials/first-session.html">Your first session</a></li><li><a href="/docs.html">Docs</a></li></ul></div>
+    <div><p class="eyebrow">Learn</p><ul><li><a href="/learn.html">Tutorials</a></li><li><a href="/learn.html#path-agents">Coding agents</a></li><li><a href="/learn.html#path-hpc">Science and HPC</a></li><li><a href="/learn.html#path-local">Local models</a></li></ul></div>
+    <div><p class="eyebrow">Build</p><ul><li><a href="/hub.html">PanHub</a></li><li><a href="/research.html">Research</a></li><li><a href="https://github.com/PanStudio/pancode">GitHub <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li></ul></div>
+    <div><p class="eyebrow">Project</p><ul><li><a href="https://github.com/PanStudio/pancode/blob/main/LICENSE">PanCode License 1.0 <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/blob/main/NOTICE">Notices <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="https://github.com/PanStudio/pancode/issues">Feedback <span class="arrow arrow-diagonal" aria-hidden="true">↗</span></a></li><li><a href="/privacy.html">Privacy</a></li></ul></div>
+  </nav>
+  <div class="footer-bottom"><p>PanCode by PanStudio</p><p>Copyright 2026 Anthony Kougkas</p></div>
+</footer><script src="/js/site.js?v=5062607fac" defer></script><script src="/js/docs.js?v=322a6ce8d1" defer></script>
+</body></html>
