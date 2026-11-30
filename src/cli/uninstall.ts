@@ -413,34 +413,7 @@ async function stopPaneHost(socketPath: string): Promise<boolean> {
 
 const PATH_BLOCK_MARK = "# added by pancode install.sh";
 
-function candidateBinDirs(binDir: string): string[] {
-	return [...new Set([binDir, realPathOf(binDir)])];
-}
-
-function samePathValue(left: string, right: string, windows = process.platform === "win32"): boolean {
-	const norm = (value: string) => {
-		const trimmed = value.replace(/[\\/]+$/u, "") || value;
-		return windows ? trimmed.toLowerCase().replaceAll("/", "\\") : trimmed;
-	};
-	return norm(left) === norm(right);
-}
-
-function windowsPathRemovalScript(entry: string): string {
-	const quoted = `'${entry.replaceAll("'", "''")}'`;
-	return (
-		"$ErrorActionPreference='Stop'; " +
-		`$target=${quoted}.Trim().TrimEnd('\\'); ` +
-		"$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); " +
-		"if ($key -and ($key.GetValueNames() -contains 'Path')) { " +
-		"try { " +
-		"$raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); " +
-		"$kind=$key.GetValueKind('Path'); " +
-		"$parts=@($raw -split ';' | Where-Object { $_.Trim().TrimEnd('\\') -ine $target }); " +
-		"$next=$parts -join ';'; " +
-		"if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } " +
-		"} finally { $key.Dispose() } }"
-	);
-}
+const candidateBinDirs = (binDir: string): string[] => [...new Set([binDir, realPathOf(binDir)])];
 
 /**
  * The 0-based index of the mark line of the block `install.sh`
@@ -490,11 +463,10 @@ function removePathBlock(file: string, binDir: string): boolean {
 
 /** What else lives in the launcher's directory, the installation's own launcher files aside. */
 function otherBinEntries(binDir: string, owned: ReadonlyArray<string>): string[] {
-	const names = new Set(
-		owned.map((file) => (process.platform === "win32" ? basename(file).toLowerCase() : basename(file))),
-	);
+	const fold = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+	const names = new Set(owned.map((file) => fold(basename(file))));
 	try {
-		return readdirSync(binDir).filter((name) => !names.has(process.platform === "win32" ? name.toLowerCase() : name));
+		return readdirSync(binDir).filter((name) => !names.has(fold(name)));
 	} catch {
 		return [];
 	}
@@ -847,20 +819,20 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 	const removePathBlocks = !args.keepBinary && launcher.kind !== "keep" && !binShared;
 	const pathBlockKept =
 		args.keepBinary || launcher.kind === "keep" ? "kept with the launcher" : sharedBinReason(linkPath);
+	const normWin = (value: string) => (value.replace(/[\\/]+$/u, "") || value).toLowerCase().replaceAll("/", "\\");
 	const windowsPathEntry =
 		process.platform === "win32" &&
 		installerRecord?.pathAdded === true &&
 		installerRecord.pathEntry &&
-		samePathValue(installerRecord.pathEntry, dirname(installerRecord.launcher), true)
+		normWin(installerRecord.pathEntry) === normWin(dirname(installerRecord.launcher))
 			? installerRecord.pathEntry
 			: null;
-	const removeWindowsPath = windowsPathEntry !== null && !args.keepBinary && launcher.kind !== "keep" && !binShared;
 	if (windowsPathEntry !== null)
 		items.push({
 			label: "User PATH",
 			path: windowsPathEntry,
-			status: removeWindowsPath ? "remove" : "skip",
-			detail: removeWindowsPath ? "the user PATH entry install.ps1 added" : pathBlockKept,
+			status: removePathBlocks ? "remove" : "skip",
+			detail: removePathBlocks ? "the user PATH entry install.ps1 added" : pathBlockKept,
 		});
 	for (const { file, lines, block } of shellEdits) {
 		if (block)
@@ -899,7 +871,6 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 		keepGuiState,
 		removePathBlocks,
 		windowsPathEntry,
-		removeWindowsPath,
 	};
 }
 
@@ -988,7 +959,6 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		keepGuiState,
 		removePathBlocks,
 		windowsPathEntry,
-		removeWindowsPath,
 	} = planUninstall(args, dirs, installation, web);
 
 	presenter.listItems("The following will be removed", items);
@@ -1156,14 +1126,13 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 			} else if (removesRuntime) keptToRerun.push(installerRecord.root);
 		}
 
-		const sharedNow =
-			(removePathBlocks || removeWindowsPath) &&
-			otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
-		if (windowsPathEntry !== null && removeWindowsPath) {
+		const sharedNow = removePathBlocks && otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
+		if (windowsPathEntry !== null && removePathBlocks) {
 			if (sharedNow) {
 				stayed.add(`User PATH|${windowsPathEntry}`);
 				kept.push(`User PATH: ${shortenPath(windowsPathEntry)} (${sharedBinReason(linkPath)})`);
 			} else if (keptToRerun.length === 0 && failures.length === 0) {
+				const script = `$ErrorActionPreference='Stop'; $target='${windowsPathEntry.replaceAll("'", "''")}'.Trim().TrimEnd('\\'); $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if ($key -and ($key.GetValueNames() -contains 'Path')) { try { $raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind=$key.GetValueKind('Path'); $parts=@($raw -split ';' | Where-Object { $_.Trim().TrimEnd('\\') -ine $target }); $next=$parts -join ';'; if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } } finally { $key.Dispose() } }`;
 				const result = await runCommandVector(
 					"powershell.exe",
 					[
@@ -1172,7 +1141,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 						"-ExecutionPolicy",
 						"Bypass",
 						"-EncodedCommand",
-						Buffer.from(windowsPathRemovalScript(windowsPathEntry), "utf16le").toString("base64"),
+						Buffer.from(script, "utf16le").toString("base64"),
 					],
 					{ timeoutMs: 30_000 },
 				);
