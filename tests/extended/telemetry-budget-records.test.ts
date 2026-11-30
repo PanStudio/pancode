@@ -16,28 +16,42 @@ import {
 	budgetRemainingText,
 	describeBudgetBlock,
 	readBudgetBlock,
+	routeCarriesSpendCeiling,
+	sessionCeilingReached,
 } from "../../src/domains/scheduling/budget.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
+
+function schedulingFixture(
+	settings: typeof DEFAULT_SETTINGS,
+	spend: () => { usd: number; estimated: boolean; unpriced: boolean; ref: null },
+	onChange: ConfigContract["onChange"] = () => () => {},
+) {
+	const config = { get: () => settings, onChange } as unknown as ConfigContract;
+	const telemetryContract = { sessionSpend: spend, settledSessionSpend: async () => spend() };
+	const bus = createTelemetryHub();
+	return {
+		bus,
+		...createSchedulingBundle({
+			bus,
+			getContract: (<T>(name: string) =>
+				(name === "config" ? config : name === "telemetry" ? telemetryContract : undefined) as T | undefined) as never,
+		}),
+	};
+}
 
 it("a held paid request journals one crossing per ceiling and its hold, with the raise that released it (#424)", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.limits.sessionCostUsd = 1;
 	const listeners: Array<(payload: ConfigChangePayload) => void> = [];
-	const config = {
-		get: () => settings,
-		onChange: (_kind: string, listener: (payload: ConfigChangePayload) => void) => {
-			listeners.push(listener);
+	const spent = { usd: 1.25, estimated: false, unpriced: false, ref: null };
+	const { bus, contract, extension } = schedulingFixture(
+		settings,
+		() => spent,
+		(_kind, listener) => {
+			listeners.push(listener as (payload: ConfigChangePayload) => void);
 			return () => {};
 		},
-	} as unknown as ConfigContract;
-	const spent = { usd: 1.25, estimated: false, unpriced: false, ref: null };
-	const telemetryContract = { sessionSpend: () => spent, settledSessionSpend: async () => spent };
-	const bus = createTelemetryHub();
-	const { contract, extension } = createSchedulingBundle({
-		bus,
-		getContract: (<T>(name: string) =>
-			(name === "config" ? config : name === "telemetry" ? telemetryContract : undefined) as T | undefined) as never,
-	});
+	);
 	const records: PendingTelemetry[] = [];
 	const release = registerTelemetrySink("budget-session", { enqueue: (record) => Boolean(records.push(record)) });
 	const telemetry = {
@@ -99,20 +113,13 @@ it("a held paid request journals one crossing per ceiling and its hold, with the
 it("a ceiling stop names estimated or partly unpriced spend as it was priced, and an older stop as before (#434 §6.3)", async () => {
 	const settings = structuredClone(DEFAULT_SETTINGS);
 	settings.safety.limits.sessionCostUsd = 1;
-	const config = { get: () => settings, onChange: () => () => {} } as unknown as ConfigContract;
-	const summary = { knownUsd: 1.25, hasEstimated: true, hasUnknown: false, allKnownFree: false, calls: 3 };
-	const spend = () => ({
+	const summary = { knownUsd: 1.25, hasEstimated: true, hasUnknown: false };
+	const { contract, extension } = schedulingFixture(settings, () => ({
 		usd: summary.knownUsd,
 		estimated: summary.hasEstimated,
 		unpriced: summary.hasUnknown,
 		ref: null,
-	});
-	const telemetryContract = { sessionSpend: spend, settledSessionSpend: async () => spend() };
-	const { contract, extension } = createSchedulingBundle({
-		bus: createTelemetryHub(),
-		getContract: (<T>(name: string) =>
-			(name === "config" ? config : name === "telemetry" ? telemetryContract : undefined) as T | undefined) as never,
-	});
+	}));
 	const records: PendingTelemetry[] = [];
 	const release = registerTelemetrySink("priced-session", { enqueue: (record) => Boolean(records.push(record)) });
 	const telemetry = {
@@ -163,4 +170,135 @@ it("the session budget a spend leaves carries the spend's estimate, and an unpri
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: true, unpriced: false }), "~$3.75 est");
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: false, unpriced: true }), "at most $3.75");
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: true, unpriced: true }), "at most ~$3.75 est");
+});
+
+it("subscription-funded routes carry no USD spend ceiling while pay-per-token routes still enforce it", async () => {
+	for (const runtime of ["anthropic-max", "claude-sdk", "claude-code", "openai-codex", "codex-cli", "copilot-sdk"]) {
+		strictEqual(routeCarriesSpendCeiling({ runtime, pricedBy: "catalog" }), false, runtime);
+		strictEqual(sessionCeilingReached(50, 5, { runtime, pricedBy: "catalog" }), false, runtime);
+	}
+	const monthlyPool = {
+		status: "declared" as const,
+		poolId: "seat",
+		pool: { scheme: "declared" as const, fee: { amount: 20, currency: "USD", period: "month" as const } },
+	};
+	const compat = { id: "openai-compat", tier: "protocol", auth: "api-key" } as const;
+	const ceilingCases: ReadonlyArray<[string, Parameters<typeof routeCarriesSpendCeiling>[0], boolean]> = [
+		["declared monthly pool", { runtime: compat, funding: monthlyPool }, false],
+		// Unverified detected pools and explicit unknown resolutions must not bypass the spend ceiling.
+		[
+			"unverified detected pool",
+			{
+				runtime: compat,
+				definitions: { oauth: { scheme: "detected" } },
+				binding: {
+					pool: "oauth",
+					detection: { signal: "oauth-login", loginStamp: "a".repeat(64), verifiedAt: "2026-11-30T00:00:00.000Z" },
+				},
+			},
+			true,
+		],
+		[
+			"explicit unknown resolution",
+			{
+				runtime: compat,
+				funding: { status: "unknown", reason: "login-changed" },
+				definitions: { pro: monthlyPool.pool },
+				binding: { pool: "pro" },
+			},
+			true,
+		],
+		[
+			"pay-per-token catalog",
+			{ runtime: { id: "anthropic", tier: "cloud", auth: "api-key" }, pricedBy: "catalog" },
+			true,
+		],
+		[
+			"provider-reported call cost",
+			{ runtime: { id: "openrouter", tier: "cloud", auth: "api-key" }, pricedBy: "none", reportsCallCost: true },
+			true,
+		],
+	];
+	for (const [label, route, expected] of ceilingCases) strictEqual(routeCarriesSpendCeiling(route), expected, label);
+
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.limits.sessionCostUsd = 1;
+	settings.funding = { pro: monthlyPool.pool };
+	settings.connections = [
+		{ id: "codex-seat", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
+		{ id: "declared-seat", runtime: "openai-compat", url: "http://127.0.0.1:4000", funding: { pool: "pro" } },
+		{ id: "api-paid", runtime: "anthropic", defaultModel: "claude-sonnet-5-5" },
+	];
+	settings.chat.connection = "codex-seat";
+	const spent = { usd: 25, estimated: false, unpriced: false, ref: null };
+	const { bus, contract, extension } = schedulingFixture(settings, () => spent);
+	const mainTelemetry = {
+		sessionId: "sub-session",
+		agent: { role: "main" as const, id: "sub-session" },
+		callId: "cal_sub",
+		attemptId: "att_sub",
+	};
+	const expectRefused = async (role: "main" | "compaction" = "main") => {
+		let refused: unknown;
+		await contract
+			.admitPaidRequest?.({ waitForRaise: false, telemetry: { ...mainTelemetry, agent: { role, id: "sub-session" } } })
+			.catch((err) => {
+				refused = err;
+			});
+		ok(refused instanceof Error && refused.message.includes("safety.limits.sessionCostUsd"));
+	};
+	try {
+		await extension.start?.();
+		let blocked = 0;
+		await contract.admitPaidRequest?.({
+			waitForRaise: false,
+			telemetry: mainTelemetry,
+			onBlocked: () => {
+				blocked += 1;
+			},
+		});
+		strictEqual(blocked, 0);
+		const pre = contract.preflight({ runtime: "openai-codex", pricedBy: "catalog" });
+		strictEqual(pre.verdict, "under");
+		strictEqual(pre.ceilingUsd, 0);
+
+		settings.chat.connection = "declared-seat";
+		await contract.admitPaidRequest?.({ waitForRaise: false, telemetry: mainTelemetry });
+
+		// Compaction overriding chat onto a paid connection still enforces the spend ceiling.
+		settings.chat.connection = "codex-seat";
+		settings.context.compaction.model = "api-paid/claude-sonnet-5-5";
+		await expectRefused("compaction");
+		delete settings.context.compaction.model;
+
+		// Enqueuing a subscription worker run emits no spurious budget alert, while a paid worker run still does.
+		const alerts: BudgetAlertPayload[] = [];
+		const offAlert = bus.subscribe("budget.alerted", (alert) => {
+			alerts.push(alert);
+		});
+		const runBase = { agentId: "coder", requestOrigin: "user", wireModelId: "m", runtimeKind: "http" };
+		try {
+			bus.emit("run.enqueued", {
+				...runBase,
+				runId: "run_sub",
+				connectionId: "codex-seat",
+				runtimeId: "openai-codex",
+			} as never);
+			strictEqual(alerts.length, 0);
+			bus.emit("run.enqueued", {
+				...runBase,
+				runId: "run_paid",
+				connectionId: "api-paid",
+				runtimeId: "anthropic",
+			} as never);
+			strictEqual(alerts.length, 1);
+		} finally {
+			offAlert();
+		}
+
+		settings.chat.connection = "api-paid";
+		await expectRefused();
+	} finally {
+		await extension.stop?.();
+	}
 });

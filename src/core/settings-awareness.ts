@@ -61,7 +61,7 @@ export function settingsAwareness(
 		.filter(({ control, score }) => (area ? settingsAreaForPath(control.path) === area : terms.length === 0 || score > 0))
 		.sort((a, b) => (area ? a.index - b.index : b.score - a.score || a.index - b.index))
 		.map(({ control }) => control);
-	const route = (value: PancodeSettings["fleet"]["default"]) => ({
+	const route = (value: PancodeSettings["fleet"]["profiles"][string]) => ({
 		connection: value.connection ?? null,
 		model: value.model ?? null,
 		thinkingLevel: value.thinkingLevel,

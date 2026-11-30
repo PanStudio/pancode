@@ -55,6 +55,60 @@ export function isInstitutionalPool(pool: FundingPool): boolean {
 	return pool.payer === "sponsor" || pool.payer === "employer";
 }
 
+const SUBSCRIPTION_RUNTIME_IDS: ReadonlySet<string> = new Set([
+	"anthropic-max",
+	"claude-code",
+	"claude-sdk",
+	"openai-codex",
+	"codex-cli",
+	"copilot-sdk",
+]);
+
+export type SubscriptionRuntimeHint =
+	| string
+	| { id?: string | undefined; tier?: string | undefined; auth?: string | undefined }
+	| null
+	| undefined;
+
+/** True when a runtime is backed by a subscription seat or OAuth plan rather than per-token billing. */
+export function isSubscriptionRuntime(runtime: SubscriptionRuntimeHint): boolean {
+	if (!runtime) return false;
+	if (typeof runtime === "string") return SUBSCRIPTION_RUNTIME_IDS.has(runtime);
+	return (
+		(runtime.id !== undefined && SUBSCRIPTION_RUNTIME_IDS.has(runtime.id)) ||
+		runtime.tier === "subscription" ||
+		runtime.auth === "claude-cli" ||
+		runtime.auth === "oauth"
+	);
+}
+
+export interface RouteFundingFacts {
+	runtime?: SubscriptionRuntimeHint;
+	funding?: FundingResolution | null;
+	definitions?: Readonly<FundingDefinitions>;
+	binding?: FundingBinding | undefined;
+}
+
+function resolvedRouteFunding(route: RouteFundingFacts): FundingResolution | null {
+	if (route.funding !== undefined) return route.funding;
+	return route.definitions !== undefined ? resolveFundingBinding(route.definitions, route.binding, undefined) : null;
+}
+
+/** True when a route carries a verified local funding pool. */
+export function isLocalFundedRoute(route: RouteFundingFacts): boolean {
+	const resolved = resolvedRouteFunding(route);
+	return resolved !== null && resolved.status !== "unknown" && resolved.pool.local !== undefined;
+}
+
+/** True when a route is subscription-funded by runtime or by a verified OAuth or recurring-fee funding pool. */
+export function isSubscriptionFundedRoute(route: RouteFundingFacts): boolean {
+	if (isSubscriptionRuntime(route.runtime)) return true;
+	const resolved = resolvedRouteFunding(route);
+	if (resolved === null || resolved.status === "unknown") return false;
+	if (resolved.status === "detected" && resolved.detection.signal === "oauth-login") return true;
+	return resolved.pool.fee !== undefined && resolved.pool.fee.period !== "one-time";
+}
+
 /** Only derived from route metadata and a non-secret credential revision, never a key or provider account number. */
 export function makeFundingObservation(
 	signal: FundingSignal,

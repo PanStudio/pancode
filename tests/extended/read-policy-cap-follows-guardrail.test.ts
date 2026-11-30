@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { configureGuardrails, GUARDRAIL_DEFAULTS, resolveGuardrail } from "../../src/core/guardrails.js";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import {
+	configureGuardrails,
+	GUARDRAIL_DEFAULTS,
+	guardrailValuesFromSettings,
+	resolveGuardrail,
+} from "../../src/core/guardrails.js";
+import { DEFAULT_RETRY_SETTINGS } from "../../src/domains/session/retry.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { OBSERVATION_POLICY_SLACK_BYTES } from "../../src/tools/observation.js";
@@ -70,5 +77,12 @@ describe("the read tool's policy cap follows the installed read guardrail", () =
 			configureGuardrails(undefined);
 		}
 		strictEqual(resolveGuardrail("maxDispatchRuns"), GUARDRAIL_DEFAULTS.maxDispatchRuns);
+	});
+
+	it("derives guardrail and retry defaults directly from DEFAULT_SETTINGS", () => {
+		deepStrictEqual(GUARDRAIL_DEFAULTS, guardrailValuesFromSettings(DEFAULT_SETTINGS));
+		strictEqual(GUARDRAIL_DEFAULTS.workerToolCallCap, 300);
+		strictEqual(GUARDRAIL_DEFAULTS.internalDispatchTimeoutMs, 45 * 60 * 1000);
+		deepStrictEqual(DEFAULT_RETRY_SETTINGS, DEFAULT_SETTINGS.chat.retry);
 	});
 });

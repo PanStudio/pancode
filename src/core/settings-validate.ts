@@ -491,9 +491,6 @@ function validateFleet(issues: Issues, value: unknown, settings: PancodeSettings
 				rawFleet.default,
 				settings.fleet.default,
 				settings.connections,
-				{
-					nodeIds: fleetNodeIds,
-				},
 			);
 		}
 		if ("profiles" in rawFleet) {

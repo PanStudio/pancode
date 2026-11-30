@@ -566,6 +566,14 @@ describe("memory guardian gate", () => {
 			endpoint: { occupied: 0, admissionLimit: 1, prefillTokensPerSecond: null, generationTokensPerSecond: null },
 		};
 		const measured = { occupied: 0, admissionLimit: 1, prefillTokensPerSecond: 1_000 };
+		const overShare = {
+			share: 0.15,
+			automatic: true,
+			automaticCalls: 5,
+			sideOutputTokens: 5000,
+			mainOutputTokens: 1000,
+			premium: null,
+		};
 		const haiku = {
 			...metered,
 			...resolveEffectivePricing({ id: "api", runtime: "anthropic" }, anthropic, "claude-haiku-5-5"),
@@ -663,6 +671,57 @@ describe("memory guardian gate", () => {
 				"copilot-sdk keeps v085 unpriced admission on an all-unlimited seat",
 				{ route: copilot, quota: copilotAllUnlimited },
 				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
+			],
+			[
+				"copilot-sdk ignores catalog rates and cost ceiling",
+				{
+					route: { ...copilot, pricedBy: "catalog", rates: { input: 3, output: 15 } },
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					quota: null,
+				},
+				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
+			],
+			[
+				"declared recurring subscription pool ignores cost ceiling and sideShare",
+				{
+					route: {
+						...metered,
+						funding: {
+							status: "declared",
+							poolId: "seat",
+							pool: { scheme: "declared", fee: { amount: 20, currency: "USD", period: "month" } },
+						},
+					},
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					sideShare: overShare,
+				},
+				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
+			],
+			[
+				"declared local funding pool classifies as local and ignores cost ceiling and sideShare",
+				{
+					route: {
+						...metered,
+						funding: {
+							status: "declared",
+							poolId: "rig",
+							pool: { scheme: "declared", local: { activeWatts: 300 } },
+						},
+					},
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					sideShare: overShare,
+				},
+				{ admit: true, kind: "local", timeoutMs: 60_000 },
+			],
+			[
+				"subscription quota route ignores sideShare governor",
+				{ route: quota, quota: window(10), sideShare: overShare },
+				{ admit: true, kind: "quota", timeoutMs: 60_000 },
+			],
+			[
+				"pay-per-token metered route enforces sideShare governor",
+				{ route: metered, sideShare: overShare },
+				{ admit: false, kind: "metered", reason: "side_share" },
 			],
 		];
 		for (const [label, facts, expected] of cases) {

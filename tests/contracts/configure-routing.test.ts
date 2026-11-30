@@ -6,71 +6,92 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { parse, stringify } from "yaml";
+import { preferredModelFor } from "../../src/cli/configure-connection.js";
 import { assignConnection } from "../../src/cli/configure-routing.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
+async function setupConfig(t: TestContext, prefix: string, doc?: Record<string, unknown>): Promise<string> {
+	const home = await isolatePancodeEnv(prefix);
+	t.after(() => home.restore());
+	registerBuiltinRuntimes(getRuntimeRegistry());
+	const file = join(home.dir, "config/settings.yaml");
+	if (doc !== undefined) {
+		mkdirSync(join(home.dir, "config"), { recursive: true });
+		writeFileSync(file, stringify(doc));
+	}
+	return file;
+}
+
+async function startModelsServer(
+	t: TestContext,
+	modelsByPath: Readonly<Record<string, readonly string[]>>,
+	requests?: string[],
+): Promise<string> {
+	const server = createServer((request, response) => {
+		requests?.push(`${request.method} ${request.url}`);
+		response.setHeader("content-type", "application/json");
+		const ids = request.url ? modelsByPath[request.url] : undefined;
+		if (ids) {
+			response.end(JSON.stringify({ data: ids.map((id) => ({ id })) }));
+			return;
+		}
+		response.statusCode = 404;
+		response.end("{}");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(async () => {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	});
+	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+function makeIo(
+	choose: Parameters<typeof assignConnection>[0]["rl"]["choose"],
+	overrides?: Partial<Pick<Parameters<typeof assignConnection>[0], "ok" | "warn">>,
+): Parameters<typeof assignConnection>[0] {
+	return {
+		rl: { choose },
+		out: new PassThrough(),
+		ok: overrides?.ok ?? (() => {}),
+		warn:
+			overrides?.warn ??
+			((message) => {
+				assert.fail(message);
+			}),
+	};
+}
+
 for (const role of ["chat", "fleet", "memory"] as const) {
 	test(`${role} selects the chosen connection's live models and preserves default inheritance`, async (t) => {
-		const home = await isolatePancodeEnv(`pancode-configure-${role}-`);
-		t.after(() => home.restore());
-		registerBuiltinRuntimes(getRuntimeRegistry());
 		const requests: string[] = [];
-		const server = createServer((request, response) => {
-			requests.push(`${request.method} ${request.url}`);
-			response.setHeader("content-type", "application/json");
-			if (request.url === "/chosen/v1/models")
-				response.end(JSON.stringify({ data: [{ id: "chosen-default" }, { id: "chosen-other" }] }));
-			else {
-				response.statusCode = 404;
-				response.end("{}");
-			}
+		const url = await startModelsServer(t, { "/chosen/v1/models": ["chosen-default", "chosen-other"] }, requests);
+		const file = await setupConfig(t, `pancode-configure-${role}-`, {
+			version: 2,
+			connections: [
+				{ id: "previous", runtime: "openai-compat", url: `${url}/previous`, defaultModel: "previous-model" },
+				{ id: "chosen", runtime: "openai-compat", url: `${url}/chosen`, defaultModel: "chosen-default" },
+			],
+			chat: { connection: "previous", model: "previous-model" },
 		});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		t.after(async () => {
-			server.closeAllConnections();
-			await new Promise<void>((resolve) => server.close(() => resolve()));
-		});
-		const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-		const file = join(home.dir, "config/settings.yaml");
-		mkdirSync(join(home.dir, "config"), { recursive: true });
-		writeFileSync(
-			file,
-			stringify({
-				version: 2,
-				connections: [
-					{ id: "previous", runtime: "openai-compat", url: `${url}/previous`, defaultModel: "previous-model" },
-					{ id: "chosen", runtime: "openai-compat", url: `${url}/chosen`, defaultModel: "chosen-default" },
-				],
-				chat: { connection: "previous", model: "previous-model" },
-			}),
-		);
 		let inherit = false;
 		const prompts: string[] = [];
-		const io = {
-			rl: {
-				async choose(label: string, choices: readonly string[]) {
-					prompts.push(label);
-					if (label.endsWith("connection")) {
-						const choice = choices.find((value) => value.startsWith("chosen ·"));
-						assert.ok(choice);
-						return choice;
-					}
-					assert.equal(label, `${role === "memory" ? "Proactive memory" : role === "chat" ? "Chat" : "Fleet"} model`);
-					assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
-					return inherit ? "Use connection default · chosen-default" : "chosen-other";
-				},
-			},
-			out: new PassThrough(),
-			ok() {},
-			warn(message: string) {
-				assert.fail(message);
-			},
-		};
+		const io = makeIo(async (label, choices) => {
+			prompts.push(label);
+			if (label.endsWith("connection")) {
+				const choice = choices.find((value) => value.startsWith("chosen ·"));
+				assert.ok(choice);
+				return choice;
+			}
+			assert.equal(label, `${role === "memory" ? "Proactive memory" : role === "chat" ? "Chat" : "Fleet"} model`);
+			assert.deepEqual(choices, ["Use connection default · chosen-default", "chosen-default", "chosen-other"]);
+			return inherit ? "Use connection default · chosen-default" : "chosen-other";
+		});
 		const route = () => {
 			const saved = parse(readFileSync(file, "utf8"));
 			return role === "chat" ? saved.chat : role === "fleet" ? saved.fleet.default : saved.context.memory;
@@ -100,26 +121,15 @@ for (const role of ["chat", "fleet", "memory"] as const) {
 }
 
 test("memory offers the chat route even when no eligible connections exist", async (t) => {
-	const home = await isolatePancodeEnv("pancode-configure-rules-");
-	t.after(() => home.restore());
-	registerBuiltinRuntimes(getRuntimeRegistry());
+	await setupConfig(t, "pancode-configure-rules-");
 	await assignConnection(
-		{
-			rl: {
-				async choose(label, choices) {
-					assert.equal(label, "Proactive memory connection");
-					assert.deepEqual(choices, ["Chat route · no memory model set"]);
-					const first = choices[0];
-					assert.ok(first);
-					return first;
-				},
-			},
-			out: new PassThrough(),
-			ok() {},
-			warn(message) {
-				assert.fail(message);
-			},
-		},
+		makeIo(async (label, choices) => {
+			assert.equal(label, "Proactive memory connection");
+			assert.deepEqual(choices, ["Chat route · no memory model set"]);
+			const first = choices[0];
+			assert.ok(first);
+			return first;
+		}),
 		"memory",
 	);
 	assert.equal(readSettings().context.memory.connection, null);
@@ -127,37 +137,29 @@ test("memory offers the chat route even when no eligible connections exist", asy
 });
 
 test("an unavailable inventory without a configured default cannot invent a route model", async (t) => {
-	const home = await isolatePancodeEnv("pancode-configure-no-models-");
-	t.after(() => home.restore());
-	registerBuiltinRuntimes(getRuntimeRegistry());
-	const file = join(home.dir, "config/settings.yaml");
-	mkdirSync(join(home.dir, "config"), { recursive: true });
-	writeFileSync(
-		file,
-		stringify({ version: 2, connections: [{ id: "empty", runtime: "openai-compat", url: "http://127.0.0.1:1" }] }),
-	);
+	const file = await setupConfig(t, "pancode-configure-no-models-", {
+		version: 2,
+		connections: [{ id: "empty", runtime: "openai-compat", url: "http://127.0.0.1:1" }],
+	});
 	const before = readFileSync(file, "utf8");
 	let prompts = 0;
 	let warning = "";
 	await assignConnection(
-		{
-			rl: {
-				async choose(label, choices) {
-					assert.equal(label, "Chat connection");
-					prompts++;
-					const first = choices[0];
-					assert.ok(first);
-					return first;
+		makeIo(
+			async (label, choices) => {
+				assert.equal(label, "Chat connection");
+				prompts++;
+				const first = choices[0];
+				assert.ok(first);
+				return first;
+			},
+			{
+				ok: () => assert.fail("a missing model must not save"),
+				warn: (message) => {
+					warning = message;
 				},
 			},
-			out: new PassThrough(),
-			ok() {
-				assert.fail("a missing model must not save");
-			},
-			warn(message) {
-				warning = message;
-			},
-		},
+		),
 		"chat",
 	);
 	assert.equal(prompts, 1);
@@ -166,36 +168,61 @@ test("an unavailable inventory without a configured default cannot invent a rout
 });
 
 test("fleet routing to a connection on an unregistered runtime warns and saves nothing", async (t) => {
-	const home = await isolatePancodeEnv("pancode-configure-unregistered-runtime-");
-	t.after(() => home.restore());
-	registerBuiltinRuntimes(getRuntimeRegistry());
-	const file = join(home.dir, "config/settings.yaml");
-	mkdirSync(join(home.dir, "config"), { recursive: true });
-	writeFileSync(
-		file,
-		stringify({ version: 2, connections: [{ id: "box", runtime: "no-such-runtime", url: "http://127.0.0.1:1" }] }),
-	);
+	const file = await setupConfig(t, "pancode-configure-unregistered-runtime-", {
+		version: 2,
+		connections: [{ id: "box", runtime: "no-such-runtime", url: "http://127.0.0.1:1" }],
+	});
 	const before = readFileSync(file, "utf8");
 	let warning = "";
 	await assignConnection(
-		{
-			rl: {
-				async choose(_label, choices) {
-					const first = choices[0];
-					assert.ok(first);
-					return first;
+		makeIo(
+			async (_label, choices) => {
+				const first = choices[0];
+				assert.ok(first);
+				return first;
+			},
+			{
+				ok: () => assert.fail("an unregistered runtime must not save"),
+				warn: (message) => {
+					warning = message;
 				},
 			},
-			out: new PassThrough(),
-			ok() {
-				assert.fail("an unregistered runtime must not save");
-			},
-			warn(message) {
-				warning = message;
-			},
-		},
+		),
 		"fleet",
 	);
 	assert.match(warning, /runtime 'no-such-runtime' is not registered/u);
 	assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("filtered non-chat models do not shift model focus or saved wire id", async (t) => {
+	const url = await startModelsServer(t, { "/v1/models": ["text-embedding-3-small", "chat-a", "chat-b"] });
+	const file = await setupConfig(t, "pancode-configure-filtered-models-", {
+		version: 2,
+		connections: [{ id: "srv", runtime: "openai-compat", url }],
+		chat: { connection: "srv", model: "chat-b" },
+	});
+	let observedInitial: string | undefined;
+	await assignConnection(
+		makeIo(async (label, choices, current) => {
+			if (label === "Chat connection") {
+				const first = choices[0];
+				assert.ok(first);
+				return first;
+			}
+			assert.deepEqual(choices, ["chat-a", "chat-b"]);
+			observedInitial = current;
+			return "chat-a";
+		}),
+		"chat",
+	);
+	assert.equal(observedInitial, "chat-b", "initial focus must match the current chat wire id");
+	assert.equal(
+		parse(readFileSync(file, "utf8")).chat.model,
+		"chat-a",
+		"picked chat model must save its own wire id, not the filtered embedding id",
+	);
+	assert.equal(
+		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "runtime" }),
+		"chat-a",
+	);
 });

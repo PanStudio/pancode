@@ -16,6 +16,8 @@
  * retried here; the next cadence tick decides again.
  */
 
+import type { FundingResolution } from "../../core/funding-config.js";
+import { isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -62,18 +64,25 @@ export interface BackgroundRouteFacts {
 	pricedBy: EffectivePricing["pricedBy"];
 	/** Resolved USD rates per million tokens, or null when nothing priced the route. */
 	rates: Pick<NonNullable<EffectivePricing["rates"]>, "input" | "output" | "tiers"> | null;
-	runtime: Pick<RuntimeDescriptor, "auth" | "tier">;
+	runtime: Pick<RuntimeDescriptor, "auth" | "tier"> & Partial<Pick<RuntimeDescriptor, "id">>;
 	/** The quota adapter that reads this runtime's account, or null when PanCode reads none. */
 	quotaProviderId: string | null;
+	/** Resolved funding pool for this connection when declared or detected. */
+	funding?: FundingResolution | null;
 }
 
 function backgroundRouteKind(route: BackgroundRouteFacts): BackgroundRouteKind {
-	const subscription =
-		route.runtime.auth === "oauth" || route.runtime.auth === "claude-cli" || route.runtime.tier === "subscription";
-	// Copilot quota readings can be advisory or carry only unlimited buckets (windows: []); keep
-	// background memory admission on the endpoint-capacity path rather than gating on quota windows.
-	if (subscription && route.quotaProviderId !== null && route.quotaProviderId !== "copilot") return "quota";
-	if (route.pricedBy === "free") return "local";
+	const funding = {
+		runtime: route.runtime,
+		...(route.funding !== undefined ? { funding: route.funding } : {}),
+	};
+	if (isSubscriptionFundedRoute(funding)) {
+		// Copilot quota readings can be advisory or carry only unlimited buckets (windows: []); keep
+		// background memory admission on the endpoint-capacity path rather than gating on quota windows.
+		// Subscription-funded routes never enter the metered USD spend path even when catalog rates exist.
+		return route.quotaProviderId !== null && route.quotaProviderId !== "copilot" ? "quota" : "unpriced";
+	}
+	if (route.pricedBy === "free" || route.runtime.tier === "local-native" || isLocalFundedRoute(funding)) return "local";
 	// Chat and System One admission treat a Pi catalog estimate as paid, so an
 	// api-key cloud connection without declared pricing is metered here too.
 	const priced = route.pricedBy === "connection-rates" || route.pricedBy === "catalog";
@@ -112,8 +121,8 @@ export type BackgroundStepDecision =
 
 export function decideBackgroundStep(facts: BackgroundStepFacts): BackgroundStepDecision {
 	const kind = backgroundRouteKind(facts.route);
-	// The governor refuses before any route check; it is decided here when the caller folded its facts.
-	if (facts.sideShare !== undefined && sideShareRefuses(facts.sideShare))
+	// Both safety.limits.sessionCostUsd and context.memory.sideShare apply only to pay-per-token (`metered`) routes.
+	if (kind === "metered" && facts.sideShare !== undefined && sideShareRefuses(facts.sideShare))
 		return { admit: false, kind, reason: "side_share" };
 	const admit = (timeoutMs: number): BackgroundStepDecision => ({ admit: true, kind, timeoutMs });
 	const skip = (reason: BackgroundSkipReason, resumeAt?: string | null): BackgroundStepDecision => {
@@ -273,16 +282,16 @@ export function foldSideShare(
 		sideOutputTokens += call.output ?? budgetOf(callId);
 		if (call.automatic) automaticCalls += 1;
 	}
-	const covered = held.filter((call) => call.callId !== null && seen.has(call.callId));
-	const open = held.filter((call) => !covered.includes(call));
-	for (const call of open) sideOutputTokens += call.maxTokens;
+	const covered: SideShareHeld[] = [];
+	for (const call of held) {
+		if (call.callId !== null && seen.has(call.callId)) covered.push(call);
+		else {
+			sideOutputTokens += call.maxTokens;
+			if (!SIDE_SHARE_EXEMPT.has(call.purpose)) automaticCalls += 1;
+		}
+	}
 	return {
-		facts: {
-			automaticCalls: automaticCalls + open.filter((call) => !SIDE_SHARE_EXEMPT.has(call.purpose)).length,
-			sideOutputTokens,
-			mainOutputTokens,
-			premium: premiumReported ? premium : null,
-		},
+		facts: { automaticCalls, sideOutputTokens, mainOutputTokens, premium: premiumReported ? premium : null },
 		covered,
 	};
 }

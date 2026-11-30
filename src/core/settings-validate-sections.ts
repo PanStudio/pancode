@@ -45,6 +45,7 @@ import { isRecord } from "./type-guards.js";
  * every session that still mentions it.
  */
 type FleetRoute = PancodeSettings["fleet"]["default"];
+type ProfileRoute = PancodeSettings["fleet"]["profiles"][string];
 type ExternalAgentDefaults = PancodeSettings["integrations"]["externalAgents"]["defaults"];
 export type ExternalAgent = PancodeSettings["integrations"]["externalAgents"]["entries"][number];
 export type FleetNodeConfig = PancodeSettings["fleet"]["nodes"][number];
@@ -55,8 +56,23 @@ export function validateRoute(
 	value: unknown,
 	defaults: FleetRoute,
 	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
+): FleetRoute;
+export function validateRoute(
+	issues: Issues,
+	path: string,
+	value: unknown,
+	defaults: ProfileRoute,
+	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
+	options: { nodeIds: ReadonlySet<string> },
+): ProfileRoute;
+export function validateRoute(
+	issues: Issues,
+	path: string,
+	value: unknown,
+	defaults: ProfileRoute,
+	connections: ReadonlyArray<PancodeSettings["connections"][number]>,
 	options?: { nodeIds?: ReadonlySet<string> },
-): FleetRoute {
+): ProfileRoute {
 	const out = structuredClone(defaults);
 	if (!isRecord(value)) {
 		issues.add(path, `expected a map, got ${describe(value)}`);

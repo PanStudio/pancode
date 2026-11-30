@@ -208,7 +208,7 @@ export function readSettingsControls(cwd: string | null): SettingsControls {
 			const suggestions =
 				control.path.endsWith(".connection") || ["fleet.profiles", "fleet.rosters"].includes(control.path)
 					? connections
-					: control.path === "fleet.default.node"
+					: control.path === "fleet.defaultNode"
 						? ["local", ...layered.settings.fleet.nodes.map((node) => node.id)]
 						: undefined;
 			const placement = settingsPlacementForPath(control.path);

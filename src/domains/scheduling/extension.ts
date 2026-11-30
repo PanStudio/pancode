@@ -9,6 +9,7 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetAlertPayload, ConfigChangePayload, ConfigChangeSource } from "../../core/telemetry/live-events.js";
@@ -18,7 +19,9 @@ import {
 	type BudgetSpendPricing,
 	combineBudgetPricing,
 	createBudgetState,
+	type RouteCostFunding,
 	type RunCostCap,
+	routeCarriesSpendCeiling,
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "./budget.js";
@@ -75,8 +78,10 @@ export function createSchedulingBundle(
 	// Sessions and ceilings whose crossing is journaled; a crossing is one per ceiling value, not one per held call.
 	const crossings = new Set<string>();
 
+	const currentSettings = (): Readonly<PancodeSettings> => options.getSettings?.() ?? config.get();
+
 	function syncBudget(): void {
-		const nextCeiling = (options.getSettings?.() ?? config.get()).safety.limits.sessionCostUsd;
+		const nextCeiling = currentSettings().safety.limits.sessionCostUsd;
 		if (nextCeiling === budget.ceilingUsd) return;
 		budget = createBudgetState(nextCeiling);
 	}
@@ -94,10 +99,47 @@ export function createSchedulingBundle(
 		return spendOf((await telemetry?.settledSessionSpend(admitting)) ?? NOTHING_SPENT);
 	}
 
-	function evaluate(): { verdict: ReturnType<typeof budget.checkCeiling>; spend: Spend } {
+	function routeFundingForConnection(
+		current: Readonly<PancodeSettings>,
+		connectionId: string | null | undefined,
+	): RouteCostFunding | undefined {
+		if (!connectionId) return undefined;
+		const connection = current.connections.find((entry) => entry.id === connectionId);
+		if (!connection) return undefined;
+		const free =
+			connection.pricing === "free" ||
+			(connection.pricing !== undefined && Object.values(connection.pricing).every((rate) => (rate ?? 0) === 0));
+		return {
+			runtime: connection.runtime,
+			definitions: current.funding,
+			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+			...(free ? { pricedBy: "free" as const } : {}),
+		};
+	}
+
+	function resolveAdmissionRoute(
+		explicit: RouteCostFunding | undefined,
+		callTelemetry: TelemetryContext | undefined,
+		current: Readonly<PancodeSettings>,
+	): RouteCostFunding | undefined {
+		if (explicit !== undefined) return explicit;
+		const role = callTelemetry?.agent.role;
+		if (role === "main") return routeFundingForConnection(current, current.chat.connection);
+		if (role === "compaction") {
+			const override = current.context.compaction.model?.trim();
+			if (!override) return routeFundingForConnection(current, current.chat.connection);
+			const matched = current.connections.filter((entry) => override.startsWith(`${entry.id}/`));
+			return matched.length === 1 ? routeFundingForConnection(current, matched[0]?.id) : undefined;
+		}
+		if (role === "memory")
+			return routeFundingForConnection(current, current.context.memory.connection ?? current.chat.connection);
+		return undefined;
+	}
+
+	function evaluate(route?: RouteCostFunding): { verdict: ReturnType<typeof budget.checkCeiling>; spend: Spend } {
 		syncBudget();
 		const spend = spendNow();
-		return { verdict: budget.checkCeiling(spend.usd), spend };
+		return { verdict: budget.checkCeiling(spend.usd, route), spend };
 	}
 
 	const extension: DomainExtension = {
@@ -116,10 +158,13 @@ export function createSchedulingBundle(
 				context.bus.subscribe("config.session_changed", noteCeilingChange),
 			);
 			unsubscribes.push(
-				context.bus.subscribe("run.enqueued", () => {
+				context.bus.subscribe("run.enqueued", (payload) => {
 					syncBudget();
 					if (budget.ceilingUsd <= 0) return;
-					const { verdict, spend } = evaluate();
+					const route =
+						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
+						(payload?.runtimeId ? { runtime: payload.runtimeId } : undefined);
+					const { verdict, spend } = evaluate(route);
 					if (verdict !== "under") {
 						context.bus.emit("budget.alerted", {
 							level: verdict,
@@ -143,15 +188,17 @@ export function createSchedulingBundle(
 			syncBudget();
 			return budget.ceilingUsd;
 		},
-		preflight: () => {
-			const { verdict, spend } = evaluate();
-			return { verdict, currentUsd: spend.usd, ceilingUsd: budget.ceilingUsd, pricing: spend.pricing };
+		preflight: (route) => {
+			const { verdict, spend } = evaluate(route);
+			const ceilingUsd = route !== undefined && !routeCarriesSpendCeiling(route) ? 0 : budget.ceilingUsd;
+			return { verdict, currentUsd: spend.usd, ceilingUsd, pricing: spend.pricing };
 		},
 		admitPaidRequest: async ({
 			waitForRaise,
 			additionalUsd: additional = 0,
 			additionalPricing,
 			getCeilingUsd,
+			route,
 			contextTokens,
 			onBlocked,
 			telemetry,
@@ -182,6 +229,11 @@ export function createSchedulingBundle(
 			};
 			for (;;) {
 				syncBudget();
+				const effectiveRoute = resolveAdmissionRoute(route, telemetry, currentSettings());
+				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
+					if (held) recordHold("cleared", 0);
+					return;
+				}
 				const ceilingUsd = getCeilingUsd?.() ?? budget.ceilingUsd;
 				// No ceiling compares nothing, so an uncapped session's calls pay for no flush and no seed.
 				const spent = ceilingUsd > 0 ? await settledSpend(telemetry?.attemptId) : null;

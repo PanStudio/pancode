@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { RouteFundingFacts } from "../../core/funding-config.js";
+import { isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
+import type { PricedBy } from "../../core/telemetry/pricing.js";
 import {
 	renderCostRemaining,
 	renderUsdEstimate,
@@ -11,8 +14,29 @@ import {
 } from "../../core/telemetry/render.js";
 /**
  * Session budget state. Admission checks priced spend before the next paid
- * request; unpriced requests never enter this gate.
+ * pay-per-token request; subscription-funded and unpriced routes carry no USD
+ * spend ceiling and never enter this gate.
  */
+
+export interface RouteCostFunding extends RouteFundingFacts {
+	pricedBy?: PricedBy | undefined;
+	reportsCallCost?: boolean | undefined;
+}
+
+/**
+ * True when USD spend ceilings (`safety.limits.sessionCostUsd`) apply to a route:
+ * only pay-per-token routes carry a spend ceiling; subscription-funded and local/free routes do not.
+ */
+export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
+	if (
+		isSubscriptionFundedRoute(route) ||
+		isLocalFundedRoute(route) ||
+		(typeof route.runtime === "object" && route.runtime?.tier === "local-native") ||
+		route.pricedBy === "free"
+	)
+		return false;
+	return route.pricedBy === "none" ? route.reportsCallCost === true : true;
+}
 
 export type BudgetVerdict = "under" | "at" | "over";
 
@@ -61,14 +85,6 @@ export function combineBudgetPricing(
 	return a && b ? { estimated: a.estimated || b.estimated, unpriced: a.unpriced || b.unpriced } : (a ?? b);
 }
 
-function readPricing(value: unknown): BudgetSpendPricing | undefined {
-	if (!value || typeof value !== "object") return undefined;
-	const p = value as Record<string, unknown>;
-	return typeof p.estimated === "boolean" && typeof p.unpriced === "boolean"
-		? { estimated: p.estimated, unpriced: p.unpriced }
-		: undefined;
-}
-
 /**
  * The session budget a spend leaves: the ceiling less that spend, so it carries the spend's estimate, and an unpriced
  * part of the spend makes it an upper bound rather than a lower one (#434 §6.3).
@@ -87,13 +103,16 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 export function readBudgetBlock(value: unknown): BudgetBlockView | null {
 	if (!value || typeof value !== "object") return null;
 	const p = value as Record<string, unknown>;
-	if (p.level !== "at" && p.level !== "over") return null;
-	if (!finite(p.currentUsd) || !finite(p.ceilingUsd)) return null;
+	if ((p.level !== "at" && p.level !== "over") || !finite(p.currentUsd) || !finite(p.ceilingUsd)) return null;
 	const projectedUsd = finite(p.projectedUsd) && p.projectedUsd > 0 ? p.projectedUsd : 0;
 	const counted = p.currentUsd + projectedUsd;
 	const raiseToUsd =
 		finite(p.raiseToUsd) && p.raiseToUsd > counted ? p.raiseToUsd : suggestedSessionCostCeilingUsd(counted, p.ceilingUsd);
-	const pricing = readPricing(p.pricing);
+	const rawPricing = p.pricing && typeof p.pricing === "object" ? (p.pricing as Record<string, unknown>) : null;
+	const pricing =
+		rawPricing && typeof rawPricing.estimated === "boolean" && typeof rawPricing.unpriced === "boolean"
+			? { estimated: rawPricing.estimated, unpriced: rawPricing.unpriced }
+			: undefined;
 	return {
 		level: p.level,
 		currentUsd: p.currentUsd,
@@ -119,22 +138,15 @@ export function budgetBlockSpendText(
 
 /** The one-line operator notice for a ceiling stop; `error` once spend has passed the ceiling. */
 export function describeBudgetBlock(block: BudgetBlockView): { level: "warn" | "error"; text: string } {
-	const spend = budgetBlockSpendText(block);
 	// Per-call context is what a raise would keep paying for, so the stop names it (#423).
 	const perCall =
 		block.contextTokens !== undefined
 			? ` The next call sends ~${Math.round(block.contextTokens).toLocaleString("en-US")} context tokens.`
 			: "";
-	const remedy = `raise ${SESSION_COST_CEILING_SETTING} to ${renderUsdSetting(block.raiseToUsd)} to resume.`;
-	if (block.level === "over") {
-		return {
-			level: "error",
-			text: `[budget] Session priced spend ${spend} exceeded.${perCall} Paid requests are paused; ${remedy}`,
-		};
-	}
+	const over = block.level === "over";
 	return {
-		level: "warn",
-		text: `[budget] Session priced spend ${spend} reached.${perCall} Paid requests are paused; ${remedy}`,
+		level: over ? "error" : "warn",
+		text: `[budget] Session priced spend ${budgetBlockSpendText(block)} ${over ? "exceeded" : "reached"}.${perCall} Paid requests are paused; raise ${SESSION_COST_CEILING_SETTING} to ${renderUsdSetting(block.raiseToUsd)} to resume.`,
 	};
 }
 
@@ -149,19 +161,16 @@ export class SessionCostCeilingError extends Error {
 	) {
 		// The context each call re-sends is the per-call cost a headless stop
 		// cannot raise past, so the error names it when the caller knows it (#423).
-		const perCall = budgetStopContextClause(contextTokens);
+		const perCall =
+			finite(contextTokens) && contextTokens > 0
+				? ` with ~${Math.round(contextTokens).toLocaleString("en-US")} context tokens per call`
+				: "";
 		super(
 			runCap !== undefined && ceilingUsd >= runCap.ceilingUsd
 				? `${SESSION_COST_CEILING_REASON}: this run's priced spend ${renderUsdSpend(currentUsd - runCap.startUsd, pricing)} reached its --max-cost-usd ${renderUsdLimit(runCap.maxUsd)} cap${perCall}`
 				: `${SESSION_COST_CEILING_REASON}: session priced spend ${renderUsdSpend(currentUsd, pricing)} reached the ${renderUsdLimit(ceilingUsd)} ceiling${perCall}; raise safety.limits.sessionCostUsd`,
 		);
 	}
-}
-
-/** ` with ~N context tokens per call`, or empty when the request size is unknown. */
-function budgetStopContextClause(contextTokens: number | undefined): string {
-	if (contextTokens === undefined || !Number.isFinite(contextTokens) || contextTokens <= 0) return "";
-	return ` with ~${Math.round(contextTokens).toLocaleString("en-US")} context tokens per call`;
 }
 
 /**
@@ -181,11 +190,13 @@ export function createRunCostCap(startUsd: number, maxUsd: number): RunCostCap {
 }
 
 /**
- * `safety.limits.sessionCostUsd: 0` means no ceiling. Every reader that
- * compares spend against the configured value goes through here so none of
- * them treats zero as a ceiling already crossed.
+ * `safety.limits.sessionCostUsd: 0` means no ceiling, and subscription-funded
+ * or local routes carry no spend ceiling. Every reader that compares spend
+ * against the configured value goes through here so none of them treats zero
+ * or a subscription seat as a ceiling already crossed.
  */
-export function sessionCeilingReached(spendUsd: number, ceilingUsd: number): boolean {
+export function sessionCeilingReached(spendUsd: number, ceilingUsd: number, route?: RouteCostFunding): boolean {
+	if (route !== undefined && !routeCarriesSpendCeiling(route)) return false;
 	return ceilingUsd > 0 && spendUsd >= ceilingUsd;
 }
 
@@ -202,7 +213,7 @@ export function runCostCeilingUsd(input: { spentUsd: number; runMaxUsd: number; 
 
 export interface BudgetState {
 	ceilingUsd: number;
-	checkCeiling(currentUsd: number): BudgetVerdict;
+	checkCeiling(currentUsd: number, route?: RouteCostFunding): BudgetVerdict;
 	raise(newCeilingUsd: number): void;
 }
 
@@ -214,8 +225,9 @@ export function createBudgetState(initialCeilingUsd: number): BudgetState {
 		get ceilingUsd() {
 			return ceiling;
 		},
-		checkCeiling(currentUsd) {
+		checkCeiling(currentUsd, route) {
 			if (ceiling === 0) return "under";
+			if (route !== undefined && !routeCarriesSpendCeiling(route)) return "under";
 			if (currentUsd > ceiling) return "over";
 			if (currentUsd === ceiling) return "at";
 			return "under";

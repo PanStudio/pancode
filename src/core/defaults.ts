@@ -14,7 +14,6 @@ import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
 import type { TurnControlSettings } from "../lib/turn-control/index.js";
 import type { FundingDefinitions } from "./funding-config.js";
-import { GUARDRAIL_DEFAULTS } from "./guardrails.js";
 import type { ModelTier } from "./model-tier.js";
 import type {
 	EgressMode,
@@ -33,10 +32,13 @@ import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
-interface WorkerConnection {
+interface RouteConnection {
 	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
+}
+
+interface WorkerConnection extends RouteConnection {
 	/** Optional fleet node pin: workers routed through this profile run on that node. */
 	node?: string;
 }
@@ -160,7 +162,7 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: WorkerConnection;
+	default: RouteConnection;
 	profiles: WorkerProfiles;
 	rosters: WorkerRosters;
 	agentProfiles: FleetAgentProfiles;
@@ -680,7 +682,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends WorkerConnection {
+interface ChatSettings extends RouteConnection {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -1043,7 +1045,7 @@ export const DEFAULT_SETTINGS = {
 		} as ModelSelectorSettings,
 		maxOutputTokens: 0,
 		prewarm: false,
-		cacheKeepalive: true,
+		cacheKeepalive: false,
 		loopsUntilStopped: false,
 		replyLanguage: null as string | null,
 		retry: {
@@ -1072,7 +1074,7 @@ export const DEFAULT_SETTINGS = {
 			connection: null as string | null,
 			model: null as string | null,
 			thinkingLevel: "off" as ThinkingLevel,
-		} as WorkerConnection,
+		} as RouteConnection,
 		profiles: {} as WorkerProfiles,
 		rosters: {} as WorkerRosters,
 		agentProfiles: {} as FleetAgentProfiles,
@@ -1102,7 +1104,7 @@ export const DEFAULT_SETTINGS = {
 			runTimeoutMs: 1800000,
 			internalRunTimeoutMs: 2700000,
 		},
-		history: { maxRuns: GUARDRAIL_DEFAULTS.maxDispatchRuns, journal: true },
+		history: { maxRuns: 1000, journal: true },
 	} as FleetSettings,
 	context: {
 		toolResultMaxBytes: 65536,
@@ -1152,9 +1154,9 @@ export const DEFAULT_SETTINGS = {
 		autonomy: "default" as AutonomyLevel,
 		limits: {
 			sessionCostUsd: 5,
-			chatToolCallsPerTurn: GUARDRAIL_DEFAULTS.turnToolCallBudget,
-			readBytesPerCall: GUARDRAIL_DEFAULTS.readMaxBytes,
-			observationBytesPerTurn: GUARDRAIL_DEFAULTS.observationTurnBudgetBytes,
+			chatToolCallsPerTurn: 60,
+			readBytesPerCall: 50 * 1024,
+			observationBytesPerTurn: 192 * 1024,
 			templateToolCallsPerTurnMax: null as number | null,
 			templateObservationBytesPerTurnMax: null as number | null,
 			workerResponseTimeoutMs: 600_000,

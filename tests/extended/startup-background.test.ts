@@ -85,7 +85,15 @@ test("cloud, remote-node, cancelled, and foreground work do not start background
 	for (const kind of ["cloud", "node", "cancel", "busy"]) {
 		const f = fixture(true);
 		if (kind === "cloud" && f.status.runtime) Object.assign(f.status.runtime, { tier: "cloud" });
-		if (kind === "node") f.input.settings.fleet.default.node = "remote";
+		if (kind === "node") {
+			f.input.settings.fleet.default.connection = null;
+			f.input.settings.fleet.profiles.remote = {
+				connection: "worker",
+				model: "model",
+				thinkingLevel: "off",
+				node: "remote",
+			};
+		}
 		if (kind === "cancel") f.controller.abort();
 		if (kind === "busy") f.busy();
 		await prepareWorkerConnections(f.input);

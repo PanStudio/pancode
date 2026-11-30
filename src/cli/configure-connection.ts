@@ -778,15 +778,16 @@ export function inventoryNote(runtime: RuntimeDescriptor, inventory: WireModelIn
  * order, live or catalog, does not: Gemini's first entry is whatever sorts first.
  */
 export function preferredModelFor(
-	inventory: Pick<WireModelInventory, "models" | "source">,
+	inventory: Pick<WireModelInventory, "models" | "source" | "modelCapabilities">,
 	support: Pick<ProviderSupportEntry, "defaultModel" | "modelSource">,
 ): string | undefined {
+	const models = chatPickerModels(inventory);
 	const curated = support.defaultModel;
 	if (inventory.source === "probe") {
-		if (curated !== undefined && inventory.models.includes(curated)) return curated;
-		return support.modelSource === "catalog" ? undefined : inventory.models[0];
+		if (curated !== undefined && models.includes(curated)) return curated;
+		return support.modelSource === "catalog" ? undefined : models[0];
 	}
-	return curated ?? (support.modelSource === "catalog" ? undefined : inventory.models[0]);
+	return curated ?? (support.modelSource === "catalog" ? undefined : models[0]);
 }
 
 /** Why a connection offered no model list, in the words the screen shows. */

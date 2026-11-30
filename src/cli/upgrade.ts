@@ -967,19 +967,18 @@ export async function runUpgradeCommand(
 	};
 
 	if (opts.dryRun) {
-		if (opts.postInstall) {
-			const pending = (await import("../domains/hub/hub-defaults.js")).pendingDefaultPacks();
-			if (pending.length > 0) presenter.note(`Would install the default packs ${pending.join(", ")}.`);
-		} else if (method === "source") sourceAdvice();
-		else if (comparison === null || comparison > 0 || leavingPrerelease || channelSelectionNeeded) {
-			try {
-				const { invocation } = await prepareInstall();
-				presenter.note(`Would run: ${formatUpgradeInvocation(invocation)}`);
-			} catch (err) {
-				presenter.note(`Would run: ${updateCommand}`);
-				presenter.warn(
-					`The ${opts.channel} channel version is unresolved; showing the hand-run plan. ${err instanceof Error ? err.message : String(err)}`,
-				);
+		if (!opts.postInstall) {
+			if (method === "source") sourceAdvice();
+			else if (comparison === null || comparison > 0 || leavingPrerelease || channelSelectionNeeded) {
+				try {
+					const { invocation } = await prepareInstall();
+					presenter.note(`Would run: ${formatUpgradeInvocation(invocation)}`);
+				} catch (err) {
+					presenter.note(`Would run: ${updateCommand}`);
+					presenter.warn(
+						`The ${opts.channel} channel version is unresolved; showing the hand-run plan. ${err instanceof Error ? err.message : String(err)}`,
+					);
+				}
 			}
 		}
 		await deps.restoreRuntimeComponents(presenter, { dryRun: true });
@@ -1067,8 +1066,7 @@ export async function runUpgradeCommand(
 	}
 
 	await deps.restoreRuntimeComponents(presenter, { dryRun: false });
-	if (opts.postInstall) await (await import("../domains/hub/hub-defaults.js")).applyDefaultPacks(presenter);
-	else if (method === "source") sourceAdvice();
+	if (!opts.postInstall && method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;
 	// One closing word on every path, with the outcome above it as steps. The

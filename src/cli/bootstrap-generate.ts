@@ -81,43 +81,38 @@ export interface BootstrapRoute {
 }
 
 /**
- * The bootstrap agent's route: an explicit profile binding first, then the main
- * orchestrator's model, then `fleet.default`. The orchestrator is the model the
- * operator already chose for this work, so an unbound install writes its handbook
- * with it instead of a worker default nobody picked for the job. A dangling binding
- * still throws, because naming a profile that does not resolve is an operator error.
- *
- * A `scout` binding is honored as the second choice. Operators bound Scout
- * back when bootstrap ran through it, and an upgrade must not silently move
- * their handbook generation onto a different model.
+ * The bootstrap agent's route: an explicit `context-bootstrap` profile binding
+ * first, then the main orchestrator's model, then `fleet.default`. The
+ * orchestrator is the model the operator already chose for this work, so an
+ * unbound install writes its handbook with it instead of a worker default
+ * nobody picked for the job. A dangling binding still throws, because naming a
+ * profile that does not resolve is an operator error.
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	for (const agentId of [CONTEXT_BOOTSTRAP_AGENT_ID, "scout"]) {
-		const profileName = settings.fleet.agentProfiles[agentId];
-		if (!profileName) continue;
+	const profileName = settings.fleet.agentProfiles[CONTEXT_BOOTSTRAP_AGENT_ID];
+	let route: { connection: string | null; model: string | null; thinkingLevel: ThinkingLevel } | undefined;
+	if (profileName) {
 		const profile = settings.fleet.profiles[profileName];
-		if (!profile) throw new Error(`bootstrap profile '${profileName}' is not configured (bound to '${agentId}')`);
+		if (!profile)
+			throw new Error(`bootstrap profile '${profileName}' is not configured (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
 		if (!profile.connection)
-			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${agentId}')`);
-		return {
-			connection: profile.connection,
-			...(profile.model ? { model: profile.model } : {}),
-			...(profile.thinkingLevel ? { thinkingLevel: profile.thinkingLevel } : {}),
-		};
+			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
+		route = profile;
+	} else {
+		route = [settings.chat, settings.fleet.default].find((candidate) => Boolean(candidate?.connection));
 	}
-	for (const fallback of [settings.chat, settings.fleet.default]) {
-		if (!fallback?.connection) continue;
-		return {
-			connection: fallback.connection,
-			...(fallback.model ? { model: fallback.model } : {}),
-			...(fallback.thinkingLevel ? { thinkingLevel: fallback.thinkingLevel } : {}),
-		};
+	if (!route?.connection) {
+		throw new Error(
+			`bootstrap has no route: fleet.agentProfiles.${CONTEXT_BOOTSTRAP_AGENT_ID} is unbound, chat has no connection and ` +
+				`fleet.default has no connection; bind a profile with ` +
+				`'pancode connections profile bind ${CONTEXT_BOOTSTRAP_AGENT_ID} <profile>' or set fleet.default.connection or chat.connection`,
+		);
 	}
-	throw new Error(
-		`bootstrap has no route: fleet.agentProfiles.${CONTEXT_BOOTSTRAP_AGENT_ID} is unbound, chat has no connection and ` +
-			`fleet.default has no connection; bind a profile with ` +
-			`'pancode connections profile bind ${CONTEXT_BOOTSTRAP_AGENT_ID} <profile>' or set fleet.default.connection or chat.connection`,
-	);
+	return {
+		connection: route.connection,
+		...(route.model ? { model: route.model } : {}),
+		...(route.thinkingLevel ? { thinkingLevel: route.thinkingLevel } : {}),
+	};
 }
 
 /**
@@ -151,23 +146,9 @@ function assistantTextFromMessage(message: unknown): string {
 		.trim();
 }
 
-function textDeltaFromEvent(event: unknown): string {
-	if (!isRecord(event) || event.type !== "text_delta") return "";
-	return typeof event.text === "string" ? event.text : "";
-}
-
-function toolNameFromEvent(event: unknown): string | null {
-	if (!isRecord(event)) return null;
-	const payload = event.payload;
-	if (!isRecord(payload)) return null;
-	return typeof payload.tool === "string" && payload.tool.length > 0 ? payload.tool : null;
-}
-
-function toolOutcomeFromEvent(event: unknown): string | null {
-	if (!isRecord(event)) return null;
-	const payload = event.payload;
-	if (!isRecord(payload)) return null;
-	return typeof payload.outcome === "string" && payload.outcome.length > 0 ? payload.outcome : null;
+function eventPayloadString(event: Record<string, unknown>, key: string): string | null {
+	const value = isRecord(event.payload) ? event.payload[key] : undefined;
+	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 class BootstrapAttemptError extends Error {
@@ -189,13 +170,6 @@ class BootstrapOutputLimitError extends Error {
 	}
 }
 
-function durationFromReceipt(receipt: RunResult): number | undefined {
-	const startedAt = Date.parse(receipt.startedAt);
-	const endedAt = Date.parse(receipt.endedAt);
-	if (!Number.isFinite(startedAt) || !Number.isFinite(endedAt)) return undefined;
-	return Math.max(0, endedAt - startedAt);
-}
-
 function bootstrapTelemetry(
 	prompt: string,
 	output: string,
@@ -205,13 +179,17 @@ function bootstrapTelemetry(
 	receipt?: RunResult,
 	observedOutputBytes?: number,
 ): BootstrapRunTelemetry {
+	const startedAt = receipt ? Date.parse(receipt.startedAt) : Number.NaN;
+	const endedAt = receipt ? Date.parse(receipt.endedAt) : Number.NaN;
+	const durationMs =
+		Number.isFinite(startedAt) && Number.isFinite(endedAt)
+			? Math.max(0, endedAt - startedAt)
+			: Math.round(performance.now() - startedAtClock);
 	const telemetry: BootstrapRunTelemetry = {
 		structuredOutputMode,
 		promptBytes: Buffer.byteLength(prompt, "utf8"),
 		outputBytes: observedOutputBytes ?? Buffer.byteLength(output, "utf8"),
-		durationMs: receipt
-			? (durationFromReceipt(receipt) ?? Math.round(performance.now() - startedAtClock))
-			: Math.round(performance.now() - startedAtClock),
+		durationMs,
 		...(runId ? { runId } : {}),
 	};
 	if (!receipt) return telemetry;
@@ -238,23 +216,22 @@ async function collectDispatchAssistantText(
 	let streamedBytes = 0;
 	let lastAssistantText = "";
 	for await (const event of events) {
-		if (isRecord(event) && event.type === "route_warning" && typeof event.message === "string") {
+		if (!isRecord(event)) continue;
+		if (event.type === "route_warning" && typeof event.message === "string") {
 			input.progress?.({
 				phase: "generate",
 				status: "running",
 				message: "bootstrap routing changed",
 				detail: event.message,
 			});
-		}
-		if (isRecord(event) && event.type === "agent_start") {
+		} else if (event.type === "agent_start") {
 			input.progress?.({
 				phase: "generate",
 				status: "running",
 				message: "bootstrap agent started repository exploration",
 			});
-		}
-		if (isRecord(event) && event.type === "pancode_tool_start") {
-			const tool = toolNameFromEvent(event);
+		} else if (event.type === "pancode_tool_start") {
+			const tool = eventPayloadString(event, "tool");
 			if (tool) {
 				input.progress?.({
 					phase: "generate",
@@ -263,27 +240,20 @@ async function collectDispatchAssistantText(
 					detail: "read-only repository exploration",
 				});
 			}
-		}
-		if (isRecord(event) && event.type === "pancode_tool_finish") {
-			const tool = toolNameFromEvent(event);
-			const outcome = toolOutcomeFromEvent(event) ?? "done";
+		} else if (event.type === "pancode_tool_finish") {
+			const tool = eventPayloadString(event, "tool");
 			if (tool) {
 				input.progress?.({
 					phase: "generate",
 					status: "running",
-					message: `bootstrap ${tool} ${outcome}`,
+					message: `bootstrap ${tool} ${eventPayloadString(event, "outcome") ?? "done"}`,
 				});
 			}
-		}
-		const delta = textDeltaFromEvent(event);
-		if (delta.length > 0) {
-			streamedBytes += Buffer.byteLength(delta, "utf8");
-			if (streamedBytes > BOOTSTRAP_MAX_OUTPUT_BYTES) {
-				throw new BootstrapOutputLimitError(streamedBytes);
-			}
-			streamedText += delta;
-		}
-		if (isRecord(event) && event.type === "message_end") {
+		} else if (event.type === "text_delta" && typeof event.text === "string" && event.text.length > 0) {
+			streamedBytes += Buffer.byteLength(event.text, "utf8");
+			if (streamedBytes > BOOTSTRAP_MAX_OUTPUT_BYTES) throw new BootstrapOutputLimitError(streamedBytes);
+			streamedText += event.text;
+		} else if (event.type === "message_end") {
 			const text = assistantTextFromMessage(event.message);
 			if (text.length > 0) {
 				const bytes = Buffer.byteLength(text, "utf8");
