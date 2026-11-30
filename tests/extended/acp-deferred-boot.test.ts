@@ -344,7 +344,11 @@ test("ACP failed deferred boot answers the first and subsequent workspace reques
  */
 function deferredEngine(
 	load: () => Promise<void>,
-	options: { beforeReady?: Promise<void>; onAnswer?: (id: number, closeNow: () => void) => void } = {},
+	options: {
+		beforeReady?: Promise<void>;
+		onAnswer?: (id: number, closeNow: () => void) => void;
+		onSessionNew?: () => void;
+	} = {},
 ) {
 	const input = new PassThrough();
 	const output = new PassThrough();
@@ -377,7 +381,10 @@ function deferredEngine(
 		diagnostic: (line) => diagnostics.push(line),
 		boot: async (_cwd, ready) => {
 			await options.beforeReady;
-			transport.onRequest("session/new", () => ({ sessionId: "s1" }));
+			transport.onRequest("session/new", () => {
+				options.onSessionNew?.();
+				return { sessionId: "s1" };
+			});
 			transport.onRequest("session/load", () => ({ sessionId: "s1" }));
 			transport.onRequest("session/prompt", (params) => {
 				events.push(`prompt:${(params as { sessionId: string }).sessionId}`);
@@ -387,9 +394,9 @@ function deferredEngine(
 				events.push("set_model");
 				return {};
 			});
-			ready(async () => {
+			ready(() => {
 				events.push("load");
-				await load();
+				return load();
 			});
 			return 0;
 		},
@@ -599,70 +606,31 @@ test("ACP never invokes booting or held requests after transport close", async (
 	const bootGate = new Promise<void>((resolve) => {
 		finishBoot = resolve;
 	});
-	const bootInput = new PassThrough();
-	const bootOutput = new PassThrough();
-	const bootTransport = createStdioServerTransport({ input: bootInput, output: bootOutput });
-	const bootInvoked: string[] = [];
-	const bootDiagnostics: string[] = [];
-	const bootDone = serveDeferredAcp({
-		transport: bootTransport,
-		handshake: createAcpHandshake({
-			session: true,
-			loadSession: true,
-			settings: false,
-			providers: false,
-			steer: false,
-			dispatch: true,
-			toolRegistry: false,
-			bus: false,
-		}),
-		launchCwd: process.cwd(),
-		diagnostic: (line) => bootDiagnostics.push(line),
-		boot: async (_cwd, ready) => {
-			await bootGate;
-			bootTransport.onRequest("session/new", () => {
-				bootInvoked.push("session/new");
-				return { sessionId: "s1" };
-			});
-			bootTransport.onRequest("session/prompt", () => {
-				bootInvoked.push("session/prompt");
-				return { stopReason: "end_turn" };
-			});
-			bootTransport.onRequest("session/set_model", () => {
-				bootInvoked.push("session/set_model");
-				return {};
-			});
-			ready(async () => {
-				bootInvoked.push("load");
-			});
-			return 0;
+	let sessionNewCalls = 0;
+	const duringBoot = deferredEngine(async () => {}, {
+		beforeReady: bootGate,
+		onSessionNew: () => {
+			sessionNewCalls += 1;
 		},
 	});
 	try {
-		bootInput.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } })}\n`,
-		);
-		bootInput.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: process.cwd(), mcpServers: [] } })}\n`,
-		);
-		bootInput.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [] } })}\n`,
-		);
-		bootInput.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "session/set_model", params: { sessionId: "s1", modelId: "m" } })}\n`,
-		);
+		duringBoot.send(1, "initialize", { protocolVersion: 1 });
+		await duringBoot.response(1);
+		duringBoot.send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		duringBoot.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		duringBoot.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
 		await new Promise((resolve) => setImmediate(resolve));
-		bootTransport.close();
+		const closing = duringBoot.close();
 		finishBoot();
-		await bootDone;
+		await closing;
 		await new Promise((resolve) => setImmediate(resolve));
 		await new Promise((resolve) => setImmediate(resolve));
-		deepStrictEqual(bootInvoked, []);
-		deepStrictEqual(bootDiagnostics, []);
+		strictEqual(sessionNewCalls, 0);
+		deepStrictEqual(duringBoot.events, ["answer:1"]);
+		deepStrictEqual(duringBoot.diagnostics, []);
 	} finally {
 		finishBoot();
-		bootTransport.close();
-		await bootDone;
+		await duringBoot.close();
 	}
 
 	// Case 2: transport closes while loadDispatchEngine is in flight with held requests, and load then resolves.
@@ -686,65 +654,17 @@ test("ACP never invokes booting or held requests after transport close", async (
 });
 
 test("ACP fails closed when loadDispatchEngine throws synchronously", async () => {
-	const input = new PassThrough();
-	const output = new PassThrough();
-	const rows = new Map<number, { result?: unknown; error?: { code: number; message: string; data?: unknown } }>();
-	const diagnostics: string[] = [];
-	const transport = createStdioServerTransport({ input, output });
-	output.setEncoding("utf8");
-	output.on("data", (chunk: string) => {
-		for (const line of chunk.trim().split("\n")) {
-			const row = JSON.parse(line) as { id: number; result?: unknown; error?: { code: number; message: string } };
-			rows.set(row.id, row);
-		}
+	const acp = deferredEngine(() => {
+		throw new Error("sync engine failure");
 	});
-	const done = serveDeferredAcp({
-		transport,
-		handshake: createAcpHandshake({
-			session: true,
-			loadSession: false,
-			settings: false,
-			providers: false,
-			steer: false,
-			dispatch: true,
-			toolRegistry: false,
-			bus: false,
-		}),
-		launchCwd: process.cwd(),
-		diagnostic: (line) => diagnostics.push(line),
-		boot: async (_cwd, ready) => {
-			transport.onRequest("session/new", () => ({ sessionId: "s1" }));
-			transport.onRequest("session/prompt", () => ({ stopReason: "end_turn" }));
-			ready(() => {
-				throw new Error("sync engine failure");
-			});
-			return 0;
-		},
-	});
-	const response = async (id: number) => {
-		for (let tries = 0; tries < 300; tries += 1) {
-			const row = rows.get(id);
-			if (row) return row;
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
-		throw new Error(`missing ACP response ${id}`);
-	};
 	try {
-		input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } })}\n`);
-		await response(1);
-		input.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: process.cwd(), mcpServers: [] } })}\n`,
-		);
-		await response(2);
-		input.write(
-			`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [] } })}\n`,
-		);
-		const failed = await response(3);
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		const failed = await acp.response(3);
 		strictEqual(failed.error?.code, -32603);
 		ok(JSON.stringify(failed.error).includes("dispatch_engine_failed"));
-		deepStrictEqual(diagnostics, ["dispatch engine failed to load: sync engine failure"]);
+		deepStrictEqual(acp.diagnostics, ["dispatch engine failed to load: sync engine failure"]);
 	} finally {
-		transport.close();
-		await done;
+		await acp.close();
 	}
 });
