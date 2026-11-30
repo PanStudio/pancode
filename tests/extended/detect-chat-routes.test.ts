@@ -270,10 +270,18 @@ test("first-run onboarding detects installed copilot, claude, codex and agy bina
 	const foreignHome = join(home.dir, "foreign");
 	const binDir = join(home.dir, "bin");
 	mkdirSync(binDir, { recursive: true });
+	const bareHome = join(home.dir, "bare");
+	mkdirSync(bareHome, { recursive: true });
 	for (const name of ["copilot", "claude", "codex", "agy"]) {
 		const bin = join(binDir, name);
-		// agy must never be executed during detection; make it fail loudly if called.
-		writeFileSync(bin, name === "agy" ? "#!/bin/sh\nexit 99\n" : "#!/bin/sh\nexit 1\n");
+		// agy must never be executed during detection; codex status check must receive the isolated HOME.
+		const script =
+			name === "agy"
+				? "#!/bin/sh\nexit 99\n"
+				: name === "codex"
+					? `#!/bin/sh\n[ "$HOME" = "${bareHome}" ] && exit 1\necho "Logged in"\nexit 0\n`
+					: "#!/bin/sh\nexit 1\n";
+		writeFileSync(bin, script);
 		chmodSync(bin, 0o755);
 	}
 	mkdirSync(join(foreignHome, ".copilot"), { recursive: true });
@@ -342,8 +350,6 @@ test("first-run onboarding detects installed copilot, claude, codex and agy bina
 	assert.equal(agy.acpEntry.command, "agy");
 
 	// Binaries without existing logins are not offered (never start a login flow during detection).
-	const bareHome = join(home.dir, "bare");
-	mkdirSync(bareHome, { recursive: true });
 	const bareEnv: NodeJS.ProcessEnv = {
 		...process.env,
 		HOME: bareHome,
@@ -367,4 +373,15 @@ test("first-run onboarding detects installed copilot, claude, codex and agy bina
 		inspectComponent: missingComponent,
 	});
 	assert.deepEqual(bareRoutes, []);
+
+	// Headless runs never probe vendor CLIs or offer SDK component installs.
+	assert.deepEqual(
+		await collectOnboardingRoutes(readSettings(), {
+			headless: true,
+			readJson: noLoopback,
+			env,
+			inspectComponent: missingComponent,
+		}),
+		[],
+	);
 });

@@ -333,11 +333,17 @@ async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: st
 	if (!explicitAgentHome("CODEX_HOME", env)) {
 		try {
 			const cwd = process.cwd();
+			const statusEnv: Record<string, string> = {};
+			if (home) statusEnv.HOME = home;
+			if (env.USERPROFILE?.trim()) statusEnv.USERPROFILE = env.USERPROFILE;
+			if (env.XDG_CONFIG_HOME?.trim()) statusEnv.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
+			if (env.PATH) statusEnv.PATH = env.PATH;
 			const status = await runCommandVector(binary, ["login", "status"], {
 				cwd,
 				workspaceRoot: cwd,
 				timeoutMs: 1_500,
 				maxOutputBytes: 4096,
+				...(env !== process.env ? { baseEnv: statusEnv } : { env: statusEnv }),
 			});
 			if (!status.timedOut && status.exitCode === 0 && /\blogged in\b/iu.test(`${status.stdout}\n${status.stderr}`)) {
 				return { binary };
