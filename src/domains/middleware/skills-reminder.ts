@@ -99,7 +99,7 @@ function rankedSkillsReminder(
 		matches.length === 0
 			? []
 			: [
-					"[Skills] Likely workflows for this task; skip all if none fits. Respect tool and task restrictions.",
+					"[Skills] Matching workflows for this task. Respect tool and task restrictions.",
 					...lines,
 					modelActivation
 						? `Load the one for the current step with ${load}; another may follow. Continue the task.`
