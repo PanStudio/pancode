@@ -71,7 +71,8 @@ Options:
   --bin-dir <dir>       Where the pancode launcher goes. Default ~/.local/bin.
                         Env: PANCODE_BIN_DIR
   --include-claude-sdk  Provision the separate Claude Agent SDK component.
-                        Default: skip it; interactive Claude setup asks before provisioning.
+                        Default: skip it unless a configured connection uses it;
+                        interactive Claude setup asks before provisioning.
   --no-modify-path      Keep shell startup files unchanged (default).
   --modify-path         Append a PATH line for the bin dir to your shell's
                         startup file. Without it, the installer only prints one.
