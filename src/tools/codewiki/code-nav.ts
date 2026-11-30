@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { parseCodewikiRaw } from "../../domains/context/codewiki/artifact.js";
@@ -38,11 +39,23 @@ const PANCODE_CODEWIKI_RELATIVE_PATH = join("dist", "assets", "codemap.json.gz")
 // A dist built before the map shipped gzipped carries one of these plain names instead.
 const PANCODE_CODEWIKI_PLAIN_PATHS = [join("dist", "assets", "codemap.json"), join("dist", "assets", "codewiki.json")];
 
-function readPancodeCodewikiText(packageRoot: string): string {
+const gunzipAsync = promisify(gunzip);
+
+async function readPancodeCodewikiText(packageRoot: string): Promise<string> {
 	const gzipped = join(packageRoot, PANCODE_CODEWIKI_RELATIVE_PATH);
-	if (existsSync(gzipped)) return gunzipSync(readFileSync(gzipped)).toString("utf8");
-	const plain = PANCODE_CODEWIKI_PLAIN_PATHS.map((path) => join(packageRoot, path)).find((path) => existsSync(path));
-	return readFileSync(plain ?? gzipped, "utf8");
+	try {
+		return (await gunzipAsync(await readFile(gzipped))).toString("utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	for (const candidate of PANCODE_CODEWIKI_PLAIN_PATHS) {
+		try {
+			return await readFile(join(packageRoot, candidate), "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	return await readFile(gzipped, "utf8");
 }
 
 type CodeNavSource = "workspace" | "pancode";
@@ -100,13 +113,15 @@ function packageRootResolvedCodewiki(packageRoot: string, codewiki: Codewiki): C
 	};
 }
 
-function loadPancodeCodewikiForTool(): { ok: true; loaded: LoadedNavSource } | { ok: false; message: string } {
+async function loadPancodeCodewikiForTool(): Promise<
+	{ ok: true; loaded: LoadedNavSource } | { ok: false; message: string }
+> {
 	try {
 		const packageRoot = resolvePackageRoot();
 		if (pancodeCodewikiCache?.packageRoot === packageRoot) {
 			return { ok: true, loaded: { codewiki: pancodeCodewikiCache.codewiki, entryRoot: packageRoot } };
 		}
-		const parsed = parseCodewikiRaw(readPancodeCodewikiText(packageRoot));
+		const parsed = parseCodewikiRaw(await readPancodeCodewikiText(packageRoot));
 		if (!parsed) throw new Error("bundled artifact is not a valid codemap");
 		const codewiki = packageRootResolvedCodewiki(packageRoot, parsed);
 		pancodeCodewikiCache = { packageRoot, codewiki };
@@ -160,13 +175,12 @@ function regexFromPattern(pattern: string): RegExp | null {
 	return null;
 }
 
-function readPackageEntryPaths(cwd: string, resolveFromRoot: boolean): Set<string> {
+async function readPackageEntryPaths(cwd: string, resolveFromRoot: boolean): Promise<Set<string>> {
 	const out = new Set<string>();
 	const pkgPath = join(cwd, "package.json");
-	if (!existsSync(pkgPath)) return out;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(readFileSync(pkgPath, "utf8"));
+		parsed = JSON.parse(await readFile(pkgPath, "utf8"));
 	} catch {
 		return out;
 	}
@@ -460,9 +474,9 @@ function runPath(index: NavIndex, query: string, limit: number, fit: NavFit): Na
 	});
 }
 
-function runEntries(index: NavIndex, limit: number, entryRoot: string | null, fit: NavFit): NavPayload {
+async function runEntries(index: NavIndex, limit: number, entryRoot: string | null, fit: NavFit): Promise<NavPayload> {
 	const cwd = entryRoot ?? process.cwd();
-	const packageEntries = readPackageEntryPaths(cwd, entryRoot !== null);
+	const packageEntries = await readPackageEntryPaths(cwd, entryRoot !== null);
 	const candidates = [...index.filesByPath.values()].filter(
 		(file) => file.lang !== "config" && (file.role === "entry" || packageEntries.has(file.path)),
 	);
@@ -791,10 +805,10 @@ function wikiPageId(path: string): string {
 	return path.replace(/\.md$/i, "");
 }
 
-function wikiPageSummary(cwd: string, path: string): string {
+async function wikiPageSummary(cwd: string, path: string): Promise<string> {
 	let text = "";
 	try {
-		text = readFileSync(join(cwd, ".pancode", "wiki", path), "utf8");
+		text = await readFile(join(cwd, ".pancode", "wiki", path), "utf8");
 	} catch {
 		return "Summary unavailable; read the page for details.";
 	}
@@ -833,7 +847,7 @@ function resolveWikiPage(
 	};
 }
 
-function runWiki(cwd: string, query: string): NavPayload | ToolResult {
+async function runWiki(cwd: string, query: string): Promise<NavPayload | ToolResult> {
 	const meta = readWikiMeta(cwd);
 	if (!meta) {
 		if (query.length > 0) {
@@ -879,7 +893,7 @@ function runWiki(cwd: string, query: string): NavPayload | ToolResult {
 				page: {
 					id: wikiPageId(resolved.path),
 					title: resolved.title,
-					summary: wikiPageSummary(cwd, resolved.path),
+					summary: await wikiPageSummary(cwd, resolved.path),
 					path: `.pancode/wiki/${resolved.path}`,
 				},
 				staleness,
@@ -999,7 +1013,7 @@ export const codeNavTool: ToolSpec = {
 					kind: "error",
 					message: `code_nav: mode must be symbol, path, entries, outline, deps, dependents, wiki, or project; got '${mode}'`,
 				};
-			if (mode === "wiki") return close(runWiki(process.cwd(), query));
+			if (mode === "wiki") return close(await runWiki(process.cwd(), query));
 			const loaded = await loadNavSource(source);
 			if (mode === "project") {
 				const { readProjectStatus } = await import("../../domains/context/project-status.js");
@@ -1035,7 +1049,7 @@ export const codeNavTool: ToolSpec = {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=path requires query" };
 				return close(runPath(index, query, limit, fit));
 			}
-			if (mode === "entries") return close(runEntries(index, limit, loaded.loaded.entryRoot, fit));
+			if (mode === "entries") return close(await runEntries(index, limit, loaded.loaded.entryRoot, fit));
 			if (mode === "outline") {
 				if (query.length === 0) return { kind: "error", message: "code_nav: mode=outline requires query path" };
 				if (related) return close(runOutlineRelated(index, query, limit, fits, sourcePrefix));

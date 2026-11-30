@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { existsSync, statSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { Type } from "typebox";
 import type { SandboxLaunchRecord } from "../core/sandbox/launch-record.js";
@@ -178,7 +177,7 @@ async function fallbackFind(
 			}
 			if (entry.isSymbolicLink()) {
 				try {
-					if (statSync(absPath).isDirectory()) skipSearchPath(search, absPath, allows);
+					if ((await stat(absPath)).isDirectory()) skipSearchPath(search, absPath, allows);
 				} catch {
 					skipSearchPath(search, absPath, allows);
 				}
@@ -227,26 +226,48 @@ interface OrderedPaths {
 	candidateCap: number | null;
 }
 
-function orderByMtime(
+const MTIME_STAT_CONCURRENCY = 32;
+
+async function orderByMtime(
 	paths: string[],
 	searchPath: string,
 	limit: number,
 	candidateCap: number,
 	search: SearchCompleteness,
 	packed: { paths: Set<string>; mtimeMs: number } | null,
-): OrderedPaths {
+	signal?: AbortSignal,
+): Promise<OrderedPaths> {
 	const candidateCapHit = paths.length >= candidateCap;
-	const stamped = paths.map((relPath) => {
-		if (packed?.paths.has(relPath)) return { relPath, mtimeMs: packed.mtimeMs };
-		let mtimeMs = 0;
-		try {
-			mtimeMs = statSync(join(searchPath, relPath)).mtimeMs;
-		} catch {
-			// Entries that vanish mid-scan sort last and remain explicitly incomplete.
-			skipSearchPath(search, join(searchPath, relPath));
-		}
-		return { relPath, mtimeMs };
-	});
+	const stamped: Array<{ relPath: string; mtimeMs: number }> = new Array(paths.length);
+	let nextIndex = 0;
+	const workerCount = Math.min(MTIME_STAT_CONCURRENCY, paths.length);
+	await Promise.all(
+		Array.from({ length: workerCount }, async () => {
+			while (nextIndex < paths.length) {
+				const index = nextIndex;
+				nextIndex += 1;
+				const relPath = paths[index] as string;
+				if (signal?.aborted) {
+					search.complete = false;
+					search.reason = "cancelled";
+					stamped[index] = { relPath, mtimeMs: 0 };
+					continue;
+				}
+				if (packed?.paths.has(relPath)) {
+					stamped[index] = { relPath, mtimeMs: packed.mtimeMs };
+					continue;
+				}
+				let mtimeMs = 0;
+				try {
+					mtimeMs = (await stat(join(searchPath, relPath))).mtimeMs;
+				} catch {
+					// Entries that vanish mid-scan sort last and remain explicitly incomplete.
+					skipSearchPath(search, join(searchPath, relPath));
+				}
+				stamped[index] = { relPath, mtimeMs };
+			}
+		}),
+	);
 	stamped.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relPath.localeCompare(b.relPath));
 	return { paths: stamped.slice(0, limit).map((entry) => entry.relPath), candidateCapHit, candidateCap };
 }
@@ -381,10 +402,22 @@ export const findTool: ToolSpec = {
 		const moved = hookLandingRefusal("find", options?.hookLanding, searchPath);
 		if (moved !== null) return { kind: "error", message: moved };
 		// A directory of an installed package's src/ may exist only in the source pack.
-		const packOnly = !existsSync(searchPath) && packedSourceDirectory(searchPath) !== null;
-		if (!packOnly && !existsSync(searchPath)) return { kind: "error", message: `find: path not found: ${searchPath}` };
-		if (!packOnly && !statSync(searchPath).isDirectory())
-			return { kind: "error", message: `find: not a directory: ${searchPath}` };
+		let packOnly = false;
+		try {
+			if (!(await stat(searchPath)).isDirectory()) {
+				return { kind: "error", message: `find: not a directory: ${searchPath}` };
+			}
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code === "ENOENT" && packedSourceDirectory(searchPath) !== null) {
+				packOnly = true;
+			} else if (code === "ENOENT" || code === "ENOTDIR") {
+				return { kind: "error", message: `find: path not found: ${searchPath}` };
+			} else {
+				const message = err instanceof Error ? err.message : String(err);
+				return { kind: "error", message: `find: ${message}` };
+			}
+		}
 		const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : DEFAULT_LIMIT;
 		const includeIgnored = args.include_ignored === true;
 		const reservation = reserveObservation(OBSERVE_SELF_CAPS.find, options);
@@ -454,13 +487,14 @@ export const findTool: ToolSpec = {
 			const collectedCount = collectedPaths.length;
 			const ordered: OrderedPaths =
 				order === "mtime"
-					? orderByMtime(
+					? await orderByMtime(
 							collectedPaths,
 							searchPath,
 							limit,
 							collectLimit,
 							search,
 							packed ? { paths: packedPaths, mtimeMs: packed.mtimeMs } : null,
+							options?.signal,
 						)
 					: { paths: collectedPaths.slice(0, limit), candidateCapHit: false, candidateCap: null };
 			return renderFindResult({

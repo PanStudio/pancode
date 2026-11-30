@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -198,7 +198,7 @@ async function displayCopies(paths: ReadonlyArray<string>): Promise<ToolResultIm
 	for (const [index, file] of files.entries()) {
 		let bytes: Buffer;
 		try {
-			bytes = readFileSync(file);
+			bytes = await readFile(file);
 		} catch {
 			continue;
 		}
@@ -234,7 +234,7 @@ export async function browserResultWithShots(
 		for (const file of paths) {
 			let bytes: Buffer;
 			try {
-				bytes = readFileSync(file);
+				bytes = await readFile(file);
 			} catch {
 				continue;
 			}
