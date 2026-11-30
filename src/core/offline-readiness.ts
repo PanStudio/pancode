@@ -108,6 +108,14 @@ const UV_TOOL_RESOLUTION_VALUE_FLAGS = new Set([
 	"--fork-strategy",
 	"--link-mode",
 	"--python-preference",
+	"--keyring-provider",
+	"--exclude-newer-package",
+	"-C",
+	"--config-setting",
+	"--config-settings-package",
+	"--no-build-isolation-package",
+	"--no-build-package",
+	"--no-binary-package",
 ]);
 
 const UV_TOOL_SKIP_VALUE_FLAGS = new Set([
@@ -118,6 +126,8 @@ const UV_TOOL_SKIP_VALUE_FLAGS = new Set([
 	"--env-file",
 	"--refresh-package",
 	"--reinstall-package",
+	"-P",
+	"--upgrade-package",
 	"--allow-insecure-host",
 	"--color",
 ]);

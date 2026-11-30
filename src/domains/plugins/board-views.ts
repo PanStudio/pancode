@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Board views a plugin declares (`extensions["dev.pancode"].board.views`). Each runs its command from the workspace
- * root and reads one `pancode.board.view/v1` document from stdout. Only a loadable plugin whose install record
- * trusts it runs anything; every other outcome is a document with one failed row that says why, so the board never
- * shows half a view and never throws.
+ * root and reads one `pancode.board.view/v1` document from stdout. A view command runs the folder's own files
+ * (`uv run python tools/check.py` also builds the folder's pyproject), so it runs only for a loadable plugin whose
+ * install record trusts it, in a workspace whose project plugins the operator trusted; every other outcome is a
+ * document with one failed row that says why, so the board never shows half a view and never throws.
  */
 
 import path from "node:path";
@@ -12,6 +13,7 @@ import { pancodeWorkspaceRoot } from "../../core/project-root.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import { type BoardViewSource, boardFailureDocument } from "../../core/views/board-source.js";
 import { BOARD_VIEW_LIMITS, type BoardViewDocument, parseBoardView } from "../../core/views/board-view.js";
+import { projectPackagesTrusted } from "../../core/workspace-trust.js";
 import { listInstalledPlugins } from "./state.js";
 import type { InstalledPlugin, PluginBoardView } from "./types.js";
 
@@ -25,9 +27,13 @@ export interface PluginBoardViewDeps {
 	run?: typeof runCommandVector;
 }
 
-function runRefusal(plugin: InstalledPlugin): string | null {
-	if (plugin.trust === "trusted") return null;
-	return `plugin:${plugin.id} has ${plugin.trust ?? "no"} trust (imported from a path or another tool), so PanCode does not run its board command`;
+function runRefusal(plugin: InstalledPlugin, root: string): string | null {
+	if (plugin.trust !== "trusted")
+		return `plugin:${plugin.id} has ${plugin.trust ?? "no"} trust (imported with hub import or from another tool), so PanCode does not run its board command`;
+	// A user-scope copy is trusted everywhere, but its command runs this folder's files: the folder must be trusted too.
+	if (!projectPackagesTrusted(root, "plugins"))
+		return `plugin:${plugin.id}'s board command runs this folder's files, and you have not trusted this folder's plugins, so PanCode does not run it here. Trust them with /trust, or install the pack into this project: pancode hub install plugin:${plugin.id} --project`;
+	return null;
 }
 
 /** Why a finished command gave no document, or null when stdout is the document to validate. */
@@ -55,9 +61,9 @@ async function loadPluginView(
 	deps: PluginBoardViewDeps,
 	arg: string | undefined,
 ): Promise<BoardViewDocument> {
-	const refused = runRefusal(plugin);
-	if (refused !== null) return boardFailureDocument(view.title, refused, "not run");
 	const root = pancodeWorkspaceRoot(deps.cwd);
+	const refused = runRefusal(plugin, root);
+	if (refused !== null) return boardFailureDocument(view.title, refused, "not run");
 	const [program = "", ...rest] = view.command;
 	// A workspace-relative program runs from the project, as a course folder's tools/check.py does.
 	const file = program.includes("/") ? path.join(root, program) : program;

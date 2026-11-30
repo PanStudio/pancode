@@ -132,6 +132,24 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	clock = base + 6000;
 	tool("bash", { command: "uv run jupyter nbconvert --to notebook --execute --inplace lab.ipynb" });
 	tool("bash", { command: "uv run python scripts/plot.py" });
+	// An MCP call's datasets: the host files its server's declared path arguments name (resolved where the server
+	// runs, here data/), else a read-class call's arguments that end in a dataset extension; only files that exist.
+	for (const name of ["budget.xlsx", "plan.csv"]) {
+		writeFileSync(join(workspace, "data", name), "x");
+		utimesSync(join(workspace, "data", name), at(-60_000), at(-60_000));
+	}
+	const hostFiles = ["budget.xlsx", "missing.xlsx"].map((name) => ({
+		access: "read",
+		path: join(workspace, "data", name),
+	}));
+	registration.evaluate({
+		hook: "after_tool",
+		sessionId: "s1",
+		toolName: "mcp_excel__read_range",
+		toolArgs: { path: "budget.xlsx" },
+		metadata: { resultKind: "ok", actionClass: "read", userTurnId: "u1", hostFiles: JSON.stringify(hostFiles) },
+	});
+	tool("mcp_files__load", { file: "data/plan.csv" }, "read");
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
 	registration.evaluate({
 		hook: "turn_start",
@@ -149,6 +167,13 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	strictEqual(byPath.get("figure.png")?.madeBy, "scripts/plot.py");
 	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
 	strictEqual(byPath.get("lab.ipynb")?.madeBy, "lab.ipynb");
+	deepStrictEqual(
+		facts.datasets.flatMap((dataset) => (dataset.path === "data/orders.csv" ? [] : [[dataset.path, dataset.touches]])),
+		[
+			["data/budget.xlsx", ["read"]],
+			["data/plan.csv", ["read"]],
+		],
+	);
 	const orders = facts.datasets.find((dataset) => dataset.path === "data/orders.csv");
 	ok(orders?.touches.includes("read"));
 	ok(stored.length > 0 && stored.every((sessionId) => sessionId === "s1"));
@@ -183,6 +208,11 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 		fact({ kind: "dataset", id: "frame", dataset: { name: "returns_joined" } }),
 	);
 	writeFileSync(join(dir, "broken.json"), "{");
+	// A workspace string carrying controls shows in its row instead of failing the whole view.
+	writeFileSync(
+		join(dir, "dataset-escaped.json"),
+		fact({ kind: "dataset", id: "escaped", dataset: { name: "orders\u001b]0;x\u0007\nv2" } }),
+	);
 	for (const sessionId of [null, "no-such-session"]) {
 		for (const view of boardFactViews({ cwd: root, sessionId })) {
 			for (const arg of [undefined, "d0", "f0", "e0"]) {
@@ -192,6 +222,14 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 			}
 		}
 	}
+	const data = await boardFactViews({ cwd: root, sessionId: null })
+		.find((view) => view.id === "data")
+		?.load();
+	ok(
+		data?.sections.some(
+			(section) => section.kind === "status" && section.rows.some((row) => row.label === "orders\uFFFD]0;x\uFFFD v2"),
+		),
+	);
 	const experiment = await boardFactViews({ cwd: root, sessionId: null })
 		.find((view) => view.id === "experiment")
 		?.load();

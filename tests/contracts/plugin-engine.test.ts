@@ -17,6 +17,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import type { runCommandVector } from "../../src/core/safe-exec.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionContentDigest } from "../../src/domains/extensions/integrity.js";
 import { createResourcesLoader } from "../../src/domains/hub/loader.js";
@@ -29,6 +30,7 @@ import {
 	listInstalledPlugins,
 	PLUGIN_SCHEMA,
 	pluginBaseDir,
+	pluginBoardViewSources,
 	pluginContentDigest,
 	pluginStatePath,
 	readPluginManifest,
@@ -126,6 +128,49 @@ describe("agent plugin engine", () => {
 			});
 			strictEqual(readPluginManifest(root).valid, false);
 		}
+	});
+
+	it("runs a trusted user pack's board command only in a folder whose plugins the operator trusted", async () => {
+		const root = fixture();
+		rewriteManifest(root, (manifest) => {
+			manifest.extensions = {
+				"dev.pancode": {
+					manifestVersion: 1,
+					board: { views: [{ id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py"] }] },
+				},
+			};
+		});
+		strictEqual(installPlugin(root, { cwd: project }).plugin?.trust, "trusted");
+		const ran: string[] = [];
+		const lab = (cwd: string) =>
+			pluginBoardViewSources({
+				cwd,
+				run: async (file, args, options) => {
+					ran.push(`${options?.cwd}: ${[file, ...args].join(" ")}`);
+					return {
+						launched: true,
+						exitCode: 0,
+						stdout: JSON.stringify({
+							schema: "pancode.board.view/v1",
+							title: "Lab",
+							sections: [{ kind: "text", text: "ok" }],
+						}),
+						stderr: "",
+					} as Awaited<ReturnType<typeof runCommandVector>>;
+				},
+			}).find((source) => source.id === "plugin:research-kit/lab");
+
+		// A folder with no PanCode configuration carries no trust: the view lists, and its command never starts.
+		const refused = await lab(project)?.load();
+		const row = refused?.sections[0]?.kind === "status" ? refused.sections[0].rows[0] : undefined;
+		strictEqual(row?.label, "not run");
+		ok(row?.detail?.includes("/trust"));
+		deepStrictEqual(ran, []);
+
+		installPlugin(fixture("other-kit"), { cwd: project, scope: "project" });
+		trustProjectPackages(project, "plugins");
+		strictEqual((await lab(project)?.load())?.title, "Lab");
+		deepStrictEqual(ran, [`${project}: uv run tools/check.py`]);
 	});
 
 	it("loads native resources into the namespaced project installation", () => {
