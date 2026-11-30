@@ -142,6 +142,18 @@ export function textCell(text: string): Cell | null {
 	return { kind: "text", key: text };
 }
 
+/** An exact decimal cell from an unscaled integer and decimal scale (Parquet DECIMAL). */
+export function decimalCell(unscaled: bigint, scale: number): Cell {
+	const text = renderDecimal({ c: unscaled, s: scale });
+	return { kind: "number", key: numberKey(text) ?? text };
+}
+
+/** An exact decimal rendered for JSON: a number when IEEE 754 says it verbatim, else `{ $literal }`. */
+export function decimalJson(unscaled: bigint, scale: number): number | { $literal: string } {
+	const text = renderDecimal({ c: unscaled, s: scale });
+	return numberJson(numberKey(text) ?? text);
+}
+
 /** A cell from a typed value (Parquet): numbers by their shortest text, `float32` at their own precision. */
 export function valueCell(value: unknown, float32 = false): Cell | null {
 	if (value === null || value === undefined) return null;

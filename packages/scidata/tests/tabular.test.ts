@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { it } from "node:test";
+import { type ParquetLibrary, statsParquet } from "../src/parquet.js";
 import { GROUP_CAP, type TabularSource, tabularStats, textCell } from "../src/tabular.js";
 
 /** A table held in memory, its cells classified as CSV text is. */
@@ -81,4 +82,100 @@ it("distinct counts turn into a flagged estimate past the exact cap, and group_b
 	ok((grouped.notes as string[]).some((note) => note.includes("HyperLogLog estimate")));
 	const past = Array.from({ length: GROUP_CAP + 1 }, (_, index) => [`k${index}`, "0"]);
 	await rejects(tabularStats(table(["key", "half"], past), { groupBy: ["key"] }), /more than 100000 groups/u);
+});
+
+/** Encode a signed integer as big-endian two's complement bytes (Parquet DECIMAL). */
+function decimalBytes(value: bigint, width: number): Uint8Array {
+	let encoded = value < 0n ? value + (1n << BigInt(width * 8)) : value;
+	const out = new Uint8Array(width);
+	for (let index = width - 1; index >= 0; index -= 1) {
+		out[index] = Number(encoded & 0xffn);
+		encoded >>= 8n;
+	}
+	return out;
+}
+
+it("decodes Parquet DECIMAL values from unscaled bytes and scale without floating-point drift", async () => {
+	const rows = [
+		{ dec2: decimalBytes(110n, 4), dec: decimalBytes(123456789012345678901234567890n, 16) },
+		{ dec2: decimalBytes(220n, 4), dec: decimalBytes(1n, 16) },
+		{ dec2: decimalBytes(330n, 4), dec: decimalBytes(-15000000000n, 16) },
+	];
+	const lib: ParquetLibrary = {
+		asyncBufferFromFile: async () => ({ byteLength: 64 }),
+		parquetMetadataAsync: async () => ({
+			version: 2,
+			num_rows: rows.length,
+			schema: [
+				{ name: "schema", num_children: 2 },
+				{
+					name: "dec2",
+					type: "FIXED_LEN_BYTE_ARRAY",
+					type_length: 4,
+					converted_type: "DECIMAL",
+					logical_type: { type: "DECIMAL", precision: 9, scale: 2 },
+					precision: 9,
+					scale: 2,
+				},
+				{
+					name: "dec",
+					type: "FIXED_LEN_BYTE_ARRAY",
+					type_length: 16,
+					converted_type: "DECIMAL",
+					logical_type: { type: "DECIMAL", precision: 38, scale: 10 },
+					precision: 38,
+					scale: 10,
+				},
+			],
+			row_groups: [
+				{
+					num_rows: rows.length,
+					total_byte_size: 64,
+					columns: [
+						{
+							meta_data: {
+								type: "FIXED_LEN_BYTE_ARRAY",
+								path_in_schema: ["dec2"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: rows.length,
+								total_compressed_size: 12,
+								total_uncompressed_size: 12,
+							},
+						},
+						{
+							meta_data: {
+								type: "FIXED_LEN_BYTE_ARRAY",
+								path_in_schema: ["dec"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: rows.length,
+								total_compressed_size: 48,
+								total_uncompressed_size: 48,
+							},
+						},
+					],
+				},
+			],
+		}),
+		parquetReadObjects: async ({ rowStart, rowEnd }) => rows.slice(rowStart, rowEnd),
+	};
+	const sums = await statsParquet(lib, {
+		op: "stats",
+		container: "parquet",
+		path: "edge.parquet",
+		tabular: { aggregates: ["sum:dec2", "sum:dec", "max:dec2"] },
+	});
+	deepStrictEqual(sums.total, {
+		"sum:dec2": 6.6,
+		"sum:dec": { $literal: "12345678901234567888.6234567891" },
+		"max:dec2": 3.3,
+	});
+	const eq = await statsParquet(lib, {
+		op: "stats",
+		container: "parquet",
+		path: "edge.parquet",
+		tabular: { where: { dec2: 3.3 }, aggregates: ["count"] },
+	});
+	deepStrictEqual(eq.total, { count: 1 });
 });

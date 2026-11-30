@@ -12,7 +12,16 @@ import {
 	SELECT_VALUE_BYTES,
 	viewFor,
 } from "./scientific-shared.js";
-import { type TabularScanEnd, type TabularSource, tabularSelect, tabularStats, valueCell } from "./tabular.js";
+import {
+	type Cell,
+	decimalCell,
+	decimalJson,
+	type TabularScanEnd,
+	type TabularSource,
+	tabularSelect,
+	tabularStats,
+	valueCell,
+} from "./tabular.js";
 
 /**
  * Parquet through hyparquet. The footer is read first and alone, so inspect
@@ -159,6 +168,39 @@ function topLevelFields(schema: ReadonlyArray<SchemaElement>): string[] {
 		skip();
 	}
 	return names;
+}
+
+function decimalScale(element: SchemaElement): number | null {
+	if (element.logical_type?.type === "DECIMAL") {
+		const scale = element.logical_type.scale;
+		return typeof scale === "number" ? scale : (element.scale ?? 0);
+	}
+	if (element.converted_type === "DECIMAL") return element.scale ?? 0;
+	return null;
+}
+
+function unscaledDecimal(value: unknown): bigint | null {
+	if (typeof value === "bigint") return value;
+	if (typeof value === "number" && Number.isInteger(value)) return BigInt(value);
+	if (!(value instanceof Uint8Array)) return null;
+	if (value.length === 0) return 0n;
+	let result = 0n;
+	for (const byte of value) result = (result << 8n) | BigInt(byte);
+	if (((value[0] as number) & 0x80) !== 0) result -= 1n << BigInt(value.length * 8);
+	return result;
+}
+
+/** Clone schema with DECIMAL conversion disabled so hyparquet hands back raw unscaled integers/bytes. */
+function rawDecimalMetadata(metadata: FileMetaData): FileMetaData {
+	if (!metadata.schema.some((element) => decimalScale(element) !== null)) return metadata;
+	return {
+		...metadata,
+		schema: metadata.schema.map((element) => {
+			if (decimalScale(element) === null) return element;
+			const { converted_type: _ct, ...rest } = element;
+			return element.type === "BYTE_ARRAY" ? { ...rest, logical_type: { type: "VARIANT" } } : rest;
+		}),
+	};
 }
 
 function logicalType(element: SchemaElement): string | undefined {
@@ -371,6 +413,12 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 		(leaf) => columns === undefined || columns.includes(leaf.path.split(".")[0] as string),
 	);
 	refuseUnsupportedCodecs(metadata, leaves, request.path);
+	const readMetadata = rawDecimalMetadata(metadata);
+	const decimalColumns = new Map<string, number>();
+	for (const leaf of leaves) {
+		const scale = decimalScale(leaf.element);
+		if (scale !== null && !leaf.path.includes(".")) decimalColumns.set(leaf.path, scale);
+	}
 	const requestedLimit = request.limit ?? DEFAULT_SELECT_ROWS;
 	const { offset, limit } = windowArgs(request, rows, DEFAULT_SELECT_ROWS, MAX_SELECT_ROWS);
 	const end = Math.min(rows, offset + limit);
@@ -378,7 +426,7 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 	try {
 		objects = await lib.parquetReadObjects({
 			file,
-			metadata,
+			metadata: readMetadata,
 			...(columns !== undefined ? { columns } : {}),
 			rowStart: offset,
 			rowEnd: end,
@@ -387,7 +435,16 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 	} catch (error) {
 		refuse("read-error", `cannot read rows ${offset} to ${end} of ${request.path}: ${errorText(error)}`);
 	}
-	let encoded = objects.map((row) => encodeValue(row) as Record<string, EncodedValue>);
+	let encoded = objects.map((row) => {
+		if (decimalColumns.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
+		const out: Record<string, EncodedValue> = {};
+		for (const [key, value] of Object.entries(row)) {
+			const scale = decimalColumns.get(key);
+			const unscaled = scale === undefined ? null : unscaledDecimal(value);
+			out[key] = unscaled !== null && scale !== undefined ? decimalJson(unscaled, scale) : encodeValue(value);
+		}
+		return out;
+	});
 	let byteCut = false;
 	while (encoded.length > 1 && jsonBytes(encoded) > SELECT_VALUE_BYTES) {
 		encoded = encoded.slice(0, Math.max(1, Math.floor(encoded.length / 2)));
@@ -453,7 +510,25 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 				return leaf;
 			});
 			refuseUnsupportedCodecs(metadata, projected, path);
+			const readMetadata = rawDecimalMetadata(metadata);
 			const float32 = projected.map((leaf) => leaf.element.type === "FLOAT");
+			const scales = projected.map((leaf) => decimalScale(leaf.element));
+			const toCell = (value: unknown, slot: number): Cell | null => {
+				const scale = scales[slot];
+				if (scale !== null && scale !== undefined) {
+					const unscaled = unscaledDecimal(value);
+					return unscaled === null ? valueCell(value) : decimalCell(unscaled, scale);
+				}
+				return valueCell(value, float32[slot]);
+			};
+			const toRaw = (value: unknown, slot: number): EncodedValue => {
+				const scale = scales[slot];
+				if (scale !== null && scale !== undefined) {
+					const unscaled = unscaledDecimal(value);
+					if (unscaled !== null) return decimalJson(unscaled, scale);
+				}
+				return encodeValue(value, float32[slot]);
+			};
 			const maxRows = limits.maxRows ?? Number.POSITIVE_INFINITY;
 			let bytes = 0;
 			let rows = 0;
@@ -480,7 +555,7 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 						try {
 							objects = await lib.parquetReadObjects({
 								file,
-								metadata,
+								metadata: readMetadata,
 								columns,
 								rowStart: from,
 								rowEnd: to,
@@ -494,9 +569,8 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 					for (const object of objects) {
 						if (rows >= maxRows) break outer;
 						rows += 1;
-						const cells = columns.map((column, slot) => valueCell(object[column], float32[slot]));
-						if (!sink.row(cells, () => columns.map((column, slot) => encodeValue(object[column], float32[slot]))))
-							break outer;
+						const cells = columns.map((column, slot) => toCell(object[column], slot));
+						if (!sink.row(cells, () => columns.map((column, slot) => toRaw(object[column], slot)))) break outer;
 					}
 					from = to;
 				}
