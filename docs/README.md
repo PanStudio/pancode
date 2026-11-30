@@ -90,7 +90,7 @@ in your browser.
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
 | The hub and `pancode hub`: browse, install, update, pin and drift for packs of every kind, scopes and workspace trust, the bundled index and the planned signed refresh, receipts, skills and their pins, and submitting a pack | [The hub](guide/panhub.md) |
 | The HPC, science-data, literature and life-science packs, the hypothesis workflow, and their stated limits | [Science Packs](guide/panhub.md#science-packs) |
-| Analyse tabular data: the data-analytics pack and its analysis-project skill, the board, and VS Code's terminal | [Data analytics](guide/analytics.md) |
+| Analyse tabular data: exact table queries with the `data` tool, the `data-analytics` pack, the board, and VS Code's terminal | [Data analytics](guide/analytics.md) |
 | Behavior-preserving TypeScript simplification: the ts-simplify pack, its skill and its worker agent | [TypeScript simplify pack](guide/panhub.md#typescript-simplify-pack) |
 | Package kinds, how plugins differ from extensions and how the two pair, and where each contract lives | [Plugins](guide/plugins.md) |
 | The extension API's entry points for writing an extension, pack, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |

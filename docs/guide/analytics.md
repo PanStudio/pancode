@@ -1,10 +1,65 @@
 # Data analytics with PanCode
 
-This page follows one path: a new analysis project from the general
-`plugin:data-analytics` pack, a first question about a CSV file, the board that
-shows what each turn produced, and PanCode in VS Code's terminal.
+This page covers PanCode's built-in `data` tool for exact tabular queries over
+CSV, TSV, `.xlsx` and Parquet, starting a Python analysis project with the
+`plugin:data-analytics` pack, reading the board that shows what each turn
+produced, and running PanCode in VS Code's terminal.
 
-The packs are described in full in [Data analytics packs](panhub.md#data-analytics-packs).
+The pack is described in full in [Data analytics packs](panhub.md#data-analytics-packs).
+
+## Query tables with the data tool
+
+PanCode's built-in
+[`data` tool](tool-usage.md#data-inspect-structured-files-through-the-gateway)
+runs read-only streaming queries over CSV, TSV, `.xlsx` (`table` or `sheet`
+names the sheet, defaulting to the first) and Parquet (whose pinned reader
+downloads once on first use), without loading files whole or writing a Python
+script:
+
+- **Schema and samples (`op: "inspect"`).** Lists columns, inferred types,
+  `.xlsx` sheet names (keeping Excel date serials as stored), SQLite tables,
+  and a bounded sample.
+- **Exact column profiles (`op: "stats"`).** Profiles selected columns
+  (default all): present counts, empty-cell nulls, missing-value sentinels
+  (`NA`, `N/A`, `n/a`, `#N/A`, `NaN`, `nan`, `null`, `NULL`, `None`, `<NA>`,
+  `-` and `.xlsx` error cells, counted apart with a note), `distinct` (exact up
+  to 100,000 per column or group and 4,000,000 across one call, then a flagged
+  HyperLogLog estimate), top 5 values, numeric `min`, `max`, `mean`, `sum` and
+  population `std`, and earliest and latest dates.
+- **Filtered counts and group-by totals (`where`, `group_by`, `aggregates`).**
+  `where` filters rows first (`eq`, `ne`, `in`, `lt`, `lte`, `gt`, `gte`,
+  `is_null`, `starts_with`, `contains`; a bare value means `eq`, an array means
+  `in`, `null` means `is_null`, and string operators test original cell text).
+  With `aggregates` (`count`, `count:col`, `count_distinct:col`, `sum:col`,
+  `mean:col`, `min:col`, `max:col`, including `A*B` per-row products) and
+  optional `group_by` (up to 100,000 groups, sorted by `order_by` with groups
+  whose ordering aggregate is null sorted last), `op: "stats"` returns one row
+  per group plus a reconciled `total` row, or `total` alone when `group_by` is
+  omitted (`aggregates: ["count"]` gives an exact filtered row count).
+- **Exact decimal sums and honest typing.** Sums, means and standard deviations
+  use exact decimal arithmetic, including Parquet `DECIMAL` columns. Pure
+  numbers compare and group by value (`17850.0` equals `17850`, while
+  leading-zero strings like `00123` stay text); in columns that also hold text,
+  values key as text (so `15E02` is not coerced to `1500`) while `sum`, `mean`
+  and numeric `where` bounds still read plain numbers.
+- **Dates, `.xlsx` and Parquet details.** ISO 8601 text reads as a date; a
+  day/month column such as `12/1/2010` is read as a date when values settle
+  which field is the day, and otherwise `stats` flags it ambiguous and `where`
+  or `min`/`max` refuses it with both date orders shown until `date_format` is
+  passed (for example `"D/M/YYYY H:mm"`). In `.xlsx`, sheets stream in bounded
+  memory, date-styled serials convert to ISO dates (`view.converted: true`),
+  elapsed duration formats (`[h]`, `[mm]`, `[ss]`) read as durations ordered by
+  elapsed time, all-empty rows anywhere in a sheet are skipped, and error cells
+  count as missing with a note. In Parquet, `TIME` columns format as readable
+  times for all units and nested columns are skipped with a note on default
+  queries.
+- **Filtered row previews (`op: "select"` with `where`).** Returns matching rows
+  paged by `offset` and `limit` (default 50, max 1000). Stopping early at
+  `limit` sets `complete: false` and `rowsMatched: null`, so use `op: "stats"`
+  with `aggregates: ["count"]` for exact counts. Every pass streams until
+  `max_bytes` (default 256 MiB) or 60 s and sets `complete: false` with
+  `stoppedBy` if cut short; check `complete: true` before treating figures as
+  whole-table totals.
 
 ## Start a project
 
@@ -20,17 +75,19 @@ approves the plugin state it wrote, so the pack's skills, agents and servers
 load from the first start. Then ask PanCode to start an analysis project here.
 The pack's `analysis-project` skill copies a pinned
 [uv](https://docs.astral.sh/uv/) project into the folder (`pyproject.toml`,
-`uv.lock` and `.python-version` with pandas, scikit-learn, statsmodels,
-matplotlib, Plotly, Streamlit, openpyxl and Jupyter), a `PANCODE.md` with the
-working rule and an empty `data/`. It runs `uv sync` only when you say so;
-that installs the pinned Python and syncs `.venv`, so it needs the network and
-`uv` on `PATH`. The skill
-writes no PanCode settings: it proposes any through `configure_pancode`, which
-shows you the change to approve. Ask whether the folder is ready, and the same
-skill runs a read-only check of uv, the pinned Python, `.venv`, Jupyter, `uvx`
-and pypi.org, with the fix for each. The pack declares the `pypi` egress
-preset; a project-scope install never changes user settings, so it prints the
-preset and how to grant it, and a user-scope install asks on its install card.
+`uv.lock` and `.python-version` for Python 3.12 with numpy, pandas,
+scikit-learn, statsmodels, matplotlib, Plotly, Streamlit, openpyxl and Jupyter,
+plus an optional `export` extra with Kaleido), a `PANCODE.md` with the working
+rule and an empty `data/`. It runs `uv sync` only when you say so; that
+installs the pinned Python and syncs `.venv`, so it needs the network and `uv`
+on `PATH`. The skill writes no PanCode settings: it proposes any through
+`configure_pancode`, which shows you the change to approve. Ask whether the
+folder is ready, and the same skill runs a read-only check of uv, the pinned
+Python, `.venv`, Jupyter, `uvx` and pypi.org, with the fix for each. The pack
+declares the `pypi` egress preset (`pypi.org`, `files.pythonhosted.org`); a
+project-scope install never changes user settings, so it prints the preset and
+how to grant it, and a user-scope install asks before adding it to
+`safety.egress.main.presets`.
 
 Put your data files in `data/` and ask. The project handbook asks PanCode to
 work in five steps for every analytical question: the prompt, the code, the
@@ -43,17 +100,13 @@ runs through `uv run`, so the model uses the project's pinned packages.
   with its notebook, grain and messy transactions, summary tables, spreadsheet
   work, honest charts, Streamlit dashboards, Tableau, modelling (baselines,
   clusters, forecasts) and customer analytics (cohorts, Pareto, RFM). PanCode
-  names a likely skill in the turn's reminder when your words match its
+  names a matching skill in the turn's reminder when your words match its
   triggers, and the model can load it before working.
-- **The data tool first.** Before writing Python, the skills and agents take a
-  first look with PanCode's
-  [`data` tool](tool-usage.md#data-inspect-structured-files-through-the-gateway):
-  `inspect` for schema, `.xlsx` sheets and SQLite tables; `stats` for column
-  profiles, exact counts of rows that match a `where` condition, and `group_by`
-  totals with the grand total they must add up to (checking `complete: true`
-  and passing `date_format` when dates are ambiguous); and `select` with `where`
-  to inspect sample matching rows (never for exact counts). pandas, Plotly and
-  Streamlit are for joins, models, charts, notebooks and apps.
+- **The data tool first.** Before writing Python, the skills and agents use the
+  built-in `data` tool described above for schema, `.xlsx` sheets, exact
+  profiles, `where` counts, `group_by` totals reconciled to the grand total,
+  and sample matching rows. pandas, Plotly and Streamlit are for joins, models,
+  charts, notebooks and apps.
 - **SQL and workbooks.** The `duckdb` MCP server runs SQL over local CSV and
   Parquet files in an in-memory database, and the `excel` server reads and
   writes `.xlsx` workbooks inside the project. Their read tools run without a
