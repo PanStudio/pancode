@@ -614,6 +614,15 @@ async function controlLaunchd(action: ServiceAction, label: string, unitFile: st
 		const result = await launchctl(call.argv);
 		if (result.code !== 0 && !call.tolerate)
 			throw new Error(`Background service ${action} failed. Check: launchctl print ${launchdJob(uid, label)}`);
+		// launchctl bootout tears down asynchronously; wait briefly until the job leaves the domain so
+		// an immediate bootstrap (restart/reinstall) or post-uninstall check does not race it.
+		if (call.argv[0] === "bootout" && result.code === 0) {
+			for (let attempt = 0; attempt < 25; attempt += 1) {
+				const remaining = await launchctl(["print", launchdJob(uid, label)]);
+				if (remaining.code !== 0) break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+		}
 	}
 	if (action === "disable" && (agent === "same" || agent === "stale")) await unlink(agentFile).catch(() => undefined);
 	return "";

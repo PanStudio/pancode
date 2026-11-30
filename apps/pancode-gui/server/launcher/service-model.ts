@@ -221,6 +221,7 @@ export function launchdStatus(print: string | null, agent: AgentCopy, unitFile: 
  */
 const TASK_PATH = "\\PanCode\\";
 const taskLookup = `$t = Get-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -ErrorAction SilentlyContinue`;
+const waitTaskStopped = `for ($i = 0; $i -lt 25 -and (Get-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -ErrorAction SilentlyContinue).State -eq 4; $i++) { Start-Sleep -Milliseconds 200 }`;
 export function taskScript(action: ServiceAction) {
 	const strict = "$ErrorActionPreference = 'Stop'";
 	switch (action) {
@@ -245,6 +246,7 @@ export function taskScript(action: ServiceAction) {
 			return [
 				strict,
 				`Stop-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME`,
+				waitTaskStopped,
 				`Start-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME`,
 			].join("; ");
 		case "stop":
@@ -253,7 +255,7 @@ export function taskScript(action: ServiceAction) {
 			return [
 				strict,
 				taskLookup,
-				`if ($null -ne $t) { Stop-ScheduledTask -InputObject $t; for ($i = 0; $i -lt 25 -and (Get-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -ErrorAction SilentlyContinue).State -eq 4; $i++) { Start-Sleep -Milliseconds 200 }; Unregister-ScheduledTask -InputObject $t -Confirm:$false }`,
+				`if ($null -ne $t) { Stop-ScheduledTask -InputObject $t; ${waitTaskStopped}; Unregister-ScheduledTask -InputObject $t -Confirm:$false }`,
 			].join("; ");
 		case "reload":
 			// A registered task keeps its own copy of the definition: re-register it in place, leaving a running app alone.

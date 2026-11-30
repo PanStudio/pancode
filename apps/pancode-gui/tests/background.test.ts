@@ -40,6 +40,7 @@ import {
 	launchdCalls,
 	launchdStatus,
 	parseTaskSpec,
+	taskScript,
 	taskStatus,
 	windowsArgument,
 } from "../server/launcher/service-model.js";
@@ -275,6 +276,8 @@ test("background setup is a launchd agent on macOS and a logon task on Windows; 
 		),
 		new RegExp(`^FragmentPath=task:\\\\PanCode\\\\${win.unit}\\n`),
 	);
+	assert.match(taskScript("restart"), /Stop-ScheduledTask[\s\S]*State -eq 4[\s\S]*Start-ScheduledTask/);
+	assert.match(taskScript("disable"), /Stop-ScheduledTask[\s\S]*State -eq 4[\s\S]*Unregister-ScheduledTask/);
 });
 
 test("persistent mode cannot accidentally become transient and service control accepts only fixed PanCode units", () => {
