@@ -54,7 +54,7 @@ Every model must beat a simple baseline on held-out test data without leaking ta
 
 ## 6. Record the run for the board
 
-After the test metrics print, end the evaluation cell with this block so PanCode's Experiment view lists the run beside earlier ones (newest first, the best per target and metric marked). Fill it from the variables the cell computed, never from typed numbers; list in `leakage` every feature you flagged in step 1 and kept. A rerun with the same model, target and features replaces its row.
+After the test metrics print, end the evaluation cell with this block so PanCode's Experiment view lists the run beside earlier ones (newest first, the best clean run per target and metric marked). Fill it from the variables the cell computed, never from typed numbers. List in `leakage` only target-leaking or post-outcome features that you kept; leave `leakage` as `[]` when every kept feature is cleanly available at decision time (note non-leakage pricing or context caveats in prose instead). A rerun with the same model, target and features replaces its row.
 
 ```python
 import hashlib, json, pathlib

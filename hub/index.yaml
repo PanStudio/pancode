@@ -340,10 +340,10 @@ entries:
       with three analytics agents and a pinned uv starter project."
     version: 0.1.0
     sourceUrl: packs/plugins/data-analytics
-    sha256: 6491d0b5f3efb963f87ec219c6f7f6608be29d7fcc4f14473cd332817bd02541
+    sha256: 189e500e23986414559fa974fb92d433af64c6df5ebeedc6cc18fc09f281d670
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: f62f91d25a2abb284cca03a9ac4f864cfe69fda4b35145ba6d33334ed8e1833e
+    mcpDigest: 55f8a675d4d2d79d1e4f17c015391a2a35b30fedcf68a08264752eb28138f477
     provides:
       - kind: agent
         name: chart-reviewer
