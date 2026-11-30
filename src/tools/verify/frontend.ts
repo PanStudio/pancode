@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { access, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -108,8 +108,15 @@ export async function runFrontendCheck(
 		return { kind: "error", message: `verify: path escapes workspace root: ${artifactPath}` };
 	}
 
-	if (!existsSync(artifactPath)) return { kind: "error", message: `verify: file not found: ${artifactPath}` };
-	if (!statSync(artifactPath).isFile()) return { kind: "error", message: `verify: not a file: ${artifactPath}` };
+	try {
+		if (!(await stat(artifactPath)).isFile()) return { kind: "error", message: `verify: not a file: ${artifactPath}` };
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			return { kind: "error", message: `verify: file not found: ${artifactPath}` };
+		}
+		return { kind: "error", message: `verify: ${err instanceof Error ? err.message : String(err)}` };
+	}
 	// A Markdown or other non-web file is outside this check, not a failed one
 	// (flywheel Q4): no details, so no evidence reader records a failed validation.
 	if (!isFrontendArtifactPath(artifactPath))
@@ -161,7 +168,7 @@ async function validateArtifact(
 	options: ValidationOptions,
 ): Promise<void> {
 	const ext = path.extname(artifactPath).toLowerCase();
-	const content = readFileSync(artifactPath, "utf8");
+	const content = await readFile(artifactPath, "utf8");
 	if (ext === ".html" || ext === ".htm") {
 		await validateHtml(artifactPath, content, checks, browserMode, options);
 		return;
@@ -191,7 +198,7 @@ async function validateHtml(
 ): Promise<void> {
 	validateHtmlStructure(content, checks, artifactPath);
 	await validateHtmlScripts(artifactPath, content, checks, options);
-	validateHtmlStyles(artifactPath, content, checks);
+	await validateHtmlStyles(artifactPath, content, checks);
 	await validateBrowserLoad(artifactPath, browserMode, checks, options);
 }
 
@@ -313,11 +320,17 @@ async function validateHtmlScripts(
 				});
 				continue;
 			}
-			if (!existsSync(local)) {
-				checks.push({ name: "script reference", status: "fail", message: `script not found: ${src}`, path: local });
-				continue;
+			let scriptContent: string;
+			try {
+				scriptContent = await readFile(local, "utf8");
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+					checks.push({ name: "script reference", status: "fail", message: `script not found: ${src}`, path: local });
+					continue;
+				}
+				throw err;
 			}
-			await validateJavaScriptFile(local, readFileSync(local, "utf8"), checks, options);
+			await validateJavaScriptFile(local, scriptContent, checks, options);
 			continue;
 		}
 		if (!JAVASCRIPT_TYPES.has(type)) {
@@ -342,7 +355,7 @@ async function validateHtmlScripts(
 		checks.push({ name: "script validation", status: "skip", message: "no script tags found", path: artifactPath });
 }
 
-function validateHtmlStyles(artifactPath: string, content: string, checks: FrontendCheck[]): void {
+async function validateHtmlStyles(artifactPath: string, content: string, checks: FrontendCheck[]): Promise<void> {
 	const styleRe = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/giu;
 	let styleCount = 0;
 	for (let styleMatch = styleRe.exec(content); styleMatch !== null; styleMatch = styleRe.exec(content)) {
@@ -384,11 +397,22 @@ function validateHtmlStyles(artifactPath: string, content: string, checks: Front
 			});
 			continue;
 		}
-		if (!existsSync(local)) {
-			checks.push({ name: "stylesheet reference", status: "fail", message: `stylesheet not found: ${href}`, path: local });
-			continue;
+		let cssContent: string;
+		try {
+			cssContent = await readFile(local, "utf8");
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				checks.push({
+					name: "stylesheet reference",
+					status: "fail",
+					message: `stylesheet not found: ${href}`,
+					path: local,
+				});
+				continue;
+			}
+			throw err;
 		}
-		validateCss(readFileSync(local, "utf8"), `${local}`, checks, local);
+		validateCss(cssContent, `${local}`, checks, local);
 	}
 
 	if (styleCount === 0 && stylesheetCount === 0) {
@@ -475,10 +499,10 @@ async function checkModuleJavaScript(
 	label: string,
 	options: ValidationOptions,
 ): Promise<string | null> {
-	const dir = mkdtempSync(path.join(tmpdir(), "pancode-frontend-check-"));
+	const dir = await mkdtemp(path.join(tmpdir(), "pancode-frontend-check-"));
 	const file = path.join(dir, "module.mjs");
 	try {
-		writeFileSync(file, source, "utf8");
+		await writeFile(file, source, "utf8");
 		const result = await runCommandVector(process.execPath, ["--check", file], {
 			timeoutMs: options.timeoutMs,
 			maxOutputBytes: options.maxOutputBytes,
@@ -489,7 +513,7 @@ async function checkModuleJavaScript(
 	} catch (err) {
 		return err instanceof Error ? err.message : String(err);
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true });
 	}
 }
 
@@ -568,7 +592,7 @@ async function validateBrowserLoad(
 		checks.push({ name: "browser load", status: "skip", message: "browser check disabled", path: artifactPath });
 		return;
 	}
-	const browser = findBrowserExecutable();
+	const browser = await findBrowserExecutable();
 	if (browser === null) {
 		checks.push({
 			name: "browser load",
@@ -582,7 +606,7 @@ async function validateBrowserLoad(
 	// valid pages then trip the diagnostic output cap. A private screenshot
 	// proves that the browser rendered without charging page bytes to that cap.
 	// Vision-capable routes retain bounded pixels before the scratch cleanup.
-	const dir = mkdtempSync(path.join(tmpdir(), "pancode-browser-check-"));
+	const dir = await mkdtemp(path.join(tmpdir(), "pancode-browser-check-"));
 	const screenshot = path.join(dir, "loaded.png");
 	try {
 		const result = await runCommandVector(
@@ -603,16 +627,17 @@ async function validateBrowserLoad(
 			},
 		);
 		let failure: string;
+		const shotStat = result.exitCode === 0 ? await stat(screenshot).catch(() => null) : null;
 		if (result.aborted) failure = "headless browser aborted";
 		else if (result.timedOut) failure = `headless browser timed out after ${options.timeoutMs}ms`;
 		else if (result.outputCapped) failure = `headless browser output exceeded ${options.maxOutputBytes} bytes`;
 		else if (result.exitCode !== 0) {
 			failure = `headless browser exited with ${result.exitCode ?? result.signal ?? "unknown"}`;
-		} else if (!existsSync(screenshot) || !statSync(screenshot).isFile() || statSync(screenshot).size === 0) {
+		} else if (shotStat === null || !shotStat.isFile() || shotStat.size === 0) {
 			failure = "headless browser exited without a rendered screenshot";
 		} else {
 			if (acceptsImageInput({ vision: options.supportsImages })) {
-				const image = await prepareBoundedImage(readFileSync(screenshot), options.imageMaxBytes ?? 0);
+				const image = await prepareBoundedImage(await readFile(screenshot), options.imageMaxBytes ?? 0);
 				if (image) options.images?.push(image);
 				else
 					checks.push({
@@ -637,7 +662,7 @@ async function validateBrowserLoad(
 			path: artifactPath,
 		});
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true });
 	}
 }
 
@@ -722,14 +747,19 @@ function renderChecks(artifactPath: string, checks: ReadonlyArray<FrontendCheck>
 	return `${lines.join("\n")}\n`;
 }
 
-function findBrowserExecutable(): string | null {
+async function findBrowserExecutable(): Promise<string | null> {
 	const candidates = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge"];
 	const pathEnv = process.env.PATH ?? "";
 	for (const dir of pathEnv.split(path.delimiter)) {
 		if (dir.length === 0) continue;
 		for (const candidate of candidates) {
 			const full = path.join(dir, candidate);
-			if (existsSync(full)) return full;
+			try {
+				await access(full);
+				return full;
+			} catch {
+				// Absent PATH candidate; try the next binary name or directory.
+			}
 		}
 	}
 	return null;

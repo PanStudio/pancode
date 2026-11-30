@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type PancodeSettings, readSettings, updateSettings } from "../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
@@ -194,7 +194,7 @@ export function configurePancodeRunner(
 					applyChange(current, proposal.change);
 					return current;
 				});
-				recordSettingsChange(proposal, options?.sessionId);
+				await recordSettingsChange(proposal, options?.sessionId);
 				return {
 					kind: "ok",
 					output: `Saved ${proposal.path}. ${savedSettingEffect(proposal.path)}`,
@@ -399,7 +399,7 @@ function operatorSteps(change: ConfigurePancodeChange): string {
 	return `Operator steps: open /settings in an interactive PanCode session and set ${change.path}, or ask Panos there at autonomy default to apply this proposal, or edit it with \`pancode configure --edit\`.`;
 }
 
-function recordSettingsChange(proposal: ConfigurePancodeProposal, sessionId: string | undefined): void {
+async function recordSettingsChange(proposal: ConfigurePancodeProposal, sessionId: string | undefined): Promise<void> {
 	try {
 		const line = {
 			at: new Date().toISOString(),
@@ -408,7 +408,7 @@ function recordSettingsChange(proposal: ConfigurePancodeProposal, sessionId: str
 			path: proposal.path,
 			changes: proposal.preview.split("\n"),
 		};
-		appendFileSync(join(pancodeStateDir(), "settings-changes.jsonl"), `${JSON.stringify(line)}\n`, { mode: 0o600 });
+		await appendFile(join(pancodeStateDir(), "settings-changes.jsonl"), `${JSON.stringify(line)}\n`, { mode: 0o600 });
 	} catch {
 		// The save already landed and the approval is journaled; the log is a convenience.
 	}
