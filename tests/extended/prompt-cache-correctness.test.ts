@@ -298,7 +298,8 @@ describe("main compiled-prompt cache identity", () => {
 		const agentRuntime = runtime as unknown as AgentRuntime;
 		const context = createTurnContext({
 			state,
-			getSettings: () => ({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } } }) as never,
+			getSettings: () =>
+				({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } }, chat: {} }) as never,
 			providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
 			prompts,
 			toolRegistry: { get: () => undefined, listAll: () => [] } as unknown as ToolRegistry,
@@ -394,7 +395,8 @@ describe("main compiled-prompt cache identity", () => {
 		const cacheNotices: string[][] = [];
 		const context = createTurnContext({
 			state,
-			getSettings: () => ({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } } }) as never,
+			getSettings: () =>
+				({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } }, chat: {} }) as never,
 			providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
 			prompts,
 			session: {
@@ -550,7 +552,8 @@ it("a changed tool choice is a cold reason for the request that sends it, a #426
 	const notices: string[][] = [];
 	const context = createTurnContext({
 		state,
-		getSettings: () => ({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } } }) as never,
+		getSettings: () =>
+			({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } }, chat: {} }) as never,
 		providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
 		prompts: {} as PromptsContract,
 		middleware: {} as TurnMiddleware,
@@ -599,7 +602,8 @@ it("a step checkpoint is a cold reason only once its entry was appended", () => 
 	const context = createTurnContext({
 		state,
 		bus,
-		getSettings: () => ({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } } }) as never,
+		getSettings: () =>
+			({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } }, chat: {} }) as never,
 		providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
 		prompts: {} as PromptsContract,
 		middleware: {} as TurnMiddleware,
@@ -633,7 +637,8 @@ it("a provider's newly dropped reasoning is one warning per loss and names the c
 	const state = createTurnState("off");
 	const context = createTurnContext({
 		state,
-		getSettings: () => ({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } } }) as never,
+		getSettings: () =>
+			({ safety: { autonomy: "default" }, context: { semantic: { enabled: false } }, chat: {} }) as never,
 		providers: { getRuntime: () => undefined } as unknown as ProvidersContract,
 		prompts: {} as PromptsContract,
 		middleware: {} as TurnMiddleware,
