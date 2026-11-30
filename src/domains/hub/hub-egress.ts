@@ -63,15 +63,33 @@ export interface HubEgressOutcome {
 	error?: string;
 }
 
+const GRANT_HOW = "Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml";
+
+function presetEntry(preset: EgressPresetName): HubEgressPresetEntry {
+	return { preset, origins: [...egressPresetOrigins(preset)] };
+}
+
 function presetEntries(presets: ReadonlyArray<EgressPresetName>): HubEgressPresetEntry[] {
-	const seen = new Set<EgressPresetName>();
-	const entries: HubEgressPresetEntry[] = [];
-	for (const preset of presets) {
-		if (seen.has(preset)) continue;
-		seen.add(preset);
-		entries.push({ preset, origins: [...egressPresetOrigins(preset)] });
-	}
-	return entries;
+	return [...new Set(presets)].map(presetEntry);
+}
+
+function egressOutcome(
+	status: HubEgressOutcome["status"],
+	message: string,
+	fields: Partial<Pick<HubEgressOutcome, "changed" | "notApplied" | "kept" | "error">> = {},
+): HubEgressOutcome {
+	return {
+		status,
+		changed: fields.changed ?? [],
+		notApplied: fields.notApplied ?? [],
+		kept: fields.kept ?? [],
+		message,
+		...(fields.error !== undefined ? { error: fields.error } : {}),
+	};
+}
+
+function keptByPeers(preset: EgressPresetName, peers: ReadonlyArray<InstalledPlugin>): HubKeptEgressPreset {
+	return { ...presetEntry(preset), reason: "declared-by-pack", by: peers.map(packRefOf) };
 }
 
 export function formatEgressPresetList(entries: ReadonlyArray<HubEgressPresetEntry>): string {
@@ -214,30 +232,13 @@ export function planHubEgress(input: {
 	for (const preset of addedByPack) {
 		if (!current.has(preset)) continue;
 		const others = otherDeclaring.get(preset);
-		if (others?.length) {
-			kept.push({
-				preset,
-				origins: [...egressPresetOrigins(preset)],
-				reason: "declared-by-pack",
-				by: others.map(packRefOf),
-			});
-		} else {
-			toRemove.push({ preset, origins: [...egressPresetOrigins(preset)] });
-		}
+		if (others?.length) kept.push(keptByPeers(preset, others));
+		else toRemove.push(presetEntry(preset));
 	}
 	for (const preset of declaredByPack) {
 		if (addedSet.has(preset) || !current.has(preset)) continue;
 		const others = otherDeclaring.get(preset);
-		kept.push(
-			others?.length
-				? {
-						preset,
-						origins: [...egressPresetOrigins(preset)],
-						reason: "declared-by-pack",
-						by: others.map(packRefOf),
-					}
-				: { preset, origins: [...egressPresetOrigins(preset)], reason: "operator-set" },
-		);
+		kept.push(others?.length ? keptByPeers(preset, others) : { ...presetEntry(preset), reason: "operator-set" });
 	}
 	if (toRemove.length === 0 && kept.length === 0) return undefined;
 	return { action: toRemove.length > 0 ? "remove" : "none", presets: toRemove, kept, packs: [revokeStep.identity.ref] };
@@ -286,42 +287,35 @@ function applyGrantEgress(
 	if (requested.length === 0) return undefined;
 
 	if (egressPlan.action === "none") {
-		return {
-			status: "unchanged",
-			changed: [],
-			notApplied: [],
-			kept: egressPlan.kept,
-			message: `Egress presets already granted in safety.egress.main.presets: ${formatEgressPresetList(egressPlan.kept)}.`,
-		};
+		return egressOutcome(
+			"unchanged",
+			`Egress presets already granted in safety.egress.main.presets: ${formatEgressPresetList(egressPlan.kept)}.`,
+			{ kept: egressPlan.kept },
+		);
 	}
 
 	const plannedMissing = new Set(egressPlan.presets.map((entry) => entry.preset));
 	const eligibleEntries = presetEntries(requested.filter((preset) => plannedMissing.has(preset)));
 	if (eligibleEntries.length === 0) return undefined;
 
-	const grantHow = "Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml";
 	if (approval === "unattended") {
 		const verb =
 			plan.request.operation === "enable" ? "enabled" : plan.request.operation === "update" ? "updated" : "installed";
 		const enableHint =
 			egressPlan.packs.length === 1 ? `, or interactively with pancode hub enable ${egressPlan.packs[0]}` : "";
-		return {
-			status: "unattended",
-			changed: [],
-			notApplied: eligibleEntries,
-			kept: egressPlan.kept,
-			message: `Pack ${verb}, but egress presets were not granted without an attended operator: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${grantHow}${enableHint}.`,
-		};
+		return egressOutcome(
+			"unattended",
+			`Pack ${verb}, but egress presets were not granted without an attended operator: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${GRANT_HOW}${enableHint}.`,
+			{ notApplied: eligibleEntries, kept: egressPlan.kept },
+		);
 	}
 
 	if (approval === "decline") {
-		return {
-			status: "declined",
-			changed: [],
-			notApplied: eligibleEntries,
-			kept: egressPlan.kept,
-			message: `Egress presets were not granted: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${grantHow} if needed.`,
-		};
+		return egressOutcome(
+			"declined",
+			`Egress presets were not granted: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${GRANT_HOW} if needed.`,
+			{ notApplied: eligibleEntries, kept: egressPlan.kept },
+		);
 	}
 
 	const eligibleNames = eligibleEntries.map((entry) => entry.preset);
@@ -336,14 +330,11 @@ function applyGrantEgress(
 		});
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
-		return {
-			status: "failed",
-			changed: [],
-			notApplied: eligibleEntries,
-			kept: egressPlan.kept,
-			message: `Pack committed, but user settings could not be updated for ${formatEgressPresetList(eligibleEntries)}: ${detail}`,
-			error: detail,
-		};
+		return egressOutcome(
+			"failed",
+			`Pack committed, but user settings could not be updated for ${formatEgressPresetList(eligibleEntries)}: ${detail}`,
+			{ notApplied: eligibleEntries, kept: egressPlan.kept, error: detail },
+		);
 	}
 
 	const addedSet = new Set(actuallyAdded);
@@ -357,21 +348,17 @@ function applyGrantEgress(
 
 	const changed = presetEntries(actuallyAdded);
 	if (changed.length === 0) {
-		return {
-			status: "unchanged",
-			changed: [],
-			notApplied: [],
-			kept: presetEntries(requested).map((entry) => ({ ...entry, reason: "already-granted" })),
-			message: `Egress presets already granted in safety.egress.main.presets: ${formatEgressPresetList(presetEntries(requested))}.`,
-		};
+		const already = presetEntries(requested);
+		return egressOutcome(
+			"unchanged",
+			`Egress presets already granted in safety.egress.main.presets: ${formatEgressPresetList(already)}.`,
+			{ kept: already.map((entry) => ({ ...entry, reason: "already-granted" })) },
+		);
 	}
-	return {
-		status: "granted",
+	return egressOutcome("granted", `Added ${formatEgressPresetList(changed)} to safety.egress.main.presets.`, {
 		changed,
-		notApplied: [],
 		kept: egressPlan.kept,
-		message: `Added ${formatEgressPresetList(changed)} to safety.egress.main.presets.`,
-	};
+	});
 }
 
 function applyRevokeEgress(
@@ -397,8 +384,7 @@ function applyRevokeEgress(
 	// the preset so removing that last pack later still knows a pack originally added it.
 	const transferred = new Set<EgressPresetName>();
 	for (const preset of addedByPack) {
-		const survivors = otherDeclaring.get(preset);
-		const nextOwner = survivors?.[0];
+		const nextOwner = otherDeclaring.get(preset)?.[0];
 		if (!nextOwner) continue;
 		transferred.add(preset);
 		const existing = readAddedPresets(nextOwner.id, plan.cwd);
@@ -415,77 +401,45 @@ function applyRevokeEgress(
 	const keptByPreset = new Map<EgressPresetName, HubKeptEgressPreset>();
 	for (const item of egressPlan.kept) {
 		const liveOthers = otherDeclaring.get(item.preset);
-		keptByPreset.set(
-			item.preset,
-			liveOthers?.length
-				? { preset: item.preset, origins: item.origins, reason: "declared-by-pack", by: liveOthers.map(packRefOf) }
-				: item,
-		);
+		keptByPreset.set(item.preset, liveOthers?.length ? keptByPeers(item.preset, liveOthers) : item);
 	}
 	for (const preset of transferred) {
 		if (keptByPreset.has(preset)) continue;
 		const liveOthers = otherDeclaring.get(preset);
-		if (liveOthers?.length) {
-			keptByPreset.set(preset, {
-				preset,
-				origins: [...egressPresetOrigins(preset)],
-				reason: "declared-by-pack",
-				by: liveOthers.map(packRefOf),
-			});
-		}
+		if (liveOthers?.length) keptByPreset.set(preset, keptByPeers(preset, liveOthers));
 	}
 	const keptLive = [...keptByPreset.values()];
+	const updateDisabledRecord = (presets: ReadonlyArray<EgressPresetName>) => {
+		if (revokeOutcome.operation === "disable")
+			recordPluginEgressPresetsAdded(revokeOutcome.identity.name, "user", presets, plan.cwd);
+	};
 
 	if (removableEntries.length === 0) {
-		if (revokeOutcome.operation === "disable" && transferred.size > 0) {
-			recordPluginEgressPresetsAdded(
-				revokeOutcome.identity.name,
-				"user",
-				addedByPack.filter((preset) => !transferred.has(preset)),
-				plan.cwd,
-			);
-		}
-		return {
-			status: "unchanged",
-			changed: [],
-			notApplied: [],
-			kept: keptLive,
-			message:
-				keptLive.length > 0
-					? `Kept safety.egress.main.presets: ${keptReasonSummary(keptLive)}.`
-					: "No egress presets needed removal.",
-		};
+		if (transferred.size > 0) updateDisabledRecord(addedByPack.filter((preset) => !transferred.has(preset)));
+		return egressOutcome(
+			"unchanged",
+			keptLive.length > 0
+				? `Kept safety.egress.main.presets: ${keptReasonSummary(keptLive)}.`
+				: "No egress presets needed removal.",
+			{ kept: keptLive },
+		);
 	}
 
 	if (approval === "unattended") {
-		if (revokeOutcome.operation === "disable" && transferred.size > 0) {
-			recordPluginEgressPresetsAdded(
-				revokeOutcome.identity.name,
-				"user",
-				addedByPack.filter((preset) => !transferred.has(preset)),
-				plan.cwd,
-			);
-		}
-		return {
-			status: "unattended",
-			changed: [],
-			notApplied: removableEntries,
-			kept: keptLive,
-			message: `Kept ${formatEgressPresetList(removableEntries)} in safety.egress.main.presets without an attended operator; remove them from user settings if no longer needed.`,
-		};
+		if (transferred.size > 0) updateDisabledRecord(addedByPack.filter((preset) => !transferred.has(preset)));
+		return egressOutcome(
+			"unattended",
+			`Kept ${formatEgressPresetList(removableEntries)} in safety.egress.main.presets without an attended operator; remove them from user settings if no longer needed.`,
+			{ notApplied: removableEntries, kept: keptLive },
+		);
 	}
 
 	if (approval === "decline") {
-		if (revokeOutcome.operation === "disable") {
-			recordPluginEgressPresetsAdded(revokeOutcome.identity.name, "user", [], plan.cwd);
-		}
-		return {
-			status: "declined",
-			changed: [],
+		updateDisabledRecord([]);
+		return egressOutcome("declined", `Kept ${formatEgressPresetList(removableEntries)} in safety.egress.main.presets.`, {
 			notApplied: removableEntries,
 			kept: keptLive,
-			message: `Kept ${formatEgressPresetList(removableEntries)} in safety.egress.main.presets.`,
-		};
+		});
 	}
 
 	let actuallyRemoved: EgressPresetName[] = [];
@@ -501,30 +455,22 @@ function applyRevokeEgress(
 		});
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
-		return {
-			status: "failed",
-			changed: [],
-			notApplied: removableEntries,
-			kept: keptLive,
-			message: `Pack committed, but user settings could not be updated to remove ${formatEgressPresetList(removableEntries)}: ${detail}`,
-			error: detail,
-		};
+		return egressOutcome(
+			"failed",
+			`Pack committed, but user settings could not be updated to remove ${formatEgressPresetList(removableEntries)}: ${detail}`,
+			{ notApplied: removableEntries, kept: keptLive, error: detail },
+		);
 	}
 
-	if (revokeOutcome.operation === "disable") {
-		recordPluginEgressPresetsAdded(revokeOutcome.identity.name, "user", [], plan.cwd);
-	}
+	updateDisabledRecord([]);
 	const changed = presetEntries(actuallyRemoved);
-	return {
-		status: changed.length > 0 ? "removed" : "unchanged",
-		changed,
-		notApplied: [],
-		kept: keptLive,
-		message:
-			changed.length > 0
-				? `Removed ${formatEgressPresetList(changed)} from safety.egress.main.presets.${keptLive.length > 0 ? ` Kept: ${keptReasonSummary(keptLive)}.` : ""}`
-				: "No egress presets needed removal.",
-	};
+	return egressOutcome(
+		changed.length > 0 ? "removed" : "unchanged",
+		changed.length > 0
+			? `Removed ${formatEgressPresetList(changed)} from safety.egress.main.presets.${keptLive.length > 0 ? ` Kept: ${keptReasonSummary(keptLive)}.` : ""}`
+			: "No egress presets needed removal.",
+		{ changed, kept: keptLive },
+	);
 }
 
 /**
@@ -544,13 +490,11 @@ export function applyHubEgress(
 	if (committed.length === 0) return undefined;
 
 	if (egressPlan.action === "project-ignored") {
-		return {
-			status: "project-ignored",
-			changed: [],
-			notApplied: egressPlan.presets,
-			kept: [],
-			message: `Project-scope packs never modify user settings; egress presets were not granted: ${formatEgressPresetList(egressPlan.presets)}. Add them to safety.egress.main.presets via Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml if needed.`,
-		};
+		return egressOutcome(
+			"project-ignored",
+			`Project-scope packs never modify user settings; egress presets were not granted: ${formatEgressPresetList(egressPlan.presets)}. Add them to safety.egress.main.presets via ${GRANT_HOW} if needed.`,
+			{ notApplied: egressPlan.presets },
+		);
 	}
 
 	if (plan.request.operation === "disable" || plan.request.operation === "remove") {

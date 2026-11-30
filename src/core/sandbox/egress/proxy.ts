@@ -4,10 +4,11 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import http from "node:http";
 import net, { isIP } from "node:net";
 import tls from "node:tls";
-import type { EgressDecision, EgressPresetName, EgressReason, EgressSource } from "../types.js";
+import type { EgressDecision, EgressReason, EgressSource } from "../types.js";
 import {
 	type EgressGrants,
 	type EgressOrigin,
+	type EgressPresetPacks,
 	egressOrigin,
 	egressRefusalHint,
 	isDeniedEgressAddress,
@@ -50,7 +51,7 @@ export interface EgressProxyOptions {
 	/** What a denial tells the caller to change, appended to the denial reason. */
 	denyHint?: string;
 	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+	presetPacks?: EgressPresetPacks;
 	/**
 	 * `safety.egress.upstreamProxy`: allowed traffic leaves through this http(s)
 	 * proxy, tunnels by CONNECT and plain requests in absolute form. Credentials

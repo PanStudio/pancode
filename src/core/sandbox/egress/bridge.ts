@@ -4,8 +4,8 @@ import type { ChildProcess, IOType, StdioOptions } from "node:child_process";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type net from "node:net";
 import { recordedEgressHost } from "../launch-record.js";
-import type { EgressPresetName, EgressReason } from "../types.js";
-import type { EgressGrants } from "./policy.js";
+import type { EgressReason } from "../types.js";
+import type { EgressGrants, EgressPresetPacks } from "./policy.js";
 import { egressRefusalHint } from "./policy.js";
 import type { EgressAsk, EgressProxy, EgressReceipt } from "./proxy.js";
 import { EGRESS_PROXY_PORT, EGRESS_SETUP_FAILED_EXIT, EGRESS_UNGRANTED as UNGRANTED } from "./setup.js";
@@ -18,7 +18,7 @@ export interface EgressBridgePlan {
 	/** The setting a denied origin would need, named in the denial. */
 	denyHint: string;
 	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+	presetPacks?: EgressPresetPacks;
 	/** `safety.egress.upstreamProxy`, credentials included; never shown. */
 	upstreamProxy?: string;
 }
@@ -38,7 +38,7 @@ export interface EgressReport {
 	/** What would grant a refused origin. */
 	denyHint: string;
 	/** Installed packs that declare each preset, named in ungranted package index refusals. */
-	presetPacks?: Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+	presetPacks?: EgressPresetPacks;
 	/** Connection attempts no receipt lists, past the proxy's receipt bound. */
 	dropped?: number;
 	/** Connections the proxy closed unread at its connection limit. */
