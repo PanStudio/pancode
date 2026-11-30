@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Static } from "typebox";
-import { Type } from "typebox";
 import { Value } from "typebox/value";
 import {
 	readDispatchHistory,
@@ -13,28 +11,13 @@ import type { RunStatus } from "../../../../../src/domains/dispatch/types.js";
 import { Id } from "../../../contracts/common.js";
 import type { TraceIdentity, TraceRequest, TraceRun, TraceRunStatus } from "../../../contracts/traces.js";
 import { AppProblem } from "../../services/problem.js";
+import { type EncodedRunListCursor as Entry, parseRunListCursor } from "./storage.js";
 
 /**
  * Trace history over the run journals (#434 §11.3). A run is listed by its journal's last write, newest first, the
  * same key `/api/telemetry/runs` pages by, and joined to the dispatch ledger for the identity a content-free journal
  * does not carry. Every number is the read model's run row.
  */
-const Cursor = Type.Object(
-	{ writtenMs: Type.Union([Type.Number(), Type.Null()]), runId: Id },
-	{ additionalProperties: false },
-);
-type Entry = Static<typeof Cursor>;
-
-function cursorOf(encoded: string | undefined): Entry | null {
-	if (encoded === undefined) return null;
-	try {
-		const decoded: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-		if (!Value.Check(Cursor, decoded)) throw new Error("cursor");
-		return decoded;
-	} catch {
-		throw new AppProblem("validation", "Invalid trace pagination cursor.");
-	}
-}
 const writeKey = (writtenMs: number | null) => writtenMs ?? -1;
 /** Newest write first, then the higher id: the run journal listing's own order, so both histories agree. */
 function newestFirst(a: Entry, b: Entry) {
@@ -94,16 +77,28 @@ function matches(query: string, runId: string, identity: TraceIdentity | null): 
 }
 
 export class TraceAdapter {
-	private identities(): Map<string, TraceIdentity> {
+	private historyRows() {
 		try {
-			return new Map(
-				readDispatchHistory()
-					.rows.filter((row) => typeof row.id === "string" && typeof row.task === "string")
-					.map((row) => [row.id, identityOf(row)]),
-			);
+			return readDispatchHistory().rows;
 		} catch (error) {
 			throw new AppProblem("unavailable", error instanceof Error ? error.message : String(error));
 		}
+	}
+	private identities(): Map<string, TraceIdentity> {
+		return new Map(
+			this.historyRows()
+				.filter((row) => typeof row.id === "string" && typeof row.task === "string")
+				.map((row) => [row.id, identityOf(row)]),
+		);
+	}
+	private identityFor(runId: string): TraceIdentity | null {
+		const rows = this.historyRows();
+		// Last matching row wins, matching Map construction from the full history.
+		for (let i = rows.length - 1; i >= 0; i--) {
+			const row = rows[i];
+			if (row && row.id === runId && typeof row.task === "string") return identityOf(row);
+		}
+		return null;
 	}
 	private run(entry: Entry, identity: TraceIdentity | null): TraceRun {
 		const { telemetry, evidence } = readRunInspection(entry.runId);
@@ -118,23 +113,23 @@ export class TraceAdapter {
 	}
 	read(input: TraceRequest): unknown {
 		// Parse caller-controlled cursors and ids before opening storage, including on an empty installation.
-		const cursor = input.kind === "runs" ? cursorOf(input.query.cursor) : null;
+		const cursor =
+			input.kind === "runs" ? parseRunListCursor(input.query.cursor, "Invalid trace pagination cursor.") : null;
 		if ("runId" in input && !Value.Check(Id, input.runId))
 			throw new AppProblem("validation", "Invalid trace run identifier.");
 		if (input.kind === "run-record") return this.record(input.runId, input.full ?? false);
-		const ledger = this.identities();
 		if (input.kind === "run") {
-			const identity = ledger.get(input.runId) ?? null;
-			const directory = (() => {
-				try {
-					return readRunHistoryEntry(input.runId).present;
-				} catch {
-					return false;
-				}
-			})();
-			if (!identity && !directory) throw new AppProblem("not_found", "Trace run was not found.");
-			return this.run({ runId: input.runId, writtenMs: readRunHistoryEntry(input.runId).writtenMs }, identity);
+			const identity = this.identityFor(input.runId);
+			let historyEntry: { present: boolean; writtenMs: number | null };
+			try {
+				historyEntry = readRunHistoryEntry(input.runId);
+			} catch {
+				historyEntry = { present: false, writtenMs: null };
+			}
+			if (!identity && !historyEntry.present) throw new AppProblem("not_found", "Trace run was not found.");
+			return this.run({ runId: input.runId, writtenMs: historyEntry.writtenMs }, identity);
 		}
+		const ledger = this.identities();
 		const { status, q, limit = 50 } = input.query;
 		const listed = entries();
 		const runs: TraceRun[] = [];

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { TSchema } from "typebox";
+import type { Static, TSchema } from "typebox";
 import { Type } from "typebox";
+import { Compile } from "typebox/compile";
 import {
 	readDispatchHistory,
 	readFleetHistory,
@@ -28,18 +29,50 @@ function rootSummary(record: NonNullable<ReturnType<typeof readFleetHistoryRoot>
 }
 /** A ledger row's own token and cost columns are not shown; its journal is, through the read model (#434). */
 const DispatchIdentity = Type.Omit(DispatchRun, ["telemetry", "evidence"]);
-function dispatchIdentity(row: ReturnType<typeof readDispatchHistory>["rows"][number]) {
-	return checked(DispatchIdentity, {
-		...row,
+const checkDispatchIdentity = Compile(DispatchIdentity);
+type DispatchIdentityValue = Static<typeof DispatchIdentity>;
+type DispatchRow = ReturnType<typeof readDispatchHistory>["rows"][number];
+
+function extractDispatchIdentity(row: DispatchRow): DispatchIdentityValue | null {
+	const candidate = {
+		id: row.id,
+		agentId: row.agentId,
+		executionRole: row.executionRole,
+		task: row.task,
+		connectionId: row.connectionId,
+		wireModelId: row.wireModelId,
+		runtimeId: row.runtimeId,
+		startedAt: row.startedAt,
+		endedAt: row.endedAt,
+		status: row.status,
 		outcome: row.outcome ?? null,
 		outcomeDetail: row.outcomeDetail ?? null,
+		cwd: row.cwd,
+		sessionId: row.sessionId,
 		parentRunId: row.lineage?.parentRunId ?? null,
 		rootRunId: row.lineage?.rootRunId ?? null,
-	});
+	};
+	return checkDispatchIdentity.Check(candidate) && Number.isFinite(Date.parse(candidate.startedAt)) ? candidate : null;
 }
-function dispatchSummary(row: ReturnType<typeof readDispatchHistory>["rows"][number]): DispatchRun {
-	const { telemetry, evidence } = readRunInspection(row.id);
-	return checked(DispatchRun, { ...dispatchIdentity(row), telemetry, evidence });
+
+function dispatchSummary(identity: DispatchIdentityValue): DispatchRun {
+	const { telemetry, evidence } = readRunInspection(identity.id);
+	return projected(
+		DispatchRun,
+		{ ...identity, telemetry, evidence },
+		"unavailable",
+		"Fleet storage returned an invalid record.",
+	);
+}
+
+function sortValidRows(rows: readonly DispatchRow[]): DispatchRow[] {
+	const valid: Array<{ row: DispatchRow; ms: number }> = [];
+	for (const row of rows) {
+		if (!extractDispatchIdentity(row)) continue;
+		valid.push({ row, ms: Date.parse(row.startedAt) });
+	}
+	valid.sort((a, b) => b.ms - a.ms || b.row.id.localeCompare(a.row.id));
+	return valid.map((entry) => entry.row);
 }
 
 function history<T>(read: () => T): T {
@@ -67,38 +100,47 @@ export function readFleet(input: FleetRequest): unknown {
 		return { evidence: run.evidence, record: input.full ? run.record : null };
 	}
 	if (input.kind === "gates") return checked(FleetGates, runHistoryGates());
-	const ledger = history(readDispatchHistory);
-	ledger.rows = ledger.rows.filter((row) => {
-		try {
-			dispatchIdentity(row);
-			return Number.isFinite(Date.parse(row.startedAt));
-		} catch {
-			return false;
+	if (input.kind === "dispatch") {
+		const ledger = history(readDispatchHistory);
+		let best: { identity: DispatchIdentityValue; ms: number } | null = null;
+		for (const row of ledger.rows) {
+			if (row.id !== input.id) continue;
+			const identity = extractDispatchIdentity(row);
+			if (!identity) continue;
+			const ms = Date.parse(identity.startedAt);
+			if (!best || ms > best.ms) best = { identity, ms };
 		}
-	});
-	const rows = ledger.rows.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id));
+		if (!best) throw new AppProblem("not_found", "Dispatch run was not found.");
+		return dispatchSummary(best.identity);
+	}
 	if (input.kind === "dispatches") {
-		const page = artifactPage(rows, input.limit, input.cursor);
+		const ledger = history(readDispatchHistory);
+		const identities: DispatchIdentityValue[] = [];
+		for (const row of ledger.rows) {
+			const identity = extractDispatchIdentity(row);
+			if (identity) identities.push(identity);
+		}
+		const page = artifactPage(identities, input.limit, input.cursor);
 		return { ...page, items: page.items.map(dispatchSummary), present: ledger.present };
 	}
-	if (input.kind === "councils") return checked(Councils, runHistoryCouncils(rows));
-	if (input.kind === "dispatch") {
-		const row = rows.find((row) => row.id === input.id);
-		if (!row) throw new AppProblem("not_found", "Dispatch run was not found.");
-		return dispatchSummary(row);
+	if (input.kind === "councils") {
+		const ledger = history(readDispatchHistory);
+		return checked(Councils, runHistoryCouncils(sortValidRows(ledger.rows)));
 	}
 	if (input.kind !== "root") throw new AppProblem("unsupported", "Unknown fleet read.");
 	const record = history(() => readFleetHistoryRoot(input.id));
 	if (!record) throw new AppProblem("not_found", "Fleet run was not found.");
 	const run = rootSummary(record);
+	const ledger = history(readDispatchHistory);
 	const ids = new Set([record.id, ...record.steps.map((step) => step.result.terminalRunId)]);
-	const groups = new Set(
-		rows
-			.filter((row) => ids.has(row.id))
-			.map((row) => row.council?.group)
-			.filter(Boolean),
-	);
-	const councils = runHistoryCouncils(rows.filter((row) => row.council && groups.has(row.council.group)));
+	const groups = new Set<string>();
+	for (const row of ledger.rows) {
+		if (!ids.has(row.id) || !row.council?.group) continue;
+		if (extractDispatchIdentity(row)) groups.add(row.council.group);
+	}
+	const councilRows =
+		groups.size === 0 ? [] : sortValidRows(ledger.rows.filter((row) => row.council && groups.has(row.council.group)));
+	const councils = runHistoryCouncils(councilRows);
 	const gates = runHistoryGates();
 	return checked(FleetRootDetail, {
 		run,

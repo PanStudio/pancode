@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { validateSettingsFile } from "../../../../../src/core/config.js";
 import { cwdHash } from "../../../../../src/core/cwd-hash.js";
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
-import type { RunListCursor } from "../../../../../src/domains/telemetry/index.js";
 import {
 	cacheReport,
 	callsReport,
@@ -34,6 +32,7 @@ import type { TelemetryRequest } from "../../../contracts/telemetry.js";
 import { parseFactRef } from "../../../contracts/wire.js";
 import { AppProblem } from "../../services/problem.js";
 import { preflightLedger } from "./sessions.js";
+import { parseRunListCursor } from "./storage.js";
 
 /**
  * The telemetry read model for the GUI (#434 §11.3): cold reads over the journals on disk through the same loader
@@ -75,7 +74,10 @@ export async function readTelemetry(input: TelemetryRequest): Promise<unknown> {
 		return explained;
 	}
 	if (input.kind === "runs") {
-		const page = listRunTelemetrySources(state, { limit: input.limit, before: cursorOf(input.cursor) });
+		const page = listRunTelemetrySources(state, {
+			limit: input.limit,
+			before: parseRunListCursor(input.cursor, "Invalid telemetry run cursor."),
+		});
 		return {
 			runs: page.runs.map(({ runId, source }) => runRowTelemetry(runId, source)),
 			nextCursor: page.nextBefore ? Buffer.from(JSON.stringify(page.nextBefore)).toString("base64url") : null,
@@ -113,21 +115,6 @@ export async function readTelemetry(input: TelemetryRequest): Promise<unknown> {
 				return whyStopped(source);
 		}
 	});
-}
-
-const Cursor = Type.Object(
-	{ writtenMs: Type.Union([Type.Number(), Type.Null()]), runId: Id },
-	{ additionalProperties: false },
-);
-function cursorOf(encoded: string | undefined): RunListCursor | null {
-	if (encoded === undefined) return null;
-	try {
-		const decoded: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-		if (!Value.Check(Cursor, decoded)) throw new Error("cursor");
-		return decoded;
-	} catch {
-		throw new AppProblem("validation", "Invalid telemetry run cursor.");
-	}
 }
 
 function notFound() {
