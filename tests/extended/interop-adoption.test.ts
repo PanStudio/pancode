@@ -592,4 +592,17 @@ describe("interop discovery and adoption", () => {
 		ok(help.stdout.includes("hook|instructions"), help.stdout);
 		ok(help.stdout.includes("Streamable HTTP MCP"), help.stdout);
 	});
+
+	it("does not duplicate user roots as project items when cwd is home", () => {
+		file(".claude/skills/example/SKILL.md", skill);
+		file(
+			".claude/settings.json",
+			JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "true" }] }] } }),
+		);
+		const kind = interopAgentKind("claude-code");
+		ok(kind);
+		const found = discoverInteropInventory(kind, home, home);
+		strictEqual(found.items.filter((item) => item.scope === "project").length, 0, JSON.stringify(found.items));
+		strictEqual(found.items.filter((item) => item.scope === "user" && item.kind === "skill").length, 1);
+	});
 });

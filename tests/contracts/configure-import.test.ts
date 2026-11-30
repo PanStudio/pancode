@@ -291,16 +291,27 @@ test("first-run interop checklist skips cleanly without writing when declined", 
 	const cleanDir = join(foreignHome, ".claude", "skills", "clean");
 	mkdirSync(cleanDir, { recursive: true });
 	writeFileSync(join(cleanDir, "SKILL.md"), "---\nname: clean\ndescription: Clean skill.\n---\nSteps.\n");
+	writeFileSync(
+		join(foreignHome, ".claude.json"),
+		JSON.stringify({
+			mcpServers: {
+				docs: { type: "http", url: "https://docs.example.test/mcp", headers: { Authorization: "Bearer secret" } },
+			},
+		}),
+	);
 	process.env.HOME = foreignHome;
 	delete process.env.PANCODE_INTEROP_HOME;
 	process.env.CLAUDE_CONFIG_DIR = join(foreignHome, ".claude");
 
-	// Choose Skip for now (index 1, right after the 1 adoptable clean skill row).
-	const { wizard, prompts } = fakeWizard([{ kind: "selected", index: 1 }]);
+	// Choose Skip for now (index 2, after the clean skill row and the MCP row).
+	const { wizard, prompts } = fakeWizard([{ kind: "selected", index: 2 }]);
 	await offerFirstRunInteropImport(wizard);
 	assert.equal(prompts.length, 1);
 	assert.equal(prompts[0]?.choices[0]?.label.includes("clean"), true);
 	assert.equal(prompts[0]?.choices[0]?.label.includes("helper"), false);
+	const mcpLabel = prompts[0]?.choices[1]?.label ?? "";
+	assert.equal(mcpLabel.includes("docs.example.test/mcp"), true, mcpLabel);
+	assert.equal(mcpLabel.includes("secret"), false, mcpLabel);
 	assert.equal(listInstalledPlugins(process.cwd(), { all: true }).length, 0);
 });
 

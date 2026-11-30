@@ -8,6 +8,8 @@ import {
 	INTEROP_AGENT_KINDS,
 	planInteropAdoption,
 } from "../domains/interop/index.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import type { Wizard } from "./configure-onboarding-state.js";
 
 type InteropAdoptionEntry = InteropAdoptionPlan["entries"][number];
@@ -30,8 +32,21 @@ function kindNoun(kind: AdoptionKind, count: number): string {
 	return count === 1 ? kind : `${kind}s`;
 }
 
+function entryLabel(entry: InteropAdoptionEntry): string {
+	const name = sanitizeCallTargetText(entry.item.name);
+	if (entry.server) {
+		const target = entry.server.url ? redactUrlCredentials(entry.server.url) : entry.server.command;
+		return target ? `${name}: ${sanitizeCallTargetText(target)}` : name;
+	}
+	if (entry.hooks?.length) {
+		const cmd = sanitizeCallTargetText(entry.hooks[0]?.argv.join(" ") ?? "");
+		return cmd ? `${name}: ${cmd.length > 40 ? `${cmd.slice(0, 39)}...` : cmd}` : name;
+	}
+	return name;
+}
+
 function entryPreview(entries: ReadonlyArray<InteropAdoptionEntry>): string {
-	const names = entries.map((entry) => entry.item.name);
+	const names = entries.map(entryLabel);
 	const shown = names.slice(0, 3).join(", ");
 	return names.length > 3 ? `${shown}, +${names.length - 3} more` : shown;
 }
@@ -57,7 +72,10 @@ async function collectImportGroups(): Promise<ImportGroup[]> {
 		// Hosts whose CLI is absent still have adoptable data on disk.
 		const inventory = report.agents.find((agent) => agent.kind === host.id)?.inventory;
 		if (!inventory || inventory.items.length === 0) continue;
-		const plan = planInteropAdoption({ host: host.id, inventory });
+		// First-run setup configures the user home only; never write project .pancode/ files from an arbitrary cwd.
+		const userItems = inventory.items.filter((item) => item.scope === "user");
+		if (userItems.length === 0) continue;
+		const plan = planInteropAdoption({ host: host.id, inventory: { ...inventory, items: userItems }, scope: "user" });
 		const installable = plan.entries.filter((entry) => entry.action === "install");
 		if (installable.length === 0) continue;
 		for (const resourceKind of KIND_ORDER) {
