@@ -19,6 +19,8 @@ import { createSkillsReminderRegistration } from "../../src/domains/middleware/s
 import type { MiddlewareHookInput } from "../../src/domains/middleware/types.js";
 import { PLUGIN_SCHEMA } from "../../src/domains/plugins/discovery.js";
 import { clearPluginSnapshots, pluginContentDigest } from "../../src/domains/plugins/index.js";
+import { catalogPurpose } from "../../src/domains/prompts/extension.js";
+import { loadFragments } from "../../src/lib/fragments/fragment-loader.js";
 import { createContextTool } from "../../src/tools/context/index.js";
 import { OBSERVE_SELF_CAPS } from "../../src/tools/observation.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -555,5 +557,13 @@ describe("contracts/skills reminder ranking", () => {
 
 		allowed = ["read"];
 		strictEqual(turn("Plot the parquet columns as a histogram", "operator"), "", "no context tool, no skills advice");
+
+		const harness = (loadFragments().byId.get("operating.harness")?.body ?? "").replace(/\s+/g, " ");
+		ok(harness.includes("before starting the task") && !harness.includes("before your first edit"), harness);
+		const medium =
+			"Audit messy rows and double-counts before totaling any table with data tool first and decide/state/count rules";
+		strictEqual(catalogPurpose(`${medium}.`), medium);
+		const long = catalogPurpose(`${medium} while checking every join key and duplicate line across all input tables.`);
+		ok(long.endsWith("…") && long.length <= 141, long);
 	});
 });

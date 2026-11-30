@@ -46,16 +46,6 @@ describe("parallel review routing", () => {
 		for (const writer of ["debugger", "verifier", "coder"]) doesNotMatch(line(writer), /read-only/, writer);
 		const coordinator = loadFragments().byId.get("operating.coordinator")?.body ?? "";
 		match(coordinator.replace(/\s+/g, " "), /send them to read-only recipes in one parallel dispatch/);
-		const harness = loadFragments().byId.get("operating.harness")?.body ?? "";
-		match(harness.replace(/\s+/g, " "), /before starting the task/);
-		doesNotMatch(harness.replace(/\s+/g, " "), /before your first edit/);
-		// Catalog purpose keeps sentences up to 140 chars intact so routing details are not clipped at 80 chars.
-		const mediumPurpose =
-			"Audit messy rows and double-counts before totaling any table with data tool first and decide/state/count rules";
-		strictEqual(catalogPurpose(`${mediumPurpose}.`), mediumPurpose);
-		const longPurpose = `${mediumPurpose} while checking every join key and duplicate line across all input tables.`;
-		ok(catalogPurpose(longPurpose).endsWith("…"));
-		ok(catalogPurpose(longPurpose).length <= 141);
 	});
 });
 
