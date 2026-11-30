@@ -89,50 +89,23 @@ function Install-Pancode {
 		return ([string]$e.Message).Trim()
 	}
 
-	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
-	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) {
-		Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'"
-	}
-	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) {
-		Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'"
+	function Invoke-Soft([scriptblock]$Body) {
+		$saved = $ErrorActionPreference
+		$ErrorActionPreference = "Continue"
+		try { & $Body } finally { $ErrorActionPreference = $saved }
 	}
 	function Test-InteractiveTerminal {
-		if ($env:CI) { return $false }
-		if ($env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1") { return $false }
-		if (-not [Environment]::UserInteractive) { return $false }
+		if ($env:CI -or $env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1" -or -not [Environment]::UserInteractive) { return $false }
 		if ([Environment]::GetCommandLineArgs() | Where-Object { $_ -ieq "-NonInteractive" -or $_ -ieq "-noni" }) { return $false }
-		try {
-			return (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)
-		} catch {
-			return $false
-		}
+		try { (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected) } catch { $false }
 	}
-	function Test-SshSession {
-		[bool]($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT)
-	}
-	function Test-DesktopSession {
-		(Test-InteractiveTerminal) -and (-not (Test-SshSession))
-	}
-	$installGui = if ($Options.NoGui) {
-		"0"
-	} elseif ($Options.Gui) {
-		"1"
-	} elseif ($env:PANCODE_INSTALL_GUI) {
-		$env:PANCODE_INSTALL_GUI
-	} else {
-		"ask"
-	}
-	$modifyPath = if ($Options.NoModifyPath) {
-		$false
-	} elseif ($Options.ModifyPath) {
-		$true
-	} elseif ($env:PANCODE_MODIFY_PATH -eq "0") {
-		$false
-	} elseif ($env:PANCODE_MODIFY_PATH -eq "1") {
-		$true
-	} else {
-		Test-InteractiveTerminal
-	}
+	function Test-DesktopSession { (Test-InteractiveTerminal) -and -not ($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT) }
+
+	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
+	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) { Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'" }
+	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) { Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'" }
+	$installGui = if ($Options.NoGui) { "0" } elseif ($Options.Gui) { "1" } elseif ($env:PANCODE_INSTALL_GUI) { $env:PANCODE_INSTALL_GUI } else { "ask" }
+	$modifyPath = if ($Options.NoModifyPath) { $false } elseif ($Options.ModifyPath) { $true } elseif ($env:PANCODE_MODIFY_PATH -in @("0", "1")) { $env:PANCODE_MODIFY_PATH -eq "1" } else { Test-InteractiveTerminal }
 	$spec = $Options.Channel
 	if ($Options.Version) {
 		$v = $Options.Version -replace "^v(?=\d)", ""
@@ -258,7 +231,7 @@ function Install-Pancode {
 	[IO.File]::WriteAllText($lockPid, [string]$PID)
 	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
 	$work = $null
-	$launchAfter = $null
+	$launchMode = $null
 	$preExistingChildren = @{}
 	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
 		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
@@ -439,10 +412,7 @@ function Install-Pancode {
 		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
 		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		$panes = $null
-		$savedPreference = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { $panes = (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $panes = $null } finally { $ErrorActionPreference = $savedPreference }
+		$panes = Invoke-Soft { try { (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
 		if ($panes -and $panes.ok) {
 			Ok "terminal panes ready (powered by herdr $($panes.version), Apache-2.0)"
 		} else {
@@ -475,46 +445,28 @@ function Install-Pancode {
 		} finally {
 			if ($envKey) { $envKey.Dispose() }
 		}
-		$run = if (-not $InvokedAsFile -and (Path-Contains $env:Path $binDir)) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
 		$onCurrentPath = Path-Contains $env:Path $binDir
-		if (-not $modifyPath -and -not $onCurrentPath) {
-			Say "PATH changes disabled; use the launcher commands below."
-		}
+		$run = if (-not $InvokedAsFile -and $onCurrentPath) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
+		if (-not $modifyPath -and -not $onCurrentPath) { Say "PATH changes disabled; use the launcher commands below." }
 
 		$guiReady = $false
 		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
-			$alreadyInstalled = $false
-			if ($installGui -eq "ask") {
-				$savedPreference = $ErrorActionPreference
-				$ErrorActionPreference = "Continue"
+			$guiReady = $installGui -eq "ask" -and (Invoke-Soft {
 				try {
 					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
-					if ($LASTEXITCODE -eq 0 -and $status -and $status.status -eq "installed") {
-						$alreadyInstalled = $true
-						if ($status.directory) {
-							$cfg = Join-Path $status.directory "server.json"
-							if (Test-Path -LiteralPath $cfg) {
-								$pkg = [string](Get-Content -LiteralPath $cfg -Raw | ConvertFrom-Json).packageRoot
-								$versionsPrefix = (Join-Path $installRoot "versions").TrimEnd("\") + "\"
-								if (-not $pkg -or -not ([IO.Path]::GetFullPath($pkg)).StartsWith($versionsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-									$alreadyInstalled = $false
-								}
-							}
-						}
+					if ($LASTEXITCODE -ne 0 -or -not $status -or $status.status -ne "installed") { return $false }
+					if ($status.directory -and (Test-Path -LiteralPath (Join-Path $status.directory "server.json"))) {
+						$pkg = [string](Get-Content -LiteralPath (Join-Path $status.directory "server.json") -Raw | ConvertFrom-Json).packageRoot
+						return [bool]$pkg -and ([IO.Path]::GetFullPath($pkg)).StartsWith((Join-Path $installRoot "versions").TrimEnd("\") + "\", [StringComparison]::OrdinalIgnoreCase)
 					}
-				} catch { $alreadyInstalled = $false } finally { $ErrorActionPreference = $savedPreference }
-			}
-			if ($alreadyInstalled) {
-				$guiReady = $true
-			} else {
+					$true
+				} catch { $false }
+			})
+			if (-not $guiReady) {
 				$guiOut = Join-Path $work "gui.out"
 				$guiErr = Join-Path $work "gui.err"
-				$savedPreference = $ErrorActionPreference
-				$ErrorActionPreference = "Continue"
-				try {
-					& $node $entry gui background install --json 1>$guiOut 2>$guiErr
-					$guiExit = $LASTEXITCODE
-				} finally { $ErrorActionPreference = $savedPreference }
+				Invoke-Soft { & $node $entry gui background install --json 1>$guiOut 2>$guiErr }
+				$guiExit = $LASTEXITCODE
 				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
 				if ($guiExit -eq 0) {
 					$guiReady = $true
@@ -530,16 +482,6 @@ function Install-Pancode {
 		}
 
 		$launchMode = if ((Test-DesktopSession) -and -not $Options.Yes -and $installGui -ne "0" -and $guiReady) { "prompt" } else { "next" }
-		$launchAfter = @{
-			Mode = $launchMode
-			Node = $node
-			Entry = $entry
-			Launcher = $launcher
-			Run = $run
-			BinDir = $binDir
-			OnCurrentPath = $onCurrentPath
-			InstallGui = $installGui
-		}
 	} finally {
 		# Stopping this script (Ctrl+C, a quitting session) leaves tar or a
 		# candidate check running and writing into staging; end only children
@@ -576,42 +518,28 @@ function Install-Pancode {
 			Remove-CreatedChain $binDir $createdBinTop
 		}
 	}
-	if ($launchAfter) {
-		if ($launchAfter.Mode -eq "prompt") {
-			Write-Host ""
-			Write-Host "How would you like to start PanCode?"
-			Write-Host "  1) Graphical app (default)"
-			Write-Host "  2) Terminal"
-			Write-Host "  3) Later"
-			$choice = Read-Host "Choice [1]"
-			if ($null -eq $choice) { $choice = "3" }
-			$choice = $choice.Trim()
-			if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
-				Say "open PanCode any time from the Start Menu (PanCode)."
-				$savedPreference = $ErrorActionPreference
-				$ErrorActionPreference = "Continue"
-				try {
-					& $launchAfter.Node $launchAfter.Entry gui background open
-					if ($LASTEXITCODE -ne 0) {
-						Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
-					}
-				} finally { $ErrorActionPreference = $savedPreference }
-			} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
-				& $launchAfter.Launcher
-			} else {
-				Write-Host "Run: $($launchAfter.Run)"
+	if ($launchMode -eq "prompt") {
+		Write-Host "`nHow would you like to start PanCode?`n  1) Graphical app (default)`n  2) Terminal`n  3) Later"
+		$choice = Read-Host "Choice [1]"
+		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
+			Say "open PanCode any time from the Start Menu (PanCode)."
+			Invoke-Soft { & $node $entry gui background open }
+			if ($LASTEXITCODE -ne 0) {
+				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
 			}
+		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
+			& $launcher
 		} else {
-			# The installed binary computes the next step for this home: found keys and servers, or the route in use.
-			$next = $null
-			$savedPreference = $ErrorActionPreference
-			$ErrorActionPreference = "Continue"
-			try { $next = & $launchAfter.Node $launchAfter.Entry setup --next 2>$null; if ($LASTEXITCODE -ne 0) { $next = $null } } catch { $next = $null } finally { $ErrorActionPreference = $savedPreference }
-			if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $($launchAfter.Run)" }
-			if ($launchAfter.InstallGui -ne "0") { Write-Host "Desktop app: $($launchAfter.Run) gui" }
-			# Last, so the command a user copies from the bottom is one that runs as printed.
-			if (-not $launchAfter.OnCurrentPath) { Write-Host "$($launchAfter.BinDir) is not on this terminal's PATH. Until it is, run: $($launchAfter.Run)" }
+			Write-Host "Run: $run"
 		}
+	} elseif ($launchMode -eq "next") {
+		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
+		$next = Invoke-Soft { try { $out = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -eq 0) { $out } } catch { $null } }
+		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
+		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
+		# Last, so the command a user copies from the bottom is one that runs as printed.
+		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
 	}
 }
 
