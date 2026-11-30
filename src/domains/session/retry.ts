@@ -42,6 +42,7 @@ import {
 	isEngineContextOverflow,
 	isEngineRetryableAssistantError,
 	isHarmonyTerminalFailure,
+	isProviderContentFilter,
 } from "../../engine/ai.js";
 import type { RuntimeTier } from "../providers/index.js";
 import { isCopilotTransientFailure } from "../providers/index.js";
@@ -158,7 +159,7 @@ const SUBSCRIPTION_QUOTA_OR_RATE_LIMIT_PATTERN =
 	/rate.?limit|too many requests|(?<![a-z0-9.$])429(?![a-z0-9])|usage[-_ ]?limit|quota[-_ ]?(?:exceeded|exhausted|limit|reached)|premium request(?:s)?\s+(?:limit|quota)|seat[-_ ]?(?:limit|quota)/i;
 
 const NON_PROVIDER_QUOTA_PATTERN =
-	/\b(?:disk|filesystem|inotify|storage)\s+quota\b|^antigravity\s+quota\s+exhausted\b/im;
+	/\b(?:disk|filesystem|inotify|storage)\b[^\r\n]{0,40}\b(?:quota|usage[-_ ]?limit)\b|^antigravity\s+quota\s+exhausted\b/im;
 
 function isSubscriptionRuntimeContext(runtimeId?: string | null, message?: unknown): boolean {
 	if (isSubscriptionRuntime(runtimeId)) return true;
@@ -181,6 +182,7 @@ function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | unde
 	if (
 		isHarmonyTerminalFailure(errorMessage) ||
 		isCopilotRefusal(errorMessage) ||
+		isProviderContentFilter(errorMessage) ||
 		isEngineContextOverflow(errorMessage) ||
 		isProviderAuthRejection(errorMessage, status) ||
 		NON_PROVIDER_QUOTA_PATTERN.test(errorMessage)
@@ -373,7 +375,7 @@ export function failureRetryAfterMs(
 		if (resetMs !== null && resetMs > nowMs) return resetMs - nowMs;
 	}
 	const named = errorMessage?.match(
-		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|retry in\s+|resets? in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hours?)?/i,
+		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|retry in\s+|resets? in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(?:(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|h)\b)?/i,
 	);
 	if (named?.[1]) {
 		const unit = (named[2] ?? "s").toLowerCase();

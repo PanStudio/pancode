@@ -160,6 +160,19 @@ describe("rate limit ladder at yolo (#445)", () => {
 			),
 			120_000,
 		);
+		// Content filters and local OS limits remain terminal on subscription runtimes; unit boundaries hold.
+		strictEqual(
+			classifyRecoveryFailure({
+				runtimeId: "openai-codex",
+				message: "provider content filter refused the response (content_filter): usage limit",
+			}).kind,
+			"terminal-provider",
+		);
+		strictEqual(
+			classifyRecoveryFailure({ runtimeId: "anthropic-max", message: "inotify watch usage limit reached" }).kind,
+			"terminal-provider",
+		);
+		strictEqual(statedRetryWaitMs(null, "Rate limit hit; please retry in 5 more seconds", "anthropic-max"), 5_000);
 		const paused = await run(c, {
 			yolo: false,
 			runtimeId: "anthropic-max",
