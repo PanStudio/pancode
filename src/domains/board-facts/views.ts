@@ -14,7 +14,7 @@ import {
 	type BoardViewDocument,
 } from "../../core/views/board-view.js";
 import { factsDirectory, readBoardFacts } from "./fact-files.js";
-import { boardFactsFile, emptyBoardFacts, readBoardFactsStore } from "./store.js";
+import { boardFactsFile, emptyBoardFacts, readBoardFactsStore, writeBoardFactsStore } from "./store.js";
 import type { BoardDataset, BoardFact, BoardFactsRead, BoardFactsStore, BoardFigure, ExperimentFact } from "./types.js";
 
 export interface BoardFactsContext {
@@ -57,13 +57,23 @@ function plainStrings<T>(value: T): T {
 	return value;
 }
 
-function document(title: string, subtitle: string, sections: BoardSection[], now: number): BoardViewDocument {
+/** What an empty Chart or Data view says: what a turn produced before the board first opened was not recorded. */
+const SESSION_EMPTY =
+	"Nothing recorded yet. A session records the figures and datasets its turns produce from the turn after its board first opened.";
+
+function document(
+	title: string,
+	subtitle: string,
+	sections: BoardSection[],
+	now: number,
+	empty = "Nothing recorded yet.",
+): BoardViewDocument {
 	return {
 		schema: BOARD_VIEW_SCHEMA,
 		title,
 		subtitle: plainBoardText(clip(subtitle, BOARD_VIEW_LIMITS.subtitleChars)),
 		updatedAt: new Date(now).toISOString(),
-		sections: sections.length > 0 ? plainStrings(sections) : [{ kind: "text", text: "Nothing recorded yet." }],
+		sections: sections.length > 0 ? plainStrings(sections) : [{ kind: "text", text: empty }],
 	};
 }
 
@@ -146,6 +156,7 @@ function chartView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 			...(rows.length > 0 ? [{ kind: "status" as const, title: "Figures", rows }] : []),
 		],
 		now,
+		SESSION_EMPTY,
 	);
 }
 
@@ -282,7 +293,7 @@ function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 		...ignoredNote(facts),
 	];
 	const total = rows.length + frames.length;
-	return document("Data", total === 1 ? "1 dataset" : `${total} datasets`, sections, now);
+	return document("Data", total === 1 ? "1 dataset" : `${total} datasets`, sections, now, SESSION_EMPTY);
 }
 
 /** The best run per target and metric among runs with no leakage flag: a leaked score is not a result to rank. */
@@ -401,8 +412,22 @@ function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument
 	return document("Experiment", runs.length === 1 ? "1 model run" : `${runs.length} model runs`, sections, now);
 }
 
+/**
+ * Opening the board on any surface creates the session's store, which is what turns its collector on (collector.ts);
+ * the store is a file, so a board opened in another process, the desktop app's, counts too.
+ */
+function openSessionStore(file: string): void {
+	if (existsSync(file)) return;
+	try {
+		writeBoardFactsStore(file, emptyBoardFacts());
+	} catch {
+		// The board still shows what the files hold; the session just keeps not recording.
+	}
+}
+
 async function loadInput(context: BoardFactsContext): Promise<BoardFactsInput> {
 	const file = context.sessionId === null ? null : boardFactsFile(context.sessionId);
+	if (file !== null) openSessionStore(file);
 	const root = pancodeWorkspaceRoot(context.cwd);
 	return {
 		cwd: context.cwd,

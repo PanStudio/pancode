@@ -92,6 +92,9 @@ it, or an image output of a notebook it ran, by cell), the datasets it read,
 wrote or queried (with rows, columns, column types and null counts for CSV,
 TSV and `.xlsx` files), and the last DuckDB query. It records names, counts and query text,
 never cell values. The record follows the session through resume and fork.
+Recording starts with the turn after the board first opens in the session; a
+session whose board never opens records nothing. Fact files that analysis
+scripts write are kept either way.
 
 Analysis code can add what PanCode cannot see from outside, such as a
 dataset's grain or a model's score against its baseline, as small JSON files in

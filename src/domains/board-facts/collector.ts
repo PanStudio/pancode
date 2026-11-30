@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
 import { relativeWithin } from "../../core/path-containment.js";
@@ -67,6 +68,8 @@ interface TurnFacts {
 	touches: Map<string, Set<DatasetTouch>>;
 	queries: Map<string, BoardQuery>;
 	lastQuery?: BoardQuery;
+	/** The session records board facts; see `recording`. */
+	recording?: boolean;
 }
 
 export interface BoardFactsDeps {
@@ -132,7 +135,8 @@ function mcpDatasetFiles(input: MiddlewareHookInput, root: string): Array<{ path
  * The collector behind the board's Chart and Data views. It watches a main session's tool calls (files read and
  * written, commands and the scripts or notebooks they run, DuckDB queries) and, when a turn ends, starts one pass
  * the turn never waits for: a bounded walk for the images, notebooks and datasets written since the turn started,
- * the profile of each dataset it touched, and a merge into the session's store.
+ * the profile of each dataset it touched, and a merge into the session's store. It records only a session whose
+ * board has opened, which creates the store; any other session pays for nothing but its turn count.
  */
 export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRegistration {
 	const now = deps.now ?? Date.now;
@@ -180,6 +184,14 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		return current;
 	};
 
+	/** Whether this session records: its board store exists. Once on, a turn stays on. */
+	const recording = (turn: TurnFacts): boolean => {
+		if (turn.recording) return true;
+		const file = turn.sessionId === undefined ? null : storeFile(turn.sessionId);
+		turn.recording = file !== null && existsSync(file);
+		return turn.recording;
+	};
+
 	const touch = (turn: TurnFacts, path: string, kind: DatasetTouch): void => {
 		const kinds = turn.touches.get(path) ?? new Set<DatasetTouch>();
 		kinds.add(kind);
@@ -191,6 +203,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		// A gateway call is recorded once, under the capability it ran: that inner call fires its own after_tool.
 		if (name === undefined || name === ToolNames.Gateway) return;
 		const turn = turnFor(input);
+		if (!recording(turn)) return;
 		const root = resolve(deps.cwd());
 		const args = input.toolArgs ?? {};
 		const ok = input.metadata?.resultKind === "ok";
@@ -411,6 +424,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			// A continuation of this user turn starts a fresh window: what this pass finds is already recorded.
 			current = { ...turn, startMs: now(), acted: false, runs: [], written: [], touches: new Map(), queries: new Map() };
 			delete current.lastQuery;
+			if (!recording(turn)) return NO_EFFECTS;
 			queue = queue.then(() =>
 				collect(turn).catch(() => {
 					// A board that misses one turn is not a failed turn; the next pass records what it finds then.
