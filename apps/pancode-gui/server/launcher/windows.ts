@@ -27,7 +27,7 @@ export type RunWindowsPowerShell = typeof runWindowsPowerShell;
 
 const foldersScript =
 	"$ErrorActionPreference='Stop'; [Environment]::GetFolderPath('Programs'); [Environment]::GetFolderPath('Startup'); [Environment]::GetFolderPath('LocalApplicationData'); Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'";
-const nativeShortcutScript = [
+const menuShortcutLines = [
 	"$ErrorActionPreference='Stop'",
 	"$s=New-Object -ComObject WScript.Shell",
 	"$a=$s.CreateShortcut($env:PANCODE_WIN_MENU_PATH)",
@@ -37,17 +37,10 @@ const nativeShortcutScript = [
 	"$a.Description='Build and explore with PanCode'",
 	"$a.WindowStyle=7",
 	"$a.Save()",
-].join("; ");
+];
+const nativeShortcutScript = menuShortcutLines.join("; ");
 const shortcutScript = [
-	"$ErrorActionPreference='Stop'",
-	"$s=New-Object -ComObject WScript.Shell",
-	"$a=$s.CreateShortcut($env:PANCODE_WIN_MENU_PATH)",
-	"$a.TargetPath=$env:PANCODE_WIN_TARGET",
-	"$a.Arguments=$env:PANCODE_WIN_MENU_ARGS",
-	"$a.IconLocation=$env:PANCODE_WIN_ICON",
-	"$a.Description='Build and explore with PanCode'",
-	"$a.WindowStyle=7",
-	"$a.Save()",
+	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
 	"[PancodeIdentity]::SetShortcut($env:PANCODE_WIN_MENU_PATH,$env:PANCODE_WIN_APP_ID)",
 	"$b=$s.CreateShortcut($env:PANCODE_WIN_STARTUP_PATH)",
@@ -62,10 +55,9 @@ const shortcutScript = [
 
 type Owned = { path: string; sha256: string };
 export type WindowsFolders = readonly [string, string, string, string?];
-type NativeManifest = {
+type BaseManifest = {
 	v: 1;
 	owner: typeof owner;
-	mode: "win32";
 	launch: string;
 	files: Owned[];
 	menuPath: string;
@@ -73,18 +65,11 @@ type NativeManifest = {
 	menuArgs: string;
 	appDirectory: string;
 };
-type WslManifest = {
-	v: 1;
-	owner: typeof owner;
+type NativeManifest = BaseManifest & { mode: "win32" };
+type WslManifest = BaseManifest & {
 	mode: "wsl";
 	distro: string;
-	launch: string;
-	files: Owned[];
-	menuPath: string;
 	pinFolder: string;
-	target: string;
-	menuArgs: string;
-	appDirectory: string;
 	appId: string;
 	folders: WindowsFolders;
 };
@@ -292,20 +277,48 @@ function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Man
 	return { programs, local };
 }
 
+async function requireUnchangedManifest(directory: string): Promise<Manifest | null> {
+	const existing = await readManifest(directory);
+	if (existing && (await inspect(existing.files)).changed)
+		throw new Error("Windows launcher files were changed; they will not be replaced. Remove them or restore them first.");
+	return existing;
+}
+
+async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
+	if (!iconPath) throw new Error("The app icon path is required for the Windows launcher.");
+	const icoBytes = icoFromPng(await readFile(iconPath));
+	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
+	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
+	const icon = join(iconDir, iconName);
+	await makeDirectory(iconDir);
+	await publish(icon, icoBytes);
+	return { icon, iconName };
+}
+
+async function recordOwnedFiles(paths: readonly string[], existing: Manifest | null): Promise<Owned[]> {
+	const files: Owned[] = [];
+	for (const path of paths) {
+		const written = await bytes(path);
+		if (written === null) throw new Error("Windows did not create the launcher shortcut.");
+		files.push({ path, sha256: sha256Hex(written) });
+	}
+	for (const old of existing?.files ?? []) {
+		if (!files.some((file) => file.path === old.path))
+			await unlink(old.path).catch((error) => {
+				if (!missing(error)) throw error;
+			});
+	}
+	return files;
+}
+
 /** Checked before native Windows background install mutates the service or task. */
 export async function assertWindowsLauncherInstallable(
 	directory: string,
 	folders?: WindowsFolders,
 	env: NodeJS.ProcessEnv = process.env,
 ) {
-	const existing = await readManifest(directory);
-	if (existing) {
-		if ((await inspect(existing.files)).changed)
-			throw new Error(
-				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
-			);
-		return;
-	}
+	const existing = await requireUnchangedManifest(directory);
+	if (existing) return;
 	const { programs } = nativeWindowsFolders(folders, null, env);
 	if ((await bytes(join(programs, menuName))) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
@@ -318,32 +331,19 @@ async function installNativeWindowsLauncher(
 	runPs: RunWindowsPowerShell,
 	env: NodeJS.ProcessEnv,
 ) {
-	const existing = await readManifest(directory);
-	if (existing) {
-		const { changed } = await inspect(existing.files);
-		if (changed)
-			throw new Error(
-				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
-			);
-	}
+	const existing = await requireUnchangedManifest(directory);
 	const { programs, local } = nativeWindowsFolders(folders, existing, env);
 	const menu = join(programs, menuName);
 	await makeDirectory(dirname(menu));
 	if (!existing && (await bytes(menu)) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
-	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
-	const icoBytes = icoFromPng(await readFile(launch.icon));
-	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
 	const appDirectory =
 		existing?.mode === "win32" && !folders?.[2]
 			? existing.appDirectory
 			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
-	const icon = join(appDirectory, iconName);
-	await makeDirectory(appDirectory);
-	await publish(icon, icoBytes);
+	const { icon } = await writeWindowsIcon(appDirectory, launch.icon);
 	const launcher = await resolveStableLauncher(launch.entry);
-	const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
-	const target = win32.join(systemRoot, "System32", "conhost.exe");
+	const target = win32.join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "conhost.exe");
 	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
 	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	await runPs(nativeShortcutScript, {
@@ -352,18 +352,7 @@ async function installNativeWindowsLauncher(
 		PANCODE_WIN_MENU_ARGS: menuArgs,
 		PANCODE_WIN_ICON: `${icon},0`,
 	});
-	const files: Owned[] = [];
-	for (const path of [menu, icon]) {
-		const written = await bytes(path);
-		if (written === null) throw new Error("Windows did not create the launcher shortcut.");
-		files.push({ path, sha256: sha256Hex(written) });
-	}
-	for (const old of existing?.files ?? []) {
-		if (!files.some((file) => file.path === old.path))
-			await unlink(old.path).catch((error) => {
-				if (!missing(error)) throw error;
-			});
-	}
+	const files = await recordOwnedFiles([menu, icon], existing);
 	const record: NativeManifest = {
 		v: 1,
 		owner,
@@ -394,14 +383,7 @@ export async function installWindowsLauncher(
 	const launcher = await resolveStableLauncher(launch.entry);
 	const rawMenuArgs = wslLaunchArguments(distro, user, launch, directory, "open", launcher),
 		rawStartupArgs = wslLaunchArguments(distro, user, launch, directory, "start", launcher);
-	const existing = await readManifest(directory);
-	if (existing) {
-		const { changed } = await inspect(existing.files);
-		if (changed)
-			throw new Error(
-				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
-			);
-	}
+	const existing = await requireUnchangedManifest(directory);
 	const [programs, startup, local, pinFolder] =
 		folders ??
 		(existing?.mode === "wsl" ? existing.folders : undefined) ??
@@ -427,13 +409,7 @@ export async function installWindowsLauncher(
 				throw new Error(
 					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
 				);
-	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
-	const icoBytes = icoFromPng(await readFile(launch.icon));
-	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
-	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
-	const icon = join(windowsToWsl(windowsDirectory), iconName);
-	await makeDirectory(dirname(icon));
-	await publish(icon, icoBytes);
+	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
 	const openScript = join(dirname(icon), "open.ps1"),
 		startScript = join(dirname(icon), "start.ps1");
 	await publish(openScript, visibleWslScript(rawMenuArgs));
@@ -456,18 +432,10 @@ export async function installWindowsLauncher(
 		PANCODE_WIN_STARTUP_ARGS: startupArgs,
 		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 	});
-	const files: Owned[] = [];
-	for (const path of [menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile]) {
-		const written = await bytes(path);
-		if (written === null) throw new Error("Windows did not create the launcher shortcut.");
-		files.push({ path, sha256: sha256Hex(written) });
-	}
-	for (const old of existing?.files ?? []) {
-		if (!files.some((file) => file.path === old.path))
-			await unlink(old.path).catch((error) => {
-				if (!missing(error)) throw error;
-			});
-	}
+	const files = await recordOwnedFiles(
+		[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile],
+		existing,
+	);
 	const record: WslManifest = {
 		v: 1,
 		owner,
