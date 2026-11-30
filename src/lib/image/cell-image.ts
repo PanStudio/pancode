@@ -17,7 +17,7 @@ export interface CellImageBounds {
 }
 
 /** The pixel size an image takes in cells of one pixel wide and two tall, keeping its aspect inside the bounds. */
-export function cellPixelSize(width: number, height: number, maxColumns: number, maxRows: number): [number, number] {
+function cellPixelSize(width: number, height: number, maxColumns: number, maxRows: number): [number, number] {
 	const scale = Math.min(1, maxColumns / width, (maxRows * 2) / height);
 	return [Math.max(1, Math.round(width * scale)), Math.max(2, Math.round(height * scale))];
 }
@@ -27,7 +27,7 @@ export function cellPixelSize(width: number, height: number, maxColumns: number,
  * 256 colors take the nearest xterm cube entry. At 16 colors or none a picture cannot be told apart from noise, so the
  * answer is null and the caller shows the image's reference instead.
  */
-export function pixelCellRows(
+function pixelCellRows(
 	rgba: Uint8Array,
 	width: number,
 	height: number,

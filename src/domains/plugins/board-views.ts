@@ -132,19 +132,37 @@ async function loadPluginView(
 	}
 }
 
-/** The board views of every loadable plugin, in plugin then declaration order. */
+/** Why a project copy the workspace no longer approves runs nothing: the plugin listing's own trust diagnostic. */
+function trustBlockedReason(plugin: InstalledPlugin): string {
+	return (
+		plugin.diagnostics.find((diagnostic) => diagnostic.message.includes("/trust"))?.message ??
+		`project plugin ${plugin.id} is not approved for this workspace; review it with /trust`
+	);
+}
+
+/**
+ * The board views of every loadable plugin, in plugin then declaration order. A project copy the workspace no longer
+ * approves (its install record changed since /trust) keeps its views listed, each loading as one 'not run' row that
+ * says why, unless a loadable copy of the same plugin supplies them; nothing of it runs.
+ */
 export function pluginBoardViewSources(deps: PluginBoardViewDeps): BoardViewSource[] {
 	const sources: BoardViewSource[] = [];
-	for (const plugin of listInstalledPlugins(deps.cwd)) {
+	const plugins = listInstalledPlugins(deps.cwd);
+	const loaded = new Set(plugins.filter((plugin) => plugin.loadable).map((plugin) => plugin.id));
+	for (const plugin of plugins) {
 		// Loadable is the gate every other plugin resource passes: valid, compatible, enabled and the effective copy.
-		const views = plugin.loadable ? plugin.manifest?.pancode.board?.views : undefined;
-		for (const view of views ?? []) {
+		const blocked =
+			plugin.trustBlocked === true && plugin.valid && plugin.compatible && plugin.enabled && !loaded.has(plugin.id);
+		if (!plugin.loadable && !blocked) continue;
+		for (const view of plugin.manifest?.pancode.board?.views ?? []) {
 			sources.push({
 				id: `plugin:${plugin.id}/${view.id}`,
 				title: view.title,
 				origin: `plugin:${plugin.id}`,
 				refresh: view.refresh,
-				load: (arg) => loadPluginView(plugin, view, deps, arg),
+				load: blocked
+					? async () => boardFailureDocument(view.title, trustBlockedReason(plugin), "not run")
+					: (arg) => loadPluginView(plugin, view, deps, arg),
 			});
 		}
 	}

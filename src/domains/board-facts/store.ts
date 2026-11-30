@@ -8,7 +8,7 @@ import { findSessionDir } from "../../engine/session.js";
 import type { BoardDataset, BoardFactsStore, BoardFigure, BoardQuery } from "./types.js";
 
 export const BOARD_FIGURES_MAX = 200;
-export const BOARD_DATASETS_MAX = 100;
+const BOARD_DATASETS_MAX = 100;
 const STORE_FILE = "board-facts.json";
 
 /** The session's board facts file, beside its transcript; null when the session has no directory. */
