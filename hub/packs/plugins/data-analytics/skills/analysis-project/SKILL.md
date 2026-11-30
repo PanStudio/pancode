@@ -1,12 +1,15 @@
 ---
 name: analysis-project
-description: "Starts a data-analysis project from a pinned uv template in a folder the user names, and structures its decision-oriented notebook with a prompt appendix, re-runnable top to bottom. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check."
+description: "Starts a data-analysis project from a pinned uv template in a folder the user names, checks read-only that a workspace is ready (uv, pinned Python, .venv vs uv.lock, Jupyter, Chrome for PNG export, uvx, pypi.org), and structures its decision-oriented notebook with a prompt appendix, re-runnable top to bottom. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check."
 triggers:
   - start an analysis project
   - new analysis project
   - set up a data analysis project
   - create a python analytics project
   - scaffold an analysis folder
+  - check this workspace
+  - is my environment ready
+  - uv not found
   - project notebook
   - analysis notebook
   - reproducible notebook
@@ -16,8 +19,8 @@ triggers:
 
 # Start an analysis project and its notebook
 
-Use this skill when the user asks to start, create or set up a data-analysis project (sections 1 to 5), or to structure
-its analysis notebook and prompt appendix (section 6). The project is a pinned uv workspace with pandas, scikit-learn,
+Use this skill when the user asks to start, create or set up a data-analysis project (sections 1 to 6), to check that a
+workspace is ready (section 4), or to structure its analysis notebook and prompt appendix (section 7). The project is a pinned uv workspace with pandas, scikit-learn,
 statsmodels, matplotlib, Plotly, Streamlit, openpyxl and Jupyter (plus an optional `export` extra with Kaleido for
 static Plotly PNGs), a `PANCODE.md` with the working rule, and an empty `data/` folder. No dataset is bundled.
 
@@ -47,22 +50,37 @@ files. List the files you wrote.
 `uv sync` in the folder installs the pinned Python and every locked package into `.venv`, which needs the network and
 `uv` on `PATH`. Ask before running it. With the user's go, run `uv sync --frozen` from the folder (add `--extra export`
 for static Plotly PNGs) and report the result. Without it, say that the first `uv run` in the folder does the same.
-If `uv` is missing, give the install command from https://docs.astral.sh/uv/ for the user's platform and install
-nothing yourself.
+Install nothing else yourself; section 4 names the fix for anything missing.
 
-## 4. Propose settings, never write them
+## 4. Check this workspace
+
+When the user asks whether a project is ready, or a command fails on a missing tool, run the read-only check from the
+project folder. It needs only `uv` and the standard library, so it works before `.venv` exists:
+
+```bash
+uv run --no-project --offline --python 3 python <base_dir>/scripts/check_workspace.py
+```
+
+It prints one `OK`, `WARN` or `FAIL` line each for `uv`, the pinned Python, `.venv` against `uv.lock`, the Jupyter
+kernel, Kaleido plus Chrome for PNG export (optional), `uvx` for the MCP servers and pypi.org, with the fix for macOS,
+Windows and Linux, and exits 1 on any `FAIL`. It syncs, installs and downloads nothing. If `uv --version` itself fails,
+give the user the install command from https://docs.astral.sh/uv/ for their platform. Relay each fix and run none of
+them without the user's go. pypi.org is needed only for the first sync and the first MCP launch; inside PanCode the
+sandbox may ask the user to allow it, or the user can run `uv sync --frozen` in their own terminal.
+
+## 5. Propose settings, never write them
 
 Never write files under `.pancode/`. When the user wants PanCode settings for the project, propose the change through
 `configure_pancode`, which shows the user the exact diff to approve. Safety rules, such as keeping `data/` read-only,
 are the user's to set: describe the rule and leave the choice to the user.
 
-## 5. Next steps
+## 6. Next steps
 
 Point the user at `PANCODE.md` for the working rule: put raw data in `data/`, write outputs to `out/`, run Python with
 `uv run python ...`, inspect a new file with PanCode's built-in `data` tool (`op="inspect"`: rows, column types, nulls)
 before writing pandas, and confirm a table's grain with `grain-check` before aggregating it.
 
-## 6. Structure the analysis notebook
+## 7. Structure the analysis notebook
 
 A notebook is trustworthy when another person can run it top to bottom, get the same numbers, check each claim and
 trace the reasoning and prompts behind it. Use these sections in this order:
