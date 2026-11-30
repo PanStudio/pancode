@@ -193,11 +193,17 @@ function unscaledDecimal(value: unknown): bigint | null {
 
 /** Clone schema with DECIMAL conversion disabled so hyparquet hands back raw unscaled integers/bytes. */
 function rawDecimalMetadata(metadata: FileMetaData): FileMetaData {
-	if (!metadata.schema.some((element) => decimalScale(element) !== null)) return metadata;
+	// Only top-level columns are decoded from their unscaled form; a nested decimal keeps hyparquet's conversion.
+	const raw = new Set(
+		leafColumns(metadata.schema)
+			.filter((leaf) => !leaf.path.includes(".") && decimalScale(leaf.element) !== null)
+			.map((leaf) => leaf.element),
+	);
+	if (raw.size === 0) return metadata;
 	return {
 		...metadata,
 		schema: metadata.schema.map((element) => {
-			if (decimalScale(element) === null) return element;
+			if (!raw.has(element)) return element;
 			const { converted_type: _ct, ...rest } = element;
 			return element.type === "BYTE_ARRAY" ? { ...rest, logical_type: { type: "VARIANT" } } : rest;
 		}),
