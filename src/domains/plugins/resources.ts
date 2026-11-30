@@ -3,6 +3,8 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { provideEgressPresetPacks } from "../../core/sandbox/egress/policy.js";
+import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { PLUGIN_RESOURCE_KINDS, pluginResourcePath } from "./discovery.js";
 import { outsidePluginDiscoveryPass, passPluginSnapshot } from "./discovery-pass.js";
@@ -102,6 +104,7 @@ export function committedPluginSnapshot(cwd = process.cwd()): PluginSnapshot | u
 export function reloadPluginResources(cwd = process.cwd()): PluginSnapshot {
 	const key = keyFor(cwd);
 	const next = outsidePluginDiscoveryPass(() => buildPluginSnapshot(cwd, ++generation));
+	snapshots.delete(key);
 	snapshots.set(key, next);
 	return next;
 }
@@ -109,6 +112,24 @@ export function reloadPluginResources(cwd = process.cwd()): PluginSnapshot {
 export function clearPluginSnapshots(): void {
 	snapshots.clear();
 }
+
+provideEgressPresetPacks((cwd) => {
+	const snapshot = cwd !== undefined ? committedPluginSnapshot(cwd) : [...snapshots.values()].at(-1);
+	if (snapshot === undefined) return undefined;
+	const byPreset: Partial<Record<EgressPresetName, string[]>> = {};
+	for (const pack of snapshot.packages) {
+		if (!pack.valid || !pack.compatible || !pack.enabled) continue;
+		const declared = pack.manifest?.pancode.egressPresets;
+		if (!declared?.length) continue;
+		const ref = `${pack.kind ?? "plugin"}:${pack.id}`;
+		for (const preset of declared) {
+			const list = byPreset[preset] ?? [];
+			if (!list.includes(ref)) list.push(ref);
+			byPreset[preset] = list;
+		}
+	}
+	return Object.keys(byPreset).length > 0 ? byPreset : undefined;
+});
 
 /**
  * The committed snapshot's roots for `kind`, without re-verifying any tree.

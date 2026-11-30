@@ -1596,12 +1596,13 @@ test("an attended contained shell asks once per origin outside its egress grants
 			return { kind: "ok", output: (await plan.ask?.(origin)) === true ? "approved" : "refused" };
 		},
 	});
-	const cards: Array<{ requestId: string; actionClass: ActionClass; ruleId: string | undefined }> = [];
+	const cards: Array<{ requestId: string; actionClass: ActionClass; ruleId: string | undefined; detail: string }> = [];
 	registry.onPermissionRequired((_call, decision, meta) =>
 		cards.push({
 			requestId: meta.requestId,
 			actionClass: decision.classification.actionClass,
 			ruleId: decision.kind === "ask" ? decision.confirmationRuleId : undefined,
+			detail: decision.kind === "ask" ? (decision.rejection?.detail ?? "") : "",
 		}),
 	);
 	const reach = async (origin: string, answer: "approve" | "deny", sessionId = "A") => {
@@ -1647,6 +1648,11 @@ test("an attended contained shell asks once per origin outside its egress grants
 	deepStrictEqual([gaveUp, cards.length - before, registry.parkedCount()], ["gave up", 1, 1]);
 	if (card !== undefined) await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
 	deepStrictEqual(await reach("slow.example.org:443", "deny"), { asked: false, output: "granted" });
+	// An ungranted package index origin names its preset on the live ask card.
+	const beforePypi = cards.length;
+	deepStrictEqual(await reach("pypi.org:443", "deny"), { asked: "shell-egress", output: "refused" });
+	strictEqual(cards.length, beforePypi + 1);
+	match(cards.at(-1)?.detail ?? "", /safety\.egress\.main\.presets \(pypi\)/u);
 	// An operator who is away is never asked; the origin is refused and named in the result.
 	attends = false;
 	deepStrictEqual(await reach("away.example.org:443", "approve"), { asked: false, output: "refused" });

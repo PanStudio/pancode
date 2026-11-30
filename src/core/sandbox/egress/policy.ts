@@ -46,6 +46,21 @@ export function egressPresetForOrigin(origin: EgressOrigin): EgressPresetName | 
 	return null;
 }
 
+export type EgressPresetPacks = Readonly<Partial<Record<EgressPresetName, readonly string[]>>>;
+type EgressPresetPacksProvider = (cwd?: string) => EgressPresetPacks | undefined;
+
+let presetPacksProvider: EgressPresetPacksProvider | undefined;
+
+/** Register the host reader of installed packs declaring each egress preset, keeping workers free of plugin imports. */
+export function provideEgressPresetPacks(provider: EgressPresetPacksProvider | undefined): void {
+	presetPacksProvider = provider;
+}
+
+/** Installed packs declaring each egress preset for `cwd`, when the host has registered a reader. */
+export function installedEgressPresetPacks(cwd?: string): EgressPresetPacks | undefined {
+	return presetPacksProvider?.(cwd);
+}
+
 /**
  * Refusal hint for ungranted origins. When any refused origin belongs to a
  * built-in package index preset, names the preset (and any installed pack that
@@ -54,7 +69,7 @@ export function egressPresetForOrigin(origin: EgressOrigin): EgressPresetName | 
 export function egressRefusalHint(
 	origins: readonly EgressOrigin[],
 	denyHint?: string,
-	presetPacks?: Readonly<Partial<Record<EgressPresetName, readonly string[]>>>,
+	presetPacks?: EgressPresetPacks,
 ): string {
 	const presets: EgressPresetName[] = [];
 	for (const origin of origins) {
@@ -63,8 +78,9 @@ export function egressRefusalHint(
 	}
 	const base = denyHint?.trim() ?? "";
 	if (presets.length === 0) return base;
+	const resolvedPacks = presetPacks ?? presetPacksProvider?.();
 	const describePreset = (preset: EgressPresetName): string => {
-		const packs = presetPacks?.[preset];
+		const packs = resolvedPacks?.[preset];
 		return packs !== undefined && packs.length > 0 ? `"${preset}" (declared by ${packs.join(", ")})` : `"${preset}"`;
 	};
 	const presetHint =

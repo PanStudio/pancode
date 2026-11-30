@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { EgressOrigin } from "../../core/sandbox/egress/policy.js";
-import { egressGrants, originKey } from "../../core/sandbox/egress/policy.js";
+import {
+	egressGrants,
+	egressPresetForOrigin,
+	installedEgressPresetPacks,
+	originKey,
+} from "../../core/sandbox/egress/policy.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { SHELL_EGRESS_RULE_ID } from "../../core/views/approval-words.js";
@@ -91,7 +96,12 @@ export function createShellEgress(
 					? `http://${origin.host}/`
 					: `tcp://${origin.host}:${origin.port}`;
 		const call: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
-		const detail = `Allow your session's sandboxed commands to connect to ${key}? Approving lasts until this session ends; safety.egress.main.allow grants it for good.`;
+		const preset = egressPresetForOrigin(origin);
+		const grantNote =
+			preset !== null
+				? `safety.egress.main.presets (${preset}) or safety.egress.main.allow grants it for good.`
+				: "safety.egress.main.allow grants it for good.";
+		const detail = `Allow your session's sandboxed commands to connect to ${key}? Approving lasts until this session ends; ${grantNote}`;
 		const admission = evaluateAdmission({
 			principal: "main",
 			effects: [call],
@@ -190,6 +200,7 @@ export function createShellEgress(
 			const settings = deps.sandboxEgress?.();
 			if (settings === undefined || settings.main.mode === "open") return policy;
 			if (settings.main.mode === "off") return { ...policy, network: false };
+			const presetPacks = installedEgressPresetPacks(policy.writableRoots[0] ?? process.cwd());
 			return {
 				...policy,
 				egress: {
@@ -197,6 +208,7 @@ export function createShellEgress(
 					ask: (origin) => requestApproval(origin, options),
 					denyHint:
 						"the operator can allow it when asked, or grant it for good in safety.egress.main.allow or safety.egress.main.presets",
+					...(presetPacks !== undefined ? { presetPacks } : {}),
 					...(settings.upstreamProxy !== null ? { upstreamProxy: settings.upstreamProxy } : {}),
 				},
 			};
