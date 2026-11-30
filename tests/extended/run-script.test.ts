@@ -4,6 +4,7 @@ import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
+	chmodSync,
 	closeSync,
 	existsSync,
 	ftruncateSync,
@@ -42,6 +43,7 @@ import {
 	RUN_SCRIPT_CAPS,
 	RUN_SCRIPT_INTERPRETERS,
 	type RunScriptScheduler,
+	resolveWorkspaceVenvPython,
 	runScriptSafetyProjection,
 	runScriptToolSurface,
 } from "../../src/tools/run-script.js";
@@ -153,6 +155,33 @@ class DeterministicScheduler implements RunScriptScheduler {
 }
 
 describe("run_script: a successful observable run", () => {
+	it("resolves workspace .venv python before PATH for python and python3", async () => {
+		const root = workspace();
+		strictEqual(resolveWorkspaceVenvPython(root), null);
+		const relative = script(root, "scripts/hello.py", "print('ignored')\n");
+		const venvBin = join(root, ".venv", "bin");
+		mkdirSync(venvBin, { recursive: true });
+		const fakePy = join(venvBin, "python");
+		writeFileSync(fakePy, '#!/bin/sh\necho "FROM_VENV:$1:$2"\n', "utf8");
+		chmodSync(fakePy, 0o755);
+		strictEqual(resolveWorkspaceVenvPython(root, "linux"), fakePy);
+
+		for (const interpreter of ["python", "python3"] as const) {
+			const result = await tool(root).run({ interpreter, script: relative });
+			strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");
+			if (result.kind !== "ok") return;
+			strictEqual(manifestOf(result).interpreter.resolvedPath, fakePy);
+			match(stdoutTailOf(result.output), /FROM_VENV:-u:.*scripts\/hello\.py/);
+		}
+
+		// Windows looks under .venv/Scripts/python.exe.
+		const winScripts = join(root, ".venv", "Scripts");
+		mkdirSync(winScripts, { recursive: true });
+		const winPy = join(winScripts, "python.exe");
+		writeFileSync(winPy, "MZ", "utf8");
+		strictEqual(resolveWorkspaceVenvPython(root, "win32"), winPy);
+	});
+
 	it("streams both outputs to logs, records the manifest, and reports declared inputs and outputs", async () => {
 		const root = workspace();
 		mkdirSync(join(root, "data"));
