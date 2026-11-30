@@ -8,6 +8,7 @@ import { Value } from "typebox/value";
 import { parse as parseYaml } from "yaml";
 import { runCommandVector } from "../core/safe-exec.js";
 import { mainSandboxWriteHint } from "../core/sandbox/main-session.js";
+import { shellQuote } from "../core/shell-quote.js";
 import type { DynamicToolName } from "../core/tool-names.js";
 import { parseExtensionManifest } from "../domains/extensions/discovery.js";
 import { extensionContentDigestWithCapture } from "../domains/extensions/integrity.js";
@@ -20,11 +21,6 @@ import type { ToolRegistry } from "./registry/contract.js";
 import type { ToolSpec } from "./tool-spec.js";
 
 const MAX_INPUT_BYTES = 64 * 1024;
-
-/** Serialize a fixed argv vector only for the existing shell safety classifier. No shell executes this text. */
-function quoted(value: string): string {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 function jsonInput(args: Record<string, unknown>): string {
 	const input = JSON.stringify(args);
@@ -135,7 +131,7 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 			} catch {
 				/* The body reports bounded input validation. */
 			}
-			const command = [vector.file, ...vector.args, input].map(quoted).join(" ");
+			const command = [vector.file, ...vector.args, input].map(shellQuote).join(" ");
 			const leaving = split.unsandboxed ? { unsandboxed: true, [UNSANDBOXED_REASON_ARG]: split.reason } : {};
 			return { tool: "bash", args: { command, cwd, ...leaving } };
 		},

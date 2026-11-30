@@ -191,11 +191,6 @@ export function preparePluginDataDir(declaration: GatewayMcpServer): void {
 	}
 }
 
-/** Serialize an argv vector for the shell classifier only. No shell executes this text. */
-export function quoted(value: string): string {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 export function createMcpDeclarationReloader(deps: {
 	isClosed: () => boolean;
 	trustOptions: Parameters<typeof resolveMcpServers>[0];
