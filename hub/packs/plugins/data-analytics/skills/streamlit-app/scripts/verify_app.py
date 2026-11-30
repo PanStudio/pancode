@@ -37,11 +37,13 @@ SUPPORTED_WIDGETS = (
 def parse_metric_number(raw: str) -> tuple[float | None, bool]:
     """Parse a formatted st.metric string into a float and a percent flag.
 
-    Handles currency symbols, thousands separators, leading signs, accounting
-    parentheses like '($120.50)', and trailing '%'. Returns (None, False) when
-    the text cannot be parsed cleanly (for example abbreviated '1.2M' values).
+    Handles currency symbols and space-separated 3-letter ISO currency codes
+    (such as 'GBP', 'EUR', 'USD'), thousands separators, leading ASCII or
+    Unicode minus signs, accounting parentheses like '($120.50)', and trailing
+    '%'. Returns (None, False) when the text cannot be parsed cleanly (for
+    example abbreviated '1.2M' values).
     """
-    text = raw.strip()
+    text = raw.strip().replace("\u2212", "-")
     if not text:
         return None, False
     is_pct = text.endswith("%")
@@ -51,14 +53,23 @@ def parse_metric_number(raw: str) -> tuple[float | None, bool]:
     if text.startswith("(") and text.endswith(")"):
         negative = True
         text = text[1:-1].strip()
+    sign_seen = False
     if text.startswith("-"):
         negative = not negative
+        sign_seen = True
         text = text[1:].strip()
     elif text.startswith("+"):
+        sign_seen = True
         text = text[1:].strip()
-    text = re.sub(r"^[$€£¥₹]\s*", "", text)
-    text = re.sub(r"\s*[$€£¥₹]$", "", text)
-    text = text.replace(",", "").replace(" ", "")
+    text = re.sub(r"^(?:[$€£¥₹]\s*|[A-Z]{3}\s+)", "", text)
+    text = re.sub(r"(?:\s*[$€£¥₹]|\s+[A-Z]{3})$", "", text)
+    if not sign_seen:
+        if text.startswith("-"):
+            negative = not negative
+            text = text[1:].strip()
+        elif text.startswith("+"):
+            text = text[1:].strip()
+    text = re.sub(r"[,\s\u00a0\u202f]", "", text)
     if not re.fullmatch(r"\d+(?:\.\d+)?", text):
         return None, is_pct
     val = float(text)
@@ -99,6 +110,11 @@ def _find_widget(at: AppTest, widget_type: str, target: str | int) -> Any:
 
 def _apply_widget(at: AppTest, spec: dict[str, Any], timeout: float) -> dict[str, Any]:
     wtype = str(spec["type"])
+    if wtype == "switch_page":
+        page = str(spec["value"])
+        at.switch_page(page)
+        at.run(timeout=timeout)
+        return {"type": "switch_page", "value": page}
     target = spec["key"] if "key" in spec else spec.get("target", spec.get("index", 0))
     value = spec["value"]
     widget = _find_widget(at, wtype, target)

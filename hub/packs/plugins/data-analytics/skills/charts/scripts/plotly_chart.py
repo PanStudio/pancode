@@ -181,7 +181,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     import plotly.express as px
 
-    df = pd.read_csv(args.csv_path, encoding="utf-8")
+    df = pd.read_csv(args.csv_path, encoding="utf-8", low_memory=False)
     if args.x_col and args.x_col not in df.columns:
         raise SystemExit(f"Missing column '{args.x_col}'. Found: {list(df.columns)}")
 
@@ -201,6 +201,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     agg = args.agg or ("sum" if args.chart in ("bar", "line") else "none")
     source_rows = int(len(df))
+    date_range: list[str] | None = None
 
     if args.chart in ("bar", "line"):
         if not measure_name and agg != "count":
@@ -213,6 +214,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             parsed = pd.to_datetime(df[args.x_col], errors="coerce")
             if parsed.isna().any():
                 raise SystemExit(f"Found {int(parsed.isna().sum())} unparseable dates in '{args.x_col}'.")
+            date_range = [str(parsed.min().date()), str(parsed.max().date())]
             df["_period"] = parsed.dt.to_period(args.time_freq[0]).dt.to_timestamp()
             x_key = "_period"
         # Bars keep missing categories as "(Missing)"; lines drop rows without an x value.
@@ -327,6 +329,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             "agg": agg,
             "group_by": args.group_by,
             "table_rows": int(len(table)),
+            **({"date_range": date_range} if date_range is not None else {}),
         },
         "table_preview": _preview_rows(table),
         "reconciliation": {

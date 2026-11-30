@@ -135,7 +135,7 @@ def main():
     parser.add_argument("--measure", nargs="+", help="numeric quantity/price/amount columns to check for negatives or zeros")
     parser.add_argument("--rows-were", type=int, help="row count before a join or filter, to show fan-out or loss")
     args = parser.parse_args()
-    frame = pd.read_csv(args.csv)
+    frame = pd.read_csv(args.csv, low_memory=False)
     keys = args.key or [column for column in frame.columns if KEY_COL.search(column)]
     checked = [*(keys or []), *(args.cancel_col or []), *(args.measure or [])]
     missing = [col for col in checked if col not in frame.columns]
