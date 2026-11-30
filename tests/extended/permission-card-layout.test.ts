@@ -50,7 +50,6 @@ import type { UnattendedTimers } from "../../src/interactive/unattended-countdow
 import { CALL_TARGET_MAX_CHARS, describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../src/session-control/approval-request-view.js";
-import { createConfigurePancodeTool } from "../../src/tools/configure-pancode.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
 
@@ -526,14 +525,18 @@ const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
 const OUTSIDE_WRITE = { tool: ToolNames.Write, args: { path: "../outside.txt", content: "x" } };
 
 /** The real registry parks an outside-workspace write; the lifecycle stands in for the TUI's card. */
-function unattendedFixture(windowMs: number) {
+function unattendedFixture(windowMs: number, autonomy: "default" | "yolo" = "default") {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "pancode-unattended-")));
 	const root = join(base, "root");
 	mkdirSync(root, { recursive: true });
 	const originalCwd = process.cwd();
 	process.chdir(root);
 	const clock = manualTimers();
-	const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
+	const registry = createRegistry({
+		safety: createWorkerSafety({ cwd: root }),
+		autonomy: () => autonomy,
+		...(autonomy === "yolo" ? { scratchRoots: () => [], operatorAttends: () => true } : {}),
+	});
 	registry.register(writeTool);
 	const bus = createTelemetryHub();
 	const resolved: PermissionResolvedPayload[] = [];
@@ -548,7 +551,7 @@ function unattendedFixture(windowMs: number) {
 		toolRegistry: registry,
 		bus,
 		dispatch: {},
-		getAutonomy: () => "default",
+		getAutonomy: () => autonomy,
 		getOverlayState: () => state,
 		openPermissionOverlay: (_view, _inspect, _invocation, _advisory, countdown) => {
 			if (state === "permission-confirm") return false;
@@ -657,131 +660,71 @@ test("a key on the card holds its countdown, and a 0 window waits forever (#421)
 
 test("settings change cards enforce the unattended floor when unattendedAfterMs is 0 and latch away in default and yolo", async () => {
 	const floorMs = YOLO_ASK_WINDOW_FLOOR_SECONDS * 1000;
-	strictEqual(permissionCardWindowMs(0, { yolo: false, away: false, settingsChange: false }), 0);
-	strictEqual(permissionCardWindowMs(0, { yolo: false, away: false, settingsChange: true }), floorMs);
-	strictEqual(permissionCardWindowMs(0, { yolo: true, away: false, settingsChange: true }), floorMs);
-	strictEqual(permissionCardWindowMs(0, { yolo: true, away: false, settingsChange: false }), floorMs);
-	strictEqual(permissionCardWindowMs(0, { yolo: false, away: true, settingsChange: true }), AWAY_ASK_WINDOW_MS);
-	strictEqual(permissionCardWindowMs(0, { yolo: true, away: true, settingsChange: true }), AWAY_ASK_WINDOW_MS);
-	strictEqual(permissionCardWindowMs(10_000, { yolo: false, away: true, settingsChange: true }), 10_000);
+	for (const [timeoutMs, ctx, expected] of [
+		[0, { yolo: false, away: false, settingsChange: false }, 0],
+		[0, { yolo: false, away: false, settingsChange: true }, floorMs],
+		[0, { yolo: true, away: false, settingsChange: true }, floorMs],
+		[0, { yolo: true, away: false, settingsChange: false }, floorMs],
+		[0, { yolo: false, away: true, settingsChange: true }, AWAY_ASK_WINDOW_MS],
+		[0, { yolo: true, away: true, settingsChange: true }, AWAY_ASK_WINDOW_MS],
+		[10_000, { yolo: false, away: true, settingsChange: true }, 10_000],
+	] as const) {
+		strictEqual(permissionCardWindowMs(timeoutMs, ctx), expected);
+	}
 
 	for (const autonomy of ["default", "yolo"] as const) {
-		const base = realpathSync(mkdtempSync(join(tmpdir(), `pancode-unattended-settings-${autonomy}-`)));
-		const root = join(base, "root");
-		mkdirSync(root, { recursive: true });
-		const originalCwd = process.cwd();
-		process.chdir(root);
-		const clock = manualTimers();
-		const registry = createRegistry({
-			safety: createWorkerSafety({ cwd: root }),
-			autonomy: () => autonomy,
-			scratchRoots: () => [],
-			operatorAttends: () => true,
-		});
-		registry.register(createConfigurePancodeTool({ interactive: true, getAutonomy: () => autonomy }));
-		registry.register(writeTool);
-		const bus = createTelemetryHub();
-		const resolved: PermissionResolvedPayload[] = [];
-		bus.subscribe("approval.resolved", (payload) => {
-			resolved.push(payload);
-		});
-		const countdowns: Array<() => number | "held" | null> = [];
-		let state: OverlayState = "closed";
-		const lifecycle: OverlayPermissionLifecycle = createOverlayPermissionLifecycle({
-			toolRegistry: registry,
-			bus,
-			dispatch: {},
-			getAutonomy: () => autonomy,
-			getOverlayState: () => state,
-			openPermissionOverlay: (_view, _inspect, _invocation, _advisory, countdown) => {
-				if (state === "permission-confirm") return false;
-				state = "permission-confirm";
-				if (countdown !== undefined) countdowns.push(countdown);
-				return true;
-			},
-			closeOverlay: () => {
-				if (state !== "permission-confirm") return;
-				state = "closed";
-				lifecycle.onPermissionOverlayClosed();
-			},
-			appendNotice: () => {},
-			applyApprovalState: () => {},
-			requestRender: () => {},
-			stopActiveTurn: () => {},
-			getUnattendedWindowMs: () => 0,
-			unattendedTimers: clock.timers,
-		});
+		const f = unattendedFixture(0, autonomy);
+		const writeSettings = (path: string) =>
+			f.registry.invoke({ tool: ToolNames.Write, args: { path, content: "version: 1\n" } }, { turnId: "turn-1" });
 		try {
-			// Card 1: unattendedAfterMs is 0, yet a settings card still arms the floor window and auto-denies.
-			const first = registry.invoke(
-				{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "chat: {}\n" } },
-				{ turnId: "turn-1" },
-			);
+			// Card 1: 0 window still arms the floor for settings cards and auto-denies.
+			const first = writeSettings(".pancode/settings.yaml");
 			await tick();
-			strictEqual(countdowns[0]?.(), floorMs, `${autonomy}: settings card must arm the floor window`);
-			clock.advance(floorMs);
-			const settledFirst = await first;
-			strictEqual(settledFirst.kind, "blocked", autonomy);
-			strictEqual(resolved[0]?.decidedBy, "unattended", autonomy);
+			strictEqual(f.countdowns[0]?.(), floorMs, `${autonomy}: floor window`);
+			f.clock.advance(floorMs);
+			strictEqual((await first).kind, "blocked", autonomy);
+			strictEqual(f.resolved[0]?.decidedBy, "unattended", autonomy);
 
-			// Card 2: after Card 1 lapsed, the away latch shortens the next settings card to AWAY_ASK_WINDOW_MS.
-			const second = registry.invoke(
-				{ tool: ToolNames.Write, args: { path: ".pancode/settings.local.yaml", content: "chat: {}\n" } },
-				{ turnId: "turn-1" },
-			);
+			// Card 2: away latch clamps the next settings card to AWAY_ASK_WINDOW_MS.
+			const second = writeSettings(".pancode/settings.local.yaml");
 			await tick();
-			strictEqual(countdowns[1]?.(), AWAY_ASK_WINDOW_MS, `${autonomy}: away latch must clamp to 30 s`);
-			clock.advance(AWAY_ASK_WINDOW_MS);
-			const settledSecond = await second;
-			strictEqual(settledSecond.kind, "blocked", autonomy);
-			strictEqual(resolved[1]?.decidedBy, "unattended", autonomy);
+			strictEqual(f.countdowns[1]?.(), AWAY_ASK_WINDOW_MS, `${autonomy}: away clamp`);
+			f.clock.advance(AWAY_ASK_WINDOW_MS);
+			strictEqual((await second).kind, "blocked", autonomy);
+			strictEqual(f.resolved[1]?.decidedBy, "unattended", autonomy);
 
-			// Card 3: operator presence clears the away latch for later cards.
-			const third = registry.invoke(
-				{ tool: ToolNames.Write, args: { path: ".pancode/mcp.yaml", content: "version: 1\n" } },
-				{ turnId: "turn-1" },
-			);
+			// Card 3: operator presence holds the card and clears the away latch for later cards.
+			const third = writeSettings(".pancode/mcp.yaml");
 			await tick();
-			strictEqual(countdowns[2]?.(), AWAY_ASK_WINDOW_MS);
-			lifecycle.notePresence();
-			strictEqual(countdowns[2]?.(), "held");
-			lifecycle.cancel();
+			strictEqual(f.countdowns[2]?.(), AWAY_ASK_WINDOW_MS);
+			f.lifecycle.notePresence();
+			strictEqual(f.countdowns[2]?.(), "held");
+			f.lifecycle.cancel();
 			strictEqual((await third).kind, "blocked");
 
-			const fourth = registry.invoke(
-				{ tool: ToolNames.Write, args: { path: ".pancode/hooks.yaml", content: "[]\n" } },
-				{ turnId: "turn-1" },
-			);
+			const fourth = writeSettings(".pancode/hooks.yaml");
 			await tick();
-			strictEqual(countdowns[3]?.(), floorMs, `${autonomy}: presence clears the away latch`);
+			strictEqual(f.countdowns[3]?.(), floorMs, `${autonomy}: presence clears away latch`);
 			if (autonomy === "default") {
 				// Lapse again, then answer an untimed non-settings card: that answer must also clear the away latch.
-				clock.advance(floorMs);
+				f.clock.advance(floorMs);
 				strictEqual((await fourth).kind, "blocked");
-				const untimed = registry.invoke(
-					{ tool: ToolNames.Write, args: { path: join(base, "outside.txt"), content: "x\n" } },
-					{ turnId: "turn-1" },
-				);
+				const untimed = f.registry.invoke(OUTSIDE_WRITE, { turnId: "turn-1" });
 				await tick();
-				strictEqual(countdowns[4]?.(), null, "default non-settings card with 0 window stays untimed");
-				lifecycle.cancel();
+				strictEqual(f.countdowns[4]?.(), null, "default non-settings card with 0 window stays untimed");
+				f.lifecycle.cancel();
 				strictEqual((await untimed).kind, "blocked");
-				const fifth = registry.invoke(
-					{ tool: ToolNames.Write, args: { path: ".pancode/hooks.local.yaml", content: "[]\n" } },
-					{ turnId: "turn-1" },
-				);
+				const fifth = writeSettings(".pancode/hooks.local.yaml");
 				await tick();
-				strictEqual(countdowns[5]?.(), floorMs, "answering an untimed card clears the away latch");
-				lifecycle.cancel();
+				strictEqual(f.countdowns[5]?.(), floorMs, "answering an untimed card clears the away latch");
+				f.lifecycle.cancel();
 				strictEqual((await fifth).kind, "blocked");
 			} else {
-				lifecycle.cancel();
+				f.lifecycle.cancel();
 				strictEqual((await fourth).kind, "blocked");
 			}
 		} finally {
-			lifecycle.dispose();
-			process.chdir(originalCwd);
-			rmSync(base, { recursive: true, force: true });
+			f.cleanup();
 		}
 	}
 });
