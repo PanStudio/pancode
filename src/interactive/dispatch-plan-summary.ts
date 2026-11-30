@@ -176,28 +176,40 @@ export function planRoute(member: PlanMember): string {
 type WriteBoundary = "read-only" | "workspace" | "outside" | "unstated";
 
 /** A path with its symlinks resolved through its nearest existing ancestor, so a root not yet created still resolves. */
-function realPath(path: string): string {
+function realPath(path: string, memo?: Map<string, string>): string {
+	const hit = memo?.get(path);
+	if (hit !== undefined) return hit;
+	let resolved: string;
 	try {
-		return realpathSync(path);
+		resolved = realpathSync(path);
 	} catch {
 		const parent = dirname(path);
-		return parent === path ? path : join(realPath(parent), basename(path));
+		resolved = parent === path ? path : join(realPath(parent, memo), basename(path));
 	}
+	memo?.set(path, resolved);
+	return resolved;
 }
 
 /** Whether one stated write root lands in the workspace once `~`, `..` and symlinks are resolved. */
-function rootInside(root: string, workspace: string): boolean {
+function rootInside(root: string, workspace: string, workspaceReal: string, memo: Map<string, string>): boolean {
 	// A drive or UNC root another platform's plan states never resolves under this workspace.
 	if (win32.isAbsolute(root) && !isAbsolute(root)) return false;
 	const expanded = root === "~" ? homedir() : root.startsWith("~/") ? join(homedir(), root.slice(2)) : root;
-	return isSameOrDescendant(realPath(resolve(workspace, expanded)), realPath(resolve(workspace)));
+	return isSameOrDescendant(realPath(resolve(workspace, expanded), memo), workspaceReal);
 }
 
-function writeBoundary(writes: string | null, workspace: string): WriteBoundary {
+function writeBoundary(
+	writes: string | null,
+	workspace: string,
+	workspaceReal: string,
+	memo: Map<string, string>,
+): WriteBoundary {
 	if (writes === null) return "unstated";
 	if (writes.startsWith("none")) return "read-only";
 	const roots = /^(?:roots |own worktree, merges back only )(.+)$/u.exec(writes)?.[1];
-	return roots?.split(", ").some((root) => !rootInside(root.trim(), workspace)) === true ? "outside" : "workspace";
+	return roots?.split(", ").some((root) => !rootInside(root.trim(), workspace, workspaceReal, memo)) === true
+		? "outside"
+		: "workspace";
 }
 
 const BOUNDARY_WORDS: Readonly<Record<WriteBoundary, string>> = {
@@ -226,7 +238,11 @@ export interface PlanScope {
 
 /** `workspace` is the session's working directory, which relative roots resolve against. */
 export function planScope(summary: PlanSummary, workspace: string): PlanScope {
-	const boundaries = new Set(summary.members.map((member) => writeBoundary(member.writes, workspace)));
+	const memo = new Map<string, string>();
+	const workspaceReal = realPath(resolve(workspace), memo);
+	const boundaries = new Set(
+		summary.members.map((member) => writeBoundary(member.writes, workspace, workspaceReal, memo)),
+	);
 	const boundary: WriteBoundary = boundaries.has("outside")
 		? "outside"
 		: boundaries.has("workspace")
