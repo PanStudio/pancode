@@ -385,6 +385,17 @@ try {
 		const file = join(bgDir, `${activeGuiUnit}.task.json`);
 		const written = existsSync(file) ? `${realpathSync.native(file)}\n${readFileSync(file, "utf8")}` : "(missing)";
 		console.error(`smoke: task ${activeGuiUnit} holds:\n${held.stdout}${held.stderr}smoke: ${file} is:\n${written}`);
+		const running = spawnSync(
+			"powershell.exe",
+			[
+				"-NoProfile",
+				"-NonInteractive",
+				"-Command",
+				"Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:PANCODE_SMOKE_ROOT) } | ForEach-Object { '{0} parent {1}: {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }",
+			],
+			{ env: { ...guiEnv, PANCODE_SMOKE_ROOT: scratch }, encoding: "utf8", cwd: home },
+		);
+		console.error(`smoke: processes still running from ${scratch}:\n${running.stdout}${running.stderr}`);
 	}
 } finally {
 	if (activeGuiUnit) {
