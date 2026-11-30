@@ -10,12 +10,14 @@ import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
 import { OFFERED_STEP, runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
 import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
+import { offerRoleMapAssignment } from "../../src/cli/configure-onboarding-roles.js";
 import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.js";
 import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
 import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
+import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -421,4 +423,128 @@ test("SDK components use one-confirm install and connect in CLI and GUI wizard, 
 		saved.integrations.externalAgents.entries.some((entry) => entry.id === "antigravity"),
 		true,
 	);
+});
+
+test("role map onboarding applies same-family fallback in one batch via configure_pancode and keeps cross-subscription suggestions as proposals", async (t) => {
+	const home = await isolatePancodeEnv("pancode-onboard-role-map-");
+	t.after(() => home.restore());
+	initializePancodeHome();
+	const registry = getRuntimeRegistry();
+	registerBuiltinRuntimes(registry);
+	const copilot = registry.get("copilot-sdk");
+	const claudeSdk = registry.get("claude-sdk");
+	assert.ok(copilot && claudeSdk);
+
+	// 1. Copilot seat with Sonnet and Haiku only (no Opus or Fable): same-family fallback runs first and applies in one batch.
+	const copilotConn = { id: "copilot-pro", runtime: "copilot-sdk", defaultModel: "gpt-6-luna" };
+	updateSettings((draft) => {
+		draft.connections = [copilotConn];
+		draft.chat.connection = "copilot-pro";
+		draft.chat.model = "gpt-6-luna";
+		draft.fleet.default.connection = "copilot-pro";
+		draft.fleet.default.model = "gpt-6-luna";
+	});
+	const sameFamilyWizard = fakeWizard([0]);
+	await offerRoleMapAssignment(
+		sameFamilyWizard.wizard,
+		{
+			mode: "first",
+			offered: [],
+			runtime: copilot,
+			connectionId: "copilot-pro",
+			model: "gpt-6-luna",
+			inventory: {
+				models: ["claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.1-terra", "gpt-6-luna"],
+				source: "probe",
+			},
+		},
+		copilotConn,
+		copilot,
+	);
+	assert.equal(sameFamilyWizard.prompts.length, 1);
+	const headingText = sameFamilyWizard.prompts[0]?.heading.join("\n") ?? "";
+	assert.match(headingText, /Apply model role assignments/u);
+	assert.match(headingText, /same-family fallback/u);
+	const afterCopilot = readSettings();
+	assert.equal(afterCopilot.chat.model, "claude-sonnet-5.5");
+	assert.equal(afterCopilot.fleet.default.model, "claude-sonnet-5.5");
+	assert.equal(afterCopilot.fleet.profiles.architect?.model, "claude-sonnet-5.5");
+	assert.equal(afterCopilot.fleet.profiles.critical?.model, "claude-sonnet-5.5");
+	assert.equal(afterCopilot.fleet.profiles.harness?.model, "claude-haiku-5.5");
+	assert.equal(afterCopilot.fleet.profiles.worker?.model, "claude-sonnet-5.5");
+	assert.equal(afterCopilot.fleet.agentProfiles.architect, "architect");
+	assert.equal(afterCopilot.fleet.agentProfiles.verifier, "worker");
+	assert.equal(afterCopilot.fleet.agentProfiles.scout, "harness");
+	assert.equal(afterCopilot.fleet.agentProfiles.oracle, "critical");
+	assert.equal(afterCopilot.context.memory.model, "claude-haiku-5.5");
+	assert.equal(afterCopilot.context.compaction.model, "copilot-pro/claude-haiku-5.5");
+	const logLines = readFileSync(join(resolvePancodeDirs().state, "settings-changes.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as { source?: string; paths?: string[] });
+	assert.equal(logLines.length, 1);
+	assert.equal(logLines[0]?.source, "configure_pancode");
+	assert.ok((logLines[0]?.paths?.length ?? 0) >= 6);
+
+	// 2. Worker-only claude-sdk with connected openai-codex: primary worker roles apply without silently adopting chat proposals.
+	openAuthStorage().set("openai-codex", {
+		type: "oauth",
+		access: "fake-access",
+		refresh: "fake-refresh",
+		expires: Date.now() + 60_000,
+		updatedAt: new Date().toISOString(),
+	});
+	const claudeConn = { id: "claude-sdk", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" };
+	const codexConn = { id: "openai-codex", runtime: "openai-codex", defaultModel: "gpt-6-luna" };
+	updateSettings((draft) => {
+		draft.connections = [claudeConn, codexConn];
+		draft.chat.connection = null;
+		draft.chat.model = null;
+		draft.fleet.default.connection = null;
+		draft.fleet.default.model = null;
+		draft.fleet.profiles = {};
+		draft.fleet.agentProfiles = {};
+		draft.context.memory.connection = null;
+		draft.context.memory.model = null;
+		delete draft.context.compaction.model;
+	});
+	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
+		id,
+		state: "installed" as const,
+		path: "/fake",
+		command: `pancode programs install ${id}`,
+	});
+	const workerOnlyWizard = fakeWizard([0]);
+	await offerRoleMapAssignment(
+		workerOnlyWizard.wizard,
+		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
+		claudeConn,
+		claudeSdk,
+		{ inspectComponent: installed },
+	);
+	assert.equal(workerOnlyWizard.prompts.length, 1);
+	assert.equal(
+		workerOnlyWizard.prompts[0]?.choices.some((c) => c.label.includes("cross-subscription")),
+		true,
+	);
+	const afterWorkerOnly = readSettings();
+	assert.equal(afterWorkerOnly.chat.connection, null, "cross-subscription chat proposal must not apply silently");
+	assert.equal(afterWorkerOnly.fleet.profiles.architect?.connection, "claude-sdk");
+	assert.equal(afterWorkerOnly.fleet.profiles.architect?.model, "claude-fable-5-2");
+	assert.equal(afterWorkerOnly.fleet.profiles.worker?.model, "claude-sonnet-5-5");
+
+	// 3. Explicitly selecting cross-subscription suggestions applies them in one batch.
+	const acceptProposalsWizard = fakeWizard([0]);
+	await offerRoleMapAssignment(
+		acceptProposalsWizard.wizard,
+		{ mode: "add", offered: [], runtime: claudeSdk, connectionId: "claude-sdk", detectedTier: "max-5x" },
+		claudeConn,
+		claudeSdk,
+		{ inspectComponent: installed },
+	);
+	const afterProposals = readSettings();
+	assert.equal(afterProposals.chat.connection, "openai-codex");
+	assert.equal(afterProposals.chat.model, "gpt-6.2-sol");
+	assert.equal(afterProposals.context.memory.connection, "openai-codex");
+	assert.equal(afterProposals.context.memory.model, "gpt-6-luna");
 });
