@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { runBrowserConfigure } from "../../src/cli/configure-browser.js";
+import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
+import { runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
+import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
+import type { Wizard } from "../../src/cli/configure-onboarding-state.js";
+import { createInstallPresenter } from "../../src/cli/install-presenter.js";
 import { readSettings, updateSettings } from "../../src/core/config.js";
 import { initializePancodeHome } from "../../src/core/init.js";
 import { resolvePancodeDirs } from "../../src/core/xdg.js";
+import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/plugins/index.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -157,4 +163,179 @@ test("importing adds the target and both defaults, re-importing is a no-op, and 
 		}),
 		1,
 	);
+});
+
+function fakeWizard(
+	answers: Array<{ kind: "selected"; index: number } | { kind: "back" } | { kind: "quit" }>,
+	hosted = true,
+) {
+	const prompts: Array<{ heading: string[]; choices: Array<{ label: string; hint?: string }> }> = [];
+	const out = capture();
+	const presenter = createInstallPresenter({ stream: out.out, plain: true });
+	const abort = new AbortController();
+	let cursor = 0;
+	const select: ConfigureWizardHost["select"] = async (options) => {
+		const heading = typeof options.heading === "string" ? [options.heading] : [...(options.heading ?? [])];
+		prompts.push({
+			heading,
+			choices: options.choices.map((c) => ({ label: c.label, ...(c.hint !== undefined ? { hint: c.hint } : {}) })),
+		});
+		const next = answers[cursor++];
+		if (!next || next.kind === "quit") return { kind: "quit" };
+		if (next.kind === "back") return { kind: "back" };
+		const choice = options.choices[next.index];
+		if (!choice) throw new Error(`Choice ${next.index} out of range`);
+		return { kind: "selected", value: choice.value };
+	};
+	const text: ConfigureWizardHost["text"] = async () => ({ kind: "back" });
+	const host: ConfigureWizardHost = {
+		select,
+		text,
+		report: () => {},
+		clearMessages: () => {},
+		cancelled: () => false,
+		signal: abort.signal,
+		dismissPrompt: () => {},
+	};
+	const wizard: Wizard = {
+		goingBack: false,
+		select,
+		text,
+		...(hosted ? { host } : {}),
+		streams: { in: new PassThrough(), out: out.out },
+		presenter,
+		rail: "",
+		input: new PassThrough() as unknown as NodeJS.ReadStream,
+		output: out.out as unknown as NodeJS.WriteStream,
+		startsChat: false,
+		answer: () => {},
+		sendTest: null,
+		refusalShown: false,
+	};
+	return { wizard, prompts, output: out.text };
+}
+
+test("first-run interop checklist adopts selected text-only skills and agents without requiring a CLI binary", async (t) => {
+	const env = await isolatePancodeEnv("pancode-onboard-interop-");
+	t.after(() => {
+		clearPluginSnapshots();
+		env.restore();
+	});
+	initializePancodeHome();
+	clearPluginSnapshots();
+	const foreignHome = join(env.dir, "foreign");
+	const claudeSkillDir = join(foreignHome, ".claude", "skills", "triage");
+	const claudeAgentDir = join(foreignHome, ".claude", "agents");
+	mkdirSync(claudeSkillDir, { recursive: true });
+	mkdirSync(claudeAgentDir, { recursive: true });
+	const skillSource =
+		"---\nname: triage\ndescription: Triage incoming issues.\nallowed-tools: Bash\n---\nInspect logs.\n";
+	writeFileSync(join(claudeSkillDir, "SKILL.md"), skillSource);
+	const agentSource = "---\nname: reviewer\ntools: Bash\n---\nReview the diff carefully.\n";
+	writeFileSync(join(claudeAgentDir, "reviewer.md"), agentSource);
+	const emptyBin = join(env.dir, "empty-bin");
+	mkdirSync(emptyBin, { recursive: true });
+	process.env.PATH = emptyBin;
+	process.env.HOME = foreignHome;
+	delete process.env.PANCODE_INTEROP_HOME;
+	process.env.CLAUDE_CONFIG_DIR = join(foreignHome, ".claude");
+
+	// First prompt: toggle skill (index 0); second: toggle agent (index 1); third: choose Import selected (index 2).
+	const { wizard, prompts } = fakeWizard([
+		{ kind: "selected", index: 0 },
+		{ kind: "selected", index: 1 },
+		{ kind: "selected", index: 2 },
+	]);
+	await offerFirstRunInteropImport(wizard);
+	assert.equal(prompts.length, 3);
+	assert.ok(prompts[0]?.heading.some((line) => line.includes("Import your existing setup")));
+	assert.ok(prompts[0]?.choices[0]?.label.startsWith("[ ] Claude Code: 1 skill"));
+	assert.ok(prompts[1]?.choices[0]?.label.startsWith("[x] Claude Code: 1 skill"));
+	assert.ok(prompts[2]?.choices[2]?.label.startsWith("Import selected (2)"));
+
+	const installed = listInstalledPlugins(process.cwd(), { all: true });
+	const skillPkg = installed.find((pkg) => pkg.id === "claude-code-skill-triage");
+	const agentPkg = installed.find((pkg) => pkg.id === "claude-code-agent-reviewer");
+	assert.ok(skillPkg, "expected skill package installed");
+	assert.ok(agentPkg, "expected agent package installed");
+	// Adopted skills and agents stay text-only and omit foreign execution settings.
+	const adoptedSkillText = readFileSync(join(skillPkg.rootPath, "skills", "triage", "SKILL.md"), "utf8");
+	assert.equal(adoptedSkillText.includes("allowed-tools"), false, adoptedSkillText);
+	const adoptedAgentText = readFileSync(join(agentPkg.rootPath, "agents", "reviewer.md"), "utf8");
+	assert.equal(adoptedAgentText.includes("Bash"), false, adoptedAgentText);
+	// Source files remain untouched.
+	assert.equal(readFileSync(join(claudeSkillDir, "SKILL.md"), "utf8"), skillSource);
+
+	// Re-running when everything is already adopted shows nothing.
+	const second = fakeWizard([]);
+	await offerFirstRunInteropImport(second.wizard);
+	assert.equal(second.prompts.length, 0);
+});
+
+test("first-run interop checklist skips cleanly without writing when declined", async (t) => {
+	const env = await isolatePancodeEnv("pancode-onboard-interop-skip-");
+	t.after(() => {
+		clearPluginSnapshots();
+		env.restore();
+	});
+	initializePancodeHome();
+	clearPluginSnapshots();
+	const foreignHome = join(env.dir, "foreign");
+	const skillDir = join(foreignHome, ".claude", "skills", "helper");
+	mkdirSync(skillDir, { recursive: true });
+	writeFileSync(join(skillDir, "SKILL.md"), "---\nname: helper\ndescription: Helper skill.\n---\nSteps.\n");
+	// Executable companion script in a skill directory makes the skill unadoptable (keeps text-only invariant).
+	const execScript = join(skillDir, "run.sh");
+	writeFileSync(execScript, "#!/bin/sh\nexit 1\n");
+	chmodSync(execScript, 0o755);
+	const cleanDir = join(foreignHome, ".claude", "skills", "clean");
+	mkdirSync(cleanDir, { recursive: true });
+	writeFileSync(join(cleanDir, "SKILL.md"), "---\nname: clean\ndescription: Clean skill.\n---\nSteps.\n");
+	process.env.HOME = foreignHome;
+	delete process.env.PANCODE_INTEROP_HOME;
+	process.env.CLAUDE_CONFIG_DIR = join(foreignHome, ".claude");
+
+	// Choose Skip for now (index 1, right after the 1 adoptable clean skill row).
+	const { wizard, prompts } = fakeWizard([{ kind: "selected", index: 1 }]);
+	await offerFirstRunInteropImport(wizard);
+	assert.equal(prompts.length, 1);
+	assert.equal(prompts[0]?.choices[0]?.label.includes("clean"), true);
+	assert.equal(prompts[0]?.choices[0]?.label.includes("helper"), false);
+	assert.equal(listInstalledPlugins(process.cwd(), { all: true }).length, 0);
+});
+
+test("hosted Copilot step offers sign-in retry and provider back navigation instead of dead-ending", async () => {
+	// Attempt 1: not signed in, user clicks Check again (index 0) too early -> still fails -> retries -> succeeds.
+	let checks = 0;
+	const retryWizard = fakeWizard(
+		[
+			{ kind: "selected", index: 0 },
+			{ kind: "selected", index: 0 },
+		],
+		true,
+	);
+	const retryOutcome = await runCopilotStep(retryWizard.wizard, async (io) => {
+		checks += 1;
+		assert.equal(typeof io.signIn, "function", "hosted wizard must supply a signIn handler");
+		if (checks === 1) {
+			const retried = await io.signIn?.();
+			assert.equal(retried, true);
+			return { ok: false, message: "GitHub Copilot is not signed in." };
+		}
+		const retried = await io.signIn?.();
+		assert.equal(retried, true);
+		return { ok: true, account: { login: "octocat", host: "github.com", authType: "user" } };
+	});
+	assert.equal(retryOutcome, "next");
+	assert.equal(checks, 2);
+	assert.ok(retryWizard.prompts[0]?.heading.some((line) => line.includes("Sign in to GitHub Copilot")));
+
+	// Choosing "Choose a different provider" (index 1) returns "back" cleanly instead of cancelling setup.
+	const backWizard = fakeWizard([{ kind: "selected", index: 1 }], true);
+	const backOutcome = await runCopilotStep(backWizard.wizard, async (io) => {
+		const retried = await io.signIn?.();
+		assert.equal(retried, false);
+		return { ok: false, message: "GitHub Copilot is not signed in." };
+	});
+	assert.equal(backOutcome, "back");
 });

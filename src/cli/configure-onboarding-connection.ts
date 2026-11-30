@@ -10,6 +10,7 @@ import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { greetLmStudio } from "../domains/providers/runtimes/common/lmstudio-http.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import {
 	connectionUrlProblem,
 	deriveConnectionId,
@@ -39,6 +40,7 @@ import {
 	type OfferedRoute,
 	offeredRow,
 	type Step,
+	type StepOutcome,
 	supportFor,
 	type Wizard,
 } from "./configure-onboarding-state.js";
@@ -433,40 +435,105 @@ export const SDK_STEP: Step = {
 	},
 };
 
+/** Copilot sign-in and SDK preparation for both terminal and hosted (GUI) wizards. */
+export async function runCopilotStep(
+	wizard: Wizard,
+	prepare: typeof prepareCopilotSdk = prepareCopilotSdk,
+): Promise<StepOutcome> {
+	let aborted: "back" | "quit" | null = null;
+	const ask = async (question: string, yes = false): Promise<boolean> => {
+		const result = await wizard.select<boolean>({
+			heading: ["", question],
+			choices: [
+				{ value: true, label: "Yes" },
+				{ value: false, label: "No" },
+			],
+			initialIndex: yes ? 0 : 1,
+			railPrefix: wizard.rail,
+			backLabel: "back",
+			clearOnExit: true,
+			input: wizard.input,
+			output: wizard.output,
+		});
+		if (result.kind === "quit") {
+			aborted = "quit";
+			return false;
+		}
+		if (result.kind === "back") {
+			aborted = "back";
+			return false;
+		}
+		return result.value;
+	};
+	const print = (text: string) => wizard.output.write(`${text}\n`);
+	const hostedSignIn = async (): Promise<boolean> => {
+		const copilot = findExecutableOnPath("copilot");
+		const gh = copilot ? null : findExecutableOnPath("gh");
+		const command = copilot ? "copilot login" : gh ? "gh auth login" : "copilot login (or gh auth login)";
+		const result = await wizard.select<"check" | "back">({
+			heading: [
+				"",
+				chalk.bold("Sign in to GitHub Copilot"),
+				`Run \`${command}\` in a terminal, then choose Check again.`,
+				"PanCode uses your official Copilot or GitHub CLI login and stores no Copilot token.",
+			],
+			choices: [
+				{ value: "check", label: "Check again", hint: `after running \`${command}\` in a terminal` },
+				{ value: "back", label: "Choose a different provider" },
+			],
+			initialIndex: 0,
+			railPrefix: wizard.rail,
+			backLabel: "back",
+			clearOnExit: true,
+			input: wizard.input,
+			output: wizard.output,
+		});
+		if (result.kind === "quit") {
+			aborted = "quit";
+			return false;
+		}
+		if (result.kind === "back" || result.value === "back") {
+			aborted = "back";
+			return false;
+		}
+		return true;
+	};
+	for (;;) {
+		aborted = null;
+		let hostedRetried = false;
+		const ready = await prepare({
+			confirm: (question) => ask(question),
+			// A terminal runs the official sign-in in place; a hosted wizard (the GUI) guides the operator
+			// through signing in from a terminal and re-checks without cancelling setup.
+			...(wizard.host
+				? {
+						signIn: async () => {
+							const retry = await hostedSignIn();
+							hostedRetried = retry;
+							return retry;
+						},
+					}
+				: wizard.input.isTTY
+					? { signIn: () => offerCopilotSignIn({ confirm: (q) => ask(q, true), print }) }
+					: {}),
+			print,
+		});
+		if (ready.ok) return "next";
+		if (aborted !== null) return aborted;
+		if (wizard.host && hostedRetried) {
+			wizard.presenter.warn(ready.message);
+			continue;
+		}
+		wizard.presenter.fail(ready.message);
+		return "cancel";
+	}
+}
+
 /** Copilot: the SDK component and the `copilot login` check; the signed-in account is the authorization. */
 export const COPILOT_STEP: Step = {
 	id: "copilot-sdk",
 	applies: (answers) => answers.runtime?.id === "copilot-sdk",
-	run: async (wizard) => {
-		const ask = async (question: string, yes = false) => {
-			const result = await wizard.select<boolean>({
-				heading: ["", question],
-				choices: [
-					{ value: true, label: "Yes" },
-					{ value: false, label: "No" },
-				],
-				initialIndex: yes ? 0 : 1,
-				railPrefix: wizard.rail,
-				backLabel: "back",
-				clearOnExit: true,
-				input: wizard.input,
-				output: wizard.output,
-			});
-			return result.kind === "selected" && result.value;
-		};
-		const print = (text: string) => wizard.output.write(`${text}\n`);
-		const ready = await prepareCopilotSdk({
-			confirm: (question) => ask(question),
-			// A terminal can run the official sign-in in place; a hosted wizard (the GUI) has no terminal for it.
-			...(!wizard.host && wizard.input.isTTY
-				? { signIn: () => offerCopilotSignIn({ confirm: (q) => ask(q, true), print }) }
-				: {}),
-			print,
-		});
-		if (ready.ok) return "next";
-		wizard.presenter.fail(ready.message);
-		return "cancel";
-	},
+	run: (wizard) => runCopilotStep(wizard),
 };
 
 export const URL_STEP: Step = {

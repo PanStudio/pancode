@@ -59,6 +59,7 @@ import {
 	URL_STEP,
 } from "./configure-onboarding-connection.js";
 import { CREDENTIAL_STEP, CREDENTIAL_VALUE_STEP } from "./configure-onboarding-credential.js";
+import { offerFirstRunInteropImport } from "./configure-onboarding-interop.js";
 import { CONTEXT_STEP, MODEL_STEP, THINKING_STEP } from "./configure-onboarding-model.js";
 import { REVIEW_STEP } from "./configure-onboarding-review.js";
 import {
@@ -493,6 +494,10 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 				? `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one in Settings → Connections: select ${connectionId} and choose Edit.`
 				: `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one with \`pancode configure --id ${connectionId} --runtime ${runtime.id} --context-window <N>\`.`,
 		);
+	}
+
+	if (answers.mode === "first" && !wizard.host?.cancelled()) {
+		await offerFirstRunInteropImport(wizard);
 	}
 
 	if (!wizard.host) {

@@ -47,7 +47,9 @@ export async function runBrowserConfigure(
 		signal: abort.signal,
 		onConnectionSaved: () => {
 			saved = true;
-			send({ kind: "saved", text: "Connection saved." });
+			// Keep the hosted wizard open for optional post-save steps such as interop import;
+			// the terminal "saved" event is emitted once the wizard resolves below.
+			send({ kind: "message", text: "Connection saved." });
 		},
 		cancelled: () => abort.signal.aborted,
 		dismissPrompt: () => {
