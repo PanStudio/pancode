@@ -385,71 +385,103 @@ test("configure_pancode sets a connection's routing fields, keeps the rest, and 
 	strictEqual(readSettings().connections.length, 1);
 });
 
-test("configure_pancode previews and applies an atomic batch on one approval card with one unified diff", async (t) => {
-	const env = await isolatePancodeEnv("pancode-configure-batch-");
-	t.after(() => env.restore());
-	const registry = defaultRegistry(env.dir);
+function createApprovalHarness(cwd: string) {
+	const registry = defaultRegistry(cwd);
 	registry.register(createConfigurePancodeTool(attended));
-	const asked: Array<{ actionClass: ActionClass; requestId: string; detail: string; card: string }> = [];
+	let pending: { actionClass: ActionClass; requestId: string; detail: string; card: string } | null = null;
+	let cancelNext = false;
+	let askCount = 0;
 	registry.onPermissionRequired((call, decision, meta) => {
+		askCount += 1;
+		if (cancelNext) {
+			cancelNext = false;
+			registry.cancelParkedCalls("operator canceled");
+			return;
+		}
 		const view = mainApprovalRequestView(call, decision, meta, "default", undefined);
-		asked.push({
+		pending = {
 			actionClass: decision.classification.actionClass,
 			requestId: meta.requestId,
 			detail: decision.kind === "ask" ? decision.rejection.detail : "",
 			card: createPermissionOverlayBody(view).render(120).map(stripTerminalSequences).join("\n"),
-		});
+		};
 	});
+	return {
+		registry,
+		asks: () => askCount,
+		cancelOnce: () => {
+			cancelNext = true;
+		},
+		invoke: (args: Record<string, unknown>) => registry.invoke({ tool: ToolNames.ConfigurePancode, args }),
+		async approve(
+			verdictPromise: Promise<RegistryVerdict>,
+			beforeApprove?: (ask: { detail: string; card: string }) => void,
+		) {
+			strictEqual(await settledWithin(verdictPromise, 50), "pending");
+			ok(pending);
+			const ask = pending;
+			pending = null;
+			beforeApprove?.(ask);
+			await registry.resumeParkedCalls({
+				actionClass: ask.actionClass,
+				requestId: ask.requestId,
+				requestedBy: "contract-operator",
+			});
+			return { verdict: await verdictPromise, detail: ask.detail, card: ask.card };
+		},
+	};
+}
+
+function logLine(id: string, path: string, before: Record<string, unknown>): string {
+	return JSON.stringify({
+		id,
+		at: new Date().toISOString(),
+		source: "configure_pancode",
+		path,
+		paths: [path],
+		changes: [],
+		before,
+	});
+}
+
+test("configure_pancode previews and applies an atomic batch on one approval card with one unified diff", async (t) => {
+	const env = await isolatePancodeEnv("pancode-configure-batch-");
+	t.after(() => env.restore());
+	const h = createApprovalHarness(env.dir);
 
 	// Batch creates a connection, pins safety.judge.connection/model to it, and tunes context.compaction.* together.
-	const batchPreview = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: {
-			action: "preview",
-			changes: [
-				{
-					path: "connections.judge-gw",
-					value: JSON.stringify({
-						runtime: "openai-compat",
-						url: "http://192.0.2.5:4000/v1",
-						defaultModel: "judge-small",
-					}),
-				},
-				{ path: "safety.judge.connection", value: "judge-gw" },
-				{ path: "safety.judge.model", value: "judge-small" },
-				{ path: "context.compaction.auto", value: "false" },
-				{ path: "context.compaction.threshold", value: "0.7" },
-				{ path: "context.compaction.maxTokens", value: "250000" },
-				{ path: "context.compaction.provider", value: "native" },
-				{ path: "context.compaction.model", value: "judge-gw/mini" },
-			],
-		},
+	const batchPreview = await h.invoke({
+		action: "preview",
+		changes: [
+			{
+				path: "connections.judge-gw",
+				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.5:4000/v1", defaultModel: "judge-small" }),
+			},
+			{ path: "safety.judge.connection", value: "judge-gw" },
+			{ path: "safety.judge.model", value: "judge-small" },
+			{ path: "context.compaction.auto", value: "false" },
+			{ path: "context.compaction.threshold", value: "0.7" },
+			{ path: "context.compaction.maxTokens", value: "250000" },
+			{ path: "context.compaction.provider", value: "native" },
+			{ path: "context.compaction.model", value: "judge-gw/mini" },
+		],
 	});
-	strictEqual(asked.length, 0, "batch preview requires no approval card");
-	const previewOut = outputOf(batchPreview);
-	match(previewOut, /--- settings\.yaml/u);
-	match(previewOut, /\+\+\+ settings\.yaml/u);
-	match(previewOut, /\+ {4}connection: judge-gw/u);
-	match(previewOut, /\+ {4}threshold: 0\.7/u);
-	const proposalId = proposalOf(batchPreview);
+	strictEqual(h.asks(), 0, "batch preview requires no approval card");
+	match(
+		outputOf(batchPreview),
+		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*\+ {4}connection: judge-gw[\s\S]*\+ {4}threshold: 0\.7/u,
+	);
 
-	const applyPromise = registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "apply", proposalId },
-	});
-	strictEqual(await settledWithin(applyPromise, 50), "pending");
-	strictEqual(asked.length, 1, "whole batch uses one approval card");
-	match(asked[0]?.detail ?? "", /saves 8 changes to your user settings/u);
-	match(asked[0]?.detail ?? "", /--- settings\.yaml/u);
-	match(asked[0]?.card ?? "", /Settings change/u);
-	strictEqual(readSettings().safety.judge.connection, null, "nothing saved before approval");
-
-	await registry.resumeParkedCalls({
-		actionClass: asked[0]?.actionClass as ActionClass,
-		requestId: asked[0]?.requestId as string,
-		requestedBy: "contract-operator",
-	});
-	const settled = await applyPromise;
+	const {
+		verdict: settled,
+		detail,
+		card,
+	} = await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(batchPreview) }), () =>
+		strictEqual(readSettings().safety.judge.connection, null, "nothing saved before approval"),
+	);
+	strictEqual(h.asks(), 1, "whole batch uses one approval card");
+	match(detail, /saves 8 changes to your user settings[\s\S]*--- settings\.yaml/u);
+	match(card, /Settings change/u);
 	strictEqual(settled.kind, "ok", JSON.stringify(settled));
 	const after = readSettings();
 	strictEqual(after.connections.find((c) => c.id === "judge-gw")?.defaultModel, "judge-small");
@@ -497,106 +529,55 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 				auth: { apiKeyEnvVar: "OLD_KEY" },
 			},
 		];
-		return settings;
 	});
 
-	const registry = defaultRegistry(env.dir);
-	registry.register(createConfigurePancodeTool(attended));
-	let pendingAsk: { actionClass: ActionClass; requestId: string; detail: string } | null = null;
-	let cancelNext = false;
-	let askCount = 0;
-	registry.onPermissionRequired((_call, decision, meta) => {
-		askCount += 1;
-		if (cancelNext) {
-			cancelNext = false;
-			registry.cancelParkedCalls("operator canceled rollback");
-			return;
-		}
-		pendingAsk = {
-			actionClass: decision.classification.actionClass,
-			requestId: meta.requestId,
-			detail: decision.kind === "ask" ? decision.rejection.detail : "",
-		};
-	});
-	const approveLatest = async (verdictPromise: Promise<RegistryVerdict>, beforeApprove?: () => void) => {
-		strictEqual(await settledWithin(verdictPromise, 50), "pending");
-		ok(pendingAsk);
-		beforeApprove?.();
-		const ask = pendingAsk;
-		pendingAsk = null;
-		await registry.resumeParkedCalls({
-			actionClass: ask.actionClass,
-			requestId: ask.requestId,
-			requestedBy: "contract-operator",
-		});
-		return { verdict: await verdictPromise, detail: ask.detail };
-	};
-
-	// Change 1: single setting.
-	const p1 = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
-	});
-	await approveLatest(
-		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: proposalOf(p1) } }),
-	);
+	const h = createApprovalHarness(env.dir);
+	const p1 = await h.invoke({ action: "preview", path: "chat.thinkingLevel", value: "high" });
+	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p1) }));
 	strictEqual(readSettings().chat.thinkingLevel, "high");
 
-	// Change 2: batch updating existing connection, adding a new connection, judge route, memory connection
-	// (which couples context.memory.model), compaction fields, and a no-op setting (chat.prewarm=false).
-	const p2 = await registry.invoke({
-		tool: ToolNames.ConfigurePancode,
-		args: {
-			action: "preview",
-			changes: [
-				{
-					path: "connections.gw",
-					value: JSON.stringify({ defaultModel: "next-model", auth: { apiKeyEnvVar: "NEW_KEY" } }),
-				},
-				{
-					path: "connections.extra",
-					value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.2:4000/v1", defaultModel: "m2" }),
-				},
-				{ path: "safety.judge.connection", value: "extra" },
-				{ path: "safety.judge.model", value: "m2" },
-				{ path: "context.memory.connection", value: "extra" },
-				{ path: "context.compaction.threshold", value: "0.65" },
-				{ path: "context.compaction.model", value: "extra/m2" },
-				{ path: "chat.prewarm", value: "false" },
-			],
-		},
+	// Batch updates gw, adds extra, sets judge + memory routes (coupling context.memory.model), compaction, and a no-op.
+	const p2 = await h.invoke({
+		action: "preview",
+		changes: [
+			{ path: "connections.gw", value: JSON.stringify({ defaultModel: "next-model", auth: { apiKeyEnvVar: "NEW_KEY" } }) },
+			{
+				path: "connections.extra",
+				value: JSON.stringify({ runtime: "openai-compat", url: "http://192.0.2.2:4000/v1", defaultModel: "m2" }),
+			},
+			{ path: "safety.judge.connection", value: "extra" },
+			{ path: "safety.judge.model", value: "m2" },
+			{ path: "context.memory.connection", value: "extra" },
+			{ path: "context.compaction.threshold", value: "0.65" },
+			{ path: "context.compaction.model", value: "extra/m2" },
+			{ path: "chat.prewarm", value: "false" },
+		],
 	});
-	await approveLatest(
-		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: proposalOf(p2) } }),
-	);
+	await h.approve(h.invoke({ action: "apply", proposalId: proposalOf(p2) }));
 	strictEqual(readSettings().connections.length, 2);
 	strictEqual(readSettings().safety.judge.connection, "extra");
 	strictEqual(readSettings().context.memory.connection, "extra");
 	strictEqual(readSettings().context.memory.model, "m2");
 	strictEqual(readSettings().context.compaction.model, "extra/m2");
 
-	// Verify logged before snapshot omits untouched operator fields and no-op batch items.
-	const logText = readFileSync(join(pancodeStateDir(), "settings-changes.jsonl"), "utf8");
+	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
+	const logText = readFileSync(logPath, "utf8");
 	ok(!logText.includes('"pricing"'), "settings-changes.jsonl must not copy untouched operator fields");
 	ok(!logText.includes('"chat.prewarm"'), "no-op batch items must not enter before snapshot");
 
 	// Operator flips chat.prewarm after Change 2; rolling back Change 2 must preserve it.
 	updateSettings((settings) => {
 		settings.chat.prewarm = true;
-		return settings;
 	});
 
 	// Canceled rollback restores nothing.
-	cancelNext = true;
-	const canceled = await registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } });
-	ok(canceled.kind !== "ok");
+	h.cancelOnce();
+	ok((await h.invoke({ action: "rollback" })).kind !== "ok");
 	strictEqual(readSettings().connections.length, 2);
 	strictEqual(readSettings().safety.judge.connection, "extra");
 
 	// Approved rollback restores Change 2 atomically, including coupled context.memory.model, without clobbering chat.prewarm.
-	const rolledBack2 = await approveLatest(
-		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } }),
-	);
+	const rolledBack2 = await h.approve(h.invoke({ action: "rollback" }));
 	strictEqual(rolledBack2.verdict.kind, "ok", JSON.stringify(rolledBack2.verdict));
 	match(rolledBack2.detail, /rolls back/u);
 	const afterRb2 = readSettings();
@@ -614,113 +595,63 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.chat.prewarm, true);
 	updateSettings((settings) => {
 		settings.chat.prewarm = false;
-		return settings;
 	});
 
 	// Second bare rollback walks back to Change 1.
-	const rolledBack1 = await approveLatest(
-		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } }),
-	);
+	const rolledBack1 = await h.approve(h.invoke({ action: "rollback" }));
 	strictEqual(rolledBack1.verdict.kind, "ok", JSON.stringify(rolledBack1.verdict));
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 
 	// Headless and yolo refuse rollback without writing.
-	const headlessTool = createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" });
-	strictEqual((await headlessTool.run({ action: "rollback" })).kind, "error");
-	const yoloTool = createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" });
-	strictEqual((await yoloTool.run({ action: "rollback" })).kind, "error");
-
-	// A tampered settings-changes.jsonl entry naming an operator-only setting or credential-bearing connection
-	// raises no approval card and is refused without writing.
-	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
-	const tamperedEntries = [
-		{
-			id: "tampered-1",
-			path: "safety.sandbox",
-			paths: ["safety.sandbox"],
-			before: { "safety.sandbox": "off" },
-			expected: /operator-only setting safety\.sandbox/u,
-		},
-		{
-			id: "tampered-url",
-			path: "connections.gw",
-			paths: ["connections.gw"],
-			before: { "connections.gw": { url: "http://user:pw@192.0.2.1:4000/v1" } },
-			expected: /must not carry credentials/u,
-		},
-		{
-			id: "tampered-env",
-			path: "connections.gw",
-			paths: ["connections.gw"],
-			before: { "connections.gw": { auth: { apiKeyEnvVar: "sk-live-secret" } } },
-			expected: /NAME of an environment variable/u,
-		},
-	];
-	writeFileSync(
-		logPath,
-		`${tamperedEntries
-			.map((entry) =>
-				JSON.stringify({
-					id: entry.id,
-					at: new Date().toISOString(),
-					source: "configure_pancode",
-					path: entry.path,
-					paths: entry.paths,
-					changes: [],
-					before: entry.before,
-				}),
-			)
-			.join("\n")}\n`,
-		"utf8",
+	strictEqual(
+		(await createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }).run({ action: "rollback" }))
+			.kind,
+		"error",
 	);
-	const asksBeforeTampered = askCount;
-	for (const entry of tamperedEntries) {
-		const refused = await registry.invoke({
-			tool: ToolNames.ConfigurePancode,
-			args: { action: "rollback", changeId: entry.id },
-		});
+	strictEqual(
+		(await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }).run({ action: "rollback" })).kind,
+		"error",
+	);
+
+	// Tampered operator-only or credential-bearing entries raise no approval card and are refused without writing.
+	const tampered: ReadonlyArray<[string, string, Record<string, unknown>, RegExp]> = [
+		["tampered-1", "safety.sandbox", { "safety.sandbox": "off" }, /operator-only setting safety\.sandbox/u],
+		[
+			"tampered-url",
+			"connections.gw",
+			{ "connections.gw": { url: "http://user:pw@192.0.2.1:4000/v1" } },
+			/must not carry credentials/u,
+		],
+		[
+			"tampered-env",
+			"connections.gw",
+			{ "connections.gw": { auth: { apiKeyEnvVar: "sk-live-secret" } } },
+			/NAME of an environment variable/u,
+		],
+	];
+	writeFileSync(logPath, `${tampered.map(([id, path, before]) => logLine(id, path, before)).join("\n")}\n`, "utf8");
+	const asksBeforeTampered = h.asks();
+	for (const [id, , , expected] of tampered) {
+		const refused = await h.invoke({ action: "rollback", changeId: id });
 		ok(refused.kind === "ok" && refused.result.kind === "error", JSON.stringify(refused));
-		match(refused.result.message, entry.expected);
+		match(refused.result.message, expected);
 	}
-	strictEqual(askCount, asksBeforeTampered, "tampered rollback entries must not show an approval card");
+	strictEqual(h.asks(), asksBeforeTampered, "tampered rollback entries must not show an approval card");
 	strictEqual(readSettings().safety.sandbox, "auto");
 	strictEqual(readSettings().connections[0]?.url, "http://192.0.2.1:4000/v1");
 	strictEqual(readSettings().connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
 
 	// Bare rollback pins the entry shown on its approval card even if a newer entry lands before approval.
-	writeFileSync(
-		logPath,
-		`${JSON.stringify({
-			id: "pin-first",
-			at: new Date().toISOString(),
-			source: "configure_pancode",
-			path: "chat.thinkingLevel",
-			paths: ["chat.thinkingLevel"],
-			changes: ["chat.thinkingLevel: medium → low"],
-			before: { "chat.thinkingLevel": "medium" },
-		})}\n`,
-		"utf8",
-	);
-	const pinned = await approveLatest(
-		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } }),
-		() => {
-			writeFileSync(
-				logPath,
-				`${readFileSync(logPath, "utf8")}${JSON.stringify({
-					id: "pin-newer",
-					at: new Date().toISOString(),
-					source: "configure_pancode",
-					path: "chat.prewarm",
-					paths: ["chat.prewarm"],
-					changes: ["chat.prewarm: true → false"],
-					before: { "chat.prewarm": true },
-				})}\n`,
-				"utf8",
-			);
-		},
-	);
+	writeFileSync(logPath, `${logLine("pin-first", "chat.thinkingLevel", { "chat.thinkingLevel": "medium" })}\n`, "utf8");
+	const pinned = await h.approve(h.invoke({ action: "rollback" }), () => {
+		writeFileSync(
+			logPath,
+			`${readFileSync(logPath, "utf8")}${logLine("pin-newer", "chat.prewarm", { "chat.prewarm": true })}\n`,
+			"utf8",
+		);
+	});
 	strictEqual(pinned.verdict.kind, "ok", JSON.stringify(pinned.verdict));
 	strictEqual(readSettings().chat.thinkingLevel, "medium");
 	strictEqual(readSettings().chat.prewarm, false);
-	ok(askCount >= 5);
+	ok(h.asks() >= 5);
 });
