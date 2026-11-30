@@ -379,6 +379,13 @@ try {
 } catch (error) {
 	failed = true;
 	console.error(`smoke: ${error.message}`);
+	// No Windows host runs this locally: show what Task Scheduler holds beside the definition PanCode compares it to.
+	if (windows && activeGuiUnit) {
+		const held = winTask(activeGuiUnit, "@($t.Actions) | ForEach-Object { $_.Execute; $_.Arguments }; [int]$t.State");
+		const file = join(bgDir, `${activeGuiUnit}.task.json`);
+		const written = existsSync(file) ? `${realpathSync.native(file)}\n${readFileSync(file, "utf8")}` : "(missing)";
+		console.error(`smoke: task ${activeGuiUnit} holds:\n${held.stdout}${held.stderr}smoke: ${file} is:\n${written}`);
+	}
 } finally {
 	if (activeGuiUnit) {
 		if (existsSync(command("pancode")))
