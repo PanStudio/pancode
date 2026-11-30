@@ -18559,7 +18559,7 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": ["id", "title", "origin", "refresh"],
+												"required": ["id", "title"],
 												"properties": {
 													"id": {
 														"type": "string",
@@ -18570,22 +18570,6 @@
 													"title": {
 														"type": "string",
 														"maxLength": 120
-													},
-													"origin": {
-														"type": "string",
-														"maxLength": 200
-													},
-													"refresh": {
-														"anyOf": [
-															{
-																"type": "string",
-																"const": "turn"
-															},
-															{
-																"type": "string",
-																"const": "manual"
-															}
-														]
 													}
 												},
 												"additionalProperties": false
@@ -18628,7 +18612,7 @@
 		"/api/sessions/{id}/board/views/load": {
 			"post": {
 				"operationId": "loadSessionBoardView",
-				"summary": "Load one board view, or one level down with a status row's open word; a pack view runs its trusted command here",
+				"summary": "Load one board view, or one level down with a status row's open word",
 				"security": [
 					{
 						"bearer": []

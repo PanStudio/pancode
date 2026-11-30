@@ -81,7 +81,7 @@
 		{
 			"name": "data-analytics",
 			"source": "./hub/packs/plugins/data-analytics",
-			"description": "General data analytics pack: 12 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a pinned uv starter project.",
+			"description": "General data analytics pack: 13 skills for pandas, charts, data grain, Tableau reconciliation and calculations, supervised ML baselines, customer clustering, reproducible notebooks, time-series forecasting, cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers, with three analytics agents and a skill that starts a pinned uv analysis project.",
 			"version": "0.1.0",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {

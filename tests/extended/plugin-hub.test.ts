@@ -12,7 +12,6 @@ import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
 	classifyHubRequirements,
-	copyHubProject,
 	discoverHub,
 	type HubEntry,
 	hubEntryDrift,
@@ -40,7 +39,6 @@ import {
 	installHubPack,
 	listInstalledPlugins,
 	pluginContentDigest,
-	projectFolderDigest,
 	readPluginInstallRecord,
 	readPluginManifest,
 	removePlugin,
@@ -208,49 +206,6 @@ describe("plugin hub lifecycle", () => {
 		writeFileSync(path.join(changed.path, "assets", "evidence.txt"), "edit during review");
 		throws(() => installHubPlan(changed), /plugin_destination_changed/);
 		equal(listInstalledPlugins(root)[0]?.version, "2.0.0");
-	});
-
-	it("hub new copies a pinned project folder with its .pancode settings, installs the plugin without it, and records the catalog ref", () => {
-		const source = bundle("analysis");
-		mkdirSync(path.join(source, "starter", "data"), { recursive: true });
-		writeFileSync(path.join(source, "starter", "data", "orders.csv"), "Order ID\nA-1\n");
-		mkdirSync(path.join(source, "starter", "templates"), { recursive: true });
-		writeFileSync(path.join(source, "starter", "templates", "settings.yaml"), "version: 2\n");
-		writeFileSync(path.join(source, "starter", "templates", "safety.yaml"), "rules: []\n");
-		writeFileSync(path.join(source, "starter", "templates", "notes.md"), "not a settings file\n");
-		const manifestFile = path.join(source, "plugin.json");
-		const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
-		manifest.extensions = {
-			"dev.pancode": {
-				manifestVersion: 1,
-				project: {
-					path: "starter",
-					sha256: projectFolderDigest(path.join(source, "starter")),
-					pancode: "templates",
-				},
-			},
-		};
-		writeFileSync(manifestFile, JSON.stringify(manifest));
-		catalog([entry(source)]);
-		const copy = copyHubProject("plugin:analysis", "new-project", { cwd: root });
-		const target = path.join(root, "new-project");
-		equal(readFileSync(path.join(target, "data", "orders.csv"), "utf8"), "Order ID\nA-1\n");
-		deepStrictEqual(copy.settings, [path.join(".pancode", "settings.yaml"), path.join(".pancode", "safety.yaml")]);
-		equal(readFileSync(path.join(target, ".pancode", "safety.yaml"), "utf8"), "rules: []\n");
-		equal(existsSync(path.join(target, ".pancode", "notes.md")), false);
-		installHubPlan(planHubInstall(resolveHubPack(copy.ref, { cwd: target }), { cwd: target, scope: "project" }));
-		equal(existsSync(path.join(target, ".pancode", "plugins", "analysis", "starter")), false);
-		const record = JSON.parse(readFileSync(path.join(target, ".pancode", "plugins", "state.json"), "utf8")).installed
-			.analysis;
-		deepStrictEqual([record.source, record.origin], ["plugin:analysis", { kind: "catalog", source: "plugin:analysis" }]);
-		equal(hubEntryDrift({ kind: "plugin", name: "analysis" }, { cwd: target, scope: "project" }).status, "clean");
-		throws(() => copyHubProject("plugin:analysis", "new-project", { cwd: root }), /not empty/);
-		writeFileSync(path.join(source, "starter", "data", "orders.csv"), "Order ID\nB-2\n");
-		throws(
-			() => copyHubProject("plugin:analysis", "other", { cwd: root }),
-			/project starter does not match its pinned sha256/,
-		);
-		equal(existsSync(path.join(root, "other")), false);
 	});
 
 	it("updates from the latest catalog pin and refuses a changed upstream even with force", () => {

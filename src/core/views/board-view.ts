@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The board view document, `pancode.board.view/v1`: the one shape every board view arrives in, whether a core
- * builder made it in process or a pack's command printed it. The board pane, `/view` and the GUI render this
- * document and nothing else, so it carries no terminal or React import.
+ * The board view document, `pancode.board.view/v1`: the one shape every board view arrives in. The board pane,
+ * `/view` and the GUI render this document and nothing else, so it carries no terminal or React import.
  *
- * A document is refused whole with the first reason found, never half-rendered: a pack command's stdout crosses a
- * trust boundary, so every string is plain text with no control bytes and every list has a ceiling.
+ * A document is refused whole with the first reason found, never half-rendered: it is built from workspace names and
+ * data and crosses a file and a process boundary, so every string is plain text with no control bytes and every list
+ * has a ceiling.
  */
 
 export const BOARD_VIEW_SCHEMA = "pancode.board.view/v1";
@@ -19,8 +19,7 @@ export interface BoardStatusRow {
 	state: BoardStatusState;
 	detail?: string;
 	/**
-	 * Opening this row shows the same view one level down: a pack view's command reruns with this word appended to
-	 * its argv, a core view's builder gets it as its argument. A Data row opens one dataset's columns this way.
+	 * Opening this row shows the same view one level down: the view's builder gets this word as its argument.
 	 */
 	open?: string;
 }
@@ -72,9 +71,8 @@ export interface BoardViewDocument {
 	sections: BoardSection[];
 }
 
-/** Ceilings a valid document stays within; a command printing more is refused, not clipped. */
+/** Ceilings a valid document stays within; a document past one is refused, not clipped. */
 export const BOARD_VIEW_LIMITS = Object.freeze({
-	documentBytes: 512 * 1024,
 	sections: 40,
 	titleChars: 120,
 	subtitleChars: 240,
@@ -287,17 +285,4 @@ export function validateBoardView(value: unknown): BoardViewValidation {
 		if (error instanceof Refusal) return { ok: false, reason: error.message };
 		throw error;
 	}
-}
-
-/** Parse and validate the text a command printed or a file holds. */
-export function parseBoardView(source: string): BoardViewValidation {
-	if (new TextEncoder().encode(source).length > BOARD_VIEW_LIMITS.documentBytes)
-		return { ok: false, reason: `document is larger than ${BOARD_VIEW_LIMITS.documentBytes} bytes` };
-	let value: unknown;
-	try {
-		value = JSON.parse(source);
-	} catch (error) {
-		return { ok: false, reason: `document is not JSON: ${error instanceof Error ? error.message : String(error)}` };
-	}
-	return validateBoardView(value);
 }

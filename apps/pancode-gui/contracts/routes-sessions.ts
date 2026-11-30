@@ -221,8 +221,7 @@ export const sessionWorkRoutes = {
 		params: operationParams,
 		body: BoardViewLoad,
 		response: BoardViewLoaded,
-		summary:
-			"Load one board view, or one level down with a status row's open word; a pack view runs its trusted command here",
+		summary: "Load one board view, or one level down with a status row's open word",
 		...runtimeRoutes.loadSessionBoardView,
 	}),
 	sessionBoardImage: defineRoute({

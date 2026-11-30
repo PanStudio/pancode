@@ -205,7 +205,6 @@ export type PanesBoardResult =
 	| { status: "hidden" }
 	| { status: "closed" }
 	| { status: "not-found"; view: string; views: ReadonlyArray<string> }
-	| { status: "ambiguous"; view: string; candidates: ReadonlyArray<string> }
 	| { status: "unavailable"; reason: string };
 
 /** Interactive-only board dock controller, structural here for the reason {@link PanesWatchController} gives. */

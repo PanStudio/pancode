@@ -17,7 +17,6 @@ import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import type { runCommandVector } from "../../src/core/safe-exec.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionContentDigest } from "../../src/domains/extensions/integrity.js";
 import { createResourcesLoader } from "../../src/domains/hub/loader.js";
@@ -30,7 +29,6 @@ import {
 	listInstalledPlugins,
 	PLUGIN_SCHEMA,
 	pluginBaseDir,
-	pluginBoardViewSources,
 	pluginContentDigest,
 	pluginStatePath,
 	readPluginManifest,
@@ -110,93 +108,6 @@ describe("agent plugin engine", () => {
 			strictEqual(readPluginManifest(root).valid, false);
 			strictEqual(installPlugin(root, { cwd: project }).plugin, undefined);
 		}
-	});
-
-	it("parses declared board views and refuses a command that leaves the workspace", () => {
-		const root = fixture();
-		const view = { id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py", "--json"] };
-		rewriteManifest(root, (manifest) => {
-			manifest.extensions = { "dev.pancode": { manifestVersion: 1, board: { views: [view] } } };
-		});
-		deepStrictEqual(readPluginManifest(root).manifest?.pancode.board, { views: [{ ...view, refresh: "turn" }] });
-		for (const bad of [
-			{ ...view, command: ["../outside/check"] },
-			{ ...view, shell: true },
-		]) {
-			rewriteManifest(root, (manifest) => {
-				manifest.extensions = { "dev.pancode": { manifestVersion: 1, board: { views: [bad] } } };
-			});
-			strictEqual(readPluginManifest(root).valid, false);
-		}
-	});
-
-	it("runs a trusted user pack's board command only in a folder whose plugins the operator trusted", async () => {
-		const root = fixture();
-		rewriteManifest(root, (manifest) => {
-			manifest.extensions = {
-				"dev.pancode": {
-					manifestVersion: 1,
-					board: { views: [{ id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py"] }] },
-				},
-			};
-		});
-		strictEqual(installPlugin(root, { cwd: project }).plugin?.trust, "trusted");
-		const ran: string[] = [];
-		const lab = (cwd: string) =>
-			pluginBoardViewSources({
-				cwd,
-				run: async (file, args, options) => {
-					ran.push(`${options?.cwd}: ${[file, ...args].join(" ")}`);
-					return {
-						launched: true,
-						exitCode: 0,
-						stdout: JSON.stringify({
-							schema: "pancode.board.view/v1",
-							title: "Lab",
-							sections: [{ kind: "text", text: "ok" }],
-						}),
-						stderr: "",
-					} as Awaited<ReturnType<typeof runCommandVector>>;
-				},
-			}).find((source) => source.id === "plugin:research-kit/lab");
-
-		// A folder with no PanCode configuration carries no trust: the view lists, and its command never starts.
-		const refused = await lab(project)?.load();
-		const row = refused?.sections[0]?.kind === "status" ? refused.sections[0].rows[0] : undefined;
-		strictEqual(row?.label, "not run");
-		ok(row?.detail?.includes("/trust"));
-		deepStrictEqual(ran, []);
-
-		installPlugin(fixture("other-kit"), { cwd: project, scope: "project" });
-		trustProjectPackages(project, "plugins");
-		strictEqual((await lab(project)?.load())?.title, "Lab");
-		deepStrictEqual(ran, [`${project}: uv run tools/check.py`]);
-	});
-
-	it("lists a project pack's board views while its approval is stale, each loading as one 'not run' row", async () => {
-		const root = fixture("course-kit");
-		rewriteManifest(root, (manifest) => {
-			manifest.extensions = {
-				"dev.pancode": {
-					manifestVersion: 1,
-					board: { views: [{ id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py"] }] },
-				},
-			};
-		});
-		installPlugin(root, { cwd: project, scope: "project" });
-		let ran = 0;
-		const lab = pluginBoardViewSources({
-			cwd: project,
-			run: async () => {
-				ran += 1;
-				throw new Error("a blocked copy never runs");
-			},
-		}).find((source) => source.id === "plugin:course-kit/lab");
-		const document = await lab?.load();
-		const row = document?.sections[0]?.kind === "status" ? document.sections[0].rows[0] : undefined;
-		strictEqual(row?.label, "not run");
-		ok(row?.detail?.includes("/trust"));
-		strictEqual(ran, 0);
 	});
 
 	it("loads native resources into the namespaced project installation", () => {

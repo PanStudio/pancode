@@ -24,16 +24,13 @@ export {
 export { MCP_TOOL_LIST_CAP } from "./client-tools.js";
 export {
 	loadMcpServerConfig,
-	loadPluginMcpFile,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
 	MCP_PROJECT_CONFIG_RELATIVE_PATH,
 	MCP_USER_CONFIG_FILENAME,
 	type McpConfigLoadResult,
 	type McpPathArgumentAccess,
-	type McpServerDeclaration,
 	type McpServerEntryScript,
-	type McpStdioServerDeclaration,
 	type McpToolPathArguments,
 	mcpConfigPaths,
 	mcpServerDigest,

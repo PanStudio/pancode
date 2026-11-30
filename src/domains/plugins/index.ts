@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export { pluginBoardViewSources } from "./board-views.js";
 export { bundledPluginCatalog } from "./catalog.js";
 export {
 	PLUGIN_EXTENSION_KEY,
@@ -25,7 +24,7 @@ export {
 	isHubComponentKind,
 	isHubKind,
 } from "./hub-types.js";
-export { pluginContentDigest, projectFolderDigest } from "./integrity.js";
+export { pluginContentDigest } from "./integrity.js";
 export { pluginDataDir } from "./paths.js";
 export { pluginPromptNames } from "./prompt-names.js";
 export {

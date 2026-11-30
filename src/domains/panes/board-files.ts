@@ -3,8 +3,8 @@
 /**
  * The files between PanCode and the board pane. PanCode writes a selection file (which views exist, which one it asks
  * the pane to show) and one file per view holding that view's current document; the pane reads both on every poll
- * and appends one tap line per key meant for PanCode. The pane never runs a view: running needs settings, trust and
- * plugin state, which live in PanCode.
+ * and appends one tap line per key meant for PanCode. The pane never runs a view: running needs the session's board
+ * facts, which live in PanCode.
  *
  * One selection file per state root, like the workers dock's, so a dock that survived a crashed session follows the
  * next session the moment it writes the file; the documents live under a per-session directory the selection names.

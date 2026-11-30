@@ -164,7 +164,6 @@ export function createAppPanes(scope: ApplicationScope) {
 				}),
 				// The core views read what the board-facts pass stored, which lands after turn.settled.
 				deps.bus.subscribe("board.facts_stored", () => boardDock.factsStored()),
-				deps.bus.subscribe("plugin.reloaded", () => boardDock.reloadViews()),
 				// A new or resumed session keeps its own documents; the pane follows it.
 				deps.bus.subscribe("session.started", () => boardDock.reloadViews()),
 			]

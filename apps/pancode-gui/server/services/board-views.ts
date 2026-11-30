@@ -18,7 +18,7 @@ import type { EventHub } from "./event-hub.js";
 import { AppProblem } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
 
-/** A pack view's command may run for 30 s before the board stops it; the read waits a little past that. */
+/** How long a view's load in the reads worker may take before the read fails. */
 const LOAD_BUDGET_MS = 35_000;
 /** Sessions whose board facts file is watched at once; the least recently read one stops first. */
 const WATCHED_SESSIONS = 16;
@@ -38,7 +38,7 @@ function checked<S extends TSchema>(schema: S, value: unknown): Static<S> {
  */
 export class BoardViewService {
 	private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: NodeJS.Timeout }>();
-	/** Loads running now, by session, view and open word: a pack view runs a command for up to 30 s. */
+	/** Loads running now, by session, view and open word. */
 	private readonly loading = new Map<string, Promise<BoardViewLoaded>>();
 	constructor(
 		private readonly supervisor: Supervisor,
@@ -55,7 +55,7 @@ export class BoardViewService {
 	async views(id: string): Promise<BoardViewList> {
 		return checked(BoardViewList, await this.reads.call("board.views", await this.session(id)));
 	}
-	/** A second load of the same view while one runs joins it, so no client, a viewer included, stacks commands. */
+	/** A second load of the same view while one runs joins it, so no client, a viewer included, stacks loads. */
 	load(id: string, view: string, open?: string): Promise<BoardViewLoaded> {
 		const key = JSON.stringify([id, view, open ?? null]);
 		const running = this.loading.get(key);

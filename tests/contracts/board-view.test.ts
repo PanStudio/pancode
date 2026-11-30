@@ -153,21 +153,15 @@ describe("board view document", () => {
 		}
 	});
 
-	it("resolves /board view names by exact id, unambiguous short id or title, and names the candidates of an ambiguous one", () => {
+	it("resolves /board view names by exact id, then a case-insensitive id or title", () => {
 		const views = [
 			{ id: "data", title: "Data" },
-			{ id: "plugin:analysis-pack/checks", title: "Checks" },
-			{ id: "plugin:a/summary", title: "Summary" },
-			{ id: "plugin:b/summary", title: "Summary" },
+			{ id: "experiment", title: "Model runs" },
 		];
-		deepStrictEqual(resolveBoardViewId(views, "plugin:analysis-pack/checks"), {
-			id: "plugin:analysis-pack/checks",
-		});
-		deepStrictEqual(resolveBoardViewId(views, "checks"), { id: "plugin:analysis-pack/checks" });
-		deepStrictEqual(resolveBoardViewId(views, "Checks"), { id: "plugin:analysis-pack/checks" });
-		deepStrictEqual(resolveBoardViewId(views, "Data"), { id: "data" });
-		deepStrictEqual(resolveBoardViewId(views, "summary"), { ambiguous: ["plugin:a/summary", "plugin:b/summary"] });
+		strictEqual(resolveBoardViewId(views, "data"), "data");
+		strictEqual(resolveBoardViewId(views, "Data"), "data");
+		strictEqual(resolveBoardViewId(views, "EXPERIMENT"), "experiment");
+		strictEqual(resolveBoardViewId(views, "model runs"), "experiment");
 		strictEqual(resolveBoardViewId(views, "nope"), null);
-		deepStrictEqual(resolveBoardViewId(views, "plugin:a/summary"), { id: "plugin:a/summary" });
 	});
 });

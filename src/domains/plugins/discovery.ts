@@ -8,10 +8,9 @@ import { isPluginId } from "../../core/plugin-id.js";
 import { isRecord } from "../../core/type-guards.js";
 import { evaluatePancodeCompatibility, isSemanticVersion } from "../extensions/compatibility.js";
 import { type HubRequirementRef, isHubComponentKind, isHubKind, isPackRequirementRef } from "./hub-types.js";
-import { isProjectFolderName, PLUGIN_EXTENSION_KEY, pluginContentDigestWithCapture } from "./integrity.js";
+import { pluginContentDigestWithCapture } from "./integrity.js";
 import type {
 	PancodePluginConfiguration,
-	PluginBoardView,
 	PluginCandidate,
 	PluginComponent,
 	PluginComponentKind,
@@ -22,7 +21,7 @@ import type {
 } from "./types.js";
 
 export const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
-export { PLUGIN_EXTENSION_KEY };
+export const PLUGIN_EXTENSION_KEY = "dev.pancode";
 export const PLUGIN_RESOURCE_KINDS: readonly PluginResourceKind[] = ["skills", "prompts", "agents", "playbooks"];
 const COMPONENT_KINDS = new Set(["prompt", "agent", "skill", "playbook", "script", "resource", "tool"]);
 const ROOT_KEYS = new Set([
@@ -104,50 +103,6 @@ function components(value: unknown, root: string): PluginComponent[] {
 	return [...refs.values()];
 }
 
-/** Board views a plugin declares; at most this many per plugin. */
-const BOARD_VIEWS_MAX = 8;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: A command word or title is plain text.
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
-
-function boardViews(value: unknown): { views: PluginBoardView[] } {
-	if (!isRecord(value)) throw new Error("board must be an object");
-	requireKeys(value, new Set(["views"]), "board");
-	if (!Array.isArray(value.views) || value.views.length === 0 || value.views.length > BOARD_VIEWS_MAX)
-		throw new Error(`board.views must be an array of 1 to ${BOARD_VIEWS_MAX} views`);
-	const ids = new Set<string>();
-	const views = value.views.map((raw, index): PluginBoardView => {
-		const at = `board.views[${index}]`;
-		if (!isRecord(raw)) throw new Error(`${at} must be an object`);
-		requireKeys(raw, new Set(["id", "title", "command", "refresh"]), at);
-		if (typeof raw.id !== "string" || raw.id.length > 40 || !/^[a-z0-9][a-z0-9-]*$/u.test(raw.id))
-			throw new Error(`${at}.id must be a lowercase identifier of at most 40 characters`);
-		if (ids.has(raw.id)) throw new Error(`duplicate board view id: ${raw.id}`);
-		ids.add(raw.id);
-		if (
-			typeof raw.title !== "string" ||
-			raw.title.trim().length === 0 ||
-			raw.title.length > 60 ||
-			CONTROL.test(raw.title)
-		)
-			throw new Error(`${at}.title must be plain text of 1 to 60 characters`);
-		const command = raw.command;
-		if (
-			!Array.isArray(command) ||
-			command.length === 0 ||
-			command.length > 32 ||
-			command.some((word) => typeof word !== "string" || word.length === 0 || word.length > 400 || CONTROL.test(word))
-		)
-			throw new Error(`${at}.command must be an argv of 1 to 32 plain strings`);
-		const program = command[0] as string;
-		if (path.isAbsolute(program) || program.includes("\\") || program.split("/").some((part) => part === ".."))
-			throw new Error(`${at}.command[0] must be a program name or a workspace-relative path`);
-		if (raw.refresh !== undefined && raw.refresh !== "turn" && raw.refresh !== "manual")
-			throw new Error(`${at}.refresh must be turn or manual`);
-		return { id: raw.id, title: raw.title, command: command as string[], refresh: raw.refresh ?? "turn" };
-	});
-	return { views };
-}
-
 /** The packs a package needs installed beside it, each refusal naming the entry and why. */
 function packRequirements(value: unknown, name: string): void {
 	const at = `extensions["${PLUGIN_EXTENSION_KEY}"].requires`;
@@ -166,7 +121,7 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 	const raw: Record<string, unknown> = value ?? {};
 	requireKeys(
 		raw,
-		new Set(["manifestVersion", "kind", "requires", "compatibility", "project", "board", "resources", "components"]),
+		new Set(["manifestVersion", "kind", "requires", "compatibility", "resources", "components"]),
 		PLUGIN_EXTENSION_KEY,
 	);
 	if (value !== undefined && raw.manifestVersion !== 1) throw new Error("PanCode plugin manifestVersion must be 1");
@@ -206,32 +161,6 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 			path.resolve(root, relative) !== path.join(path.resolve(root), "skills")
 		)
 			throw new Error("portable skills must use the root skills directory");
-	}
-	let project: PancodePluginConfiguration["project"];
-	if (raw.project !== undefined) {
-		if (kind !== "plugin") throw new Error("only a plugin package may declare a project folder");
-		if (!isRecord(raw.project)) throw new Error("project must be an object");
-		requireKeys(raw.project, new Set(["path", "sha256", "pancode"]), "project");
-		const { path: folder, sha256, pancode } = raw.project;
-		if (typeof folder !== "string" || !isProjectFolderName(folder))
-			throw new Error("project.path must name one top-level folder of the package");
-		if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256))
-			throw new Error("project.sha256 must be a lowercase SHA-256 hex digest");
-		if (Object.values(resources).some((resource) => resource.split(/[\\/]/u)[0] === folder))
-			throw new Error("project.path must not hold a resource directory");
-		if (
-			pancode !== undefined &&
-			(typeof pancode !== "string" ||
-				path.isAbsolute(pancode) ||
-				pancode.split(/[\\/]/u).some((part) => part === ".." || part === "" || part === "."))
-		)
-			throw new Error("project.pancode must name a folder inside the project folder");
-		project = { path: folder, sha256, ...(pancode !== undefined ? { pancode } : {}) };
-	}
-	let board: PancodePluginConfiguration["board"];
-	if (raw.board !== undefined) {
-		if (kind !== "plugin") throw new Error("only a plugin package may declare board views");
-		board = boardViews(raw.board);
 	}
 	const inventory = components(raw.components, root);
 	const componentRoots: Partial<Record<PluginComponentKind, PluginResourceKind>> = {
@@ -283,8 +212,6 @@ function pancodeConfiguration(value: unknown, root: string, name: string): Panco
 		components: inventory,
 		...(raw.requires ? { requires: raw.requires as HubRequirementRef[] } : {}),
 		...(compatibility ? { compatibility } : {}),
-		...(project ? { project } : {}),
-		...(board ? { board } : {}),
 	};
 }
 

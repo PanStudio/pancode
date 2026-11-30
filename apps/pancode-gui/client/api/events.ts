@@ -337,10 +337,10 @@ export function subscribe(
 				refreshReads.set(event.payload.resource, keys);
 				invalidate.add("fleet-collectives");
 			}
-			// The facts collector rewrote the session's board after a turn: its core views and figures read again.
+			// The facts collector rewrote the session's board after a turn: its views and figures read again.
 			if (event.type === "board.changed") {
 				const keys = refreshReads.get(event.payload.resource) ?? new Set<string>();
-				keys.add("session-board-core");
+				keys.add("session-board-view");
 				keys.add("session-board-figures");
 				refreshReads.set(event.payload.resource, keys);
 			}

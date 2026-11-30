@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * A session's board for the desktop app, read in the reads worker: the same view list the terminal's board dock and
- * `/view` read, so a pack view's command runs here, on the server, behind the plugin trust gate, and never because a
- * client named a program. Pictures and dataset previews resolve only inside the session's workspace.
+ * `/view` read. Pictures and dataset previews resolve only inside the session's workspace.
  */
 import { open, stat } from "node:fs/promises";
 import { extname } from "node:path";
@@ -44,11 +43,11 @@ function sources(session: BoardSession) {
 
 export function listBoardViews(session: BoardSession): BoardViewList {
 	return {
-		views: sources(session).map(({ id, title, origin, refresh }) => ({ id, title, origin, refresh })),
+		views: sources(session).map(({ id, title }) => ({ id, title })),
 	};
 }
 
-/** One view's document, checked as the dock checks a pack's stdout; anything it refuses comes back as one failed row. */
+/** One view's document, checked against the board view contract; anything it refuses comes back as one failed row. */
 export async function loadBoardView(session: BoardSession, view: string, openWord?: string): Promise<BoardViewLoaded> {
 	const source = sources(session).find((entry) => entry.id === view);
 	const loaded: BoardViewDocument =

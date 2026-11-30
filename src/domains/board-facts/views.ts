@@ -422,8 +422,6 @@ export function boardFactViews(context: BoardFactsContext): BoardViewSource[] {
 	): BoardViewSource => ({
 		id,
 		title,
-		origin: "core",
-		refresh: "turn",
 		load: async (arg) => {
 			try {
 				return build(await loadInput(context), arg);

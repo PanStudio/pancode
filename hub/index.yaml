@@ -316,17 +316,18 @@ entries:
   - kind: plugin
     publisher: pancode
     name: data-analytics
-    description: "General data analytics pack: 12 skills for pandas, charts, data
+    description: "General data analytics pack: 13 skills for pandas, charts, data
       grain, Tableau reconciliation and calculations, supervised ML baselines,
       customer clustering, reproducible notebooks, time-series forecasting,
       cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers,
-      with three analytics agents and a pinned uv starter project."
+      with three analytics agents and a skill that starts a pinned uv analysis
+      project."
     version: 0.1.0
     sourceUrl: packs/plugins/data-analytics
-    sha256: bf5f305bc3bd1d95cd8816394f46ca8b27b5e88afa8837ba933d65e031f6d19d
+    sha256: b2e1cf68fed847c0bf16eeca97c5be9b76fb2bd427f62cfc7708c5b01ea0c434
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 71b880ff4c74de38b2fba6d57dfa00a685224fac866fb516ec228c6370736c33
+    mcpDigest: 207de6edfe0d4096635bb85682d989b41689cf98d21cb19c3455ba224a430a37
     provides:
       - kind: agent
         name: chart-reviewer
@@ -343,6 +344,12 @@ entries:
         description: Read-only data-quality auditor that checks table grain, key
           uniqueness, duplicates, missing values, date completeness, ratio traps
           and join fan-out risks before analysis. Never edits files.
+      - kind: skill
+        name: analysis-project
+        description: Starts a new data-analysis project in a folder the user names by
+          copying this skill's pinned uv Python project (pyproject.toml,
+          uv.lock, .python-version, PANCODE.md, data/README.md) into it, then
+          syncs the environment only with the user's go. Not for…
       - kind: skill
         name: chart-check
         description: "Make and verify a matplotlib chart on tabular data: print the

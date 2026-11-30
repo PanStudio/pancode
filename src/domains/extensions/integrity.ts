@@ -19,8 +19,6 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 export interface ExtensionContentDigestOptions {
 	/** Root-relative regular files whose exact hashed bytes should be returned. */
 	capture?: ReadonlyArray<string>;
-	/** Top-level entries left out of the tree, framed as nothing at all. */
-	exclude?: ReadonlyArray<string>;
 }
 
 export interface ExtensionContentDigestResult {
@@ -163,9 +161,7 @@ export function extensionContentDigestWithCapture(
 	const hash = createHash("sha256");
 	const requested = new Set((options.capture ?? []).map((entry) => entry.replaceAll(path.sep, "/")));
 	const captured = new Map<string, Buffer>();
-	const excluded = new Set(options.exclude ?? []);
 	const visit = (absolutePath: string, relativePath: string): void => {
-		if (excluded.has(relativePath)) return;
 		const stat = lstatSync(absolutePath);
 		if (stat.isSymbolicLink()) {
 			if (relativePath === "") {
