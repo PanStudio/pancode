@@ -90,11 +90,13 @@ function positional(args: ReadonlyArray<string>, valueFlags: ReadonlySet<string>
 	return words;
 }
 
-function targetsProjectScope(args: ReadonlyArray<string>): boolean {
+function targetsScope(args: ReadonlyArray<string>, scope: "project" | "user"): boolean {
+	const flag = `--${scope}`;
+	const inline = `--scope=${scope}`;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
-		if (arg === "--project" || arg === "--scope=project") return true;
-		if (arg === "--scope" && args[index + 1] === "project") return true;
+		if (arg === flag || arg === inline) return true;
+		if (arg === "--scope" && args[index + 1] === scope) return true;
 	}
 	return false;
 }
@@ -104,6 +106,23 @@ function hasConfirmFlag(args: ReadonlyArray<string>): boolean {
 }
 
 const CONFIG_VALUE_FLAGS = new Set(["--scope", "--hash"]);
+const SCOPE_VALUE_FLAGS = new Set(["--scope"]);
+const VERIFIERS_BOOLEAN_FLAGS = new Set(["--yes", "-y", "--json"]);
+
+/** First positional verb of `pancode verifiers`, skipping every `--flag value` option `verifiers.ts` accepts before it. */
+function verifiersVerb(args: ReadonlyArray<string>): string | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (VERIFIERS_BOOLEAN_FLAGS.has(arg)) continue;
+		if (arg.startsWith("--")) {
+			if (!arg.includes("=")) index += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) return arg;
+	}
+	return undefined;
+}
 
 /**
  * Whether the words after the launcher change settings, credentials, trust or
@@ -131,34 +150,41 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb.
 			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
 			if (verb !== "trust" && verb !== "set" && verb !== "unset") return "none";
-			return targetsProjectScope(subArgs) ? "project" : "home";
+			return targetsScope(subArgs, "project") ? "project" : "home";
 		}
 		case "mcp":
 			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";
-			return targetsProjectScope(subArgs) ? "project" : "home";
-		case "systemone":
-			if (sub !== "use" && sub !== "off") return "none";
-			return targetsProjectScope(subArgs) ? "project" : "home";
+			// `mcp remove` without `--scope user` edits `.pancode/mcp.yaml` when the id is declared there.
+			if (sub === "remove" && !targetsScope(subArgs, "user")) return "project";
+			return targetsScope(subArgs, "project") ? "project" : "home";
+		case "systemone": {
+			// `systemone` accepts `--scope <scope>` before the verb.
+			const verb = positional(subArgs.slice(1), SCOPE_VALUE_FLAGS)[0];
+			if (verb !== "use" && verb !== "off") return "none";
+			return targetsScope(subArgs, "project") ? "project" : "home";
+		}
 		case "semantic": {
 			const mutates =
 				sub === "configure" || sub === "qualify" || (sub === "inbox" && (third === "add" || third === "remove"));
 			if (!mutates) return "none";
-			return targetsProjectScope(subArgs) ? "project" : "home";
+			return targetsScope(subArgs, "project") ? "project" : "home";
 		}
 		case "telemetry":
 			return sub === "consent" && !(subArgs.includes("--list") && !subArgs.includes("--revoke")) ? "home" : "none";
 		case "interop":
 			// `adopt` without `--yes`/`-y` only prints the plan on non-TTY; `--dry-run` writes nothing.
-			if (sub !== "adopt" || subArgs.includes("--dry-run") || !hasConfirmFlag(subArgs)) return "none";
-			return subArgs.includes("--user") ? "home" : "project";
+			// Project-scoped hooks and MCP servers still land in `.pancode/` even when `--user` is passed.
+			return sub === "adopt" && !subArgs.includes("--dry-run") && hasConfirmFlag(subArgs) ? "project" : "none";
 		case "fleet":
 			if (sub !== "nodes") return "none";
 			if (third === "test") return subArgs.includes("--record") ? "home" : "none";
 			return third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third) ? "home" : "none";
-		case "verifiers":
-			return sub !== undefined && ["author", "add", "edit", "rename", "remove"].includes(sub) && hasConfirmFlag(subArgs)
+		case "verifiers": {
+			const verb = verifiersVerb(subArgs.slice(1));
+			return verb !== undefined && ["author", "add", "edit", "rename", "remove"].includes(verb) && hasConfirmFlag(subArgs)
 				? "project"
 				: "none";
+		}
 		case "doctor":
 			return subArgs.includes("--fix") ? "project" : "none";
 		case "programs":

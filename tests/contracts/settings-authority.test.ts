@@ -50,6 +50,9 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode fleet nodes setup gpu --host gpu.local --yes",
 		"pancode fleet nodes test gpu --record",
 		"pancode verifiers add --id x --description y --command '[\"sh\"]' --yes",
+		"pancode verifiers --id x --description y --command '[\"sh\"]' add --yes",
+		"pancode systemone --scope project use jev",
+		"pancode systemone --scope project off",
 		"pancode doctor --fix",
 		"pancode doctor --fix -y",
 		"pancode semantic qualify",
@@ -214,6 +217,9 @@ test("a settings CLI call relocated to a literal scratch home is path-policy wor
 		// Relocating the user home does not isolate project-scoped writes into the workspace's .pancode/.
 		`${dirs(`${cwd}/scratch-home`)} pancode config --scope project set chat.model m`,
 		`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --project -y`,
+		`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --user -y`,
+		`${dirs(`${cwd}/scratch-home`)} pancode mcp remove proj-srv`,
+		`${dirs(`${cwd}/scratch-home`)} pancode systemone --scope project use jev`,
 		`${dirs(`${cwd}/scratch-home`)} pancode verifiers add --id x --description y --command '["sh"]' --yes`,
 		`${dirs(`${cwd}/scratch-home`)} pancode doctor --fix`,
 	];
