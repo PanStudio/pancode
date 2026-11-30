@@ -14,8 +14,7 @@
 #   <BinDir>\pancode.exe and pancode.launch
 # The launcher is a small native exe (assets\windows-launcher) that starts the
 # bundled Node with your arguments unchanged; a .cmd would pass them through
-# cmd.exe, which expands %NAME% in them. A launcher an earlier version wrote in
-# <BinDir> for this install root, for a command this version does not ship, is removed.
+# cmd.exe, which expands %NAME% in them.
 # It reads the channel's version from pancode.dev and that release's
 # SHA256SUMS from GitHub, downloads the win-x64 or win-arm64 bundle, verifies
 # its SHA-256, and adds the launcher to the user PATH and the current

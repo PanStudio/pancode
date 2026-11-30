@@ -180,8 +180,6 @@ function record(root) {
 		value.node !== nodeOf(value.current)
 	)
 		throw new Error(`Invalid installer ownership: ${file}`);
-	if (value.desktopManager && !inside(path.join(root, "versions"), value.desktopManager))
-		throw new Error("Desktop manager is outside owned versions");
 	if (value.previous && !inside(path.join(root, "versions"), value.previous))
 		throw new Error("Previous package is outside owned versions");
 	return value;
@@ -253,55 +251,6 @@ function writeLauncher(root, node, launcher) {
 	return cmd;
 }
 
-// The install root a launcher of this installer runs: the quoted argument after its launch verb, or the bin verb
-// of the per-command launchers 0.9.1 wrote, in the sh form or the Windows .cmd form.
-function launcherRoot(text) {
-	const posix = /^exec '(?:[^']|'\\'')*' '(?:[^']|'\\'')*' (?:bin|launch) '((?:[^']|'\\'')*)'/mu.exec(text);
-	if (posix) return posix[1].replaceAll("'\\''", "'");
-	const cmd = /^"[^"]*" "[^"]*" (?:bin|launch) "([^"]*)"/mu.exec(text);
-	return cmd ? cmd[1] : null;
-}
-
-// A version ships one command, the launcher activation just wrote (pancode, or on Windows pancode.exe with its
-// pancode.launch, or pancode.cmd). Every other launcher an earlier version wrote beside it for this root goes, so
-// none is left running a version prune collects: a regular file with the mark that runs this root. A file without
-// the mark, a symlink or another root's launcher stays.
-function removeRetiredLaunchers(root, launcher) {
-	const command = (name) => {
-		const stem = name.replace(/\.(?:cmd|exe)$/iu, "");
-		return process.platform === "win32" ? stem.toLowerCase() : stem;
-	};
-	const shipped = command(path.basename(launcher));
-	const bin = path.dirname(launcher);
-	let names;
-	try {
-		names = fs.readdirSync(bin);
-	} catch (error) {
-		process.stderr.write(`[install] could not list ${bin} for launchers this version does not ship: ${error.code}\n`);
-		return;
-	}
-	for (const name of names) {
-		if (command(name) === shipped) continue;
-		const file = path.join(bin, name);
-		let owner = null;
-		try {
-			const info = fs.lstatSync(file);
-			if (!info.isFile() || info.size > 64 * 1024) continue;
-			const text = fs.readFileSync(file, "utf8");
-			if (text.includes(MARK)) owner = launcherRoot(text);
-		} catch {
-			// A file this user cannot read is not known to be this installer's.
-		}
-		if (owner === null || !samePath(owner, root)) continue;
-		try {
-			fs.rmSync(file);
-			process.stdout.write(`[install] removed ${file}, a launcher this version does not ship\n`);
-		} catch (error) {
-			process.stderr.write(`[install] could not remove ${file}: ${error.code || error.message}\n`);
-		}
-	}
-}
-
 function checkCandidate(node, prefix, postInstall, echo = true) {
 	for (const args of [[entry(prefix), "--version"], ...(postInstall ? [[entry(prefix), "doctor", "--json"]] : [])]) {
 		const result = spawnSync(node, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });
@@ -346,16 +295,12 @@ function check(node, prefix, postInstall, echo = true) {
 	try {
 		checkCandidate(node, prefix, postInstall, echo);
 	} catch (error) {
-		// Older candidates can embed destructive reset advice in validation errors.
-		const detail = (error instanceof Error ? error.message : String(error)).replace(
-			/pancode reset[^`\r\n]*/g,
-			"pancode doctor --fix",
-		);
+		const detail = error instanceof Error ? error.message : String(error);
 		const quote = (value) =>
 			process.platform === "win32" ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
 		const repair = `${process.platform === "win32" ? "& " : ""}${quote(node)} ${quote(entry(prefix))} doctor --fix`;
 		throw new Error(
-			`${detail}\nThe previous installation remains active, and it may predate this repair. Run the new version's own repair, then retry the installer: ${repair}`,
+			`${detail}\nThe previous installation remains active. Run the new version's repair, then retry the installer: ${repair}`,
 		);
 	}
 }
@@ -533,7 +478,6 @@ function prune(root, options = {}) {
 	for (const extra of options.keep ?? []) protect(extra, "being activated");
 	protect(installed?.current, "current");
 	protect(installed?.previous, "previous");
-	protect(installed?.desktopManager, "desktop manager");
 	const readText = (file, why) => {
 		try {
 			protect(fs.readFileSync(file, "utf8"), why);
@@ -804,26 +748,7 @@ async function main() {
 				}
 			});
 		if (fs.existsSync(removing)) throw new Error("Uninstall is in progress; retry after it exits");
-		let cli = entry(current.current);
-		// The installed desktop host stays capable across rollback to an older CLI. It launches
-		// the activated server, but keeps the owned Windows profile and error handling introduced here.
-		if (current.desktopManager && args[0] === "gui" && (args[1] === "background" || args.length === 1)) {
-			const manager = path.join(current.desktopManager, "lib/node_modules/pancode/dist/gui/server.js");
-			const managerArgs = args[1] === "background" ? ["managed-background", ...args.slice(2)] : [];
-			const result = spawnSync(current.node, [manager, ...managerArgs], {
-				stdio: "inherit",
-				env: {
-					...process.env,
-					PANCODE_PACKAGE_ROOT: path.dirname(path.dirname(path.dirname(cli))),
-					PANCODE_DESKTOP_NODE: current.node,
-				},
-			});
-			if (result.error) throw result.error;
-			process.exitCode = result.status ?? 1;
-			return;
-		}
-		// Cleanup must understand desktop state written by the newer installer even after rollback.
-		if (current.desktopManager && args[0] === "uninstall") cli = entry(current.desktopManager);
+		const cli = entry(current.current);
 		process.argv = [current.node, cli, ...args];
 		if (path.resolve(current.node) === path.resolve(process.execPath)) {
 			await import(pathToFileURL(cli).href);
@@ -872,7 +797,8 @@ async function main() {
 	}
 	const old = record(root);
 	if (action === "path-added") {
-		if (!old || args[0] !== path.dirname(old.launcher)) throw new Error("PATH receipt does not match owned launcher");
+		if (!old || !samePath(args[0] || "", path.dirname(old.launcher)))
+			throw new Error("PATH receipt does not match owned launcher");
 		atomic(
 			path.join(root, "install.json"),
 			`${JSON.stringify({ ...old, pathAdded: true, pathEntry: args[0] }, null, 2)}\n`,
@@ -901,16 +827,22 @@ async function main() {
 			path.join(root, "install.json"),
 			`${JSON.stringify(
 				{
-					...old,
+					schema: SCHEMA,
+					kind: "pancode-installer",
 					node,
 					nodeVersion: bundle.node,
 					nodeBuild: bundle.target,
 					current: old.previous,
 					previous: old.current,
 					launcher,
+					channel: old.channel || "latest",
+					manager: old.manager || "",
+					pathAdded: old.pathAdded === true,
+					pathEntry: old.pathEntry || "",
 					versionPin: pin,
 					...pinRecord(old, pin, "rollback"),
 					autoUpdate: false,
+					installedAt: old.installedAt || new Date().toISOString(),
 				},
 				null,
 				2,
@@ -966,7 +898,6 @@ async function main() {
 				nodeVersion: bundle.node,
 				nodeBuild: bundle.target,
 				current,
-				desktopManager: current,
 				previous,
 				launcher,
 				channel,
@@ -982,7 +913,6 @@ async function main() {
 			2,
 		)}\n`,
 	);
-	removeRetiredLaunchers(root, launcher);
 	pruneQuietly(root, []);
 	process.stdout.write(
 		`[install] background updates ${autoUpdate === "1" && (!pin || pin === "-") ? "enabled" : "disabled"}${pin && pin !== "-" ? `; pinned ${pin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,

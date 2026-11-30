@@ -498,7 +498,7 @@ test("rollback refuses manager-owned installs before any child command", async (
 async function rollBackTo(
 	homeDir: string,
 	version: string,
-): Promise<{ code: number; stamped: { version: string; downgradedFrom?: string } }> {
+): Promise<{ code: number; stamped: Record<string, unknown> }> {
 	const root = join(homeDir, "install");
 	const previous = join(root, "versions", version);
 	const pkg = join(previous, "lib/node_modules/pancode");
@@ -530,27 +530,17 @@ async function rollBackTo(
 	return { code, stamped: JSON.parse(readFileSync(join(homeDir, "state", "home.json"), "utf8")) };
 }
 
-test("a native rollback leaves the older version able to open the home the newer one used", {
+test("a native rollback only runs the installer rollback without stamping downgradedFrom in home.json", {
 	skip: process.platform === "win32",
 }, async (t) => {
 	const home = await isolatePancodeEnv("pancode-rollback-home-");
 	t.after(() => home.restore());
 	initializePancodeHome();
+	const before = JSON.parse(readFileSync(join(home.dir, "state", "home.json"), "utf8"));
 	const { code, stamped } = await rollBackTo(home.dir, "0.7.0");
 	assert.equal(code, 0);
-	assert.deepEqual([stamped.version, stamped.downgradedFrom], ["0.7.0", readPancodeVersion()]);
-});
-
-test("rolling back to a newer version records no downgrade", { skip: process.platform === "win32" }, async (t) => {
-	const home = await isolatePancodeEnv("pancode-rollback-forward-");
-	t.after(() => home.restore());
-	initializePancodeHome();
-	const homeJson = join(home.dir, "state", "home.json");
-	const before = { ...JSON.parse(readFileSync(homeJson, "utf8")), version: "0.7.0", upgradedFrom: "0.6.9" };
-	writeFileSync(homeJson, JSON.stringify(before));
-	const { code, stamped } = await rollBackTo(home.dir, readPancodeVersion());
-	assert.equal(code, 0);
 	assert.deepEqual(stamped, before);
+	assert.equal("downgradedFrom" in stamped, false);
 });
 
 test("upgrade refuses while another registered session runs from an npm prefix the deferred wrapper owns", async (t) => {

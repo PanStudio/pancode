@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { initializePancodeHome, recordHomeDowngrade } from "../core/init.js";
+import { initializePancodeHome } from "../core/init.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { pancodeDirLayoutProblems, resolvePancodeDirs } from "../core/xdg.js";
@@ -442,12 +442,7 @@ function defaultBackground(owner: string): "present" | "absent" | { error: strin
 }
 
 async function runBackgroundRestart(installation: Installation): Promise<string> {
-	const restart = ["gui", "background", "restart", "--if-idle"];
-	// An installer install restarts the app the way its launcher does, through the desktop host the manifest
-	// names, so a rollback to an older CLI still moves the app to the version now active.
-	const args = installation.installer
-		? [join(installation.root, "scripts", "native-install.cjs"), "launch", installation.installer.root, ...restart]
-		: [installation.entry, ...restart];
+	const args = [installation.entry, "gui", "background", "restart", "--if-idle"];
 	const output = await runChild(nodeFor(installation), args, "pancode gui background restart --if-idle");
 	const lines = output.trim().split(/\r?\n/).filter(Boolean);
 	if (lines.length !== 1) throw new Error("background restart did not return its one-line result");
@@ -629,32 +624,24 @@ async function runUpgradeRollback(
 	}
 	if (result.exitCode !== 0)
 		return stop("Rollback failed; the active version is unchanged", (result.stderr || result.stdout).trim());
-	// The older binary refuses a home a newer version stamped, so a rollback to one records an accepted downgrade.
-	let downgradeError: string | null = null;
-	if (installedVersionAt(record.previous) !== null) {
-		try {
-			recordHomeDowngrade(previousVersion, { onlyFromNewer: true });
-		} catch (err) {
-			downgradeError = err instanceof Error ? err.message : String(err);
-		}
-	}
 	// The installer's own lines, without its tag, are the record of what changed.
 	for (const line of result.stdout.split(/\r?\n/)) {
 		const text = line.replace(/^\[install\]\s*/, "").trim();
 		if (text) presenter.completedStep(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
 	}
-	if (downgradeError !== null)
-		presenter.warn(
-			`Could not record ${previousVersion} as this home's version (${downgradeError}); it asks before opening the home, and headless runs need PANCODE_ALLOW_OLDER=1`,
-		);
+	const updatedRecord = readInstallerRecord(record.root);
+	const rolledBackInstallation =
+		updatedRecord !== null
+			? inspectInstallation(join(installerPackageRoot(updatedRecord.current), "dist", "cli", "index.js"))
+			: installation;
 	// The background app runs the version it started with until it restarts.
 	const found = defaultBackground(backgroundOwner);
 	const owner = found === "present" ? backgroundPackageRoot(stateDir) : null;
-	if (owner !== null && installIdentity(owner) !== installIdentity(installation.root))
+	if (owner !== null && installIdentity(owner) !== installIdentity(rolledBackInstallation.root))
 		presenter.note(`Left the desktop app running from ${shortenPath(owner)}, the installation it belongs to.`);
 	else if (found === "present") {
 		try {
-			presenter.note(await deps.runBackgroundRestart(installation));
+			presenter.note(await deps.runBackgroundRestart(rolledBackInstallation));
 		} catch (error) {
 			presenter.warn(
 				`Rollback succeeded, but the background app was not checked: ${error instanceof Error ? error.message : String(error)}`,
@@ -804,8 +791,8 @@ export async function runUpgradeCommand(
 			existsSync(backgroundOwner) &&
 			!(opts.postInstall && process.env.PANCODE_UPGRADE_PARENT === "1")
 		) {
-			// The new installation restarts an idle app itself, and an app 0.7.0 started at once; a busy one
-			// moves on the next pancode gui after its work is done. Under an upgrade, the upgrade does it.
+			// The new installation restarts an idle app itself; a busy one moves on the next pancode gui after its work
+			// is done. Under an upgrade, the upgrade does it.
 			try {
 				presenter.note(await deps.runBackgroundRestart(activeInstallation));
 			} catch (error) {

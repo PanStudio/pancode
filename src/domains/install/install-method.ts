@@ -147,13 +147,7 @@ export function readInstallerRecord(installRoot: string): InstallerRecord | null
 }
 
 /** Everything an installer creates inside its root, which may be a directory it shares with other files. */
-export const INSTALLER_OWNED_ENTRIES = [
-	"versions",
-	"launchers",
-	"launcher.cjs",
-	".installer-owner",
-	"install.json",
-] as const;
+export const INSTALLER_OWNED_ENTRIES = ["versions", "launchers", ".installer-owner", "install.json"] as const;
 
 /** Where the installers put their root when none is named: `default_install_root` in scripts/install.sh, and install.ps1. */
 export function defaultInstallRoot(env: NodeJS.ProcessEnv = process.env): string {
