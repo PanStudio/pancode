@@ -34,6 +34,7 @@ type Pending = {
 	call: Call;
 	budgetMs: number;
 	timer: NodeJS.Timeout;
+	yieldTimer?: NodeJS.Timeout;
 	/** The lane the call was posted to, so its budget is running; until then only the queue wait is. */
 	lane: Lane | undefined;
 	/** Yields to every other call and never warms a lane of its own, until it has waited `BACKGROUND_YIELD_MS`. */
@@ -99,7 +100,7 @@ export class WorkerHost {
 			this.kind === "reads" ? (this.settings.fixture ? (this.settings.readDeadlineMs ?? 10_000) : 10_000) : 900_000;
 		const budgetMs = options.deadlineMs ?? defaultBudget;
 		return new Promise<Methods[M]["result"]>((resolve, reject) => {
-			this.pending.set(id, {
+			const entry: Pending = {
 				call: { id, method, params, deadlineMs: Date.now() + budgetMs } as Call,
 				budgetMs,
 				// Queued calls are armed too, so a wedged lane cannot hold a request open
@@ -111,14 +112,18 @@ export class WorkerHost {
 				resolve: (result) => resolve(result as Methods[M]["result"]),
 				reject,
 				...(options.progress ? { progress: options.progress } : {}),
-			});
-			if (options.background)
-				setTimeout(() => {
+			};
+			if (options.background) {
+				entry.yieldTimer = setTimeout(() => {
+					delete entry.yieldTimer;
 					const pending = this.pending.get(id);
 					if (!pending || pending.lane) return;
 					pending.background = false;
 					this.dispatch();
-				}, BACKGROUND_YIELD_MS).unref();
+				}, BACKGROUND_YIELD_MS);
+				entry.yieldTimer.unref();
+			}
+			this.pending.set(id, entry);
 			this.dispatch();
 		});
 	}
@@ -127,6 +132,8 @@ export class WorkerHost {
 			() => {
 				const pending = this.pending.get(id);
 				if (!pending) return;
+				clearTimeout(pending.yieldTimer);
+				delete pending.yieldTimer;
 				pending.expired = true;
 				pending.reject(
 					new AppProblem(
@@ -161,6 +168,7 @@ export class WorkerHost {
 				return;
 			}
 			clearTimeout(pending.timer);
+			clearTimeout(pending.yieldTimer);
 			this.pending.delete(reply.id);
 			lane.active = undefined;
 			if (!pending.expired) {
@@ -187,6 +195,7 @@ export class WorkerHost {
 			lane.active = undefined;
 			if (pending) {
 				clearTimeout(pending.timer);
+				clearTimeout(pending.yieldTimer);
 				this.pending.delete(pending.call.id);
 				if (!pending.expired)
 					pending.reject(new AppProblem("unavailable", "Domain worker exited; retry to start a fresh worker."));
@@ -241,6 +250,8 @@ export class WorkerHost {
 		lane.active = pending.call.id;
 		pending.lane = lane;
 		clearTimeout(pending.timer);
+		clearTimeout(pending.yieldTimer);
+		delete pending.yieldTimer;
 		pending.call.deadlineMs = Date.now() + pending.budgetMs;
 		pending.timer = this.arm(pending.call.id, pending.budgetMs);
 		lane.worker.postMessage(pending.call);
@@ -250,6 +261,7 @@ export class WorkerHost {
 		this.settleReady(new Error(`The ${this.kind} domain worker host closed before it was ready.`));
 		for (const pending of this.pending.values()) {
 			clearTimeout(pending.timer);
+			clearTimeout(pending.yieldTimer);
 			pending.reject(new AppProblem("unavailable", "Server is stopping."));
 		}
 		this.pending.clear();
