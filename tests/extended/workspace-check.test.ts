@@ -85,116 +85,69 @@ test("after setup from home, offers discovered projects, path entry and folder c
 	mkdirSync(manual, { recursive: true });
 	writeFileSync(path.join(manual, "package.json"), "{}");
 
-	// 1. Picking a discovered project folder switches cwd to it and continues startup.
-	let pickedDir: string | null = null;
-	const seenChoices: string[] = [];
-	const okPicked = await confirmStartupWorkspace(fakeHome, {
-		afterSetup: true,
-		home: fakeHome,
-		canSelect: () => true,
-		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
-			for (const choice of options.choices) seenChoices.push(choice.label);
-			const match = options.choices.find((choice) => choice.label === "~/projects/alpha");
-			ok(match, `expected ~/projects/alpha in ${JSON.stringify(seenChoices)}`);
-			return { kind: "selected", value: match.value };
-		},
-		chdir: (dir) => {
-			pickedDir = dir;
-		},
-	});
-	strictEqual(okPicked, true);
-	strictEqual(pickedDir, realpathSync(discovered));
+	const run = (
+		pick: (labels: string[], headings: string[][]) => string,
+		extra: Partial<{ text: (opts: TextPromptOptions) => Promise<TextResult>; chdir: (dir: string) => void }> = {},
+	) => {
+		let dir: string | null = null;
+		const headings: string[][] = [];
+		return confirmStartupWorkspace(fakeHome, {
+			afterSetup: true,
+			home: fakeHome,
+			canSelect: () => true,
+			select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+				headings.push(typeof options.heading === "string" ? [options.heading] : [...(options.heading ?? [])]);
+				const labels = options.choices.map((c) => c.label);
+				const target = pick(labels, headings);
+				const match = options.choices.find((c) => c.label.includes(target));
+				ok(match, `expected ${target} in ${JSON.stringify(labels)}`);
+				return { kind: "selected", value: match.value };
+			},
+			chdir:
+				extra.chdir ??
+				((d) => {
+					dir = d;
+				}),
+			...(extra.text ? { text: extra.text } : {}),
+		}).then((accepted) => ({ accepted, dir, headings }));
+	};
 
-	// 2. Entering an existing path rejects home itself, then accepts a valid folder and chdirs to it.
-	let enteredDir: string | null = null;
-	const okEntered = await confirmStartupWorkspace(fakeHome, {
-		afterSetup: true,
-		home: fakeHome,
-		canSelect: () => true,
-		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
-			const choice = options.choices.find((c) => c.label.includes("Enter an existing"));
-			ok(choice);
-			return { kind: "selected", value: choice.value };
-		},
-		text: async (options: TextPromptOptions): Promise<TextResult> => {
-			ok(options.validate?.("~") !== null, "home itself must be rejected");
-			strictEqual(options.validate?.("~/other-repo"), null);
+	const picked = await run(() => "~/projects/alpha");
+	strictEqual(picked.accepted, true);
+	strictEqual(picked.dir, realpathSync(discovered));
+
+	const entered = await run(() => "Enter an existing", {
+		text: async (opts) => {
+			ok(opts.validate?.("~") !== null, "home itself must be rejected");
+			strictEqual(opts.validate?.("~/other-repo"), null);
 			return { kind: "value", value: "~/other-repo" };
 		},
-		chdir: (dir) => {
-			enteredDir = dir;
-		},
 	});
-	strictEqual(okEntered, true);
-	strictEqual(enteredDir, realpathSync(manual));
+	strictEqual(entered.accepted, true);
+	strictEqual(entered.dir, realpathSync(manual));
 
-	// 3. Creating a new project folder makes it on disk, rejects system paths, and chdirs into it.
-	let createdDir: string | null = null;
 	const expectedCreated = path.join(fakeHome, "projects", "fresh-app");
-	const okCreated = await confirmStartupWorkspace(fakeHome, {
-		afterSetup: true,
-		home: fakeHome,
-		canSelect: () => true,
-		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
-			const choice = options.choices.find((c) => c.label.includes("Create a new"));
-			ok(choice);
-			return { kind: "selected", value: choice.value };
-		},
-		text: async (options: TextPromptOptions): Promise<TextResult> => {
-			ok(options.validate?.("/etc/pancode-nope") !== null, "system folder must be rejected");
-			strictEqual(options.validate?.("~/projects/fresh-app"), null);
+	const created = await run(() => "Create a new", {
+		text: async (opts) => {
+			ok(opts.validate?.("/etc/pancode-nope") !== null, "system folder must be rejected");
+			strictEqual(opts.validate?.("~/projects/fresh-app"), null);
 			return { kind: "value", value: "~/projects/fresh-app" };
 		},
-		chdir: (dir) => {
-			createdDir = dir;
-		},
 	});
-	strictEqual(okCreated, true);
+	strictEqual(created.accepted, true);
 	strictEqual(existsSync(expectedCreated), true);
-	strictEqual(createdDir, realpathSync(expectedCreated));
+	strictEqual(created.dir, realpathSync(expectedCreated));
 
-	// 4. Choosing Exit for now returns false without changing cwd.
-	let exitChdir = false;
-	const exited = await confirmStartupWorkspace(fakeHome, {
-		afterSetup: true,
-		home: fakeHome,
-		canSelect: () => true,
-		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
-			const choice = options.choices.find((c) => c.label === "Exit for now");
-			ok(choice);
-			return { kind: "selected", value: choice.value };
-		},
-		chdir: () => {
-			exitChdir = true;
-		},
-	});
-	strictEqual(exited, false);
-	strictEqual(exitChdir, false);
+	const exited = await run(() => "Exit for now");
+	strictEqual(exited.accepted, false);
+	strictEqual(exited.dir, null);
 
-	// 5. A chdir error returns to the picker with the error message instead of crashing setup.
-	const headings: string[][] = [];
-	let attempts = 0;
-	const recovered = await confirmStartupWorkspace(fakeHome, {
-		afterSetup: true,
-		home: fakeHome,
-		canSelect: () => true,
-		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
-			headings.push(typeof options.heading === "string" ? [options.heading] : [...(options.heading ?? [])]);
-			attempts += 1;
-			const choice = options.choices.find((c) =>
-				attempts === 1 ? c.label === "~/projects/alpha" : c.label === "Exit for now",
-			);
-			ok(choice);
-			return { kind: "selected", value: choice.value };
-		},
+	const recovered = await run((_, headings) => (headings.length === 1 ? "~/projects/alpha" : "Exit for now"), {
 		chdir: () => {
 			throw new Error("EACCES: permission denied");
 		},
 	});
-	strictEqual(recovered, false);
-	strictEqual(attempts, 2);
-	ok(
-		headings[1]?.some((line) => line.includes("EACCES: permission denied")),
-		JSON.stringify(headings[1]),
-	);
+	strictEqual(recovered.accepted, false);
+	strictEqual(recovered.headings.length, 2);
+	ok(recovered.headings[1]?.some((line) => line.includes("EACCES: permission denied")));
 });
