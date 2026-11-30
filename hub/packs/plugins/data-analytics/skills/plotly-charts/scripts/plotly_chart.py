@@ -235,6 +235,20 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         else:
             table = groups[val_col].agg(agg).reset_index(name=val_col)
             source_total = float(df[val_col].sum()) if agg == "sum" else None
+    else:
+        if args.chart == "scatter" and not measure_name:
+            raise SystemExit("--y or --y-product is required for scatter charts.")
+        cols = [args.x_col] if args.chart == "hist" else [args.x_col, measure_name]
+        if args.group_by:
+            if args.group_by not in df.columns:
+                raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
+            table = df.groupby(args.group_by, dropna=False)[cols].agg(agg if agg != "none" else "sum").reset_index()
+        else:
+            table = df[cols].copy()
+        for col in cols:
+            table[col] = pd.to_numeric(table[col], errors="coerce")
+        table = table.dropna(subset=cols).reset_index(drop=True)
+        source_total = plotted_total = float(len(table))
 
     if args.chart == "bar":
         table[args.x_col] = table[args.x_col].fillna("(Missing)").astype(str)
@@ -275,17 +289,6 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         extremes = _extremes(table, x_key, val_col, "x")
 
     elif args.chart == "hist":
-        if args.group_by:
-            if args.group_by not in df.columns:
-                raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
-            hist_agg = agg if agg != "none" else "sum"
-            table = df.groupby(args.group_by, dropna=False)[args.x_col].agg(hist_agg).reset_index(name=args.x_col)
-        else:
-            table = df[[args.x_col]].copy()
-        table[args.x_col] = pd.to_numeric(table[args.x_col], errors="coerce").dropna()
-        table = table.dropna(subset=[args.x_col]).reset_index(drop=True)
-        source_total = float(len(table))
-        plotted_total = float(len(table))
         title = args.title or f"Distribution of {args.x_col}"
         fig = px.histogram(
             table,
@@ -301,20 +304,6 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         }
 
     else:  # scatter
-        if not measure_name:
-            raise SystemExit("--y or --y-product is required for scatter charts.")
-        if args.group_by:
-            if args.group_by not in df.columns:
-                raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
-            scat_agg = agg if agg != "none" else "sum"
-            table = df.groupby(args.group_by, dropna=False)[[args.x_col, measure_name]].agg(scat_agg).reset_index()
-        else:
-            table = df[[args.x_col, measure_name]].copy()
-        table[args.x_col] = pd.to_numeric(table[args.x_col], errors="coerce")
-        table[measure_name] = pd.to_numeric(table[measure_name], errors="coerce")
-        table = table.dropna(subset=[args.x_col, measure_name]).reset_index(drop=True)
-        source_total = float(len(table))
-        plotted_total = float(len(table))
         title = args.title or f"{measure_name} vs {args.x_col}"
         fig = px.scatter(
             table,
