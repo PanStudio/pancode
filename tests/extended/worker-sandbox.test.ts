@@ -210,6 +210,10 @@ test("every role holds code_nav whatever its recipe lists; a runtime without it 
 	});
 	assert.deepEqual(foreign.tools.direct, [ToolNames.Read]);
 	assert.deepEqual(foreign.withheld, []);
+	// Worker-excluded orchestrator tools such as vision never enter the envelope (matches createWorkerToolRegistry).
+	const withVision = envelopeOf([ToolNames.Read, ToolNames.Vision], { role: "explorer", capabilityClass: "read-only" });
+	assert.ok(!withVision.tools.gateway.includes(ToolNames.Vision));
+	assert.ok(!withVision.tools.direct.includes(ToolNames.Vision));
 });
 
 test("under bwrap a worker command writes only its writable root and cannot reach the network", async (t) => {
@@ -258,6 +262,16 @@ test("under bwrap a worker command writes only its writable root and cannot reac
 
 	const isolated = composeWorkerSandboxInvocation(policy(false), command, root, availability, []);
 	assert.ok(isolated !== null);
+	// Tool caches point inside bwrap's private /tmp so uv run and matplotlib never hit EROFS on ~/.cache or ~/.config.
+	for (const [key, value] of [
+		["UV_CACHE_DIR", "/tmp/uv-cache"],
+		["MPLCONFIGDIR", "/tmp/matplotlib"],
+		["XDG_CACHE_HOME", "/tmp/cache"],
+	]) {
+		const idx = isolated.args.findIndex((arg, i) => arg === "--setenv" && isolated.args[i + 1] === key);
+		assert.ok(idx >= 0, `expected --setenv ${key}`);
+		assert.equal(isolated.args[idx + 2], value);
+	}
 	const result = await run(isolated.file, isolated.args);
 	assert.equal(result.code, 0, result.output);
 	assert.match(result.output, /wrote-inside/u);

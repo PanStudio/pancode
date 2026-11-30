@@ -99,13 +99,13 @@ test("collector: a turn's figures name the script or notebook cell that made the
 		now: () => clock,
 		onStored: (sessionId) => stored.push(sessionId),
 	});
-	const tool = (toolName: string, toolArgs: Record<string, unknown>, actionClass = "execute") =>
+	const tool = (toolName: string, toolArgs: Record<string, unknown>, actionClass = "execute", userTurnId = "u1") =>
 		registration.evaluate({
 			hook: "after_tool",
 			sessionId: "s1",
 			toolName,
 			toolArgs,
-			metadata: { resultKind: "ok", actionClass, userTurnId: "u1" },
+			metadata: { resultKind: "ok", actionClass, userTurnId },
 		});
 
 	// The TUI's first turn starts before its session exists; the session's first hook adopts the running turn.
@@ -158,6 +158,10 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	});
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u1" } });
 	registration.evaluate({ hook: "turn_start", sessionId: "s1", metadata: { userTurnId: "u2" } });
+	writeFileSync(join(workspace, "dispatched.png"), "png");
+	utimesSync(join(workspace, "dispatched.png"), at(7000), at(7000));
+	clock = base + 8000;
+	tool("dispatch", { agent: "data-analyst", task: "plot" }, "dispatch", "u2");
 	registration.evaluate({ hook: "turn_end", sessionId: "s1", metadata: { userTurnId: "u2" } });
 	await registration.whenIdle();
 
@@ -165,6 +169,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	strictEqual(facts.turns, 2);
 	const byPath = new Map(facts.figures.map((figure) => [figure.path, figure]));
 	strictEqual(byPath.get("figure.png")?.madeBy, "scripts/plot.py");
+	strictEqual(byPath.get("dispatched.png")?.turn, 2);
 	deepStrictEqual(byPath.get("lab.ipynb")?.cell, { number: 2, id: "chart", output: 1, mimeType: "image/png" });
 	strictEqual(byPath.get("lab.ipynb")?.madeBy, "lab.ipynb");
 	deepStrictEqual(

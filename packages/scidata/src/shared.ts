@@ -341,7 +341,34 @@ export const SENTINEL_TOKENS: ReadonlySet<string> = new Set(["NA", "N/A", "NaN",
 const INTEGER_PATTERN = /^[+-]?\d+$/u;
 const FLOAT_PATTERN = /^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/u;
 const BOOLEAN_PATTERN = /^(?:true|false)$/iu;
-const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/u;
+const DATE_PATTERN =
+	/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):?(\d{2}))?)?$/u;
+
+const MONTH_DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+function isValidIsoDate(text: string): boolean {
+	const match = DATE_PATTERN.exec(text);
+	if (match === null) return false;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	if (month < 1 || month > 12) return false;
+	const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+	const maxDay = month === 2 && leap ? 29 : (MONTH_DAYS[month] ?? 0);
+	if (day < 1 || day > maxDay) return false;
+	if (match[4] !== undefined) {
+		const hour = Number(match[4]);
+		const minute = Number(match[5]);
+		const second = match[6] === undefined ? 0 : Number(match[6]);
+		if (hour > 23 || minute > 59 || second > 59) return false;
+		if (match[8] !== undefined) {
+			const tzHour = Number(match[8]);
+			const tzMinute = Number(match[9]);
+			if (tzHour > 23 || tzMinute > 59) return false;
+		}
+	}
+	return true;
+}
 
 /** Classify one CSV cell by its source text. Whitespace is content: " " is a string, "" is empty. */
 export function classifyCell(text: string): CellClass {
@@ -350,7 +377,7 @@ export function classifyCell(text: string): CellClass {
 	if (INTEGER_PATTERN.test(text)) return "integer";
 	if (FLOAT_PATTERN.test(text)) return "float";
 	if (BOOLEAN_PATTERN.test(text)) return "boolean";
-	if (DATE_PATTERN.test(text)) return "date";
+	if (isValidIsoDate(text)) return "date";
 	return "string";
 }
 

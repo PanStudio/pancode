@@ -32,6 +32,7 @@ import {
 } from "../../core/tool-names.js";
 import { directSurfaceNames, withGatewayForCapabilities } from "../../core/tool-surface.js";
 import { type WorkerStaticHeadInput, workerEnvelopeDigest, workerStaticHead } from "../../lib/worker-wire/protocol.js";
+import { isWorkerSurfaceExcludedTool } from "../../tools/policy.js";
 import { applyToolProfile, type ToolProfileName } from "../../tools/profiles.js";
 import type { AgentCapabilityClass } from "../agents/spec.js";
 import { roleExcludes, roleHeldTools, roleRemedy, toolActionClass } from "../safety/index.js";
@@ -262,8 +263,8 @@ export function resolveWorkerEnvelope(input: EnvelopeInput): WorkerEnvelope {
 	const unconfined = rooted && input.write.mode === "roots" && !commandsBounded;
 	const names: ToolName[] = [];
 	for (const tool of profiled as Set<ToolName>) {
-		// Never a worker capability: no worker runtime mediates them, and a solo run has no board.
-		if (tool === ToolNames.AskUser || tool === ToolNames.Consult) continue;
+		// Never a worker capability: no worker runtime registers them, and a solo run has no board.
+		if (isWorkerSurfaceExcludedTool(tool)) continue;
 		if (tool === ToolNames.Ledger && !input.ledger) continue;
 		// A held tool is the host's addition, so a ceiling that excludes it drops it; the recipe's own tools are refused.
 		if (unasked(tool) && !input.delegates(tool)) continue;
