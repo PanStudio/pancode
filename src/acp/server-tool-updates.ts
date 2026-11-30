@@ -1093,16 +1093,22 @@ export function handleChatEvent(
 		if (reason.length > 0 && active.admissionReason === undefined) active.admissionReason = admissionReason(reason);
 		// An admission notice is the evidence that PanCode refused to start the turn:
 		// the prompt fails with its reason code, and its text names the settings
-		// path, which stays off the wire. Every other transcript notice is projected.
+		// path, which stays off the wire. Transcript notices and post-turn guidance
+		// tips are projected; other footer notices stay terminal-local.
+		const guidanceFooter =
+			event.surface === "footer" &&
+			event.level === "info" &&
+			typeof event.key === "string" &&
+			event.key.startsWith("guidance.");
 		if (
 			(reason.length === 0 || ACP_VISIBLE_ADMISSION_REASONS.has(reason)) &&
-			event.surface === "transcript" &&
+			(event.surface === "transcript" || guidanceFooter) &&
 			typeof event.text === "string" &&
 			event.text.length > 0
 		) {
-			// A host information line crosses the way startup notices do, so a client that ignores `_meta` shows a reply
-			// carrying only the model's text.
-			if (isHostInfoNotice(event.level, event.key)) {
+			// A host information line or guidance tip crosses the way startup notices do, so a client that ignores `_meta`
+			// shows a reply carrying only the model's text.
+			if (guidanceFooter || isHostInfoNotice(event.level, event.key)) {
 				const notice = { level: "info", text: safeStoredString(event.text, ACP_MAX_CHUNK_BYTES) };
 				sendUpdate(transport, sessionId, active, {
 					sessionUpdate: "session_info_update",
