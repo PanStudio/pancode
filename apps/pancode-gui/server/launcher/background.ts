@@ -33,11 +33,13 @@ import {
 	assertMacosAppRemovable,
 	defaultMacosApplicationsDir,
 	installMacosApp,
+	MACOS_APP_NAME,
 	macosAppStatus,
 	uninstallMacosApp,
 } from "./macos-app.js";
 import { DEFAULT_GUI_PORT } from "./ports.js";
 import {
+	assertWindowsLauncherInstallable,
 	assertWindowsLauncherRemovable,
 	installWindowsLauncher,
 	type RunWindowsPowerShell,
@@ -319,6 +321,8 @@ export async function installBackground(
 	}
 	const desktopConfig = state.status === "installed" ? state.config : config;
 	let hasLinuxDesktop = false;
+	const winFolders: WindowsFolders | undefined =
+		platform === "win32" ? (options.windowsFolders ?? [config.desktopPrefix, "", ""]) : options.windowsFolders;
 	if (platform === "linux") {
 		const desktop = await launcherStatus(config.desktopPrefix, "linux");
 		hasLinuxDesktop = desktop.status === "absent" ? false : await desktopOwned(desktopConfig, directory, platform);
@@ -328,8 +332,13 @@ export async function installBackground(
 			throw new Error(
 				`The PanCode application at ${app.appPath} cannot be verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
 			);
-	} else if (platform === "win32") {
-		await assertWindowsLauncherRemovable(directory);
+		const targetApp = join(config.desktopPrefix, MACOS_APP_NAME);
+		if (app.status === "installed" && app.appPath !== targetApp)
+			throw new Error(
+				`PanCode.app is already installed at ${app.appPath}. Uninstall it before moving it to ${targetApp}.`,
+			);
+	} else if (platform === "win32" && options.windowsLauncher !== false) {
+		await assertWindowsLauncherInstallable(directory, winFolders);
 	}
 	if (launchMoved && hasLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
@@ -349,7 +358,7 @@ export async function installBackground(
 		await installWindowsLauncher(
 			directory,
 			{ ...config.launch, background: directory },
-			options.windowsFolders,
+			winFolders,
 			"win32",
 			options.runWindowsPowerShell,
 		);

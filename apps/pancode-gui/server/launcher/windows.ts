@@ -282,6 +282,35 @@ export async function windowsLauncherStatus(
 	return changed || gone ? "modified" : "installed";
 }
 
+function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Manifest | null, env: NodeJS.ProcessEnv) {
+	const home = env.USERPROFILE || env.HOME || homedir();
+	const programs =
+		folders?.[0] ||
+		(existing?.mode === "win32" ? dirname(existing.menuPath) : undefined) ||
+		join(env.APPDATA || join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
+	const local = folders?.[2] || env.LOCALAPPDATA || join(home, "AppData", "Local");
+	return { programs, local };
+}
+
+/** Checked before native Windows background install mutates the service or task. */
+export async function assertWindowsLauncherInstallable(
+	directory: string,
+	folders?: WindowsFolders,
+	env: NodeJS.ProcessEnv = process.env,
+) {
+	const existing = await readManifest(directory);
+	if (existing) {
+		if ((await inspect(existing.files)).changed)
+			throw new Error(
+				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
+			);
+		return;
+	}
+	const { programs } = nativeWindowsFolders(folders, null, env);
+	if ((await bytes(join(programs, menuName))) !== null)
+		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+}
+
 async function installNativeWindowsLauncher(
 	directory: string,
 	launch: LaunchPaths,
@@ -297,11 +326,7 @@ async function installNativeWindowsLauncher(
 				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
 			);
 	}
-	const home = env.USERPROFILE || env.HOME || homedir();
-	const programs =
-		folders?.[0] ||
-		join(env.APPDATA || join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
-	const local = folders?.[2] || env.LOCALAPPDATA || join(home, "AppData", "Local");
+	const { programs, local } = nativeWindowsFolders(folders, existing, env);
 	const menu = join(programs, menuName);
 	await makeDirectory(dirname(menu));
 	if (!existing && (await bytes(menu)) !== null)
@@ -309,7 +334,10 @@ async function installNativeWindowsLauncher(
 	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
 	const icoBytes = icoFromPng(await readFile(launch.icon));
 	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
-	const appDirectory = join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
+	const appDirectory =
+		existing?.mode === "win32" && !folders?.[2]
+			? existing.appDirectory
+			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
 	const icon = join(appDirectory, iconName);
 	await makeDirectory(appDirectory);
 	await publish(icon, icoBytes);

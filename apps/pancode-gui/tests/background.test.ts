@@ -692,6 +692,21 @@ test("Windows background lifecycle creates Start Menu entry and scheduled task, 
 	};
 	const ready = async () => ({ pancode: "0.9.5", idle: true });
 	const folders = [programs, "", local] as const;
+	// A foreign PanCode.lnk must reject before any task is registered or config published.
+	await mkdir(programs, { recursive: true });
+	const shortcut = join(programs, "PanCode.lnk");
+	await writeFile(shortcut, "foreign-shortcut");
+	await assert.rejects(
+		installBackground(directory, config, control, ready, {
+			platform: "win32",
+			windowsFolders: folders,
+			runWindowsPowerShell: runPs,
+		}),
+		/already exists/,
+	);
+	assert.equal(registered, false);
+	await assert.rejects(stat(files.manifest), { code: "ENOENT" });
+	await rm(shortcut);
 	const installed = await installBackground(directory, config, control, ready, {
 		platform: "win32",
 		windowsFolders: folders,
@@ -699,11 +714,24 @@ test("Windows background lifecycle creates Start Menu entry and scheduled task, 
 	});
 	assert.equal(installed.status, "installed");
 	assert.match(installed.unit, /^pancode-gui-[a-f0-9]{12}$/);
-	const shortcut = join(programs, "PanCode.lnk");
 	const written = JSON.parse(await readFile(shortcut, "utf8")) as { target: string; args: string; icon: string };
 	assert.ok(written.target.endsWith("conhost.exe"));
 	assert.ok(written.args.includes("background open --directory"));
 	assert.equal((await backgroundStatus(directory, control, ready, "win32")).desktop, "installed");
+	// Upgrade refresh without windowsFolders keeps the installed Start Menu and LocalAppData locations.
+	const upgradedEntry = join(root, "upgraded-server.js");
+	await writeFile(upgradedEntry, "export {};\n");
+	const restarted = await restartBackgroundIfIdle(
+		directory,
+		control,
+		ready,
+		ready,
+		{ node: process.execPath, entry: upgradedEntry, icon },
+		"win32",
+		runPs,
+	);
+	assert.equal(restarted.status, "restarted");
+	assert.ok(JSON.parse(await readFile(shortcut, "utf8")).args.includes(upgradedEntry));
 	assert.equal((await uninstallBackground(directory, control, "win32", runPs)).status, "absent");
 	await assert.rejects(stat(shortcut), { code: "ENOENT" });
 	await assert.rejects(stat(directory), { code: "ENOENT" });

@@ -111,9 +111,11 @@ test("macOS launcher creates a hash-verified PanCode.app bundle and execs the in
 	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
 	await assert.rejects(readFile(join(installed.entry, "Contents/Info.plist")), { code: "ENOENT" });
 	await assert.rejects(readFile(installed.manifest), { code: "ENOENT" });
-	// Reinstall after uninstall succeeds cleanly.
+	// Reinstall after uninstall succeeds cleanly; a foreign PanCode.app without manifest is refused.
 	assert.equal((await installLauncher(appsDir, paths, "darwin", stateDir)).status, "installed");
 	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
+	await mkdir(installed.entry, { recursive: true });
+	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
 });
 
 test("a symlink at the desktop entry is named with its next step and neither followed nor removed", async (t) => {

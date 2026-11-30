@@ -180,6 +180,8 @@ export async function uninstallLauncher(
 ) {
 	if (platform === "darwin") {
 		const dir = manifestDir ?? defaultMacosManifestDir();
+		const state = await launcherStatus(prefix, platform, dir);
+		if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
 		await uninstallMacosApp(dir);
 		return launcherStatus(prefix, platform, dir);
 	}
