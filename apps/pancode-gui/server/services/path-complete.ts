@@ -20,6 +20,7 @@ export interface PathHost {
 }
 
 const PATH_MATCH_LIMIT = 50;
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function detectPathHost(
 	env: NodeJS.ProcessEnv = process.env,
@@ -216,7 +217,7 @@ export async function completePath(
 		)
 	)
 		.filter((name): name is string => name !== null && join(parentPath, name).length <= 4096)
-		.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }) || (a < b ? -1 : 1));
+		.sort((a, b) => COLLATOR.compare(a, b) || (a < b ? -1 : 1));
 	const shown = names.slice(0, PATH_MATCH_LIMIT);
 	const matches = shown.map((name) => ({
 		name,
@@ -268,21 +269,16 @@ export async function completeWorkspaceFile(
 		// A folder that is not there yet is an ordinary state while typing.
 		return none;
 	}
-	const rank = (name: string) => (name.toLowerCase().startsWith(partial) ? 0 : 1);
-	const rows = entries
-		.filter((entry) => {
-			const name = entry.name.toLowerCase();
-			if (!name.includes(partial)) return false;
-			if (HEAVY_DIRECTORIES.has(entry.name)) return partial !== "" && name.startsWith(partial);
-			return partial.startsWith(".") || !entry.name.startsWith(".");
-		})
-		.map((entry) => ({ name: entry.name, directory: entry.isDirectory() }))
-		.sort(
-			(a, b) =>
-				rank(a.name) - rank(b.name) ||
-				Number(b.directory) - Number(a.directory) ||
-				a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
-		);
+	const rows: Array<{ name: string; directory: boolean; rank: number }> = [];
+	for (const entry of entries) {
+		const name = entry.name.toLowerCase();
+		if (!name.includes(partial)) continue;
+		if (HEAVY_DIRECTORIES.has(entry.name)) {
+			if (partial === "" || !name.startsWith(partial)) continue;
+		} else if (!partial.startsWith(".") && entry.name.startsWith(".")) continue;
+		rows.push({ name: entry.name, directory: entry.isDirectory(), rank: name.startsWith(partial) ? 0 : 1 });
+	}
+	rows.sort((a, b) => a.rank - b.rank || Number(b.directory) - Number(a.directory) || COLLATOR.compare(a.name, b.name));
 	const prefix = segments.length === 0 ? "" : `${segments.join("/")}/`;
 	return {
 		matches: rows.slice(0, PATH_MATCH_LIMIT).map((row) => ({
