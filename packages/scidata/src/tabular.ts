@@ -1447,7 +1447,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 			const name = aggregates[index]?.name as string;
 			if (acc.estimated) estimated.add(name);
 			if (includeTotals && acc.missing > 0) missing.set(name, (missing.get(name) ?? 0) + acc.missing);
-			if (acc.skipped > 0) skipped.set(name, (skipped.get(name) ?? 0) + acc.skipped);
+			if (includeTotals && acc.skipped > 0) skipped.set(name, (skipped.get(name) ?? 0) + acc.skipped);
 		});
 	note(total, true);
 	const head: Record<string, unknown> = {
@@ -1483,8 +1483,14 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 		note(group.accumulators, false);
 	}
 	ordered.sort((a, b) => {
-		const order = compareCells(a.values?.[orderAt] ?? null, b.values?.[orderAt] ?? null);
-		if (order !== 0) return descending ? -order : order;
+		const left = a.values?.[orderAt] ?? null;
+		const right = b.values?.[orderAt] ?? null;
+		if (left === null || right === null) {
+			if (left !== right) return left === null ? 1 : -1;
+		} else {
+			const order = compareCells(left, right);
+			if (order !== 0) return descending ? -order : order;
+		}
 		for (let index = 0; index < keySlots.length; index += 1) {
 			const tie = compareCells(a.keys[index] ?? null, b.keys[index] ?? null);
 			if (tie !== 0) return tie;

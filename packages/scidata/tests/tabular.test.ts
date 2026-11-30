@@ -491,3 +491,27 @@ it("limits rows read and marks partial when max_bytes stops a single-row-group P
 	ok((cut.rowsScanned as number) > 0 && (cut.rowsScanned as number) < totalRows);
 	ok(maxBatch <= 32_768, `maxBatch ${maxBatch}`);
 });
+
+it("sorts null group aggregates last in both directions and counts skipped non-numeric cells once", async () => {
+	const src = table(
+		["g", "v"],
+		[
+			["a", "5"],
+			["b", "x"],
+			["c", "9"],
+		],
+	);
+	const desc = await tabularStats(src, { groupBy: ["g"], aggregates: ["mean:v"], orderBy: "-mean:v" });
+	deepStrictEqual(desc.rows, [
+		["c", 9],
+		["a", 5],
+		["b", null],
+	]);
+	deepStrictEqual(desc.notes, ["mean:v skipped 1 non-numeric cells"]);
+	const asc = await tabularStats(src, { groupBy: ["g"], aggregates: ["mean:v"], orderBy: "mean:v" });
+	deepStrictEqual(asc.rows, [
+		["a", 5],
+		["c", 9],
+		["b", null],
+	]);
+});
