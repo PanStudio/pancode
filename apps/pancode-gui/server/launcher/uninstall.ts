@@ -42,22 +42,21 @@ export async function prepareGuiUninstall(
 	const defaultDir = join(options.stateDir, "gui/background");
 	const directories = new Set([defaultDir]);
 	const foreign: WebUninstallPlan["foreign"] = [];
-	let ownedLinuxDesktop: { entry: string } | null = null;
-	let ownedStandaloneMacos: { dir: string; appPath: string } | null = null;
+	const unverifiedDesktop =
+		"Desktop launcher ownership could not be verified; uninstall stopped before removing PanCode state.";
+	let ownedLinuxDesktop: string | null = null;
+	let ownedMacosApp: string | null = null;
 
 	if (platform === "linux" && !options.backgroundOnly) {
 		const desktop = await launcherStatus(options.desktopPrefix, "linux");
-		if (desktop.status === "conflict")
-			throw new Error(
-				"Desktop launcher ownership could not be verified; uninstall stopped before removing PanCode state.",
-			);
+		if (desktop.status === "conflict") throw new Error(unverifiedDesktop);
 		if (desktop.status !== "absent") {
 			// launcherStatus has checked the digest and regenerated the entry from this manifest.
 			const manifest = JSON.parse((await contents(desktop.manifest)) ?? "null");
-			const owned = await entryOwnedByPackage(manifest.launch.entry, options.packageRoot);
-			if (!owned) foreign.push({ label: "Desktop launcher", path: desktop.entry });
+			if (!(await entryOwnedByPackage(manifest.launch.entry, options.packageRoot)))
+				foreign.push({ label: "Desktop launcher", path: desktop.entry });
 			else {
-				ownedLinuxDesktop = { entry: desktop.entry };
+				ownedLinuxDesktop = desktop.entry;
 				if (manifest.launch.background) directories.add(manifest.launch.background);
 			}
 		}
@@ -73,17 +72,13 @@ export async function prepareGuiUninstall(
 		// macOS stores macos-app.json inside state/gui/background, so a state reset must remove
 		// an owned standalone PanCode.app (or refuse a foreign one) rather than deleting its manifest and orphaning it.
 		const app = await macosAppStatus(defaultDir, options.backgroundOnly ? null : options.desktopPrefix, "darwin");
-		if (app.status === "conflict")
-			throw new Error(
-				"Desktop launcher ownership could not be verified; uninstall stopped before removing PanCode state.",
-			);
+		if (app.status === "conflict") throw new Error(unverifiedDesktop);
 		if (app.status === "installed") {
-			const owned = await entryOwnedByPackage(app.entry, options.packageRoot);
-			if (!owned) {
+			if (!(await entryOwnedByPackage(app.entry, options.packageRoot))) {
 				if (options.backgroundOnly)
 					throw new Error("Desktop launcher belongs to another installation; PanCode state was left unchanged.");
 				foreign.push({ label: "Desktop launcher", path: app.appPath });
-			} else ownedStandaloneMacos = { dir: defaultDir, appPath: app.appPath };
+			} else ownedMacosApp = app.appPath;
 		}
 	}
 
@@ -92,8 +87,8 @@ export async function prepareGuiUninstall(
 			{ label: "Background service", path: plan.path },
 			...(plan.desktopPath ? [{ label: "Desktop launcher", path: plan.desktopPath }] : []),
 		]),
-		...(ownedLinuxDesktop ? [{ label: "Desktop launcher", path: ownedLinuxDesktop.entry }] : []),
-		...(ownedStandaloneMacos ? [{ label: "Desktop launcher", path: ownedStandaloneMacos.appPath }] : []),
+		...(ownedLinuxDesktop ? [{ label: "Desktop launcher", path: ownedLinuxDesktop }] : []),
+		...(ownedMacosApp ? [{ label: "Desktop launcher", path: ownedMacosApp }] : []),
 	];
 	return {
 		items,
@@ -105,7 +100,7 @@ export async function prepareGuiUninstall(
 				throw new Error("Web installation changed during confirmation; run uninstall again.");
 			for (const plan of backgrounds) await plan.remove();
 			if (ownedLinuxDesktop) await uninstallLauncher(options.desktopPrefix, "linux");
-			if (ownedStandaloneMacos) await uninstallMacosApp(ownedStandaloneMacos.dir);
+			if (ownedMacosApp) await uninstallMacosApp(defaultDir);
 		},
 	};
 }
