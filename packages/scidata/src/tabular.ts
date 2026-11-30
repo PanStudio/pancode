@@ -1493,16 +1493,21 @@ export async function tabularSelect(
 			return true;
 		},
 	);
-	// The pass counts the row that proved there is more; the window does not.
-	const fields = passFields(
-		{ ...outcome, rowsMatched: hasMore ? outcome.rowsMatched - 1 : outcome.rowsMatched },
-		limitsFor(options).maxBytes,
-	);
+	const stoppedEarly = hasMore || outcome.end.stoppedBy !== null;
+	const fields = passFields(outcome, limitsFor(options).maxBytes);
 	let shown = rows.length;
 	const build = (): Record<string, unknown> => {
-		const more = hasMore || shown < rows.length || outcome.end.stoppedBy !== null;
+		const byteCut = shown < rows.length;
+		const more = stoppedEarly || byteCut;
 		return {
 			...fields,
+			complete: !stoppedEarly,
+			view: {
+				exact: !stoppedEarly && !byteCut,
+				sampled: stoppedEarly,
+				converted: false,
+			} satisfies DataViewFlags,
+			rowsMatched: stoppedEarly ? null : outcome.rowsMatched,
 			where: plan.whereEcho(),
 			header: projection.map((slot) => plan.slotNames[slot]),
 			offset,
@@ -1513,9 +1518,12 @@ export async function tabularSelect(
 			rows: rows.slice(0, shown),
 			...(plan.dateFormats() !== undefined ? { dateFormats: plan.dateFormats() } : {}),
 			notes: [
-				...(shown < rows.length
-					? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`]
+				...(hasMore && outcome.end.stoppedBy === null
+					? [
+							`stopped early after ${shown} matching row(s) (limit ${limit}); rowsMatched is null — use op=stats with aggregates ["count"] for the exact match count`,
+						]
 					: []),
+				...(byteCut ? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`] : []),
 				...plan.dateNotes(),
 				...outcome.end.notes,
 			],

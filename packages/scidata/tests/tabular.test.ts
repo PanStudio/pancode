@@ -3,7 +3,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { it } from "node:test";
 import { type ParquetLibrary, statsParquet } from "../src/parquet.js";
-import { GROUP_CAP, type TabularSource, tabularStats, textCell } from "../src/tabular.js";
+import { GROUP_CAP, type TabularSource, tabularSelect, tabularStats, textCell } from "../src/tabular.js";
 
 /** A table held in memory, its cells classified as CSV text is. */
 function table(header: string[], data: string[][]): TabularSource {
@@ -225,4 +225,19 @@ it("date filters parse valid dates alongside stray text with a note and refuse u
 		tabularStats(yy, { where: { when: { gte: "2011-01-01" } }, aggregates: ["count"] }),
 		/two-digit-year|date_format/u,
 	);
+});
+
+it("tabularSelect that stops early at limit marks complete false, exact false and rowsMatched null", async () => {
+	const data = Array.from({ length: 20 }, (_, index) => [`row-${index}`, String(index < 12 ? -1 : 1)]);
+	const early = await tabularSelect(table(["id", "qty"], data), { where: { qty: { lt: 0 } }, limit: 5 });
+	strictEqual(early.complete, false);
+	deepStrictEqual(early.view, { exact: false, sampled: true, converted: false });
+	strictEqual(early.rowsMatched, null);
+	strictEqual(early.hasMore, true);
+	strictEqual(early.returned, 5);
+	const full = await tabularSelect(table(["id", "qty"], data), { where: { qty: { lt: 0 } }, limit: 20 });
+	strictEqual(full.complete, true);
+	deepStrictEqual(full.view, { exact: true, sampled: false, converted: false });
+	strictEqual(full.rowsMatched, 12);
+	strictEqual(full.hasMore, false);
 });
