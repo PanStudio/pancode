@@ -90,9 +90,15 @@ interface ZipEntry extends ArchiveEntry {
 }
 
 async function readAt(handle: FileHandle, position: number, length: number): Promise<Buffer> {
+	if (position < 0 || length <= 0) return Buffer.alloc(0);
 	const buffer = Buffer.alloc(length);
-	const { bytesRead } = await handle.read(buffer, 0, length, position);
-	return buffer.subarray(0, bytesRead);
+	let filled = 0;
+	while (filled < length) {
+		const { bytesRead } = await handle.read(buffer, filled, length - filled, position + filled);
+		if (bytesRead === 0) break;
+		filled += bytesRead;
+	}
+	return buffer.subarray(0, filled);
 }
 
 async function zipDirectory(
@@ -114,7 +120,11 @@ async function zipDirectory(
 	let cdOffset = tail.readUInt32LE(eocd + 16);
 	if ((total === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) && eocd >= 20) {
 		if (tail.readUInt32LE(eocd - 20) === 0x07064b50) {
-			const record = await readAt(handle, Number(tail.readBigUInt64LE(eocd - 12)), 56);
+			const recordOffset = Number(tail.readBigUInt64LE(eocd - 12));
+			if (!Number.isSafeInteger(recordOffset) || recordOffset < 0 || recordOffset + 56 > size) {
+				return { error: "zip64 end-of-central-directory offset is out of range; the archive is corrupt" };
+			}
+			const record = await readAt(handle, recordOffset, 56);
 			if (record.length === 56 && record.readUInt32LE(0) === 0x06064b50) {
 				total = Number(record.readBigUInt64LE(32));
 				cdSize = Number(record.readBigUInt64LE(40));
@@ -125,6 +135,9 @@ async function zipDirectory(
 	if (cdSize > ZIP_CENTRAL_DIRECTORY_MAX_BYTES) {
 		return { error: `zip central directory is ${formatSize(cdSize)}; use run_script with zipfile to list it` };
 	}
+	if (!Number.isSafeInteger(cdOffset) || cdOffset < 0 || cdOffset > size) {
+		return { error: "zip central directory offset is out of range; the archive is truncated or corrupt" };
+	}
 	const cd = await readAt(handle, cdOffset, cdSize);
 	const entries: ZipEntry[] = [];
 	let at = 0;
@@ -132,6 +145,10 @@ async function zipDirectory(
 		const nameLength = cd.readUInt16LE(at + 28);
 		const extraLength = cd.readUInt16LE(at + 30);
 		const commentLength = cd.readUInt16LE(at + 32);
+		const recordEnd = at + 46 + nameLength + extraLength + commentLength;
+		if (recordEnd > cd.length) {
+			return { error: "zip central directory entry is truncated; the archive is corrupt" };
+		}
 		const name = cd.toString("utf8", at + 46, at + 46 + nameLength);
 		let size64 = cd.readUInt32LE(at + 24);
 		let compressed = cd.readUInt32LE(at + 20);
@@ -142,19 +159,23 @@ async function zipDirectory(
 		while (extra + 4 <= extraEnd) {
 			const id = cd.readUInt16LE(extra);
 			const length = cd.readUInt16LE(extra + 2);
+			const fieldEnd = extra + 4 + length;
+			if (fieldEnd > extraEnd) break;
 			if (id === 0x0001) {
 				let field = extra + 4;
-				if (size64 === 0xffffffff) {
+				if (size64 === 0xffffffff && field + 8 <= fieldEnd) {
 					size64 = Number(cd.readBigUInt64LE(field));
 					field += 8;
 				}
-				if (compressed === 0xffffffff) {
+				if (compressed === 0xffffffff && field + 8 <= fieldEnd) {
 					compressed = Number(cd.readBigUInt64LE(field));
 					field += 8;
 				}
-				if (localOffset === 0xffffffff) localOffset = Number(cd.readBigUInt64LE(field));
+				if (localOffset === 0xffffffff && field + 8 <= fieldEnd) {
+					localOffset = Number(cd.readBigUInt64LE(field));
+				}
 			}
-			extra += 4 + length;
+			extra = fieldEnd;
 		}
 		const flags = cd.readUInt16LE(at + 8);
 		const method = cd.readUInt16LE(at + 10);
@@ -171,7 +192,7 @@ async function zipDirectory(
 		if ((flags & 1) !== 0) entry.note = "encrypted";
 		else if (method !== 0 && method !== 8) entry.note = `compression method ${method}`;
 		entries.push(entry);
-		at += 46 + nameLength + extraLength + commentLength;
+		at = recordEnd;
 	}
 	return { entries, total: Math.max(total, entries.length) };
 }
@@ -203,15 +224,25 @@ export async function renderZip(
 	if (entry.method !== 0 && entry.method !== 8) {
 		return { error: `member ${entry.name} uses compression method ${entry.method}; use run_script with zipfile` };
 	}
+	if (!Number.isSafeInteger(entry.localOffset) || entry.localOffset < 0 || entry.localOffset + 30 > size) {
+		return { error: `member ${entry.name}: local header offset is out of range` };
+	}
 	const local = await readAt(handle, entry.localOffset, 30);
 	if (local.length < 30 || local.readUInt32LE(0) !== 0x04034b50)
 		return { error: `member ${entry.name}: bad local header` };
 	const start = entry.localOffset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
 	if (entry.compressedSize === 0) return memberText(entry.name, Buffer.alloc(0), 0);
+	if (start + entry.compressedSize > size) {
+		return { error: `member ${entry.name}: compressed data extends past end of archive` };
+	}
 	const raw = createReadStream(filePath, { start, end: start + entry.compressedSize - 1 });
 	const source = entry.method === 8 ? raw.pipe(createInflateRaw()) : raw;
-	const bytes = await collect(source, RENDER_CAP_BYTES, request.signal, () => raw.destroy());
-	return memberText(entry.name, bytes, entry.size);
+	try {
+		const bytes = await collect(source, RENDER_CAP_BYTES, request.signal, () => raw.destroy());
+		return memberText(entry.name, bytes, entry.size);
+	} catch (err) {
+		return { error: `member ${entry.name}: ${err instanceof Error ? err.message : String(err)}` };
+	}
 }
 
 /** Read a stream into memory up to `cap` bytes, then stop it. */

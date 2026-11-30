@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { shellQuote } from "../../core/shell-quote.js";
 import { ToolNames } from "../../core/tool-names.js";
 import {
 	BROWSER_INSTALL_COMMAND,
@@ -185,26 +186,21 @@ const DRIVER_LABEL = (() => {
 	}
 })();
 
-/** Serialize for the shell classifier only. No shell executes this text. */
-function quoted(value: string): string {
-	return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /** The driver invocation the call stands for, as the bash command the safety engine judges and contains. */
 function browserSafetyCommand(args: Record<string, unknown>): string {
 	const a = prepareBrowserArguments(args);
 	// A server start is the command itself, run where it names, so the classifier, judge and floor see what runs.
 	if (a.op === "serve" && a.stop !== true && typeof a.command === "string" && a.command.trim() !== "") {
-		return typeof a.cwd === "string" && a.cwd.trim() !== "" ? `cd ${quoted(a.cwd)} && ${a.command}` : a.command;
+		return typeof a.cwd === "string" && a.cwd.trim() !== "" ? `cd ${shellQuote(a.cwd)} && ${a.command}` : a.command;
 	}
-	const parts = ["node", quoted(DRIVER_LABEL), typeof a.op === "string" ? a.op : "unknown"];
+	const parts = ["node", shellQuote(DRIVER_LABEL), typeof a.op === "string" ? a.op : "unknown"];
 	for (const key of ["url", "endpoint", "page", "viewport", "target", "file", "command", "ready"] as const) {
-		if (typeof a[key] === "string") parts.push(`--${key}`, quoted(a[key] as string));
+		if (typeof a[key] === "string") parts.push(`--${key}`, shellQuote(a[key] as string));
 	}
 	if (a.hermetic === true) parts.push("--hermetic");
 	if (a.stop === true) parts.push("--stop");
-	if (Array.isArray(a.allow_hosts)) parts.push("--allow-hosts", quoted(a.allow_hosts.join(",")));
-	if (typeof a.script === "string") parts.push("--script", quoted(a.script));
+	if (Array.isArray(a.allow_hosts)) parts.push("--allow-hosts", shellQuote(a.allow_hosts.join(",")));
+	if (typeof a.script === "string") parts.push("--script", shellQuote(a.script));
 	return parts.join(" ");
 }
 

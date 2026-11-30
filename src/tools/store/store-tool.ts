@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpathSync, statSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
 	appendRecord,
@@ -146,24 +146,26 @@ async function requireTag(backend: StoreBackend, tag: string): Promise<void> {
 }
 
 /** The put's source: a regular file whose real path stays inside the workspace root. */
-function workspaceSource(cwd: string, given: string): { abs: string; rel: string; bytes: number; name: string } {
+async function workspaceSource(
+	cwd: string,
+	given: string,
+): Promise<{ abs: string; rel: string; bytes: number; name: string }> {
 	const resolved = path.resolve(cwd, given);
 	let real: string;
 	let root: string;
 	try {
-		root = realpathSync(cwd);
-		real = realpathSync(resolved);
+		[root, real] = await Promise.all([realpath(cwd), realpath(resolved)]);
 	} catch {
 		throw new StoreRefusal("not-found", `${given} does not exist.`);
 	}
 	if (!isSameOrDescendant(real, root)) {
 		throw new StoreRefusal("not-a-file", `${given} resolves outside the workspace; put stores workspace files only.`);
 	}
-	const stat = statSync(real);
-	if (!stat.isFile()) throw new StoreRefusal("not-a-file", `${given} is not a regular file.`);
+	const info = await stat(real);
+	if (!info.isFile()) throw new StoreRefusal("not-a-file", `${given} is not a regular file.`);
 	// The default blob name is the basename the caller wrote, not the link target's, because admission
 	// predicts the write target from the arguments alone (storeWriteTarget).
-	return { abs: real, rel: path.relative(root, real), bytes: stat.size, name: path.basename(resolved) };
+	return { abs: real, rel: path.relative(root, real), bytes: info.size, name: path.basename(resolved) };
 }
 
 async function backendSummary(backend: StoreBackend): Promise<{ kind: string; tier: null; reason: string }> {
@@ -351,7 +353,7 @@ async function runOp(
 		};
 	}
 	if (op === "put") {
-		const source = workspaceSource(cwd, requireString(args, "path", op));
+		const source = await workspaceSource(cwd, requireString(args, "path", op));
 		const blob = checkBlob(typeof args.blob === "string" && args.blob.length > 0 ? args.blob : source.name);
 		await requireTag(backend, tag);
 		const derived = await derivedRefs(backend, stringList(args.derived_from));

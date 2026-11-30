@@ -7,7 +7,7 @@ import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.j
 import { CUT_TRIM_LIMIT_CHARS, cutHeadGuard, dropShortCutHead } from "../lib/secrets/redaction.js";
 import type { ToolPresentationPolicy } from "./presentation.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
-import { byteLength } from "./truncate-utf8.js";
+import { byteLength, fitsUtf8Bytes, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
 
 export type ToolResultExcerptBias = "head-tail" | "tail";
 
@@ -224,30 +224,12 @@ function essentialFacts(details: ToolResultDetails | undefined): Record<string, 
 	return Object.keys(facts).length > 0 ? facts : null;
 }
 
-function utf8Prefix(text: string, maxBytes: number): string {
-	if (maxBytes <= 0) return "";
-	const buffer = Buffer.from(text, "utf8");
-	if (buffer.byteLength <= maxBytes) return text;
-	let end = Math.min(maxBytes, buffer.byteLength);
-	while (end > 0 && end < buffer.byteLength && (buffer[end] ?? 0) >>> 6 === 2) end -= 1;
-	return buffer.subarray(0, end).toString("utf8");
-}
-
-function utf8Suffix(text: string, maxBytes: number): string {
-	if (maxBytes <= 0) return "";
-	const buffer = Buffer.from(text, "utf8");
-	if (buffer.byteLength <= maxBytes) return text;
-	let start = Math.max(0, buffer.byteLength - maxBytes);
-	while (start < buffer.byteLength && (buffer[start] ?? 0) >>> 6 === 2) start += 1;
-	return buffer.subarray(start).toString("utf8");
-}
-
 function capUtf8(text: string, maxBytes: number): string {
-	return byteLength(text) <= maxBytes ? text : utf8Prefix(text, maxBytes);
+	return utf8Prefix(text, maxBytes);
 }
 
 function capDigestUtf8(text: string, maxBytes: number): string {
-	if (byteLength(text) <= maxBytes) return text;
+	if (fitsUtf8Bytes(text, maxBytes)) return text;
 	const marker = "…";
 	const markerBytes = byteLength(marker);
 	if (markerBytes >= maxBytes) return utf8Prefix(text, maxBytes);
@@ -308,7 +290,7 @@ function wholeTokenSuffix(text: string, maxBytes: number): string {
  */
 function rawResultExcerpt(text: string, maxBytes: number, bias: ToolResultExcerptBias): string {
 	if (maxBytes <= 0) return "";
-	if (byteLength(text) <= maxBytes) return text;
+	if (fitsUtf8Bytes(text, maxBytes)) return text;
 	if (bias === "tail") return wholeTokenSuffix(text, maxBytes);
 	const marker = "\n[… omitted …]\n";
 	const markerBytes = byteLength(marker);
@@ -325,7 +307,7 @@ export function boundedToolResultExcerpt(
 	bias: ToolResultExcerptBias = "head-tail",
 ): string {
 	if (maxBytes <= 0) return "";
-	if (byteLength(text) <= maxBytes) return text;
+	if (fitsUtf8Bytes(text, maxBytes)) return text;
 	if (bias === "tail") return utf8WordSuffix(text, maxBytes);
 	const marker = "\n[… omitted …]\n";
 	const markerBytes = byteLength(marker);
@@ -338,7 +320,17 @@ export function boundedToolResultExcerpt(
 
 function sourceLineCount(text: string): number {
 	if (text.length === 0) return 0;
-	return text.replace(/\r\n/gu, "\n").replace(/\r/gu, "\n").split("\n").length;
+	let lines = 1;
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code === 10) {
+			lines += 1;
+		} else if (code === 13) {
+			lines += 1;
+			if (text.charCodeAt(i + 1) === 10) i += 1;
+		}
+	}
+	return lines;
 }
 
 function summaryProvenance(
@@ -546,8 +538,9 @@ const NUL = "\u0000";
  * Presentation text and the retrieval artifact keep the captured bytes.
  */
 function stripNulForContext(text: string): { text: string; stripped: number } {
+	if (!text.includes(NUL)) return { text, stripped: 0 };
 	const parts = text.split(NUL);
-	return parts.length === 1 ? { text, stripped: 0 } : { text: parts.join(""), stripped: parts.length - 1 };
+	return { text: parts.join(""), stripped: parts.length - 1 };
 }
 
 /** Build the deterministic model projection for a normalized disposition. */

@@ -933,12 +933,16 @@ export function createObservationPathFilter(
 } {
 	const policy = allowsPath ? undefined : createSafetyPolicyEngine({ cwd });
 	const allows = allowsPath ?? ((path: string) => policy?.readablePath(path) !== false);
+	const cache = new Map<string, boolean>();
 	const withheld = new Set<string>();
 	return {
 		allows(path) {
-			if (allows(path)) return true;
-			withheld.add(path);
-			return false;
+			const cached = cache.get(path);
+			if (cached !== undefined) return cached;
+			const permitted = allows(path);
+			cache.set(path, permitted);
+			if (!permitted) withheld.add(path);
+			return permitted;
 		},
 		get withheldPaths() {
 			return withheld.size;

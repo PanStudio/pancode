@@ -448,7 +448,9 @@ function listen(id: string, page: Any): void {
 		let host = "";
 		try {
 			host = new URL(r.url()).hostname;
-		} catch {}
+		} catch {
+			// Non-URL schemes (data:, blob:) have no host to check against grants.
+		}
 		push({
 			page: id,
 			kind: "request",

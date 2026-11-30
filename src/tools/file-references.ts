@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, readFile, stat as statFile } from "node:fs/promises";
 import path from "node:path";
 import { expandConfigPath } from "../core/resolve-config-value.js";
 import type { ImageContent } from "../engine/types.js";
@@ -130,13 +129,19 @@ function notInlined(filePath: string, note: string, warning: string): FileRefere
 	);
 }
 
-function readSignature(filePath: string, size: number): Buffer {
+async function readSignature(filePath: string, size: number): Promise<Buffer> {
 	const bytes = Buffer.alloc(Math.min(size, SIGNATURE_BYTES));
-	const fd = openSync(filePath, "r");
+	const handle = await open(filePath, "r");
 	try {
-		return bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0));
+		let filled = 0;
+		while (filled < bytes.length) {
+			const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, filled);
+			if (bytesRead === 0) break;
+			filled += bytesRead;
+		}
+		return bytes.subarray(0, filled);
 	} finally {
-		closeSync(fd);
+		await handle.close();
 	}
 }
 
@@ -234,14 +239,15 @@ export async function prepareBoundedImage(bytes: Buffer, maxBytes: number): Prom
 async function readFileReferenceAsync(fileArg: string, options: FileReferenceOptions): Promise<FileReferenceResult> {
 	options.signal?.throwIfAborted();
 	const filePath = expandConfigPath(fileArg, options.cwd === undefined ? undefined : { cwd: options.cwd });
-	if (!existsSync(filePath)) {
-		if (options.missing === "leave") return result(`@${fileArg}`);
-		return result("", [{ type: "error", message: `file not found: ${filePath}`, path: filePath }]);
-	}
-	let stat: ReturnType<typeof statSync>;
+	let stat: Awaited<ReturnType<typeof statFile>>;
 	try {
-		stat = statSync(filePath);
+		stat = await statFile(filePath);
 	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") {
+			if (options.missing === "leave") return result(`@${fileArg}`);
+			return result("", [{ type: "error", message: `file not found: ${filePath}`, path: filePath }]);
+		}
 		const reason = err instanceof Error ? err.message : String(err);
 		return result("", [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
 	}
@@ -252,7 +258,7 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 	let isPdf = path.extname(filePath).toLowerCase() === ".pdf";
 	try {
 		// Classify from the first bytes, so a large file is not read into memory just to be named (#438).
-		const signature = readSignature(filePath, stat.size);
+		const signature = await readSignature(filePath, stat.size);
 		const kind = detectDocumentKind(filePath, signature);
 		isPdf ||= kind === "pdf";
 		if (isPdf) {
@@ -299,7 +305,7 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 		if (imageMimeType) {
 			if (options.includeImages !== true) return result(`@${fileArg}`);
 
-			const bytes = readFileSync(filePath);
+			const bytes = await readFile(filePath);
 			const originalImage: ImageContent = {
 				type: "image",
 				mimeType: imageMimeType,
@@ -345,7 +351,7 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 				`too large to include (${size})`,
 			);
 		}
-		const bytes = readFileSync(filePath);
+		const bytes = await readFile(filePath);
 		// Match read's NUL-based binary check; encoding mismatches and ANSI logs remain text (#438).
 		if (bytes.includes(0)) return binary();
 		return result(renderTextFile(filePath, bytes.toString("utf8")), [], [], [filePath]);

@@ -153,8 +153,17 @@ const BLOCK_CHARS = 64 * 1024;
 /** A block with no whitespace ends this far short of its limit, which is longer than any credential. */
 const RUN_KEEP_CHARS = 4 * 1024;
 const PEM_END_KEEP_CHARS = 128;
-// The last whitespace character of a text, found in one scan from the front.
-const LAST_SPACE_RE = /\s(?=\S*$)/u;
+const WHITESPACE_CHAR_RE = /\s/u;
+
+/** Index of the last whitespace character in `text`, or -1. */
+function lastWhitespaceIndex(text: string): number {
+	for (let i = text.length - 1; i >= 0; i -= 1) {
+		const code = text.charCodeAt(i);
+		if (code === 0x20 || code === 0x0a || code === 0x0d || code === 0x09 || code === 0x0b || code === 0x0c) return i;
+		if (code >= 0x80 && WHITESPACE_CHAR_RE.test(text.charAt(i))) return i;
+	}
+	return -1;
+}
 
 /**
  * Mask a stream as it is appended. {@link push} returns the masked text that became final and {@link frame} what is still
@@ -214,13 +223,18 @@ export class CommandOutputMask {
 	private commitCut(): number {
 		if (this.pending.length <= BLOCK_CHARS) return 0;
 		const block = this.pending.slice(0, BLOCK_CHARS);
-		const space = LAST_SPACE_RE.exec(block);
-		for (const cut of [block.lastIndexOf("\n") + 1, space === null ? 0 : space.index + 1, BLOCK_CHARS - RUN_KEEP_CHARS]) {
-			if (cut === 0) continue;
-			const settled = this.settledCut(block, cut);
+		const newlineCut = block.lastIndexOf("\n") + 1;
+		if (newlineCut > 0) {
+			const settled = this.settledCut(block, newlineCut);
 			if (settled > 0) return settled;
 		}
-		return 0;
+		const spaceCut = lastWhitespaceIndex(block) + 1;
+		if (spaceCut > 0 && spaceCut !== newlineCut) {
+			const settled = this.settledCut(block, spaceCut);
+			if (settled > 0) return settled;
+		}
+		const runCut = BLOCK_CHARS - RUN_KEEP_CHARS;
+		return runCut > 0 ? this.settledCut(block, runCut) : 0;
 	}
 
 	/**

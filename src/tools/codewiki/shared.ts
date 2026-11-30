@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { codemapPath, readCodewiki } from "../../domains/context/codewiki/artifact.js";
 import { afterCodewikiWritesAhead, reconcileCodewikiCandidate } from "../../domains/context/codewiki/coordinator.js";
@@ -39,9 +39,9 @@ type CodewikiToolLoad =
 /** One reconciliation per workspace at a time; every concurrent caller awaits it. Settled loads leave the map. */
 const inflightCodewikis = new Map<string, Promise<CodewikiToolLoad>>();
 
-function codewikiArtifactIdentity(cwd: string): CodewikiArtifactIdentity | null {
+async function codewikiArtifactIdentity(cwd: string): Promise<CodewikiArtifactIdentity | null> {
 	try {
-		const stats = statSync(codemapPath(cwd), { bigint: true });
+		const stats = await stat(codemapPath(cwd), { bigint: true });
 		if (!stats.isFile()) return null;
 		return { dev: stats.dev, ino: stats.ino, mtimeNs: stats.mtimeNs, size: stats.size };
 	} catch {
@@ -64,9 +64,9 @@ function rememberCodewikiArtifact(cwd: string, identity: CodewikiArtifactIdentit
 	}
 }
 
-function readCodewikiForTool(cwd: string): Codewiki | null {
+async function readCodewikiForTool(cwd: string): Promise<Codewiki | null> {
 	const key = codemapPath(cwd);
-	const identity = codewikiArtifactIdentity(cwd);
+	const identity = await codewikiArtifactIdentity(cwd);
 	if (!identity) {
 		codewikiArtifactCache.delete(key);
 		return null;
@@ -119,7 +119,7 @@ async function reconcileCodewikiForTool(workspace: string): Promise<CodewikiTool
 		// Take the inputs after writers queued ahead commit, or the snapshot predates them and is cached under the
 		// artifact identity they replaced.
 		await afterCodewikiWritesAhead(workspace);
-		const identity = codewikiArtifactIdentity(workspace);
+		const identity = await codewikiArtifactIdentity(workspace);
 		const cached = transientCodewikis.get(workspace);
 		const sameDisk =
 			cached &&
@@ -127,7 +127,7 @@ async function reconcileCodewikiForTool(workspace: string): Promise<CodewikiTool
 				? cached.identity === null
 				: cached.identity !== null && sameArtifactIdentity(identity, cached.identity));
 		const state = readPancodeState(workspace);
-		const current = sameDisk ? cached.codewiki : readCodewikiForTool(workspace);
+		const current = sameDisk ? cached.codewiki : await readCodewikiForTool(workspace);
 		const language = state?.projectType ?? current?.language;
 		const result = await reconcileCodewikiCandidate({
 			kind: "ensure",

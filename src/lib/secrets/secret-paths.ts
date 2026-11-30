@@ -293,7 +293,9 @@ export function buildToolSecretPaths(home: string = homedir()): string[] {
 		const file = path.join(home, relative);
 		try {
 			if (holds.test(readFileSync(file, "utf8"))) paths.push(file);
-		} catch {}
+		} catch {
+			// Absent or unreadable build-tool settings hold no credential to mask.
+		}
 	}
 	return paths;
 }

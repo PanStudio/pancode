@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path, { join, relative } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
@@ -75,9 +74,11 @@ function formatPath(filePath: string, searchPath: string, isDirectory: boolean):
 	return path.basename(filePath);
 }
 
-function statIsDirectory(searchPath: string): { ok: true; isDirectory: boolean } | { ok: false; message: string } {
+async function statIsDirectory(
+	searchPath: string,
+): Promise<{ ok: true; isDirectory: boolean } | { ok: false; message: string }> {
 	try {
-		return { ok: true, isDirectory: statSync(searchPath).isDirectory() };
+		return { ok: true, isDirectory: (await stat(searchPath)).isDirectory() };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		return { ok: false, message };
@@ -627,8 +628,8 @@ export const grepTool: ToolSpec = {
 		const searchPath = resolveReadPath(typeof args.path === "string" && args.path.length > 0 ? args.path : ".");
 		const moved = hookLandingRefusal("grep", options?.hookLanding, searchPath);
 		if (moved !== null) return { kind: "error", message: moved };
-		const stat = statIsDirectory(searchPath);
-		if (!stat.ok) return { kind: "error", message: `grep: ${stat.message}` };
+		const targetStat = await statIsDirectory(searchPath);
+		if (!targetStat.ok) return { kind: "error", message: `grep: ${targetStat.message}` };
 		const limit = typeof args.limit === "number" && args.limit > 0 ? Math.floor(args.limit) : DEFAULT_LIMIT;
 		const glob = typeof args.glob === "string" && args.glob.length > 0 ? args.glob : undefined;
 		const ignoreCase = args.ignore_case === true;
@@ -650,7 +651,7 @@ export const grepTool: ToolSpec = {
 			mode,
 			pattern,
 			searchPath,
-			isDirectory: stat.isDirectory,
+			isDirectory: targetStat.isDirectory,
 			...(glob !== undefined ? { glob } : {}),
 			ignoreCase,
 			literal,

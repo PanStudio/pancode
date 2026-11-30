@@ -4,6 +4,7 @@
 import path from "node:path";
 import type { TSchema } from "typebox";
 import { neutralizeFraming } from "../../../core/reminder-framing.js";
+import { shellQuote } from "../../../core/shell-quote.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolActionClass, mcpToolConfirmationRule } from "../../../domains/mcp/action-classes.js";
 import { McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
@@ -46,7 +47,7 @@ import {
 	storeReferencesRefusal,
 } from "../mcp-store-references.js";
 import { surfaceRefusalFor } from "./catalog-view.js";
-import { actionClassFor, type McpCapabilityScope, objectiveOf, quoted, toolFilePresentation } from "./scope.js";
+import { actionClassFor, type McpCapabilityScope, objectiveOf, toolFilePresentation } from "./scope.js";
 
 export type BuildMcpToolSpecScope = Pick<
 	McpCapabilityScope,
@@ -451,7 +452,7 @@ export function buildMcpToolSpec(
 	if (trustClass === "execute" && declaration.url === undefined) {
 		const launchCall: ClassifierCall = {
 			tool: "bash",
-			args: { command: [declaration.command, ...declaration.args].map(quoted).join(" ") },
+			args: { command: [declaration.command, ...declaration.args].map(shellQuote).join(" ") },
 			projection: "mcp-server",
 		};
 		spec.safetyCall = (): ClassifierCall => launchCall;
