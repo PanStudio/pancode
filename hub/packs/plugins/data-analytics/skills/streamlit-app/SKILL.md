@@ -55,7 +55,7 @@ def get_data(path: Path) -> pd.DataFrame:
     return load_table(str(path), path.stat().st_mtime_ns)
 ```
 
-Compute sidebar filters once, produce a single `filtered` DataFrame, and drive **every** `st.metric`, table, and `st.plotly_chart(fig, width="stretch")` from `filtered`. Show the active row count and entity count (for example distinct orders) beside the KPIs so grain stays visible.
+Compute sidebar filters once, produce a single `filtered` DataFrame, and drive **every** `st.metric`, table, and `st.plotly_chart(fig, width="stretch")` from `filtered`. Show the active row count and entity count (for example distinct orders) beside the KPIs so grain stays visible. Show KPI values in full (thousands separators, two decimals for currency), never abbreviated like `$1.2M`, which hides discrepancies and cannot be reconciled.
 
 For multi-page apps (`pages/`), keep filter selections alive across page switches by mirroring them into non-widget `st.session_state` keys (for example `state_region`) inside a shared `render_sidebar(df)` helper called on every page, because Streamlit clears widget keys that are not rendered on the current page.
 
@@ -89,10 +89,3 @@ uv run streamlit run app.py --server.headless true --server.port 8501
 ```
 
 A server started inside a sandboxed agent shell cannot be reached from the host browser, so verify with `AppTest` instead of leaving a background server running.
-
-## 5. Common traps to audit
-
-- **KPIs computed on the unfiltered frame:** `st.metric` stays frozen when sidebar filters change. Always test at least one narrowed filter in `verify_app.py`.
-- **Stale `@st.cache_data` after data edits:** caching only on the filename returns old rows when the file changes on disk. Always include `stat().st_mtime_ns` in the cache key.
-- **Lost widget state across pages:** raw widget `key=` values reset when navigating between `pages/` files. Mirror them into separate persistent `st.session_state` keys.
-- **Lossy KPI abbreviations:** displaying `$1.2M` hides material discrepancies during reconciliation. Show full formatted figures (with commas and two decimals for currency) on verified KPI cards.
