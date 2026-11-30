@@ -880,17 +880,19 @@ class Plan {
 					}
 					if (condition.cell?.kind === "date" && ["lt", "lte", "gt", "gte", "eq", "ne"].includes(condition.op)) {
 						this.refuseAmbiguous(index, `where.${clause.column} compares dates`);
-						this.refuseUndetectedDate(index, `where.${clause.column} compares dates`);
+						this.refuseUndetectedDate(index, `where.${clause.column} compares dates`, ORDERING.includes(condition.op));
 					}
 				}
 			}
 		}
 	}
 
-	refuseUndetectedDate(index: number, what: string): void {
+	refuseUndetectedDate(index: number, what: string, ordering: boolean): void {
 		if (this.dates.has(index)) return;
 		const detector = this.detectors.get(index);
 		if (detector === undefined || detector.sawDate || !detector.sawPresent) return;
+		// Equality on a column with no date-like text matches its ISO cells by key; only ordering needs dates.
+		if (!ordering && detector.matched === 0 && detector.twoDigitSample === null) return;
 		const name = this.names[index] as string;
 		if (detector.twoDigitSample !== null) {
 			refuse(
