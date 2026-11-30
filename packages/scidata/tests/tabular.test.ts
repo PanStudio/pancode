@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { it } from "node:test";
-import { type ParquetLibrary, statsParquet } from "../src/parquet.js";
+import { type ParquetLibrary, selectParquet, statsParquet } from "../src/parquet.js";
 import { GROUP_CAP, type TabularSource, tabularSelect, tabularStats, textCell } from "../src/tabular.js";
 
 /** A table held in memory, its cells classified as CSV text is. */
@@ -370,4 +370,74 @@ it("formats Parquet TIME columns as readable times for MILLIS, MICROS and NANOS 
 		"min:t_ns": "08:30:00.000000123",
 		"max:t_us": "23:59:59",
 	});
+});
+
+it("skips nested Parquet columns on default profile and where-select with a note and refuses explicit nested references", async () => {
+	const rows = [
+		{ v: 1n, lst: [1, 2] },
+		{ v: 2n, lst: [3] },
+	];
+	const lib: ParquetLibrary = {
+		asyncBufferFromFile: async () => ({ byteLength: 64 }),
+		parquetMetadataAsync: async () => ({
+			version: 2,
+			num_rows: rows.length,
+			schema: [
+				{ name: "schema", num_children: 2 },
+				{ name: "lst", num_children: 1, logical_type: { type: "LIST" } },
+				{ name: "list", num_children: 1 },
+				{ name: "element", type: "INT64" },
+				{ name: "v", type: "INT64" },
+			],
+			row_groups: [
+				{
+					num_rows: rows.length,
+					total_byte_size: 32,
+					columns: [
+						{
+							meta_data: {
+								type: "INT64",
+								path_in_schema: ["lst", "list", "element"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: 3,
+								total_compressed_size: 24,
+								total_uncompressed_size: 24,
+							},
+						},
+						{
+							meta_data: {
+								type: "INT64",
+								path_in_schema: ["v"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: 2,
+								total_compressed_size: 16,
+								total_uncompressed_size: 16,
+							},
+						},
+					],
+				},
+			],
+		}),
+		parquetReadObjects: async ({ rowStart, rowEnd }) => rows.slice(rowStart, rowEnd),
+	};
+	const prof = await statsParquet(lib, { op: "stats", container: "parquet", path: "nested.parquet" });
+	deepStrictEqual(
+		(prof.columns as Array<Record<string, unknown>>).map((column) => column.name),
+		["v"],
+	);
+	ok((prof.notes as string[]).some((note) => note.includes("skipped nested") && note.includes("lst")));
+	const sel = await selectParquet(lib, {
+		op: "select",
+		container: "parquet",
+		path: "nested.parquet",
+		tabular: { where: { v: 1 } },
+	});
+	deepStrictEqual(sel.rows, [[1]]);
+	ok((sel.notes as string[]).some((note) => note.includes("lst")));
+	await rejects(
+		statsParquet(lib, { op: "stats", container: "parquet", path: "nested.parquet", tabular: { columns: ["lst"] } }),
+		/nested column; pick top-level columns/u,
+	);
 });

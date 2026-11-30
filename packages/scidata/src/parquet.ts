@@ -16,6 +16,7 @@ import {
 	type Cell,
 	decimalCell,
 	decimalJson,
+	type TabularQueryOptions,
 	type TabularScanEnd,
 	type TabularSource,
 	tabularSelect,
@@ -418,12 +419,13 @@ function windowArgs(
 
 export async function selectParquet(lib: ParquetLibrary, request: ScientificRequest): Promise<ScientificResult> {
 	if (request.tabular?.where !== undefined) {
-		const result = await tabularSelect(parquetTable(lib, request.path), {
+		const query: TabularQueryOptions = {
 			...request.tabular,
 			...(request.columns !== undefined ? { columns: request.columns } : {}),
 			...(request.offset !== undefined ? { offset: request.offset } : {}),
 			...(request.limit !== undefined ? { limit: request.limit } : {}),
-		});
+		};
+		const result = await tabularSelect(parquetTable(lib, request.path, query), query);
 		return { format: "parquet", path: request.path, ...result, view: result.view as ScientificResult["view"] };
 	}
 	const { file, metadata } = await open(lib, request.path);
@@ -526,29 +528,70 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 /** Rows read first when the sink is likely to stop early (date detection), before whole row groups. */
 const PROBE_ROWS = 1024;
 
+/** Column names explicitly referenced by a table query, to refuse nested columns with an actionable message. */
+function namedQueryColumns(query: TabularQueryOptions): string[] {
+	const names: string[] = [];
+	for (const column of query.columns ?? []) if (typeof column === "string") names.push(column);
+	if (
+		query.where !== undefined &&
+		typeof query.where === "object" &&
+		query.where !== null &&
+		!Array.isArray(query.where)
+	) {
+		names.push(...Object.keys(query.where));
+	}
+	for (const column of query.groupBy ?? []) names.push(column);
+	for (const spec of query.aggregates ?? []) {
+		if (typeof spec !== "string") continue;
+		const at = spec.indexOf(":");
+		if (at < 0) continue;
+		const column = spec.slice(at + 1);
+		if (column.length === 0) continue;
+		names.push(column);
+		if (column.includes("*")) names.push(...column.split("*").filter((part) => part.length > 0));
+	}
+	if (typeof query.dateFormat === "object" && query.dateFormat !== null) names.push(...Object.keys(query.dateFormat));
+	return names;
+}
+
 /**
  * The file as a table for tabular.ts. Only the columns the query names are read, one row group per call so no
  * page is decompressed twice, and each row group is charged the decoded size of those columns against max_bytes
  * before it is read. INT64 values stay bigint, FLOAT values print at float32 precision, NaN is a sentinel and an
- * empty string is null, as an empty CSV cell is.
+ * empty string is null, as an empty CSV cell is. Nested columns are skipped with a note unless named explicitly.
  */
-function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
+function parquetTable(lib: ParquetLibrary, path: string, query: TabularQueryOptions = {}): TabularSource {
 	let opened: Promise<{ file: AsyncBuffer; metadata: FileMetaData }> | null = null;
 	return {
 		async scan(sink, limits) {
 			opened ??= open(lib, path);
 			const { file, metadata } = await opened;
 			const fields = topLevelFields(metadata.schema);
-			const indexes = sink.header(fields);
 			const leaves = leafColumns(metadata.schema);
-			const columns = indexes.map((index) => fields[index] as string);
-			const projected = columns.map((column) => {
-				const leaf = leaves.find((candidate) => candidate.path === column);
-				if (leaf === undefined) {
-					refuse("invalid-argument", `${column} is a nested column; stats and where read top-level columns`);
+			const leafByPath = new Map(leaves.map((leaf) => [leaf.path, leaf]));
+			const flatFields = fields.filter((field) => leafByPath.has(field));
+			const nestedFields = fields.filter((field) => !leafByPath.has(field));
+			if (nestedFields.length > 0) {
+				const nestedSet = new Set(nestedFields);
+				for (const name of namedQueryColumns(query)) {
+					const top = name.split(".")[0] as string;
+					if (nestedSet.has(name) || nestedSet.has(top)) {
+						refuse(
+							"invalid-argument",
+							`${name} is a nested column; pick top-level columns${flatFields.length > 0 ? ` (${flatFields.slice(0, 50).join(", ")})` : ""}`,
+						);
+					}
 				}
-				return leaf;
-			});
+				if (flatFields.length === 0) {
+					refuse(
+						"invalid-argument",
+						`every column in ${path} is nested (${nestedFields.slice(0, 50).join(", ")}); pick top-level columns or use op=select without where`,
+					);
+				}
+			}
+			const indexes = sink.header(flatFields);
+			const columns = indexes.map((index) => flatFields[index] as string);
+			const projected = columns.map((column) => leafByPath.get(column) as LeafColumn);
 			refuseUnsupportedCodecs(metadata, projected, path);
 			const readMetadata = rawDecimalMetadata(metadata);
 			const float32 = projected.map((leaf) => leaf.element.type === "FLOAT");
@@ -627,17 +670,22 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 				}
 				groupStart += groupRows;
 			}
-			return { bytes, stoppedBy, notes: [] };
+			const notes =
+				nestedFields.length > 0 && query.columns === undefined && !query.groupBy?.length && !query.aggregates?.length
+					? [`skipped nested column(s): ${nestedFields.join(", ")}`]
+					: [];
+			return { bytes, stoppedBy, notes };
 		},
 	};
 }
 
 /** Profile or aggregate the file through tabular.ts; `variable` names one column to profile. */
 export async function statsParquet(lib: ParquetLibrary, request: ScientificRequest): Promise<ScientificResult> {
-	const query = request.tabular ?? {};
-	const result = await tabularStats(parquetTable(lib, request.path), {
-		...query,
-		...(query.columns === undefined && request.variable !== undefined ? { columns: [request.variable] } : {}),
-	});
+	const base = request.tabular ?? {};
+	const query: TabularQueryOptions = {
+		...base,
+		...(base.columns === undefined && request.variable !== undefined ? { columns: [request.variable] } : {}),
+	};
+	const result = await tabularStats(parquetTable(lib, request.path, query), query);
 	return { format: "parquet", path: request.path, ...result, view: result.view as ScientificResult["view"] };
 }
