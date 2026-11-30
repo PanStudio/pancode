@@ -3333,9 +3333,9 @@ describe("transcript block grammar", () => {
 		const edit = {
 			toolCallId: "n",
 			toolName: "edit",
-			args: { path: "lab.ipynb", cells: [{ op: "replace", cell: "c13", source: "print(len(orders))" }] },
+			args: { path: "eda.ipynb", cells: [{ op: "replace", cell: "c13", source: "print(len(orders))" }] },
 			result: {
-				content: [{ type: "text", text: "edited lab.ipynb: changed cell 14 (code, id c13)" }],
+				content: [{ type: "text", text: "edited eda.ipynb: changed cell 14 (code, id c13)" }],
 				details: { diff: "-82 # E3\n+82 print(len(orders))" },
 			},
 			isError: false,

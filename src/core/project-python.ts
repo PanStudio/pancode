@@ -8,8 +8,8 @@ import { pancodeWorkspaceRoot } from "./project-root.js";
 /**
  * The workspace-facts line naming how this project runs Python, or null when neither `cwd` nor its project root
  * shows a project environment. A model that is not told reaches for bare `python3`, which lacks the project's
- * packages, then tries `pip install` or a venv in /tmp and hits the egress prompt (kstudent 2026-11-29). A session
- * started in `labs/d09-pandas/` still finds the classroom's environment through the project root; the interpreter
+ * packages, then tries `pip install` or a venv in /tmp and hits the egress prompt. A session started in
+ * `notebooks/eda/` still finds the project's environment through the project root; the interpreter
  * path is given relative to `cwd`, where the workspace facts say relative paths resolve. A few stats, no spawn.
  */
 export function projectPythonLine(cwd: string, platform: NodeJS.Platform = process.platform): string | null {

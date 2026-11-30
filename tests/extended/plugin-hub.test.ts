@@ -30,9 +30,7 @@ import {
 	resolveHubRequirements,
 } from "../../src/domains/hub/hub.js";
 import { applyHubAction, planHubAction, releaseHubAction } from "../../src/domains/hub/hub-actions.js";
-import { loadSkills, skillTriggerPhrases } from "../../src/domains/hub/skills/loader.js";
 import { discoverMarketplaceSkills } from "../../src/domains/hub/skills/marketplace.js";
-import { skillWorthOffering } from "../../src/domains/middleware/capability-gate.js";
 import {
 	type PluginCatalogEntry,
 	parsePluginGithubSource,
@@ -213,41 +211,45 @@ describe("plugin hub lifecycle", () => {
 	});
 
 	it("hub new copies a pinned project folder with its .pancode settings, installs the plugin without it, and records the catalog ref", () => {
-		const source = bundle("kit");
-		mkdirSync(path.join(source, "course", "data"), { recursive: true });
-		writeFileSync(path.join(source, "course", "data", "orders.csv"), "Order ID\nA-1\n");
-		mkdirSync(path.join(source, "course", "templates"), { recursive: true });
-		writeFileSync(path.join(source, "course", "templates", "settings.yaml"), "version: 2\n");
-		writeFileSync(path.join(source, "course", "templates", "safety.yaml"), "rules: []\n");
-		writeFileSync(path.join(source, "course", "templates", "notes.md"), "not a settings file\n");
+		const source = bundle("analysis");
+		mkdirSync(path.join(source, "starter", "data"), { recursive: true });
+		writeFileSync(path.join(source, "starter", "data", "orders.csv"), "Order ID\nA-1\n");
+		mkdirSync(path.join(source, "starter", "templates"), { recursive: true });
+		writeFileSync(path.join(source, "starter", "templates", "settings.yaml"), "version: 2\n");
+		writeFileSync(path.join(source, "starter", "templates", "safety.yaml"), "rules: []\n");
+		writeFileSync(path.join(source, "starter", "templates", "notes.md"), "not a settings file\n");
 		const manifestFile = path.join(source, "plugin.json");
 		const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
 		manifest.extensions = {
 			"dev.pancode": {
 				manifestVersion: 1,
 				project: {
-					path: "course",
-					sha256: projectFolderDigest(path.join(source, "course")),
+					path: "starter",
+					sha256: projectFolderDigest(path.join(source, "starter")),
 					pancode: "templates",
 				},
 			},
 		};
 		writeFileSync(manifestFile, JSON.stringify(manifest));
 		catalog([entry(source)]);
-		const copy = copyHubProject("plugin:kit", "class", { cwd: root });
-		const target = path.join(root, "class");
+		const copy = copyHubProject("plugin:analysis", "new-project", { cwd: root });
+		const target = path.join(root, "new-project");
 		equal(readFileSync(path.join(target, "data", "orders.csv"), "utf8"), "Order ID\nA-1\n");
 		deepStrictEqual(copy.settings, [path.join(".pancode", "settings.yaml"), path.join(".pancode", "safety.yaml")]);
 		equal(readFileSync(path.join(target, ".pancode", "safety.yaml"), "utf8"), "rules: []\n");
 		equal(existsSync(path.join(target, ".pancode", "notes.md")), false);
 		installHubPlan(planHubInstall(resolveHubPack(copy.ref, { cwd: target }), { cwd: target, scope: "project" }));
-		equal(existsSync(path.join(target, ".pancode", "plugins", "kit", "course")), false);
-		const record = JSON.parse(readFileSync(path.join(target, ".pancode", "plugins", "state.json"), "utf8")).installed.kit;
-		deepStrictEqual([record.source, record.origin], ["plugin:kit", { kind: "catalog", source: "plugin:kit" }]);
-		equal(hubEntryDrift({ kind: "plugin", name: "kit" }, { cwd: target, scope: "project" }).status, "clean");
-		throws(() => copyHubProject("plugin:kit", "class", { cwd: root }), /not empty/);
-		writeFileSync(path.join(source, "course", "data", "orders.csv"), "Order ID\nB-2\n");
-		throws(() => copyHubProject("plugin:kit", "other", { cwd: root }), /project course does not match its pinned sha256/);
+		equal(existsSync(path.join(target, ".pancode", "plugins", "analysis", "starter")), false);
+		const record = JSON.parse(readFileSync(path.join(target, ".pancode", "plugins", "state.json"), "utf8")).installed
+			.analysis;
+		deepStrictEqual([record.source, record.origin], ["plugin:analysis", { kind: "catalog", source: "plugin:analysis" }]);
+		equal(hubEntryDrift({ kind: "plugin", name: "analysis" }, { cwd: target, scope: "project" }).status, "clean");
+		throws(() => copyHubProject("plugin:analysis", "new-project", { cwd: root }), /not empty/);
+		writeFileSync(path.join(source, "starter", "data", "orders.csv"), "Order ID\nB-2\n");
+		throws(
+			() => copyHubProject("plugin:analysis", "other", { cwd: root }),
+			/project starter does not match its pinned sha256/,
+		);
 		equal(existsSync(path.join(root, "other")), false);
 	});
 
@@ -505,24 +507,24 @@ describe("plugin hub lifecycle", () => {
 			return source;
 		};
 		const base = entry(bundle("base"));
-		const kit = entry(requiring(bundle("kit"), ["plugin:base"]), { requires: ["plugin:base"] });
+		const analysis = entry(requiring(bundle("analysis"), ["plugin:base"]), { requires: ["plugin:base"] });
 		const orphan = entry(requiring(bundle("orphan"), ["plugin:absent"]), { requires: ["plugin:absent"] });
-		catalog([base, kit, orphan]);
-		const plan = planHubAction({ operation: "install", ref: "plugin:kit", scope: "user", cwd: root });
+		catalog([base, analysis, orphan]);
+		const plan = planHubAction({ operation: "install", ref: "plugin:analysis", scope: "user", cwd: root });
 		deepStrictEqual(
 			plan.steps.map((step) => [step.identity.ref, step.requiredBy ?? null, step.dependencies.missing]),
 			[
-				["plugin:base", ["plugin:kit"], []],
-				["plugin:kit", null, []],
+				["plugin:base", ["plugin:analysis"], []],
+				["plugin:analysis", null, []],
 			],
 		);
 		equal(applyHubAction(plan).committed, 2);
-		deepStrictEqual(readPluginInstallRecord("base", { cwd: root, scope: "user" })?.requiredBy, ["plugin:kit"]);
-		equal(readPluginInstallRecord("kit", { cwd: root, scope: "user" })?.requiredBy, undefined);
+		deepStrictEqual(readPluginInstallRecord("base", { cwd: root, scope: "user" })?.requiredBy, ["plugin:analysis"]);
+		equal(readPluginInstallRecord("analysis", { cwd: root, scope: "user" })?.requiredBy, undefined);
 
 		const removal = planHubAction({ operation: "remove", ref: "plugin:base", scope: "user", cwd: root });
 		releaseHubAction(removal);
-		match(removal.steps[0]?.refusal ?? "", /would break user:plugin:kit \(missing plugin:base\)/);
+		match(removal.steps[0]?.refusal ?? "", /would break user:plugin:analysis \(missing plugin:base\)/);
 
 		const refused = planHubAction({ operation: "install", ref: "plugin:orphan", scope: "user", cwd: root });
 		releaseHubAction(refused);
@@ -540,52 +542,6 @@ describe("plugin hub lifecycle", () => {
 			self.diagnostics.map((item) => item.message).join("; "),
 			/extensions\["dev\.pancode"\]\.requires\[1\]: skill:self names this pack itself/,
 		);
-	});
-
-	it("adds a requiring pack's trigger phrases to a required skill only while that pack loads", () => {
-		const base = bundle("base");
-		mkdirSync(path.join(base, "skills", "summary-stats"), { recursive: true });
-		writeFileSync(
-			path.join(base, "skills", "summary-stats", "SKILL.md"),
-			"---\nname: summary-stats\ndescription: Summarize a table with descriptive statistics.\ntriggers:\n  - descriptive statistics\n---\nBody.\n",
-		);
-		const kitSource = bundle("kit");
-		const pancode = (extra: Record<string, unknown>) =>
-			writeFileSync(
-				path.join(kitSource, "plugin.json"),
-				JSON.stringify({
-					...JSON.parse(readFileSync(path.join(base, "plugin.json"), "utf8")),
-					name: "kit",
-					extensions: { "dev.pancode": { manifestVersion: 1, requires: ["plugin:base"], ...extra } },
-				}),
-			);
-		pancode({ skillTriggers: { "plugin:other/summary-stats": ["περιγραφική ανάλυση"] } });
-		match(
-			readPluginManifest(kitSource)
-				.diagnostics.map((item) => item.message)
-				.join("; "),
-			/skillTriggers\["plugin:other\/summary-stats"\]: plugin:other is not in requires/,
-		);
-		pancode({ skillTriggers: { "plugin:base/summary-stats": ["περιγραφική ανάλυση"] } });
-		catalog([entry(base), entry(kitSource, { requires: ["plugin:base"] })]);
-		equal(applyHubAction(planHubAction({ operation: "install", ref: "plugin:kit", cwd: root })).committed, 2);
-
-		const loaded = () => loadSkills({ cwd: root }).items.find((skill) => skill.name === "summary-stats");
-		const skill = loaded();
-		deepStrictEqual(skill?.addedTriggers, [{ phrase: "περιγραφική ανάλυση", from: "plugin:kit" }]);
-		deepStrictEqual(skill?.metadata.triggers, ["descriptive statistics"]);
-		equal(skill?.description, "Summarize a table with descriptive statistics.");
-		const offered = (candidate: NonNullable<typeof skill>) =>
-			skillWorthOffering(
-				{ id: candidate.name, description: candidate.description, triggers: skillTriggerPhrases(candidate), score: 1 },
-				"κανε περιγραφικη αναλυση στο αρχειο",
-			);
-		ok(skill && offered(skill), "a tonos-less Greek request reaches the added trigger");
-
-		equal(applyHubAction(planHubAction({ operation: "disable", ref: "plugin:kit", cwd: root })).committed, 1);
-		const without = loaded();
-		equal(without?.addedTriggers, undefined);
-		ok(without && !offered(without), "a disabled pack adds nothing");
 	});
 
 	it("removes a plugin independently of legacy pins and reports retained edited files", async () => {

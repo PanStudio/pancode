@@ -130,9 +130,9 @@ describe("VS Code family editor opener", () => {
 		const item: ViewArtifact = {
 			id: "workspace:notebook",
 			category: "workspace",
-			title: "lab.ipynb",
+			title: "eda.ipynb",
 			timestamp: 1_700_000_000_000,
-			path: "/work/lab.ipynb",
+			path: "/work/eda.ipynb",
 			load: async () => ({ format: "text", lines: ["notebook preview"] }),
 		};
 		const openedPaths: string[] = [];
@@ -153,8 +153,8 @@ describe("VS Code family editor opener", () => {
 		withEditor.handleInput("\r");
 		ok(stripTerminalSequences(withEditor.getHint(120)).includes("open in VS Code"));
 		withEditor.handleInput("o");
-		deepStrictEqual(openedPaths, ["/work/lab.ipynb"]);
-		equal(notices.at(-1)?.text, "opened in VS Code: /work/lab.ipynb");
+		deepStrictEqual(openedPaths, ["/work/eda.ipynb"]);
+		equal(notices.at(-1)?.text, "opened in VS Code: /work/eda.ipynb");
 
 		const plainNotices: Array<{ level: string; text: string }> = [];
 		const withoutEditor = new ViewOverlayView({
@@ -168,6 +168,6 @@ describe("VS Code family editor opener", () => {
 		withoutEditor.handleInput("\r");
 		ok(stripTerminalSequences(withoutEditor.getHint(120)).includes("[o] path"));
 		withoutEditor.handleInput("o");
-		equal(plainNotices.at(-1)?.text, "artifact path: /work/lab.ipynb");
+		equal(plainNotices.at(-1)?.text, "artifact path: /work/eda.ipynb");
 	});
 });

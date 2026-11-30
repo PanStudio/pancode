@@ -222,7 +222,7 @@ describe("atomic file mutations", () => {
 	});
 
 	it("edits a notebook's cell sources and cells as nbformat, clearing a changed code cell's outputs", async () => {
-		const notebook = join(scratch.dir, "lab.ipynb");
+		const notebook = join(scratch.dir, "eda.ipynb");
 		const output = { output_type: "stream", name: "stdout", text: ["MAE 35.67\n"] };
 		const cell = (id: string, source: string[]) => ({
 			cell_type: "code",

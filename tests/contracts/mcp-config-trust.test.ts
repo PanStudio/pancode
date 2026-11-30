@@ -1218,14 +1218,14 @@ describe("plugin mcp.json declarations", () => {
 
 	it("expands WORKSPACE_ROOT to the resolved project root in plugin args and cwd while keeping the digest portable", async () => {
 		env = await isolatePancodeEnv("pancode-mcp-plugin-");
-		const projectA = join(env.dir, "classroom-a");
-		const nestedA = join(projectA, "labs", "ts-time-series");
-		const projectB = join(env.dir, "classroom-b");
+		const projectA = join(env.dir, "analysis-a");
+		const nestedA = join(projectA, "notebooks", "ts-time-series");
+		const projectB = join(env.dir, "analysis-b");
 		mkdirSync(join(projectA, ".git"), { recursive: true });
 		mkdirSync(nestedA, { recursive: true });
 		mkdirSync(projectB, { recursive: true });
 
-		const source = pluginWithServer(env.dir, "ws-kit", "excel");
+		const source = pluginWithServer(env.dir, "ws-pack", "excel");
 		writeFileSync(
 			join(source, "mcp.json"),
 			JSON.stringify({

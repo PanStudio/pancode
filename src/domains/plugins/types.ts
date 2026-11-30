@@ -70,12 +70,6 @@ export interface PancodePluginConfiguration {
 	project?: { path: string; sha256: string; pancode?: string };
 	/** Views this plugin adds to the board; each command prints one `pancode.board.view/v1` document. */
 	board?: { views: PluginBoardView[] };
-	/**
-	 * Extra trigger phrases for skills of packs this one requires, keyed
-	 * `<kind>:<pack>/<skill>`. They apply only while this pack loads; the target
-	 * skill's own text and catalog row never change.
-	 */
-	skillTriggers?: Record<SkillTriggerTarget, string[]>;
 	resources: PluginResources;
 	components: PluginComponent[];
 }
@@ -259,4 +253,4 @@ export interface PluginSnapshot {
 	resourceRoots: Readonly<Record<PluginResourceKind, ReadonlyArray<PluginResourceRoot>>>;
 }
 
-import type { HubEntryKind, HubRequirementRef, SkillTriggerTarget } from "./hub-types.js";
+import type { HubEntryKind, HubRequirementRef } from "./hub-types.js";

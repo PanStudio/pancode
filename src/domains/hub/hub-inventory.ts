@@ -27,7 +27,6 @@ import {
 	type HubCategory,
 	isHubComponentKind,
 	isHubKind,
-	skillTriggerGrants,
 	withPluginDiscoveryPass,
 } from "../plugins/index.js";
 import type { ForeignPackFormat, InstalledPlugin, PluginInstallRecord, PluginScope } from "../plugins/types.js";
@@ -42,7 +41,7 @@ import {
 } from "./hub-packs.js";
 import { type HubValidationPrerequisite, validateHubPack } from "./hub-validation.js";
 import { loadPromptTemplates, type PromptTemplate } from "./prompts/loader.js";
-import { loadSkills, type Skill, skillTriggerPhrases } from "./skills/loader.js";
+import { loadSkills, type Skill } from "./skills/loader.js";
 
 /**
  * One body-free projection of three separate facts: catalog packages (install
@@ -1037,7 +1036,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 			filePath === undefined ||
 			options.sources.includes(diagnosticSourceClass(filePath, rows, index, loose));
 		const skillRows: HubComponent[] = [];
-		const skillTriggers = new Map<string, string[]>();
+		const searchTriggers = new Map<string, string[]>();
 		if (wants("skill")) {
 			const skills = loadSkills({
 				cwd,
@@ -1050,8 +1049,12 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 				const row = fromSkill(skill, index);
 				skillRows.push(row);
 				// Authored trigger phrases are search vocabulary, never part of the row.
-				const triggers = skillTriggerPhrases(skill);
-				if (triggers.length > 0) skillTriggers.set(row.key, triggers);
+				const triggers = skill.metadata.triggers;
+				if (Array.isArray(triggers))
+					searchTriggers.set(
+						row.key,
+						triggers.filter((item): item is string => typeof item === "string"),
+					);
 			}
 			for (const diagnostic of skills.diagnostics) {
 				const loser =
@@ -1100,7 +1103,8 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 		// Audience and selection are applied per row while collecting, so the cap
 		// bounds admitted rows rather than a superset that is sliced afterwards.
 		for (const row of sortResources([...skillRows, ...promptRows, ...agentRows, ...fleetRows])) {
-			if (!audienceAdmits(row, options) || !resourceMatches(row, options, selection, skillTriggers.get(row.key))) continue;
+			if (!audienceAdmits(row, options) || !resourceMatches(row, options, selection, searchTriggers.get(row.key)))
+				continue;
 			if (!resources.push(row)) break;
 		}
 	}
@@ -1143,8 +1147,6 @@ export interface HubCopyInspection {
 		description?: string;
 		valid: boolean;
 		diagnostics: string[];
-		/** Skills only: phrases loaded packs that require this pack add to the skill, by the pack that adds them. */
-		addedTriggers?: Array<{ from: HubRequirementRef; phrases: string[] }>;
 	}>;
 	ancillary: Array<{ kind: string; id: string; path: string; valid: boolean }>;
 	prerequisites: HubValidationPrerequisite[];
@@ -1173,17 +1175,9 @@ export function inspectHubCopy(ref: string, options: { cwd?: string; scope?: Plu
 	);
 	const resources: HubCopyInspection["resources"] = [];
 	const ancillary: HubCopyInspection["ancillary"] = [];
-	// Added triggers reach only the copy that loads, so a shadowed or disabled copy lists none.
-	const grants = plugin.loadable ? skillTriggerGrants(cwd).filter((grant) => grant.pack === copy.ref) : [];
 	for (const record of result.validation.resources) {
 		if (isHubComponentKind(record.kind)) {
 			const componentId = record.componentRef ? components.get(record.componentRef) : undefined;
-			const added =
-				record.kind === "skill"
-					? grants
-							.filter((grant) => grant.skill === record.name)
-							.map((grant) => ({ from: grant.from, phrases: [...grant.phrases] }))
-					: [];
 			resources.push({
 				kind: record.kind,
 				name: record.name,
@@ -1192,7 +1186,6 @@ export function inspectHubCopy(ref: string, options: { cwd?: string; scope?: Plu
 				...(record.description !== undefined ? { description: record.description } : {}),
 				valid: record.valid,
 				diagnostics: bounded(record.diagnostics.map((item) => item.message)),
-				...(added.length > 0 ? { addedTriggers: added } : {}),
 			});
 		} else ancillary.push({ kind: record.kind, id: record.name, path: record.path, valid: record.valid });
 	}

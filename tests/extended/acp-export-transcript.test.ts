@@ -205,7 +205,7 @@ test("/export --prompts lists only the operator's prompts on the active branch, 
 			{
 				kind: "message",
 				role: "tool_call",
-				payload: { toolCallId: "w1", name: "write", args: { path: join(root, "labs", "lab.ipynb"), content: "{}" } },
+				payload: { toolCallId: "w1", name: "write", args: { path: join(root, "notebooks", "eda.ipynb"), content: "{}" } },
 			},
 			{
 				kind: "message",
@@ -231,7 +231,7 @@ test("/export --prompts lists only the operator's prompts on the active branch, 
 		assert.match(markdown, /### P1 · [^\n]+\n\n```text\nCompare <b>A<\/b> & B\n```/u);
 		assert.match(
 			markdown,
-			/### P2 · [^\n]+\n\n```text\nwhich is higher\?\n```\n\nFiles changed: `labs\/lab\.ipynb`, `out\/notes\.md`/u,
+			/### P2 · [^\n]+\n\n```text\nwhich is higher\?\n```\n\nFiles changed: `notebooks\/eda\.ipynb`, `out\/notes\.md`/u,
 		);
 		assert.doesNotMatch(
 			markdown,

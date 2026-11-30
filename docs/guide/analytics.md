@@ -3,8 +3,7 @@
 This page follows one path: a new analysis project from the general
 `plugin:data-analytics` pack, a first question about a CSV file, the board that
 shows what each turn produced, PanCode in VS Code's terminal, and a project
-prepared to run with no network. The course kit `plugin:analytics-classroom`
-closes the page as one example of a pack built on the general one.
+prepared to run with no network.
 
 The packs are described in full in [Data analytics packs](panhub.md#data-analytics-packs).
 
@@ -69,8 +68,8 @@ In a terminal with panes, `Alt+K` or `/board` opens the
 It shows views: documents of checks, tables, key facts and pictures of the
 figures a turn produced.
 PanCode's own views are Data, Chart and Experiment, built from the
-[board facts](#board-facts) below; a pack can add more, such as the classroom
-kit's Lab view. `Tab` in the pane cycles views, `Enter`
+[board facts](#board-facts) below; a pack can add more. `Tab` in the pane
+cycles views, `Enter`
 opens a row one level down, `r` runs the view again, and a view marked to
 refresh on turns runs again by itself after a turn that changed files. Without
 panes, `/view board` lists the same views, previews each one, and lists the
@@ -155,39 +154,3 @@ on PanCode starts those servers with `UV_OFFLINE=1` and tells the model to run
 changes. `pancode doctor` shows an `offline readiness` row: ready, stale with
 what changed, or never prepared. Details are in
 [Prepare a project for offline use](panhub.md#prepare-a-project-for-offline-use).
-
-## Example: the classroom kit
-
-`plugin:analytics-classroom` is a business-analytics course kit for students
-who do not program, built on the general pack:
-
-```bash
-pancode hub new plugin:analytics-classroom my-course
-```
-
-Because the kit requires `plugin:data-analytics`, that one command installs
-both packs into the course folder, the general pack first; the report says
-`required by plugin:analytics-classroom`. The kit adds no skills of its own. It
-adds Greek trigger phrases to the general pack's English skills through
-[`skillTriggers`](authoring-plugins.md#added-skill-triggers), so a student's
-Greek words reach the same skills, and its project settings set
-`chat.replyLanguage: el`.
-
-The course folder holds an original, fictional retail dataset shaped like
-Tableau's Superstore sample so the same numbers can be checked in Tableau and in
-pandas, Greek labs with starter notebooks, reference numbers in `controls/`,
-and `tools/check.py`, which recomputes a lab's numbers and prints OK or DIFF for
-each. The kit declares a board view, Lab, that runs `uv run python tools/check.py
---json`: the course overview, whose rows open one lab's checks, refreshed after
-every turn that changed files. A second view, Class, is for the instructor: it
-runs `tools/class_board.py --json submissions` on the `submissions/` folder of
-student folders or ZIP files and shows one row per submission with each lab
-passed, failed or not run, opening to that submission's labs, failed checks and
-missing files. It runs only on the refresh key and never runs student code. Its full contents are in
-[Data analytics packs](panhub.md#data-analytics-packs).
-
-For a class, `node scripts/build-classroom-zip.mjs --out course.zip` in a
-PanCode checkout builds a deterministic ZIP of the course folder with both
-packs installed and `.pancode/` settings in place, skipping the prepare step so
-the archive holds no `.venv`. Each student unzips it, runs `pancode prepare`
-once while online, and starts `pancode` in the folder.

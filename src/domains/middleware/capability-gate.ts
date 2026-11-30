@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { GREEK_FUNCTION_WORDS } from "../../core/greek-function-words.js";
 import { workspaceCapabilitySignals } from "../store/index.js";
 
 export type CapabilityKind = "skills" | "capabilities" | "agents";
@@ -105,7 +104,7 @@ const STOP = new Set(
 function terms(text: string): string[] {
 	const folded = text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC").toLowerCase().replace(/ς/gu, "σ");
 	return (folded.match(/[\p{L}\p{N}]+/gu) ?? [])
-		.filter((word) => word.length > 1 && !STOP.has(word) && !GREEK_FUNCTION_WORDS.has(word))
+		.filter((word) => word.length > 1 && !STOP.has(word))
 		.map((word) => (word.length > 5 ? word.replace(/(?:ing|ed|es|s)$/u, "") : word));
 }
 

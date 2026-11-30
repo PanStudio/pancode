@@ -20,7 +20,7 @@ export interface BoardStatusRow {
 	detail?: string;
 	/**
 	 * Opening this row shows the same view one level down: a pack view's command reruns with this word appended to
-	 * its argv, a core view's builder gets it as its argument. A course overview row opens one lab's checks this way.
+	 * its argv, a core view's builder gets it as its argument. A Data row opens one dataset's columns this way.
 	 */
 	open?: string;
 }
@@ -45,7 +45,7 @@ export type BoardSection =
 			title?: string;
 			columns: string[];
 			rows: BoardTableCell[][];
-			/** Index into `rows` of the one row the view marks (the best model, the current lab). */
+			/** Index into `rows` of the one row the view marks (the best model). */
 			highlight?: number;
 			/** One entry per row: the word that opens it one level down, as a status row's `open`, or null (a totals row). */
 			open?: Array<string | null>;

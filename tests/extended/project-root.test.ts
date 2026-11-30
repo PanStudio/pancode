@@ -113,12 +113,12 @@ test("the project ignore file shows Git what an operator authors and nothing els
 test("outside a repository the nearest marked folder is the project root", async (t) => {
 	const env = await isolatePancodeEnv("project-root-");
 	t.after(() => env.restore());
-	const root = join(env.dir, "classroom");
-	const cwd = join(root, "labs", "d09");
+	const root = join(env.dir, "analytics");
+	const cwd = join(root, "notebooks", "eda");
 	mkdirSync(join(root, ".pancode"), { recursive: true });
 	mkdirSync(cwd, { recursive: true });
 	writeFileSync(join(root, ".pancode", "settings.yaml"), "interface:\n  exitSummary: off\n");
-	writeFileSync(join(root, "PANCODE.md"), "# Classroom\n\nClassroom guidance.\n");
+	writeFileSync(join(root, "PANCODE.md"), "# Analytics\n\nAnalytics guidance.\n");
 
 	strictEqual(pancodeProjectRoot(cwd, "settings.yaml"), root);
 	strictEqual(pancodeProjectRoot(cwd, "skills"), root, "a missing entry belongs at the marked folder");
