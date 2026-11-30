@@ -38,6 +38,8 @@ function checked<S extends TSchema>(schema: S, value: unknown): Static<S> {
  */
 export class BoardViewService {
 	private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: NodeJS.Timeout }>();
+	/** Loads running now, by session, view and open word: a pack view runs a command for up to 30 s. */
+	private readonly loading = new Map<string, Promise<BoardViewLoaded>>();
 	constructor(
 		private readonly supervisor: Supervisor,
 		private readonly workspaces: WorkspaceService,
@@ -53,9 +55,17 @@ export class BoardViewService {
 	async views(id: string): Promise<BoardViewList> {
 		return checked(BoardViewList, await this.reads.call("board.views", await this.session(id)));
 	}
-	async load(id: string, view: string, open?: string): Promise<BoardViewLoaded> {
-		const params = { ...(await this.session(id)), view, ...(open !== undefined ? { open } : {}) };
-		return checked(BoardViewLoaded, await this.reads.call("board.load", params, { deadlineMs: LOAD_BUDGET_MS }));
+	/** A second load of the same view while one runs joins it, so no client, a viewer included, stacks commands. */
+	load(id: string, view: string, open?: string): Promise<BoardViewLoaded> {
+		const key = JSON.stringify([id, view, open ?? null]);
+		const running = this.loading.get(key);
+		if (running) return running;
+		const started = (async () => {
+			const params = { ...(await this.session(id)), view, ...(open !== undefined ? { open } : {}) };
+			return checked(BoardViewLoaded, await this.reads.call("board.load", params, { deadlineMs: LOAD_BUDGET_MS }));
+		})().finally(() => this.loading.delete(key));
+		this.loading.set(key, started);
+		return started;
 	}
 	async figures(id: string): Promise<BoardFigureList> {
 		return checked(BoardFigureList, await this.reads.call("board.figures", await this.session(id)));
