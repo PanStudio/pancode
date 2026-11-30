@@ -171,13 +171,16 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         raise SystemExit(f"Input CSV not found: {args.csv_path}")
     if args.out_html is None:
         raise SystemExit("--out-html is required.")
-    if not args.x_col:
-        raise SystemExit("--x is required in CSV mode.")
+    hist_on_measure = args.chart == "hist" and (args.y_col or args.y_product)
+    if not args.x_col and not hist_on_measure:
+        raise SystemExit("--x is required in CSV mode (a histogram may use --y or --y-product instead).")
+    if args.top is not None and args.top < 1:
+        raise SystemExit("--top must be at least 1.")
 
     import plotly.express as px
 
     df = pd.read_csv(args.csv_path, encoding="utf-8")
-    if args.x_col not in df.columns:
+    if args.x_col and args.x_col not in df.columns:
         raise SystemExit(f"Missing column '{args.x_col}'. Found: {list(df.columns)}")
 
     measure_name = args.y_col
@@ -201,6 +204,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         if not measure_name and agg != "count":
             raise SystemExit(f"--y or --y-product is required for {args.chart} charts unless --agg count.")
         val_col = measure_name or "_rows"
+        if val_col == args.x_col:
+            raise SystemExit(f"--x and --y both name '{args.x_col}'; plot a measure against a different category or date column.")
         x_key = args.x_col
         if args.chart == "line" and args.time_freq is not None:
             parsed = pd.to_datetime(df[args.x_col], errors="coerce")
@@ -222,26 +227,41 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
     else:
         if args.chart == "scatter" and not measure_name:
             raise SystemExit("--y or --y-product is required for scatter charts.")
-        cols = [args.x_col] if args.chart == "hist" else [args.x_col, measure_name]
+        # A histogram plots the measure when one is given (for example order value per --group-by order), else --x.
+        cols = [measure_name if hist_on_measure else args.x_col] if args.chart == "hist" else [args.x_col, measure_name]
+        if len(set(cols)) < len(cols):
+            raise SystemExit(f"--x and --y both name '{args.x_col}'; a scatter needs two different measures.")
+        if args.group_by in cols:
+            raise SystemExit(f"--group-by '{args.group_by}' is also the plotted column; group by an entity ID and plot a measure.")
+        if args.group_by and args.group_by not in df.columns:
+            raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
+        numeric = df[cols].apply(pd.to_numeric, errors="coerce")
+        bad = {col: {"missing": int(df[col].isna().sum()), "not_numeric": int((numeric[col].isna() & df[col].notna()).sum())}
+               for col in cols}
         if args.group_by:
-            if args.group_by not in df.columns:
-                raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
-            table = df.groupby(args.group_by, dropna=False)[cols].agg(agg if agg != "none" else "sum").reset_index()
+            # min_count=1 keeps an entity whose values are all missing as missing rather than 0.
+            # Rows without an entity key cannot belong to an entity; they are counted, not pooled into one.
+            groups = numeric.groupby(df[args.group_by], dropna=True)
+            table = groups.sum(min_count=1) if agg in ("sum", "none") else groups.agg(agg)
+            table = table.reset_index()
         else:
-            table = df[cols].copy()
-        for col in cols:
-            table[col] = pd.to_numeric(table[col], errors="coerce")
+            table = numeric
+        source_total = float(len(table))
         table = table.dropna(subset=cols).reset_index(drop=True)
-        source_total = plotted_total = float(len(table))
+        plotted_total = float(len(table))
+        if not len(table):
+            raise SystemExit(f"No numeric values to plot in {cols}: {bad}.")
 
     if args.chart == "bar":
         table[args.x_col] = _category_labels(table[args.x_col])
         if not args.keep_order:
             table = table.sort_values(val_col, ascending=False).reset_index(drop=True)
-        full_total = float(table[val_col].sum())
-        if args.top is not None and args.top > 0:
-            table = table.head(args.top).reset_index(drop=True)
         plotted_total = float(table[val_col].sum())
+        if args.top is not None:
+            shown = float(table[val_col].head(args.top).sum())
+            share = round(100 * shown / plotted_total, 2) if plotted_total and agg in ("sum", "count") else None
+            top = {"n": args.top, "of_categories": int(len(table)), "total": round(shown, 4), "share_of_total_pct": share}
+            table = table.head(args.top).reset_index(drop=True)
 
         plot_df = table.iloc[::-1] if not args.keep_order else table
         x_lbl = args.x_label or val_col
@@ -256,7 +276,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             labels={val_col: x_lbl, args.x_col: y_lbl},
         )
         fig.update_xaxes(rangemode="tozero")
-        extremes = {**_extremes(table, args.x_col, val_col, "category"), "table_total_before_top": round(full_total, 4)}
+        extremes = _extremes(table, args.x_col, val_col, "category")
 
     elif args.chart == "line":
         table = table.sort_values(x_key).reset_index(drop=True)
@@ -267,19 +287,11 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         extremes = _extremes(table, x_key, val_col, "x")
 
     elif args.chart == "hist":
-        title = args.title or f"Distribution of {args.x_col}"
-        fig = px.histogram(
-            table,
-            x=args.x_col,
-            title=title,
-            labels={args.x_col: args.x_label or args.x_col},
-        )
+        hist_col = cols[0]
+        title = args.title or f"Distribution of {hist_col}" + (f" per {args.group_by}" if args.group_by else "")
+        fig = px.histogram(table, x=hist_col, title=title, labels={hist_col: args.x_label or hist_col})
         fig.update_yaxes(title_text=args.y_label or "Count", rangemode="tozero")
-        extremes = {
-            "max": round(float(table[args.x_col].max()), 4),
-            "min": round(float(table[args.x_col].min()), 4),
-            "median": round(float(table[args.x_col].median()), 4),
-        }
+        extremes = {stat: round(float(getattr(table[hist_col], stat)()), 4) for stat in ("max", "min", "median")}
 
     else:  # scatter
         title = args.title or f"{measure_name} vs {args.x_col}"
@@ -295,7 +307,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     diff = None
     matches = None
-    if source_total is not None and args.top is None and agg != "nunique":
+    if source_total is not None and agg != "nunique":
         diff = round(plotted_total - source_total, 6)
         matches = abs(diff) <= 1e-4
 
@@ -317,6 +329,9 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             "plotted_total": round(plotted_total, 4),
             "difference": diff,
             "matches": matches,
+            **({"top": top} if args.chart == "bar" and args.top is not None else {}),
+            **({"unit": "entities" if args.group_by else "rows", "bad_source_rows": bad} if args.chart in ("hist", "scatter") else {}),
+            **({"rows_without_group_key": int(df[args.group_by].isna().sum())} if args.group_by and args.chart in ("hist", "scatter") else {}),
         },
         "extremes": extremes,
         "html_path": str(args.out_html),
