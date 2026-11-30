@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { safeIso, safeStoredString } from "../../../../../src/acp/server-bounds.js";
 import { listableSessionId, sessionListFields } from "../../../../../src/acp/session-list-row.js";
+import { cwdHash } from "../../../../../src/core/cwd-hash.js";
 import { relativePathEscapes } from "../../../../../src/core/path-containment.js";
 import { pancodeStateDir } from "../../../../../src/core/xdg.js";
 import {
@@ -12,37 +13,67 @@ import {
 	listSessionListing,
 	listSessionWorkspaces,
 } from "../../../../../src/domains/session/history.js";
-import type { SessionMeta } from "../../../../../src/domains/session/index.js";
+import type { SessionEntry, SessionMeta } from "../../../../../src/domains/session/index.js";
 import {
 	liveSessionView,
 	readTreeBundle,
 	renderTranscriptMarkdown,
 	sessionLiveOwner,
+	UnreadableSessionError,
 } from "../../../../../src/domains/session/index.js";
 import { AppProblem } from "../../services/problem.js";
+
+function assertWithinState(root: string, path: string): void {
+	if (relativePathEscapes(relative(root, realpathSync(path))))
+		throw new AppProblem("validation", "Session storage escapes its state directory.");
+}
+
+function inspectTree(root: string, path: string, depth: number): void {
+	assertWithinState(root, path);
+	if (depth <= 0) return;
+	for (const child of readdirSync(path, { withFileTypes: true })) {
+		const target = join(path, child.name);
+		if (child.isDirectory()) inspectTree(root, target, depth - 1);
+		else assertWithinState(root, target);
+	}
+}
 
 /** Fails closed when session storage links outside the state directory; false when there is no ledger yet. */
 export function preflightLedger() {
 	const state = pancodeStateDir(),
 		directory = join(state, "sessions");
 	if (!existsSync(directory)) return false;
-	const root = realpathSync(state);
-	const inspect = (path: string, depth: number) => {
-		if (relativePathEscapes(relative(root, realpathSync(path))))
-			throw new AppProblem("validation", "Session storage escapes its state directory.");
-		if (depth > 0)
-			for (const child of readdirSync(path, { withFileTypes: true })) {
-				const target = join(path, child.name);
-				if (child.isDirectory()) inspect(target, depth - 1);
-				else {
-					if (relativePathEscapes(relative(root, realpathSync(target))))
-						throw new AppProblem("validation", "Session storage escapes its state directory.");
-				}
-			}
-	};
-	// The domain owns cwd hashing; preflight its session tree without copying that identity algorithm.
-	inspect(directory, 3);
+	inspectTree(realpathSync(state), directory, 3);
 	return true;
+}
+
+/** Scopes containment checks to one workspace bucket so listing one project does not walk every other project. */
+function preflightWorkspaceLedger(cwd: string): boolean {
+	const state = pancodeStateDir(),
+		sessions = join(state, "sessions");
+	if (!existsSync(sessions)) return false;
+	const root = realpathSync(state);
+	assertWithinState(root, sessions);
+	const bucket = join(sessions, cwdHash(cwd));
+	if (!existsSync(bucket)) return false;
+	inspectTree(root, bucket, 2);
+	return true;
+}
+
+/** Scopes containment checks to one session directory under its workspace bucket. */
+function preflightSessionLedger(cwd: string, id: string): string | null {
+	const state = pancodeStateDir(),
+		sessions = join(state, "sessions");
+	if (!existsSync(sessions)) return null;
+	const root = realpathSync(state);
+	assertWithinState(root, sessions);
+	const bucket = join(sessions, cwdHash(cwd));
+	if (!existsSync(bucket)) return null;
+	assertWithinState(root, bucket);
+	const sessionDir = join(bucket, id);
+	if (!existsSync(sessionDir)) return null;
+	inspectTree(root, sessionDir, 1);
+	return sessionDir;
 }
 /** Every project the ledger knows, so the app shows the terminal's projects without a list of its own. */
 export function sessionWorkspaces() {
@@ -114,32 +145,36 @@ function historyRow(meta: StoredSession): HistoryRow {
 export function listSessionHistory(cwd: string): HistoryRow[] {
 	let listed: ReturnType<typeof listSessionListing>;
 	try {
-		if (!preflightLedger()) return [];
+		if (!preflightWorkspaceLedger(cwd)) return [];
 		listed = listSessionListing(cwd);
 	} catch (error) {
 		// A ledger that escapes its state directory keeps preflight's own answer; anything else is unreadable.
 		if (error instanceof AppProblem) throw error;
 		throw unreadable();
 	}
+	const cwdMatches = new Map<string, boolean>();
+	const belongsToWorkspace = (recordedCwd: string): boolean => {
+		const cached = cwdMatches.get(recordedCwd);
+		if (cached !== undefined) return cached;
+		let match = false;
+		try {
+			// The engine resolves a relative record against its own cwd, which is this workspace.
+			match = realpathSync(resolve(cwd, recordedCwd)) === cwd;
+		} catch {
+			// A recorded directory that no longer resolves cannot belong to this workspace; the engine skips it too.
+		}
+		cwdMatches.set(recordedCwd, match);
+		return match;
+	};
 	const rows: HistoryRow[] = [];
 	for (const meta of listed.sessions) {
 		if (!listableSessionId(meta.id) || meta.hasModelTurn === false) continue;
-		try {
-			// The engine resolves a relative record against its own cwd, which is this workspace.
-			if (realpathSync(resolve(cwd, meta.cwd)) !== cwd) continue;
-		} catch {
-			// A recorded directory that no longer resolves cannot belong to this workspace; the engine skips it too.
-			continue;
-		}
+		if (!belongsToWorkspace(meta.cwd)) continue;
 		rows.push(historyRow(meta));
 	}
 	for (const entry of listed.unreadable) {
 		if (!listableSessionId(entry.id)) continue;
-		try {
-			if (realpathSync(resolve(cwd, entry.cwd)) !== cwd) continue;
-		} catch {
-			continue;
-		}
+		if (!belongsToWorkspace(entry.cwd)) continue;
 		const at = safeIso(entry.lastActivityAt);
 		rows.push({
 			id: entry.id,
@@ -160,22 +195,85 @@ export function listSessionHistory(cwd: string): HistoryRow[] {
 	return rows.slice(0, HISTORY_LIMIT);
 }
 const TRANSCRIPT_LIMIT = 1_048_576;
+
+function entryHasAssistantContent(payload: unknown): boolean {
+	if (typeof payload === "string") return payload.trim().length > 0;
+	if (!payload || typeof payload !== "object") return false;
+	const record = payload as { text?: unknown; content?: unknown };
+	if (typeof record.text === "string" && record.text.trim().length > 0) return true;
+	if (!Array.isArray(record.content)) return false;
+	return record.content.some(
+		(block) =>
+			block &&
+			typeof block === "object" &&
+			((block as { type?: unknown }).type === "toolCall" ||
+				((block as { type?: unknown }).type === "text" &&
+					typeof (block as { text?: unknown }).text === "string" &&
+					(block as { text: string }).text.trim().length > 0)),
+	);
+}
+
+function hasModelTurn(entries: readonly SessionEntry[]): boolean {
+	return entries.some(
+		(entry) =>
+			entry.kind === "message" &&
+			(entry.role === "tool_call" || (entry.role === "assistant" && entryHasAssistantContent(entry.payload))),
+	);
+}
+
 /**
  * A saved session's history as the terminal's `/export` Markdown, read from the ledger in this thread, so a
  * session another process holds open can be read without loading it. Only a session this workspace's ledger
  * lists is read; a long transcript keeps its latest part, cut at a line.
  */
 export function readStoredTranscript(cwd: string, id: string) {
-	const found = listSessionHistory(cwd).find((row) => row.id === id);
-	if (!found) throw new AppProblem("not_found", "Session was not found in this workspace's ledger.");
-	if (found.unreadable)
+	const notFound = () => new AppProblem("not_found", "Session was not found in this workspace's ledger.");
+	if (!listableSessionId(id)) throw notFound();
+	let sessionDir: string | null;
+	try {
+		sessionDir = preflightSessionLedger(cwd, id);
+	} catch (error) {
+		if (error instanceof AppProblem) throw error;
+		throw unreadable();
+	}
+	if (sessionDir === null) throw notFound();
+	const metaPath = join(sessionDir, "meta.json");
+	if (!existsSync(metaPath)) throw notFound();
+	try {
+		if (!statSync(metaPath).isFile()) throw notFound();
+	} catch (error) {
+		if (error instanceof AppProblem) throw error;
 		throw new AppProblem(
 			"conflict",
-			`This session cannot be read: ${found.unreadable.reason} (${found.unreadable.path}).`,
+			`This session cannot be read: session metadata could not be read (${safeStoredString(metaPath, 4096)}).`,
 		);
+	}
+	let bundle: ReturnType<typeof readTreeBundle>;
+	try {
+		bundle = readTreeBundle(id);
+	} catch (error) {
+		if (error instanceof UnreadableSessionError)
+			throw new AppProblem(
+				"conflict",
+				`This session cannot be read: ${safeStoredString(error.reason, 512)} (${safeStoredString(error.path, 4096)}).`,
+			);
+		throw unreadable();
+	}
+	if (bundle.meta.id !== id) throw notFound();
+	try {
+		if (realpathSync(resolve(cwd, bundle.meta.cwd)) !== cwd) throw notFound();
+	} catch (error) {
+		if (error instanceof AppProblem) throw error;
+		throw notFound();
+	}
+	if (!hasModelTurn(bundle.entries)) throw notFound();
+	try {
+		sessionListFields(bundle.meta);
+	} catch {
+		throw unreadable();
+	}
 	let rendered: { text: string; turns: number };
 	try {
-		const bundle = readTreeBundle(id);
 		rendered = renderTranscriptMarkdown({
 			sessionId: id,
 			exportedAt: new Date().toISOString(),
@@ -196,5 +294,8 @@ export function readStoredTranscript(cwd: string, id: string) {
  * recorded owner; the ops worker is its only caller.
  */
 export function recoverSession(cwd: string, sessionId: string, pid: number, birth: string | null) {
-	return preflightLedger() ? endAbandonedSession(cwd, sessionId, { host: hostname(), pid, birth }) : false;
+	if (!listableSessionId(sessionId)) return false;
+	return preflightSessionLedger(cwd, sessionId) !== null
+		? endAbandonedSession(cwd, sessionId, { host: hostname(), pid, birth })
+		: false;
 }
