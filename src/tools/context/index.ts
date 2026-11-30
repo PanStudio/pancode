@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, readdirSync } from "node:fs";
+import type { Dirent } from "node:fs";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import type { CatalogRanker, PrecomputedRanking } from "../../core/precomputed-rank.js";
@@ -155,13 +156,13 @@ function skillLoadInput(deps: ContextToolDeps): LoadSkillsInput {
 	return contextSkillLoadInput(cwdFromDeps(deps), deps.getSkillLoaderOptions?.() ?? {}, deps.mcpSkills);
 }
 
-function buildResourceTree(baseDir: string, maxEntries: number): string[] {
+async function buildResourceTree(baseDir: string, maxEntries: number): Promise<string[]> {
 	const out: string[] = [];
-	const walk = (dir: string): void => {
+	const walk = async (dir: string): Promise<void> => {
 		if (out.length >= maxEntries) return;
 		let entries: Dirent<string>[];
 		try {
-			entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+			entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
 		} catch {
 			return;
 		}
@@ -172,13 +173,13 @@ function buildResourceTree(baseDir: string, maxEntries: number): string[] {
 			const rel = path.relative(baseDir, full).split(path.sep).join("/");
 			if (entry.isDirectory()) {
 				out.push(`${rel}/`);
-				walk(full);
+				await walk(full);
 			} else if (entry.isFile()) {
 				out.push(rel);
 			}
 		}
 	};
-	walk(baseDir);
+	await walk(baseDir);
 	return out;
 }
 
@@ -242,6 +243,16 @@ class McpSkillLoadRequest {
 	constructor(
 		readonly skill: McpSkill,
 		readonly pendingRequest: ReturnType<typeof pendingSkillRequestFor>,
+	) {}
+}
+
+/** A resolved local skill load whose optional resource tree is enumerated asynchronously. */
+class LocalSkillLoadRequest {
+	constructor(
+		readonly name: string,
+		readonly skill: Skill,
+		readonly pendingRequest: ReturnType<typeof pendingSkillRequestFor>,
+		readonly driftReport: ReturnType<typeof checkSkillDrift>,
 	) {}
 }
 
@@ -533,9 +544,8 @@ export function runDocsScope(
 }
 
 /**
- * scope=skills, with the listing ranked first. The ranking is the one await, so
- * it happens before the scope reads the catalog inside its discovery pass
- * rather than in the middle of it. A load (`name` given) is never ranked.
+ * scope=skills: synchronous discovery and ranking run in one plugin discovery
+ * pass; async MCP loads and local resource-tree walks follow outside it.
  */
 async function runRankedSkillsScope(
 	deps: ContextToolDeps,
@@ -556,23 +566,12 @@ async function runRankedSkillsScope(
 			};
 		return mcp.readFile({ name: requested, file, reservation, options });
 	}
-	const listing = requested.length === 0;
-	let relevance: PrecomputedRanking | undefined;
-	if (listing && deps.rankSkills !== undefined) {
-		try {
-			const skills = withPluginDiscoveryPass(() => modelVisibleSkills(loadSkills(skillLoadInput(deps)).items));
-			const ranked = deps.rankSkills({
-				need: typeof args.query === "string" ? args.query.trim() : "",
-				candidates: skills.map((skill) => ({ id: skill.name, summary: skill.description })),
-			});
-			if (ranked !== null) relevance = ranked;
-		} catch {
-			// A ranking that cannot be read is simply no ranking; the listing is the
-			// model's map of its own capabilities and must render either way.
-			relevance = undefined;
-		}
+	const result = withPluginDiscoveryPass(() => runSkillsScope(deps, args, reservation, options));
+	if (result instanceof LocalSkillLoadRequest) {
+		const { name, skill, pendingRequest, driftReport } = result;
+		const tree = args.include_tree === true ? await buildResourceTree(skill.baseDir, DEFAULT_TREE_ENTRIES) : null;
+		return finishLocalSkillLoad(deps, name, skill, pendingRequest, driftReport, tree, reservation, options);
 	}
-	const result = withPluginDiscoveryPass(() => runSkillsScope(deps, args, reservation, options, relevance));
 	if (!(result instanceof McpSkillLoadRequest)) return result;
 	if (mcp === null)
 		return skillRefusal(`context: unknown skill "${result.skill.name}".`, { name: result.skill.name, kind: "unknown" });
@@ -598,12 +597,25 @@ function runSkillsScope(
 	args: Record<string, unknown>,
 	reservation: ObservationReservation,
 	options: ToolInvokeOptions | undefined,
-	relevance: PrecomputedRanking | undefined,
-): ToolResult | McpSkillLoadRequest {
+): ToolResult | McpSkillLoadRequest | LocalSkillLoadRequest {
 	const name = typeof args.name === "string" ? args.name.trim() : "";
 	if (name.length === 0) {
 		const list = loadSkills(skillLoadInput(deps));
 		const visible = modelVisibleSkills(list.items);
+		let relevance: PrecomputedRanking | undefined;
+		if (deps.rankSkills !== undefined) {
+			try {
+				const ranked = deps.rankSkills({
+					need: typeof args.query === "string" ? args.query.trim() : "",
+					candidates: visible.map((skill) => ({ id: skill.name, summary: skill.description })),
+				});
+				if (ranked !== null) relevance = ranked;
+			} catch {
+				// A ranking that cannot be read is simply no ranking; the listing is the
+				// model's map of its own capabilities and must render either way.
+				relevance = undefined;
+			}
+		}
 		const marketplace = marketplaceRowsFor(deps, list.items, options);
 		const packages =
 			deps.skillMarketplace === false || deps.getSkillLoaderOptions?.().disableDiscovery === true
@@ -747,15 +759,26 @@ function runSkillsScope(
 		});
 	}
 	if (isMcpSkill(skill)) return new McpSkillLoadRequest(skill, pendingRequest);
-	const includeTree = args.include_tree === true;
-	const tree = includeTree ? buildResourceTree(skill.baseDir, DEFAULT_TREE_ENTRIES) : null;
-	const pendingTask = pendingRequest?.args.trim() ?? "";
 	// Provenance: the activated content is compared against whatever recorded
 	// hash can speak for it, the audited catalog's pinned manifest or the
 	// skill's own install record. A mismatch annotates the result and is
 	// recorded with the activation; it never blocks, the normal tool safety
 	// gates still govern whatever the skill asks for.
 	const driftReport = checkSkillDrift(skill, cwdFromDeps(deps));
+	return new LocalSkillLoadRequest(name, skill, pendingRequest, driftReport);
+}
+
+function finishLocalSkillLoad(
+	deps: ContextToolDeps,
+	name: string,
+	skill: Skill,
+	pendingRequest: ReturnType<typeof pendingSkillRequestFor>,
+	driftReport: ReturnType<typeof checkSkillDrift>,
+	tree: string[] | null,
+	reservation: ObservationReservation,
+	options: ToolInvokeOptions | undefined,
+): ToolResult {
+	const pendingTask = pendingRequest?.args.trim() ?? "";
 	const drift = driftReport?.verdict ?? null;
 	// A normal skill id can be copied into a command; unusual frontmatter names
 	// remain a placeholder so model-facing guidance cannot become shell syntax.
