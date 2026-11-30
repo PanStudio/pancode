@@ -21,7 +21,6 @@ import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-
 import type {
 	ConfigurePancodeChange,
 	ConfigurePancodeDeps,
-	ConfigurePancodeProposal,
 	ConfigurePancodeState,
 	SettingsChangeLogEntry,
 } from "./configure-pancode.js";
@@ -178,10 +177,16 @@ function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState,
 		}
 		const beforeKey = snapshotKey(saved, effectiveChanges);
 		const paths = effectiveChanges.map(changePath);
-		const summaryLines = buildSummaryLines(saved, candidate, effectiveChanges);
-		const preview = parsed.batch
-			? buildBatchUnifiedDiff(saved, candidate, effectiveChanges)
-			: boundPreviewLines(summaryLines, 20, "more changed values");
+		const diffEntries = [
+			...effectiveChanges.map((c) =>
+				c.kind === "connection"
+					? ({ kind: "connection", id: c.id } as const)
+					: ({ kind: "control", path: c.path } as const),
+			),
+			...coupledModelPaths(effectiveChanges).map((path) => ({ kind: "control", path }) as const),
+		];
+		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(saved, candidate, diffEntries, "before", "after");
+		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
@@ -253,8 +258,15 @@ async function runApply(
 			for (const change of proposal.changes) applyChange(current, change);
 			return current;
 		});
-		await recordSettingsChange(proposal, sessionId);
-		const effect = batchSettingEffect(proposal.paths);
+		await appendSettingsChangeLog(proposal.id, {
+			...(sessionId !== undefined ? { sessionId } : {}),
+			path: proposal.path,
+			paths: proposal.paths,
+			changes: proposal.summaryLines,
+			before: proposal.beforeSnapshot,
+			...(proposal.absentBefore.length > 0 ? { absentBefore: proposal.absentBefore } : {}),
+		});
+		const effect = settingEffectMessage(proposal.paths);
 		const summary =
 			proposal.paths.length === 1
 				? `Saved ${proposal.path}. ${effect}`
@@ -385,26 +397,18 @@ async function runRollback(
 			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
 			return current;
 		});
-		const restoredPaths = [...[...touchedControls], ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
-		const restoredLines: string[] = [];
-		const beforeDoc: Record<string, unknown> = {};
-		const afterDoc: Record<string, unknown> = {};
-		for (const path of touchedControls) {
-			const prev = getAtPath(beforeRollback, path);
-			const next = getAtPath(afterRollback, path);
-			if (settingsValuesEqual(prev, next)) continue;
-			restoredLines.push(...changedSettingLines(path, prev, next));
-			if (prev !== undefined) setNestedValue(beforeDoc, path, prev);
-			if (next !== undefined) setNestedValue(afterDoc, path, next);
-		}
-		for (const id of touchedConnectionIds) {
-			const prev = beforeRollback.connections.find((c) => c.id === id);
-			const next = afterRollback.connections.find((c) => c.id === id);
-			if (settingsValuesEqual(prev, next)) continue;
-			restoredLines.push(...changedSettingLines(`connections.${id}`, prev, next));
-			if (prev !== undefined) setNestedValue(beforeDoc, `connections.${id}`, sanitizedConnectionDiffView(prev, next));
-			if (next !== undefined) setNestedValue(afterDoc, `connections.${id}`, sanitizedConnectionDiffView(next, prev));
-		}
+		const restoredEntries = [
+			...[...touchedControls].map((path) => ({ kind: "control", path }) as const),
+			...[...touchedConnectionIds].map((id) => ({ kind: "connection", id }) as const),
+		];
+		const restoredPaths = [...touchedControls, ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
+		const { lines: restoredLines, unifiedDiff: diff } = diffSettingsChanges(
+			beforeRollback,
+			afterRollback,
+			restoredEntries,
+			"before-rollback",
+			"restored",
+		);
 		if (restoredLines.length === 0) {
 			return {
 				kind: "ok",
@@ -412,22 +416,17 @@ async function runRollback(
 				details: { path: entry.path, paths: entry.paths, changeId: entry.id },
 			};
 		}
-		const beforeYaml = Object.keys(beforeDoc).length > 0 ? renderYamlPreservingLayout(null, beforeDoc) : "";
-		const afterYaml = Object.keys(afterDoc).length > 0 ? renderYamlPreservingLayout(null, afterDoc) : "";
-		const diff = boundPreviewLines(
-			createTwoFilesPatch("settings.yaml", "settings.yaml", beforeYaml, afterYaml, "before-rollback", "restored", {
-				context: 3,
-			})
-				.trimEnd()
-				.split("\n"),
-			40,
-			"more diff lines",
-			true,
-		);
-		await recordRollbackEntry(entry, restoredLines, sessionId);
+		await appendSettingsChangeLog(randomUUID(), {
+			action: "rollback",
+			rolledBackId: entry.id,
+			...(sessionId !== undefined ? { sessionId } : {}),
+			path: entry.path,
+			paths: entry.paths,
+			changes: restoredLines,
+		});
 		return {
 			kind: "ok",
-			output: `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${batchSettingEffect(restoredPaths)}`,
+			output: `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`,
 			details: { path: entry.path, paths: entry.paths, changeId: entry.id },
 		};
 	} catch (error) {
@@ -641,114 +640,50 @@ function operatorSteps(changes: ReadonlyArray<ConfigurePancodeChange>): string {
 	return `Operator steps: ${steps.join(" ")}`;
 }
 
-async function recordSettingsChange(proposal: ConfigurePancodeProposal, sessionId: string | undefined): Promise<void> {
+async function appendSettingsChangeLog(id: string, fields: Record<string, unknown>): Promise<void> {
 	try {
-		const line = {
-			id: proposal.id,
-			at: new Date().toISOString(),
-			source: "configure_pancode",
-			...(sessionId !== undefined ? { sessionId } : {}),
-			path: proposal.path,
-			paths: proposal.paths,
-			changes: proposal.summaryLines,
-			before: proposal.beforeSnapshot,
-			...(proposal.absentBefore.length > 0 ? { absentBefore: proposal.absentBefore } : {}),
-		};
+		const line = { id, at: new Date().toISOString(), source: "configure_pancode", ...fields };
 		await appendFile(join(pancodeStateDir(), "settings-changes.jsonl"), `${JSON.stringify(line)}\n`, { mode: 0o600 });
 	} catch {
-		// The save already landed and the approval is journaled; the log is a convenience.
+		// The save/rollback already landed and the approval is journaled; the log is a convenience.
 	}
 }
 
-async function recordRollbackEntry(
-	target: SettingsChangeLogEntry,
-	restoredLines: ReadonlyArray<string>,
-	sessionId: string | undefined,
-): Promise<void> {
-	try {
-		const line = {
-			id: randomUUID(),
-			at: new Date().toISOString(),
-			source: "configure_pancode",
-			action: "rollback",
-			rolledBackId: target.id,
-			...(sessionId !== undefined ? { sessionId } : {}),
-			path: target.path,
-			paths: target.paths,
-			changes: restoredLines,
-		};
-		await appendFile(join(pancodeStateDir(), "settings-changes.jsonl"), `${JSON.stringify(line)}\n`, { mode: 0o600 });
-	} catch {
-		// The rollback already landed; the log is a convenience.
-	}
-}
-
-function savedSettingEffect(path: string): string {
-	if (path.startsWith("connections."))
-		return "New sessions and dispatches see the connection; switch a running chat with /model or /settings models.";
-	if (isRoutingPath(path))
-		return "This session keeps its current routing. Exit and start a new PanCode session to use the saved routing.";
-	switch (settingsChangeKind(path)) {
-		case "hotReload":
-			return "The running session picks this up automatically after the settings watcher reads the save.";
-		case "nextTurn":
-			return "After the settings watcher reads the save, this applies to the next request or dispatch; running workers keep their current settings.";
-		case "restartRequired":
-			return "Exit and start a new PanCode session to apply this setting.";
-	}
-}
-
-function batchSettingEffect(paths: ReadonlyArray<string>): string {
-	if (paths.length === 1 && paths[0] !== undefined) return savedSettingEffect(paths[0]);
-	if (paths.some((path) => !path.startsWith("connections.") && settingsChangeKind(path) === "restartRequired")) {
-		return "Exit and start a new PanCode session to apply all saved settings.";
+function settingEffectMessage(paths: ReadonlyArray<string>): string {
+	const single = paths.length === 1;
+	if (
+		paths.some((p) => !p.startsWith("connections.") && !isRoutingPath(p) && settingsChangeKind(p) === "restartRequired")
+	) {
+		return single
+			? "Exit and start a new PanCode session to apply this setting."
+			: "Exit and start a new PanCode session to apply all saved settings.";
 	}
 	if (paths.some(isRoutingPath)) {
 		return "This session keeps its current routing. Exit and start a new PanCode session to use the saved routing.";
 	}
-	if (paths.some((path) => path.startsWith("connections."))) {
-		return "New sessions and dispatches see the updated connections; switch a running chat with /model or /settings models.";
+	if (paths.some((p) => p.startsWith("connections."))) {
+		return single
+			? "New sessions and dispatches see the connection; switch a running chat with /model or /settings models."
+			: "New sessions and dispatches see the updated connections; switch a running chat with /model or /settings models.";
 	}
-	if (paths.some((path) => settingsChangeKind(path) === "nextTurn")) {
-		return "After the settings watcher reads the save, these changes apply to the next request or dispatch; running workers keep their current settings.";
+	if (paths.some((p) => settingsChangeKind(p) === "nextTurn")) {
+		return single
+			? "After the settings watcher reads the save, this applies to the next request or dispatch; running workers keep their current settings."
+			: "After the settings watcher reads the save, these changes apply to the next request or dispatch; running workers keep their current settings.";
 	}
-	return "The running session picks these changes up automatically after the settings watcher reads the save.";
-}
-
-function buildSummaryLines(
-	saved: Readonly<PancodeSettings>,
-	candidate: Readonly<PancodeSettings>,
-	changes: ReadonlyArray<ConfigurePancodeChange>,
-): string[] {
-	const lines: string[] = [];
-	for (const change of changes) {
-		lines.push(...changedSettingLines(changePath(change), valueAt(saved, change), valueAt(candidate, change)));
-	}
-	for (const modelPath of coupledModelPaths(changes)) {
-		const before = getAtPath(saved, modelPath);
-		const after = getAtPath(candidate, modelPath);
-		if (!settingsValuesEqual(before, after)) {
-			lines.push(`${modelPath}: ${formatControlValue(before)} → ${formatControlValue(after)}`);
-		}
-	}
-	return lines;
+	return single
+		? "The running session picks this up automatically after the settings watcher reads the save."
+		: "The running session picks these changes up automatically after the settings watcher reads the save.";
 }
 
 function setNestedValue(target: Record<string, unknown>, path: string, value: unknown): void {
 	const parts = path.split(".");
-	let cursor: Record<string, unknown> = target;
-	for (let i = 0; i < parts.length - 1; i += 1) {
-		const key = parts[i] as string;
-		const existing = cursor[key];
-		if (!isRecord(existing)) {
-			const next: Record<string, unknown> = {};
-			cursor[key] = next;
-			cursor = next;
-		} else {
-			cursor = existing;
-		}
+	let cursor = target;
+	for (const key of parts.slice(0, -1)) {
+		if (!isRecord(cursor[key])) cursor[key] = {};
+		cursor = cursor[key] as Record<string, unknown>;
 	}
-	cursor[parts[parts.length - 1] as string] = structuredClone(value);
+	cursor[parts.at(-1) as string] = structuredClone(value);
 }
 
 function sanitizedConnectionDiffView(
@@ -761,10 +696,7 @@ function sanitizedConnectionDiffView(
 		const b = other ? (other as unknown as Record<string, unknown>)[key] : undefined;
 		if (settingsValuesEqual(a, b) || a === undefined) continue;
 		if (key === "auth" && isRecord(a)) {
-			const authOut: Record<string, unknown> = {};
-			for (const authKey of CONNECTION_AUTH_FIELDS) {
-				if (authKey in a) authOut[authKey] = a[authKey];
-			}
+			const authOut = Object.fromEntries(Object.entries(a).filter(([k]) => CONNECTION_AUTH_FIELDS.has(k)));
 			if (Object.keys(authOut).length > 0) out.auth = authOut;
 		} else {
 			out[key] = a;
@@ -793,51 +725,47 @@ function addChangedLeavesToDiffDocs(
 	if (after !== undefined) setNestedValue(afterDoc, path, after);
 }
 
-function buildBatchUnifiedDiff(
-	saved: Readonly<PancodeSettings>,
-	candidate: Readonly<PancodeSettings>,
-	changes: ReadonlyArray<ConfigurePancodeChange>,
-): string {
+function diffSettingsChanges(
+	before: Readonly<PancodeSettings>,
+	after: Readonly<PancodeSettings>,
+	entries: ReadonlyArray<{ kind: "control"; path: string } | { kind: "connection"; id: string }>,
+	oldHeader: string,
+	newHeader: string,
+): { lines: string[]; unifiedDiff: string } {
+	const lines: string[] = [];
 	const beforeDoc: Record<string, unknown> = {};
 	const afterDoc: Record<string, unknown> = {};
-	for (const change of changes) {
-		if (change.kind === "connection") {
-			const prev = saved.connections.find((c) => c.id === change.id);
-			const next = candidate.connections.find((c) => c.id === change.id);
+	for (const entry of entries) {
+		if (entry.kind === "connection") {
+			const prev = before.connections.find((c) => c.id === entry.id);
+			const next = after.connections.find((c) => c.id === entry.id);
 			if (settingsValuesEqual(prev, next)) continue;
+			lines.push(...changedSettingLines(`connections.${entry.id}`, prev, next));
 			if (prev !== undefined)
-				setNestedValue(beforeDoc, `connections.${change.id}`, sanitizedConnectionDiffView(prev, next));
-			if (next !== undefined)
-				setNestedValue(afterDoc, `connections.${change.id}`, sanitizedConnectionDiffView(next, prev));
-			continue;
+				setNestedValue(beforeDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(prev, next));
+			if (next !== undefined) setNestedValue(afterDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(next, prev));
+		} else {
+			const prev = getAtPath(before, entry.path);
+			const next = getAtPath(after, entry.path);
+			if (settingsValuesEqual(prev, next)) continue;
+			lines.push(...changedSettingLines(entry.path, prev, next));
+			addChangedLeavesToDiffDocs(entry.path, prev, next, beforeDoc, afterDoc);
 		}
-		addChangedLeavesToDiffDocs(
-			change.path,
-			getAtPath(saved, change.path),
-			getAtPath(candidate, change.path),
-			beforeDoc,
-			afterDoc,
-		);
 	}
-	for (const modelPath of coupledModelPaths(changes)) {
-		addChangedLeavesToDiffDocs(
-			modelPath,
-			getAtPath(saved, modelPath),
-			getAtPath(candidate, modelPath),
-			beforeDoc,
-			afterDoc,
-		);
-	}
-	const beforeYaml = Object.keys(beforeDoc).length > 0 ? renderYamlPreservingLayout(null, beforeDoc) : "";
-	const afterYaml = Object.keys(afterDoc).length > 0 ? renderYamlPreservingLayout(null, afterDoc) : "";
-	return boundPreviewLines(
-		createTwoFilesPatch("settings.yaml", "settings.yaml", beforeYaml, afterYaml, "before", "after", { context: 3 })
-			.trimEnd()
-			.split("\n"),
-		40,
-		"more diff lines",
-		true,
+	const render = (doc: Record<string, unknown>) =>
+		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
+	const patch = createTwoFilesPatch(
+		"settings.yaml",
+		"settings.yaml",
+		render(beforeDoc),
+		render(afterDoc),
+		oldHeader,
+		newHeader,
+		{
+			context: 3,
+		},
 	);
+	return { lines, unifiedDiff: boundPreviewLines(patch.trimEnd().split("\n"), 40, "more diff lines", true) };
 }
 
 function changedSettingLines(path: string, before: unknown, after: unknown): string[] {
