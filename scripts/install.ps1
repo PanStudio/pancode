@@ -155,7 +155,9 @@ function Install-Pancode {
 	$binDir = if ($Options.BinDir) { $Options.BinDir } else { Join-Path $env:USERPROFILE ".local\bin" }
 	# Resolve against the PowerShell location: [IO.Path]::GetFullPath uses the
 	# process directory, which `cd` in an interactive session does not move.
-	function Get-AbsolutePath([string]$Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+	function Get-AbsolutePath([string]$Path) {
+		$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) -replace '(?<!^[A-Za-z]:)\\+$', ''
+	}
 	$installRoot = Get-AbsolutePath $installRoot
 	$binDir = Get-AbsolutePath $binDir
 	if (($installRoot + $binDir) -match '[%\r\n"]') { Fail "Windows installer paths cannot contain percent, newline or quote characters" }

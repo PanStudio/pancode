@@ -472,7 +472,7 @@ should_modify_path() {
 
 path_contains_dir() {
 	case ":${PATH:-}:" in
-		*":$1:"*) return 0 ;;
+		*":$1:"* | *":$1/:"*) return 0 ;;
 	esac
 	return 1
 }
