@@ -78,17 +78,16 @@ const LETTERS_ONLY = /^[\p{L}]+$/u;
 
 /**
  * Damerau edit distance at most 1 (insert, delete, substitute, or adjacent transposition)
- * on alphabetic tokens where the longer has at least 5 letters and the shorter at least 4,
- * so exel/excel, tabel/table and chekc/check match while data/date stay exact.
+ * on alphabetic tokens of at least 5 letters; 5-letter equal-length pairs allow only
+ * adjacent transpositions (tabel/table, chekc/check) so short common words (chat/chart,
+ * model/modal, order/older, table/cable, watch/match) stay distinct.
  */
 function withinOneEdit(a: string, b: string): boolean {
 	if (a === b) return true;
 	if (!LETTERS_ONLY.test(a) || !LETTERS_ONLY.test(b)) return false;
 	const u = [...a];
 	const v = [...b];
-	const longer = Math.max(u.length, v.length);
-	const shorter = Math.min(u.length, v.length);
-	if (longer < 5 || shorter < 4 || longer - shorter > 1) return false;
+	if (u.length < 5 || v.length < 5 || Math.abs(u.length - v.length) > 1) return false;
 	if (u.length === v.length) {
 		let i = 0;
 		while (i < u.length && u[i] === v[i]) i += 1;
@@ -97,6 +96,7 @@ function withinOneEdit(a: string, b: string): boolean {
 			for (let j = i + 2; j < u.length; j += 1) if (u[j] !== v[j]) return false;
 			return true;
 		}
+		if (u.length < 6) return false;
 		for (let j = i + 1; j < u.length; j += 1) if (u[j] !== v[j]) return false;
 		return true;
 	}
@@ -269,6 +269,7 @@ export function createCapabilityGate(options: CapabilityGateOptions = {}): Capab
 		rank(request) {
 			const lexical = rankCapabilitiesLexically(request, history.get(request.kind));
 			const limit = Math.max(0, Math.min(10, request.limit ?? 5));
+			const lexicalBest = lexical[0]?.score ?? 0;
 			let ranked: CapabilityMatch[];
 			if (request.kind === "skills") {
 				const explicit = createSkillGateMatcher(request.task);
@@ -283,15 +284,14 @@ export function createCapabilityGate(options: CapabilityGateOptions = {}): Capab
 				const best = evaluated[0]?.hit.score ?? 0;
 				ranked = [
 					...evaluated
-						.filter(({ hit, matched }) => hit.score >= best * 0.22 || matched)
+						.filter(({ hit, matched }) => matched || hit.score >= lexicalBest * 0.22)
 						.map(({ hit }) => ({ ...hit, score: hit.score / Math.max(1, best) })),
 					...matchedByGate,
 				].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 			} else {
-				const best = lexical[0]?.score ?? 0;
 				ranked = lexical
-					.filter((hit) => hit.score >= best * 0.22)
-					.map((hit) => ({ ...hit, score: hit.score / Math.max(1, best) }))
+					.filter((hit) => hit.score >= lexicalBest * 0.22)
+					.map((hit) => ({ ...hit, score: hit.score / Math.max(1, lexicalBest) }))
 					.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 			}
 			const signalled = new Set(

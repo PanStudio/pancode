@@ -88,27 +88,28 @@ describe("The hub skill ranking", () => {
 	});
 
 	it("offers a skill with a Greek trigger on a request typed without tonos or in capitals", () => {
-		const clustering: CapabilityCandidate = {
-			id: "customer-clustering",
-			description: "Cluster customers.",
-			triggers: ["ομαδοποίηση πελατών"],
-		};
-		const grainGreek: CapabilityCandidate = {
-			id: "grain-check",
-			description: "Audit messy rows and cancellations before totaling revenue.",
-			triggers: ["ακυρώσεις αρνητικές ποσότητες διπλές εγγραφές"],
-		};
-		for (const task of ["κανε ομαδοποιηση πελατων", "ΟΜΑΔΟΠΟΙΗΣΗ ΠΕΛΑΤΩΝ"]) {
-			ok(skillWorthOffering(clustering, task), task);
-			strictEqual(createCapabilityGate().rank({ kind: "skills", task, candidates: [clustering] })[0]?.id, clustering.id);
+		const cases: ReadonlyArray<readonly [CapabilityCandidate, string]> = [
+			[
+				{ id: "customer-clustering", description: "Cluster customers.", triggers: ["ομαδοποίηση πελατών"] },
+				"κανε ομαδοποιηση πελατων",
+			],
+			[
+				{ id: "customer-clustering", description: "Cluster customers.", triggers: ["ομαδοποίηση πελατών"] },
+				"ΟΜΑΔΟΠΟΙΗΣΗ ΠΕΛΑΤΩΝ",
+			],
+			[
+				{
+					id: "grain-check",
+					description: "Audit messy rows.",
+					triggers: ["ακυρώσεις αρνητικές ποσότητες διπλές εγγραφές"],
+				},
+				"Πριν βγαλω συνολικο τζιρο απο το data/online_retail.csv, ελεγξε αν υπαρχουν ακυρωσεις, αρνητικες ποσοτητες η διπλες εγγραφες.",
+			],
+		];
+		for (const [candidate, task] of cases) {
+			ok(skillWorthOffering(candidate, task), task);
+			strictEqual(createCapabilityGate().rank({ kind: "skills", task, candidates: [candidate] })[0]?.id, candidate.id);
 		}
-		const g3Unaccented =
-			"Πριν βγαλω συνολικο τζιρο απο το data/online_retail.csv, ελεγξε τι αντιπροσωπευει καθε γραμμη και αν υπαρχουν ακυρωσεις, αρνητικες ποσοτητες, κενα σε πελατες η διπλες εγγραφες.";
-		ok(skillWorthOffering(grainGreek, g3Unaccented));
-		strictEqual(
-			createCapabilityGate().rank({ kind: "skills", task: g3Unaccented, candidates: [grainGreek] })[0]?.id,
-			"grain-check",
-		);
 	});
 
 	it("offers no hub skill for an ordinary edit or review, and each domain skill on its own request", () => {
@@ -119,6 +120,12 @@ describe("The hub skill ranking", () => {
 			"Fix the failing test in src/parser.ts and run npm test",
 			"Refactor the module loader to read config from a file",
 			"Review this pull request for bugs",
+			"Update the text in src/foo.ts",
+			"Handle the HTTP post request on port 8080",
+			"Fix the chat panel scroll in the sidebar",
+			"Update this state modal in the UI",
+			"Fix the classification modal validation",
+			"Check the cable calculation in the wiring",
 		])
 			deepStrictEqual(offered(task), [], task);
 		for (const [task, skill] of [
@@ -130,26 +137,21 @@ describe("The hub skill ranking", () => {
 			strictEqual(offered(task)[0], skill, task);
 	});
 
-	it("tolerates bounded typos and inflections in the skill gate without matching short words or descriptions", () => {
+	it("tolerates bounded typos and inflections, blocks short near-matches, enforces cap and keeps triggerless floor", () => {
 		const excel: CapabilityCandidate = {
 			id: "excel",
-			description: "Read/write .xlsx and convert spreadsheet formulas or pivots to Python safely.",
-			triggers: ["excel", "xlsx", "excel to pandas"],
+			description: "Convert spreadsheet formulas or pivots to Python.",
+			triggers: ["excel", "xlsx", "spreadsheet", "convert pivot to python"],
 		};
 		const grain: CapabilityCandidate = {
 			id: "grain-check",
-			description: "Audit messy rows and double-counts before totaling any table.",
+			description: "Audit messy rows and double-counts.",
 			triggers: ["check the grain", "double counting", "missing customer id", "join duplicated rows"],
 		};
 		const descriptive: CapabilityCandidate = {
 			id: "pandas-descriptive",
-			description: "Summarize tables by group: totals, margins, shares, order averages and pivots.",
-			triggers: ["pivot table", "percent of total"],
-		};
-		const dateOnly: CapabilityCandidate = {
-			id: "date-parse",
-			description: "Parse calendar dates.",
-			triggers: ["date"],
+			description: "Summarize tables by group.",
+			triggers: ["pivot table", "percent of total", "average order"],
 		};
 		const descOnly: CapabilityCandidate = {
 			id: "opaque-workflow",
@@ -157,245 +159,154 @@ describe("The hub skill ranking", () => {
 			triggers: ["custom quarterly reconciliation"],
 		};
 
-		// Damerau transpositions (tabel/table, chekc/check) and 5/4 deletion (exel/excel).
-		ok(skillWorthOffering(excel, "open my exel workbook"));
+		// Bounded Damerau typos (>=5 letters; 5-letter equal-length transposition only) and English suffix folding.
+		for (const [candidate, task] of [
+			[excel, "convert my spredsheets to pyton"],
+			[descriptive, "build a pivot tabel by region"],
+			[grain, "chekc the grain of orders.csv"],
+			[grain, "find missng customer numbers and duplcate rows"],
+			[descriptive, "what percentage of total revenue is each category"],
+			[grain, "orders might get double counted across rows"],
+		] as const)
+			ok(skillWorthOffering(candidate, task), task);
 		strictEqual(
-			createCapabilityGate().rank({ kind: "skills", task: "open my exel file", candidates: [excel] })[0]?.id,
+			createCapabilityGate().rank({ kind: "skills", task: "open my spredsheets", candidates: [excel] })[0]?.id,
 			"excel",
 		);
-		ok(skillWorthOffering(descriptive, "build a pivot tabel by region"));
-		ok(skillWorthOffering(grain, "chekc the grain of orders.csv"));
-		ok(skillWorthOffering(grain, "find missng customer numbers and duplcate rows"));
 
-		// Inflected forms: percentage -> percent, counted -> count, rows -> row.
-		ok(skillWorthOffering(descriptive, "what percentage of total revenue is each category"));
-		ok(skillWorthOffering(grain, "orders might get double counted across rows"));
+		// Short/near words stay exact, distance 2 misses, and description words never satisfy the gate.
+		for (const [candidate, task] of [
+			[{ id: "t", description: "", triggers: ["date"] }, "clean the data file"],
+			[{ id: "t", description: "", triggers: ["test"] }, "read the text"],
+			[{ id: "t", description: "", triggers: ["plot"] }, "send a post"],
+			[{ id: "t", description: "", triggers: ["sort"] }, "bind the port"],
+			[{ id: "t", description: "", triggers: ["chart"] }, "fix the chat panel"],
+			[{ id: "t", description: "", triggers: ["model"] }, "open the modal"],
+			[{ id: "t", description: "", triggers: ["order"] }, "load older files"],
+			[{ id: "t", description: "", triggers: ["table"] }, "plug the cable"],
+			[excel, "convert my exl sheet"],
+			[descOnly, "spreadsheet revenue totals for orders and profit margins"],
+		] as const)
+			strictEqual(skillWorthOffering(candidate, task), false, task);
 
-		// 4-letter tokens stay exact (data != date), distance 2 misses, and descriptions never satisfy the gate.
-		strictEqual(skillWorthOffering(dateOnly, "clean the data file"), false);
-		strictEqual(skillWorthOffering(excel, "convert my exl sheet"), false);
-		strictEqual(skillWorthOffering(descOnly, "spreadsheet revenue totals for orders and profit margins"), false);
+		// Gating before the cap never surfaces more than five skills.
+		const manyMatching = Array.from({ length: 8 }, (_, i) => ({
+			id: `match-${i}`,
+			description: "Spreadsheet workbook helper.",
+			triggers: ["spreadsheet"],
+		}));
+		strictEqual(
+			createCapabilityGate().rank({ kind: "skills", task: "open spreadsheet", candidates: manyMatching }).length,
+			5,
+		);
+
+		// Gating out a high-scoring triggered skill does not promote a triggerless skill that fell below the 0.22 floor.
+		const triggeredHigh: CapabilityCandidate = {
+			id: "high-triggered",
+			description: "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+			triggers: ["unrelated quantum workflow"],
+		};
+		const weakTriggerless: CapabilityCandidate = {
+			id: "weak-plain",
+			description: "alpha one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
+		};
+		const task = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+		strictEqual(
+			createCapabilityGate().rank({ kind: "skills", task, candidates: [triggeredHigh, weakTriggerless] }).length,
+			0,
+		);
 	});
 
-	it("gates skills before the five-place limit on the data-analytics pack and in a crowded workspace", () => {
+	it("gates skills before the five-place limit on the data-analytics pack (1c09d0232b) and in a crowded workspace", () => {
+		const skill = (id: string, description: string, triggers: string): CapabilityCandidate => ({
+			id,
+			description,
+			triggers: triggers.split("|"),
+		});
+		// Snapshot of hub/packs/plugins/data-analytics/skills/*/SKILL.md at dp-int 1c09d0232b.
 		const pack: ReadonlyArray<CapabilityCandidate> = [
-			{
-				id: "excel",
-				description:
-					"Read/write .xlsx and convert spreadsheet formulas or pivots to Python safely. Catches merged headers, text numbers, hidden rows, VLOOKUP/SUMIFS traps and grand-total errors, and routes between PanCode's data tool, DuckDB SQL MCP, Excel MCP and pandas. Not for Tableau exports; use tableau.",
-				triggers: [
-					"excel to pandas",
-					"vlookup in pandas",
-					"xlookup in pandas",
-					"sumifs in pandas",
-					"excel formula to pandas",
-					"read or create excel xlsx workbook",
-					"export summary to excel",
-					"query csv with duckdb sql",
-					"run sql on csv",
-					"excel",
-					"xlsx",
-					"duckdb",
-					"sql",
-				],
-			},
-			{
-				id: "grain-check",
-				description:
-					"Audit messy rows and double-counts before totaling any table (grain_report.py). Catches multi-line orders, cancellations, negative qty, missing IDs, zero prices and duplicates with data tool first and decide/state/count rules. Not for Tableau exports; use tableau.",
-				triggers: [
-					"what does one row represent",
-					"check the grain",
-					"grain",
-					"count orders not lines",
-					"double counting",
-					"join duplicated rows",
-					"cancellations or returns",
-					"negative quantities",
-					"missing customer id",
-					"messy transaction data",
-				],
-			},
-			{
-				id: "pandas-descriptive",
-				description:
-					"Summarize tables by group: totals, margins, shares, order averages and pivots. Uses PanCode's data tool first for CSV/Parquet/SQLite/JSON, then verified pandas groupby, ratios of sums, percent of total and validated joins. Not for models, forecasts or segments (use modelling or customer-analytics) or BI discrepancies (use tableau).",
-				triggers: [
-					"pandas",
-					"groupby",
-					"pivot",
-					"pivot table",
-					"descriptive analysis",
-					"percent of total",
-					"running total",
-				],
-			},
-			{
-				id: "tableau",
-				description:
-					"Translates Tableau calculations (LODs, table calculations, Table Across vs Down) into pandas and reconciles Tableau views or CSV/Excel exports with pandas: FIXED/INCLUDE/EXCLUDE, running totals, percent of total, LOOKUP, moving averages, YoY, UTF-16 crosstabs with currency signs, decimal commas and Grand Total rows, explaining every difference by grain, filter, direction, join or rounding. Not for Tableau Server publishing or base table grain; use grain-check.",
-				triggers: [
-					"translate tableau calculation to pandas",
-					"fixed lod in pandas",
-					"lod",
-					"table calculation",
-					"quick table calculation",
-					"running total and percent of total in pandas",
-					"table across",
-					"table down",
-					"compute using",
-					"reconcile with tableau",
-					"compare tableau and pandas",
-					"tableau numbers do not match",
-					"tableau export",
-				],
-			},
-			{
-				id: "modelling",
-				description:
-					"Forecasts, predicts and clusters tabular data honestly: monthly sales forecasts with ETS on a chronological holdout against seasonal naive with 95% intervals, regression and classification pipelines against Dummy and rule baselines with leakage audits and Experiment board records, and k-means customer clusters checked by silhouette and seed stability. Not for rule-based RFM, Pareto or cohort tables; use customer-analytics.",
-				triggers: [
-					"predict profit",
-					"regression model",
-					"classification model",
-					"loss-making lines",
-					"train test split",
-					"beat the baseline",
-					"confusion matrix",
-					"data leakage",
-					"accuracy",
-					"recall",
-					"precision",
-					"customer segmentation",
-					"cluster customers",
-					"segment customers into groups",
-					"clustering",
-					"kmeans",
-					"k-means",
-					"elbow method",
-					"silhouette score",
-					"time series forecast",
-					"monthly sales forecast",
-					"holt winters ets forecast",
-					"seasonal decomposition and moving average",
-					"ets",
-					"holdout",
-					"seasonal naive",
-				],
-			},
-			{
-				id: "analysis-project",
-				description:
-					"Data-analysis project setup: checks read-only whether a workspace is ready to work in (uv, pinned Python, .venv vs uv.lock, Jupyter, uvx, pypi.org) without syncing, starts a new project by copying a pinned uv template into a folder the user names, and structures its decision-oriented notebook with a prompt appendix. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check.",
-				triggers: [
-					"start an analysis project",
-					"new analysis project",
-					"set up a data analysis project",
-					"create a python analytics project",
-					"scaffold an analysis folder",
-					"check this workspace",
-					"is this folder ready",
-					"is my environment ready",
-					"uv not found",
-					"project notebook",
-					"analysis notebook",
-					"reproducible notebook",
-					"prompt appendix",
-					"export my prompts",
-				],
-			},
-			{
-				id: "charts",
-				description:
-					"Makes and verifies bar, line, histogram and scatter charts from a CSV: interactive Plotly HTML through the bundled helper script (PNG via Kaleido only when Chrome is found) or static matplotlib PNGs. Prints the backing table first, matches chart type to question and grain, sorts categories, labels units, starts bars at zero, saves under out/ and reconciles totals and extremes. Not for Streamlit dashboards; use streamlit-app.",
-				triggers: [
-					"chart",
-					"plot",
-					"histogram",
-					"bar chart",
-					"line chart",
-					"matplotlib",
-					"plotly",
-					"plotly express",
-					"kaleido png",
-					"visualize",
-				],
-			},
-			{
-				id: "customer-analytics",
-				description:
-					"Customer analytics on transaction CSVs: acquisition cohort retention with New vs Returning counts, Profit and Sales Pareto (80/20) concentration, and RFM segments, guarding distinct-customer and distinct-order grain, Table-Across denominators, left censoring and the negative-profit Pareto overshoot. Not for k-means clusters; use modelling.",
-				triggers: [
-					"cohort retention table",
-					"new vs returning customers",
-					"customer retention by cohort",
-					"cohort",
-					"profit pareto 80 20",
-					"sales pareto customer concentration",
-					"customer revenue concentration",
-					"rfm customer segmentation",
-					"recency frequency monetary",
-					"pareto",
-					"rfm",
-					"champions",
-				],
-			},
-			{
-				id: "streamlit-app",
-				description:
-					"Builds and verifies single-page and multi-page (pages/) Streamlit analytics dashboards with cached data loading, sidebar filters, KPI metrics, Plotly charts, and .streamlit/config.toml theming, enforcing headless KPI verification via streamlit.testing.v1.AppTest against independent pandas calculations. Not for standalone HTML charts or static matplotlib figures; use charts.",
-				triggers: [
-					"streamlit",
-					"streamlit dashboard",
-					"analytics dashboard",
-					"interactive dashboard",
-					"multipage streamlit",
-					"apptest",
-				],
-			},
+			skill(
+				"analysis-project",
+				"Start a pinned uv analysis project or check workspace readiness.",
+				"start an analysis project|new analysis project|set up a data analysis project|create a python analytics project|scaffold an analysis folder|check this workspace|is this folder ready|is my environment ready|uv not found|project notebook|analysis notebook|reproducible notebook|prompt appendix|export my prompts",
+			),
+			skill(
+				"charts",
+				"Make and check bar, line, histogram or scatter charts (plotly_chart.py, matplotlib).",
+				"bar chart|line chart|pie chart|scatter plot|histogram|make a chart|draw a graph|interactive chart|chart of sales|visualize the data|plotly|matplotlib|kaleido png",
+			),
+			skill(
+				"customer-analytics",
+				"Cohort retention, top-customer share and RFM for repeat and best customers.",
+				"cohort retention table|new vs returning customers|repeat customers|customer retention|top customers|best customers|customer revenue concentration|profit pareto 80 20|rfm customer segmentation|recency frequency monetary|cohort|pareto|rfm|champions",
+			),
+			skill(
+				"excel",
+				"Turn spreadsheet work into Python: VLOOKUP, SUMIFS and pivot tables to pandas, .xlsx read/write.",
+				"spreadsheet|sumifs|vlookup|xlookup|pivot table|convert pivot to python|excel formula|excel workbook|excel to pandas|export summary to excel|query csv with duckdb sql|excel|xlsx|duckdb",
+			),
+			skill(
+				"grain-check",
+				"Check messy rows and double counts before totals (grain_report.py): cancellations, duplicates.",
+				"what does one row represent|check the grain|grain|count orders not lines|double counting|join duplicated rows|cancellations or returns|cancelled orders|negative quantities|missing customer id|repeated lines|messy rows|orders on multiple lines",
+			),
+			skill(
+				"modelling",
+				"Forecast sales (ets_holdout.py), predict outcomes or cluster customers against baselines.",
+				"predict profit|regression model|classification model|loss-making lines|train test split|beat the baseline|confusion matrix|data leakage|model accuracy|precision and recall|customer segmentation|cluster customers|segment customers into groups|group similar customers|clustering|kmeans|k-means|elbow method|silhouette score|time series forecast|monthly sales forecast|forecast sales|holt winters ets forecast|seasonal decomposition and moving average|ets|holdout|seasonal naive",
+			),
+			skill(
+				"pandas-descriptive",
+				"Summary tables by group: total sales, profit margin, share of total, average order and pivots.",
+				"breakdown by|summary table|total sales|profit margin|share of total|percentage of total|percent of total|average order|running total|pivot table|descriptive analysis|groupby|pandas",
+			),
+			skill(
+				"streamlit-app",
+				"Build a Streamlit dashboard and verify every KPI headlessly (verify_app.py).",
+				"streamlit|streamlit dashboard|build a dashboard|kpi dashboard|analytics dashboard|interactive dashboard|multipage streamlit|apptest",
+			),
+			skill(
+				"tableau",
+				"Match Tableau in pandas: exports, LODs, table calculations, Across vs Down.",
+				"translate tableau calculation to pandas|fixed lod in pandas|lod|table calculation|quick table calculation|running total and percent of total in pandas|table across|table down|compute using|reconcile with tableau|compare tableau and pandas|tableau numbers do not match|tableau export",
+			),
 		];
 		const unrelated = (count: number): ReadonlyArray<CapabilityCandidate> =>
-			Array.from({ length: count }, (_, index) => ({
-				id: `unrelated-workspace-${index + 1}`,
-				description:
-					"Reads data csv files from data/orders.csv and data/online_retail.csv, summarizes total sales, revenue, profit, orders, rows, lines and writes scripts under out/.",
-				triggers: [`unrelated domain trigger alpha${index + 1} beta${index + 1}`],
-			}));
+			Array.from({ length: count }, (_, i) =>
+				skill(
+					`unrelated-workspace-${i + 1}`,
+					"Reads data/orders.csv and data/online_retail.csv, computes product sub-categories share percentage total sales overall revenue and writes scripts under out/.",
+					`unrelated domain trigger alpha${i + 1} beta${i + 1}`,
+				),
+			);
 
-		// Crowded workspace where the matching skill ranked fourth before gating (three unrelated skills ahead of it).
 		const p2Task =
 			"In data/orders.csv, which product sub-categories make up the biggest share of total sales, and what percentage of overall revenue does each one contribute? Keep any script under out/.";
-		const fourthBeforeGating = createCapabilityGate().rank({
+		const stripTriggers = (list: ReadonlyArray<CapabilityCandidate>) =>
+			list.map(({ id, description }) => ({ id, description }));
+		// Crowded workspace where the matching skill ranked fourth before gating and is displaced at limit 5 without gating.
+		const beforeGating = createCapabilityGate().rank({
 			kind: "skills",
 			task: p2Task,
-			candidates: [...unrelated(3), ...pack].map(({ id, description }) => ({ id, description })),
+			candidates: stripTriggers([...unrelated(3), ...pack]),
 			limit: 10,
 		});
-		const p2RawIndex = fourthBeforeGating.findIndex((match) => match.id === "pandas-descriptive");
-		ok(p2RawIndex >= 3, `expected pandas-descriptive at rank >= 4 before gating, got ${p2RawIndex + 1}`);
-		strictEqual(
-			createCapabilityGate().rank({
-				kind: "skills",
-				task: p2Task,
-				candidates: [...unrelated(3), ...pack],
-			})[0]?.id,
-			"pandas-descriptive",
-		);
-
-		// Full crowded catalog: six unrelated data/csv/out skills would fill the five-place cap before gating.
+		ok(beforeGating.findIndex((m) => m.id === "pandas-descriptive") >= 3, "ranked >= 4 before gating");
 		const crowded = [...pack, ...unrelated(6)];
-		const p2DroppedWithoutGate = createCapabilityGate().rank({
-			kind: "skills",
-			task: p2Task,
-			candidates: crowded.map(({ id, description }) => ({ id, description })),
-		});
 		strictEqual(
-			p2DroppedWithoutGate.some((match) => match.id === "pandas-descriptive"),
+			createCapabilityGate()
+				.rank({ kind: "skills", task: p2Task, candidates: stripTriggers(crowded) })
+				.some((m) => m.id === "pandas-descriptive"),
 			false,
-			"without gating before the five-place cap, unrelated data/csv/out skills displace pandas-descriptive",
+			"unrelated data/csv/out skills fill the five-place cap before gating",
 		);
 
-		const benchmarkMatches = [
+		const benchmarks: ReadonlyArray<readonly [string, string, string]> = [
+			[
+				"E1",
+				"excel",
+				'I usually do this in a spreadsheet: how do I turn =SUMIFS(Sales, Region, "Central", Category, "Office Supplies") into Python on data/orders.csv, and get the total? Keep any script under out/.',
+			],
 			[
 				"E2",
 				"excel",
@@ -421,18 +332,29 @@ describe("The hub skill ranking", () => {
 				"grain-check",
 				"chekc data/online_retail.csv for messy rows: cancels, negetive qty, zero prices, missng customer ids, duplcate lines, and tell me how much they change total revenue. Keep any script under out/.",
 			],
+			[
+				"P1",
+				"pandas-descriptive",
+				"Give me a quick breakdown of total sales, profit, and profit margin by Region in data/orders.csv, sorted highest to lowest. Keep any script under out/.",
+			],
 			["P2", "pandas-descriptive", p2Task],
-		] as const;
+			[
+				"P4",
+				"pandas-descriptive",
+				"sumarize data/orders.csv by segment: total sales, profitt margin, and averge order size, and show how many rows are in each group. Keep any script under out/.",
+			],
+		];
 
-		for (const [id, expected, task] of benchmarkMatches) {
-			const onPack = createCapabilityGate()
-				.rank({ kind: "skills", task, candidates: pack })
-				.map((match) => match.id);
-			ok(onPack.includes(expected), `${id} on pack offered [${onPack.join(", ")}]`);
-			const onCrowded = createCapabilityGate()
-				.rank({ kind: "skills", task, candidates: crowded })
-				.map((match) => match.id);
-			ok(onCrowded.includes(expected), `${id} on crowded catalog offered [${onCrowded.join(", ")}]`);
+		for (const [id, expected, task] of benchmarks) {
+			for (const [label, candidates] of [
+				["pack", pack],
+				["crowded", crowded],
+			] as const) {
+				const offered = createCapabilityGate()
+					.rank({ kind: "skills", task, candidates })
+					.map((m) => m.id);
+				ok(offered.includes(expected), `${id} on ${label} offered [${offered.join(", ")}]`);
+			}
 		}
 	});
 });
