@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
+import type { AdoptionKind, InteropAdoptionPlan, InteropAgentId } from "../domains/interop/index.js";
 import {
-	type AdoptionKind,
 	applyInteropAdoption,
 	detectInteropAgents,
 	INTEROP_AGENT_KINDS,
-	type InteropAdoptionEntry,
-	type InteropAdoptionPlan,
-	type InteropAgentId,
 	planInteropAdoption,
 } from "../domains/interop/index.js";
 import type { Wizard } from "./configure-onboarding-state.js";
+
+type InteropAdoptionEntry = InteropAdoptionPlan["entries"][number];
 
 const KIND_ORDER: ReadonlyArray<AdoptionKind> = ["skill", "agent", "prompt", "instructions", "mcp", "hook", "plugin"];
 
