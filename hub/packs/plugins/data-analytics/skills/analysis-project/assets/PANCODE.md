@@ -22,6 +22,6 @@ Follow **Prompt -> Code -> Result -> Check -> Interpret** on every analytical qu
 
 ## Skills, agents and MCP servers (`plugin:data-analytics`)
 
-- **Skills** (`/skill <name>` or `/hub`): `analysis-project`, `grain-check`, `pandas-descriptive`, `charts`, `streamlit-app`, `tableau`, `modelling`, `customer-analytics`, `sql-excel`.
+- **Skills** (`/skill <name>` or `/hub`): `analysis-project`, `grain-check`, `pandas-descriptive`, `charts`, `streamlit-app`, `tableau`, `modelling`, `customer-analytics`, `excel`.
 - **Agents** (`pancode agents` / dispatch): `data-analyst` (plans and executes analyses under this working rule), `dashboard-builder` (builds interactive Plotly charts and AppTest-verified Streamlit dashboards), `dashboard-reviewer` (read-only check of saved charts and Streamlit apps against backing numbers), `data-quality` (read-only audit of grain, nulls, duplicates and joins).
 - **Local MCP servers** (`mcp.json`, launched through `uvx` once trusted): `duckdb` (in-memory SQL over local files) and `excel` (read/write `.xlsx` workbooks scoped to this workspace).

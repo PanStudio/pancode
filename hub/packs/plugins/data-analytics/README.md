@@ -6,14 +6,14 @@ General-purpose tabular data analytics pack for PanCode.
 
 - **9 skills** (`skills/`):
   - `analysis-project`: start a new analysis project by copying a pinned uv project (`assets/`: `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, `data/README.md`) into a folder the user names, syncing it only with the user's go, check read-only that a workspace is ready (`scripts/check_workspace.py`: uv, pinned Python, `.venv` against `uv.lock`, Jupyter, Chrome for PNG export, `uvx`, pypi.org, with fixes per platform), and structure its decision-oriented, top-to-bottom re-runnable notebook with a prompt appendix.
-  - `grain-check`: establish what one row represents before counting, summing, averaging or joining (`scripts/grain_report.py`).
+  - `grain-check`: establish what one row represents and apply a decide, state, count pass on messy transactional rows before counting, summing, averaging or joining (`scripts/grain_report.py`).
   - `pandas-descriptive`: descriptive analysis in pandas with explicit types, filters, groupby, pivots, validated joins, ratios of sums and distributions.
   - `charts`: print the table behind a figure first, choose an honest chart type, label units and verify totals and plotted values, for static matplotlib PNGs and interactive Plotly HTML under `out/`, exporting Plotly PNGs via Kaleido only when Chrome is detected (`scripts/plotly_chart.py`).
   - `streamlit-app`: build single- and multi-page (`pages/`) Streamlit dashboards with mtime-keyed `@st.cache_data`, sidebar filters, KPI metrics, Plotly charts, theming in `.streamlit/config.toml`, and mandatory headless KPI checks via `streamlit.testing.v1.AppTest` (`scripts/verify_app.py`).
   - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
   - `modelling`: supervised regression and classification against honest baselines with leakage checks, customer-level k-means clustering with silhouette and seed-stability checks, and monthly ETS forecasts on a chronological holdout with prediction intervals (`scripts/ets_holdout.py`).
   - `customer-analytics`: New vs Returning counts and acquisition cohort retention matrices, Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/cohort_table.py`, `scripts/pareto_rfm.py`).
-  - `sql-excel`: choose between local DuckDB SQL MCP, Excel workbook MCP and pandas notebooks.
+  - `excel`: choose between PanCode's `data` tool, DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
 - **4 PanCode agents** (`native/agents/`):
   - `data-analyst`: plans and executes reproducible analyses under `prompt -> code -> result -> check -> interpret`.
   - `dashboard-builder`: builds interactive Plotly charts and Streamlit dashboards, verifying every KPI headlessly through `AppTest` before shipping.

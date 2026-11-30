@@ -1,6 +1,6 @@
 ---
 name: grain-check
-description: "Establishes what one row of a table represents (order line, order, customer, product, month) before counting, summing, averaging or joining, and catches grain errors: counting lines as orders, adding distinct counts across groups, averaging ratios, fan-out joins, and partial periods. Not for matching a Tableau view number by number; use tableau."
+description: "Audit messy rows and double-counts before totaling any table (grain_report.py). Catches multi-line orders, cancellations, negative qty, missing IDs, zero prices and duplicates with data tool first and decide/state/count rules. Not for Tableau exports; use tableau."
 triggers:
   - what does one row represent
   - check the grain
@@ -8,39 +8,56 @@ triggers:
   - count orders not lines
   - double counting
   - join duplicated rows
+  - cancellations or returns
+  - negative quantities
+  - missing customer id
+  - messy transaction data
 ---
 
 # Establish what one row represents
 
-Most analytical discrepancies start with a grain mistake. Before writing an aggregation, join, chart or model, establish and confirm what one row of each table represents.
+Use before counting, summing, averaging, joining, plotting or modeling any table, especially when orders span multiple rows or transactions contain cancellations, negative quantities, missing IDs, zero or negative prices, or duplicates.
 
-## 1. Measure the grain
+## 1. Use the `data` tool first, then measure grain
 
-From the workspace root, run the bundled report relative to this skill's `base_dir` on the CSV in question:
+For CSV, TSV, Parquet, SQLite and JSON files, start with PanCode's built-in read-only `data` tool (`op="inspect"` for row count, columns, inferred types, numeric ranges and null/sentinel counts; `op="select"` to preview rows) without starting Python. Pass `max_rows=null` on files over 100,000 rows, or `inspect` samples them and its counts are lower bounds. It does not read `.xlsx`.
+
+When you need key uniqueness, multiplicity, fixed-within-key level mapping, messy-line counts, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
 
 ```bash
-uv run python <base_dir>/scripts/grain_report.py data/orders.csv
+uv run python <base_dir>/scripts/grain_report.py data/transactions.csv
 uv run python <base_dir>/scripts/grain_report.py out/joined.csv --key "Order ID" --rows-were 1000
 ```
 
-For each identifier column (all columns ending in `ID`, or explicit `--key` columns), the script reports distinct value count, whether it is unique per row, multiplicity statistics, exact duplicate rows, constant columns, and which other columns never vary within one value of that key. Columns fixed within an identifier belong to that coarser entity and must not be summed across finer rows. Passing `--rows-were` with the pre-join row count immediately flags fan-out or unexpected row loss. When PanCode runs it, the script also records the table (rows, column types and null counts, and the grain its `--key` columns declare, or the first identifier unique on its own) in the folder `PANCODE_BOARD_FACTS` names, where PanCode's board shows it in the Data view, and the last line of the report names that file; run anywhere else, it records nothing.
+Columns fixed within an identifier belong to that coarser entity and must not be summed across finer rows.
 
-## 2. Name the entity level of every metric
+## 2. Decide, state, count on messy transactions
 
-State the level of every requested number before computing it:
+Transactional tables often mix sales with cancellations, adjustments and incomplete rows. Whenever inspection or `grain_report.py` flags any of these five classes, apply **decide, state, count** before quoting a total:
+
+| Messy class | What to check | Decision to make |
+|---|---|---|
+| **Cancellations or returns** | Prefixed invoice numbers (such as `C...`), return flags or credit memos | Report gross sales (excluding cancellations/returns) or net sales (keeping them), and check if cancellations pair with earlier sales |
+| **Negative quantities** | Whether every negative quantity has a cancellation flag or unflagged negatives (stock write-offs) also exist | Keep in net totals, exclude, or split into an adjustments bucket; never drop silently |
+| **Missing customer keys** | Guest checkouts, unlinked POS rows or adjustments with null customer IDs | Keep valid sales in store-wide totals; exclude null keys only from customer-level metrics (distinct customers, cohorts, RFM) |
+| **Zero or negative prices** | Free samples, promos or accounting adjustments (such as bad-debt entries) | Inspect descriptions; exclude accounting adjustments from product revenue unless computing accounting net |
+| **Duplicate lines** | Exact copies of all columns vs legitimate repeat scans on one invoice | Confirm export repeats before calling `drop_duplicates()` |
+
+1. **Decide** whether each flagged class stays in, is excluded, or moves to its own line item for the question.
+2. **State** the active scope on every total (never print a bare "Total revenue"; write e.g. "Gross sales revenue: positive-quantity, positive-price lines, including guest checkouts").
+3. **Count** every step in a reconciliation table: raw rows and total, each rule's excluded row count and value impact, and final rows and total.
+
+## 3. Name the entity level of every metric
 
 - **Rows / lines:** `len(df)` (BI `COUNT`). Never label line counts as order or customer counts when an ID repeats.
-- **Distinct entities (orders, customers, products):** `df["Order ID"].nunique()` (BI `COUNTD`). Per-order metrics such as average order value require two-step aggregation (`df.groupby("Order ID")["Sales"].sum().mean()`), not `df["Sales"].mean()` (which is average per line).
-- **Non-additive distinct counts:** distinct entities do not sum across groups when one entity appears in multiple groups (for example a customer ordering in two regions). Report both the per-group counts and the overall `nunique()`.
-- **Ratios and margins:** compute `sum(numerator) / sum(denominator)` at the target group's level. Averaging row-level ratios weights a tiny row equally with a large one.
-- **Time periods:** period totals are only comparable across complete periods; an absent period is unknown, not zero. Note week-start conventions when aggregating weekly (`resample("W")` vs locale-specific BI weeks).
+- **Distinct entities (orders, customers, products):** `df["Order ID"].nunique()` (BI `COUNTD`). Per-order averages need two steps (`df.groupby("Order ID")["Sales"].sum().mean()`), not `df["Sales"].mean()`.
+- **Non-additive distinct counts:** distinct entities do not sum across groups when one entity appears in multiple groups; report per-group counts alongside overall `nunique()`.
+- **Ratios and margins:** compute `sum(numerator) / sum(denominator)` at the group level, never the mean of row ratios.
+- **Time periods:** compare only complete periods; an absent period is unknown, not zero. Note week-start rules (`resample("W")` vs BI locale weeks).
 
-## 3. Validate joins
+## 4. Validate joins, models and charts
 
-Before merging two tables, state each side's grain and join key, and pass `validate=` (`"many_to_one"`, `"one_to_one"`, or `"one_to_many"` explicitly). Print `len()` before and after the merge and inspect unmatched keys. When joining a coarser table (such as returned orders) onto finer rows (order lines), count distinct coarse keys with `nunique()` rather than counting matched lines, or aggregate to the coarser grain first.
+- **Joins:** state both sides' grain and key, pass `validate=` (`"many_to_one"`, `"one_to_one"`, `"one_to_many"`), print `len()` before and after, and inspect unmatched keys. Count matched coarse keys with `nunique()` or aggregate before joining.
+- **Models and charts:** a model's row is its unit of prediction (every feature exists at that grain before the outcome); customer clustering aggregates to one row per customer ID first; every chart mark matches the grain in its title and labels.
 
-## 4. Models and charts
-
-A model's row is its unit of prediction: every feature must exist at that grain and be known before the outcome occurs. A customer clustering table must be aggregated to one row per customer ID with explicit rules before fitting. Every chart mark must match the grain stated in its title and axis labels.
-
-When two analyses or tools disagree, audit grain first; then use `tableau` if reconciling against a Tableau export.
+When two tools disagree, audit grain and messy-row scope first; use `tableau` to match a Tableau export.
