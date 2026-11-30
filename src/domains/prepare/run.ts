@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
+import { offlineCommandEnv, offlineCommandSandbox, uvDirectory } from "../../core/offline-command.js";
 import {
 	OFFLINE_READINESS_VERSION,
 	type OfflineNetworkIsolation,
@@ -15,14 +14,10 @@ import {
 	writeOfflineReadiness,
 } from "../../core/offline-readiness.js";
 import { runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
-import { sandboxAvailability, sandboxNetworkIsolation } from "../../core/sandbox/availability.js";
-import { type MainSandboxPolicy, resolveMainSandboxPolicy } from "../../core/sandbox/main-session.js";
-import { pancodeCachePath, pancodeConfigPath, pancodeDataPath, pancodeStatePath } from "../../core/xdg.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { createMcpClient, mcpPassedEnvironment } from "../mcp/index.js";
 import { inspectProjectOfflineTargets, type PreparedMcpTarget, type SkippedMcpTarget } from "./inspect.js";
 
-const UV_PROBE_TIMEOUT_MS = 15_000;
 const UV_PYTHON_INSTALL_TIMEOUT_MS = 300_000;
 const UV_SYNC_TIMEOUT_MS = 600_000;
 const UV_PREFETCH_TIMEOUT_MS = 300_000;
@@ -103,63 +98,6 @@ function onlineFetchEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 	return env;
 }
 
-function offlineProofEnv(
-	source: NodeJS.ProcessEnv,
-	existing: Readonly<Record<string, string>> = {},
-): Record<string, string> {
-	return {
-		...uvPassthroughEnv(source, existing),
-		UV_OFFLINE: "1",
-		UV_PYTHON_DOWNLOADS: "never",
-	};
-}
-
-function buildProofSandbox(
-	projectRoot: string,
-	writableDirs: ReadonlyArray<string>,
-): { policy?: MainSandboxPolicy; isolation: OfflineNetworkIsolation } {
-	const availability = sandboxAvailability();
-	if (!availability.available || sandboxNetworkIsolation(availability) !== null) {
-		return { isolation: "env-only" };
-	}
-	const extra = [...new Set(writableDirs.filter((dir) => dir.length > 0).map((dir) => path.resolve(dir)))];
-	const base = resolveMainSandboxPolicy({
-		workspace: projectRoot,
-		scratchRoots: [tmpdir()],
-		pancodeDirs: [pancodeConfigPath(), pancodeDataPath(), pancodeStatePath(), pancodeCachePath()],
-	});
-	return {
-		isolation: "sandbox",
-		policy: {
-			...base,
-			network: false,
-			...(extra.length > 0 ? { lateWritableRoots: extra } : {}),
-		},
-	};
-}
-
-async function queryUvDir(
-	uvBinary: string,
-	subcommand: "cache" | "python" | "tool",
-	projectRoot: string,
-	env: Record<string, string>,
-	signal: AbortSignal | undefined,
-): Promise<string | null> {
-	const result = await runCommandVector(uvBinary, [subcommand, "dir"], {
-		cwd: projectRoot,
-		workspaceRoot: projectRoot,
-		env,
-		timeoutMs: UV_PROBE_TIMEOUT_MS,
-		...(signal !== undefined ? { signal } : {}),
-	});
-	if (result.exitCode !== 0) return null;
-	const line = result.stdout
-		.split(/\r?\n/u)
-		.map((entry) => entry.trim())
-		.find((entry) => entry.length > 0);
-	return line ?? null;
-}
-
 async function proveMcpServerOffline(
 	target: PreparedMcpTarget,
 	options: {
@@ -190,7 +128,7 @@ async function proveMcpServerOffline(
 		...(options.uvToolDir !== null && existsSync(options.uvToolDir) ? [options.uvToolDir] : []),
 		...(declaration.plugin !== undefined ? [declaration.plugin.dataDir] : []),
 	];
-	const sandbox = buildProofSandbox(options.projectRoot, writableDirs);
+	const sandbox = offlineCommandSandbox(options.projectRoot, writableDirs);
 	const resolvedCommand =
 		findExecutableOnPath(declaration.command, { platform: options.platform, env: options.sourceEnv }) ??
 		declaration.command;
@@ -207,7 +145,7 @@ async function proveMcpServerOffline(
 			...(declaration.plugin !== undefined ? { ownNodeFirst: true as const } : {}),
 			env: {
 				...declaredEnv,
-				...offlineProofEnv(options.sourceEnv, declaredEnv),
+				...offlineCommandEnv(options.sourceEnv, declaredEnv),
 			},
 		},
 		{
@@ -260,7 +198,7 @@ export async function prepareProject(options: PrepareProjectOptions): Promise<Pr
 		});
 	}
 
-	const defaultIsolation = buildProofSandbox(projectRoot, []).isolation;
+	const defaultIsolation = offlineCommandSandbox(projectRoot, []).isolation;
 	if (targets.python === null && targets.mcpServers.length === 0) {
 		const hasSkipped = targets.skippedUntrusted.length > 0;
 		return {
@@ -316,9 +254,9 @@ export async function prepareProject(options: PrepareProjectOptions): Promise<Pr
 
 	const fetchEnv = onlineFetchEnv(sourceEnv);
 	const [uvCacheDir, uvPythonDir, uvToolDir] = await Promise.all([
-		queryUvDir(uvBinary, "cache", projectRoot, fetchEnv, options.signal),
-		queryUvDir(uvBinary, "python", projectRoot, fetchEnv, options.signal),
-		queryUvDir(uvBinary, "tool", projectRoot, fetchEnv, options.signal),
+		uvDirectory(uvBinary, "cache", projectRoot, fetchEnv, options.signal),
+		uvDirectory(uvBinary, "python", projectRoot, fetchEnv, options.signal),
+		uvDirectory(uvBinary, "tool", projectRoot, fetchEnv, options.signal),
 	]);
 
 	const items: PrepareItemResult[] = [];
@@ -415,7 +353,7 @@ export async function prepareProject(options: PrepareProjectOptions): Promise<Pr
 		...(uvCacheDir !== null ? [uvCacheDir] : []),
 		...(uvToolDir !== null && existsSync(uvToolDir) ? [uvToolDir] : []),
 	];
-	const pythonSandbox = buildProofSandbox(projectRoot, proofWritableDirs);
+	const pythonSandbox = offlineCommandSandbox(projectRoot, proofWritableDirs);
 
 	if (targets.python !== null) {
 		if (!pythonFetched) {
@@ -449,7 +387,7 @@ export async function prepareProject(options: PrepareProjectOptions): Promise<Pr
 				{
 					cwd: projectRoot,
 					workspaceRoot: projectRoot,
-					env: offlineProofEnv(sourceEnv),
+					env: offlineCommandEnv(sourceEnv),
 					timeoutMs: PROOF_TIMEOUT_MS,
 					...(pythonSandbox.policy !== undefined ? { shellSandbox: pythonSandbox.policy } : {}),
 					...(options.signal !== undefined ? { signal: options.signal } : {}),
