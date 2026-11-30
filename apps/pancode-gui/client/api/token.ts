@@ -119,8 +119,7 @@ export function adoptLaunchSecret(secret: { ticket: string }, origin = location.
 export function refusalReason(): RefusalReason | null {
 	try {
 		const stored = sessionStorage.getItem(refusedKey);
-		// "1" is what builds before the reason was recorded stored.
-		if (stored !== null) return stored === "ticket" ? "ticket" : "credential";
+		if (stored === "ticket" || stored === "credential") return stored;
 	} catch {
 		/* Storage may be disabled; the in-memory reason still holds for this document. */
 	}

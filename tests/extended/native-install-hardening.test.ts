@@ -77,7 +77,24 @@ function fixture(t: { after(fn: () => void): void }) {
 				XDG_DATA_HOME: join(root, "home/data"),
 			},
 		});
-	return { root, prefix, node, record, save, run, receipts, receipt };
+	const isolateEnv = (overrides: Record<string, string> = {}) => {
+		const vars: Record<string, string> = {
+			HOME: join(root, "home"),
+			PANCODE_STATE_DIR: join(root, "home/state"),
+			XDG_CONFIG_HOME: join(root, "home/config"),
+			XDG_DATA_HOME: join(root, "home/data"),
+			...overrides,
+		};
+		for (const [name, value] of Object.entries(vars)) {
+			const saved = process.env[name];
+			process.env[name] = value;
+			t.after(() => {
+				if (saved === undefined) delete process.env[name];
+				else process.env[name] = saved;
+			});
+		}
+	};
+	return { root, prefix, node, record, save, run, receipts, receipt, isolateEnv };
 }
 
 test("macOS process parsing stays bounded for padded commands with Unicode line separators", () => {
@@ -202,14 +219,7 @@ test("prune keeps the bootstrap a native Windows launcher names in its sidecar",
 	writeFileSync(exe, "MZ");
 	writeFileSync(join(f.root, "bin/pancode.launch"), `node\n"${live}" launch "${f.root}"\nutf8-console\n`);
 	f.save({ ...f.record, launcher: exe });
-	for (const name of ["HOME", "PANCODE_STATE_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] as const) {
-		const saved = process.env[name];
-		process.env[name] = join(f.root, "home", name);
-		t.after(() => {
-			if (saved === undefined) delete process.env[name];
-			else process.env[name] = saved;
-		});
-	}
+	f.isolateEnv();
 	const result = lifecycle.prune(f.root, { dryRun: true, inventory: () => ({ complete: true, texts: [] }) });
 	assert.equal(result.proof, true);
 	assert.equal(result.kept.find((entry) => entry.name === "aaa.cjs")?.why, "launcher");
@@ -227,14 +237,7 @@ test("without a complete process inventory, prune keeps the last week and the ne
 	const recent = aged("0.6.3", 2);
 	const newest = [aged("0.5.3", 10), aged("0.5.2", 11)];
 	const old = [aged("0.5.1", 20), aged("0.5.0", 30)];
-	for (const name of ["HOME", "PANCODE_STATE_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] as const) {
-		const saved = process.env[name];
-		process.env[name] = join(f.root, "home", name);
-		t.after(() => {
-			if (saved === undefined) delete process.env[name];
-			else process.env[name] = saved;
-		});
-	}
+	f.isolateEnv();
 	const result = lifecycle.prune(f.root, { inventory: () => ({ complete: false, reason: "no /proc", texts: [] }) });
 	assert.equal(result.proof, false);
 	for (const dir of [recent, ...newest, f.record.current, f.record.previous]) assert.equal(existsSync(dir), true, dir);
@@ -263,19 +266,7 @@ test("prune keeps what the GUI service names by its resolved path when the root 
 		join(state, "gui/background/server.json"),
 		JSON.stringify({ packageRoot: join(gui, suffix), launch: { node: join(gui, "bin/node") } }),
 	);
-	for (const [name, value] of [
-		["HOME", join(f.root, "home")],
-		["PANCODE_STATE_DIR", state],
-		["XDG_CONFIG_HOME", join(f.root, "home/config")],
-		["XDG_DATA_HOME", join(f.root, "home/data")],
-	] as const) {
-		const saved = process.env[name];
-		process.env[name] = value;
-		t.after(() => {
-			if (saved === undefined) delete process.env[name];
-			else process.env[name] = saved;
-		});
-	}
+	f.isolateEnv({ PANCODE_STATE_DIR: state });
 	const result = lifecycle.prune(link, { inventory: () => ({ complete: true, texts: [] }) });
 	assert.equal(result.proof, true);
 	assert.equal(existsSync(gui), true, "the GUI's version stays");
@@ -317,32 +308,6 @@ test("activation moves a POSIX launcher to the new version's Node and collects t
 	assert.equal(f.run("rollback").status, 0);
 	assert.match(readFileSync(f.record.launcher, "utf8"), new RegExp(`exec '${join(second, "bin/node")}'`));
 	assert.equal(JSON.parse(readFileSync(join(f.root, "install.json"), "utf8")).node, join(second, "bin/node"));
-});
-
-test("activation removes only this root's marked launchers for commands the version does not ship", {
-	skip: process.platform === "win32",
-}, (t) => {
-	const f = fixture(t);
-	const bin = join(f.root, "bin");
-	mkdirSync(bin);
-	const marked = (root: string) =>
-		`#!/bin/sh\n# pancode-installer launcher\nexec '${f.node(f.record.current)}' '${join(root, "launchers/old.cjs")}' bin '${root}' pankit "$@"\n`;
-	writeFileSync(join(bin, "pankit"), marked(f.root), { mode: 0o755 });
-	writeFileSync(
-		join(bin, "pankit.cmd"),
-		`@echo off\r\nrem # pancode-installer launcher\r\n"node.exe" "${join(f.root, "launchers/old.cjs")}" bin "${f.root}" pankit %*\r\n`,
-	);
-	writeFileSync(join(bin, "pantool"), marked(join(f.root, "other-root")), { mode: 0o755 });
-	writeFileSync(join(bin, "notes"), `#!/bin/sh\nexec '${join(f.root, "versions")}' "$@"\n`);
-	symlinkSync(join(bin, "pankit"), join(bin, "pankit-link"));
-	const candidate = f.prefix("0.6.2");
-	f.node(candidate);
-	mkdirSync(join(candidate, suffix, "dist/cli"), { recursive: true });
-	writeFileSync(join(candidate, suffix, "dist/cli/index.js"), 'console.log("0.6.2");');
-	const activated = f.run("activate", candidate, f.record.launcher, "latest", "-", "0", "0");
-	assert.equal(activated.status, 0, activated.stderr);
-	assert.match(activated.stdout, /removed .*\/bin\/pankit, a launcher this version does not ship/);
-	assert.deepEqual(readdirSync(bin).sort(), ["notes", "pancode", "pankit-link", "pantool"]);
 });
 
 test("probe accepts a kept prefix only when its CLI passes the --version check activation runs", {
@@ -457,35 +422,25 @@ test("running package notices activation and rollback even when its old files ar
 	assert.equal(JSON.parse(readFileSync(join(oldRoot, "package.json"), "utf8")).version, "0.6.0");
 });
 
-test("rollback keeps the capable desktop manager and cleanup while launching the activated server", (t) => {
+test("rollback launches the activated version directly without desktop manager redirection", (t) => {
 	const f = fixture(t);
-	const manager = f.record.current;
+	const previous = f.record.current;
 	const active = f.record.previous;
-	for (const prefix of [active, manager]) {
+	for (const prefix of [active, previous]) {
 		mkdirSync(join(prefix, suffix, "dist/cli"), { recursive: true });
-		writeFileSync(join(prefix, suffix, "dist/cli/index.js"), `console.log(${JSON.stringify(prefix)});`);
+		writeFileSync(
+			join(prefix, suffix, "dist/cli/index.js"),
+			`console.log(JSON.stringify({prefix:${JSON.stringify(prefix)},args:process.argv.slice(2)}));`,
+		);
 	}
-	mkdirSync(join(manager, suffix, "dist/gui"), { recursive: true });
-	writeFileSync(
-		join(manager, suffix, "dist/gui/server.js"),
-		"console.log(JSON.stringify({args:process.argv.slice(2),root:process.env.PANCODE_PACKAGE_ROOT}));",
-	);
 	mkdirSync(join(f.root, "bin"));
 	writeFileSync(f.record.launcher, "owned launcher");
-	f.save({ ...f.record, current: active, previous: manager, desktopManager: manager, node: f.node(active) });
-	const result = f.run("launch", "gui", "background", "open", "--directory", join(f.root, "desktop"));
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(JSON.parse(result.stdout), {
-		args: ["managed-background", "open", "--directory", join(f.root, "desktop")],
-		root: join(active, suffix),
-	});
-	const bare = f.run("launch", "gui");
-	assert.equal(bare.status, 0, bare.stderr);
-	assert.deepEqual(JSON.parse(bare.stdout), { args: [], root: join(active, suffix) });
-	const cleanup = f.run("launch", "uninstall", "--dry-run");
-	assert.equal(cleanup.status, 0, cleanup.stderr);
-	assert.equal(cleanup.stdout.trim(), manager);
-	assert.equal(f.run("launch", "--version").stdout.trim(), active);
+	f.save({ ...f.record, current: active, previous, node: f.node(active) });
+	for (const args of [["gui", "background", "open"], ["gui"], ["uninstall", "--dry-run"], ["--version"]]) {
+		const res = f.run("launch", ...args);
+		assert.equal(res.status, 0, res.stderr);
+		assert.deepEqual(JSON.parse(res.stdout), { prefix: active, args });
+	}
 	// A contained shell mounts the state root read-only; the launch still runs without a receipt.
 	if (process.platform !== "win32" && process.getuid?.() !== 0) {
 		mkdirSync(f.receipts, { recursive: true });
@@ -493,7 +448,7 @@ test("rollback keeps the capable desktop manager and cleanup while launching the
 		try {
 			const readOnly = f.run("launch", "doctor", "--fix");
 			assert.equal(readOnly.status, 0, readOnly.stderr);
-			assert.equal(readOnly.stdout.trim(), active);
+			assert.deepEqual(JSON.parse(readOnly.stdout), { prefix: active, args: ["doctor", "--fix"] });
 			assert.deepEqual(readdirSync(f.receipts), []);
 		} finally {
 			chmodSync(f.receipts, 0o755);

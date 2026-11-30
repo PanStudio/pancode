@@ -373,9 +373,9 @@ test("two concurrent refreshes spend the launch ticket in exactly one exchange",
 
 test("a refused credential and a refused launch ticket are told apart", async (t) => {
 	const { stored } = browserPage(t);
-	// Builds before the reason was recorded stored "1": that reads as this browser's credential.
+	// Unrecognized values (such as legacy "1") are ignored instead of reading as a refusal.
 	stored.set("pancode-token-refused", "1");
-	assert.equal(refusalReason(), "credential");
+	assert.equal(refusalReason(), null);
 	dropStoredToken();
 	assert.equal(refusalReason(), "credential");
 	stored.clear();

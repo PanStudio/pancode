@@ -156,8 +156,6 @@ async function captureOutput<T>(run: () => Promise<T>): Promise<{ value: T; stdo
 	}
 }
 
-const logLine = (log: string, row: Record<string, unknown>) => appendFileSync(log, `${JSON.stringify(row)}\n`);
-
 test("npm layout preserves a custom prefix through launcher symlinks and shell quoting", (t) => {
 	const f = installedFixture();
 	t.after(f.home.cleanup);
@@ -221,7 +219,7 @@ test("a successful upgrade asks the installed CLI to restart an idle background 
 	writeFileSync(join(background, "owner.json"), "{}\n");
 	const restart: Partial<UpgradeDependencies> = {
 		runBackgroundRestart: async (installation) => {
-			logLine(f.log, { backgroundEntry: installation.entry });
+			appendFileSync(f.log, `${JSON.stringify({ backgroundEntry: installation.entry })}\n`);
 			return "PanCode background app was left running because it is busy.";
 		},
 	};
@@ -495,15 +493,18 @@ test("rollback refuses manager-owned installs before any child command", async (
 	assert.match(named.stdout, /npm install -g --prefix .* @panstudio\/pancode@0\.6\.9/);
 });
 
-async function rollBackTo(
-	homeDir: string,
-	version: string,
-): Promise<{ code: number; stamped: { version: string; downgradedFrom?: string } }> {
-	const root = join(homeDir, "install");
-	const previous = join(root, "versions", version);
+test("a native rollback only runs the installer rollback without stamping downgradedFrom in home.json", {
+	skip: process.platform === "win32",
+}, async (t) => {
+	const home = await isolatePancodeEnv("pancode-rollback-home-");
+	t.after(() => home.restore());
+	initializePancodeHome();
+	const before = JSON.parse(readFileSync(join(home.dir, "state", "home.json"), "utf8"));
+	const root = join(home.dir, "install");
+	const previous = join(root, "versions", "0.7.0");
 	const pkg = join(previous, "lib/node_modules/pancode");
 	mkdirSync(join(pkg, "dist/cli"), { recursive: true });
-	writeFileSync(join(pkg, "package.json"), JSON.stringify({ version }));
+	writeFileSync(join(pkg, "package.json"), JSON.stringify({ version: "0.7.0" }));
 	writeFileSync(join(pkg, "dist/cli/index.js"), "");
 	mkdirSync(join(root, "scripts"), { recursive: true });
 	writeFileSync(join(root, "scripts", "install.sh"), "echo '[install] switched'\n");
@@ -521,36 +522,16 @@ async function rollBackTo(
 					nodeBuild: "linux-x64",
 					current: join(root, "versions", "current"),
 					previous,
-					launcher: join(homeDir, "bin", "pancode"),
+					launcher: join(home.dir, "bin", "pancode"),
 					channel: "latest",
 				},
 			}),
 		}),
 	);
-	return { code, stamped: JSON.parse(readFileSync(join(homeDir, "state", "home.json"), "utf8")) };
-}
-
-test("a native rollback leaves the older version able to open the home the newer one used", {
-	skip: process.platform === "win32",
-}, async (t) => {
-	const home = await isolatePancodeEnv("pancode-rollback-home-");
-	t.after(() => home.restore());
-	initializePancodeHome();
-	const { code, stamped } = await rollBackTo(home.dir, "0.7.0");
 	assert.equal(code, 0);
-	assert.deepEqual([stamped.version, stamped.downgradedFrom], ["0.7.0", readPancodeVersion()]);
-});
-
-test("rolling back to a newer version records no downgrade", { skip: process.platform === "win32" }, async (t) => {
-	const home = await isolatePancodeEnv("pancode-rollback-forward-");
-	t.after(() => home.restore());
-	initializePancodeHome();
-	const homeJson = join(home.dir, "state", "home.json");
-	const before = { ...JSON.parse(readFileSync(homeJson, "utf8")), version: "0.7.0", upgradedFrom: "0.6.9" };
-	writeFileSync(homeJson, JSON.stringify(before));
-	const { code, stamped } = await rollBackTo(home.dir, readPancodeVersion());
-	assert.equal(code, 0);
+	const stamped = JSON.parse(readFileSync(join(home.dir, "state", "home.json"), "utf8"));
 	assert.deepEqual(stamped, before);
+	assert.equal("downgradedFrom" in stamped, false);
 });
 
 test("upgrade refuses while another registered session runs from an npm prefix the deferred wrapper owns", async (t) => {

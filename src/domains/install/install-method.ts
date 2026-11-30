@@ -19,27 +19,8 @@ const DIST_CLI_SUFFIX = join("dist", "cli", "index.js");
 // `pnpm run dev` and `node --import tsx src/cli/index.ts` run the checkout's source entry without dist/.
 const SOURCE_CLI_SUFFIX = join("src", "cli", "index.ts");
 
-/** The checkout root for a source install, built or run from source, or null for any other method. */
-function sourceCheckoutRoot(entryPath: string | undefined = process.argv[1]): string | null {
-	if (!entryPath || entryPath.trim().length === 0) return null;
-	let entry: string;
-	try {
-		entry = realpathSync(resolve(entryPath));
-	} catch {
-		return null;
-	}
-	const suffix = [DIST_CLI_SUFFIX, SOURCE_CLI_SUFFIX].map((tail) => sep + tail).find((tail) => entry.endsWith(tail));
-	if (suffix === undefined) return null;
-	if (entry.split(sep).includes("node_modules")) return null;
-	const root = entry.slice(0, entry.length - suffix.length);
-	try {
-		const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { name?: unknown };
-		if (pkg.name !== PACKAGE_NAME) return null;
-	} catch {
-		return null;
-	}
-	const hasCheckoutMarker = existsSync(join(root, ".git")) || existsSync(join(root, "src", "cli", "index.ts"));
-	return hasCheckoutMarker ? root : null;
+function cliTail(entry: string): string | undefined {
+	return [DIST_CLI_SUFFIX, SOURCE_CLI_SUFFIX].map((tail) => sep + tail).find((tail) => entry.endsWith(tail));
 }
 
 /**
@@ -125,7 +106,7 @@ export function readInstallerRecord(installRoot: string): InstallerRecord | null
 			isStrictDescendant(realPathOf(file), realPathOf(join(installRoot, folder))));
 	if (!owned("versions", text("current")) || !owned("versions", text("node"))) return null;
 	if (text("previous") && !owned("versions", text("previous"))) return null;
-	if (text("kind") !== INSTALLER_MANIFEST_KIND || text("current") === "" || text("node") === "") return null;
+	if (text("kind") !== INSTALLER_MANIFEST_KIND) return null;
 	return {
 		root: installRoot,
 		node: text("node"),
@@ -147,13 +128,7 @@ export function readInstallerRecord(installRoot: string): InstallerRecord | null
 }
 
 /** Everything an installer creates inside its root, which may be a directory it shares with other files. */
-export const INSTALLER_OWNED_ENTRIES = [
-	"versions",
-	"launchers",
-	"launcher.cjs",
-	".installer-owner",
-	"install.json",
-] as const;
+export const INSTALLER_OWNED_ENTRIES = ["versions", "launchers", ".installer-owner", "install.json"] as const;
 
 /** Where the installers put their root when none is named: `default_install_root` in scripts/install.sh, and install.ps1. */
 export function defaultInstallRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -214,17 +189,6 @@ export function installerPackageRoot(prefix: string): string {
 }
 
 /**
- * An unpacked bundle is `<install root>/versions/<version>`, and the root
- * holds the manifest. A directory of that shape with no such manifest is not
- * an installer install.
- */
-function installerRecordForPrefix(prefix: string): InstallerRecord | null {
-	const versions = dirname(prefix);
-	if (basename(versions) !== "versions") return null;
-	return readInstallerRecord(dirname(versions));
-}
-
-/**
  * pnpm 11 and later link a global package from `<pnpm home>/store/v<n>/links/...`,
  * reached through `<pnpm home>/global/v<n>/<id>/node_modules`. A project can share
  * that store too, so the root counts as global only when pnpm's global directory
@@ -257,22 +221,38 @@ export function inspectInstallation(entryPath = process.argv[1], fallbackRoot = 
 	} catch {
 		// A missing launcher still leaves the package root available for recovery advice.
 	}
-	const suffix = [DIST_CLI_SUFFIX, SOURCE_CLI_SUFFIX].map((tail) => sep + tail).find((tail) => entry.endsWith(tail));
+	const suffix = cliTail(entry);
 	const root = suffix !== undefined ? entry.slice(0, -suffix.length) : fallbackRoot;
 	const base = { root, entry: join(root, DIST_CLI_SUFFIX), prefix: null };
-	try {
-		if (JSON.parse(readFileSync(join(root, "package.json"), "utf8")).name !== PACKAGE_NAME)
-			return { ...base, kind: "unknown" };
-	} catch {
-		return { ...base, kind: "unknown" };
-	}
-	if (sourceCheckoutRoot(base.entry) !== null || sourceCheckoutRoot(entry) !== null) return { ...base, kind: "source" };
+	const isPackage = (dir: string): boolean => {
+		try {
+			return (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown }).name === PACKAGE_NAME;
+		} catch {
+			return false;
+		}
+	};
+	if (!isPackage(root)) return { ...base, kind: "unknown" };
+	const isSource = [base.entry, entry].some((candidate) => {
+		try {
+			const resolved = realpathSync(candidate);
+			const tail = cliTail(resolved);
+			if (tail === undefined || resolved.split(sep).includes("node_modules")) return false;
+			const checkout = resolved.slice(0, -tail.length);
+			return (
+				isPackage(checkout) && (existsSync(join(checkout, ".git")) || existsSync(join(checkout, "src", "cli", "index.ts")))
+			);
+		} catch {
+			return false;
+		}
+	});
+	if (isSource) return { ...base, kind: "source" };
 	const parts = root.split(sep);
 	if (parts.includes("Cellar") && parts.includes("pancode")) return { ...base, kind: "homebrew" };
 	const bundleSuffix = sep + join("lib", "node_modules", "pancode");
 	if (root.endsWith(bundleSuffix)) {
 		const prefix = root.slice(0, -bundleSuffix.length);
-		const installer = installerRecordForPrefix(prefix);
+		const versions = dirname(prefix);
+		const installer = basename(versions) === "versions" ? readInstallerRecord(dirname(versions)) : null;
 		if (installer !== null)
 			return {
 				...base,
@@ -334,35 +314,23 @@ export function installerUpgradeInvocation(
 	const record = installation.installer;
 	if (installation.kind !== "installer" || record === undefined)
 		throw new Error("installer upgrade needs an install.sh installation");
-	const args = windows
-		? [
-				"-NoProfile",
-				"-ExecutionPolicy",
-				"Bypass",
-				"-File",
-				join(installation.root, "scripts", "install.ps1"),
-				"-Channel",
-				opts.channel,
-				"-InstallDir",
-				record.root,
-				"-BinDir",
-				dirname(record.launcher),
-				"-NoPostInstall",
-			]
-		: [
-				join(installation.root, "scripts", "install.sh"),
-				"--channel",
-				opts.channel,
-				"--install-dir",
-				record.root,
-				"--bin-dir",
-				dirname(record.launcher),
-				"--no-post-install",
-			];
-	if (record.versionPin && !opts.channelExplicit) args.push(windows ? "-Version" : "--version", record.versionPin);
-	// The installers refuse a channel older than the active version unless the
-	// operator asked to leave a pre-release for stable (`--channel latest`).
-	if (opts.leavePrerelease) args.push(windows ? "-LeavePrerelease" : "--leave-prerelease");
+	const f = (ps: string, sh: string) => (windows ? ps : sh);
+	const args = [
+		...(windows
+			? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(installation.root, "scripts", "install.ps1")]
+			: [join(installation.root, "scripts", "install.sh")]),
+		f("-Channel", "--channel"),
+		opts.channel,
+		f("-InstallDir", "--install-dir"),
+		record.root,
+		f("-BinDir", "--bin-dir"),
+		dirname(record.launcher),
+		f("-NoPostInstall", "--no-post-install"),
+		...(record.versionPin && !opts.channelExplicit ? [f("-Version", "--version"), record.versionPin] : []),
+		// The installers refuse a channel older than the active version unless the
+		// operator asked to leave a pre-release for stable (`--channel latest`).
+		...(opts.leavePrerelease ? [f("-LeavePrerelease", "--leave-prerelease")] : []),
+	];
 	return { command: windows ? "powershell.exe" : "sh", args, env: {} };
 }
 

@@ -14,13 +14,14 @@
 #   <BinDir>\pancode.exe and pancode.launch
 # The launcher is a small native exe (assets\windows-launcher) that starts the
 # bundled Node with your arguments unchanged; a .cmd would pass them through
-# cmd.exe, which expands %NAME% in them. A launcher an earlier version wrote in
-# <BinDir> for this install root, for a command this version does not ship, is removed.
+# cmd.exe, which expands %NAME% in them.
 # It reads the channel's version from pancode.dev and that release's
 # SHA256SUMS from GitHub, downloads the win-x64 or win-arm64 bundle, verifies
 # its SHA-256, and adds the launcher to the user PATH and the current
-# PowerShell session by default. Use -NoModifyPath (or PANCODE_MODIFY_PATH=0)
-# to opt out. PANCODE_RELEASE_MIRROR names a mirror laid out as
+# PowerShell session on interactive installs by default. Use -NoModifyPath
+# (or PANCODE_MODIFY_PATH=0) to opt out; non-interactive installs keep PATH
+# unchanged unless -ModifyPath (or PANCODE_MODIFY_PATH=1).
+# PANCODE_RELEASE_MIRROR names a mirror laid out as
 # <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
 #
 # Native Windows is best effort for PanCode; Linux, macOS and WSL are the
@@ -36,13 +37,16 @@ param(
 	[string]$InstallDir = $env:PANCODE_INSTALL_DIR,
 	[string]$BinDir = $env:PANCODE_BIN_DIR,
 	[switch]$IncludeClaudeSdk,
-	[switch]$AddToPath,
+	[switch]$ModifyPath,
 	[switch]$NoModifyPath,
 	[switch]$NoAutoUpdate,
 	[switch]$AutoUpdate,
 	[switch]$Rollback,
 	[switch]$LeavePrerelease,
 	[switch]$NoPostInstall,
+	[switch]$Gui,
+	[switch]$NoGui,
+	[switch]$Yes,
 	[switch]$Force,
 	[switch]$DryRun
 )
@@ -85,7 +89,23 @@ function Install-Pancode {
 		return ([string]$e.Message).Trim()
 	}
 
+	function Invoke-Soft([scriptblock]$Body) {
+		$saved = $ErrorActionPreference
+		$ErrorActionPreference = "Continue"
+		try { & $Body } finally { $ErrorActionPreference = $saved }
+	}
+	function Test-InteractiveTerminal {
+		if ($env:CI -or $env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1" -or -not [Environment]::UserInteractive) { return $false }
+		if ([Environment]::GetCommandLineArgs() | Where-Object { $_ -ieq "-NonInteractive" -or $_ -ieq "-noni" }) { return $false }
+		try { (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected) } catch { $false }
+	}
+	function Test-DesktopSession { (Test-InteractiveTerminal) -and -not ($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT) }
+
 	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
+	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) { Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'" }
+	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) { Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'" }
+	$installGui = if ($Options.NoGui) { "0" } elseif ($Options.Gui) { "1" } elseif ($env:PANCODE_INSTALL_GUI) { $env:PANCODE_INSTALL_GUI } else { "ask" }
+	$modifyPath = if ($Options.NoModifyPath) { $false } elseif ($Options.ModifyPath) { $true } elseif ($env:PANCODE_MODIFY_PATH -in @("0", "1")) { $env:PANCODE_MODIFY_PATH -eq "1" } else { Test-InteractiveTerminal }
 	$spec = $Options.Channel
 	if ($Options.Version) {
 		$v = $Options.Version -replace "^v(?=\d)", ""
@@ -108,7 +128,9 @@ function Install-Pancode {
 	$binDir = if ($Options.BinDir) { $Options.BinDir } else { Join-Path $env:USERPROFILE ".local\bin" }
 	# Resolve against the PowerShell location: [IO.Path]::GetFullPath uses the
 	# process directory, which `cd` in an interactive session does not move.
-	function Get-AbsolutePath([string]$Path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) }
+	function Get-AbsolutePath([string]$Path) {
+		$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) -replace '(?<!^[A-Za-z]:)\\+$', ''
+	}
 	$installRoot = Get-AbsolutePath $installRoot
 	$binDir = Get-AbsolutePath $binDir
 	if (($installRoot + $binDir) -match '[%\r\n"]') { Fail "Windows installer paths cannot contain percent, newline or quote characters" }
@@ -142,6 +164,9 @@ function Install-Pancode {
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
 		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode programs install herdr"
+		if ($modifyPath) {
+			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
+		}
 		Ok "dry run complete; nothing was downloaded or changed"
 		return
 	}
@@ -206,6 +231,7 @@ function Install-Pancode {
 	[IO.File]::WriteAllText($lockPid, [string]$PID)
 	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
 	$work = $null
+	$launchMode = $null
 	$preExistingChildren = @{}
 	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
 		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
@@ -361,7 +387,13 @@ function Install-Pancode {
 			Fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: $repair"
 		}
 		if (-not $Options.NoPostInstall) {
-			& $node $entry upgrade --post-install
+			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$env:PANCODE_INSTALL_GUI = $installGui
+			try {
+				& $node $entry upgrade --post-install
+			} finally {
+				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+			}
 			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}
 		# When the candidate's helper installed pancode.cmd as the launcher, an exe left beside it would run first.
@@ -380,10 +412,7 @@ function Install-Pancode {
 		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
 		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		$panes = $null
-		$savedPreference = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { $panes = (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $panes = $null } finally { $ErrorActionPreference = $savedPreference }
+		$panes = Invoke-Soft { try { (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
 		if ($panes -and $panes.ok) {
 			Ok "terminal panes ready (powered by herdr $($panes.version), Apache-2.0)"
 		} else {
@@ -393,7 +422,6 @@ function Install-Pancode {
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
 		# would store it as REG_SZ and stop %USERPROFILE%-style entries expanding.
-		$modifyPath = -not $Options.NoModifyPath -and ($Options.AddToPath -or $env:PANCODE_MODIFY_PATH -ne "0")
 		function Path-Contains([string]$Path, [string]$Directory) {
 			$entries = @([Environment]::ExpandEnvironmentVariables($Path) -split ";" | ForEach-Object { $_.Trim().Trim('"').TrimEnd("\") })
 			return $entries -contains $Directory.TrimEnd("\")
@@ -417,20 +445,43 @@ function Install-Pancode {
 		} finally {
 			if ($envKey) { $envKey.Dispose() }
 		}
-		$run = if (-not $InvokedAsFile -and (Path-Contains $env:Path $binDir)) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
-		if (-not $modifyPath -and -not (Path-Contains $env:Path $binDir)) {
-			Say "PATH changes disabled; use the launcher commands below."
+		$onCurrentPath = Path-Contains $env:Path $binDir
+		$run = if (-not $InvokedAsFile -and $onCurrentPath) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
+		if (-not $modifyPath -and -not $onCurrentPath) { Say "PATH changes disabled; use the launcher commands below." }
+
+		$guiReady = $false
+		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
+			$guiReady = $installGui -eq "ask" -and (Invoke-Soft {
+				try {
+					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
+					if ($LASTEXITCODE -ne 0 -or -not $status -or $status.status -ne "installed") { return $false }
+					if ($status.directory -and (Test-Path -LiteralPath (Join-Path $status.directory "server.json"))) {
+						$pkg = [string](Get-Content -LiteralPath (Join-Path $status.directory "server.json") -Raw | ConvertFrom-Json).packageRoot
+						return [bool]$pkg -and ([IO.Path]::GetFullPath($pkg)).StartsWith((Join-Path $installRoot "versions").TrimEnd("\") + "\", [StringComparison]::OrdinalIgnoreCase)
+					}
+					$true
+				} catch { $false }
+			})
+			if (-not $guiReady) {
+				$guiOut = Join-Path $work "gui.out"
+				$guiErr = Join-Path $work "gui.err"
+				Invoke-Soft { & $node $entry gui background install --json 1>$guiOut 2>$guiErr }
+				$guiExit = $LASTEXITCODE
+				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
+				if ($guiExit -eq 0) {
+					$guiReady = $true
+					Ok "background service ready; open PanCode from the Start Menu, or run: pancode gui"
+					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+				} elseif ($guiErrText -match "belongs to another installation") {
+					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+				} else {
+					if ($guiErrText) { [Console]::Error.Write($guiErrText) }
+					Warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
+				}
+			}
 		}
-		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
-		$next = $null
-		$savedPreference = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { $next = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -ne 0) { $next = $null } } catch { $next = $null } finally { $ErrorActionPreference = $savedPreference }
-		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
-		# The background service is a separate step: `pancode gui background install` adds the logon task.
-		Write-Host "Desktop app: $run gui"
-		# Last, so the command a user copies from the bottom is one that runs as printed.
-		if (-not (Path-Contains $env:Path $binDir)) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
+
+		$launchMode = if ((Test-DesktopSession) -and -not $Options.Yes -and $installGui -ne "0" -and $guiReady) { "prompt" } else { "next" }
 	} finally {
 		# Stopping this script (Ctrl+C, a quitting session) leaves tar or a
 		# candidate check running and writing into staging; end only children
@@ -467,6 +518,29 @@ function Install-Pancode {
 			Remove-CreatedChain $binDir $createdBinTop
 		}
 	}
+	if ($launchMode -eq "prompt") {
+		Write-Host "`nHow would you like to start PanCode?`n  1) Graphical app (default)`n  2) Terminal`n  3) Later"
+		$choice = Read-Host "Choice [1]"
+		$choice = if ($null -eq $choice) { "3" } else { $choice.Trim() }
+		if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
+			Say "open PanCode any time from the Start Menu (PanCode)."
+			Invoke-Soft { & $node $entry gui background open }
+			if ($LASTEXITCODE -ne 0) {
+				Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+			}
+		} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
+			& $launcher
+		} else {
+			Write-Host "Run: $run"
+		}
+	} elseif ($launchMode -eq "next") {
+		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
+		$next = Invoke-Soft { try { $out = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -eq 0) { $out } } catch { $null } }
+		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
+		if ($installGui -ne "0") { Write-Host "Desktop app: $run gui" }
+		# Last, so the command a user copies from the bottom is one that runs as printed.
+		if (-not $onCurrentPath) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
+	}
 }
 
 # Set only when PowerShell runs this file with -File; `irm | iex` and a script block leave it empty.
@@ -474,9 +548,10 @@ $InvokedAsFile = [bool]$MyInvocation.MyCommand.Path
 try {
 	Install-Pancode -Options ([pscustomobject]@{
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
-		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; AddToPath = [bool]$AddToPath
+		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
 		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
-		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Force = [bool]$Force; DryRun = [bool]$DryRun
+		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
+		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})
 } catch {
 	# An installer refusal is one line with its fix, as on Linux; anything else keeps its position for a bug report.

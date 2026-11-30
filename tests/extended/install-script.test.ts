@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { spawn as spawnPty } from "node-pty";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts", "install.sh");
@@ -71,13 +72,21 @@ function writeBundle(scratch: string, directory: string, version: string): strin
 	writeFileSync(
 		join(pkg, "dist", "cli", "index.js"),
 		[
+			"const fs = require('node:fs');",
 			"const args = process.argv.slice(2);",
 			'if (args[0] === "--version") console.log(`PanCode $' + '{require("../../package.json").version}`);',
 			'if (args[0] === "doctor") console.log(JSON.stringify({ findings: [] }));',
-			'if (args[0] === "tools") console.log(JSON.stringify({ ok: true, message: "pane host" }));',
+			'if (args[0] === "programs" || args[0] === "tools") console.log(JSON.stringify({ ok: true, message: "pane host" }));',
+			'if (args[0] === "setup" && args[1] === "--next") console.log("Next:  cd <your project> && pancode");',
+			'if (args.length === 0 && process.env.TERM_LOG) { const locked = process.env.CHECK_LOCK ? fs.existsSync(process.env.CHECK_LOCK) : false; fs.appendFileSync(process.env.TERM_LOG, "terminal:locked=" + locked + "\\n"); }',
 			// The desktop app another installation runs: install refuses it without --handover, as the GUI does.
-			'if (args[0] === "gui") { if (process.env.GUI_LOG) require("node:fs").appendFileSync(process.env.GUI_LOG, args.join(" ") + "\\n");',
-			'  if (!args.includes("--handover")) { console.error("pancode: Background setup belongs to another installation. Run: pancode gui background install --handover"); process.exitCode = 1; } }',
+			'if (args[0] === "gui") { if (process.env.GUI_LOG) fs.appendFileSync(process.env.GUI_LOG, args.join(" ") + "\\n");',
+			'  if (process.env.GUI_STUB === "install-ok") {',
+			'    if (args[1] === "background" && args[2] === "status") console.log(JSON.stringify({ status: "absent" }));',
+			'    else if (args[1] === "background" && args[2] === "install") console.log(JSON.stringify({ status: "installed", windows: process.env.GUI_WINDOWS === "1" ? { status: "installed" } : { status: "skipped" } }));',
+			'  } else if (args[1] === "background" && args[2] === "status" && process.env.GUI_BG_DIR) {',
+			'    console.log(JSON.stringify({ status: "installed", directory: process.env.GUI_BG_DIR }));',
+			"  } else if (!args.includes('--handover')) { console.error('pancode: Background setup belongs to another installation. Run: pancode gui background install --handover'); process.exitCode = 1; } }",
 			"",
 		].join("\n"),
 	);
@@ -95,6 +104,43 @@ function writeRelease(scratch: string, mirror: string, version: string, sum?: st
 	const archive = writeBundle(scratch, directory, version);
 	const actual = createHash("sha256").update(readFileSync(archive)).digest("hex");
 	writeFileSync(join(directory, "SHA256SUMS"), `${sum ?? actual}  pancode-${version}-${TARGET}.tar.gz\n`);
+}
+
+function mirrorEnv(root: string, home: string, mirror: string, extra: Record<string, string> = {}) {
+	return {
+		HOME: home,
+		PATH: "/usr/bin:/bin",
+		LANG: "C",
+		TMPDIR: root,
+		PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+		PANCODE_TARGET: TARGET,
+		...extra,
+	};
+}
+
+/** Runs `install.sh` under a real PTY so interactive defaults exercise `/dev/tty`. */
+function runInteractive(
+	args: string[],
+	env: Record<string, string>,
+	cwd: string,
+	respond?: (output: string, write: (text: string) => void) => void,
+): Promise<{ code: number; output: string }> {
+	return new Promise((resolve, reject) => {
+		const child = spawnPty("sh", [SCRIPT, ...args], { cols: 120, rows: 30, cwd, env, name: "xterm-256color" });
+		let output = "";
+		const timer = setTimeout(() => {
+			child.kill();
+			reject(new Error(`interactive install.sh timed out:\n${output}`));
+		}, 20_000);
+		child.onData((chunk) => {
+			output += chunk;
+			respond?.(output, (text) => child.write(text));
+		});
+		child.onExit(({ exitCode }) => {
+			clearTimeout(timer);
+			resolve({ code: exitCode, output });
+		});
+	});
 }
 
 describe("contracts/install-script", () => {
@@ -136,14 +182,7 @@ describe("contracts/install-script", () => {
 			const install = (...args: string[]) => {
 				const result = spawnSync("sh", [SCRIPT, "--no-gui", "--install-dir", installRoot, "--bin-dir", bin, ...args], {
 					cwd: root,
-					env: {
-						HOME: home,
-						PATH: "/usr/bin:/bin",
-						LANG: "C",
-						TMPDIR: root,
-						PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-						PANCODE_TARGET: TARGET,
-					},
+					env: mirrorEnv(root, home, mirror),
 					input: "",
 					encoding: "utf8",
 				});
@@ -217,19 +256,7 @@ describe("contracts/install-script", () => {
 				const result = spawnSync(
 					"sh",
 					[SCRIPT, "--no-gui", "--install-dir", installRoot, "--bin-dir", join(root, "bin"), "--version", version],
-					{
-						cwd: root,
-						env: {
-							HOME: home,
-							PATH: "/usr/bin:/bin",
-							LANG: "C",
-							TMPDIR: root,
-							PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-							PANCODE_TARGET: TARGET,
-						},
-						input: "",
-						encoding: "utf8",
-					},
+					{ cwd: root, env: mirrorEnv(root, home, mirror), input: "", encoding: "utf8" },
 				);
 				return { code: result.status, stderr: result.stderr };
 			};
@@ -272,20 +299,7 @@ describe("contracts/install-script", () => {
 			const result = spawnSync(
 				"sh",
 				[SCRIPT, "--gui", "--install-dir", join(root, "install"), "--bin-dir", bin, "--version", "0.9.0"],
-				{
-					cwd: root,
-					env: {
-						HOME: home,
-						PATH: "/usr/bin:/bin",
-						LANG: "C",
-						TMPDIR: root,
-						PANCODE_RELEASE_MIRROR: `file://${mirror}`,
-						PANCODE_TARGET: TARGET,
-						GUI_LOG: guiLog,
-					},
-					input: "",
-					encoding: "utf8",
-				},
+				{ cwd: root, env: mirrorEnv(root, home, mirror, { GUI_LOG: guiLog }), input: "", encoding: "utf8" },
 			);
 			const output = `${result.stdout}${result.stderr}`;
 			strictEqual(result.status, 0, output);
@@ -335,5 +349,174 @@ describe("contracts/install-script", () => {
 		strictEqual(r.code, 1);
 		match(r.stderr, /no installer manifest/u);
 		ok(!r.created);
+	});
+
+	it("modifies shell rc by default on interactive installs across shells, respects opt-outs, and leaves non-interactive installs alone", {
+		skip: process.platform === "win32" || !existsSync(NPM_SEMVER),
+	}, async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-install-path-"));
+		try {
+			const mirror = join(root, "mirror");
+			writeRelease(root, mirror, "0.9.0");
+			const baseArgs = (home: string, extra: string[] = []) => [
+				"--no-gui",
+				"--install-dir",
+				join(home, "install"),
+				"--bin-dir",
+				join(home, "bin"),
+				"--version",
+				"0.9.0",
+				...extra,
+			];
+
+			// Non-interactive leaves startup files untouched by default, and modifies only with --modify-path.
+			const nonIntHome = join(root, "non-int");
+			mkdirSync(nonIntHome);
+			for (const [extraArgs, expected] of [
+				[[], null],
+				[["--modify-path"], `\n# added by pancode install.sh\nexport PATH="${join(nonIntHome, "bin")}:$PATH"\n`],
+			] as const) {
+				const res = spawnSync("sh", [SCRIPT, ...baseArgs(nonIntHome, [...extraArgs])], {
+					cwd: root,
+					env: mirrorEnv(root, nonIntHome, mirror, { SHELL: "/bin/bash" }),
+					input: "",
+					encoding: "utf8",
+				});
+				strictEqual(res.status, 0, res.stdout + res.stderr);
+				const rc = join(nonIntHome, ".bashrc");
+				if (expected === null) ok(!existsSync(rc), "non-interactive leaves ~/.bashrc untouched");
+				else strictEqual(readFileSync(rc, "utf8"), expected);
+			}
+
+			// Interactive installs append the marked PATH block across zsh (with ZDOTDIR), bash, fish, and profile.
+			const shells: ReadonlyArray<[string, string, [string, string] | null, string, boolean]> = [
+				["zsh-zdotdir", "/bin/zsh", ["ZDOTDIR", "zdot"], "zdot/.zshrc", false],
+				["bash", "/bin/bash", null, ".bashrc", false],
+				["fish", "/usr/bin/fish", ["XDG_CONFIG_HOME", "xdg-cfg"], "xdg-cfg/fish/config.fish", true],
+				["profile", "/bin/sh", null, ".profile", false],
+			];
+			for (const [name, shell, dirEnv, rcRel, fish] of shells) {
+				const home = join(root, `int-${name}`);
+				mkdirSync(home);
+				const extra = dirEnv ? { [dirEnv[0]]: join(home, dirEnv[1]) } : {};
+				const res = await runInteractive(baseArgs(home), mirrorEnv(root, home, mirror, { SHELL: shell, ...extra }), root);
+				strictEqual(res.code, 0, `${name}:\n${res.output}`);
+				const line = fish ? `fish_add_path "${join(home, "bin")}"` : `export PATH="${join(home, "bin")}:$PATH"`;
+				strictEqual(readFileSync(join(home, rcRel), "utf8"), `\n# added by pancode install.sh\n${line}\n`, name);
+			}
+
+			// Opt-outs on interactive installs: --no-modify-path and PANCODE_MODIFY_PATH=0.
+			for (const [label, extraArgs, extraEnv] of [
+				["flag", ["--no-modify-path"], {}],
+				["env", [], { PANCODE_MODIFY_PATH: "0" }],
+			] as const) {
+				const home = join(root, `optout-${label}`);
+				mkdirSync(home);
+				const res = await runInteractive(
+					baseArgs(home, [...extraArgs]),
+					mirrorEnv(root, home, mirror, { SHELL: "/bin/zsh", ...extraEnv }),
+					root,
+				);
+				strictEqual(res.code, 0, `${label}:\n${res.output}`);
+				ok(!existsSync(join(home, ".zshrc")), `${label} must leave ~/.zshrc untouched`);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("asks once on an interactive desktop session (graphical default, terminal, or later) and stays non-interactive on headless, SSH, CI and --yes", {
+		skip: process.platform !== "linux" || !existsSync(NPM_SEMVER),
+	}, async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-install-ending-"));
+		try {
+			const mirror = join(root, "mirror");
+			writeRelease(root, mirror, "0.9.0");
+			const runCase = async (name: string, extraArgs: string[], extraEnv: Record<string, string>, answer?: string) => {
+				const home = join(root, name);
+				const installRoot = join(home, "install");
+				const guiLog = join(home, "gui.log");
+				const termLog = join(home, "term.log");
+				mkdirSync(home);
+				let answered = false;
+				const res = await runInteractive(
+					["--install-dir", installRoot, "--bin-dir", join(home, "bin"), "--version", "0.9.0", ...extraArgs],
+					mirrorEnv(root, home, mirror, {
+						SHELL: "/bin/bash",
+						GUI_STUB: "install-ok",
+						GUI_LOG: guiLog,
+						TERM_LOG: termLog,
+						CHECK_LOCK: join(installRoot, ".install-lock"),
+						...extraEnv,
+					}),
+					root,
+					answer === undefined
+						? undefined
+						: (out, write) => {
+								if (!answered && out.includes("Choice [1]:")) {
+									answered = true;
+									write(`${answer}\n`);
+								}
+							},
+				);
+				const lines = (file: string) =>
+					existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean) : [];
+				return { ...res, guiCalls: lines(guiLog), termCalls: lines(termLog) };
+			};
+
+			// Default (Enter), WSL with/without Windows launcher, terminal, and later.
+			const graphical = await runCase("graphical", [], { DISPLAY: ":0" }, "");
+			strictEqual(graphical.code, 0, graphical.output);
+			ok(!graphical.output.includes("desktop app installed"), graphical.output);
+			match(graphical.output, /background service ready; open PanCode from your app launcher/u);
+			match(graphical.output, /How would you like to start PanCode\?/u);
+			match(graphical.output, /open PanCode any time from your app launcher/u);
+			ok(
+				graphical.guiCalls.includes("gui background install --json") && graphical.guiCalls.includes("gui background open"),
+			);
+			strictEqual(graphical.termCalls.length, 0);
+
+			for (const [name, env, expectWin] of [
+				["wsl", { WSL_DISTRO_NAME: "Ubuntu", GUI_WINDOWS: "1" }, true],
+				["wsl-no-win", { WSL_DISTRO_NAME: "Ubuntu" }, false],
+			] as const) {
+				const res = await runCase(name, [], { ...env }, "1");
+				strictEqual(res.code, 0, res.output);
+				ok(!res.output.includes("desktop app installed"), res.output);
+				strictEqual(res.output.includes("Windows Start Menu"), expectWin, res.output);
+				if (!expectWin) match(res.output, /open PanCode any time from your app launcher/u);
+				ok(res.guiCalls.includes("gui background open"), String(res.guiCalls));
+			}
+
+			const terminal = await runCase("terminal", [], { WAYLAND_DISPLAY: "wayland-0" }, "2");
+			strictEqual(terminal.code, 0, terminal.output);
+			ok(!terminal.guiCalls.includes("gui background open"), String(terminal.guiCalls));
+			strictEqual(terminal.termCalls.join("\n"), "terminal:locked=false");
+
+			const later = await runCase("later", [], { DISPLAY: ":0" }, "3");
+			strictEqual(later.code, 0, later.output);
+			match(later.output, /Run: pancode/u);
+			ok(!later.guiCalls.includes("gui background open") && later.termCalls.length === 0);
+
+			// Headless, SSH, CI, --yes, and a foreign background service never prompt or open.
+			const foreignBg = join(root, "foreign-bg");
+			mkdirSync(foreignBg);
+			writeFileSync(join(foreignBg, "server.json"), JSON.stringify({ packageRoot: join(root, "other", "pkg") }));
+			for (const [label, extraArgs, extraEnv, expected] of [
+				["headless", [], {}, /Next: +cd <your project> && pancode/u],
+				["ssh", [], { DISPLAY: ":0", SSH_TTY: "/dev/pts/0" }, /Next: +cd <your project> && pancode/u],
+				["ci", [], { DISPLAY: ":0", CI: "1" }, /Next: +cd <your project> && pancode/u],
+				["yes", ["--yes"], { DISPLAY: ":0" }, /Next: +cd <your project> && pancode/u],
+				["foreign", [], { DISPLAY: ":0", GUI_STUB: "", GUI_BG_DIR: foreignBg }, /gui background install --handover/u],
+			] as const) {
+				const res = await runCase(label, [...extraArgs], { ...extraEnv });
+				strictEqual(res.code, 0, `${label}:\n${res.output}`);
+				ok(!res.output.includes("How would you like to start PanCode?"), `${label} must not prompt:\n${res.output}`);
+				match(res.output, expected, label);
+				ok(!res.guiCalls.includes("gui background open") && res.termCalls.length === 0, label);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

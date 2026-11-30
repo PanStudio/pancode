@@ -15,10 +15,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { installRootFinding } from "../../src/cli/doctor-state-size.js";
 import { runGuiCommand } from "../../src/cli/gui.js";
+import { runResetCommand } from "../../src/cli/reset.js";
 import { runUninstallCommand } from "../../src/cli/uninstall.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { inactiveInstallerRecord, inspectInstallation } from "../../src/domains/install/install-method.js";
@@ -37,6 +38,19 @@ const readdirSafe = (dir: string): string => {
 
 /** The launcher path uninstall resolves, from PANCODE_BIN_DIR. */
 const launcherPath = (temp: LifecycleHome): string => join(temp.binDir, "pancode");
+
+function writeInactiveInstall(temp: LifecycleHome, version: string, launcher = launcherPath(temp)) {
+	const root = join(temp.root, ".local", "share", "pancode-install");
+	const current = join(root, "versions", version);
+	const node = join(current, "bin", "node");
+	mkdirSync(dirname(node), { recursive: true });
+	writeFileSync(
+		join(root, "install.json"),
+		JSON.stringify({ schema: 3, kind: "pancode-installer", current, node, launcher }),
+		"utf8",
+	);
+	return { root, current, node };
+}
 
 /**
  * Runs `fn` as a source-checkout launch from a fake checkout under the home. The real entry is the
@@ -266,15 +280,7 @@ describe("contracts/uninstall-lifecycle", () => {
 		for (const keep of [true, false]) {
 			const temp = home();
 			try {
-				const root = join(temp.root, ".local", "share", "pancode-install");
-				const current = join(root, "versions", "0.6.2");
-				const node = join(current, "bin", "node");
-				mkdirSync(join(node, ".."), { recursive: true });
-				writeFileSync(
-					join(root, "install.json"),
-					JSON.stringify({ schema: 3, kind: "pancode-installer", current, node, launcher: launcherPath(temp) }),
-					"utf8",
-				);
+				const { root, current } = writeInactiveInstall(temp, "0.6.2");
 				writeFileSync(join(root, "operator-note.txt"), "not ours\n", "utf8");
 				const { code, stdout } = await runInHome(temp, () =>
 					runUninstallCommand(keep ? ["--yes", "--keep-binary"] : ["--yes"]),
@@ -298,20 +304,7 @@ describe("contracts/uninstall-lifecycle", () => {
 	it("removes only inactive installer roots and their own launcher with --inactive", async () => {
 		const temp = home();
 		try {
-			const root = join(temp.root, ".local", "share", "pancode-install");
-			const current = join(root, "versions", "0.6.2");
-			mkdirSync(current, { recursive: true });
-			writeFileSync(
-				join(root, "install.json"),
-				JSON.stringify({
-					schema: 3,
-					kind: "pancode-installer",
-					current,
-					node: join(current, "bin", "node"),
-					launcher: launcherPath(temp),
-				}),
-				"utf8",
-			);
+			const { root, current } = writeInactiveInstall(temp, "0.6.2");
 			writeFileSync(join(root, "operator-note.txt"), "not ours\n", "utf8");
 			writeFileSync(launcherPath(temp), `#!/bin/sh\n# pancode-installer launcher\nexec "${current}/bin/x"\n`, "utf8");
 			strictEqual(
@@ -372,21 +365,8 @@ describe("contracts/uninstall-lifecycle", () => {
 	it("removes the native Windows launcher of an inactive root with its sidecar, retired .cmd and aside copies", async () => {
 		const temp = home();
 		try {
-			const root = join(temp.root, ".local", "share", "pancode-install");
-			const current = join(root, "versions", "0.7.1");
-			mkdirSync(current, { recursive: true });
 			const exe = join(temp.binDir, "pancode.exe");
-			writeFileSync(
-				join(root, "install.json"),
-				JSON.stringify({
-					schema: 3,
-					kind: "pancode-installer",
-					current,
-					node: join(current, "bin", "node"),
-					launcher: exe,
-				}),
-				"utf8",
-			);
+			const { root } = writeInactiveInstall(temp, "0.7.1", exe);
 			const owned = [
 				exe,
 				join(temp.binDir, "pancode.launch"),
@@ -413,21 +393,8 @@ describe("contracts/uninstall-lifecycle", () => {
 	it("keeps a .exe launcher whose sidecar names another install root", async () => {
 		const temp = home();
 		try {
-			const root = join(temp.root, ".local", "share", "pancode-install");
-			const current = join(root, "versions", "0.7.1");
-			mkdirSync(current, { recursive: true });
 			const exe = join(temp.binDir, "pancode.exe");
-			writeFileSync(
-				join(root, "install.json"),
-				JSON.stringify({
-					schema: 3,
-					kind: "pancode-installer",
-					current,
-					node: join(current, "bin", "node"),
-					launcher: exe,
-				}),
-				"utf8",
-			);
+			const { root } = writeInactiveInstall(temp, "0.7.1", exe);
 			writeFileSync(exe, "MZ", "utf8");
 			writeFileSync(join(temp.binDir, "pancode.launch"), `node\n"x.cjs" launch "${root}-other"\n`, "utf8");
 			const { code, stdout } = await runInHome(temp, () => runUninstallCommand(["--inactive", "--yes"]));
@@ -502,10 +469,20 @@ describe("contracts/uninstall-lifecycle", () => {
 			chmodSync(target, 0o640);
 			const rc = join(temp.root, ".bashrc");
 			symlinkSync(target, rc);
+			// A symlinked ZDOTDIR pointing at HOME aliases ~/.zshrc and must be edited once.
+			const zdotAlias = join(temp.root, "zdot-alias");
+			symlinkSync(temp.root, zdotAlias);
+			temp.env.ZDOTDIR = zdotAlias;
+			writeFileSync(
+				join(temp.root, ".zshrc"),
+				`keep\n\n# added by pancode install.sh\nexport PATH="${temp.binDir}:$PATH"\n`,
+			);
 
 			const real = await runInHome(temp, () => runUninstallCommand(["--yes"]));
 			strictEqual(real.code, 0, real.stdout);
 			match(real.stdout, /Removed the PATH block from ~\/\.bashrc/u);
+			ok(!real.stdout.includes("changed since the listing"), real.stdout);
+			strictEqual(readFileSync(join(temp.root, ".zshrc"), "utf8"), "keep\n");
 			ok(lstatSync(rc).isSymbolicLink(), "the link stays a link");
 			deepStrictEqual(readFileSync(target), Buffer.concat([Buffer.from("# caf"), Buffer.from([0xe9, 0xff, 0x0d, 0x0a])]));
 			strictEqual(statSync(target).mode & 0o777, 0o640);
@@ -532,6 +509,38 @@ describe("contracts/uninstall-lifecycle", () => {
 			strictEqual(real.code, 0, real.stdout);
 			strictEqual(readFileSync(rc, "utf8"), own);
 			match(real.stdout, /Kept, and why:\n(?:.*\n)*?.*PATH block: ~\/\.bashrc \(other programs in .* rely on it\)/u);
+		} finally {
+			temp.cleanup();
+		}
+	});
+
+	it("removes marked PATH blocks across zsh, ZDOTDIR, bash, fish and profile while reset keeps them", {
+		skip: process.platform === "win32" && "install.sh PATH blocks are POSIX",
+	}, async () => {
+		const temp = home();
+		try {
+			temp.env.ZDOTDIR = join(temp.root, "zdot");
+			temp.env.XDG_CONFIG_HOME = join(temp.root, "xdg-cfg");
+			const posix = `\n# added by pancode install.sh\nexport PATH="${temp.binDir}:$PATH"\n`;
+			const fish = `\n# added by pancode install.sh\nfish_add_path "${temp.binDir}"\n`;
+			const rows: ReadonlyArray<[string, string, string]> = [
+				[".bashrc", "keep-bash\n", posix],
+				[".zshrc", "keep-zsh\n", posix],
+				["zdot/.zshrc", "keep-zdot\n", posix],
+				[".profile", "keep-profile\n", posix],
+				[".config/fish/config.fish", "keep-fish-default\n", fish],
+				["xdg-cfg/fish/config.fish", "keep-fish-xdg\n", fish],
+			];
+			const files = rows.map(([rel, head, block]): [string, string, string] => [join(temp.root, rel), head, block]);
+			for (const [file, head, block] of files) {
+				mkdirSync(dirname(file), { recursive: true });
+				writeFileSync(file, `${head}${block}`, "utf8");
+			}
+			// Reset keeps PanCode installed, so it keeps every PATH block; full uninstall removes all of them.
+			strictEqual((await runInHome(temp, () => runResetCommand(["--all", "--yes"]))).code, 0);
+			for (const [file, head, block] of files) strictEqual(readFileSync(file, "utf8"), `${head}${block}`, file);
+			strictEqual((await runInHome(temp, () => runUninstallCommand(["--yes"]))).code, 0);
+			for (const [file, head] of files) strictEqual(readFileSync(file, "utf8"), head, file);
 		} finally {
 			temp.cleanup();
 		}

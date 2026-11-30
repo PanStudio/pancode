@@ -58,8 +58,6 @@ function atomic(file, text, mode = 0o600) {
 	}
 }
 
-// src/core/xdg.ts resolvePancodeDirs for the two roots this helper reads. It runs before any
-// package is importable, so the order is repeated here.
 // On Windows the launcher is assets/windows-launcher's native exe, which starts what
 // pancode.launch names with the caller's command line unchanged. A pancode.cmd
 // would pass it through cmd.exe, which expands %NAME% and splits on & after an odd quote.
@@ -113,6 +111,7 @@ function installWindowsLauncher(cmd, launchText) {
 	return exe;
 }
 
+// Mirrors src/core/xdg.ts resolvePancodeDirs before any package is importable.
 function pancodeRoot(role) {
 	const specific = process.env[`PANCODE_${role.toUpperCase()}_DIR`]?.trim();
 	if (specific) return specific;
@@ -180,8 +179,6 @@ function record(root) {
 		value.node !== nodeOf(value.current)
 	)
 		throw new Error(`Invalid installer ownership: ${file}`);
-	if (value.desktopManager && !inside(path.join(root, "versions"), value.desktopManager))
-		throw new Error("Desktop manager is outside owned versions");
 	if (value.previous && !inside(path.join(root, "versions"), value.previous))
 		throw new Error("Previous package is outside owned versions");
 	return value;
@@ -253,55 +250,6 @@ function writeLauncher(root, node, launcher) {
 	return cmd;
 }
 
-// The install root a launcher of this installer runs: the quoted argument after its launch verb, or the bin verb
-// of the per-command launchers 0.9.1 wrote, in the sh form or the Windows .cmd form.
-function launcherRoot(text) {
-	const posix = /^exec '(?:[^']|'\\'')*' '(?:[^']|'\\'')*' (?:bin|launch) '((?:[^']|'\\'')*)'/mu.exec(text);
-	if (posix) return posix[1].replaceAll("'\\''", "'");
-	const cmd = /^"[^"]*" "[^"]*" (?:bin|launch) "([^"]*)"/mu.exec(text);
-	return cmd ? cmd[1] : null;
-}
-
-// A version ships one command, the launcher activation just wrote (pancode, or on Windows pancode.exe with its
-// pancode.launch, or pancode.cmd). Every other launcher an earlier version wrote beside it for this root goes, so
-// none is left running a version prune collects: a regular file with the mark that runs this root. A file without
-// the mark, a symlink or another root's launcher stays.
-function removeRetiredLaunchers(root, launcher) {
-	const command = (name) => {
-		const stem = name.replace(/\.(?:cmd|exe)$/iu, "");
-		return process.platform === "win32" ? stem.toLowerCase() : stem;
-	};
-	const shipped = command(path.basename(launcher));
-	const bin = path.dirname(launcher);
-	let names;
-	try {
-		names = fs.readdirSync(bin);
-	} catch (error) {
-		process.stderr.write(`[install] could not list ${bin} for launchers this version does not ship: ${error.code}\n`);
-		return;
-	}
-	for (const name of names) {
-		if (command(name) === shipped) continue;
-		const file = path.join(bin, name);
-		let owner = null;
-		try {
-			const info = fs.lstatSync(file);
-			if (!info.isFile() || info.size > 64 * 1024) continue;
-			const text = fs.readFileSync(file, "utf8");
-			if (text.includes(MARK)) owner = launcherRoot(text);
-		} catch {
-			// A file this user cannot read is not known to be this installer's.
-		}
-		if (owner === null || !samePath(owner, root)) continue;
-		try {
-			fs.rmSync(file);
-			process.stdout.write(`[install] removed ${file}, a launcher this version does not ship\n`);
-		} catch (error) {
-			process.stderr.write(`[install] could not remove ${file}: ${error.code || error.message}\n`);
-		}
-	}
-}
-
 function checkCandidate(node, prefix, postInstall, echo = true) {
 	for (const args of [[entry(prefix), "--version"], ...(postInstall ? [[entry(prefix), "doctor", "--json"]] : [])]) {
 		const result = spawnSync(node, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1024 * 1024 });
@@ -346,16 +294,12 @@ function check(node, prefix, postInstall, echo = true) {
 	try {
 		checkCandidate(node, prefix, postInstall, echo);
 	} catch (error) {
-		// Older candidates can embed destructive reset advice in validation errors.
-		const detail = (error instanceof Error ? error.message : String(error)).replace(
-			/pancode reset[^`\r\n]*/g,
-			"pancode doctor --fix",
-		);
+		const detail = error instanceof Error ? error.message : String(error);
 		const quote = (value) =>
 			process.platform === "win32" ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", "'\\''")}'`;
 		const repair = `${process.platform === "win32" ? "& " : ""}${quote(node)} ${quote(entry(prefix))} doctor --fix`;
 		throw new Error(
-			`${detail}\nThe previous installation remains active, and it may predate this repair. Run the new version's own repair, then retry the installer: ${repair}`,
+			`${detail}\nThe previous installation remains active. Run the new version's repair, then retry the installer: ${repair}`,
 		);
 	}
 }
@@ -533,7 +477,6 @@ function prune(root, options = {}) {
 	for (const extra of options.keep ?? []) protect(extra, "being activated");
 	protect(installed?.current, "current");
 	protect(installed?.previous, "previous");
-	protect(installed?.desktopManager, "desktop manager");
 	const readText = (file, why) => {
 		try {
 			protect(fs.readFileSync(file, "utf8"), why);
@@ -713,6 +656,35 @@ function describePrune(result) {
 	return lines;
 }
 
+function writeManifest(root, old, node, current, previous, launcher, opts) {
+	const bundle = bundleInfo(current);
+	atomic(
+		path.join(root, "install.json"),
+		`${JSON.stringify(
+			{
+				schema: SCHEMA,
+				kind: "pancode-installer",
+				node,
+				nodeVersion: bundle.node,
+				nodeBuild: bundle.target,
+				current,
+				previous,
+				launcher: writeLauncher(root, node, launcher),
+				channel: opts.channel ?? (old?.channel || "latest"),
+				manager: opts.manager ?? (old?.manager || ""),
+				pathAdded: old?.pathAdded === true,
+				pathEntry: old?.pathEntry || "",
+				versionPin: opts.pin,
+				...pinRecord(old, opts.pin, opts.pinSource),
+				autoUpdate: opts.autoUpdate,
+				installedAt: opts.installedAt || new Date().toISOString(),
+			},
+			null,
+			2,
+		)}\n`,
+	);
+}
+
 // A pin keeps the origin and time it was first set; reinstalling the same pin is not a new pin.
 function pinRecord(old, pin, source) {
 	if (!pin) return { pinSource: "", pinnedAt: "" };
@@ -804,26 +776,7 @@ async function main() {
 				}
 			});
 		if (fs.existsSync(removing)) throw new Error("Uninstall is in progress; retry after it exits");
-		let cli = entry(current.current);
-		// The installed desktop host stays capable across rollback to an older CLI. It launches
-		// the activated server, but keeps the owned Windows profile and error handling introduced here.
-		if (current.desktopManager && args[0] === "gui" && (args[1] === "background" || args.length === 1)) {
-			const manager = path.join(current.desktopManager, "lib/node_modules/pancode/dist/gui/server.js");
-			const managerArgs = args[1] === "background" ? ["managed-background", ...args.slice(2)] : [];
-			const result = spawnSync(current.node, [manager, ...managerArgs], {
-				stdio: "inherit",
-				env: {
-					...process.env,
-					PANCODE_PACKAGE_ROOT: path.dirname(path.dirname(path.dirname(cli))),
-					PANCODE_DESKTOP_NODE: current.node,
-				},
-			});
-			if (result.error) throw result.error;
-			process.exitCode = result.status ?? 1;
-			return;
-		}
-		// Cleanup must understand desktop state written by the newer installer even after rollback.
-		if (current.desktopManager && args[0] === "uninstall") cli = entry(current.desktopManager);
+		const cli = entry(current.current);
 		process.argv = [current.node, cli, ...args];
 		if (path.resolve(current.node) === path.resolve(process.execPath)) {
 			await import(pathToFileURL(cli).href);
@@ -872,7 +825,8 @@ async function main() {
 	}
 	const old = record(root);
 	if (action === "path-added") {
-		if (!old || args[0] !== path.dirname(old.launcher)) throw new Error("PATH receipt does not match owned launcher");
+		if (!old || !samePath(args[0] || "", path.dirname(old.launcher)))
+			throw new Error("PATH receipt does not match owned launcher");
 		atomic(
 			path.join(root, "install.json"),
 			`${JSON.stringify({ ...old, pathAdded: true, pathEntry: args[0] }, null, 2)}\n`,
@@ -894,28 +848,13 @@ async function main() {
 		const replaced = label(replacedVersion, old.current);
 		// A pin follows the operator to the version they rolled back to. Left on the
 		// replaced version, the next upgrade or installer run reinstalled exactly it.
-		const pin = old.versionPin ? packageVersion(old.previous) || old.versionPin : "";
-		const launcher = writeLauncher(root, node, old.launcher);
-		const bundle = bundleInfo(old.previous);
-		atomic(
-			path.join(root, "install.json"),
-			`${JSON.stringify(
-				{
-					...old,
-					node,
-					nodeVersion: bundle.node,
-					nodeBuild: bundle.target,
-					current: old.previous,
-					previous: old.current,
-					launcher,
-					versionPin: pin,
-					...pinRecord(old, pin, "rollback"),
-					autoUpdate: false,
-				},
-				null,
-				2,
-			)}\n`,
-		);
+		const pin = old.versionPin ? restoredVersion || old.versionPin : "";
+		writeManifest(root, old, node, old.previous, old.current, old.launcher, {
+			pin,
+			pinSource: "rollback",
+			autoUpdate: false,
+			installedAt: old.installedAt,
+		});
 		process.stdout.write(
 			`[install] rolled back to ${restored}; ${replaced} stays installed and another rollback returns to it\n` +
 				`[install] background updates disabled until explicitly enabled${pin ? `; pinned ${pin}` : ""}\n`,
@@ -953,39 +892,19 @@ async function main() {
 	check(node, current, postInstall === "1");
 	// Reinstalling the active bundle activates its own prefix again; the version before it stays the rollback target.
 	const previous = old?.current && !samePath(old.current, current) ? old.current : old?.previous || "";
+	const activePin = !pin || pin === "-" ? "" : pin;
+	const enableAuto = autoUpdate === "1" && !activePin;
 	// Activation has one commit point: launchers read this manifest on each invocation.
-	launcher = writeLauncher(root, node, launcher);
-	const bundle = bundleInfo(current);
-	atomic(
-		path.join(root, "install.json"),
-		`${JSON.stringify(
-			{
-				schema: SCHEMA,
-				kind: "pancode-installer",
-				node,
-				nodeVersion: bundle.node,
-				nodeBuild: bundle.target,
-				current,
-				desktopManager: current,
-				previous,
-				launcher,
-				channel,
-				manager: process.env.PANCODE_INSTALL_MANAGER || old?.manager || "",
-				pathAdded: old?.pathAdded === true,
-				pathEntry: old?.pathEntry || "",
-				versionPin: pin === "-" ? "" : pin,
-				...pinRecord(old, pin === "-" ? "" : pin, pinSource || "version-flag"),
-				autoUpdate: autoUpdate === "1" && (!pin || pin === "-"),
-				installedAt: new Date().toISOString(),
-			},
-			null,
-			2,
-		)}\n`,
-	);
-	removeRetiredLaunchers(root, launcher);
+	writeManifest(root, old, node, current, previous, launcher, {
+		channel,
+		manager: process.env.PANCODE_INSTALL_MANAGER || old?.manager || "",
+		pin: activePin,
+		pinSource: pinSource || "version-flag",
+		autoUpdate: enableAuto,
+	});
 	pruneQuietly(root, []);
 	process.stdout.write(
-		`[install] background updates ${autoUpdate === "1" && (!pin || pin === "-") ? "enabled" : "disabled"}${pin && pin !== "-" ? `; pinned ${pin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
+		`[install] background updates ${enableAuto ? "enabled" : "disabled"}${activePin ? `; pinned ${activePin}` : ""}${previous ? "; previous version retained for rollback and running sessions" : ""}\n`,
 	);
 }
 

@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { initializePancodeHome, recordHomeDowngrade } from "../core/init.js";
+import { initializePancodeHome } from "../core/init.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { pancodeDirLayoutProblems, resolvePancodeDirs } from "../core/xdg.js";
@@ -68,9 +68,6 @@ Flags:
   --json                emit machine-readable JSON output
   --help, -h            show this message
 `;
-
-/** One wording for the source-update advice. Three paths print it; they used to disagree. */
-const SOURCE_UPGRADE_LEAD = "To update the checkout itself (choose a release tag after fetching):";
 
 /**
  * A session is resumed at startup with `pancode --continue` (the last one) or `pancode --resume [id]`
@@ -250,16 +247,6 @@ function installedVersionAt(prefix: string): string | null {
 /** `versions/0.9.0-dev-20261125-4242`, the part of an installer prefix that tells two builds of one version apart. */
 function prefixLabel(prefix: string): string {
 	return `versions/${basename(prefix)}`;
-}
-
-/** `dir` when this user cannot write it, else null. */
-function unwritableDir(dir: string): string | null {
-	try {
-		accessSync(dir, constants.W_OK);
-		return null;
-	} catch {
-		return dir;
-	}
 }
 
 /**
@@ -442,13 +429,11 @@ function defaultBackground(owner: string): "present" | "absent" | { error: strin
 }
 
 async function runBackgroundRestart(installation: Installation): Promise<string> {
-	const restart = ["gui", "background", "restart", "--if-idle"];
-	// An installer install restarts the app the way its launcher does, through the desktop host the manifest
-	// names, so a rollback to an older CLI still moves the app to the version now active.
-	const args = installation.installer
-		? [join(installation.root, "scripts", "native-install.cjs"), "launch", installation.installer.root, ...restart]
-		: [installation.entry, ...restart];
-	const output = await runChild(nodeFor(installation), args, "pancode gui background restart --if-idle");
+	const output = await runChild(
+		nodeFor(installation),
+		[installation.entry, "gui", "background", "restart", "--if-idle"],
+		"pancode gui background restart --if-idle",
+	);
 	const lines = output.trim().split(/\r?\n/).filter(Boolean);
 	if (lines.length !== 1) throw new Error("background restart did not return its one-line result");
 	return lines[0] ?? "";
@@ -521,19 +506,6 @@ const DEFAULT_DEPENDENCIES: UpgradeDependencies = {
 	isInteractive: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),
 };
 
-// The first-party packs that ship with PanCode load lazily: only a post-install
-// reaches them, and the hub modules are heavy for every other upgrade path.
-async function previewDefaultPacks(presenter: InstallPresenter): Promise<void> {
-	const { pendingDefaultPacks } = await import("../domains/hub/hub-defaults.js");
-	const pending = pendingDefaultPacks();
-	if (pending.length > 0) presenter.note(`Would install the default packs ${pending.join(", ")}.`);
-}
-
-async function giveDefaultPacks(presenter: InstallPresenter): Promise<void> {
-	const { applyDefaultPacks } = await import("../domains/hub/hub-defaults.js");
-	await applyDefaultPacks(presenter);
-}
-
 /**
  * `--rollback`: the native installer switches its launcher back to the previous version it keeps; nothing else in an
  * upgrade runs.
@@ -575,19 +547,18 @@ async function runUpgradeRollback(
 	const sameVersion = installedVersionAt(record.current) === installedVersionAt(record.previous);
 	const fromLabel = sameVersion ? `${before} (${prefixLabel(record.current)})` : before;
 	const toLabel = sameVersion ? `${previousVersion} (${prefixLabel(record.previous)})` : previousVersion;
-	const unwritable = unwritableDir(record.root);
-	if (unwritable !== null) {
-		presenter.fail(
-			`Rollback stopped; nothing changed. ${unwritable} is not writable by this user, and the rollback rewrites the installer manifest there`,
-		);
-		presenter.finish();
-		return 1;
-	}
 	const stop = (message: string, detail?: string): number => {
 		presenter.fail(message, detail);
 		presenter.finish();
 		return 1;
 	};
+	try {
+		accessSync(record.root, constants.W_OK);
+	} catch {
+		return stop(
+			`Rollback stopped; nothing changed. ${record.root} is not writable by this user, and the rollback rewrites the installer manifest there`,
+		);
+	}
 	if (opts.dryRun) {
 		presenter.note(`Would switch the launcher from ${fromLabel} to ${toLabel} and turn background updates off.`);
 		presenter.warn("Dry run: no changes made");
@@ -595,27 +566,17 @@ async function runUpgradeRollback(
 		return 0;
 	}
 	const windows = process.platform === "win32";
-	const args = windows
-		? [
-				"-NoProfile",
-				"-ExecutionPolicy",
-				"Bypass",
-				"-File",
-				join(installation.root, "scripts", "install.ps1"),
-				"-InstallDir",
-				record.root,
-				"-BinDir",
-				dirname(record.launcher),
-				"-Rollback",
-			]
-		: [
-				join(installation.root, "scripts", "install.sh"),
-				"--install-dir",
-				record.root,
-				"--bin-dir",
-				dirname(record.launcher),
-				"--rollback",
-			];
+	const f = (ps: string, sh: string) => (windows ? ps : sh);
+	const args = [
+		...(windows
+			? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(installation.root, "scripts", "install.ps1")]
+			: [join(installation.root, "scripts", "install.sh")]),
+		f("-InstallDir", "--install-dir"),
+		record.root,
+		f("-BinDir", "--bin-dir"),
+		dirname(record.launcher),
+		f("-Rollback", "--rollback"),
+	];
 	let result: Awaited<ReturnType<typeof runCommandVector>>;
 	try {
 		result = await runCommandVector(windows ? "powershell.exe" : "sh", args, {
@@ -629,32 +590,24 @@ async function runUpgradeRollback(
 	}
 	if (result.exitCode !== 0)
 		return stop("Rollback failed; the active version is unchanged", (result.stderr || result.stdout).trim());
-	// The older binary refuses a home a newer version stamped, so a rollback to one records an accepted downgrade.
-	let downgradeError: string | null = null;
-	if (installedVersionAt(record.previous) !== null) {
-		try {
-			recordHomeDowngrade(previousVersion, { onlyFromNewer: true });
-		} catch (err) {
-			downgradeError = err instanceof Error ? err.message : String(err);
-		}
-	}
 	// The installer's own lines, without its tag, are the record of what changed.
 	for (const line of result.stdout.split(/\r?\n/)) {
 		const text = line.replace(/^\[install\]\s*/, "").trim();
 		if (text) presenter.completedStep(`${text.charAt(0).toUpperCase()}${text.slice(1)}`);
 	}
-	if (downgradeError !== null)
-		presenter.warn(
-			`Could not record ${previousVersion} as this home's version (${downgradeError}); it asks before opening the home, and headless runs need PANCODE_ALLOW_OLDER=1`,
-		);
+	const updatedRecord = readInstallerRecord(record.root);
+	const rolledBackInstallation =
+		updatedRecord !== null
+			? inspectInstallation(join(installerPackageRoot(updatedRecord.current), "dist", "cli", "index.js"))
+			: installation;
 	// The background app runs the version it started with until it restarts.
 	const found = defaultBackground(backgroundOwner);
 	const owner = found === "present" ? backgroundPackageRoot(stateDir) : null;
-	if (owner !== null && installIdentity(owner) !== installIdentity(installation.root))
+	if (owner !== null && installIdentity(owner) !== installIdentity(rolledBackInstallation.root))
 		presenter.note(`Left the desktop app running from ${shortenPath(owner)}, the installation it belongs to.`);
 	else if (found === "present") {
 		try {
-			presenter.note(await deps.runBackgroundRestart(installation));
+			presenter.note(await deps.runBackgroundRestart(rolledBackInstallation));
 		} catch (error) {
 			presenter.warn(
 				`Rollback succeeded, but the background app was not checked: ${error instanceof Error ? error.message : String(error)}`,
@@ -768,7 +721,8 @@ export async function runUpgradeCommand(
 		const version = resolved ?? (lookup?.asked ? lookup.version : null);
 		return version === null ? updateCommand : installationCommand(installation, "upgrade", version);
 	};
-	const sourceAdvice = () => presenter.commandAdvice(SOURCE_UPGRADE_LEAD, updateCommand);
+	const sourceAdvice = () =>
+		presenter.commandAdvice("To update the checkout itself (choose a release tag after fetching):", updateCommand);
 	const finish = async (): Promise<number> => {
 		if (!opts.dryRun && opts.postInstall) {
 			// The installer root a move to a checkout or a package manager left behind.
@@ -804,8 +758,8 @@ export async function runUpgradeCommand(
 			existsSync(backgroundOwner) &&
 			!(opts.postInstall && process.env.PANCODE_UPGRADE_PARENT === "1")
 		) {
-			// The new installation restarts an idle app itself, and an app 0.7.0 started at once; a busy one
-			// moves on the next pancode gui after its work is done. Under an upgrade, the upgrade does it.
+			// The new installation restarts an idle app itself; a busy one moves on the next pancode gui after its work
+			// is done. Under an upgrade, the upgrade does it.
 			try {
 				presenter.note(await deps.runBackgroundRestart(activeInstallation));
 			} catch (error) {
@@ -1013,8 +967,10 @@ export async function runUpgradeCommand(
 	};
 
 	if (opts.dryRun) {
-		if (opts.postInstall) await previewDefaultPacks(presenter);
-		else if (method === "source") sourceAdvice();
+		if (opts.postInstall) {
+			const pending = (await import("../domains/hub/hub-defaults.js")).pendingDefaultPacks();
+			if (pending.length > 0) presenter.note(`Would install the default packs ${pending.join(", ")}.`);
+		} else if (method === "source") sourceAdvice();
 		else if (comparison === null || comparison > 0 || leavingPrerelease || channelSelectionNeeded) {
 			try {
 				const { invocation } = await prepareInstall();
@@ -1111,7 +1067,7 @@ export async function runUpgradeCommand(
 	}
 
 	await deps.restoreRuntimeComponents(presenter, { dryRun: false });
-	if (opts.postInstall) await giveDefaultPacks(presenter);
+	if (opts.postInstall) await (await import("../domains/hub/hub-defaults.js")).applyDefaultPacks(presenter);
 	else if (method === "source") sourceAdvice();
 
 	const after = getVersionInfo().pancode;

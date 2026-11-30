@@ -42,6 +42,7 @@ import {
 	inspectInstallation,
 	installationCommand,
 	launcherPathFor,
+	realPathOf,
 } from "../domains/install/install-method.js";
 import {
 	inactiveInstallerLauncher,
@@ -68,7 +69,7 @@ an install.sh install its private Node and every installed version.
 Per-project \`.pancode/\` directories sit outside those roots and are never
 removed here. Every project PanCode has run in is recorded in the session
 metadata, so the real run and --dry-run both list them and name the command that
-clears one. The PATH block install.sh --modify-path appended goes with the
+clears one. The PATH block install.sh appended goes with the
 launcher when its two marked lines are unchanged; any other mention in a shell
 startup file is reported, never edited. PanCode's private pane host is
 stopped before its binary is removed. Uninstall stops while a session is still
@@ -412,12 +413,14 @@ async function stopPaneHost(socketPath: string): Promise<boolean> {
 
 const PATH_BLOCK_MARK = "# added by pancode install.sh";
 
+const candidateBinDirs = (binDir: string): string[] => [...new Set([binDir, realPathOf(binDir)])];
+
 /**
- * The 0-based index of the mark line of the block `install.sh --modify-path`
+ * The 0-based index of the mark line of the block `install.sh`
  * appended for `binDir`, when both of its lines are still exactly as written.
  */
-function markedPathBlock(text: ReadonlyArray<string>, binDir: string): number | null {
-	const written = [`export PATH="${binDir}:$PATH"`, `fish_add_path "${binDir}"`];
+function markedPathBlock(text: ReadonlyArray<string>, binDirs: ReadonlyArray<string>): number | null {
+	const written = binDirs.flatMap((dir) => [`export PATH="${dir}:$PATH"`, `fish_add_path "${dir}"`]);
 	const index = text.findIndex((line, at) => line === PATH_BLOCK_MARK && written.includes(text[at + 1] ?? ""));
 	return index < 0 ? null : index;
 }
@@ -432,7 +435,8 @@ function removePathBlock(file: string, binDir: string): boolean {
 	const real = realpathSync(file);
 	const original = readFileSync(real);
 	const text = original.toString("latin1").split("\n");
-	const index = markedPathBlock(text, Buffer.from(binDir, "utf8").toString("latin1"));
+	const binDirs = candidateBinDirs(binDir).map((dir) => Buffer.from(dir, "utf8").toString("latin1"));
+	const index = markedPathBlock(text, binDirs);
 	if (index === null) return false;
 	const start = index > 0 && text[index - 1] === "" ? index - 1 : index;
 	text.splice(start, index + 2 - start);
@@ -457,10 +461,12 @@ function removePathBlock(file: string, binDir: string): boolean {
 	return true;
 }
 
-/** What else lives in the launcher's directory, the launcher itself aside. */
-function otherBinEntries(binDir: string, launcher: string): string[] {
+/** What else lives in the launcher's directory, the installation's own launcher files aside. */
+function otherBinEntries(binDir: string, owned: ReadonlyArray<string>): string[] {
+	const fold = (name: string) => (process.platform === "win32" ? name.toLowerCase() : name);
+	const names = new Set(owned.map((file) => fold(basename(file))));
 	try {
-		return readdirSync(binDir).filter((name) => name !== basename(launcher));
+		return readdirSync(binDir).filter((name) => !names.has(fold(name)));
 	} catch {
 		return [];
 	}
@@ -474,20 +480,26 @@ function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number
 	const home = homedir();
 	const zdotdir = process.env.ZDOTDIR?.trim();
 	const xdgConfig = process.env.XDG_CONFIG_HOME?.trim();
-	// The same files scripts/install.sh --modify-path appends to, ZDOTDIR and fish included.
+	// The same files scripts/install.sh appends to, ZDOTDIR and fish included.
 	const candidates = [
 		join(home, ".bashrc"),
 		join(home, ".zshrc"),
 		...(zdotdir && isAbsolute(zdotdir) ? [join(zdotdir, ".zshrc")] : []),
 		join(home, ".profile"),
-		join(xdgConfig && isAbsolute(xdgConfig) ? xdgConfig : join(home, ".config"), "fish", "config.fish"),
+		join(home, ".config", "fish", "config.fish"),
+		...(xdgConfig && isAbsolute(xdgConfig) ? [join(xdgConfig, "fish", "config.fish")] : []),
 	];
+	const binDirs = candidateBinDirs(binDir);
 	const results: Array<{ file: string; lines: number[]; block: boolean }> = [];
+	const seen = new Set<string>();
 	for (const file of new Set(candidates)) {
 		try {
-			const content = readFileSync(file, "utf8");
+			const real = realpathSync(file);
+			if (seen.has(real)) continue;
+			seen.add(real);
+			const content = readFileSync(real, "utf8");
 			const text = content.split("\n");
-			const block = markedPathBlock(text, binDir);
+			const block = markedPathBlock(text, binDirs);
 			const lines = text.flatMap((line, index) => {
 				if (index === block || index === (block ?? -2) + 1) return [];
 				if (
@@ -803,10 +815,25 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 	// points at; any other mention is reported and never edited.
 	// The block put a shared directory on PATH, and other tools (pipx, uv, pip --user)
 	// rely on it once they install there, so it goes only when the launcher was alone.
-	const binShared = otherBinEntries(dirname(linkPath), linkPath).length > 0;
+	const binShared = otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
 	const removePathBlocks = !args.keepBinary && launcher.kind !== "keep" && !binShared;
 	const pathBlockKept =
 		args.keepBinary || launcher.kind === "keep" ? "kept with the launcher" : sharedBinReason(linkPath);
+	const normWin = (value: string) => (value.replace(/[\\/]+$/u, "") || value).toLowerCase().replaceAll("/", "\\");
+	const windowsPathEntry =
+		process.platform === "win32" &&
+		installerRecord?.pathAdded === true &&
+		installerRecord.pathEntry &&
+		normWin(installerRecord.pathEntry) === normWin(dirname(installerRecord.launcher))
+			? installerRecord.pathEntry
+			: null;
+	if (windowsPathEntry !== null)
+		items.push({
+			label: "User PATH",
+			path: windowsPathEntry,
+			status: removePathBlocks ? "remove" : "skip",
+			detail: removePathBlocks ? "the user PATH entry install.ps1 added" : pathBlockKept,
+		});
 	for (const { file, lines, block } of shellEdits) {
 		if (block)
 			items.push({
@@ -843,6 +870,7 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 		items,
 		keepGuiState,
 		removePathBlocks,
+		windowsPathEntry,
 	};
 }
 
@@ -930,6 +958,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 		items,
 		keepGuiState,
 		removePathBlocks,
+		windowsPathEntry,
 	} = planUninstall(args, dirs, installation, web);
 
 	presenter.listItems("The following will be removed", items);
@@ -1017,33 +1046,6 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 				}
 			}
 		}
-		if (
-			process.platform === "win32" &&
-			!args.keepBinary &&
-			installerRecord?.pathAdded &&
-			installerRecord.pathEntry === dirname(installerRecord.launcher)
-		) {
-			const entry = `'${installerRecord.pathEntry.replaceAll("'", "''")}'`;
-			const script = `$ErrorActionPreference='Stop'; $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if ($key -and ($key.GetValueNames() -contains 'Path')) { try { $raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind=$key.GetValueKind('Path'); $parts=@($raw -split ';' | Where-Object { $_ -cne ${entry} }); $next=$parts -join ';'; if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } } finally { $key.Dispose() } }`;
-			const result = await runCommandVector(
-				"powershell.exe",
-				[
-					"-NoProfile",
-					"-NonInteractive",
-					"-ExecutionPolicy",
-					"Bypass",
-					"-EncodedCommand",
-					Buffer.from(script, "utf16le").toString("base64"),
-				],
-				{ timeoutMs: 30_000 },
-			);
-			if (result.exitCode !== 0) {
-				presenter.fail("Could not remove the PATH entry the installer added", result.stderr);
-				presenter.finish();
-				return 1;
-			}
-			presenter.completedStep("Removed only the PATH entry the installer added");
-		}
 		const failures: RemovalFailure[] = [];
 		const kept: string[] = [];
 		const stayed = new Set<string>();
@@ -1124,14 +1126,40 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 			} else if (removesRuntime) keptToRerun.push(installerRecord.root);
 		}
 
-		const sharedNow = removePathBlocks && otherBinEntries(dirname(linkPath), linkPath).length > 0;
+		const sharedNow = removePathBlocks && otherBinEntries(dirname(linkPath), [linkPath, ...launcherFiles]).length > 0;
+		if (windowsPathEntry !== null && removePathBlocks) {
+			if (sharedNow) {
+				stayed.add(`User PATH|${windowsPathEntry}`);
+				kept.push(`User PATH: ${shortenPath(windowsPathEntry)} (${sharedBinReason(linkPath)})`);
+			} else if (keptToRerun.length === 0 && failures.length === 0) {
+				const script = `$ErrorActionPreference='Stop'; $target='${windowsPathEntry.replaceAll("'", "''")}'.Trim().TrimEnd('\\'); $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); if ($key -and ($key.GetValueNames() -contains 'Path')) { try { $raw=[string]$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind=$key.GetValueKind('Path'); $parts=@($raw -split ';' | Where-Object { $_.Trim().TrimEnd('\\') -ine $target }); $next=$parts -join ';'; if ($next -cne $raw) { $key.SetValue('Path',$next,$kind); [Environment]::SetEnvironmentVariable('PANCODE_PATH_REFRESH',$null,'User') } } finally { $key.Dispose() } }`;
+				const result = await runCommandVector(
+					"powershell.exe",
+					[
+						"-NoProfile",
+						"-NonInteractive",
+						"-ExecutionPolicy",
+						"Bypass",
+						"-EncodedCommand",
+						Buffer.from(script, "utf16le").toString("base64"),
+					],
+					{ timeoutMs: 30_000 },
+				);
+				if (result.exitCode !== 0) {
+					stayed.add(`User PATH|${windowsPathEntry}`);
+					kept.push(
+						`User PATH: ${shortenPath(windowsPathEntry)} (${result.stderr.trim() || `exit ${result.exitCode ?? "unknown"}`})`,
+					);
+				} else presenter.completedStep("Removed only the PATH entry the installer added");
+			}
+		}
 		if (sharedNow)
 			for (const { file, block } of shellEdits) {
 				if (!block) continue;
 				stayed.add(`PATH block|${file}`);
 				kept.push(`PATH block: ${shortenPath(file)} (${sharedBinReason(linkPath)})`);
 			}
-		else if (removePathBlocks && keptToRerun.length === 0)
+		else if (removePathBlocks && keptToRerun.length === 0 && failures.length === 0)
 			for (const { file, block } of shellEdits) {
 				if (!block) continue;
 				try {
