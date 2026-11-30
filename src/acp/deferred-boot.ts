@@ -192,26 +192,31 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 					});
 					// Held and later requests observe the failure through the gate; nothing else awaits it.
 					void engine.catch(() => undefined);
+					const failEngine = (error: unknown): void => {
+						unsubscribeCancel();
+						if (!transport.closed) {
+							options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
+						}
+						settleEngine?.reject(transport.closed ? closedTransportError() : engineLoadFailure(error));
+						settleEngine = null;
+					};
 					startEngine = () => {
 						startEngine = null;
 						if (transport.closed) return;
-						loadDispatchEngine().then(
-							() => {
-								transport.setRequestGate(null);
-								unsubscribeCancel();
-								if (transport.closed) settleEngine?.reject(closedTransportError());
-								else settleEngine?.resolve();
-								settleEngine = null;
-							},
-							(error: unknown) => {
-								unsubscribeCancel();
-								if (!transport.closed) {
-									options.diagnostic?.(`dispatch engine failed to load: ${acpErrorMessage(error)}`);
-								}
-								settleEngine?.reject(transport.closed ? closedTransportError() : engineLoadFailure(error));
-								settleEngine = null;
-							},
-						);
+						let pending: Promise<void>;
+						try {
+							pending = loadDispatchEngine();
+						} catch (error) {
+							failEngine(error);
+							return;
+						}
+						pending.then(() => {
+							transport.setRequestGate(null);
+							unsubscribeCancel();
+							if (transport.closed) settleEngine?.reject(closedTransportError());
+							else settleEngine?.resolve();
+							settleEngine = null;
+						}, failEngine);
 					};
 					transport.setRequestGate(loadedGate);
 				}

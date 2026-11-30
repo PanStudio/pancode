@@ -684,3 +684,67 @@ test("ACP never invokes booting or held requests after transport close", async (
 		await duringLoad.close();
 	}
 });
+
+test("ACP fails closed when loadDispatchEngine throws synchronously", async () => {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const rows = new Map<number, { result?: unknown; error?: { code: number; message: string; data?: unknown } }>();
+	const diagnostics: string[] = [];
+	const transport = createStdioServerTransport({ input, output });
+	output.setEncoding("utf8");
+	output.on("data", (chunk: string) => {
+		for (const line of chunk.trim().split("\n")) {
+			const row = JSON.parse(line) as { id: number; result?: unknown; error?: { code: number; message: string } };
+			rows.set(row.id, row);
+		}
+	});
+	const done = serveDeferredAcp({
+		transport,
+		handshake: createAcpHandshake({
+			session: true,
+			loadSession: false,
+			settings: false,
+			providers: false,
+			steer: false,
+			dispatch: true,
+			toolRegistry: false,
+			bus: false,
+		}),
+		launchCwd: process.cwd(),
+		diagnostic: (line) => diagnostics.push(line),
+		boot: async (_cwd, ready) => {
+			transport.onRequest("session/new", () => ({ sessionId: "s1" }));
+			transport.onRequest("session/prompt", () => ({ stopReason: "end_turn" }));
+			ready(() => {
+				throw new Error("sync engine failure");
+			});
+			return 0;
+		},
+	});
+	const response = async (id: number) => {
+		for (let tries = 0; tries < 300; tries += 1) {
+			const row = rows.get(id);
+			if (row) return row;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		throw new Error(`missing ACP response ${id}`);
+	};
+	try {
+		input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } })}\n`);
+		await response(1);
+		input.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: process.cwd(), mcpServers: [] } })}\n`,
+		);
+		await response(2);
+		input.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { sessionId: "s1", prompt: [] } })}\n`,
+		);
+		const failed = await response(3);
+		strictEqual(failed.error?.code, -32603);
+		ok(JSON.stringify(failed.error).includes("dispatch_engine_failed"));
+		deepStrictEqual(diagnostics, ["dispatch engine failed to load: sync engine failure"]);
+	} finally {
+		transport.close();
+		await done;
+	}
+});
