@@ -55,11 +55,16 @@ it("activates every bundled skill from its native package in a workspace with pe
 		const skillsFirst = [...installableCatalog].sort(
 			(left, right) => Number(left.kind !== "skill") - Number(right.kind !== "skill"),
 		);
+		// A pack's plan also installs the packs it requires (analytics-classroom brings data-analytics), so a pack an
+		// earlier plan installed is not installed again.
+		const installed = new Set<string>();
 		for (const entry of skillsFirst) {
-			const result = applyHubAction(
-				planHubAction({ operation: "install", ref: `${entry.kind}:${entry.name}`, scope: "user", cwd }),
-			);
-			strictEqual(result.committed, 1, `${entry.name}: ${JSON.stringify(result)}`);
+			const ref = `${entry.kind}:${entry.name}`;
+			if (installed.has(ref)) continue;
+			const result = applyHubAction(planHubAction({ operation: "install", ref, scope: "user", cwd }));
+			strictEqual(result.failed, 0, `${entry.name}: ${JSON.stringify(result)}`);
+			ok(result.committed >= 1, entry.name);
+			for (const outcome of result.outcomes) installed.add(outcome.identity.ref);
 		}
 		refresh(cwd);
 		const skills = loadSkills({ cwd }).items;
