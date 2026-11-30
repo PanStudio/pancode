@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
+import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
 import {
 	DispatchPlanFacts,
@@ -13,7 +14,7 @@ import { boundedText } from "../../contracts/session-projection.js";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { ACP_DECISION_META_KEY, ACP_DISPATCH_PLAN_META_KEY, ACP_WORKER_ASK_META_KEY } from "../../contracts/wire.js";
 import { type AcpRequestPermissionResponse, ESCAPE_SCOPE_OPTION_PREFIX } from "../pancode/http-shims.js";
-import { AppProblem } from "../services/problem.js";
+import { AppProblem, checkSchema } from "../services/problem.js";
 import { record } from "./client.js";
 
 export type PermissionTimers = { escalateMs: number; budgetMs: number };
@@ -31,30 +32,14 @@ type Pending = {
 };
 
 /**
- * The agent's own classification of the call, or undefined when it sent none it
- * could represent. Read leniently and dropped whole on a mismatch: the ask is
- * still answerable without the facts, and refusing the request over a field the
- * UI only uses for a badge would park a turn forever.
+ * Lenient optional metadata projection: dropped whole on a mismatch so an ask stays answerable without auxiliary
+ * badges or previews rather than parking a turn forever.
  */
-function decisionFacts(meta: unknown): Permission["decision"] {
-	const value = record(meta)[ACP_DECISION_META_KEY];
+function optionalMeta<S extends TSchema>(meta: unknown, key: string, schema: S): Static<S> | undefined {
+	const value = record(meta)[key];
 	if (value === undefined) return undefined;
-	const projected = Value.Clean(PermissionDecisionFacts, structuredClone(value));
-	return Value.Check(PermissionDecisionFacts, projected) ? projected : undefined;
-}
-/** The plan the agent admitted for a dispatch ask, read as leniently as the decision facts. */
-function dispatchPlan(meta: unknown): Permission["plan"] {
-	const value = record(meta)[ACP_DISPATCH_PLAN_META_KEY];
-	if (value === undefined) return undefined;
-	const projected = Value.Clean(DispatchPlanFacts, structuredClone(value));
-	return Value.Check(DispatchPlanFacts, projected) ? projected : undefined;
-}
-/** The forwarded worker ask's provenance, read as leniently as the decision facts. */
-function workerAsk(meta: unknown): Permission["worker"] {
-	const value = record(meta)[ACP_WORKER_ASK_META_KEY];
-	if (value === undefined) return undefined;
-	const projected = Value.Clean(WorkerAskFacts, structuredClone(value));
-	return Value.Check(WorkerAskFacts, projected) ? projected : undefined;
+	const projected = Value.Clean(schema, structuredClone(value));
+	return checkSchema(schema, projected) ? projected : undefined;
 }
 export class Permissions {
 	private pending: Pending | undefined;
@@ -115,14 +100,21 @@ export class Permissions {
 		if (allowId.length > 128 || rejectId.length > 128) return decline("choice id too long");
 		// The agent authors both the tool frame and the ask, so the ask's own fields describe the call
 		// at least as well as the row does. An ask with no row, such as a report-bundle consent, is still shown.
-		const tool = timeline.find((item) => item.turnId === turnId && item.toolCallId === call.toolCallId);
+		let tool: TimelineItem | undefined;
+		for (let i = timeline.length - 1; i >= 0; i -= 1) {
+			const candidate = timeline[i];
+			if (candidate && candidate.turnId === turnId && candidate.toolCallId === call.toolCallId) {
+				tool = candidate;
+				break;
+			}
+		}
 		const askedId = typeof call.toolCallId === "string" && call.toolCallId.length <= 128 ? call.toolCallId : undefined;
 		const askedTitle = typeof call.title === "string" && call.title.trim() ? boundedText(call.title, 512) : undefined;
 		const askedKind = typeof call.kind === "string" && call.kind && call.kind.length <= 64 ? call.kind : undefined;
 		const now = Date.now();
-		const facts = decisionFacts(params._meta);
-		const plan = dispatchPlan(params._meta);
-		const worker = workerAsk(params._meta);
+		const facts = optionalMeta(params._meta, ACP_DECISION_META_KEY, PermissionDecisionFacts);
+		const plan = optionalMeta(params._meta, ACP_DISPATCH_PLAN_META_KEY, DispatchPlanFacts);
+		const worker = optionalMeta(params._meta, ACP_WORKER_ASK_META_KEY, WorkerAskFacts);
 		// A forwarded worker ask has its own window, after which the agent denies the worker and the turn goes on.
 		const workerWindow =
 			worker?.timeoutMs !== undefined && Number.isFinite(worker.timeoutMs) && worker.timeoutMs > 0
