@@ -155,6 +155,16 @@ test("macOS uninstall and reset remove LaunchAgent and hash-verified PanCode.app
 	await resetPlan.remove();
 	assert.equal(loaded, false);
 	await assert.rejects(readFile(scriptPath), { code: "ENOENT" });
+	// A standalone PanCode.app whose manifest lives in stateDir is also removed on reset (not orphaned), and refused if foreign.
+	await installLauncher(appsDir, { node: process.execPath, entry: launch.entry }, "darwin", directory);
+	await assert.rejects(
+		prepareGuiUninstall({ stateDir, desktopPrefix: root, packageRoot: root, backgroundOnly: true }, control, "darwin"),
+		/another installation/,
+	);
+	const standaloneReset = await prepareGuiUninstall({ ...options, backgroundOnly: true }, control, "darwin");
+	assert.deepEqual(standaloneReset.items, [{ label: "Desktop launcher", path: appPath }]);
+	await standaloneReset.remove();
+	await assert.rejects(readFile(scriptPath), { code: "ENOENT" });
 });
 
 test("Windows uninstall removes Task Scheduler task and hash-verified Start Menu shortcut", async (t) => {

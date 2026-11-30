@@ -69,16 +69,21 @@ export async function prepareGuiUninstall(
 		if (plan) backgrounds.push(plan);
 	}
 
-	if (platform === "darwin" && !options.backgroundOnly && backgrounds.length === 0) {
-		const app = await macosAppStatus(defaultDir, options.desktopPrefix, "darwin");
+	if (platform === "darwin" && backgrounds.length === 0) {
+		// macOS stores macos-app.json inside state/gui/background, so a state reset must remove
+		// an owned standalone PanCode.app (or refuse a foreign one) rather than deleting its manifest and orphaning it.
+		const app = await macosAppStatus(defaultDir, options.backgroundOnly ? null : options.desktopPrefix, "darwin");
 		if (app.status === "conflict")
 			throw new Error(
 				"Desktop launcher ownership could not be verified; uninstall stopped before removing PanCode state.",
 			);
 		if (app.status === "installed") {
 			const owned = await entryOwnedByPackage(app.entry, options.packageRoot);
-			if (!owned) foreign.push({ label: "Desktop launcher", path: app.appPath });
-			else ownedStandaloneMacos = { dir: defaultDir, appPath: app.appPath };
+			if (!owned) {
+				if (options.backgroundOnly)
+					throw new Error("Desktop launcher belongs to another installation; PanCode state was left unchanged.");
+				foreign.push({ label: "Desktop launcher", path: app.appPath });
+			} else ownedStandaloneMacos = { dir: defaultDir, appPath: app.appPath };
 		}
 	}
 

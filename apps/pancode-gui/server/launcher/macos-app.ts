@@ -215,12 +215,13 @@ async function assertApplicationsDir(applicationsDir: string): Promise<void> {
 
 export async function macosAppStatus(
 	manifestDir: string,
-	applicationsDir: string = defaultMacosApplicationsDir(),
+	applicationsDir: string | null = defaultMacosApplicationsDir(),
 	platform: NodeJS.Platform = process.platform,
 ): Promise<MacosAppStatus> {
 	const manifestPath = join(manifestDir, MACOS_APP_MANIFEST);
 	const manifest = await readManifest(manifestDir);
 	if (manifest === null) {
+		if (applicationsDir === null) return { status: "absent", appPath: "", manifest: manifestPath };
 		if (platform !== "darwin")
 			return { status: "unsupported", appPath: join(applicationsDir, MACOS_APP_NAME), manifest: manifestPath };
 		await assertApplicationsDir(applicationsDir);
