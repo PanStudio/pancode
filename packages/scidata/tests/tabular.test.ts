@@ -200,3 +200,29 @@ it("string operators contains and starts_with match original cell text before da
 		[3, 1, 1],
 	);
 });
+
+it("date filters parse valid dates alongside stray text with a note and refuse undetected two-digit year columns", async () => {
+	const junk = table(
+		["when", "v"],
+		[
+			["1/2/2011", "1"],
+			["TBD", "2"],
+			["13/2/2011", "3"],
+			["5/3/2011", "4"],
+		],
+	);
+	const res = await tabularStats(junk, { where: { when: { gte: "2011-01-01" } }, aggregates: ["count"] });
+	deepStrictEqual(res.total, { count: 3 });
+	ok((res.notes as string[]).some((note) => note.includes("1 value(s) did not parse")));
+	const yy = table(
+		["when", "v"],
+		[
+			["01-02-11", "1"],
+			["13-02-11", "2"],
+		],
+	);
+	await rejects(
+		tabularStats(yy, { where: { when: { gte: "2011-01-01" } }, aggregates: ["count"] }),
+		/two-digit-year|date_format/u,
+	);
+});

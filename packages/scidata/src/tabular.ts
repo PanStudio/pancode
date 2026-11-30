@@ -288,6 +288,9 @@ function compileDateFormat(format: string, where: string): DateParser {
 
 const DAY_MONTH = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/u;
 const YEAR_FIRST = /^(\d{4})([/.])(\d{1,2})\2(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/u;
+const TWO_DIGIT_DATE = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/u;
+/** Consecutive non-date rows with zero date matches before stopping date detection for a column. */
+const NON_DATE_STOP = 32;
 
 type FieldOrder = "MDY" | "DMY" | "YMD";
 
@@ -319,41 +322,81 @@ function orderLabel(order: FieldOrder, sample: string): string {
 /** What one column's text says about its dates, from the cells seen so far. */
 class DateDetector {
 	settled = false;
-	order: FieldOrder | null = null;
 	sample: string | null = null;
+	firstSample: string | null = null;
+	twoDigitSample: string | null = null;
+	sawDate = false;
+	sawPresent = false;
+	matched = 0;
+	unmatched = 0;
+	private dmy = false;
+	private mdy = false;
+	private ymd = false;
 
 	feed(cell: Cell | null): void {
 		if (this.settled || cell === null || cell.kind === "sentinel") return;
+		this.sawPresent = true;
+		this.firstSample ??= cell.raw ?? cell.key;
+		if (cell.kind === "date") {
+			this.sawDate = true;
+			this.settled = true;
+			return;
+		}
 		if (cell.kind !== "text") {
-			this.settle(null);
+			this.unmatched += 1;
+			if (this.matched === 0 && this.unmatched >= NON_DATE_STOP && this.twoDigitSample === null) this.settled = true;
 			return;
 		}
 		if (YEAR_FIRST.test(cell.key)) {
-			this.sample = cell.key;
-			this.settle("YMD");
+			this.sample ??= cell.key;
+			this.matched += 1;
+			this.ymd = true;
+			if (this.order !== null && this.matched > this.unmatched) this.settled = true;
 			return;
 		}
 		const match = DAY_MONTH.exec(cell.key);
 		if (match === null) {
-			this.settle(null);
+			this.unmatched += 1;
+			if (this.twoDigitSample === null && TWO_DIGIT_DATE.test(cell.key)) this.twoDigitSample = cell.key;
+			if (this.matched === 0 && this.unmatched >= NON_DATE_STOP && this.twoDigitSample === null) this.settled = true;
+			return;
+		}
+		const first = Number(match[1]);
+		const second = Number(match[3]);
+		if (first > 12 && second > 12) {
+			this.unmatched += 1;
 			return;
 		}
 		this.sample ??= cell.key;
-		const first = Number(match[1]);
-		const second = Number(match[3]);
-		if (first > 12 && second > 12) this.settle(null);
-		else if (first > 12) this.settle("DMY");
-		else if (second > 12) this.settle("MDY");
+		this.matched += 1;
+		if (first > 12) this.dmy = true;
+		else if (second > 12) this.mdy = true;
+		if (this.order !== null && this.matched > this.unmatched) this.settled = true;
 	}
 
-	private settle(order: FieldOrder | null): void {
-		this.settled = true;
-		this.order = order;
+	get conflicting(): boolean {
+		return (this.dmy && this.mdy) || (this.ymd && (this.dmy || this.mdy));
+	}
+
+	get order(): FieldOrder | null {
+		if (this.matched === 0 || this.matched < this.unmatched || this.conflicting) return null;
+		if (this.ymd) return "YMD";
+		if (this.dmy) return "DMY";
+		if (this.mdy) return "MDY";
+		return null;
 	}
 
 	/** A day/month column no value has settled. */
 	get ambiguous(): boolean {
-		return !this.settled && this.sample !== null;
+		return (
+			!this.sawDate &&
+			this.matched > 0 &&
+			this.matched >= this.unmatched &&
+			!this.dmy &&
+			!this.mdy &&
+			!this.ymd &&
+			this.sample !== null
+		);
 	}
 }
 
@@ -650,6 +693,7 @@ class Plan {
 	readonly dates = new Map<number, ColumnDates>();
 	readonly detectors = new Map<number, DateDetector>();
 	readonly formatsUsed = new Map<string, Set<string>>();
+	readonly unparsedDates = new Map<string, number>();
 	/** Columns whose values an aggregate orders, refused while their dates are ambiguous. */
 	readonly ordered: Array<[number, string]> = [];
 	/** Slot to column name, for the date formats used. */
@@ -716,15 +760,26 @@ class Plan {
 
 	/** Turn a text cell into a date when its column reads dates in a declared or detected format. */
 	cell(slot: number, cell: Cell | null): Cell | null {
-		if (cell !== null && cell.kind === "text") {
-			const dates = this.dates.get(this.needed[slot] as number);
-			if (dates !== undefined) {
-				const key = dates.parse(cell.key);
-				if (key !== null) cell = { kind: "date", key, raw: cell.raw ?? cell.key, format: dates.label };
+		const dates = this.dates.get(this.needed[slot] as number);
+		if (cell !== null && dates !== undefined && cell.kind !== "date" && cell.kind !== "sentinel") {
+			const key = cell.kind === "text" ? dates.parse(cell.key) : null;
+			if (key !== null) cell = { kind: "date", key, raw: cell.raw ?? cell.key, format: dates.label };
+			else {
+				const name = this.slotNames[slot] as string;
+				this.unparsedDates.set(name, (this.unparsedDates.get(name) ?? 0) + 1);
 			}
 		}
 		if (cell !== null && cell.kind === "date") this.noteFormat(slot, cell.format ?? ISO_FORMAT);
 		return cell;
+	}
+
+	dateNotes(): string[] {
+		const out: string[] = [];
+		for (const [name, count] of this.unparsedDates) {
+			const label = this.dates.get(this.index(name))?.label ?? "date";
+			out.push(`${name}: ${count} value(s) did not parse as ${label}`);
+		}
+		return out;
 	}
 
 	private noteFormat(slot: number, format: string): void {
@@ -785,10 +840,34 @@ class Plan {
 					}
 					if (condition.cell?.kind === "date" && ["lt", "lte", "gt", "gte", "eq", "ne"].includes(condition.op)) {
 						this.refuseAmbiguous(index, `where.${clause.column} compares dates`);
+						this.refuseUndetectedDate(index, `where.${clause.column} compares dates`);
 					}
 				}
 			}
 		}
+	}
+
+	refuseUndetectedDate(index: number, what: string): void {
+		if (this.dates.has(index)) return;
+		const detector = this.detectors.get(index);
+		if (detector === undefined || detector.sawDate || !detector.sawPresent) return;
+		const name = this.names[index] as string;
+		if (detector.twoDigitSample !== null) {
+			refuse(
+				"invalid-argument",
+				`${what}, but ${JSON.stringify(name)} holds two-digit-year values such as ${JSON.stringify(detector.twoDigitSample)} whose order is ambiguous; pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")}), for example {"${name}": "DD-MM-YY"} or {"${name}": "MM-DD-YY"}`,
+			);
+		}
+		if (detector.conflicting) {
+			refuse(
+				"invalid-argument",
+				`${what}, but ${JSON.stringify(name)} mixes conflicting date orders; pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")})`,
+			);
+		}
+		refuse(
+			"invalid-argument",
+			`${what}, but ${JSON.stringify(name)} was not detected as a date column (sample ${JSON.stringify(detector.firstSample)}); pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")}) if its values are dates`,
+		);
 	}
 
 	refuseAmbiguous(index: number, what: string): void {
@@ -1100,6 +1179,7 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 			...(columnCount < profiles.length
 				? [`${profiles.length - columnCount} columns are not listed to fit the result; pass columns`]
 				: []),
+			...plan.dateNotes(),
 			...outcome.end.notes,
 		],
 	});
@@ -1327,6 +1407,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 			...(shown < limit && offset + shown < groups.size
 				? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`]
 				: []),
+			...plan.dateNotes(),
 			...outcome.end.notes,
 		],
 	});
@@ -1435,6 +1516,7 @@ export async function tabularSelect(
 				...(shown < rows.length
 					? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`]
 					: []),
+				...plan.dateNotes(),
 				...outcome.end.notes,
 			],
 		};
