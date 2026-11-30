@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { installRootFinding } from "../../src/cli/doctor-state-size.js";
 import { runGuiCommand } from "../../src/cli/gui.js";
+import { runResetCommand } from "../../src/cli/reset.js";
 import { runUninstallCommand } from "../../src/cli/uninstall.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { inactiveInstallerRecord, inspectInstallation } from "../../src/domains/install/install-method.js";
@@ -532,6 +533,44 @@ describe("contracts/uninstall-lifecycle", () => {
 			strictEqual(real.code, 0, real.stdout);
 			strictEqual(readFileSync(rc, "utf8"), own);
 			match(real.stdout, /Kept, and why:\n(?:.*\n)*?.*PATH block: ~\/\.bashrc \(other programs in .* rely on it\)/u);
+		} finally {
+			temp.cleanup();
+		}
+	});
+
+	it("removes marked PATH blocks across zsh, ZDOTDIR, bash, fish and profile while reset keeps them", {
+		skip: process.platform === "win32" && "install.sh PATH blocks are POSIX",
+	}, async () => {
+		const temp = home();
+		try {
+			const zdot = join(temp.root, "zdot");
+			const xdgCfg = join(temp.root, "xdg-cfg");
+			mkdirSync(zdot, { recursive: true });
+			mkdirSync(join(temp.root, ".config", "fish"), { recursive: true });
+			mkdirSync(join(xdgCfg, "fish"), { recursive: true });
+			temp.env.ZDOTDIR = zdot;
+			temp.env.XDG_CONFIG_HOME = xdgCfg;
+			const posixBlock = `\n# added by pancode install.sh\nexport PATH="${temp.binDir}:$PATH"\n`;
+			const fishBlock = `\n# added by pancode install.sh\nfish_add_path "${temp.binDir}"\n`;
+			const files: Array<[string, string, string]> = [
+				[join(temp.root, ".bashrc"), "keep-bash\n", posixBlock],
+				[join(temp.root, ".zshrc"), "keep-zsh\n", posixBlock],
+				[join(zdot, ".zshrc"), "keep-zdot\n", posixBlock],
+				[join(temp.root, ".profile"), "keep-profile\n", posixBlock],
+				[join(temp.root, ".config", "fish", "config.fish"), "keep-fish-default\n", fishBlock],
+				[join(xdgCfg, "fish", "config.fish"), "keep-fish-xdg\n", fishBlock],
+			];
+			for (const [file, head, block] of files) writeFileSync(file, `${head}${block}`, "utf8");
+
+			// Reset keeps PanCode installed, so it must keep every PATH block untouched.
+			const resetResult = await runInHome(temp, () => runResetCommand(["--all", "--yes"]));
+			strictEqual(resetResult.code, 0, resetResult.stdout);
+			for (const [file, head, block] of files) strictEqual(readFileSync(file, "utf8"), `${head}${block}`, file);
+
+			// Full uninstall wipes PanCode and removes every marked PATH block while preserving prior content.
+			const uninstallResult = await runInHome(temp, () => runUninstallCommand(["--yes"]));
+			strictEqual(uninstallResult.code, 0, uninstallResult.stdout);
+			for (const [file, head] of files) strictEqual(readFileSync(file, "utf8"), head, file);
 		} finally {
 			temp.cleanup();
 		}
