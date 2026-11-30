@@ -1,6 +1,6 @@
 ---
 name: pandas-descriptive
-description: "Descriptive analysis of tabular datasets with PanCode's built-in data tool first (schema, row counts, quick stats on CSV/Parquet/SQLite/JSON) and pandas for grouped aggregations, pivots, validated joins, percent of total, running totals, aggregate margins and per-entity distributions. Not for models, forecasts or segments (use ml-baseline, time-series-forecast, cohort-retention, pareto-rfm or customer-clustering) or BI discrepancies (use tableau-reconcile)."
+description: "Summarize tables by group: totals, margins, shares, order averages and pivots. Uses PanCode's data tool first for CSV/Parquet/SQLite/JSON, then verified pandas groupby, ratios of sums, percent of total and validated joins. Not for models, forecasts or segments (use ml-baseline, time-series-forecast, cohort-retention, pareto-rfm or customer-clustering) or BI discrepancies (use tableau-reconcile)."
 triggers:
   - pandas
   - groupby
@@ -13,7 +13,7 @@ triggers:
 
 # Descriptive analysis with pandas
 
-Every reported number must come from observed tool output or executed code in the current session, with explicit grain and checks.
+Use for tabular summaries, group breakdowns, totals, ratios or margins, shares of total, per-entity averages, pivots and validated joins. Every reported number must come from observed tool output or executed code in the current session, with explicit grain and checks.
 
 ## 1. Use the `data` tool first, then pandas
 

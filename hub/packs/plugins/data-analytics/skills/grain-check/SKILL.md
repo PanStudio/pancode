@@ -1,6 +1,6 @@
 ---
 name: grain-check
-description: "Establishes what one row of a table represents (order line, order, customer, product, month) and audits messy transactional lines (cancellations or returns, negative quantities, missing customer keys, zero or negative prices, duplicates) with a decide, state, count step before counting, summing, averaging or joining. Uses PanCode's data tool first for CSV/Parquet/SQLite/JSON inspection. Not for matching a Tableau view number by number; use tableau-reconcile."
+description: "Audit messy rows and double-counts before totaling any table (grain_report.py). Catches multi-line orders, cancellations, negative qty, missing IDs, zero prices and duplicates with data tool first and decide/state/count rules. Not for Tableau exports; use tableau-reconcile."
 triggers:
   - what does one row represent
   - check the grain
@@ -16,7 +16,7 @@ triggers:
 
 # Establish what one row represents
 
-Most analytical discrepancies start with a grain mistake or an unstated cleanup rule. Establish what one row represents and audit messy lines before aggregating, joining, plotting or modeling.
+Use before counting, summing, averaging, joining, plotting or modeling any table, especially when orders span multiple rows or transactions contain cancellations, negative quantities, missing IDs, zero or negative prices, or duplicates.
 
 ## 1. Use the `data` tool first, then measure grain
 

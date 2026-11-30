@@ -1,6 +1,6 @@
 ---
 name: excel
-description: "Bridges Excel, DuckDB SQL and pandas: chooses between PanCode's built-in data tool, local DuckDB SQL MCP, Excel workbook MCP and pandas; translates VLOOKUP/XLOOKUP, SUMIFS/COUNTIFS/AVERAGEIFS, PivotTables, filters, IF/IFS, dates and number formats to pandas; flags where Excel and pandas disagree (blanks, text numbers, merged headers, hidden rows, mixed dates, grand totals); and reads/writes clean .xlsx workbooks. Not for Tableau exports; use tableau-reconcile."
+description: "Read/write .xlsx and convert spreadsheet formulas or pivots to Python safely. Catches merged headers, text numbers, hidden rows, VLOOKUP/SUMIFS traps and grand-total errors, and routes between PanCode's data tool, DuckDB SQL MCP, Excel MCP and pandas. Not for Tableau exports; use tableau-reconcile."
 triggers:
   - excel to pandas
   - vlookup in pandas
@@ -19,7 +19,7 @@ triggers:
 
 # Excel, DuckDB SQL and pandas
 
-Pick the lightest tool that fits the file and deliverable, keep `data/` read-only, write outputs under `out/`, and enforce the same grain rules (`COUNT(DISTINCT ...)`, `SUM(Profit) / SUM(Sales)`) across every tool.
+Use when reading or writing `.xlsx` workbooks, translating spreadsheet formulas or PivotTables into Python, or choosing between PanCode's `data` tool, DuckDB SQL MCP, Excel MCP and pandas. Keep `data/` read-only, write outputs under `out/`, and enforce the same grain rules (`COUNT(DISTINCT ...)`, `SUM(Profit) / SUM(Sales)`) across every tool.
 
 ## 1. Choose the right tool (`data` tool first)
 
