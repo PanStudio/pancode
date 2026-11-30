@@ -20,8 +20,10 @@
 #      new version, replacing it atomically and keeping the previous version
 #      for --rollback.
 #
-# Shell startup files are edited only with --modify-path. Proxies are honored
-# through https_proxy/http_proxy (curl and wget both read them).
+# Interactive installs append the launcher dir to your shell startup file by
+# default (use --no-modify-path or PANCODE_MODIFY_PATH=0 to skip);
+# non-interactive installs keep startup files unchanged unless --modify-path.
+# Proxies are honored through https_proxy/http_proxy (curl and wget both read them).
 #
 # The whole body lives in functions and main is called on the last line, so a
 # truncated download parses as an incomplete script and runs nothing.
@@ -72,9 +74,11 @@ Options:
   --include-claude-sdk  Provision the separate Claude Agent SDK component.
                         Default: skip it unless a configured connection uses it;
                         interactive Claude setup asks before provisioning.
-  --no-modify-path      Keep shell startup files unchanged (default).
+  --no-modify-path      Keep shell startup files unchanged.
+                        Env: PANCODE_MODIFY_PATH=0
   --modify-path         Append a PATH line for the bin dir to your shell's
-                        startup file. Without it, the installer only prints one.
+                        startup file (default on interactive installs; opt-in
+                        on non-interactive installs). Env: PANCODE_MODIFY_PATH=1
   --no-auto-update      Disable background updates. Env: PANCODE_AUTO_UPDATE=0
   --auto-update         Enable background updates (unpinned installs only).
   --rollback            Point the launcher back at the previous installed version.
@@ -431,6 +435,15 @@ check_existing_launcher() {
 	warn "replacing $launcher (--force)"
 }
 
+is_interactive() {
+	[ -z "${CI:-}" ] && [ "${PANCODE_BACKGROUND_UPDATE:-}" != 1 ] && [ "${PANCODE_UPGRADE_PARENT:-}" != 1 ] &&
+		[ -t 1 ] && { : </dev/tty; } 2>/dev/null
+}
+
+should_modify_path() {
+	[ "$modify_path" = 1 ] || { [ "$modify_path" = auto ] && is_interactive; }
+}
+
 path_contains_dir() {
 	case ":${PATH:-}:" in
 		*":$1:"*) return 0 ;;
@@ -440,9 +453,19 @@ path_contains_dir() {
 
 shell_rc_file() {
 	case "$(basename "${SHELL:-sh}")" in
-		zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+		zsh)
+			case "${ZDOTDIR:-}" in
+				/*) printf '%s/.zshrc\n' "${ZDOTDIR%/}" ;;
+				*) printf '%s/.zshrc\n' "$HOME" ;;
+			esac
+			;;
 		bash) printf '%s\n' "$HOME/.bashrc" ;;
-		fish) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
+		fish)
+			case "${XDG_CONFIG_HOME:-}" in
+				/*) printf '%s/fish/config.fish\n' "${XDG_CONFIG_HOME%/}" ;;
+				*) printf '%s/.config/fish/config.fish\n' "$HOME" ;;
+			esac
+			;;
 		*) printf '%s\n' "$HOME/.profile" ;;
 	esac
 }
@@ -459,7 +482,11 @@ report_path() {
 		return 0
 	fi
 	rc="$(shell_rc_file)"
-	if [ "$modify_path" = 1 ] && [ "$dry_run" = 0 ]; then
+	if should_modify_path; then
+		if [ "$dry_run" = 1 ]; then
+			log "would add $bin_dir to PATH in $rc (use --no-modify-path or PANCODE_MODIFY_PATH=0 to skip)"
+			return 0
+		fi
 		if [ -f "$rc" ] && grep -q '# added by pancode install.sh' "$rc"; then
 			ok "$rc already has the pancode PATH line"
 		else
@@ -719,7 +746,7 @@ main() {
 	install_root_arg=""
 	bin_dir_arg="${PANCODE_BIN_DIR:-${HOME:-}/.local/bin}"
 	include_claude_sdk=0
-	modify_path="${PANCODE_MODIFY_PATH:-0}"
+	modify_path="${PANCODE_MODIFY_PATH:-auto}"
 	auto_update="${PANCODE_AUTO_UPDATE:-preserve}"
 	lock_owned=0
 	rollback=0
@@ -776,6 +803,10 @@ main() {
 	case "$install_gui" in
 		0 | 1 | ask) ;;
 		*) fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$install_gui'" ;;
+	esac
+	case "$modify_path" in
+		0 | 1 | auto) ;;
+		*) fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$modify_path'" ;;
 	esac
 	if [ -n "$version_spec" ]; then
 		version="$(validate_version "$version_spec")"

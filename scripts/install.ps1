@@ -18,8 +18,10 @@
 # It reads the channel's version from pancode.dev and that release's
 # SHA256SUMS from GitHub, downloads the win-x64 or win-arm64 bundle, verifies
 # its SHA-256, and adds the launcher to the user PATH and the current
-# PowerShell session by default. Use -NoModifyPath (or PANCODE_MODIFY_PATH=0)
-# to opt out. PANCODE_RELEASE_MIRROR names a mirror laid out as
+# PowerShell session on interactive installs by default. Use -NoModifyPath
+# (or PANCODE_MODIFY_PATH=0) to opt out; non-interactive installs keep PATH
+# unchanged unless -ModifyPath (or PANCODE_MODIFY_PATH=1).
+# PANCODE_RELEASE_MIRROR names a mirror laid out as
 # <base>/channel/<latest|beta> and <base>/v<version>/<release asset>.
 #
 # Native Windows is best effort for PanCode; Linux, macOS and WSL are the
@@ -35,7 +37,7 @@ param(
 	[string]$InstallDir = $env:PANCODE_INSTALL_DIR,
 	[string]$BinDir = $env:PANCODE_BIN_DIR,
 	[switch]$IncludeClaudeSdk,
-	[switch]$AddToPath,
+	[switch]$ModifyPath,
 	[switch]$NoModifyPath,
 	[switch]$NoAutoUpdate,
 	[switch]$AutoUpdate,
@@ -85,6 +87,31 @@ function Install-Pancode {
 	}
 
 	if ($Options.Channel -notin @("latest", "beta")) { Fail "-Channel must be latest or beta, got '$($Options.Channel)'" }
+	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) {
+		Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'"
+	}
+	function Test-InteractiveTerminal {
+		if ($env:CI) { return $false }
+		if ($env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1") { return $false }
+		if (-not [Environment]::UserInteractive) { return $false }
+		if ([Environment]::GetCommandLineArgs() | Where-Object { $_ -ieq "-NonInteractive" -or $_ -ieq "-noni" }) { return $false }
+		try {
+			return (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)
+		} catch {
+			return $false
+		}
+	}
+	$modifyPath = if ($Options.NoModifyPath) {
+		$false
+	} elseif ($Options.ModifyPath) {
+		$true
+	} elseif ($env:PANCODE_MODIFY_PATH -eq "0") {
+		$false
+	} elseif ($env:PANCODE_MODIFY_PATH -eq "1") {
+		$true
+	} else {
+		Test-InteractiveTerminal
+	}
 	$spec = $Options.Channel
 	if ($Options.Version) {
 		$v = $Options.Version -replace "^v(?=\d)", ""
@@ -141,6 +168,9 @@ function Install-Pancode {
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
 		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode programs install herdr"
+		if ($modifyPath) {
+			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
+		}
 		Ok "dry run complete; nothing was downloaded or changed"
 		return
 	}
@@ -392,7 +422,6 @@ function Install-Pancode {
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable
 		# would store it as REG_SZ and stop %USERPROFILE%-style entries expanding.
-		$modifyPath = -not $Options.NoModifyPath -and ($Options.AddToPath -or $env:PANCODE_MODIFY_PATH -ne "0")
 		function Path-Contains([string]$Path, [string]$Directory) {
 			$entries = @([Environment]::ExpandEnvironmentVariables($Path) -split ";" | ForEach-Object { $_.Trim().Trim('"').TrimEnd("\") })
 			return $entries -contains $Directory.TrimEnd("\")
@@ -473,7 +502,7 @@ $InvokedAsFile = [bool]$MyInvocation.MyCommand.Path
 try {
 	Install-Pancode -Options ([pscustomobject]@{
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
-		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; AddToPath = [bool]$AddToPath
+		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
 		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
 		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})

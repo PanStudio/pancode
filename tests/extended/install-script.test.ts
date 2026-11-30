@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { spawn as spawnPty } from "node-pty";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts", "install.sh");
@@ -95,6 +96,37 @@ function writeRelease(scratch: string, mirror: string, version: string, sum?: st
 	const archive = writeBundle(scratch, directory, version);
 	const actual = createHash("sha256").update(readFileSync(archive)).digest("hex");
 	writeFileSync(join(directory, "SHA256SUMS"), `${sum ?? actual}  pancode-${version}-${TARGET}.tar.gz\n`);
+}
+
+/** Runs `install.sh` under a real PTY so interactive defaults exercise `/dev/tty`. */
+function runInteractive(
+	args: string[],
+	env: Record<string, string>,
+	cwd: string,
+	respond?: (chunk: string, write: (text: string) => void) => void,
+): Promise<{ code: number; output: string }> {
+	return new Promise((resolve, reject) => {
+		const child = spawnPty("sh", [SCRIPT, ...args], {
+			cols: 120,
+			rows: 30,
+			cwd,
+			env,
+			name: "xterm-256color",
+		});
+		let output = "";
+		const timer = setTimeout(() => {
+			child.kill();
+			reject(new Error(`interactive install.sh timed out:\n${output}`));
+		}, 20_000);
+		child.onData((chunk) => {
+			output += chunk;
+			respond?.(chunk, (text) => child.write(text));
+		});
+		child.onExit(({ exitCode }) => {
+			clearTimeout(timer);
+			resolve({ code: exitCode, output });
+		});
+	});
 }
 
 describe("contracts/install-script", () => {
@@ -335,5 +367,140 @@ describe("contracts/install-script", () => {
 		strictEqual(r.code, 1);
 		match(r.stderr, /no installer manifest/u);
 		ok(!r.created);
+	});
+
+	it("modifies shell rc by default on interactive installs across shells, respects opt-outs, and leaves non-interactive installs alone", {
+		skip: process.platform === "win32" || !existsSync(NPM_SEMVER),
+	}, async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-install-path-"));
+		try {
+			const mirror = join(root, "mirror");
+			writeRelease(root, mirror, "0.9.0");
+			const baseEnv = (home: string, extra: Record<string, string> = {}) => ({
+				HOME: home,
+				PATH: "/usr/bin:/bin",
+				LANG: "C",
+				TMPDIR: root,
+				PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+				PANCODE_TARGET: TARGET,
+				...extra,
+			});
+
+			// Non-interactive leaves startup files untouched by default, and modifies only with --modify-path.
+			const nonIntHome = join(root, "non-int");
+			const nonIntBin = join(nonIntHome, "bin");
+			mkdirSync(nonIntHome);
+			const nonInt = spawnSync(
+				"sh",
+				[SCRIPT, "--no-gui", "--install-dir", join(nonIntHome, "install"), "--bin-dir", nonIntBin, "--version", "0.9.0"],
+				{
+					cwd: root,
+					env: baseEnv(nonIntHome, { SHELL: "/bin/bash" }),
+					input: "",
+					encoding: "utf8",
+				},
+			);
+			strictEqual(nonInt.status, 0, nonInt.stdout + nonInt.stderr);
+			ok(!existsSync(join(nonIntHome, ".bashrc")), "non-interactive leaves ~/.bashrc untouched");
+
+			const nonIntOptIn = spawnSync(
+				"sh",
+				[
+					SCRIPT,
+					"--no-gui",
+					"--modify-path",
+					"--install-dir",
+					join(nonIntHome, "install"),
+					"--bin-dir",
+					nonIntBin,
+					"--version",
+					"0.9.0",
+				],
+				{
+					cwd: root,
+					env: baseEnv(nonIntHome, { SHELL: "/bin/bash" }),
+					input: "",
+					encoding: "utf8",
+				},
+			);
+			strictEqual(nonIntOptIn.status, 0, nonIntOptIn.stdout + nonIntOptIn.stderr);
+			strictEqual(
+				readFileSync(join(nonIntHome, ".bashrc"), "utf8"),
+				`\n# added by pancode install.sh\nexport PATH="${nonIntBin}:$PATH"\n`,
+			);
+
+			// Interactive installs append the marked PATH block across zsh (with ZDOTDIR), bash, fish, and profile.
+			const shells: Array<{
+				name: string;
+				shell: string;
+				extraEnv: (home: string) => Record<string, string>;
+				rc: (home: string) => string;
+				line: (bin: string) => string;
+			}> = [
+				{
+					name: "zsh-zdotdir",
+					shell: "/bin/zsh",
+					extraEnv: (home) => ({ ZDOTDIR: join(home, "zdot") }),
+					rc: (home) => join(home, "zdot", ".zshrc"),
+					line: (bin) => `export PATH="${bin}:$PATH"`,
+				},
+				{
+					name: "bash",
+					shell: "/bin/bash",
+					extraEnv: () => ({}),
+					rc: (home) => join(home, ".bashrc"),
+					line: (bin) => `export PATH="${bin}:$PATH"`,
+				},
+				{
+					name: "fish",
+					shell: "/usr/bin/fish",
+					extraEnv: (home) => ({ XDG_CONFIG_HOME: join(home, "xdg-cfg") }),
+					rc: (home) => join(home, "xdg-cfg", "fish", "config.fish"),
+					line: (bin) => `fish_add_path "${bin}"`,
+				},
+				{
+					name: "profile",
+					shell: "/bin/sh",
+					extraEnv: () => ({}),
+					rc: (home) => join(home, ".profile"),
+					line: (bin) => `export PATH="${bin}:$PATH"`,
+				},
+			];
+			for (const entry of shells) {
+				const home = join(root, `int-${entry.name}`);
+				const bin = join(home, "bin");
+				mkdirSync(home);
+				const res = await runInteractive(
+					["--no-gui", "--install-dir", join(home, "install"), "--bin-dir", bin, "--version", "0.9.0"],
+					baseEnv(home, { SHELL: entry.shell, ...entry.extraEnv(home) }),
+					root,
+				);
+				strictEqual(res.code, 0, `${entry.name}:\n${res.output}`);
+				strictEqual(
+					readFileSync(entry.rc(home), "utf8"),
+					`\n# added by pancode install.sh\n${entry.line(bin)}\n`,
+					entry.name,
+				);
+			}
+
+			// Opt-outs on interactive installs: --no-modify-path and PANCODE_MODIFY_PATH=0.
+			for (const [label, extraArgs, extraEnv] of [
+				["flag", ["--no-modify-path"], {}],
+				["env", [], { PANCODE_MODIFY_PATH: "0" }],
+			] as const) {
+				const home = join(root, `optout-${label}`);
+				const bin = join(home, "bin");
+				mkdirSync(home);
+				const res = await runInteractive(
+					["--no-gui", ...extraArgs, "--install-dir", join(home, "install"), "--bin-dir", bin, "--version", "0.9.0"],
+					baseEnv(home, { SHELL: "/bin/zsh", ...extraEnv }),
+					root,
+				);
+				strictEqual(res.code, 0, `${label}:\n${res.output}`);
+				ok(!existsSync(join(home, ".zshrc")), `${label} must leave ~/.zshrc untouched`);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });
