@@ -32,7 +32,6 @@ const COMMON_PROJECT_CONTAINERS = new Set([
 	"desktop",
 	"documents",
 ]);
-
 const PROJECT_MARKERS = [
 	".git",
 	"PANCODE.md",
@@ -108,24 +107,16 @@ function canonicalizeCandidate(target: string): string {
 function validateFolderPath(raw: string, canonical: string, canonicalHome: string, mustExist: boolean): string | null {
 	if (raw.trim().length === 0) return mustExist ? "Enter a folder path." : "Enter a folder path to create.";
 	const resolved = expandFolderInput(raw, canonical, canonicalHome);
+	const exists = existsSync(resolved);
+	if (mustExist && !exists) return `Folder not found: ${resolved}`;
 	let target: string;
-	if (mustExist) {
-		if (!existsSync(resolved)) return `Folder not found: ${resolved}`;
-		try {
-			if (!statSync(resolved).isDirectory()) return `Not a folder: ${resolved}`;
-			target = realpathSync(resolved);
-		} catch (err) {
-			return err instanceof Error ? err.message : String(err);
+	try {
+		if (exists && !statSync(resolved).isDirectory()) {
+			return mustExist ? `Not a folder: ${resolved}` : `A file already exists at ${resolved}`;
 		}
-	} else {
-		if (existsSync(resolved)) {
-			try {
-				if (!statSync(resolved).isDirectory()) return `A file already exists at ${resolved}`;
-			} catch (err) {
-				return err instanceof Error ? err.message : String(err);
-			}
-		}
-		target = canonicalizeCandidate(resolved);
+		target = mustExist ? realpathSync(resolved) : canonicalizeCandidate(resolved);
+	} catch (err) {
+		return err instanceof Error ? err.message : String(err);
 	}
 	const targetConcern = workspaceConcern(target, canonicalHome);
 	if (targetConcern === "home") {
