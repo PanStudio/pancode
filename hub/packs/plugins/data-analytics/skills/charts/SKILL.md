@@ -62,12 +62,12 @@ fig.savefig(OUT / "sales-by-subcategory.png", dpi=150)
 Save PNGs under `out/` with short descriptive names. In scripts run via `uv run python`, set the `Agg` backend before
 importing `pyplot` and never call `plt.show()`.
 
-## 4. Interactive HTML with Plotly
+## 4. Interactive HTML with Plotly: the bundled helper first
 
-Save standalone HTML under `out/` so the user can hover and zoom in any browser. A static PNG via Kaleido needs the
-optional `kaleido` package (`uv sync --extra export`) and a local Chrome or Chromium: detect both, write the PNG when
-available, otherwise say plainly why it was skipped and keep the HTML. The bundled helper builds and checks a chart from
-a CSV, or exports any figure saved with `fig.write_json(...)`:
+For any single bar, line, histogram or scatter chart drawn from a CSV, run the bundled helper before writing any
+Plotly code. It prints the backing table, the reconciliation and the extremes, sorts categories, starts bars at zero,
+writes standalone HTML under `out/`, and writes a PNG only when Kaleido (`uv sync --extra export`) and a local Chrome
+or Chromium are both found, otherwise saying why it kept only the HTML:
 
 ```bash
 uv run python <base_dir>/scripts/plotly_chart.py --check-env   # plotly, kaleido and Chrome availability
@@ -75,25 +75,24 @@ uv run python <base_dir>/scripts/plotly_chart.py data/transactions.csv \
   --chart bar --x Category --y Amount --agg sum \
   --title "Revenue by Category" --x-label "Revenue (currency)" \
   --out-html out/revenue_by_category.html --out-png out/revenue_by_category.png
-uv run python <base_dir>/scripts/plotly_chart.py --fig-json out/custom_fig.json \
-  --out-html out/custom_fig.html --out-png out/custom_fig.png
 ```
 
-Custom Plotly code follows the same rules:
+`--chart` is `bar`, `line`, `hist` or `scatter`; `--y-product Quantity UnitPrice` builds the measure,
+`--group-by "Order ID"` aggregates to one row per entity before a histogram or scatter, `--time-freq MS` resamples a
+line, and `--keep-order` keeps a natural order. Write Plotly code yourself only when the helper cannot express the
+chart (a table computed in a notebook, several traces, facets, annotations), under the same rules, then export it
+through the helper so the PNG rule holds:
 
 ```python
-import plotly.express as px
-
 fig = px.bar(table.sort_values("Amount"), x="Amount", y="Category", orientation="h",
              title="Revenue by Category (all periods)", labels={"Amount": "Revenue (currency)", "Category": ""})
 fig.update_xaxes(rangemode="tozero")
-fig.update_layout(template="plotly_white", margin=dict(l=20, r=20, t=50, b=30))
-fig.write_html("out/revenue_by_category.html", include_plotlyjs=True)
+fig.write_json("out/custom_fig.json")  # then: plotly_chart.py --fig-json out/custom_fig.json --out-html ... --out-png ...
 ```
 
-Use `include_plotlyjs=True` for offline HTML and `"cdn"` only when viewers are online and size matters. Never write
-chart JSON to `PANCODE_BOARD_FACTS`: `pancode.board.fact/v1` defines only `dataset` and `experiment`; PanCode records a
-PNG written under `out/` by itself.
+HTML embeds plotly.js by default for offline viewing (`--include-plotlyjs cdn` only when viewers are online and size
+matters). Never write chart JSON to `PANCODE_BOARD_FACTS`: `pancode.board.fact/v1` defines only `dataset` and
+`experiment`; PanCode records a PNG written under `out/` by itself.
 
 ## 5. Check before interpreting
 
