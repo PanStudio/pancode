@@ -26,9 +26,6 @@ export const ROUTING_PIN_HINT =
 /** Card rule of a configure_pancode save outside fleet routing: the operator approves the exact diff. */
 export const PANCODE_SETTINGS_RULE_ID = "pancode-settings";
 
-/** Card rule of a configure_pancode save touching persistent fleet routing. */
-export const FLEET_ROUTING_SETTINGS_RULE_ID = "fleet-routing-settings";
-
 /** Card rule of a direct write, edit or shell mutation touching project PanCode settings or configuration. */
 export const PROJECT_SETTINGS_CONFIRM_RULE_ID = "project-settings-confirm";
 
@@ -43,7 +40,7 @@ export const HUB_CONFIRM_RULE_ID = "hub-confirm";
  */
 export const SETTINGS_CONFIRMATION_RULE_IDS: ReadonlySet<string> = new Set([
 	PANCODE_SETTINGS_RULE_ID,
-	FLEET_ROUTING_SETTINGS_RULE_ID,
+	"fleet-routing-settings",
 	PROJECT_SETTINGS_CONFIRM_RULE_ID,
 	HUB_CONFIRM_RULE_ID,
 	MCP_SKILL_APPROVAL_RULE_ID,
