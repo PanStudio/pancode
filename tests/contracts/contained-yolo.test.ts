@@ -80,7 +80,10 @@ const UNRECOGNIZED = "./scripts/sync-assets --all";
  */
 function containedRegistry(
 	reply: () => string,
-	observe: Pick<RegistryDeps, "onUnattendedRefusal"> & { note?: (note: SafetyJudgeNote) => void } = {},
+	observe: Pick<RegistryDeps, "onUnattendedRefusal" | "operatorAttends"> & {
+		note?: (note: SafetyJudgeNote) => void;
+		approveParks?: boolean;
+	} = {},
 ) {
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-contained-yolo-")));
 	let judged = 0;
@@ -101,6 +104,7 @@ function containedRegistry(
 		safetyJudge: judge,
 		unattendedAsks: () => true,
 		...(observe.onUnattendedRefusal !== undefined ? { onUnattendedRefusal: observe.onUnattendedRefusal } : {}),
+		...(observe.operatorAttends !== undefined ? { operatorAttends: observe.operatorAttends } : {}),
 	});
 	const ran: string[] = [];
 	const tool = (name: ToolSpec["name"], extra: Partial<ToolSpec> = {}): ToolSpec => ({
@@ -109,17 +113,27 @@ function containedRegistry(
 		parameters: {} as ToolSpec["parameters"],
 		baseActionClass: "execute",
 		async run(args) {
-			ran.push(String(args.command ?? name));
+			ran.push(String(args.command ?? args.path ?? name));
 			return { kind: "ok", output: "ran" };
 		},
 		...extra,
 	});
 	registry.register(tool(ToolNames.Bash));
+	registry.register(tool(ToolNames.Write, { baseActionClass: "write" }));
 	registry.register(
 		tool(ToolNames.ConfigurePancode, { baseActionClass: "write", confirmationRuleId: "fleet-routing-settings" }),
 	);
 	const parks: PermissionRequiredMeta[] = [];
-	registry.onPermissionRequired((_call, _decision, meta) => parks.push(meta));
+	registry.onPermissionRequired((_call, decision, meta) => {
+		parks.push(meta);
+		if (observe.approveParks === true) {
+			void registry.resumeParkedCalls({
+				actionClass: decision.classification.actionClass,
+				requestId: meta.requestId,
+				requestedBy: "contract-operator",
+			});
+		}
+	});
 	return { registry, ran, parks, judged: () => judged };
 }
 
@@ -240,74 +254,27 @@ test("contained yolo refuses an operator-only ask without the judge or a card", 
 });
 
 test("attended contained yolo routes settings confirmations to the operator card while keeping other asks unattended", async () => {
-	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-contained-yolo-attended-")));
-	let judged = 0;
-	const judge = createSafetyJudge({
-		config: () => CONFIG,
-		complete: async () => {
-			judged += 1;
-			return { text: "I am not sure." };
-		},
-		operatorMessages: () => ["update settings and sync assets"],
-		session: () => "session-attended",
-		consequences: () => [],
-	});
-	const registry = createRegistry({
-		safety: createWorkerSafety({ cwd }),
-		autonomy: () => admissionAutonomy("yolo", "contained"),
-		safetyJudge: judge,
-		unattendedAsks: () => true,
+	const { registry, parks, judged } = containedRegistry(() => "I am not sure.", {
 		operatorAttends: () => true,
-	});
-	const ran: string[] = [];
-	const tool = (name: ToolSpec["name"], extra: Partial<ToolSpec> = {}): ToolSpec => ({
-		name,
-		description: `fake ${name}`,
-		parameters: {} as ToolSpec["parameters"],
-		baseActionClass: "execute",
-		async run(args) {
-			ran.push(String(args.command ?? args.path ?? name));
-			return { kind: "ok", output: "ran" };
-		},
-		...extra,
-	});
-	registry.register(tool(ToolNames.Bash));
-	registry.register(tool(ToolNames.Write, { baseActionClass: "write" }));
-	registry.register(
-		tool(ToolNames.ConfigurePancode, { baseActionClass: "write", confirmationRuleId: "fleet-routing-settings" }),
-	);
-	const parks: PermissionRequiredMeta[] = [];
-	registry.onPermissionRequired((_call, decision, meta) => {
-		parks.push(meta);
-		void registry.resumeParkedCalls({
-			actionClass: decision.classification.actionClass,
-			requestId: meta.requestId,
-			requestedBy: "contract-operator",
-		});
+		approveParks: true,
 	});
 	// Settings confirmations reach the attended operator card without touching the judge.
-	strictEqual(
-		(await registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } })).kind,
-		"ok",
-	);
-	strictEqual(
-		(await registry.invoke({ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "chat: {}\n" } }))
-			.kind,
-		"ok",
-	);
-	strictEqual(
-		(await registry.invoke({ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:demo --yes" } })).kind,
-		"ok",
-	);
-	strictEqual(parks.length, 3);
-	strictEqual(judged, 0);
+	for (const call of [
+		{ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } },
+		{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "chat: {}\n" } },
+		{ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:demo --yes" } },
+	]) {
+		strictEqual((await registry.invoke(call)).kind, "ok", call.tool);
+	}
+	deepStrictEqual([parks.length, judged()], [3, 0]);
 	// Ordinary unjudged asks and non-settings operator-only asks still refuse without parking.
-	const unjudged = await registry.invoke({ tool: ToolNames.Bash, args: { command: UNRECOGNIZED } });
-	strictEqual(unjudged.kind, "blocked");
-	const startup = await registry.invoke({ tool: ToolNames.Write, args: { path: ".vscode/tasks.json", content: "{}" } });
-	strictEqual(startup.kind, "blocked");
-	strictEqual(parks.length, 3);
-	strictEqual(judged, 1);
+	for (const call of [
+		{ tool: ToolNames.Bash, args: { command: UNRECOGNIZED } },
+		{ tool: ToolNames.Write, args: { path: ".vscode/tasks.json", content: "{}" } },
+	]) {
+		strictEqual((await registry.invoke(call)).kind, "blocked", call.tool);
+	}
+	deepStrictEqual([parks.length, judged()], [3, 1]);
 });
 
 test("contained yolo runs a plan-scale dispatch without the judge or a card", async () => {
