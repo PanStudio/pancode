@@ -21,11 +21,16 @@ load from the first start. Then ask PanCode to start an analysis project here.
 The pack's `analysis-project` skill copies a pinned
 [uv](https://docs.astral.sh/uv/) project into the folder (`pyproject.toml`,
 `uv.lock` and `.python-version` with pandas, scikit-learn, statsmodels,
-matplotlib, openpyxl and Jupyter), a `PANCODE.md` with the working rule and an
-empty `data/`. It runs `uv sync` only when you say so; that installs the pinned
-Python and syncs `.venv`, so it needs the network and `uv` on `PATH`. The skill
+matplotlib, Plotly, Streamlit, openpyxl and Jupyter), a `PANCODE.md` with the
+working rule and an empty `data/`. It runs `uv sync` only when you say so;
+that installs the pinned Python and syncs `.venv`, so it needs the network and
+`uv` on `PATH`. The skill
 writes no PanCode settings: it proposes any through `configure_pancode`, which
-shows you the change to approve.
+shows you the change to approve. Ask whether the folder is ready, and the same
+skill runs a read-only check of uv, the pinned Python, `.venv`, Jupyter, `uvx`
+and pypi.org, with the fix for each. The pack declares the `pypi` egress
+preset; a project-scope install never changes user settings, so it prints the
+preset and how to grant it, and a user-scope install asks on its install card.
 
 Put your data files in `data/` and ask. The project handbook asks PanCode to
 work in five steps for every analytical question: the prompt, the code, the
@@ -34,21 +39,28 @@ runs through `uv run`, so the model uses the project's pinned packages.
 
 ## What the pack adds
 
-- **Skills.** Thirteen skills cover starting an analysis project, grain
-  checks, descriptive pandas, honest charts, Tableau reconciliation and calculations, baselines for machine
-  learning, customer clustering, a rerunnable project notebook, time-series
-  forecasts, cohort retention, Pareto and RFM, and the choice between SQL, a
-  workbook and pandas. PanCode names a likely skill in the turn's reminder when
-  your words match its triggers, and the model can load it before working.
+- **Skills.** Nine skills cover starting and checking an analysis project
+  with its notebook, grain and messy transactions, summary tables, spreadsheet
+  work, honest charts, Streamlit dashboards, Tableau, modelling (baselines,
+  clusters, forecasts) and customer analytics (cohorts, Pareto, RFM). PanCode
+  names a likely skill in the turn's reminder when your words match its
+  triggers, and the model can load it before working.
+- **The data tool first.** Before writing Python, the skills ask PanCode's
+  [`data` tool](tool-usage.md#data-inspect-structured-files-through-the-gateway)
+  for a `stats` profile of each column, exact counts of rows that match a
+  `where` condition, and `group_by` totals with the grand total they must add
+  up to. pandas is for joins, models, charts and apps.
 - **SQL and workbooks.** The `duckdb` MCP server runs SQL over local CSV and
   Parquet files in an in-memory database, and the `excel` server reads and
   writes `.xlsx` workbooks inside the project. Their read tools run without a
   question; tools that write or run a query ask first, as any action does at
   the `default` autonomy level.
 - **Agents.** `data-analyst` runs a whole analysis as a worker,
-  `chart-reviewer` checks a saved figure against its table, and `data-quality`
-  audits grain, nulls, duplicates, dates and join keys. The two reviewers are
-  read-only. See them with `pancode agents`.
+  `dashboard-builder` builds charts and Streamlit dashboards and checks every
+  KPI before shipping, `dashboard-reviewer` checks saved charts and dashboards
+  against their numbers, and `data-quality` audits grain, nulls, duplicates,
+  dates and join keys with exact counts. The two reviewers are read-only. See
+  them with `pancode agents`.
 
 To reply in a language other than the one you write in, set
 [`chat.replyLanguage`](configuration-and-connections.md#chat) to a BCP 47
@@ -92,10 +104,10 @@ the folder PanCode names in `PANCODE_BOARD_FACTS` for the commands its session
 runs, kept per project in PanCode's state directory and never in the project
 ([Board fact files](../architecture/board-views.md#board-fact-files)).
 In the data-analytics pack, `grain_report.py` writes a dataset fact (rows,
-columns, the grain it tested and how many keys repeat), and the `ml-baseline`
-skill ends each evaluation by writing an experiment fact (model, target,
-features, split, metric, baseline and leakage notes); a rerun replaces its
-fact. The `PANCODE.md` the `analysis-project` skill copies tells the model that
+columns, the grain it tested and how many keys repeat), and the `modelling`
+skill ends each evaluation with a run record step that writes an experiment
+fact (model, target, features, split, metric, baseline and leakage notes); a
+rerun replaces its fact. The `PANCODE.md` the `analysis-project` skill copies tells the model that
 these scripts record facts there. A fact whose source or data file changed later
 reads as stale.
 
