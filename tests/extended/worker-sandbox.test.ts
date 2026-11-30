@@ -37,6 +37,9 @@ import { createModelRoute, type ModelRoute, modelRouteSurrogate } from "../../sr
 import { requestModelRouteRefresh } from "../../src/core/sandbox/egress/model-route-client.js";
 import {
 	egressGrants,
+	egressPresetForOrigin,
+	egressPresetOrigins,
+	egressRefusalHint,
 	isDeniedEgressAddress,
 	redactedUpstreamProxy,
 	upstreamProxyProblem,
@@ -857,6 +860,76 @@ test("the egress proxy checks names before any lookup, screens every answer and 
 			denyHint: "",
 		}),
 		null,
+	);
+});
+
+test("ungranted package index refusals name the preset and any declaring pack", async (t) => {
+	assert.deepEqual(egressPresetOrigins("pypi"), ["pypi.org:443", "files.pythonhosted.org:443"]);
+	assert.equal(egressPresetForOrigin({ host: "pypi.org", port: 443 }), "pypi");
+	assert.equal(egressPresetForOrigin({ host: "files.pythonhosted.org", port: 443 }), "pypi");
+	assert.equal(egressPresetForOrigin({ host: "registry.npmjs.org", port: 443 }), "npm");
+	assert.equal(egressPresetForOrigin({ host: "nope.test", port: 443 }), null);
+
+	assert.equal(
+		egressRefusalHint([{ host: "pypi.org", port: 443 }], "add it to safety.egress.main.presets"),
+		'preset "pypi" grants it; add it to safety.egress.main.presets',
+	);
+	assert.equal(
+		egressRefusalHint([{ host: "files.pythonhosted.org", port: 443 }], "grant in safety.egress.main.presets", {
+			pypi: ["plugin:data-analytics"],
+		}),
+		'preset "pypi" (declared by plugin:data-analytics) grants it; grant in safety.egress.main.presets',
+	);
+	assert.equal(
+		egressRefusalHint(
+			[
+				{ host: "pypi.org", port: 443 },
+				{ host: "registry.npmjs.org", port: 443 },
+			],
+			"",
+		),
+		'presets "pypi", "npm" grant them',
+	);
+
+	const { proxy, port } = await servedEgressProxy({
+		grants: egressGrants([], []),
+		denyHint: "grant in safety.egress.main.presets",
+		presetPacks: { pypi: ["plugin:data-analytics"] },
+		lookup: async () => [],
+	});
+	t.after(() => proxy.close());
+	const connectReply = await new Promise<string>((resolve, reject) => {
+		const socket = connect(port, "127.0.0.1", () =>
+			socket.write("CONNECT pypi.org:443 HTTP/1.1\r\nHost: pypi.org:443\r\n\r\n"),
+		);
+		const chunks: Buffer[] = [];
+		socket.on("data", (chunk) => chunks.push(chunk));
+		socket.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+		socket.on("error", reject);
+	});
+	assert.match(connectReply, /^HTTP\/1\.1 403 /u);
+	assert.match(connectReply, /preset "pypi" \(declared by plugin:data-analytics\) grants it/u);
+
+	const note = egressResultNote({
+		receipts: [
+			{ host: "pypi.org", port: 443, decision: "denied", reason: EGRESS_UNGRANTED, code: "ungranted", count: 1 },
+			{
+				host: "files.pythonhosted.org",
+				port: 443,
+				decision: "denied",
+				reason: EGRESS_UNGRANTED,
+				code: "ungranted",
+				count: 1,
+			},
+		],
+		listeningPorts: [],
+		setupFailed: false,
+		denyHint: "grant in safety.egress.main.presets",
+		presetPacks: { pypi: ["plugin:data-analytics"] },
+	});
+	assert.match(
+		note ?? "",
+		/refused pypi\.org:443, files\.pythonhosted\.org:443 \(not in this shell's egress grants; preset "pypi" \(declared by plugin:data-analytics\) grants it; grant in safety\.egress\.main\.presets\)/u,
 	);
 });
 
