@@ -38,7 +38,7 @@ export function invokesPancodeSkillMutation(command: string, excludeHub = false)
 			// when it is the first flag left in the root dispatcher's argv.
 			if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
 			rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
-			args = args.slice(flag === "--skill" || flag === "--api-key" ? 2 : 1);
+			args = args.slice(ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
 		}
 		if (rootHelp) continue;
 		// `pancode dev archive` dispatches to `pancode archive`.
@@ -70,19 +70,25 @@ function resourceCliMutatesSkills(
 			? ["--name", "--category", "--scenario", "--workspace", "--timeout"]
 			: resource === "archive"
 				? ["--out"]
-				: ["--kind", "--from"];
+				: resource === "extensions"
+					? ["--kind", "--from", "--model", "--session-tokens"]
+					: ["--kind", "--from"];
 	let verb: string | undefined;
 	let confirmed = false;
 	let dryRun = false;
+	let assignsExtensionService = false;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		if (arg === undefined) continue;
+		if (resource === "extensions" && (arg === "--model" || arg.startsWith("--model=") || arg === "--clear")) {
+			assignsExtensionService = true;
+		}
 		if (valueOptions.includes(arg)) {
 			index += 1;
 			continue;
 		}
 		if (arg === "--help" || arg === "-h") return false;
-		if (arg === "--yes") confirmed = true;
+		if (arg === "--yes" || arg === "-y") confirmed = true;
 		if (arg === "--dry-run") dryRun = true;
 		if (!arg.startsWith("-")) verb ??= arg;
 	}
@@ -92,6 +98,7 @@ function resourceCliMutatesSkills(
 	if (resource === "archive") return confirmable && verb === "import" && !dryRun;
 	if (resource === "plugins" || resource === "extensions") {
 		if (["install", "update", "remove", "enable", "disable", "pin"].includes(verb ?? "")) return true;
+		if (resource === "extensions" && verb === "services" && assignsExtensionService) return true;
 		// Both authoring verbs run package code (startup registration, `*.test.ts`),
 		// so they need the operator the way an install does.
 		return resource === "extensions" && confirmable && (verb === "test" || verb === "validate");
@@ -102,6 +109,19 @@ function resourceCliMutatesSkills(
 	if (dryRun && HUB_DRY_RUN_VERBS.includes(verb ?? "")) return false;
 	return HUB_MUTATION_VERBS.includes(verb ?? "");
 }
+
+const ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"--skill",
+	"--api-key",
+	"--autonomy",
+	"--allow-tools",
+	"--delegate-tools",
+	"--deny-tools",
+	"--session-file",
+	"--max-context-tokens",
+	"--connection",
+	"--model",
+]);
 
 /** The hub verbs that implement --dry-run (src/cli/hub.ts, src/cli/hub-import.ts). */
 const HUB_DRY_RUN_VERBS = ["install", "import", "update", "enable", "disable", "remove", "package"];

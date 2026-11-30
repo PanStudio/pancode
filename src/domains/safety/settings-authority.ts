@@ -52,43 +52,123 @@ function isLauncher(token: ShellToken): boolean {
 	return (token.substitutions ?? []).some((script) => /\bpancode\b/u.test(script));
 }
 
-function positional(args: ReadonlyArray<string>): string[] {
-	return args.filter((arg) => !arg.startsWith("-"));
+const GLOBAL_VALUE_FLAGS = new Set([
+	"--api-key",
+	"--skill",
+	"--autonomy",
+	"--allow-tools",
+	"--delegate-tools",
+	"--deny-tools",
+	"--session-file",
+	"--max-context-tokens",
+	"--connection",
+	"--model",
+]);
+
+function stripLeadingGlobalFlags(args: ReadonlyArray<string>): ReadonlyArray<string> {
+	let index = 0;
+	while (index < args.length) {
+		const arg = args[index];
+		if (arg === undefined || !arg.startsWith("-")) break;
+		if (arg === "--") return args.slice(index + 1);
+		index += GLOBAL_VALUE_FLAGS.has(arg) ? 2 : 1;
+	}
+	return args.slice(index);
 }
 
-/** True when the words after the launcher change settings, credentials, trust or PanCode's own state. */
-function mutatesSettings(args: ReadonlyArray<string>): boolean {
-	if (args.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return true;
-	if (args.some((arg) => HELP.has(arg))) return false;
-	const words = positional(args);
+function positional(args: ReadonlyArray<string>, valueFlags: ReadonlySet<string> = new Set()): string[] {
+	const words: string[] = [];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueFlags.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) words.push(arg);
+	}
+	return words;
+}
+
+function targetsProjectScope(args: ReadonlyArray<string>): boolean {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === "--project" || arg === "--scope=project") return true;
+		if (arg === "--scope" && args[index + 1] === "project") return true;
+	}
+	return false;
+}
+
+function hasConfirmFlag(args: ReadonlyArray<string>): boolean {
+	return args.includes("--yes") || args.includes("-y");
+}
+
+const CONFIG_VALUE_FLAGS = new Set(["--scope", "--hash"]);
+
+/**
+ * Whether the words after the launcher change settings, credentials, trust or
+ * PanCode's own state, and whether that write targets the user home or the
+ * workspace `.pancode/` tree (which relocating `PANCODE_*` does not isolate).
+ */
+function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "project" {
+	if (args.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return "home";
+	if (args.some((arg) => HELP.has(arg))) return "none";
+	const subArgs = stripLeadingGlobalFlags(args);
+	const words = positional(subArgs);
 	const [command, sub, third] = words;
 	switch (command) {
 		case "configure": {
 			// Bare `configure` is the setup wizard; only the listing forms read.
-			const rest = args.slice(args.indexOf(command) + 1);
-			return rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg));
+			const rest = subArgs.slice(subArgs.indexOf(command) + 1);
+			return rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg)) ? "home" : "none";
 		}
 		case "connections":
-			if (sub === "profile") return third !== undefined && third !== "list" && third !== "bindings";
-			return sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub);
+			if (sub === "profile") return third !== undefined && third !== "list" && third !== "bindings" ? "home" : "none";
+			return sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub) ? "home" : "none";
 		case "auth":
-			return sub === "login" || sub === "logout";
-		case "config":
-			// `config set` and `config unset` save settings.yaml as `configure` does; a `--scope` value may come first.
-			return sub === "trust" || words.slice(1).some((word) => word === "set" || word === "unset");
+			return sub === "login" || sub === "logout" ? "home" : "none";
+		case "config": {
+			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb.
+			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
+			if (verb !== "trust" && verb !== "set" && verb !== "unset") return "none";
+			return targetsProjectScope(subArgs) ? "project" : "home";
+		}
 		case "mcp":
-			return sub !== undefined && ["trust", "untrust", "add", "remove", "login", "logout"].includes(sub);
+			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";
+			return targetsProjectScope(subArgs) ? "project" : "home";
 		case "systemone":
-			return sub === "use" || sub === "off";
-		case "semantic":
-			return sub === "configure";
+			if (sub !== "use" && sub !== "off") return "none";
+			return targetsProjectScope(subArgs) ? "project" : "home";
+		case "semantic": {
+			const mutates =
+				sub === "configure" || sub === "qualify" || (sub === "inbox" && (third === "add" || third === "remove"));
+			if (!mutates) return "none";
+			return targetsProjectScope(subArgs) ? "project" : "home";
+		}
 		case "telemetry":
-			return sub === "consent" && !(args.includes("--list") && !args.includes("--revoke"));
+			return sub === "consent" && !(subArgs.includes("--list") && !subArgs.includes("--revoke")) ? "home" : "none";
+		case "interop":
+			// `adopt` without `--yes`/`-y` only prints the plan on non-TTY; `--dry-run` writes nothing.
+			if (sub !== "adopt" || subArgs.includes("--dry-run") || !hasConfirmFlag(subArgs)) return "none";
+			return subArgs.includes("--user") ? "home" : "project";
+		case "fleet":
+			if (sub !== "nodes") return "none";
+			if (third === "test") return subArgs.includes("--record") ? "home" : "none";
+			return third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third) ? "home" : "none";
+		case "verifiers":
+			return sub !== undefined && ["author", "add", "edit", "rename", "remove"].includes(sub) && hasConfirmFlag(subArgs)
+				? "project"
+				: "none";
+		case "doctor":
+			return subArgs.includes("--fix") ? "project" : "none";
+		case "programs":
+			return sub === "install" || sub === "remove" || sub === "reset-profile" ? "home" : "none";
 		case "reset":
 		case "uninstall":
-			return !args.includes("--dry-run");
+		case "upgrade":
+			return !subArgs.includes("--dry-run") ? "home" : "none";
 		default:
-			return false;
+			return "none";
 	}
 }
 
@@ -177,10 +257,14 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 		let segment: ShellToken[] = [];
 		const check = (): boolean => {
 			const index = segment.findIndex(isLauncher);
+			const mutationScope =
+				index >= 0
+					? settingsMutationScope(segment.slice(index + 1).map((token) => token.value.replace(/^['"]|['"]$/gu, "")))
+					: "none";
 			const hit =
-				index >= 0 &&
-				mutatesSettings(segment.slice(index + 1).map((token) => token.value.replace(/^['"]|['"]$/gu, ""))) &&
+				mutationScope !== "none" &&
 				!(
+					mutationScope === "home" &&
 					homes !== null &&
 					script === command &&
 					singleCommand(command) &&
