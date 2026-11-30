@@ -326,7 +326,7 @@ function validateMetadataField(
 	if (options.required && trimmed.length === 0) return `${field} must be a non-empty string`;
 	if (trimmed.length > options.maxLength) return `${field} exceeds ${options.maxLength} characters`;
 	if (hasControlChars(value)) return `${field} contains control characters`;
-	if (field !== "pancodeVersion" && stringHasSecretShape(value)) return `${field} contains a secret-shaped token`;
+	if (stringHasSecretShape(value)) return `${field} contains a secret-shaped token`;
 	return null;
 }
 

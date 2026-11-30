@@ -484,6 +484,16 @@ test("config import rejects every disallowed key, path, secret and schema error 
 			expected: /secret-shaped/u,
 		},
 		{
+			label: "secret-shaped pancodeVersion",
+			doc: {
+				name: "bad",
+				description: "ok",
+				pancodeVersion: "ghp_1234567890abcdefghij1234567890",
+				settings: { chat: { thinkingLevel: "high" } },
+			},
+			expected: /secret-shaped/u,
+		},
+		{
 			label: "secret-shaped leaf value",
 			doc: {
 				name: "bad",

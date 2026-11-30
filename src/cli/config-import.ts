@@ -51,18 +51,14 @@ function describeError(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-function resolveImportSource(
-	target: string,
-	cwd: string,
-): { file: string; label: string; kind: "preset" | "file" } | { notFound: string } {
+function resolveImportSource(target: string, cwd: string): { label: string; rawText: string } | { notFound: string } {
 	const bundled = resolveBundledPresetPath(target);
 	if (bundled !== null) {
-		return { file: bundled, label: `preset:${target}`, kind: "preset" };
+		return { label: `preset:${target}`, rawText: readFileSync(bundled, "utf8") };
 	}
 	const file = resolve(cwd, target);
 	try {
-		readFileSync(file, "utf8");
-		return { file, label: file, kind: "file" };
+		return { label: file, rawText: readFileSync(file, "utf8") };
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			return {
@@ -96,18 +92,16 @@ export async function runConfigImportCommand(
 	const target = parsed.positional[0] as string;
 	const json = parsed.flags.json === true;
 
-	let source: { file: string; label: string; kind: "preset" | "file" };
-	let rawText: string;
+	let source: { label: string; rawText: string };
 	try {
 		const resolved = resolveImportSource(target, cwd);
 		if ("notFound" in resolved) return fail("not_found", resolved.notFound, EXIT_CODES.failed);
 		source = resolved;
-		rawText = readFileSync(source.file, "utf8");
 	} catch (error) {
 		return fail("io", describeError(error), EXIT_CODES.failed);
 	}
 
-	const checked = parsePortableSettingsExport(rawText);
+	const checked = parsePortableSettingsExport(source.rawText);
 	if (!checked.ok) {
 		return fail("usage", `invalid portable settings export: ${checked.errors.join("; ")}`, EXIT_CODES.notStarted);
 	}
