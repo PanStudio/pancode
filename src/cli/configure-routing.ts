@@ -25,11 +25,10 @@ function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null,
 			fleet?: Record<string, unknown> & { default?: Record<string, unknown> };
 			context?: Record<string, unknown> & { memory?: Record<string, unknown> };
 		};
-		if (role === "chat") document.chat = { ...document.chat, connection: connection, model };
+		if (role === "chat") document.chat = { ...document.chat, connection, model };
 		else if (role === "fleet")
-			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection: connection, model } };
-		else
-			document.context = { ...document.context, memory: { ...document.context?.memory, connection: connection, model } };
+			document.fleet = { ...document.fleet, default: { ...document.fleet?.default, connection, model } };
+		else document.context = { ...document.context, memory: { ...document.context?.memory, connection, model } };
 		const validation = validateSettings(document);
 		if (validation.issues.length) throw new SettingsValidationError(validation.issues);
 		return document;
@@ -38,33 +37,30 @@ function saveRoute(role: "chat" | "fleet" | "memory", connection: string | null,
 
 export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fleet" | "memory"): Promise<void> {
 	const settings = readSettings();
+	const registry = getRuntimeRegistry();
 	const connections = settings.connections.filter((connection) => {
-		const runtime = getRuntimeRegistry().get(connection.runtime);
+		const runtime = registry.get(connection.runtime);
 		return role === "fleet" || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
 	});
 	if (connections.length === 0 && role !== "memory") {
 		io.warn("No eligible connections yet. Open Connections and add one first.");
 		return;
 	}
-	const currentConnection =
-		role === "chat"
-			? settings.chat.connection
-			: role === "fleet"
-				? settings.fleet.default.connection
-				: settings.context.memory.connection;
+	const currentRoute =
+		role === "chat" ? settings.chat : role === "fleet" ? settings.fleet.default : settings.context.memory;
 	const label = role === "chat" ? "Chat" : role === "fleet" ? "Fleet" : "Proactive memory";
 	const connectionOptions = connections.map((connection) => ({
 		connection,
-		label: `${connection.id} · ${getRuntimeRegistry().get(connection.runtime)?.displayName ?? connection.runtime} · ${
+		label: `${connection.id} · ${registry.get(connection.runtime)?.displayName ?? connection.runtime} · ${
 			connection.defaultModel ?? "no default model"
 		}`,
 	}));
 	const connectionChoices = connectionOptions.map((option) => option.label);
 	const chatRoute = "Chat route · no memory model set";
 	const currentChoice =
-		role === "memory" && !currentConnection
+		role === "memory" && !currentRoute.connection
 			? chatRoute
-			: (connectionOptions.find((option) => option.connection.id === currentConnection)?.label ??
+			: (connectionOptions.find((option) => option.connection.id === currentRoute.connection)?.label ??
 				connectionChoices[0] ??
 				"");
 	const choice = await io.rl.choose(
@@ -84,7 +80,7 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		io.warn("Choose one of the listed connections; nothing changed.");
 		return;
 	}
-	const runtime = getRuntimeRegistry().get(connection.runtime);
+	const runtime = registry.get(connection.runtime);
 	if (!runtime) {
 		io.warn(
 			`Connection ${connection.id} cannot be routed: ${runtimeNotRegistered(connection.runtime)}; repair it in Connections first.`,
@@ -115,26 +111,20 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 		return { id, label: display && display !== id ? `${id} — ${display}` : id };
 	});
 	const choices = [...(defaultIsSelectable ? [useDefault] : []), ...modelOptions.map((option) => option.label)];
-	const currentModel =
-		role === "chat"
-			? settings.chat.model
-			: role === "fleet"
-				? settings.fleet.default.model
-				: settings.context.memory.model;
 	const initial =
-		currentModel === null || currentModel === connection.defaultModel
+		currentRoute.model === null || currentRoute.model === connection.defaultModel
 			? defaultIsSelectable
 				? useDefault
 				: (modelOptions[0]?.label ?? "")
-			: (modelOptions.find((option) => option.id === currentModel)?.label ?? choices[0] ?? "");
+			: (modelOptions.find((option) => option.id === currentRoute.model)?.label ?? choices[0] ?? "");
 	const modelChoice = await io.rl.choose(`${label} model`, choices, initial, choices.length > 8);
 	if (modelChoice === null) return;
-	const selected = modelOptions.find((option) => option.label === modelChoice);
-	const model = modelChoice === useDefault ? null : (selected?.id ?? null);
-	if (modelChoice !== useDefault && !selected) {
+	const selected = modelChoice === useDefault ? null : modelOptions.find((option) => option.label === modelChoice);
+	if (selected === undefined) {
 		io.warn("Choose a model from the listed inventory; nothing changed.");
 		return;
 	}
+	const model = selected?.id ?? null;
 	saveRoute(role, connection.id, model);
 	io.ok(`${label} set to ${connection.id}/${model ?? connection.defaultModel ?? "automatic"}`);
 }
