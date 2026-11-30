@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { realpathSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { constants, lstat, open, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { pancodeWorkspaceRoot } from "../../core/project-root.js";
@@ -26,6 +26,12 @@ const FEATURES_MAX = 256;
 const LEAKAGE_MAX = 32;
 const GRAIN_KEYS_MAX = 32;
 const FACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
+/**
+ * Sandboxed commands write this directory, so a fact file is opened without following a link and without waiting on a
+ * FIFO a command swapped in after the listing; Windows has neither flag.
+ */
+const FACT_FILE_FLAGS =
+	process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 /** File times are coarser than the ISO stamp a script writes, so a change must land this much after it to count. */
 const STALE_TOLERANCE_MS = 2000;
 
@@ -183,11 +189,31 @@ async function parseFactFile(file: string, raw: string, root: string): Promise<B
 	return null;
 }
 
+/** A fact file's text when the opened handle is a regular file of at most FACT_FILE_MAX_BYTES, else null. */
+async function readFactText(path: string): Promise<string | null> {
+	let handle: Awaited<ReturnType<typeof open>>;
+	try {
+		handle = await open(path, FACT_FILE_FLAGS);
+	} catch {
+		return null;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile() || info.size > FACT_FILE_MAX_BYTES) return null;
+		const buffer = Buffer.alloc(FACT_FILE_MAX_BYTES + 1);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		return bytesRead > FACT_FILE_MAX_BYTES ? null : buffer.toString("utf8", 0, bytesRead);
+	} finally {
+		await handle.close();
+	}
+}
+
 /**
  * The facts under `directory`, newest first, one per kind and id (the newest `at` wins), their relative paths
  * resolving against the project root `root`. Reads at most
- * FACT_FILES_MAX files of at most FACT_FILE_MAX_BYTES each; a file that is too large or does not validate is counted
- * in `ignored` and left out. A missing directory holds no facts.
+ * FACT_FILES_MAX regular files of at most FACT_FILE_MAX_BYTES each and skips links, FIFOs and other entries; a file
+ * that is too large, is swapped for something else before it opens or does not validate is counted in `ignored` and
+ * left out. A missing directory holds no facts.
  */
 export async function readBoardFacts(directory: string, root: string): Promise<BoardFactsRead> {
 	let names: string[];
@@ -200,7 +226,7 @@ export async function readBoardFacts(directory: string, root: string): Promise<B
 	for (const name of names) {
 		const path = join(directory, name);
 		try {
-			const info = await stat(path);
+			const info = await lstat(path);
 			if (info.isFile()) files.push({ path, mtimeMs: info.mtimeMs, size: info.size });
 		} catch {
 			// Removed between the listing and the stat: not a fact any more.
@@ -213,7 +239,8 @@ export async function readBoardFacts(directory: string, root: string): Promise<B
 		let fact: BoardFact | null = null;
 		if (file.size <= FACT_FILE_MAX_BYTES) {
 			try {
-				fact = await parseFactFile(file.path, await readFile(file.path, "utf8"), root);
+				const text = await readFactText(file.path);
+				fact = text === null ? null : await parseFactFile(file.path, text, root);
 			} catch {
 				fact = null;
 			}
