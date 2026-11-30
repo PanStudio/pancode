@@ -4,6 +4,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { wallClockLocal } from "../../core/format-time.js";
 import { sha256Hex } from "../../core/hash.js";
+import { pancodeWorkspaceRoot } from "../../core/project-root.js";
 import { type BoardViewSource, boardFailureDocument, plainBoardText } from "../../core/views/board-source.js";
 import {
 	BOARD_VIEW_LIMITS,
@@ -23,6 +24,8 @@ export interface BoardFactsContext {
 
 interface BoardFactsInput {
 	cwd: string;
+	/** The project root a fact's relative paths resolve against. */
+	root: string;
 	store: BoardFactsStore;
 	facts: BoardFactsRead;
 	now: number;
@@ -70,7 +73,7 @@ function ignoredNote(facts: BoardFactsRead): BoardSection[] {
 	return [
 		{
 			kind: "text",
-			text: `${files} in .pancode-board/facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
+			text: `${files} in this project's board facts did not validate and ${facts.ignored === 1 ? "is" : "are"} left out.`,
 		},
 	];
 }
@@ -146,11 +149,15 @@ function chartView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	);
 }
 
-function datasetFactFor(facts: ReadonlyArray<BoardFact>, cwd: string, path: string): BoardFact | undefined {
+function datasetFactFor(
+	facts: ReadonlyArray<BoardFact>,
+	cwd: string,
+	root: string,
+	path: string,
+): BoardFact | undefined {
 	const target = resolve(cwd, path);
 	return facts.find((fact) => {
 		if (fact.kind !== "dataset" || fact.dataset.path === undefined) return false;
-		const root = resolve(fact.file, "..", "..", "..");
 		return resolve(root, fact.dataset.path) === target;
 	});
 }
@@ -224,16 +231,16 @@ function datasetDrill(dataset: BoardDataset, fact: BoardFact | undefined, input:
 
 /** Every dataset the session touched, then frames only the analysis code reported; a dataset's word opens it. */
 function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
-	const { store, facts, cwd, now } = input;
+	const { store, facts, cwd, root, now } = input;
 	const datasetFacts = facts.facts.filter((fact) => fact.kind === "dataset");
 	if (arg !== undefined) {
 		const dataset = store.datasets.find((entry) => datasetWord(entry) === arg);
 		if (dataset === undefined) return boardFailureDocument("Data", `no dataset ${arg} in this session`);
-		return datasetDrill(dataset, datasetFactFor(datasetFacts, cwd, dataset.path), input);
+		return datasetDrill(dataset, datasetFactFor(datasetFacts, cwd, root, dataset.path), input);
 	}
 	const matched = new Set<BoardFact>();
 	const rows: BoardStatusRow[] = store.datasets.map((dataset) => {
-		const fact = datasetFactFor(datasetFacts, cwd, dataset.path);
+		const fact = datasetFactFor(datasetFacts, cwd, root, dataset.path);
 		if (fact !== undefined) matched.add(fact);
 		const broken = fact?.kind === "dataset" && fact.dataset.grain?.holds === false;
 		return {
@@ -396,10 +403,12 @@ function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument
 
 async function loadInput(context: BoardFactsContext): Promise<BoardFactsInput> {
 	const file = context.sessionId === null ? null : boardFactsFile(context.sessionId);
+	const root = pancodeWorkspaceRoot(context.cwd);
 	return {
 		cwd: context.cwd,
+		root,
 		store: file === null ? emptyBoardFacts() : readBoardFactsStore(file),
-		facts: await readBoardFacts(factsDirectory(context.cwd)),
+		facts: await readBoardFacts(factsDirectory(context.cwd), root),
 		now: Date.now(),
 	};
 }

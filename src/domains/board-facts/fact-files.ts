@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { pancodeWorkspaceRoot, projectLookupDirs } from "../../core/project-root.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
+import { join, resolve } from "node:path";
+import { sha256Hex } from "../../core/hash.js";
+import { pancodeWorkspaceRoot } from "../../core/project-root.js";
 import { isRecord } from "../../core/type-guards.js";
+import { pancodeStatePath } from "../../core/xdg.js";
 import {
 	BOARD_FACT_SCHEMA,
 	type BoardFact,
@@ -29,41 +30,19 @@ const FACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
 const STALE_TOLERANCE_MS = 2000;
 
 /**
- * The folder analysis code writes facts into. Not under `.pancode/`, which the main sandbox binds read-only, so a
- * script a sandboxed command runs can still write its facts.
- */
-const FACTS_FOLDER = ".pancode-board";
-
-function isDirectory(path: string): boolean {
-	try {
-		return statSync(path).isDirectory();
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Where analysis code writes its facts for the session at `cwd`: `.pancode-board/facts/` under the nearest project
- * folder that already holds `.pancode-board/`, else under the project root.
+ * Where analysis code writes the facts of the project at `cwd`: a folder in PanCode's state directory keyed by the
+ * project root's real path, so a project's facts outlive its sessions and never land in the project. Tool commands
+ * get it as `PANCODE_BOARD_FACTS`.
  */
 export function factsDirectory(cwd: string): string {
-	const held = projectLookupDirs(cwd).find((dir) => isDirectory(join(dir, FACTS_FOLDER)));
-	return join(held ?? pancodeWorkspaceRoot(cwd), FACTS_FOLDER, "facts");
-}
-
-/**
- * Keeps `.pancode-board/` out of Git with a `.gitignore` of its own holding `*`, written once when the folder exists
- * and has none, so the project's own `.gitignore` is never touched. A failure leaves the files visible to Git only.
- */
-export function ensureFactsIgnore(directory: string): void {
-	const folder = dirname(directory);
-	const ignore = join(folder, ".gitignore");
+	const root = pancodeWorkspaceRoot(cwd);
+	let real = root;
 	try {
-		if (!isDirectory(folder) || existsSync(ignore)) return;
-		safeResourceWrite(ignore, "*\n");
+		real = realpathSync(root);
 	} catch {
-		// Hygiene only: the facts stay readable either way.
+		// A root that cannot be resolved keys by its resolved path, as the session store does.
 	}
+	return join(pancodeStatePath(), "board", "projects", sha256Hex(real).slice(0, 32), "facts");
 }
 
 function text(value: unknown): string | null {
@@ -173,11 +152,8 @@ async function changedAfter(path: string, at: number): Promise<boolean> {
 	}
 }
 
-/**
- * One fact file's record, or null when it does not validate. Paths inside it resolve against the folder holding
- * `.pancode-board/`, the project root the scripts that write facts resolve.
- */
-async function parseFactFile(file: string, raw: string): Promise<BoardFact | null> {
+/** One fact file's record, or null when it does not validate. Relative paths inside it resolve against `root`. */
+async function parseFactFile(file: string, raw: string, root: string): Promise<BoardFact | null> {
 	let value: unknown;
 	try {
 		value = JSON.parse(raw);
@@ -191,7 +167,6 @@ async function parseFactFile(file: string, raw: string): Promise<BoardFact | nul
 	if (id === null || at === null || !Number.isFinite(atMs)) return null;
 	const source = value.source === undefined ? undefined : text(value.source);
 	if (source === null) return null;
-	const root = dirname(dirname(dirname(file)));
 	const sourceStale = source !== undefined && (await changedAfter(resolve(root, source), atMs));
 	const base = { id, at, file, ...(source !== undefined ? { source } : {}) };
 	if (value.kind === "dataset") {
@@ -209,11 +184,12 @@ async function parseFactFile(file: string, raw: string): Promise<BoardFact | nul
 }
 
 /**
- * The facts under `directory`, newest first, one per kind and id (the newest `at` wins). Reads at most
+ * The facts under `directory`, newest first, one per kind and id (the newest `at` wins), their relative paths
+ * resolving against the project root `root`. Reads at most
  * FACT_FILES_MAX files of at most FACT_FILE_MAX_BYTES each; a file that is too large or does not validate is counted
  * in `ignored` and left out. A missing directory holds no facts.
  */
-export async function readBoardFacts(directory: string): Promise<BoardFactsRead> {
+export async function readBoardFacts(directory: string, root: string): Promise<BoardFactsRead> {
 	let names: string[];
 	try {
 		names = (await readdir(directory)).filter((name) => name.endsWith(".json"));
@@ -237,7 +213,7 @@ export async function readBoardFacts(directory: string): Promise<BoardFactsRead>
 		let fact: BoardFact | null = null;
 		if (file.size <= FACT_FILE_MAX_BYTES) {
 			try {
-				fact = await parseFactFile(file.path, await readFile(file.path, "utf8"));
+				fact = await parseFactFile(file.path, await readFile(file.path, "utf8"), root);
 			} catch {
 				fact = null;
 			}

@@ -7,9 +7,10 @@ import type { PancodeSettings } from "../../core/config.js";
 import { interfaceGuidanceEnabled } from "../../core/defaults.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { getTerminationCoordinator } from "../../core/termination.js";
+import { setToolEnvBoardFacts } from "../../core/tool-env-controls.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
-import { createBoardFactsRegistration } from "../../domains/board-facts/index.js";
+import { createBoardFactsRegistration, factsDirectory } from "../../domains/board-facts/index.js";
 import {
 	createClaimCaptureRegistration,
 	createClaimsDeliveryRegistrations,
@@ -305,6 +306,8 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 			onStored: (sessionId) => bus.publish("board.facts_stored", { sessionId }),
 		}),
 	);
+	// Analysis scripts the session runs write the project's fact files where PANCODE_BOARD_FACTS points; workers get none.
+	setToolEnvBoardFacts(() => factsDirectory(process.cwd()));
 	// `run --verify` checks the last finish decision credited to the agent's own run after its last edit.
 	const runVerifyChecks = options.headless?.verify?.checks ?? [];
 	let creditedRunChecks: ReadonlySet<string> = new Set();

@@ -57,7 +57,7 @@ Every model must beat a simple baseline on held-out test data without leaking ta
 After the test metrics print, end the evaluation cell with this block so PanCode's Experiment view lists the run beside earlier ones (newest first, the best clean run per target and metric marked). Fill it from the variables the cell computed, never from typed numbers. List in `leakage` only target-leaking or post-outcome features that you kept; leave `leakage` as `[]` when every kept feature is cleanly available at decision time (note non-leakage pricing or context caveats in prose instead). A rerun with the same model, target and features replaces its row.
 
 ```python
-import hashlib, json, pathlib
+import hashlib, json, os, pathlib
 from datetime import datetime, timezone
 
 run = {
@@ -69,20 +69,14 @@ run = {
     "baseline": {"name": "mean", "value": float(baseline_mae)},
     "leakage": [],
 }
-here = pathlib.Path.cwd().resolve()
-root = next((d for test in (lambda d: (d / ".pancode-board").is_dir(), lambda d: (d / ".git").exists(),
-                            lambda d: (d / ".pancode").is_dir() or (d / "PANCODE.md").is_file(),
-                            lambda d: (d / "pyproject.toml").is_file())
-             for d in [here, *here.parents] if test(d)), here)
-key = hashlib.sha1(json.dumps([run["model"], run["target"], sorted(run["features"])]).encode()).hexdigest()[:10]
-fact = {"schema": "pancode.board.fact/v1", "kind": "experiment", "id": f"{run['model'][:40]}-{key}",
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "experiment": run}
-folder = root / ".pancode-board" / "facts"
-folder.mkdir(parents=True, exist_ok=True)
-if not (folder.parent / ".gitignore").exists():  # the folder keeps itself out of Git
-    (folder.parent / ".gitignore").write_text("*\n", encoding="utf-8")
-(folder / "experiment.tmp").write_text(json.dumps(fact), encoding="utf-8")
-(folder / "experiment.tmp").replace(folder / f"experiment-{fact['id']}.json")
+if os.environ.get("PANCODE_BOARD_FACTS"):  # set only for commands a PanCode session runs
+    key = hashlib.sha1(json.dumps([run["model"], run["target"], sorted(run["features"])]).encode()).hexdigest()[:10]
+    fact = {"schema": "pancode.board.fact/v1", "kind": "experiment", "id": f"{run['model'][:40]}-{key}",
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "experiment": run}
+    folder = pathlib.Path(os.environ["PANCODE_BOARD_FACTS"])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "experiment.tmp").write_text(json.dumps(fact), encoding="utf-8")
+    (folder / "experiment.tmp").replace(folder / f"experiment-{fact['id']}.json")
 ```
 
 Names and numbers only: the record holds no rows of the data.
