@@ -96,8 +96,10 @@ install root. On a small home quota, put the install root on a project filesyste
 the same launcher. `--dry-run` prints the plan without downloading anything. The
 full flag list is in [Installer options](installation-and-lifecycle.md).
 
-Shell startup files are edited only when you pass `--modify-path`; otherwise
-the installer prints the `export PATH=...` line to add yourself.
+Interactive installs add the launcher directory to your shell startup file by
+default; pass `--no-modify-path` (or `PANCODE_MODIFY_PATH=0`) to leave startup
+files unchanged. Non-interactive installs leave startup files unchanged unless
+you pass `--modify-path` (or `PANCODE_MODIFY_PATH=1`).
 
 ## How downloads are verified
 
