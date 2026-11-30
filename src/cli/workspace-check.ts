@@ -123,8 +123,9 @@ function displayUnderHome(dir: string, canonicalHome: string): string {
 }
 
 function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; label: string; hint: string }> {
-	const candidates: Array<{ dir: string; label: string; hint: string; rank: number }> = [];
+	const candidates: Array<{ dir: string; label: string; hint: string }> = [];
 	const seen = new Set<string>();
+	const containers: string[] = [];
 	let scanned = 0;
 
 	const inspectDir = (dir: string, depth: number): void => {
@@ -152,18 +153,17 @@ function discoverProjectFolders(canonicalHome: string): Array<{ dir: string; lab
 			const hint = projectMarkerHint(real);
 			if (hint !== null) {
 				seen.add(real);
-				candidates.push({ dir: real, label: displayUnderHome(real, canonicalHome), hint, rank: 0 });
+				candidates.push({ dir: real, label: displayUnderHome(real, canonicalHome), hint });
 				continue;
 			}
-			if (depth === 0 && COMMON_PROJECT_CONTAINERS.has(name.toLowerCase())) {
-				inspectDir(real, 1);
-			}
+			if (depth === 0 && COMMON_PROJECT_CONTAINERS.has(name.toLowerCase())) containers.push(real);
 		}
 	};
 
 	inspectDir(canonicalHome, 0);
-	candidates.sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
-	return candidates.slice(0, MAX_SUGGESTED_PROJECTS).map(({ dir, label, hint }) => ({ dir, label, hint }));
+	for (const container of containers) inspectDir(container, 1);
+	candidates.sort((a, b) => a.label.localeCompare(b.label));
+	return candidates.slice(0, MAX_SUGGESTED_PROJECTS);
 }
 
 type AfterSetupChoice =
@@ -180,7 +180,7 @@ async function promptAfterSetupWorkspace(
 	io: { select: typeof promptSelect; text: typeof promptText; chdir: (dir: string) => void },
 ): Promise<boolean> {
 	const suggested = concern === "home" ? discoverProjectFolders(canonicalHome) : [];
-	const heading = [
+	const baseHeading = [
 		"",
 		"Choose a project folder",
 		"",
@@ -193,8 +193,21 @@ async function promptAfterSetupWorkspace(
 		"Pick a project folder to open now, enter a path, or create a new folder.",
 		"",
 	];
+	let lastError: string | null = null;
+	const tryEnter = (target: string, create: boolean): boolean => {
+		try {
+			if (create) makeDirectorySync(target);
+			io.chdir(realpathSync(target));
+			return true;
+		} catch (err) {
+			lastError = `Could not open ${sanitizeCallTargetText(target)}: ${sanitizeCallTargetText(err instanceof Error ? err.message : String(err))}`;
+			return false;
+		}
+	};
 
 	for (;;) {
+		const heading = lastError ? [...baseHeading, lastError, ""] : baseHeading;
+		lastError = null;
 		const choices: Array<{ value: AfterSetupChoice; label: string; hint?: string }> = [
 			...suggested.map((item) => ({
 				value: { kind: "open", dir: item.dir } as AfterSetupChoice,
@@ -225,8 +238,8 @@ async function promptAfterSetupWorkspace(
 		if (result.kind !== "selected" || result.value.kind === "exit") return false;
 		if (result.value.kind === "stay") return true;
 		if (result.value.kind === "open") {
-			io.chdir(result.value.dir);
-			return true;
+			if (tryEnter(result.value.dir, false)) return true;
+			continue;
 		}
 
 		if (result.value.kind === "enter") {
@@ -239,12 +252,13 @@ async function promptAfterSetupWorkspace(
 					if (value.trim().length === 0) return "Enter a folder path.";
 					const resolved = expandFolderInput(value, canonical, canonicalHome);
 					if (!existsSync(resolved)) return `Folder not found: ${resolved}`;
+					let targetConcern: WorkspaceConcern;
 					try {
 						if (!statSync(resolved).isDirectory()) return `Not a folder: ${resolved}`;
+						targetConcern = workspaceConcern(realpathSync(resolved), canonicalHome);
 					} catch (err) {
 						return err instanceof Error ? err.message : String(err);
 					}
-					const targetConcern = workspaceConcern(realpathSync(resolved), canonicalHome);
 					if (targetConcern === "home") return "Choose a project folder inside home rather than home itself.";
 					if (targetConcern === "system") return "Choose a project folder rather than a system or shared folder.";
 					return null;
@@ -252,9 +266,8 @@ async function promptAfterSetupWorkspace(
 			});
 			if (entered.kind === "quit") return false;
 			if (entered.kind === "back") continue;
-			const resolved = realpathSync(expandFolderInput(entered.value, canonical, canonicalHome));
-			io.chdir(resolved);
-			return true;
+			if (tryEnter(expandFolderInput(entered.value, canonical, canonicalHome), false)) return true;
+			continue;
 		}
 
 		const created = await io.text({
@@ -281,10 +294,7 @@ async function promptAfterSetupWorkspace(
 		});
 		if (created.kind === "quit") return false;
 		if (created.kind === "back") continue;
-		const resolved = expandFolderInput(created.value, canonical, canonicalHome);
-		makeDirectorySync(resolved);
-		io.chdir(realpathSync(resolved));
-		return true;
+		if (tryEnter(expandFolderInput(created.value, canonical, canonicalHome), true)) return true;
 	}
 }
 

@@ -170,4 +170,31 @@ test("after setup from home, offers discovered projects, path entry and folder c
 	});
 	strictEqual(exited, false);
 	strictEqual(exitChdir, false);
+
+	// 5. A chdir error returns to the picker with the error message instead of crashing setup.
+	const headings: string[][] = [];
+	let attempts = 0;
+	const recovered = await confirmStartupWorkspace(fakeHome, {
+		afterSetup: true,
+		home: fakeHome,
+		canSelect: () => true,
+		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+			headings.push(typeof options.heading === "string" ? [options.heading] : [...(options.heading ?? [])]);
+			attempts += 1;
+			const choice = options.choices.find((c) =>
+				attempts === 1 ? c.label === "~/projects/alpha" : c.label === "Exit for now",
+			);
+			ok(choice);
+			return { kind: "selected", value: choice.value };
+		},
+		chdir: () => {
+			throw new Error("EACCES: permission denied");
+		},
+	});
+	strictEqual(recovered, false);
+	strictEqual(attempts, 2);
+	ok(
+		headings[1]?.some((line) => line.includes("EACCES: permission denied")),
+		JSON.stringify(headings[1]),
+	);
 });
