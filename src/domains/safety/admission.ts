@@ -477,7 +477,13 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		const reason = "call has no policy-evaluable effects";
 		return deny("no_effects", reason, syntheticBlock(reason));
 	}
-	const netAsk = capabilityDecision?.kind === "ask" ? capabilityDecision : effectDecisions.find((d) => d.kind === "ask");
+	const allDecisions = [capabilityDecision, ...effectDecisions];
+	const settingsAsk = allDecisions.find(
+		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
+			candidate?.kind === "ask" &&
+			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
+	);
+	const netAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
 	const decision = netAsk ?? primary;
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
 	const actionClass = decision.classification.actionClass;
@@ -518,9 +524,7 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// startup paths, even under escalate or yolo permits; the main session asks
 	// the operator directly on an approval card.
 	if (principal === "worker") {
-		const startupDecision = [capabilityDecision, ...effectDecisions].find(
-			(candidate) => candidate?.policy?.ruleId === STARTUP_PATH_RULE_ID,
-		);
+		const startupDecision = allDecisions.find((candidate) => candidate?.policy?.ruleId === STARTUP_PATH_RULE_ID);
 		if (startupDecision !== undefined) {
 			const reason =
 				startupDecision.kind === "ask"
@@ -534,21 +538,15 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		}
 	}
 
-	const netSettingsAsk =
-		netAsk !== undefined &&
-		isSettingsConfirmationRule(netAsk.confirmationRuleId ?? netAsk.policy?.ruleId ?? netAsk.match?.ruleId);
-	const toolSettingsConfirmation = isSettingsConfirmationRule(input.confirmationRuleId);
-	const settingsConfirmation = netSettingsAsk || toolSettingsConfirmation;
+	const settingsConfirmation = settingsAsk !== undefined || isSettingsConfirmationRule(input.confirmationRuleId);
 	// Dispatched workers and fleet sessions can never change PanCode settings or
 	// configuration, even under escalate or yolo permits.
 	if (principal === "worker" && settingsConfirmation) {
 		const reason =
-			netSettingsAsk && netAsk?.kind === "ask"
-				? netAsk.rejection.short
-				: `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
+			settingsAsk?.rejection.short ?? `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
 		const blocked: SafetyDecision =
-			netSettingsAsk && netAsk?.kind === "ask"
-				? { ...netAsk, kind: "block" }
+			settingsAsk !== undefined
+				? { ...settingsAsk, kind: "block" }
 				: {
 						kind: "block",
 						classification: decision.classification,

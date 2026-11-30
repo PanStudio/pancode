@@ -1198,6 +1198,27 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	strictEqual(atDefault(bash("git checkout -- .")).kind, "ask");
 	const destructive = atDefault(bash("git reset --hard"));
 	strictEqual(destructive.kind, "deny");
+	// Multi-effect admission prefers a settings confirmation ask over an earlier ordinary ask.
+	const multiEffect = evaluateAdmission({
+		principal: "main",
+		effects: [
+			bash("git checkout -- ."),
+			{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "" } },
+		],
+		safety,
+	});
+	strictEqual(multiEffect.kind, "ask");
+	strictEqual(multiEffect.kind === "ask" && multiEffect.decision.policy?.ruleId, "project-settings-confirm");
+	const multiWorker = evaluateAdmission({
+		principal: "worker",
+		effects: [
+			bash("git checkout -- ."),
+			{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "" } },
+		],
+		safety,
+	});
+	strictEqual(multiWorker.kind, "deny");
+	strictEqual(multiWorker.kind === "deny" && multiWorker.code, "safety_net");
 });
 
 test("a trusted safety.yaml holding only command rules stays read-only under unconfined yolo", () => {
