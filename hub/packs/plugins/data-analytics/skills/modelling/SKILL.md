@@ -1,6 +1,6 @@
 ---
 name: modelling
-description: "Supervised regression and classification, k-means customer clustering and monthly time-series forecasts on tabular data, each judged honestly: scikit-learn pipelines against Dummy and rule baselines with leakage audits and Experiment board records, scaled clusters checked by silhouette and seed stability, and ETS forecasts on a chronological holdout against seasonal naive with 95% intervals. Not for rule-based RFM, Pareto or cohort tables; use customer-analytics."
+description: "Forecasts, predicts and clusters tabular data honestly: monthly sales forecasts with ETS on a chronological holdout against seasonal naive with 95% intervals, regression and classification pipelines against Dummy and rule baselines with leakage audits and Experiment board records, and k-means customer clusters checked by silhouette and seed stability. Not for rule-based RFM, Pareto or cohort tables; use customer-analytics."
 triggers:
   - predict profit
   - regression model
