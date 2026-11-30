@@ -19,20 +19,14 @@ triggers:
 
 # Tableau calculations and reconciliation in pandas
 
-Reproduce a Tableau view or calculation in pandas from the same underlying files so both tools agree within an
-explicit tolerance, or prove the exact structural reason they differ. Every Tableau calculation runs at a stage of
-Tableau's order of operations: match its **grain**, **filters** and **Compute Using direction**. Write cleaned exports
-and reports under `out/`; treat files in `data/` as read-only.
+Reproduce a Tableau view or calculation in pandas from the same raw files so both tools agree within an explicit
+tolerance, or prove the structural reason they differ. Match **grain**, **filters** (in Tableau's order of operations)
+and **Compute Using direction**. Write outputs under `out/`; keep `data/` read-only.
 
 ## 1. Pin down the view before writing code
 
-- **Data source:** single CSV or several tables? Inspect each file with PanCode's built-in `data` tool first
-  (`op="inspect"`: rows, column types, nulls, a sample); pandas is for the reproduction itself. A Tableau **relationship** (default "noodle") keeps each table's grain;
-  a physical **join** repeats rows for every match. Confirm which one the workbook uses.
-- **Shelves and filters:** every dimension on Rows, Columns, Marks and Filters is part of the view's grain. Mirror every
-  filter (date range, Top N, context, exclude) in pandas in Tableau's order.
-- **Aggregations and dates:** SUM, AVG, COUNT, COUNTD, MIN, MAX; discrete date parts (`YEAR`, `QUARTER`, `MONTH`) vs
-  continuous dates (`DATETRUNC`); for table calculations, the sort key and Compute Using direction.
+- **Data source:** inspect each file with PanCode's built-in `data` tool (`op="inspect"`: rows, column types, nulls, sample) before writing pandas. Confirm whether a multi-table workbook uses a Tableau **relationship** ("noodle", preserves each table's grain) or a physical **join** (repeats rows per match).
+- **Shelves, filters and dates:** every dimension on Rows, Columns, Marks and Filters is part of the view's grain. Mirror every filter (date range, Top N, context, exclude) in order, plus aggregations (`SUM`, `AVG`, `COUNT`, `COUNTD`, `MIN`, `MAX`), discrete (`YEAR`, `QUARTER`, `MONTH`) vs continuous (`DATETRUNC`) dates, sort key and Compute Using direction.
 
 ## 2. Translate each expression
 
@@ -53,15 +47,13 @@ and reports under `out/`; treat files in `data/` as read-only.
 | YoY Growth | complete monthly index, then `.pct_change(12)` | A missing month shifts `pct_change(12)` to the wrong month |
 | `INDEX() / SIZE()` | `np.arange(1, len(s) + 1) / len(s)` after Tableau's sort | Ties change rank |
 
-Copy-ready multi-line recipes for every row live in `<base_dir>/references/patterns.md`. Group by the view's exact
-dimensions, apply its exact filters, and round only for the final comparison.
+Multi-line recipes live in `<base_dir>/references/patterns.md`. Round only for the final comparison.
 
 ## 3. Clean Tableau exports
 
-Transcribing fewer than about ten marks is fine. Larger exports (Tableau Public "Download > Crosstab", Desktop
-"Worksheet > Export > Crosstab to Excel", "View Data") are often UTF-16 and tab-separated with currency signs,
-thousands separators, decimal commas, `%` and Grand Total rows. Clean them with the bundled reader, not bare
-`pd.read_csv`:
+Transcribe fewer than ~10 marks directly; clean larger exports (Tableau Public "Download > Crosstab", Desktop
+"Worksheet > Export > Crosstab to Excel", "View Data", often UTF-16 tab-separated with currency signs, thousands
+separators, decimal commas, `%` and Grand Total rows) with the bundled reader, not bare `pd.read_csv`:
 
 ```bash
 uv run python <base_dir>/scripts/read_tableau_export.py export.csv --out out/tableau_view.csv
@@ -69,31 +61,22 @@ uv run python <base_dir>/scripts/read_tableau_export.py export.csv --melt Region
 uv run python <base_dir>/scripts/read_tableau_export.py export.csv --total-label "Subtotal" --out out/tableau_view.csv
 ```
 
-Read its stderr diagnostics (encoding, separator, decimal sign, dropped total rows). `--decimal ,` or `--decimal .`
-overrides detection, repeatable `--total-label` adds renamed or localized total labels beyond `Grand Total` and `Total`,
-and `--melt` unpivots wide crosstabs. If Tableau itself misreads a CSV (numbers shown as `Abc`, values scaled by 100x),
-check its Text File Properties locale against the file's decimal separator and date format (ISO `YYYY-MM-DD`).
+Check stderr diagnostics (encoding, separator, decimal sign, dropped total rows). Flags: `--decimal ,|.`, repeatable
+`--total-label` (beyond `Grand Total`, `Total`), `--melt` (unpivot wide crosstabs). If Tableau itself misreads a CSV
+(`Abc` text or 100x scaling), check Text File Properties locale against decimal separator and ISO dates (`YYYY-MM-DD`).
 
 ## 4. Diagnose Table Across vs Table Down
 
-When a Tableau percentage, running total or cohort ratio disagrees with pandas, print all three directions side by side:
+When a percentage, running total or cohort ratio disagrees, compare `table_across`, `table_down` and `table_entire`
+(`--agg`: `sum`, `countd`, `mean`, `count`; `--calc`: `pct_of_total`, `running_sum`, `lookup_first`):
 
 ```bash
 uv run python <base_dir>/scripts/check_direction.py data/orders.csv \
   --rows Category --cols Region --value Sales --agg sum --calc pct_of_total
 ```
 
-`--agg`: `sum`, `countd`, `mean`, `count`. `--calc`: `pct_of_total`, `running_sum`, `lookup_first`. Match Tableau's
-values against `table_across`, `table_down` and `table_entire` to name the direction Tableau used.
-
 ## 5. Compare and trace every difference
 
-1. Combine pandas and Tableau with an **outer** one-to-one merge on the view's display keys (`validate="one_to_one"`,
-   `indicator=True`) and report keys present on one side only first.
-2. Compare integer counts exactly (`tol = 0`); compare currency and percentages within a declared tolerance (for
-   example `0.005` for two-decimal currency, `0.01` percentage points).
-3. Trace one mismatched key back to its raw rows and name the cause: filter or Context filter order, grain (`COUNT` vs
-   `COUNTD`), fan-out join, date part vs continuous date, sort order, `min_periods`, Compute Using direction, rounding
-   or locale parsing. Never edit source data or reference values to force agreement.
-
-Done when every key matches within tolerance or the structural cause is proven on one key.
+1. Outer merge pandas and Tableau on display keys (`validate="one_to_one"`, `indicator=True`) and report one-sided keys first.
+2. Compare integer counts exactly (`tol = 0`); compare currency and percentages within a declared tolerance (e.g. `0.005` currency, `0.01` percentage points).
+3. Trace one mismatched key to raw rows and name the cause (filter/Context order, `COUNT` vs `COUNTD`, fan-out join, date part vs continuous date, sort order, `min_periods`, Compute Using direction, rounding or locale parsing). Never edit source data or reference values to force agreement.
