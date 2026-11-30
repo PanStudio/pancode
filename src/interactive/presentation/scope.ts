@@ -17,6 +17,7 @@ import type { ShellSettlement, ToolTallySnapshot } from "../footer/widgets.js";
 import type { InteractivePresentationDeps, InteractivePresentationFactories } from "../interactive-presentation.js";
 import type { PancodeEditor } from "../pancode-editor.js";
 import type { TurnSummary } from "../status/index.js";
+import type { createPresentationAutocomplete } from "./autocomplete.js";
 import type { createPresentationEditor } from "./editor.js";
 import type { createPresentationFacts } from "./facts.js";
 import type { createPresentationFooter } from "./footer.js";
@@ -61,4 +62,5 @@ export interface PresentationScope {
 	readonly factsStage: ReturnType<typeof createPresentationFacts>;
 	readonly footerStage: ReturnType<typeof createPresentationFooter>;
 	readonly editorStage: ReturnType<typeof createPresentationEditor>;
+	readonly autocompleteStage: ReturnType<typeof createPresentationAutocomplete>;
 }

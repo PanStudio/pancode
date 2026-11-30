@@ -36,6 +36,7 @@ import { skinEpoch } from "./theme/tokens.js";
 
 const DEFAULT_CONTENT_WIDTH = 96;
 const REFRESH_MS = 1_000;
+const EMPTY_RECALL_USE: Readonly<Record<string, RecallUseEntry>> = Object.freeze({});
 
 const MEMORY_OVERLAY_WIDTH = DEFAULT_CONTENT_WIDTH + 4;
 
@@ -178,6 +179,7 @@ export class MemoryOverlayView implements Component, GrowableBody {
 	private promotionInFlight = false;
 	private rows: Record<string, ListOverlayItem[]> = { lessons: [], task: [], review: [], diagnostics: [] };
 	private currentRepository: MemoryRepositoryIdentity | null = null;
+	private recallUseMemo: { ref: Readonly<Record<string, RecallUseEntry>>; key: string } | null = null;
 
 	constructor(
 		private readonly getStatus: () => TaskMemoryOperatorStatus,
@@ -321,9 +323,16 @@ export class MemoryOverlayView implements Component, GrowableBody {
 		const activeAgent = this.handlers.activeAgent?.() ?? null;
 		// The same gates memory_recall applies; the prompt narrows them to its own scopes.
 		const eligibility = { activeRepository, activeRuntime, activeAgent };
-		const recallUse = this.handlers.recallUse?.() ?? {};
+		const recallUse = this.handlers.recallUse?.() ?? EMPTY_RECALL_USE;
+		let recallKey: string;
+		if (this.recallUseMemo?.ref === recallUse) {
+			recallKey = this.recallUseMemo.key;
+		} else {
+			recallKey = recallUse === EMPTY_RECALL_USE ? "{}" : JSON.stringify(recallUse);
+			this.recallUseMemo = { ref: recallUse, key: recallKey };
+		}
 		const refusal = this.handlers.deliveryRefusal ?? (() => null);
-		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility)}|${JSON.stringify(recallUse)}`;
+		const signature = `${skinEpoch()}|${memoryViewSignature(status, records, eligibility)}|${recallKey}`;
 		if (signature !== this.signature) {
 			this.signature = signature;
 			this.currentRepository = activeRepository;

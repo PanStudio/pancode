@@ -49,7 +49,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const openRewind = createRewindOpener(deps);
 	const openMemory = createMemoryOpener(deps);
 	const { openSideQuestion, openDraft } = createOutOfTurnOpeners(deps);
-	const startFleetRun = createFleetRunStarter(deps);
+	const { startFleetRun, dispose: disposeFleetRun } = createFleetRunStarter(deps);
 
 	const openUsage = (tab?: UsageTab): void => {
 		if (deps.transitions.state !== "closed") return;
@@ -370,5 +370,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openSideQuestion,
 		openDraft,
 		startFleetRun,
+		dispose: disposeFleetRun,
 	};
 }

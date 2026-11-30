@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { tierPolicy } from "../../core/presentation-tier.js";
+import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { classifyDecisionPresentation, decisionFactsForAnswer } from "../../domains/safety/decision-presentation.js";
 import type { DecisionLedgerEntry, DecisionRecord } from "../../domains/session/entries.js";
 import { type Component, Input, matchesKey, type OverlayHandle, type TUI, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -31,6 +31,7 @@ import {
 	statusChip,
 	toneRole,
 } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail, listJump } from "./confirm-once.js";
 
 const DEFAULT_CONTENT_WIDTH = 88;
@@ -283,6 +284,7 @@ class DecisionsOverlayBody implements Component {
 	private railRoom = 0;
 	/** First board row in view, kept between frames so the window moves only when the selection leaves it. */
 	private offset = 0;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(
 		private readonly getInterviews: () => ReadonlyArray<DecisionLedgerEntry>,
@@ -301,12 +303,40 @@ class DecisionsOverlayBody implements Component {
 		const interviews = this.readInterviews();
 		const rows = selectableRows(interviews);
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
+		const now = this.options.now?.() ?? Date.now();
+		const memoKey =
+			this.correctionInput !== null
+				? null
+				: [
+						width,
+						this.rows,
+						this.railRoom,
+						skinEpoch(),
+						tierRevision(),
+						this.selectedIndex,
+						this.expandedKey ?? "",
+						this.armedSupersede ?? "",
+						this.status ? `${this.status.kind}:${this.status.text}` : "",
+						interviews.length > 0 ? Math.floor(now / 1000) : 0,
+						interviews
+							.map(
+								(interview) =>
+									`${interview.interviewId}:${interview.interviewStatus}:${interview.endedAt}:${interview.decisions
+										.map(
+											(d) =>
+												`${d.key}:${d.status}:${d.correction ?? ""}:${keptCorrections.get(decisionRowKey(interview.interviewId, d.key)) ?? ""}`,
+										)
+										.join(",")}`,
+							)
+							.join(";"),
+					].join("\0");
+		if (memoKey !== null && this.renderMemo?.key === memoKey) return this.renderMemo.lines;
 		const board = formatDecisionsOverlayBodyLines(
 			interviews,
 			this.selectedIndex,
 			this.expandedKey,
 			width,
-			this.options.now?.() ?? Date.now(),
+			now,
 			this.correctionKey,
 		);
 		const theme = pancodeTheme();
@@ -358,7 +388,9 @@ class DecisionsOverlayBody implements Component {
 				),
 			);
 		}
-		return [...this.windowBoard(board, Math.max(1, this.rows - tail.length), width), ...tail];
+		const lines = [...this.windowBoard(board, Math.max(1, this.rows - tail.length), width), ...tail];
+		this.renderMemo = memoKey !== null ? { key: memoKey, lines } : null;
+		return lines;
 	}
 
 	/** The board cut to `room` rows around the selected decision, with a position row when anything is out of view. */
@@ -444,6 +476,7 @@ class DecisionsOverlayBody implements Component {
 	}
 
 	invalidate(): void {
+		this.renderMemo = null;
 		this.correctionInput?.invalidate();
 	}
 

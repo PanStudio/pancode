@@ -202,4 +202,6 @@ export interface OverlayGeneralOpeners {
 	openDraft(request: string, count: number): void;
 	/** `/fleet run <playbook> [--var k=v ...]`: preview the plan, then dispatch on approval. */
 	startFleetRun(name: string, vars: Readonly<Record<string, string>>, options?: FleetRunStartOptions): void;
+	/** Unsubscribe listeners owned by the general openers (for example the fleet run watcher). */
+	dispose?(): void;
 }

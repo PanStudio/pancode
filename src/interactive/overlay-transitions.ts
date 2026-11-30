@@ -38,6 +38,8 @@ export interface OverlayTransitions {
 	 */
 	replaceInterrupted?(from: OverlayHandle, to: OverlayHandle | null): void;
 	close(): void;
+	/** Hide both the active overlay and any overlay paused underneath a permission prompt. */
+	dispose?(): void;
 }
 
 export function createOverlayTransitions(deps: OverlayTransitionsDeps): OverlayTransitions {
@@ -74,6 +76,16 @@ export function createOverlayTransitions(deps: OverlayTransitionsDeps): OverlayT
 			interrupted = to === null ? null : { state: interrupted.state, handle: to };
 		},
 		close,
+		dispose() {
+			const leavingHandle = handle;
+			const pausedHandle = interrupted?.handle ?? null;
+			state = "closed";
+			handle = null;
+			interrupted = null;
+			deps.stopDispatchBoardTicker();
+			leavingHandle?.hide();
+			if (pausedHandle !== null && pausedHandle !== leavingHandle) pausedHandle.hide();
+		},
 	};
 
 	function close(): void {

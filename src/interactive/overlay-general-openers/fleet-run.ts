@@ -60,7 +60,10 @@ function verifyAcceptedFleetRun(
 	return true;
 }
 
-export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): OverlayGeneralOpeners["startFleetRun"] {
+export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
+	startFleetRun: OverlayGeneralOpeners["startFleetRun"];
+	dispose: () => void;
+} {
 	/**
 	 * `/fleet run <playbook>`: compile the plan, show it, and dispatch only what the
 	 * operator accepted.
@@ -86,7 +89,7 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): OverlayG
 					...(deps.runFleet ? { run: deps.runFleet } : {}),
 				})
 			: null);
-	fleetRuns?.watch(fleetRunBoardSurface(deps));
+	const stopWatch = fleetRuns?.watch(fleetRunBoardSurface(deps));
 
 	// The run executes in the session's telemetry context through the launcher, so its root and steps bind the session.
 	const dispatchFleetRun = (preview: FleetRunPreview, launcher: FleetRunLauncher): void => {
@@ -100,7 +103,11 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): OverlayG
 			deps.notify("warning", `plan ${preview.name}: ${launch.reason}`, "fleet-run:refused");
 	};
 
-	return (name: string, vars: Readonly<Record<string, string>>, options: FleetRunStartOptions = {}): void => {
+	const startFleetRun: OverlayGeneralOpeners["startFleetRun"] = (
+		name: string,
+		vars: Readonly<Record<string, string>>,
+		options: FleetRunStartOptions = {},
+	): void => {
 		if (deps.transitions.state !== "closed") return;
 		const inFlight = fleetRuns?.inFlight() ?? null;
 		if (inFlight !== null) {
@@ -147,5 +154,11 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): OverlayG
 			},
 		});
 		deps.requestRender();
+	};
+	return {
+		startFleetRun,
+		dispose: () => {
+			stopWatch?.();
+		},
 	};
 }

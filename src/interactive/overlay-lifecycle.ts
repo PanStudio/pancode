@@ -724,9 +724,12 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		},
 		cancelAskUser: overlayAskUser.cancel,
 		dispose: () => {
-			permissionSettle.dispose();
-			overlayPermission?.dispose();
+			overlayAuth.finish(true);
 			overlayAskUser?.dispose();
+			overlayPermission?.dispose();
+			overlayTransitions.dispose?.();
+			overlayGeneralOpeners.dispose?.();
+			permissionSettle.dispose();
 		},
 	};
 }

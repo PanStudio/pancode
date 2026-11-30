@@ -16,7 +16,6 @@ import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { createAttachController } from "../attach-host.js";
 import { appendNotice, TURN_TIMING_ENTRY } from "../command-output.js";
 import { createInteractiveDesktopNotifications } from "../footer/notifications.js";
-import type { InteractiveDeps } from "../interactive-deps.js";
 import { pressFilesKey } from "../interactive-dock-keys.js";
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { createProgramStatusReport } from "../program-status.js";
@@ -27,9 +26,7 @@ import { followTerminalColors } from "../terminal-color-follow.js";
 import { createYoloActivation } from "../yolo-activation.js";
 import type { ApplicationScope } from "./scope.js";
 
-function livePrompts(resources: InteractiveDeps["resources"]): PromptRef[] {
-	return promptRefs(resources?.promptsForDisplay(process.cwd()).items ?? []);
-}
+const LIVE_PROMPTS_TTL_MS = 2_000;
 
 export function createAppPresentation(scope: ApplicationScope) {
 	const {
@@ -44,6 +41,22 @@ export function createAppPresentation(scope: ApplicationScope) {
 		readStructuredEntries,
 	} = scope;
 	const { operatorExtensions, workspaceSurfaces } = scope.appExtensions;
+	let cachedLivePrompts: { cwd: string; at: number; refs: PromptRef[] } | null = null;
+	const stopLivePromptsCache = deps.bus.subscribe("plugin.reloaded", () => {
+		cachedLivePrompts = null;
+	});
+	// Extension command lookup runs on slash keystrokes and footer renders; memoize
+	// the disk walk for the same short window as completion listings.
+	const readLivePrompts = (): PromptRef[] => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		if (cachedLivePrompts !== null && cachedLivePrompts.cwd === cwd && now - cachedLivePrompts.at < LIVE_PROMPTS_TTL_MS) {
+			return cachedLivePrompts.refs;
+		}
+		const refs = promptRefs(deps.resources?.promptsForDisplay(cwd).items ?? []);
+		cachedLivePrompts = { cwd, at: now, refs };
+		return refs;
+	};
 	// The in-session trust card: `/trust`, a `/reload` that finds new project configuration, and the header reminder.
 	const projectTrust = createProjectTrustSession({
 		cwd: () => process.cwd(),
@@ -85,7 +98,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		bus: deps.bus,
 		getLifecycleHint: () => scope.updateMonitor?.text() ?? null,
 		getLeaderArmed: () => scope.leaderArmed,
-		extensionCommands: () => operatorExtensions?.commands(livePrompts(deps.resources)) ?? [],
+		extensionCommands: () => operatorExtensions?.commands(readLivePrompts()) ?? [],
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
@@ -311,5 +324,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		busNoticeSink,
 		loopJobs,
 		attachController,
+		stopLivePromptsCache,
 	};
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
-import { tierPolicy } from "../../core/presentation-tier.js";
+import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
@@ -20,6 +20,7 @@ import {
 } from "../overlay-frame.js";
 import type { SideUnit } from "../theme/index.js";
 import { chip, emptyState, fitSides, GLYPH, padAnsi, pancodeTheme, positionRow } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import { formatModelDetail } from "./model-selector-detail.js";
 import type { ModelItemsResult, ModelOverlaySummary, ModelRefreshScope, ModelRow } from "./model-selector-model.js";
 import { buildModelItems, filterModelRows } from "./model-selector-model.js";
@@ -247,6 +248,9 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	private refreshError: RuntimeResolutionDiagnostic | null = null;
 	private selectionError: string | null = null;
 	private bodyRows = 0;
+	private rowsEpoch = 0;
+	private filterMemo: { epoch: number; query: string; showAll: boolean; rows: ModelRow[] } | null = null;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 	private readonly lifecycle = new AbortController();
 
 	constructor(
@@ -283,6 +287,8 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		this.rows = [...result.rows];
 		this.summary = result.summary;
 		this.selectionError = null;
+		this.rowsEpoch += 1;
+		this.filterMemo = null;
 		this.openOnAllWhenFocusHides();
 		this.restoreSelection(preferredValue);
 	}
@@ -308,9 +314,15 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private filteredRows(): ModelRow[] {
+		const cached = this.filterMemo;
+		if (cached && cached.epoch === this.rowsEpoch && cached.query === this.query && cached.showAll === this.showAll) {
+			return cached.rows;
+		}
 		const matches = filterModelRows(this.rows, this.query);
-		if (this.query.trim().length > 0 || this.showAll) return matches;
-		return matches.filter((row) => row.visibleByDefault !== false);
+		const rows =
+			this.query.trim().length > 0 || this.showAll ? matches : matches.filter((row) => row.visibleByDefault !== false);
+		this.filterMemo = { epoch: this.rowsEpoch, query: this.query, showAll: this.showAll, rows };
+		return rows;
 	}
 
 	private selectedRow(): ModelRow | null {
@@ -353,6 +365,8 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			row.recent === true ||
 			row.scoped === true ||
 			row.defaultModel === true;
+		this.rowsEpoch += 1;
+		this.filterMemo = null;
 		this.onToggleFavorite({ connection: row.connection, model: row.model }, row.favorite === true);
 	}
 
@@ -397,8 +411,25 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 
 	render(width: number): string[] {
 		const effect = this.turnEffect?.() ?? null;
+		const key = [
+			width,
+			this.bodyRows,
+			skinEpoch(),
+			tierRevision(),
+			effect ?? "",
+			this.rowsEpoch,
+			this.selectedIndex,
+			this.query,
+			this.showAll ? 1 : 0,
+			this.refreshing ?? "",
+			this.refreshError ? `${this.refreshError.code}:${this.refreshError.message}` : "",
+			this.selectionError ?? "",
+		].join("\0");
+		if (this.renderMemo?.key === key) return this.renderMemo.lines;
 		const list = this.renderList(width, effect === null ? this.bodyRows : Math.max(0, this.bodyRows - 1));
-		return effect === null ? list : [padAnsi(pancodeTheme().fg("accent", effect), width, GLYPH.ellipsis), ...list];
+		const lines = effect === null ? list : [padAnsi(pancodeTheme().fg("accent", effect), width, GLYPH.ellipsis), ...list];
+		this.renderMemo = { key, lines };
+		return lines;
 	}
 
 	private renderList(width: number, bodyRows: number): string[] {
@@ -417,7 +448,9 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		});
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 
 	/** While a query is typed, s, r, R and * type into it, and Esc clears it instead of closing. */
 	railHint(innerWidth: number): string {

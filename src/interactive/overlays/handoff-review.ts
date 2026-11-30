@@ -159,12 +159,15 @@ function formatHandoffReviewBody(
 	scroll: number,
 	rows = 0,
 	railRoom = 0,
+	renderedMarkdown?: readonly string[],
 ): { lines: string[]; maxScroll: number } {
 	const theme = pancodeTheme();
 	const contentWidth = Math.max(1, Math.floor(width));
-	const rendered = new Markdown(document, 0, 0, markdownTheme(theme))
-		.render(contentWidth)
-		.map((line) => theme.base("decisionExplanation", line));
+	const rendered =
+		renderedMarkdown ??
+		new Markdown(document, 0, 0, markdownTheme(theme))
+			.render(contentWidth)
+			.map((line) => theme.base("decisionExplanation", line));
 	let choices = choiceRows(theme, [...CHOICES], contentWidth);
 	let head = factRows(theme, [{ label: "goal", value: goal }], contentWidth);
 	// A short dock gives up, in order, the goal (the document's own Goal line says
@@ -217,16 +220,36 @@ export function openHandoffReviewOverlay(
 	let maxScroll = 0;
 	let settled = false;
 	// One Markdown render per (document, width, skin): the review is read for
-	// a while and the document changes only through the editor.
+	// a while and the document changes only through the editor. Scrolling slices
+	// the cached Markdown rows instead of re-parsing the whole document.
+	let markdownMemo: { text: string; width: number; epoch: number; lines: string[] } | null = null;
 	let memo: { key: string; lines: string[]; maxScroll: number } | null = null;
 	let railRoom = 0;
 	const cached = createCachedBody((width, rows) => {
 		if (preparing) {
 			return formatPreparingBody(options.goal, stage, route, now() - openedAt, spinnerFrame(animationStep(now())), width);
 		}
-		const key = `${width}|${rows}|${railRoom}|${scroll}|${skinEpoch()}|${text}`;
+		const contentWidth = Math.max(1, Math.floor(width));
+		const epoch = skinEpoch();
+		if (
+			markdownMemo === null ||
+			markdownMemo.text !== text ||
+			markdownMemo.width !== contentWidth ||
+			markdownMemo.epoch !== epoch
+		) {
+			const theme = pancodeTheme();
+			markdownMemo = {
+				text,
+				width: contentWidth,
+				epoch,
+				lines: new Markdown(text, 0, 0, markdownTheme(theme))
+					.render(contentWidth)
+					.map((line) => theme.base("decisionExplanation", line)),
+			};
+		}
+		const key = `${width}|${rows}|${railRoom}|${scroll}|${epoch}|${text}`;
 		if (memo?.key !== key) {
-			const built = formatHandoffReviewBody(options.goal, text, width, scroll, rows, railRoom);
+			const built = formatHandoffReviewBody(options.goal, text, width, scroll, rows, railRoom, markdownMemo.lines);
 			memo = { key, lines: built.lines, maxScroll: built.maxScroll };
 		}
 		maxScroll = memo.maxScroll;

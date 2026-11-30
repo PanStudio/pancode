@@ -34,6 +34,7 @@ import {
 	sectionRule,
 	selectionRow,
 } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 
 const TREE_OVERLAY_WIDTH = 88;
 /** Rows the list shows while the frame has not said how many it has. */
@@ -409,6 +410,7 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 	}
 	private status = "";
 	private statusKind: "info" | "error" = "info";
+	private renderMemo: { key: string; snapshot: TreeSnapshot | null; rows: TreeRow[]; lines: string[] } | null = null;
 
 	constructor(
 		private readonly deps: OpenTreeOverlayDeps,
@@ -467,6 +469,30 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 	render(width: number): string[] {
 		if (this.builtRevision !== tierRevision()) this.rebuildRows();
 		const contentWidth = Math.max(1, width);
+		const memoKey =
+			this.submode === "edit-label"
+				? null
+				: [
+						contentWidth,
+						this.bodyRows,
+						skinEpoch(),
+						tierRevision(),
+						this.highlight,
+						this.showTimestamps ? 1 : 0,
+						this.currentCwdOnly ? 1 : 0,
+						this.sortOrder,
+						this.statusKind,
+						this.status,
+					].join("|");
+		if (
+			memoKey !== null &&
+			this.renderMemo !== null &&
+			this.renderMemo.key === memoKey &&
+			this.renderMemo.snapshot === this.snapshot &&
+			this.renderMemo.rows === this.rows
+		) {
+			return this.renderMemo.lines;
+		}
 		const theme = pancodeTheme();
 		const lines: string[] = [];
 		const lineage = this.snapshot ? forkParentLine(this.snapshot, theme) : null;
@@ -482,7 +508,8 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 						`${GLYPH.active} is where your next message goes and ${GLYPH.running} ends another branch. Enter on an earlier turn continues from there; later turns stay as a branch.`,
 					)
 				: null;
-		if (guide !== null) lines.push(...wrapTextWithAnsi(guide, contentWidth));
+		const guideLines = guide !== null ? wrapTextWithAnsi(guide, contentWidth) : [];
+		if (guideLines.length > 0) lines.push(...guideLines);
 		if (this.rows.length === 0) {
 			// The overlay navigates the CURRENT session's turn tree; an empty
 			// tree means no turns yet, not a missing session list.
@@ -499,7 +526,7 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			const detail = current ? selectionDetail(theme, current, contentWidth) : [];
 			const chrome =
 				(lineage !== null ? 1 : 0) +
-				(guide !== null ? wrapTextWithAnsi(guide, contentWidth).length : 0) +
+				guideLines.length +
 				detail.length +
 				(this.submode === "edit-label" ? 1 : 0) +
 				(this.status ? 1 : 0);
@@ -541,6 +568,11 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 			const colored = this.statusKind === "error" ? pancodeError(this.status) : bracketNotice(theme, this.status);
 			lines.push(truncateToWidth(colored, contentWidth, "", true));
 		}
+		if (memoKey !== null) {
+			this.renderMemo = { key: memoKey, snapshot: this.snapshot, rows: this.rows, lines };
+		} else {
+			this.renderMemo = null;
+		}
 		return lines;
 	}
 
@@ -575,7 +607,9 @@ export class TreeOverlayView implements Component, RowBudgetedBody {
 		);
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 
 	get keyboardScope(): "edit" | "browse" {
 		return this.submode === "edit-label" ? "edit" : "browse";

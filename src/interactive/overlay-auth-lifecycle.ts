@@ -327,8 +327,25 @@ export function createOverlayAuthLifecycle(deps: OverlayAuthLifecycleDeps): Over
 						},
 						onManualCodeInput: async () =>
 							await new Promise<string>((resolve, reject) => {
+								if (loginAbort.signal.aborted) {
+									reject(new Error("cancelled"));
+									return;
+								}
+								const onAbort = (): void => {
+									if (manualCodeTimer !== null) {
+										clearTimeout(manualCodeTimer);
+										manualCodeTimer = null;
+									}
+									reject(new Error("cancelled"));
+								};
+								loginAbort.signal.addEventListener("abort", onAbort, { once: true });
 								manualCodeTimer = setTimeout(() => {
 									manualCodeTimer = null;
+									loginAbort.signal.removeEventListener("abort", onAbort);
+									if (loginAbort.signal.aborted) {
+										reject(new Error("cancelled"));
+										return;
+									}
 									dialog.controller
 										.prompt("Verification code")
 										.then((value) => resolve(value.trim()))
