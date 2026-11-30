@@ -145,6 +145,20 @@ def _collect_widgets(at: AppTest) -> dict[str, list[dict[str, Any]]]:
     return summary
 
 
+def _check(
+    label: str, expected: Any, observed_raw: str | None, observed_numeric: float | None, diff: float | None, reason: str | None
+) -> dict[str, Any]:
+    return {
+        "label": label,
+        "expected": expected,
+        "observed_raw": observed_raw,
+        "observed_numeric": observed_numeric,
+        "diff": diff,
+        "passed": reason is None,
+        "reason": reason,
+    }
+
+
 def run_case(
     app_path: Path,
     case: dict[str, Any],
@@ -182,67 +196,26 @@ def run_case(
     case_tol = float(case.get("tol", default_tol))
     case_rel_tol = float(case.get("rel_tol", default_rel_tol))
     checks: list[dict[str, Any]] = []
-    expect_map: dict[str, Any] = case.get("expect", {})
-
-    for label, expected in expect_map.items():
+    for label, expected in case.get("expect", {}).items():
         observed = by_label.get(label)
+        numeric = isinstance(expected, (int, float)) and not isinstance(expected, bool)
         if observed is None:
-            checks.append(
-                {
-                    "label": label,
-                    "expected": expected,
-                    "observed_raw": None,
-                    "observed_numeric": None,
-                    "diff": None,
-                    "passed": False,
-                    "reason": f"metric {label!r} not rendered; found {[m['label'] for m in metrics]}",
-                }
-            )
-            continue
-
-        if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+            reason = f"metric {label!r} not rendered; found {[m['label'] for m in metrics]}"
+            checks.append(_check(label, expected, None, None, None, reason))
+        elif numeric and observed["numeric"] is None:
+            reason = f"could not parse numeric value from {observed['raw']!r}"
+            checks.append(_check(label, expected, observed["raw"], None, None, reason))
+        elif numeric:
             obs_num = observed["numeric"]
-            if obs_num is None:
-                checks.append(
-                    {
-                        "label": label,
-                        "expected": expected,
-                        "observed_raw": observed["raw"],
-                        "observed_numeric": None,
-                        "diff": None,
-                        "passed": False,
-                        "reason": f"could not parse numeric value from {observed['raw']!r}",
-                    }
-                )
-                continue
             diff = obs_num - float(expected)
             ok = math.isclose(obs_num, float(expected), rel_tol=case_rel_tol, abs_tol=case_tol)
-            checks.append(
-                {
-                    "label": label,
-                    "expected": expected,
-                    "observed_raw": observed["raw"],
-                    "observed_numeric": obs_num,
-                    "diff": round(diff, 6),
-                    "passed": ok,
-                    "reason": None if ok else f"diff {diff:+.6f} exceeds abs_tol={case_tol} rel_tol={case_rel_tol}",
-                }
-            )
+            reason = None if ok else f"diff {diff:+.6f} exceeds abs_tol={case_tol} rel_tol={case_rel_tol}"
+            checks.append(_check(label, expected, observed["raw"], obs_num, round(diff, 6), reason))
         else:
             exp_str = str(expected).strip()
             obs_str = str(observed["raw"]).strip()
-            ok = obs_str == exp_str
-            checks.append(
-                {
-                    "label": label,
-                    "expected": exp_str,
-                    "observed_raw": obs_str,
-                    "observed_numeric": observed["numeric"],
-                    "diff": None,
-                    "passed": ok,
-                    "reason": None if ok else f"expected {exp_str!r}, got {obs_str!r}",
-                }
-            )
+            reason = None if obs_str == exp_str else f"expected {exp_str!r}, got {obs_str!r}"
+            checks.append(_check(label, exp_str, obs_str, observed["numeric"], None, reason))
 
     passed = (
         widget_error is None
