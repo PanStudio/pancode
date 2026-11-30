@@ -52,7 +52,6 @@ export const COMMAND_SPECS = {
 	panes: () => import("./panes.js"),
 	board: () => import("./board.js"),
 	doctor: () => import("./doctor.js"),
-	prepare: () => import("./prepare.js"),
 	paths: () => import("./paths.js"),
 	setup: () => import("./setup.js"),
 	reset: () => import("./reset.js"),

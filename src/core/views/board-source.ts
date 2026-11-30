@@ -2,18 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, type BoardViewDocument } from "./board-view.js";
 
-/**
- * One view the board can show. Core views and pack views both arrive through this shape, so the dock, `/view` and
- * the GUI never ask where a document came from.
- */
+/** One view the board can show, so the dock, `/view` and the GUI read every view the same way. */
 export interface BoardViewSource {
-	/** Stable across sessions: a core view's word (`data`), a pack view's `plugin:<name>/<id>`. */
+	/** Stable across sessions: the view's word (`data`). */
 	id: string;
 	title: string;
-	/** `core`, or the plugin ref that declared it. */
-	origin: string;
-	/** `turn` reruns after a turn that changed workspace files; `manual` only on the refresh key. */
-	refresh: "turn" | "manual";
 	/**
 	 * The document for this view, or one level down when `arg` is a status row's `open` word. A load never throws:
 	 * a failure comes back as {@link boardFailureDocument}.
@@ -35,26 +28,18 @@ export function plainBoardText(text: string): string {
 	return text.replace(/[\t\r\n]+/gu, " ").replace(CONTROL_CHARACTER, "\uFFFD");
 }
 
-/**
- * Resolve a `/board <view>` argument to a source id: exact id wins; otherwise a case-insensitive match against a
- * view's short id (the segment after `/`) or title resolves when it names exactly one view. Several matches come back
- * as candidates so the operator is told which ids to use.
- */
+/** Resolve a `/board <view>` argument to a source id: exact id wins, then a case-insensitive id or title. */
 export function resolveBoardViewId(
 	sources: ReadonlyArray<Pick<BoardViewSource, "id" | "title">>,
 	request: string,
-): { id: string } | { ambiguous: string[] } | null {
+): string | null {
 	const exact = sources.find((source) => source.id === request);
-	if (exact !== undefined) return { id: exact.id };
+	if (exact !== undefined) return exact.id;
 	const needle = request.trim().toLowerCase();
 	if (needle.length === 0) return null;
-	const matches = sources.filter((source) => {
-		const slash = source.id.lastIndexOf("/");
-		const shortId = slash >= 0 ? source.id.slice(slash + 1) : source.id;
-		return shortId.toLowerCase() === needle || source.title.toLowerCase() === needle;
-	});
-	if (matches.length === 1 && matches[0] !== undefined) return { id: matches[0].id };
-	return matches.length > 1 ? { ambiguous: matches.map((source) => source.id) } : null;
+	return (
+		sources.find((source) => source.id.toLowerCase() === needle || source.title.toLowerCase() === needle)?.id ?? null
+	);
 }
 
 /** A view that could not be loaded: one failed status row that names why, valid whatever the reason holds. */

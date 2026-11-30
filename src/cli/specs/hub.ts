@@ -49,9 +49,9 @@ export const leaves = [
 	}),
 	defineCommandSpec({
 		path: ["hub", "new"],
-		summary: "create a project from a plugin's project folder, install the plugin, and prepare it for offline use",
+		summary: "create a project from a plugin's project folder and install the plugin into it",
 		hidden: false,
-		usage: "hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--no-prepare] [--json]",
+		usage: "hub new <path|kind:name|name> <dir> [--from <index.yaml>] [--json]",
 	}),
 	defineCommandSpec({
 		path: ["hub", "import"],

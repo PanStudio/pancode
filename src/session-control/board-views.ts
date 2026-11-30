@@ -2,15 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Every board view a session offers, and the `/view` provider that lists them. The board dock, `/view` and the GUI
- * read this one list, so a view a pack declares shows the same document on every surface. Core views (the board
- * facts builders) come first, then each loadable plugin's views in declaration order.
+ * read this one list, so a view shows the same document on every surface.
  */
 
 import { GLYPH } from "../core/glyphs.js";
 import type { BoardViewSource } from "../core/views/board-source.js";
 import type { BoardViewDocument } from "../core/views/board-view.js";
 import { boardFactViews } from "../domains/board-facts/index.js";
-import { pluginBoardViewSources } from "../domains/plugins/index.js";
 import { TOOL_PLANES } from "../tools/policy.js";
 import type { ArtifactProvider, ViewArtifact } from "./view-artifacts.js";
 
@@ -21,10 +19,7 @@ export interface BoardViewContext {
 }
 
 export function boardViewSources(context: BoardViewContext): BoardViewSource[] {
-	return [
-		...boardFactViews({ cwd: context.cwd, sessionId: context.sessionId }),
-		...pluginBoardViewSources({ cwd: context.cwd }),
-	];
+	return boardFactViews({ cwd: context.cwd, sessionId: context.sessionId });
 }
 
 /**
@@ -52,8 +47,8 @@ function boardArtifact(
 		category: "board",
 		title: open === undefined ? source.title : `${source.title} ${GLYPH.crumb} ${open.label}`,
 		timestamp,
-		description: source.origin === "core" ? "board view" : `board view from ${source.origin}`,
-		searchText: [source.id, source.origin, ...(open === undefined ? [] : [open.word])],
+		description: "board view",
+		searchText: [source.id, ...(open === undefined ? [] : [open.word])],
 		load: async () => {
 			const document = await source.load(open?.word);
 			const rows = document.sections.flatMap((section): Array<{ word: string; label: string }> => {

@@ -68,19 +68,8 @@ export interface PancodePluginConfiguration {
 	 * `hub new` also writes to the new project's `.pancode/`, untrusted until /trust.
 	 */
 	project?: { path: string; sha256: string; pancode?: string };
-	/** Views this plugin adds to the board; each command prints one `pancode.board.view/v1` document. */
-	board?: { views: PluginBoardView[] };
 	resources: PluginResources;
 	components: PluginComponent[];
-}
-
-export interface PluginBoardView {
-	id: string;
-	title: string;
-	/** argv run from the workspace root; `argv[0]` is a program on PATH or a workspace-relative path. */
-	command: string[];
-	/** `turn` (the default) reruns after a turn that changed workspace files; `manual` only on the refresh key. */
-	refresh: "turn" | "manual";
 }
 
 /** Standard identity stays canonical; `pancode` is the validated runtime projection. */

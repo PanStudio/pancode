@@ -3,11 +3,11 @@
 /**
  * The board dock: one pane to the right of PanCode's own that shows one board view at a time.
  *
- * PanCode runs the views (core builders, pack commands) and writes each document to a file; the pane process
- * (`pancode board view`, src/cli/board-view.ts) only draws them and cycles between them. It says which view it shows,
- * and asks for a refresh or a row one level down, through the dock tap file. A view loads when the pane first shows
- * it, again on the refresh key, and again after a turn that changed workspace files when the view asks for that; a
- * view the pane is not showing is only marked stale and loads when the operator turns to it.
+ * PanCode runs the views and writes each document to a file; the pane process (`pancode board view`,
+ * src/cli/board-view.ts) only draws them and cycles between them. It says which view it shows, and asks for a refresh
+ * or a row one level down, through the dock tap file. A view loads when the pane first shows it, again on the refresh
+ * key, and again after a turn that changed workspace files; a view the pane is not showing is only marked stale and
+ * loads when the operator turns to it.
  *
  * The board shares the right-hand column with the workers dock: showing one parks the other (`yieldSlot`). Hiding
  * parks the pane with its state; only a close ends it. Which pane is the dock is read from the mux registry on every
@@ -58,11 +58,11 @@ interface ViewState {
 }
 
 export interface BoardDockController extends PanesBoardController {
-	/** A turn wrote workspace files: rerun the shown view if it reruns on turns; mark the others stale. */
+	/** A turn wrote workspace files: rerun the shown view; mark the others stale. */
 	turnChangedFiles(): void;
-	/** The session's board facts were stored: rerun the shown view if it is a core view; mark the other core views stale. */
+	/** The session's board facts were stored: rerun the shown view; mark the others stale. */
 	factsStored(): void;
-	/** Plugins changed: read the source list again and tell the pane. */
+	/** A session started: read the source list again and tell the pane. */
 	reloadViews(): void;
 }
 
@@ -164,11 +164,10 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 		return state.running;
 	};
 
-	/** Reruns the shown view when `which` takes it, and marks the other loaded views it takes stale. */
-	const rerun = (which: (source: BoardViewSource) => boolean): void => {
+	/** Reruns the shown view and marks the other loaded views stale. */
+	const rerun = (): void => {
 		if (disposed || record() === null) return;
 		for (const source of sources) {
-			if (!which(source)) continue;
 			if (source.id === shown) void load(source.id);
 			else if (states.has(source.id)) stateFor(source.id).stale = true;
 		}
@@ -252,10 +251,8 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 		sources = deps.sources();
 		let target: string | null = null;
 		if (request !== null) {
-			const resolved = resolveBoardViewId(sources, request);
-			if (resolved === null) return { status: "not-found", view: request, views: sources.map((source) => source.id) };
-			if ("ambiguous" in resolved) return { status: "ambiguous", view: request, candidates: resolved.ambiguous };
-			target = resolved.id;
+			target = resolveBoardViewId(sources, request);
+			if (target === null) return { status: "not-found", view: request, views: sources.map((source) => source.id) };
 		}
 		if (record() === null) await adopt();
 		const state = visibility();
@@ -335,12 +332,12 @@ export function createBoardDockController(deps: BoardDockDeps): BoardDockControl
 			return deps.sources().map((source) => ({ id: source.id, title: source.title }));
 		},
 		turnChangedFiles(): void {
-			rerun((source) => source.refresh === "turn");
+			rerun();
 		},
 		factsStored(): void {
 			// The dock can open before the session's first message creates the session; the core views read it now.
 			if (!disposed && record() !== null) sources = deps.sources();
-			rerun((source) => source.origin === "core");
+			rerun();
 		},
 		reloadViews(): void {
 			if (disposed || record() === null) return;

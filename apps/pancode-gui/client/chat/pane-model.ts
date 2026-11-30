@@ -90,7 +90,7 @@ export const PANE_GROUPS: readonly { label: string; views: readonly PaneView[] }
 export const PANE_DESCRIPTIONS: Record<PaneView, string> = {
 	session: "Status, progress and the facts behind this session.",
 	changes: "Edits and file paths reported by this conversation's tools.",
-	boardViews: "Data, charts, model runs and each pack's views, as the terminal's board shows them.",
+	boardViews: "Data, charts and model runs, as the terminal's board shows them.",
 	board: "Your checklist, PanCode's plan and recorded decisions.",
 	agents: "Worker activity and results linked to this session.",
 	artifacts: "Saved artifacts exposed by this session's connection.",

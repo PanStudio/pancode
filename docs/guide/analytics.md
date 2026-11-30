@@ -2,36 +2,30 @@
 
 This page follows one path: a new analysis project from the general
 `plugin:data-analytics` pack, a first question about a CSV file, the board that
-shows what each turn produced, PanCode in VS Code's terminal, and a project
-prepared to run with no network.
+shows what each turn produced, and PanCode in VS Code's terminal.
 
 The packs are described in full in [Data analytics packs](panhub.md#data-analytics-packs).
 
 ## Start a project
 
 ```bash
-pancode hub new plugin:data-analytics my-analysis
+mkdir my-analysis
 cd my-analysis
+pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-`hub new` copies the pack's starter project into the new folder and installs
-the pack there at project scope. The folder holds a pinned
-[uv](https://docs.astral.sh/uv/) project (`pyproject.toml`, `uv.lock` and
-`.python-version` with pandas, scikit-learn, statsmodels, matplotlib, openpyxl
-and Jupyter), a `PANCODE.md` with the working rule, an empty `data/` and the
-pack's project settings in `.pancode/`. As its last step `hub new` runs
-[`pancode prepare`](#work-offline), which installs the pinned Python, syncs
-`.venv` and fetches the DuckDB and Excel MCP servers, so it needs the network
-and `uv` on `PATH`. Without `uv` it prints the install command for your
-platform; install `uv`, then run `pancode prepare` in the folder.
-
-On the first start PanCode asks you to review the project's configuration once
-with `/trust`: the settings (a session cost cap, the `data-analysis` working-set
-profile, which keeps recent numeric command output in view) and the safety
-policy (`data/` is read-only). Until you approve them, PanCode leaves them
-unapplied. `hub new` already approved the plugin state it wrote, so the pack's
-skills, agents and servers load from the first start.
+`hub install --project` installs the pack into the folder's `.pancode/` and
+approves the plugin state it wrote, so the pack's skills, agents and servers
+load from the first start. Then ask PanCode to start an analysis project here.
+The pack's `analysis-project` skill copies a pinned
+[uv](https://docs.astral.sh/uv/) project into the folder (`pyproject.toml`,
+`uv.lock` and `.python-version` with pandas, scikit-learn, statsmodels,
+matplotlib, openpyxl and Jupyter), a `PANCODE.md` with the working rule and an
+empty `data/`. It runs `uv sync` only when you say so; that installs the pinned
+Python and syncs `.venv`, so it needs the network and `uv` on `PATH`. The skill
+writes no PanCode settings: it proposes any through `configure_pancode`, which
+shows you the change to approve.
 
 Put your data files in `data/` and ask. The project handbook asks PanCode to
 work in five steps for every analytical question: the prompt, the code, the
@@ -40,8 +34,8 @@ runs through `uv run`, so the model uses the project's pinned packages.
 
 ## What the pack adds
 
-- **Skills.** Twelve skills cover grain checks, descriptive pandas, honest
-  charts, Tableau reconciliation and calculations, baselines for machine
+- **Skills.** Thirteen skills cover starting an analysis project, grain
+  checks, descriptive pandas, honest charts, Tableau reconciliation and calculations, baselines for machine
   learning, customer clustering, a rerunnable project notebook, time-series
   forecasts, cohort retention, Pareto and RFM, and the choice between SQL, a
   workbook and pandas. PanCode names a likely skill in the turn's reminder when
@@ -68,21 +62,15 @@ In a terminal with panes, `Alt+K` or `/board` opens the
 It shows views: documents of checks, tables, key facts and pictures of the
 figures a turn produced.
 PanCode's own views are Data, Chart and Experiment, built from the
-[board facts](#board-facts) below; a pack can add more. `Tab` in the pane
-cycles views, `Enter`
-opens a row one level down, `r` runs the view again, and a view marked to
-refresh on turns runs again by itself after a turn that changed files. Without
+[board facts](#board-facts) below. `Tab` in the pane cycles views, `Enter`
+opens a row one level down, `r` runs the view again, and the shown view runs
+again by itself after a turn that changed files. Without
 panes, `/view board` lists the same views, previews each one, and lists the
 rows that open below the view you open.
 
 In the desktop app the same views are the Board drill-in of a task, and the
 figures a turn produced appear under its answer
 ([Board](gui.md#board)).
-
-A pack adds a view by declaring a command that prints one
-[`pancode.board.view/v1`](../architecture/board-views.md#the-view-document-pancodeboardviewv1)
-document, so the pack ships no interface code
-([Board views](authoring-plugins.md#board-views)).
 
 ### Board facts
 
@@ -139,20 +127,3 @@ In VS Code:
 - **External editor.** When neither `VISUAL` nor `EDITOR` is set, the
   commands that open an external editor, such as `Alt+G` for a long draft, use
   the editor's command with `--wait --reuse-window` before `nano` or `vi`.
-
-## Work offline
-
-```bash
-pancode prepare
-```
-
-Run it once while online, for example before a class or a flight. It installs
-the pinned Python, syncs `uv.lock` into `.venv`, fetches every `uvx` MCP server
-a session would start, then starts Python and each server with the network
-denied to prove they work, and records the result in PanCode's state directory
-for this folder. From then
-on PanCode starts those servers with `UV_OFFLINE=1` and tells the model to run
-`uv run --offline`, until the lock file, the Python version or a server's spec
-changes. `pancode doctor` shows an `offline readiness` row: ready, stale with
-what changed, or never prepared. Details are in
-[Prepare a project for offline use](panhub.md#prepare-a-project-for-offline-use).

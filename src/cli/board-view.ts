@@ -266,11 +266,6 @@ export async function runBoardView(argv: ReadonlyArray<string>): Promise<number>
 
 	const emptyBody = (): string[] => {
 		if (selection === null) return [paint.fg("emptyState", "waiting for PanCode to write the board")];
-		if (selection.views.length === 0)
-			return [
-				paint.fg("emptyState", "No board views yet."),
-				paint.fg("annotation", "A plugin adds one with board.views in its manifest."),
-			];
 		if (invalid !== null) return [paint.fg("error", `${GLYPH.error} this view's file is not valid: ${invalid}`)];
 		return [paint.fg("activity", `loading ${GLYPH.ellipsis}`)];
 	};

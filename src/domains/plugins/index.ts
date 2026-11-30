@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export { pluginBoardViewSources } from "./board-views.js";
 export { bundledPluginCatalog } from "./catalog.js";
 export {
 	PLUGIN_EXTENSION_KEY,

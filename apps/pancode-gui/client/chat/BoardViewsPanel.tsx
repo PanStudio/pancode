@@ -26,9 +26,9 @@ import "./pane-inspection.css";
 import { boardTurnEpoch } from "./pane-model.js";
 
 /**
- * The board beside the conversation: the views the terminal's board dock shows (Data, Chart, Experiment and each
- * pack's own), drawn with real tables and pictures. A turn view reruns when a settled turn may have changed files
- * and when the session's board facts are rewritten; a manual view only on Refresh.
+ * The board beside the conversation: the views the terminal's board dock shows (Data, Chart, Experiment), drawn
+ * with real tables and pictures. A view reruns when a settled turn may have changed files and when the session's
+ * board facts are rewritten.
  */
 export function BoardViewsPanel({
 	client,
@@ -79,7 +79,7 @@ export function BoardViewsPanel({
 								type="button"
 								role="tab"
 								aria-selected={entry.id === view.id}
-								title={entry.origin === "core" ? entry.title : `${entry.title}, from ${entry.origin}`}
+								title={entry.title}
 								onClick={() => pick(entry.id)}
 							>
 								{entry.title}
@@ -120,18 +120,10 @@ function BoardViewBody({
 	turnEpoch: number;
 }) {
 	const open = boardOpenWord(trail);
-	const core = view.origin === "core";
-	// Core views read the board facts, which also land after the turn ends (the server's board.changed); a pack
-	// view runs a command, so it reruns only on a turn that may have changed files, or on Refresh when manual.
+	// Views read the board facts, which also land after the turn ends (the server's board.changed).
 	const loaded = useQuery({
 		meta: { errorSurface: "inline" },
-		queryKey: [
-			core ? "session-board-core" : "session-board-pack",
-			sessionId,
-			view.id,
-			open ?? "",
-			view.refresh === "turn" ? turnEpoch : 0,
-		],
+		queryKey: ["session-board-view", sessionId, view.id, open ?? "", turnEpoch],
 		queryFn: () =>
 			client.call(routes.loadSessionBoardView, {
 				params: { id: sessionId },
@@ -158,7 +150,7 @@ function BoardViewBody({
 					className="wb-icon wb-icon--text board-views__refresh"
 					disabled={loaded.isFetching}
 					onClick={() => void loaded.refetch()}
-					title={core ? "Read this view again" : `Run ${view.origin}'s view again`}
+					title="Read this view again"
 				>
 					<span>{loaded.isFetching ? "Reading…" : "Refresh"}</span>
 				</button>

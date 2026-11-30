@@ -92,17 +92,13 @@ export const BoardViewDocument = Type.Object(
 );
 export type BoardViewDocument = Static<typeof BoardViewDocument>;
 
-/** A core view's word (`data`) or a pack view's `plugin:<name>/<id>`. */
+/** A view's word (`data`). */
 export const BoardViewId = Type.String({ minLength: 1, maxLength: 200, pattern: "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$" });
 
 export const BoardViewEntry = Type.Object(
 	{
 		id: BoardViewId,
 		title: text(BOARD_VIEW_LIMITS.titleChars),
-		/** `core`, or the plugin ref that declared the view. */
-		origin: text(200),
-		/** `turn` reruns after a turn that may have changed files; `manual` only when asked. */
-		refresh: Type.Union([Type.Literal("turn"), Type.Literal("manual")]),
 	},
 	closed,
 );

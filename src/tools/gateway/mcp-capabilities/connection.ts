@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { offlineMcpLaunchEnv } from "../../../core/offline-readiness.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolName } from "../../../core/tool-names.js";
 import type {
@@ -231,16 +230,6 @@ function startMcpConnection(scope: ConnectionScope, state: ServerState): OwnedCo
 						clientOptions,
 					);
 				}
-				const baseEnv = {
-					...mcpPassedEnvironment(declaration.envVars ?? []),
-					...declaration.env,
-				};
-				const offlineEnv = offlineMcpLaunchEnv(scope.options.cwd, {
-					id: declaration.id,
-					command: declaration.command,
-					args: declaration.args,
-					env: baseEnv,
-				});
 				return scope.clientFactory(
 					{
 						id: declaration.id,
@@ -250,8 +239,8 @@ function startMcpConnection(scope: ConnectionScope, state: ServerState): OwnedCo
 						...(declaration.plugin !== undefined ? { ownNodeFirst: true as const } : {}),
 						// A plugin's envVars names pass from this process; no other scope gains any.
 						env: {
-							...baseEnv,
-							...offlineEnv,
+							...mcpPassedEnvironment(declaration.envVars ?? []),
+							...declaration.env,
 						},
 					},
 					clientOptions,
