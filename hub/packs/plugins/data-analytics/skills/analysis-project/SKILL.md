@@ -12,8 +12,9 @@ triggers:
 # Start an analysis project
 
 Use this skill when the user asks to start, create or set up a data-analysis project. The project is a pinned uv
-workspace with pandas, scikit-learn, statsmodels, matplotlib, openpyxl and Jupyter, a `PANCODE.md` with the working
-rule, and an empty `data/` folder. No dataset is bundled.
+workspace with pandas, scikit-learn, statsmodels, matplotlib, Plotly, Streamlit, openpyxl and Jupyter (plus an optional
+`export` extra with Kaleido for static Plotly PNGs), a `PANCODE.md` with the working rule, and an empty `data/` folder.
+No dataset is bundled.
 
 ## 1. Confirm the folder
 

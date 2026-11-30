@@ -5,7 +5,7 @@ description: Plans and runs reproducible tabular data analyses under prompt -> c
 tools:
   required: [read, {anyOf: [write, edit]}, context]
   optional: [bash, data, grep, find, ls, gateway, store, ledger, limitation]
-skills: [grain-check, pandas-descriptive, chart-check, tableau-reconcile, tableau-calcs, ml-baseline, customer-clustering, project-notebook, time-series-forecast, cohort-retention, pareto-rfm, sql-excel]
+skills: [grain-check, pandas-descriptive, chart-check, plotly-charts, streamlit-app, tableau-reconcile, tableau-calcs, ml-baseline, customer-clustering, project-notebook, time-series-forecast, cohort-retention, pareto-rfm, sql-excel]
 audience: custom
 category: science
 capabilityClass: workspace-edit
