@@ -88,15 +88,23 @@ export interface GitHooksResolution {
 	hooks: string;
 }
 
+function readGitTopAndHooks(cwd: string): { top: string; hooks: string } | null {
+	const raw = gitRead(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "hooks"]);
+	if (raw === null || raw.length === 0) return null;
+	const lines = raw.split(/\r?\n/);
+	const [top, hooks] = lines;
+	if (lines.length !== 2 || !top || !hooks) return null;
+	return { top, hooks };
+}
+
 /**
  * The hooks directory a Git command in `cwd` runs, as Git itself resolves it
  * without PanCode's attribution wrapper. Null when it cannot be resolved.
  */
 export function resolveGitHooksDirectory(cwd: string): GitHooksResolution | null {
-	const top = gitRead(cwd, ["rev-parse", "--show-toplevel"]);
-	const hooks = gitRead(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
-	if (top === null || hooks === null || top.length === 0 || hooks.length === 0) return null;
-	return { top: canonical(top), hooks: canonical(hooks) };
+	const resolved = readGitTopAndHooks(cwd);
+	if (resolved === null) return null;
+	return { top: canonical(resolved.top), hooks: canonical(resolved.hooks) };
 }
 
 /**
@@ -105,10 +113,12 @@ export function resolveGitHooksDirectory(cwd: string): GitHooksResolution | null
  * through links; an unresolvable directory counts as inside.
  */
 function gitHooksInsideWorkingTree(cwd: string): boolean {
-	const top = gitRead(cwd, ["rev-parse", "--show-toplevel"]);
-	const hooks = gitRead(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
-	if (top === null || hooks === null || top.length === 0 || hooks.length === 0) return true;
-	return isSameOrDescendant(resolve(hooks), resolve(top)) || isSameOrDescendant(canonical(hooks), canonical(top));
+	const resolved = readGitTopAndHooks(cwd);
+	if (resolved === null) return true;
+	return (
+		isSameOrDescendant(resolve(resolved.hooks), resolve(resolved.top)) ||
+		isSameOrDescendant(canonical(resolved.hooks), canonical(resolved.top))
+	);
 }
 
 /** A boolean Git config value as the command would read it, or null when unset. */
