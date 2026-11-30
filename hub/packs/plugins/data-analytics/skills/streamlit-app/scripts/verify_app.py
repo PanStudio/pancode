@@ -310,20 +310,19 @@ def main() -> None:
         timeout = float(spec_data.get("timeout", timeout))
         cases.extend(spec_data.get("cases", []))
 
-    if args.expects or args.sets or args.page or not cases:
-        expect_map = dict(parse_expect_flag(item) for item in args.expects)
-        widgets = [parse_set_flag(item) for item in args.sets]
-        if not args.list and not expect_map and not cases:
-            raise SystemExit("Supply --expect, --spec, or --list.")
-        if expect_map or widgets or args.page or args.list:
-            cases.append(
-                {
-                    "name": f"cli:{args.page}" if args.page else "cli:default",
-                    "page": args.page,
-                    "widgets": widgets,
-                    "expect": expect_map,
-                }
-            )
+    expect_map = dict(parse_expect_flag(item) for item in args.expects)
+    widgets = [parse_set_flag(item) for item in args.sets]
+    if not (expect_map or args.list or cases):
+        raise SystemExit("Supply --expect, --spec, or --list.")
+    if expect_map or widgets or args.page or (args.list and not cases):
+        cases.append(
+            {
+                "name": f"cli:{args.page}" if args.page else "cli:default",
+                "page": args.page,
+                "widgets": widgets,
+                "expect": expect_map,
+            }
+        )
 
     results = [
         run_case(
