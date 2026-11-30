@@ -106,6 +106,9 @@ function loadCore(): Promise<PrismLike> {
 			}
 			return candidate as PrismLike;
 		});
+		core.catch(() => {
+			core = null;
+		});
 	}
 	return core;
 }
@@ -124,6 +127,9 @@ function loadGrammar(language: string): Promise<boolean> {
 		return true;
 	})().catch(() => false);
 	grammars.set(language, loading);
+	void loading.then((ok) => {
+		if (!ok && grammars.get(language) === loading) grammars.delete(language);
+	});
 	return loading;
 }
 

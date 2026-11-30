@@ -118,6 +118,7 @@ interface Held {
 }
 /** Credentials this process holds on app listeners, by listener, launch token and caller. */
 const held = new Map<string, Held>();
+const opening = new Map<string, Promise<Held | null>>();
 const HELD_MAX = 512;
 
 /**
@@ -147,6 +148,22 @@ async function openCredential(
 	const key = `${port}:${listenerPort}:${token}:${caller}`;
 	const current = held.get(key);
 	if (current && performance.now() < current.refreshAt) return current;
+	const pending = opening.get(key);
+	if (pending) return pending;
+	const work = acquireCredential(key, current, port, listenerPort, token, label).finally(() => {
+		if (opening.get(key) === work) opening.delete(key);
+	});
+	opening.set(key, work);
+	return work;
+}
+async function acquireCredential(
+	key: string,
+	current: Held | undefined,
+	port: number,
+	listenerPort: number,
+	token: string,
+	label: string,
+): Promise<Held | null> {
 	if (current) {
 		const rotated = await exchange(port, listenerPort, "POST", "/api/auth/rotate", current.credential, {});
 		// A rotation keeps the client id; an answer naming another came from a listener this credential never opened.
@@ -183,7 +200,9 @@ function adopt(key: string, value: Record<string, unknown> | null): Held | null 
 }
 /** Forget a credential the app refused, so the next call exchanges the launch token again. */
 export function dropClientCredential(port: number, listenerPort: number, token: string, caller = "") {
-	held.delete(`${port}:${listenerPort}:${token}:${caller}`);
+	const key = `${port}:${listenerPort}:${token}:${caller}`;
+	held.delete(key);
+	opening.delete(key);
 }
 /**
  * The meta document of the app reached on `port`, or null when nothing answers as this app with this
@@ -280,6 +299,7 @@ export function proxyRequest(
 ): Promise<UpstreamResponse> {
 	identity(port, credential);
 	identity(listenerPort, credential);
+	if (init.signal?.aborted) return Promise.reject(init.signal.reason ?? new Error("Request aborted."));
 	return new Promise((resolve, reject) => {
 		const req = request(
 			{
@@ -295,6 +315,9 @@ export function proxyRequest(
 				},
 			},
 			(response) => {
+				const cleanup = () => init.signal?.removeEventListener("abort", onAbort);
+				response.once("end", cleanup);
+				response.once("close", cleanup);
 				const headers: [string, string][] = [];
 				for (let index = 0; index + 1 < response.rawHeaders.length; index += 2)
 					headers.push([response.rawHeaders[index] as string, response.rawHeaders[index + 1] as string]);
@@ -305,10 +328,17 @@ export function proxyRequest(
 				});
 			},
 		);
-		req.on("error", reject);
-		init.signal?.addEventListener("abort", () => req.destroy(), { once: true });
-		if (init.body) Readable.fromWeb(init.body as unknown as NodeReadableStream<Uint8Array>).pipe(req);
-		else req.end();
+		const onAbort = () => req.destroy(init.signal?.reason instanceof Error ? init.signal.reason : undefined);
+		req.on("error", (error) => {
+			init.signal?.removeEventListener("abort", onAbort);
+			reject(error);
+		});
+		init.signal?.addEventListener("abort", onAbort, { once: true });
+		if (init.body) {
+			const upstreamBody = Readable.fromWeb(init.body as unknown as NodeReadableStream<Uint8Array>);
+			upstreamBody.on("error", (error) => req.destroy(error));
+			upstreamBody.pipe(req);
+		} else req.end();
 	});
 }
 /**

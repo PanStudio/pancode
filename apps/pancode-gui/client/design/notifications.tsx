@@ -149,8 +149,13 @@ function useDockSlot(): HTMLElement | null {
 		const element = document.createElement("div");
 		element.className = "notice-dock";
 		let frame = 0;
+		const placed = () =>
+			element.isConnected &&
+			element.parentElement?.matches(DOCK) === true &&
+			element.parentElement.firstElementChild === element;
 		const place = () => {
 			frame = 0;
+			if (placed()) return;
 			const dock = document.querySelector<HTMLElement>(DOCK);
 			if (dock) {
 				if (dock.firstElementChild !== element) dock.prepend(element);
@@ -161,7 +166,7 @@ function useDockSlot(): HTMLElement | null {
 			}
 		};
 		const observer = new MutationObserver(() => {
-			if (frame === 0) frame = requestAnimationFrame(place);
+			if (frame === 0 && !placed()) frame = requestAnimationFrame(place);
 		});
 		observer.observe(document.body, { childList: true, subtree: true });
 		place();

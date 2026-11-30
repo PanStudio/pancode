@@ -5,10 +5,10 @@ import type { Static, TSchema } from "typebox";
 import { Value } from "typebox/value";
 import type { Input, Output, Route } from "../../contracts/route-schema.js";
 import type { EventHub } from "../services/event-hub.js";
-import { AppProblem } from "../services/problem.js";
+import { AppProblem, checkSchema } from "../services/problem.js";
 
 export function parse<S extends TSchema>(schema: S, value: unknown): Static<S> {
-	if (!Value.Check(schema, value)) {
+	if (!checkSchema(schema, value)) {
 		const error = [...Value.Errors(schema, value)][0];
 		throw new AppProblem(
 			"validation",

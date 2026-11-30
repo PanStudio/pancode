@@ -3,7 +3,7 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import { type Event, EventCursor } from "../../contracts/events.js";
-import type { EventHub } from "../services/event-hub.js";
+import type { EncodedEvent, EventHub } from "../services/event-hub.js";
 import { parse } from "./validate.js";
 
 /**
@@ -27,10 +27,9 @@ export function events(context: Context, hub: EventHub, after?: string, present?
 		};
 		stream.onAbort(stop);
 		const release = present?.(stop);
-		const receive = (event: Event) => {
+		const receive = (event: Event, encoded: EncodedEvent) => {
 			if (stopped) return;
-			const data = JSON.stringify(event),
-				bytes = Buffer.byteLength(data);
+			const { data, bytes } = encoded;
 			queuedBytes += bytes;
 			// A retained replay can be the full 8 MiB ring before the first async
 			// write drains. Reserve that burst plus 512 KiB for concurrent live work.

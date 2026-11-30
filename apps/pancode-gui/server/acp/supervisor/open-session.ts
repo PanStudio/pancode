@@ -22,7 +22,7 @@ import {
 import { ACP_CONTEXT_STATUS_METHOD } from "../../pancode/http-shims.js";
 import { startAcpChild } from "../../process-policy.js";
 import type { EventHub } from "../../services/event-hub.js";
-import { AppProblem } from "../../services/problem.js";
+import { AppProblem, checkSchema } from "../../services/problem.js";
 import type { WorkspaceService } from "../../services/workspaces.js";
 import type { Entry } from "../child-entry.js";
 import { DROPPED_FRAMES_PER_TURN, FrameFault, STDERR_TAIL_BYTES } from "../child-lifecycle.js";
@@ -176,7 +176,7 @@ export async function openSession(
 			owned.queueEmpty = null;
 			owned.queueVersion++;
 			const changed = Value.Clean(QueueChanged, structuredClone(params));
-			if (Value.Check(QueueChanged, changed) && changed.sessionId === owned.id) {
+			if (checkSchema(QueueChanged, changed) && changed.sessionId === owned.id) {
 				owned.queueEmpty = changed.entries.length === 0;
 				host.hub.publish({ type: "queue.changed", payload: { resource: owned.id, entries: changed.entries } });
 			}
@@ -185,14 +185,14 @@ export async function openSession(
 		// session it names and reads nothing itself (#434). A health or quota notice has no session and stays here.
 		transport.onNotification(ACP_TELEMETRY_UPDATE_NOTIFICATION, (params) => {
 			const update = Value.Clean(TelemetryUpdate, structuredClone(params));
-			if (Value.Check(TelemetryUpdate, update) && update.sessionId === owned.id)
+			if (checkSchema(TelemetryUpdate, update) && update.sessionId === owned.id)
 				host.hub.publish({ type: "telemetry.updated", payload: { resource: owned.id, update } });
 		});
 		// Coalesced wake notice from `_pancode/collectives/updated` (spec 8, 13 V3): invalidation only;
 		// the client pulls deltas or resyncs on its own schedule.
 		transport.onNotification(ACP_COLLECTIVES_UPDATE_NOTIFICATION, (params) => {
 			const notice = Value.Clean(CollectivesUpdateNotification, structuredClone(params));
-			if (Value.Check(CollectivesUpdateNotification, notice) && notice.sessionId === owned.id)
+			if (checkSchema(CollectivesUpdateNotification, notice) && notice.sessionId === owned.id)
 				host.hub.publish({
 					type: "collectives.updated",
 					payload: { resource: owned.id, ledger: notice.ledger, seq: notice.seq },
@@ -204,7 +204,7 @@ export async function openSession(
 		transport.onNotification(ACP_READOUTS_NOTIFICATION, (params) => {
 			if (!owned.client.capabilities.readouts || (owned.bound && record(params).sessionId !== owned.id)) return;
 			const frame = structuredClone(params);
-			if (!Value.Check(AcpReadoutsNotification, frame)) return;
+			if (!checkSchema(AcpReadoutsNotification, frame)) return;
 			if (frame.sequence <= (owned.readoutsSequence ?? -1)) return;
 			owned.readoutsSequence = frame.sequence;
 			// The open frame follows the session/new result, which can land before the server binds the id it names.
