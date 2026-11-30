@@ -691,10 +691,6 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 		"Custom agent definitions",
 		"Add an external coding agent with its launch command and options as JSON. The command runs when you connect, so choose agents you trust. Use Available agents for guided setup.",
 	],
-	"fleet.default.node": [
-		"Default worker location",
-		"Where workers run unless their profile says otherwise. Enter local or a configured remote node name; clear to let PanCode choose.",
-	],
 	"fleet.profiles": [
 		"Worker profiles",
 		"Named connection, model, thinking, and placement choices. Use Fleet's profile actions for guided edits, or edit this JSON object.",

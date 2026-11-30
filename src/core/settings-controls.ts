@@ -91,7 +91,6 @@ export interface SettingControl {
  */
 const MENU_ROWS = new Set([
 	"fleet.defaultNode",
-	"fleet.default.node",
 	"turnControl.hooks",
 	"chat.cacheKeepalive",
 	"chat.loopsUntilStopped",
@@ -225,7 +224,6 @@ const NULLABLE_NUMBERS = new Set<string>([
 	"safety.resources.workers.cpuPercent",
 ]);
 const OPTIONAL_STRINGS = new Set([
-	"fleet.default.node",
 	"safety.review.connection",
 	"context.compaction.model",
 	"context.compaction.systemPrompt",
@@ -439,13 +437,6 @@ export function applyControlValue(
 		if (path === `${root}.model` && value && !getAtPath(candidate, `${root}.connection`))
 			throw new Error("Choose a connection for this role before setting a model override.");
 	}
-	if (
-		path === "fleet.default.node" &&
-		value !== undefined &&
-		value !== "local" &&
-		!candidate.fleet.nodes.some((node) => node.id === value)
-	)
-		throw new Error("Use local, a configured remote node id, or clear the field for automatic placement.");
 	if (path === "fleet.profiles") {
 		for (const [name, profile] of Object.entries(candidate.fleet.profiles ?? {})) {
 			if (!candidate.connections.some((connection) => connection.id === profile?.connection))

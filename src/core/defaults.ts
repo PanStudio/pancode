@@ -33,10 +33,13 @@ import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export { THINKING_LEVELS, type ThinkingLevel } from "./views/thinking-levels.js";
 
-interface WorkerConnection {
+interface RouteConnection {
 	connection: string | null;
 	model: string | null;
 	thinkingLevel: ThinkingLevel;
+}
+
+interface WorkerConnection extends RouteConnection {
 	/** Optional fleet node pin: workers routed through this profile run on that node. */
 	node?: string;
 }
@@ -160,7 +163,7 @@ interface FleetHistorySettings {
 }
 
 interface FleetRouteSettings {
-	default: WorkerConnection;
+	default: RouteConnection;
 	profiles: WorkerProfiles;
 	rosters: WorkerRosters;
 	agentProfiles: FleetAgentProfiles;
@@ -680,7 +683,7 @@ interface SteeringSettings {
 	triage: SteeringTriageSettings;
 }
 
-interface ChatSettings extends WorkerConnection {
+interface ChatSettings extends RouteConnection {
 	modelPicker: ModelSelectorSettings;
 	maxOutputTokens: number;
 	prewarm: boolean;
@@ -1072,7 +1075,7 @@ export const DEFAULT_SETTINGS = {
 			connection: null as string | null,
 			model: null as string | null,
 			thinkingLevel: "off" as ThinkingLevel,
-		} as WorkerConnection,
+		} as RouteConnection,
 		profiles: {} as WorkerProfiles,
 		rosters: {} as WorkerRosters,
 		agentProfiles: {} as FleetAgentProfiles,

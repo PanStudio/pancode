@@ -10,6 +10,7 @@ import { readSettings, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { getAtPath } from "../../src/core/session-routing.js";
 import { applyControlValue, orderAreaEntries, SETTING_CONTROLS } from "../../src/core/settings-controls.js";
+import { validateSettings } from "../../src/core/settings-validate.js";
 import { renderYamlPreservingLayout } from "../../src/core/yaml-preserve.js";
 import { settingsRuntimeFacts } from "../../src/domains/providers/settings-facts.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
@@ -65,7 +66,7 @@ test("invalid typed values, references, and cross-field edits leave the original
 		["fleet.nodes", "{}"],
 		["interface.keybindings", "{"],
 		["chat.connection", "typo"],
-		["fleet.default.node", "typo"],
+		["fleet.defaultNode", "typo"],
 		["chat.modelPicker.favorites", "typo/model"],
 		["fleet.profiles", '{"reviewer":{"connection":"typo"}}'],
 		["fleet.agentProfiles", '{"scout":"typo"}'],
@@ -76,6 +77,16 @@ test("invalid typed values, references, and cross-field edits leave the original
 		assert.throws(() => applyControlValue(settings, path, input, settingsRuntimeFacts()), Error, path);
 		assert.deepEqual(settings, before, path);
 	}
+	assert.equal(
+		SETTING_CONTROLS.some((control) => control.path === "fleet.default.node"),
+		false,
+		"dead fleet.default.node control must not exist",
+	);
+	const deadNode = validateSettings({ version: 2, fleet: { default: { node: "local" } } });
+	assert.ok(
+		deadNode.issues.some((issue) => issue.path === "fleet.default.node"),
+		"fleet.default.node must be rejected as an unknown key",
+	);
 });
 
 test("changing a role connection clears only that role's previous model override", () => {
