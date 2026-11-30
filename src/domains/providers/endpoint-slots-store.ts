@@ -42,7 +42,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLock } from "../../core/state-file-lock.js";
-import { pancodeStateDir, stateRootRemoved } from "../../core/xdg.js";
+import { pancodeStateDir, pancodeStatePath, stateRootRemoved } from "../../core/xdg.js";
 
 /**
  * How long a persisted slot count may answer for an endpoint nothing has
@@ -70,8 +70,8 @@ interface EndpointSlotsFile {
 	endpoints: Record<string, DiscoveredEndpointSlots>;
 }
 
-function endpointSlotsPath(): string {
-	return join(pancodeStateDir(), "endpoint-slots.json");
+function endpointSlotsPath(create = false): string {
+	return join(create ? pancodeStateDir() : pancodeStatePath(), "endpoint-slots.json");
 }
 
 /** env override > built-in default, mirroring core/guardrails.ts resolution order. */
@@ -148,7 +148,7 @@ function writeRecords(records: ReadonlyArray<DiscoveredEndpointSlots>): void {
 		version: 1,
 		endpoints: Object.fromEntries(kept.map((record) => [record.endpointKey, { ...record }])),
 	};
-	safeResourceWrite(endpointSlotsPath(), `${JSON.stringify(file, null, 2)}\n`, { encoding: "utf8" });
+	safeResourceWrite(endpointSlotsPath(true), `${JSON.stringify(file, null, 2)}\n`, { encoding: "utf8" });
 }
 
 /**
@@ -171,7 +171,7 @@ export async function recordDiscoveredEndpointSlots(
 	const nowMs = options?.nowMs ?? Date.now();
 	const ttlMs = options?.ttlMs ?? endpointSlotsTtlMs();
 	try {
-		await withStateFileLock(endpointSlotsPath(), () => {
+		await withStateFileLock(endpointSlotsPath(true), () => {
 			if (stateRootRemoved()) return;
 			const kept = readRecords().filter(
 				(record) => record.endpointKey !== entry.endpointKey && fresh(record, nowMs, ttlMs),

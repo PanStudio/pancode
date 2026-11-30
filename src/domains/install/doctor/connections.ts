@@ -13,7 +13,12 @@ import {
 } from "../../../core/settings-layers.js";
 import { repairSettingsCoercions } from "../../../core/settings-repair.js";
 import { resolvePancodeDirs } from "../../../core/xdg.js";
-import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../../providers/auth/index.js";
+import {
+	type AuthStorage,
+	connectionRequiresAuth,
+	openAuthStorage,
+	resolveAuthConnection,
+} from "../../providers/auth/index.js";
 import { credentialsPresent } from "../../providers/credentials.js";
 import { fingerprintNativeRuntime } from "../../providers/probe/fingerprint.js";
 import type { ConnectionDescriptor } from "../../providers/types/connection-descriptor.js";
@@ -104,6 +109,7 @@ function configuredModelRoles(
 const DOCTOR_MODEL_PROBE_TIMEOUT_MS = 2_500;
 
 async function doctorProbeContext(
+	auth: AuthStorage,
 	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	signal: AbortSignal,
@@ -114,10 +120,10 @@ async function doctorProbeContext(
 		signal,
 	};
 	try {
-		const auth = openAuthStorage();
 		const authConnection = resolveAuthConnection(connection, runtime);
+		const authStatus = auth.statusForConnection(authConnection, { includeFallback: false });
 		// The runtime probes read the environment for any name listed in credentialsPresent; a refused connection gets none.
-		if (auth.statusForConnection(authConnection, { includeFallback: false }).refused) {
+		if (authStatus.refused) {
 			ctx.credentialsPresent = new Set();
 			ctx.credentialRefused = true;
 			return ctx;
@@ -127,10 +133,7 @@ async function doctorProbeContext(
 		// Standard doctor is read-only: resolving an expired OAuth credential
 		// would refresh it and persist the new token. Let the passive probe
 		// report missing auth instead, with the expiry explained in its row.
-		if (
-			auth.statusForConnection(authConnection, { includeFallback: false }).source === "stored-oauth" &&
-			stored?.type === "oauth"
-		) {
+		if (authStatus.source === "stored-oauth" && stored?.type === "oauth") {
 			if (stored.expires > Date.now()) ctx.authToken = stored.access;
 			return ctx;
 		}
@@ -154,6 +157,7 @@ export interface DoctorProbeObservation {
 
 /** Passive endpoint result and any model inventory it returned. Null means no check exists, not success. */
 async function probeAdvertisedModels(
+	auth: AuthStorage,
 	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 ): Promise<DoctorProbeObservation | null> {
@@ -170,7 +174,11 @@ async function probeAdvertisedModels(
 		try {
 			probe = await Promise.race([
 				(async () =>
-					passiveProbe.call(runtime, passiveConnection, await doctorProbeContext(connection, runtime, controller.signal)))(),
+					passiveProbe.call(
+						runtime,
+						passiveConnection,
+						await doctorProbeContext(auth, connection, runtime, controller.signal),
+					))(),
 				new Promise<ProbeResult>((resolve) => {
 					timer = setTimeout(() => {
 						controller.abort();
@@ -295,6 +303,7 @@ export async function runDoctorModelChecks(
 	}
 	// Kept per connection so each bound System One engine can report its own round trip.
 	const observations = new Map<string, DoctorProbeObservation | null>();
+	const auth = openAuthStorage();
 	const results = await Promise.all(
 		settings.connections.map(async (connection): Promise<DoctorFinding[]> => {
 			const runtime = registry.get(connection.runtime);
@@ -322,11 +331,11 @@ export async function runDoctorModelChecks(
 						: "no credential required";
 			try {
 				const authConnection = resolveAuthConnection(connection, runtime);
-				const status = openAuthStorage().statusForConnection(authConnection, {
+				const status = auth.statusForConnection(authConnection, {
 					includeFallback: false,
 				});
 				credentialAvailable = !requiredCredential || status.available;
-				const stored = openAuthStorage().get(status.providerId);
+				const stored = auth.get(status.providerId);
 				if (requiredCredential && !status.available && authConnection.projectKeyEnvVar) {
 					projectKeyUnset = authConnection.projectKeyEnvVar;
 					credentialDetail = `required credential not found: ${unsetKeyVariableSentence(connection.id, authConnection.projectKeyEnvVar).replace(/\.$/u, "")}; this project sends only that variable to ${connection.url ?? "its url"}`;
@@ -376,7 +385,7 @@ export async function runDoctorModelChecks(
 				];
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
-			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(connection, runtime);
+			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
 			observations.set(connection.id, observation);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const connectionFinding: DoctorFinding =

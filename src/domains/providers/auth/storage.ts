@@ -420,6 +420,8 @@ export class AuthStorage {
 	private data: AuthStorageData = {};
 	private damage: string | null = null;
 	private writeDamage: string | null = null;
+	private lastRawContent: string | undefined;
+	private hasLoadedRaw = false;
 	private readonly failedOAuth = new Map<string, OAuthCredential>();
 	/** Providers whose last failed refresh never reached the token endpoint. */
 	private readonly networkFailedOAuth = new Set<string>();
@@ -433,12 +435,19 @@ export class AuthStorage {
 	reload(): void {
 		try {
 			const content = this.backend.read ? this.backend.read() : this.backend.withLock((current) => ({ result: current }));
+			if (this.hasLoadedRaw && content === this.lastRawContent) {
+				if (this.writeDamage !== null && this.damage === null) this.damage = this.writeDamage;
+				return;
+			}
 			const read = readStorageData(content);
 			this.data = read.data;
 			this.damage = read.damage ?? this.writeDamage;
+			this.lastRawContent = content;
+			this.hasLoadedRaw = true;
 		} catch (error) {
 			this.data = emptyData();
 			this.damage = error instanceof Error ? `it could not be read: ${error.message}` : "it could not be read";
+			this.hasLoadedRaw = false;
 		}
 	}
 
@@ -455,22 +464,27 @@ export class AuthStorage {
 
 	private persist(providerId: string, credential: AuthCredential | undefined): void {
 		try {
+			let serialized: string | undefined;
 			const committed = this.backend.withLock((current) => {
 				const read = readStorageData(current);
 				if (read.damage !== null) {
 					this.damage = read.damage;
+					this.hasLoadedRaw = false;
 					throw new AuthStorageDamagedError(read.damage, this.backend.describe?.());
 				}
 				const merged = read.data;
 				if (credential) merged[providerId] = credential;
 				else delete merged[providerId];
-				return { result: merged, next: serializeStorageData(merged) };
+				serialized = serializeStorageData(merged);
+				return { result: merged, next: serialized };
 			});
 			// The backend writes after the callback returns. Publish the merged
 			// snapshot only once that write has committed, as OAuth refresh does.
 			this.data = committed;
 			this.damage = null;
 			this.writeDamage = null;
+			this.lastRawContent = serialized;
+			this.hasLoadedRaw = serialized !== undefined;
 			this.failedOAuth.delete(providerId);
 		} catch (error) {
 			// A write that failed for a reason the damage refusal does not cover: a
@@ -478,6 +492,7 @@ export class AuthStorage {
 			// This used to go into an errors array with no consumer, so the store
 			// reported itself clean while disk held none of what was just written.
 			// damageReason() is the channel `pancode auth` and `pancode doctor` read.
+			this.hasLoadedRaw = false;
 			if (error instanceof AuthStorageDamagedError) throw error;
 			this.damage = error instanceof Error ? `it could not be written: ${error.message}` : "it could not be written";
 			this.writeDamage = this.damage;
@@ -518,22 +533,31 @@ export class AuthStorage {
 		signal?: AbortSignal,
 	): Promise<AuthCredential | undefined> {
 		let latest: AuthStorageData | undefined;
+		let latestContent: string | undefined;
 		const result = await this.backend.withLockAsync(
 			async (current) => {
 				const read = readStorageData(current);
 				if (read.damage !== null) {
 					this.damage = read.damage;
+					this.hasLoadedRaw = false;
 					throw new AuthStorageDamagedError(read.damage, this.backend.describe?.());
 				}
 				latest = read.data;
+				latestContent = current;
 				const next = await decide(read.data[providerId]);
 				if (next === null) return { result: read.data[providerId] };
 				latest = { ...read.data, [providerId]: next };
-				return { result: next, next: serializeStorageData(latest) };
+				const serialized = serializeStorageData(latest);
+				latestContent = serialized;
+				return { result: next, next: serialized };
 			},
 			signal !== undefined ? { signal } : undefined,
 		);
-		if (latest !== undefined) this.data = latest;
+		if (latest !== undefined) {
+			this.data = latest;
+			this.lastRawContent = latestContent;
+			this.hasLoadedRaw = true;
+		}
 		this.damage = null;
 		this.writeDamage = null;
 		return result;
@@ -804,15 +828,18 @@ export class AuthStorage {
 		attempt: { called: boolean },
 	): Promise<{ apiKey: string; credential: OAuthCredential; refreshed: boolean } | null> {
 		let latestData: AuthStorageData | undefined;
+		let latestContent: string | undefined;
 		const result = await this.backend.withLockAsync(
 			async (current) => {
 				const read = readStorageData(current);
 				if (read.damage !== null) {
 					this.damage = read.damage;
+					this.hasLoadedRaw = false;
 					throw new AuthStorageDamagedError(read.damage, this.backend.describe?.());
 				}
 				const currentData = read.data;
 				latestData = currentData;
+				latestContent = current;
 				const stored = currentData[providerId];
 				if (stored?.type !== "oauth") {
 					return { result: null };
@@ -834,9 +861,11 @@ export class AuthStorage {
 				};
 				const merged: AuthStorageData = { ...currentData, [providerId]: next };
 				latestData = merged;
+				const serialized = serializeStorageData(merged);
+				latestContent = serialized;
 				return {
 					result: { apiKey: await getEngineOAuthApiKey(providerId, next), credential: next, refreshed: true },
-					next: serializeStorageData(merged),
+					next: serialized,
 				};
 			},
 			{ signal },
@@ -844,7 +873,11 @@ export class AuthStorage {
 		// Adopt the view only after the backend has committed it. Pi 0.84's
 		// CredentialStore.modify pattern prevents a cancellation between refresh
 		// and persistence from making memory advertise a token disk never received.
-		if (latestData) this.data = latestData;
+		if (latestData) {
+			this.data = latestData;
+			this.lastRawContent = latestContent;
+			this.hasLoadedRaw = true;
+		}
 		this.damage = null;
 		this.writeDamage = null;
 		this.failedOAuth.delete(providerId);
