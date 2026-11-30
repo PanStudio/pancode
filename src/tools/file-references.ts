@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { open, readFile, stat as statFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import path from "node:path";
 import { expandConfigPath } from "../core/resolve-config-value.js";
 import type { ImageContent } from "../engine/types.js";
@@ -36,6 +37,8 @@ interface FileReferenceOptions {
 export class FileReferenceError extends Error {}
 
 const DEFAULT_IMAGE_MAX_BASE64_BYTES = 4.5 * 1024 * 1024;
+const MAX_SOURCE_IMAGE_BYTES = 20_000_000;
+const BOUNDED_READ_CHUNK_BYTES = 64 * 1024;
 /** Rendered PDF or archive text an attachment carries; read continues past it. */
 const DOCUMENT_ATTACHMENT_MAX_BYTES = 32 * 1024;
 
@@ -129,20 +132,74 @@ function notInlined(filePath: string, note: string, warning: string): FileRefere
 	);
 }
 
-async function readSignature(filePath: string, size: number): Promise<Buffer> {
-	const bytes = Buffer.alloc(Math.min(size, SIGNATURE_BYTES));
-	const handle = await open(filePath, "r");
+function nonBlockingReadFlags(noFollow: boolean): number {
+	if (process.platform === "win32") return constants.O_RDONLY;
+	return constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (noFollow ? (constants.O_NOFOLLOW ?? 0) : 0);
+}
+
+async function readHandleBounded(
+	handle: FileHandle,
+	maxBytes: number,
+	signal?: AbortSignal,
+	prefix?: Buffer,
+): Promise<{ ok: true; bytes: Buffer } | { ok: false; reason: "too-large" | "aborted"; size?: number }> {
+	const chunks: Buffer[] = prefix && prefix.byteLength > 0 ? [prefix] : [];
+	let total = prefix?.byteLength ?? 0;
+	if (total > maxBytes) return { ok: false, reason: "too-large", size: total };
+	const limit = maxBytes + 1;
+	while (total < limit) {
+		if (signal?.aborted) return { ok: false, reason: "aborted" };
+		const toRead = Math.min(BOUNDED_READ_CHUNK_BYTES, limit - total);
+		const buf = Buffer.allocUnsafe(toRead);
+		const { bytesRead } = await handle.read(buf, 0, toRead, null);
+		if (bytesRead === 0) break;
+		chunks.push(bytesRead === toRead ? buf : buf.subarray(0, bytesRead));
+		total += bytesRead;
+	}
+	if (total > maxBytes) return { ok: false, reason: "too-large", size: total };
+	return { ok: true, bytes: chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, total) };
+}
+
+export type BoundedRegularFileRead =
+	| { ok: true; bytes: Buffer }
+	| { ok: false; reason: "not-file" | "too-large" | "aborted"; size?: number };
+
+/**
+ * Open and read a regular file without blocking on FIFOs or exceeding `maxBytes`
+ * even if the file grows or is replaced after stat.
+ */
+export async function readBoundedRegularFile(
+	filePath: string,
+	maxBytes: number,
+	options?: { noFollow?: boolean; signal?: AbortSignal },
+): Promise<BoundedRegularFileRead> {
+	if (options?.signal?.aborted) return { ok: false, reason: "aborted" };
+	let handle: FileHandle;
 	try {
-		let filled = 0;
-		while (filled < bytes.length) {
-			const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, filled);
-			if (bytesRead === 0) break;
-			filled += bytesRead;
-		}
-		return bytes.subarray(0, filled);
+		handle = await open(filePath, nonBlockingReadFlags(options?.noFollow === true));
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "EISDIR") return { ok: false, reason: "not-file" };
+		throw err;
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) return { ok: false, reason: "not-file" };
+		if (info.size > maxBytes) return { ok: false, reason: "too-large", size: info.size };
+		return await readHandleBounded(handle, maxBytes, options?.signal);
 	} finally {
 		await handle.close();
 	}
+}
+
+async function readSignatureFromHandle(handle: FileHandle, size: number): Promise<Buffer> {
+	const bytes = Buffer.alloc(Math.min(size, SIGNATURE_BYTES));
+	let filled = 0;
+	while (filled < bytes.length) {
+		const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, null);
+		if (bytesRead === 0) break;
+		filled += bytesRead;
+	}
+	return bytes.subarray(0, filled);
 }
 
 function result(
@@ -239,29 +296,50 @@ export async function prepareBoundedImage(bytes: Buffer, maxBytes: number): Prom
 async function readFileReferenceAsync(fileArg: string, options: FileReferenceOptions): Promise<FileReferenceResult> {
 	options.signal?.throwIfAborted();
 	const filePath = expandConfigPath(fileArg, options.cwd === undefined ? undefined : { cwd: options.cwd });
-	let stat: Awaited<ReturnType<typeof statFile>>;
+	let handle: FileHandle;
 	try {
-		stat = await statFile(filePath);
+		handle = await open(filePath, nonBlockingReadFlags(false));
 	} catch (err) {
 		const code = (err as NodeJS.ErrnoException).code;
 		if (code === "ENOENT" || code === "ENOTDIR") {
 			if (options.missing === "leave") return result(`@${fileArg}`);
 			return result("", [{ type: "error", message: `file not found: ${filePath}`, path: filePath }]);
 		}
+		if (code === "EISDIR") {
+			return result("", [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
+		}
 		const reason = err instanceof Error ? err.message : String(err);
 		return result("", [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
 	}
-	if (!stat.isFile()) {
-		return result("", [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
-	}
-	if (stat.size === 0) return result("", [], [], [filePath]);
 	let isPdf = path.extname(filePath).toLowerCase() === ".pdf";
+	let statSize = 0;
+	let signature: Buffer;
+	let kind: DocumentKind | null;
+	let closed = false;
+	const closeHandle = async (): Promise<void> => {
+		if (closed) return;
+		closed = true;
+		await handle.close();
+	};
 	try {
+		let stat: Awaited<ReturnType<FileHandle["stat"]>>;
+		try {
+			stat = await handle.stat();
+		} catch (err) {
+			const reason = err instanceof Error ? err.message : String(err);
+			return result("", [{ type: "error", message: `file could not be stat'ed: ${reason}`, path: filePath }]);
+		}
+		if (!stat.isFile()) {
+			return result("", [{ type: "error", message: `not a file: ${filePath}`, path: filePath }]);
+		}
+		statSize = stat.size;
+		if (statSize === 0) return result("", [], [], [filePath]);
 		// Classify from the first bytes, so a large file is not read into memory just to be named (#438).
-		const signature = await readSignature(filePath, stat.size);
-		const kind = detectDocumentKind(filePath, signature);
+		signature = await readSignatureFromHandle(handle, statSize);
+		kind = detectDocumentKind(filePath, signature);
 		isPdf ||= kind === "pdf";
 		if (isPdf) {
+			await closeHandle();
 			// PDF bytes are not text context; share read's bounded page extraction (#438).
 			const [{ pdfTextHeader, renderPdf }, { truncateUtf8 }] = await Promise.all([
 				import("./read-documents/pdf.js"),
@@ -305,11 +383,20 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 		if (imageMimeType) {
 			if (options.includeImages !== true) return result(`@${fileArg}`);
 
-			const bytes = await readFile(filePath);
+			const imageRead = await readHandleBounded(handle, MAX_SOURCE_IMAGE_BYTES, options.signal, signature);
+			if (!imageRead.ok) {
+				if (imageRead.reason === "aborted") options.signal?.throwIfAborted();
+				return result(
+					renderImageFile(filePath, "[Image omitted: could not be resized below the inline image size limit.]"),
+					[],
+					[],
+					[filePath],
+				);
+			}
 			const originalImage: ImageContent = {
 				type: "image",
 				mimeType: imageMimeType,
-				data: bytes.toString("base64"),
+				data: imageRead.bytes.toString("base64"),
 			};
 
 			const resized = await resizeImage(originalImage);
@@ -333,10 +420,11 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 			);
 		}
 		if (kind === "zip" || kind === "tar" || kind === "gzip") {
-			return await renderArchiveReference(filePath, kind, stat.size, options.signal);
+			await closeHandle();
+			return await renderArchiveReference(filePath, kind, statSize, options.signal);
 		}
 		// A binary or oversized file is named, not refused, so the model can still inspect it with its tools (#438).
-		const size = formatSize(stat.size);
+		const size = formatSize(statSize);
 		const binary = () =>
 			notInlined(
 				filePath,
@@ -344,22 +432,33 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 				`a binary file, not text (${size})`,
 			);
 		if (signature.includes(0)) return binary();
-		if (stat.size > INLINE_TEXT_MAX_BYTES) {
+		if (statSize > INLINE_TEXT_MAX_BYTES) {
 			return notInlined(
 				filePath,
 				`text file (${size}) is larger than the ${formatSize(INLINE_TEXT_MAX_BYTES)} inline limit, not inlined; read it in windows with read and offset/limit`,
 				`too large to include (${size})`,
 			);
 		}
-		const bytes = await readFile(filePath);
+		const textRead = await readHandleBounded(handle, INLINE_TEXT_MAX_BYTES, options.signal, signature);
+		if (!textRead.ok) {
+			if (textRead.reason === "aborted") options.signal?.throwIfAborted();
+			const actualSize = formatSize(textRead.size ?? statSize);
+			return notInlined(
+				filePath,
+				`text file (${actualSize}) is larger than the ${formatSize(INLINE_TEXT_MAX_BYTES)} inline limit, not inlined; read it in windows with read and offset/limit`,
+				`too large to include (${actualSize})`,
+			);
+		}
 		// Match read's NUL-based binary check; encoding mismatches and ANSI logs remain text (#438).
-		if (bytes.includes(0)) return binary();
-		return result(renderTextFile(filePath, bytes.toString("utf8")), [], [], [filePath]);
+		if (textRead.bytes.includes(0)) return binary();
+		return result(renderTextFile(filePath, textRead.bytes.toString("utf8")), [], [], [filePath]);
 	} catch (err) {
 		options.signal?.throwIfAborted();
 		const reason = err instanceof Error ? err.message : String(err);
 		if (isPdf) throw new FileReferenceError(`PDF attachment ${filePath} could not be extracted: ${reason}`);
 		return result("", [{ type: "error", message: `file could not be read: ${reason}`, path: filePath }]);
+	} finally {
+		await closeHandle();
 	}
 }
 
