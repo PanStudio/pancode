@@ -783,6 +783,36 @@ entries:
           Use when developing or diagnosing PanCode itself."
   - kind: skill
     publisher: pancode
+    name: pancode-tour
+    description: "Runs a hands-on interactive tour of PanCode in the operator's
+      workspace: workspace inspection, a read-only parallel scout dispatch,
+      /view and /rewind, a configure_pancode preview, and how bundled specialist
+      packs are suggested and installed."
+    category: meta
+    audit: pass
+    triggers:
+      - take a 2-minute tour with panos
+      - take a tour of pancode
+      - give me a tour of pancode
+      - show me what pancode can do
+      - teach me how to use pancode
+      - learn pancode
+      - pancode tour
+      - set up pancode
+    version: 0.1.0
+    sourceUrl: packs/skills/meta/pancode-tour
+    sha256: 104dcf76cb0f46ed8ac63c1c24c07663bc8a6c42346ebe65012c718ca024b8bc
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: skill
+        name: pancode-tour
+        description: "Runs a hands-on interactive tour of PanCode in the operator's
+          workspace: workspace inspection, a read-only parallel scout dispatch,
+          /view and /rewind, a configure_pancode preview, and how bundled
+          specialist packs are suggested and installed."
+  - kind: skill
+    publisher: pancode
     name: plan-interview
     description: Stress-tests a plan, design, or idea through a phased
       one-question-at-a-time interview before code is written, ending in a

@@ -286,6 +286,24 @@
 			"category": "meta"
 		},
 		{
+			"name": "pancode-tour",
+			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
+			"triggers": [
+				"take a 2-minute tour with panos",
+				"take a tour of pancode",
+				"give me a tour of pancode",
+				"show me what pancode can do",
+				"teach me how to use pancode",
+				"learn pancode",
+				"pancode tour",
+				"set up pancode"
+			],
+			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-tour",
+			"version": "0.1.0",
+			"audit": "pass",
+			"category": "meta"
+		},
+		{
 			"name": "skill-authoring",
 			"description": "Writes, reviews, or prunes a SKILL.md, judging whether its description, body, and length earn their cost. Not for packaging a workflow that just happened; use workflow-capture.",
 			"triggers": [

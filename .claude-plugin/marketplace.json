@@ -191,6 +191,14 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
+			"name": "pancode-tour",
+			"source": "./hub/packs/skills/meta/pancode-tour",
+			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
+			"version": "0.1.0",
+			"category": "meta",
+			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
 			"name": "plan-interview",
 			"source": "./hub/packs/skills/workflow/plan-interview",
 			"description": "Stress-tests a plan, design, or idea through a phased one-question-at-a-time interview before code is written, ending in a compact decision log. Not for a multi-perspective debate; use design-council.",
