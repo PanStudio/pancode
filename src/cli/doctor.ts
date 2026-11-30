@@ -2,8 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { readSettings } from "../core/config.js";
-import { DEFAULT_SETTINGS, type EgressSettings, type HomeReadsSettings } from "../core/defaults.js";
+import { type PancodeSettings, readSettings } from "../core/config.js";
+import {
+	DEFAULT_SETTINGS,
+	type EgressSettings,
+	type HomeReadsSettings,
+	type SafetySettings,
+} from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
 import { canonicalizePath } from "../core/path-canonical.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
@@ -27,7 +32,7 @@ import {
 import { hostResourceStatus, resourceStatusLine, resourceStatusRefuses } from "../core/sandbox/resource-limits.js";
 import { discoverSecretMasks } from "../core/sandbox/secret-files.js";
 import { hostSandboxStatus, sandboxStatusLine } from "../core/sandbox/status.js";
-import type { SandboxMode, UnixSocketMode } from "../core/sandbox/types.js";
+import type { SandboxMode } from "../core/sandbox/types.js";
 import { unixSocketHostState } from "../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
 import {
@@ -60,12 +65,7 @@ import {
 	resolveLocalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { workspaceSnapshotRepositoryPresent } from "../domains/workspace-snapshots/store.js";
-import {
-	type AutonomyLevel,
-	DEFAULT_AUTONOMY_LEVEL,
-	effectiveYoloConfinement,
-	type YoloConfinement,
-} from "../lib/autonomy/autonomy.js";
+import { type AutonomyLevel, effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { droppedScratchRoots, effectiveScratchRoots } from "../lib/scratch-roots/scratch-roots.js";
 import {
 	classifyDefaultConnection,
@@ -140,11 +140,12 @@ export interface DoctorCollectOptions {
 	workspaceRoot?: string;
 }
 
-function configuredAutonomy(): AutonomyLevel {
+function readUserSettings(): PancodeSettings | null {
 	try {
-		return readSettings().safety.autonomy;
+		return readSettings();
 	} catch {
-		return DEFAULT_AUTONOMY_LEVEL;
+		// An unreadable settings file has its own doctor row; callers fall back to defaults.
+		return null;
 	}
 }
 
@@ -152,15 +153,9 @@ function configuredAutonomy(): AutonomyLevel {
  * One info row per copilot-sdk connection that opted into the long-context tier, so the larger prompt budget and
  * its prices are visible. The default tier, the common case, adds no row.
  */
-function copilotTierFindings(): DoctorFinding[] {
-	let connections: ReadonlyArray<{ id: string; runtime: string; contextTier?: "default" | "long_context" }>;
-	try {
-		connections = readSettings().connections;
-	} catch {
-		// An unreadable settings file has its own doctor row.
-		return [];
-	}
-	return connections.flatMap((connection) => {
+function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] {
+	if (settings === null) return [];
+	return settings.connections.flatMap((connection) => {
 		const label = copilotContextTierLabel(connection);
 		return label
 			? [
@@ -181,14 +176,11 @@ function copilotTierFindings(): DoctorFinding[] {
  * cannot be one. Validation rejects the rest; these depend on where the
  * session runs, so doctor names them instead of letting them drop silently (#419).
  */
-export function scratchRootFindings(workspaceRoot: string): DoctorFinding[] {
-	let configured: ReadonlyArray<string>;
-	try {
-		configured = readSettings().safety.scratchRoots;
-	} catch {
-		// An unreadable settings file has its own doctor row.
-		return [];
-	}
+export function scratchRootFindings(
+	workspaceRoot: string,
+	configured: ReadonlyArray<string> | undefined = readUserSettings()?.safety.scratchRoots,
+): DoctorFinding[] {
+	if (configured === undefined) return [];
 	return droppedScratchRoots(configured, workspaceRoot).map(({ root, reason }) => ({
 		ok: true,
 		name: "safety.scratchRoots",
@@ -201,13 +193,7 @@ export function scratchRootFindings(workspaceRoot: string): DoctorFinding[] {
  * The host's OS sandbox as `pancode version --sandbox` reports it: the setting, the backend found, the seccomp
  * baseline and what the main shell and a local worker do with them, each on its own.
  */
-function sandboxStatusFinding(): DoctorFinding {
-	let safety = DEFAULT_SETTINGS.safety;
-	try {
-		safety = readSettings().safety;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the defaults.
-	}
+function sandboxStatusFinding(safety: SafetySettings): DoctorFinding {
 	const status = hostSandboxStatus(safety);
 	return {
 		ok: true,
@@ -226,13 +212,7 @@ function sandboxStatusFinding(): DoctorFinding {
  * The resource ceilings (`safety.resources`, D13): what this host can enforce per command, what is set, and that a
  * set limit it cannot enforce refuses its commands. Disk is never bounded.
  */
-function resourceLimitsFinding(): DoctorFinding {
-	let safety = DEFAULT_SETTINGS.safety;
-	try {
-		safety = readSettings().safety;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the defaults.
-	}
+function resourceLimitsFinding(safety: SafetySettings): DoctorFinding {
 	const status = hostResourceStatus(safety.resources);
 	const set = status.main !== null || status.workers !== null;
 	return {
@@ -248,12 +228,16 @@ function resourceLimitsFinding(): DoctorFinding {
  * main-session sandbox at autonomy default when a backend exists, and where a
  * contained call may write; and whether yolo sandboxes its commands (#419).
  */
-export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
+export function shellSandboxFinding(
+	workspaceRoot: string,
+	safety: SafetySettings | null = readUserSettings()?.safety ?? null,
+): DoctorFinding {
+	const effectiveSafety = safety ?? DEFAULT_SETTINGS.safety;
 	const availability = sandboxAvailability();
-	const mode = configuredSandboxMode();
-	const confinement = configuredYoloConfinement();
+	const mode: SandboxMode = effectiveSafety.sandbox;
+	const confinement = effectiveYoloConfinement(safety ?? undefined);
 	const workspace = canonicalizePath(workspaceRoot) ?? workspaceRoot;
-	const scratchRoots = effectiveScratchRoots(configuredScratchRoots(), workspaceRoot);
+	const scratchRoots = effectiveScratchRoots(effectiveSafety.scratchRoots, workspaceRoot);
 	const roots = mainSandboxPolicy({ workspace, scratchRoots }).writableRoots;
 	const uncontained = !mainShellContained(mode, availability);
 	// Match planMainSandboxLaunch: host temp module caches are already masked with an empty tmpfs under bwrap, so
@@ -265,7 +249,7 @@ export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
 	const secrets = uncontained
 		? null
 		: discoverSecretMasks({ workspaceRoots: [workspace], scratchRoots }, moduleCacheMasks);
-	const unixSockets = configuredUnixSockets();
+	const unixSockets = effectiveSafety.sandboxUnixSockets;
 	// Masks stand in for a filter bubblewrap could not load, and abstract sockets stay reachable.
 	const socketFallback = !uncontained && unixSocketHostState(unixSockets, availability).kind === "masks";
 	const secretFiles =
@@ -301,7 +285,7 @@ export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
 			confinement,
 			secretFiles,
 			unixSockets,
-			mainEgressFacts(availability),
+			mainEgressFacts(availability, effectiveSafety.egress),
 		),
 	};
 }
@@ -311,7 +295,7 @@ export function shellSandboxFinding(workspaceRoot: string): DoctorFinding {
  * session's is listed, what its contained commands in this workspace would
  * see. A plan that would refuse every command warns.
  */
-function homeReadsFinding(workspaceRoot: string): DoctorFinding {
+function homeReadsFinding(workspaceRoot: string, safety: SafetySettings): DoctorFinding {
 	let setting: HomeReadsSettings;
 	try {
 		setting = readLayeredSettings(workspaceRoot).settings.safety.homeReads;
@@ -321,9 +305,9 @@ function homeReadsFinding(workspaceRoot: string): DoctorFinding {
 	}
 	const availability = sandboxAvailability();
 	const list = homeReadList(setting, "main");
-	const backend = mainShellContained(configuredSandboxMode(), availability) ? availability.backend : null;
+	const backend = mainShellContained(safety.sandbox, availability) ? availability.backend : null;
 	const workspace = physicalSandboxPath(canonicalizePath(workspaceRoot) ?? workspaceRoot);
-	const scratchRoots = effectiveScratchRoots(configuredScratchRoots(), workspaceRoot);
+	const scratchRoots = effectiveScratchRoots(safety.scratchRoots, workspaceRoot);
 	const plan =
 		list === undefined || backend === null
 			? null
@@ -345,14 +329,10 @@ function homeReadsFinding(workspaceRoot: string): DoctorFinding {
 }
 
 /** The operator's `safety.egress.main` and upstream proxy as the doctor shows them, credentials redacted. */
-function mainEgressFacts(availability: ReturnType<typeof sandboxAvailability>): MainSandboxEgressFacts {
-	let egress: EgressSettings;
-	try {
-		egress = readSettings().safety.egress;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the default.
-		egress = DEFAULT_SETTINGS.safety.egress;
-	}
+function mainEgressFacts(
+	availability: ReturnType<typeof sandboxAvailability>,
+	egress: EgressSettings,
+): MainSandboxEgressFacts {
 	return {
 		mode: egress.main.mode,
 		granted: egressGrants(egress.main.allow, egress.main.presets).origins.size,
@@ -367,12 +347,11 @@ function mainEgressFacts(availability: ReturnType<typeof sandboxAvailability>): 
  * the operator's own work that runs on the host. A confined entry this host
  * cannot sandbox warns, since that integration then refuses to start.
  */
-function hostLaunchersFinding(workspaceRoot: string): DoctorFinding {
+function hostLaunchersFinding(workspaceRoot: string, safety: SafetySettings): DoctorFinding {
 	const confine = layeredConfineList(workspaceRoot);
 	const backend = sandboxAvailability();
 	const refused = confine.length > 0 && !backend.available;
-	const readerProblem =
-		configuredSandboxMode() === "off" ? "safety.sandbox is off" : documentReaderSandboxProblem(backend);
+	const readerProblem = safety.sandbox === "off" ? "safety.sandbox is off" : documentReaderSandboxProblem(backend);
 	const readerLine =
 		readerProblem === null
 			? "sqlite and PDF readers: read-only sandbox, no network"
@@ -390,8 +369,8 @@ function hostLaunchersFinding(workspaceRoot: string): DoctorFinding {
 }
 
 /** Scheduler clients need a daemon socket the sandbox blocks, so they leave it with approval. */
-function schedulerClientFindings(): DoctorFinding[] {
-	if (!mainShellContained(configuredSandboxMode(), sandboxAvailability())) return [];
+function schedulerClientFindings(safety: SafetySettings): DoctorFinding[] {
+	if (!mainShellContained(safety.sandbox, sandboxAvailability())) return [];
 	const found = resolveOnPath([...SCHEDULER_CLIS]).binary;
 	if (found === undefined) return [];
 	return [
@@ -404,56 +383,11 @@ function schedulerClientFindings(): DoctorFinding[] {
 	];
 }
 
-function configuredUnixSockets(): UnixSocketMode {
-	try {
-		return readSettings().safety.sandboxUnixSockets;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the default.
-		return "block";
-	}
-}
-
-/** The confinement a yolo run here resolves to, through the same reader the runtime uses. */
-function configuredYoloConfinement(): YoloConfinement {
-	try {
-		return effectiveYoloConfinement(readSettings().safety);
-	} catch {
-		// An unreadable settings file has its own doctor row; the pin and the default still apply.
-		return effectiveYoloConfinement(undefined);
-	}
-}
-
-function configuredSandboxMode(): SandboxMode {
-	try {
-		return readSettings().safety.sandbox;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the default.
-		return "auto";
-	}
-}
-
-function configuredSnapshotsOn(): boolean {
-	try {
-		return readSettings().safety.snapshots !== "off";
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the default.
-		return true;
-	}
-}
-
-function configuredScratchRoots(): ReadonlyArray<string> {
-	try {
-		return readSettings().safety.scratchRoots;
-	} catch {
-		// An unreadable settings file has its own doctor row; judge with the temp roots alone.
-		return [];
-	}
-}
-
 async function deepFindings(
 	untouched: boolean,
 	workspaceRoot: string,
 	deep: DoctorDeepOptions,
+	safety: SafetySettings,
 ): Promise<DoctorFinding[]> {
 	// Loaded on demand, as the model sweep loads the runtimes: plain doctor
 	// never pays for the providers domain or the policy engine.
@@ -489,12 +423,12 @@ async function deepFindings(
 	}
 	const contractRows = contractDryRunFindings({
 		workspaceRoot,
-		autonomy: deep.autonomy ?? configuredAutonomy(),
-		scratchRoots: configuredScratchRoots(),
-		scriptSandbox: yoloScriptSandboxState(configuredSandboxMode(), sandboxAvailability()),
+		autonomy: deep.autonomy ?? safety.autonomy,
+		scratchRoots: safety.scratchRoots,
+		scriptSandbox: yoloScriptSandboxState(safety.sandbox, sandboxAvailability()),
 		containment: {
-			sandbox: mainShellContained(configuredSandboxMode(), sandboxAvailability()),
-			snapshots: configuredSnapshotsOn() && workspaceSnapshotRepositoryPresent(workspaceRoot),
+			sandbox: mainShellContained(safety.sandbox, sandboxAvailability()),
+			snapshots: safety.snapshots !== "off" && workspaceSnapshotRepositoryPresent(workspaceRoot),
 		},
 	});
 	return [...toolRows, ...contractRows];
@@ -650,19 +584,15 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// gets every check on the home it just built.
 	const untouched = !fix && isUninitializedHome();
 	const findings = runDoctor({ fix });
+	const userSettings = untouched ? null : readUserSettings();
+	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
 	const hostFacts = observeHostCapacityFacts();
 	const localCapacity: DoctorFinding = {
 		ok: true,
 		name: "local worker capacity",
 		detail: describeHostCapacity(hostFacts, resolveLocalConcurrency("auto", hostFacts)),
 	};
-	let filesEnabled = false;
-	try {
-		filesEnabled = readSettings().interface.panes.files.enabled;
-	} catch {
-		// The settings finding already reports an unreadable document. Optional
-		// integrations stay inactive rather than adding secondary warnings.
-	}
+	const filesEnabled = userSettings?.interface.panes.files.enabled ?? false;
 	const proxy = proxyEnvSummary();
 	const proxyChecks: DoctorFinding[] = proxy === null ? [] : [{ ok: true, level: "info", name: "proxy", detail: proxy }];
 	const projectRoot = pancodeWorkspaceRoot(workspaceRoot);
@@ -690,7 +620,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		...(options.confirm ? { confirm: options.confirm } : {}),
 		...(copilot?.check.kind === "keychain-only" ? { copilotKeychainLogin: copilot.check.login } : {}),
 	});
-	const copilotChecks: DoctorFinding[] = copilot ? [copilot.finding, ...copilotTierFindings()] : [];
+	const copilotChecks: DoctorFinding[] = copilot ? [copilot.finding, ...copilotTierFindings(userSettings)] : [];
 	// The interop and fleet sweeps read the state and config roots through
 	// accessors that create them, and there is no fleet or interop
 	// state to inspect before PanCode has ever written anything. On a home PanCode has
@@ -726,13 +656,13 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	const scratchChecks = untouched
 		? []
 		: [
-				...scratchRootFindings(workspaceRoot),
-				sandboxStatusFinding(),
-				resourceLimitsFinding(),
-				shellSandboxFinding(workspaceRoot),
-				hostLaunchersFinding(workspaceRoot),
-				homeReadsFinding(workspaceRoot),
-				...schedulerClientFindings(),
+				...scratchRootFindings(workspaceRoot, userSettings?.safety.scratchRoots),
+				sandboxStatusFinding(safety),
+				resourceLimitsFinding(safety),
+				shellSandboxFinding(workspaceRoot, userSettings?.safety ?? null),
+				hostLaunchersFinding(workspaceRoot, safety),
+				homeReadsFinding(workspaceRoot, safety),
+				...schedulerClientFindings(safety),
 			];
 	// Task worktrees live in the workspace too. The sweep reads claims and asks
 	// git; it removes nothing.
@@ -741,7 +671,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	const admissionChecks = untouched ? [] : dispatchAdmissionFindings({ fix });
 	// Plugin and extension state files: --fix drops install records this build does not accept.
 	const installRecordChecks = installRecordFindings({ fix });
-	const deepChecks = options.deep ? await deepFindings(untouched, workspaceRoot, options.deep) : [];
+	const deepChecks = options.deep ? await deepFindings(untouched, workspaceRoot, options.deep, safety) : [];
 	// A checkout repair replaces lazy chunks. Finish every other dynamic check before rebuilding disk.
 	const installChecks = await installationFindings(fix);
 	return [
