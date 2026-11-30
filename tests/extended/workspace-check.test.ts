@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { strictEqual } from "node:assert/strict";
+import { ok, strictEqual } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { workspaceConcern } from "../../src/cli/workspace-check.js";
+import type { SelectOptions, SelectResult, TextPromptOptions, TextResult } from "../../src/cli/select.js";
+import { confirmStartupWorkspace, workspaceConcern } from "../../src/cli/workspace-check.js";
 
 test("home and system scope require confirmation; project and scratch folders open directly", () => {
 	const home = "/home/researcher";
@@ -73,4 +74,100 @@ test("noninteractive home startup exits before the orchestrator, including throu
 		strictEqual(result.stderr.includes("This is your home folder"), true, result.stderr);
 		strictEqual(result.stderr.includes("BOOT MUST NOT RUN"), false, result.stderr);
 	}
+});
+
+test("after setup from home, offers discovered projects, path entry and folder creation instead of forcing exit", async (t) => {
+	const fakeHome = realpathSync(mkdtempSync(path.join(tmpdir(), "pancode-after-setup-home-")));
+	t.after(() => rmSync(fakeHome, { recursive: true, force: true }));
+	const discovered = path.join(fakeHome, "projects", "alpha");
+	mkdirSync(path.join(discovered, ".git"), { recursive: true });
+	const manual = path.join(fakeHome, "other-repo");
+	mkdirSync(manual, { recursive: true });
+	writeFileSync(path.join(manual, "package.json"), "{}");
+
+	// 1. Picking a discovered project folder switches cwd to it and continues startup.
+	let pickedDir: string | null = null;
+	const seenChoices: string[] = [];
+	const okPicked = await confirmStartupWorkspace(fakeHome, {
+		afterSetup: true,
+		home: fakeHome,
+		canSelect: () => true,
+		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+			for (const choice of options.choices) seenChoices.push(choice.label);
+			const match = options.choices.find((choice) => choice.label === "~/projects/alpha");
+			ok(match, `expected ~/projects/alpha in ${JSON.stringify(seenChoices)}`);
+			return { kind: "selected", value: match.value };
+		},
+		chdir: (dir) => {
+			pickedDir = dir;
+		},
+	});
+	strictEqual(okPicked, true);
+	strictEqual(pickedDir, realpathSync(discovered));
+
+	// 2. Entering an existing path rejects home itself, then accepts a valid folder and chdirs to it.
+	let enteredDir: string | null = null;
+	const okEntered = await confirmStartupWorkspace(fakeHome, {
+		afterSetup: true,
+		home: fakeHome,
+		canSelect: () => true,
+		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+			const choice = options.choices.find((c) => c.label.includes("Enter an existing"));
+			ok(choice);
+			return { kind: "selected", value: choice.value };
+		},
+		text: async (options: TextPromptOptions): Promise<TextResult> => {
+			ok(options.validate?.("~") !== null, "home itself must be rejected");
+			strictEqual(options.validate?.("~/other-repo"), null);
+			return { kind: "value", value: "~/other-repo" };
+		},
+		chdir: (dir) => {
+			enteredDir = dir;
+		},
+	});
+	strictEqual(okEntered, true);
+	strictEqual(enteredDir, realpathSync(manual));
+
+	// 3. Creating a new project folder makes it on disk, rejects system paths, and chdirs into it.
+	let createdDir: string | null = null;
+	const expectedCreated = path.join(fakeHome, "projects", "fresh-app");
+	const okCreated = await confirmStartupWorkspace(fakeHome, {
+		afterSetup: true,
+		home: fakeHome,
+		canSelect: () => true,
+		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+			const choice = options.choices.find((c) => c.label.includes("Create a new"));
+			ok(choice);
+			return { kind: "selected", value: choice.value };
+		},
+		text: async (options: TextPromptOptions): Promise<TextResult> => {
+			ok(options.validate?.("/etc/pancode-nope") !== null, "system folder must be rejected");
+			strictEqual(options.validate?.("~/projects/fresh-app"), null);
+			return { kind: "value", value: "~/projects/fresh-app" };
+		},
+		chdir: (dir) => {
+			createdDir = dir;
+		},
+	});
+	strictEqual(okCreated, true);
+	strictEqual(existsSync(expectedCreated), true);
+	strictEqual(createdDir, realpathSync(expectedCreated));
+
+	// 4. Choosing Exit for now returns false without changing cwd.
+	let exitChdir = false;
+	const exited = await confirmStartupWorkspace(fakeHome, {
+		afterSetup: true,
+		home: fakeHome,
+		canSelect: () => true,
+		select: async <T>(options: SelectOptions<T>): Promise<SelectResult<T>> => {
+			const choice = options.choices.find((c) => c.label === "Exit for now");
+			ok(choice);
+			return { kind: "selected", value: choice.value };
+		},
+		chdir: () => {
+			exitChdir = true;
+		},
+	});
+	strictEqual(exited, false);
+	strictEqual(exitChdir, false);
 });
