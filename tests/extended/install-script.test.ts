@@ -72,13 +72,19 @@ function writeBundle(scratch: string, directory: string, version: string): strin
 	writeFileSync(
 		join(pkg, "dist", "cli", "index.js"),
 		[
+			"const fs = require('node:fs');",
 			"const args = process.argv.slice(2);",
 			'if (args[0] === "--version") console.log(`PanCode $' + '{require("../../package.json").version}`);',
 			'if (args[0] === "doctor") console.log(JSON.stringify({ findings: [] }));',
-			'if (args[0] === "tools") console.log(JSON.stringify({ ok: true, message: "pane host" }));',
+			'if (args[0] === "programs" || args[0] === "tools") console.log(JSON.stringify({ ok: true, message: "pane host" }));',
+			'if (args[0] === "setup" && args[1] === "--next") console.log("Next:  cd <your project> && pancode");',
+			'if (args.length === 0 && process.env.TERM_LOG) { const locked = process.env.CHECK_LOCK ? fs.existsSync(process.env.CHECK_LOCK) : false; fs.appendFileSync(process.env.TERM_LOG, "terminal:locked=" + locked + "\\n"); }',
 			// The desktop app another installation runs: install refuses it without --handover, as the GUI does.
-			'if (args[0] === "gui") { if (process.env.GUI_LOG) require("node:fs").appendFileSync(process.env.GUI_LOG, args.join(" ") + "\\n");',
-			'  if (!args.includes("--handover")) { console.error("pancode: Background setup belongs to another installation. Run: pancode gui background install --handover"); process.exitCode = 1; } }',
+			'if (args[0] === "gui") { if (process.env.GUI_LOG) fs.appendFileSync(process.env.GUI_LOG, args.join(" ") + "\\n");',
+			'  if (process.env.GUI_STUB === "install-ok") {',
+			'    if (args[1] === "background" && args[2] === "status") console.log(JSON.stringify({ status: "absent" }));',
+			'    else if (args[1] === "background" && args[2] === "install") console.log(JSON.stringify({ status: "installed", windows: process.env.GUI_WINDOWS === "1" ? { status: "installed" } : { status: "skipped" } }));',
+			"  } else if (!args.includes('--handover')) { console.error('pancode: Background setup belongs to another installation. Run: pancode gui background install --handover'); process.exitCode = 1; } }",
 			"",
 		].join("\n"),
 	);
@@ -120,7 +126,7 @@ function runInteractive(
 		}, 20_000);
 		child.onData((chunk) => {
 			output += chunk;
-			respond?.(chunk, (text) => child.write(text));
+			respond?.(output, (text) => child.write(text));
 		});
 		child.onExit(({ exitCode }) => {
 			clearTimeout(timer);
@@ -498,6 +504,104 @@ describe("contracts/install-script", () => {
 				);
 				strictEqual(res.code, 0, `${label}:\n${res.output}`);
 				ok(!existsSync(join(home, ".zshrc")), `${label} must leave ~/.zshrc untouched`);
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("asks once on an interactive desktop session (graphical default, terminal, or later) and stays non-interactive on headless, SSH, CI and --yes", {
+		skip: process.platform !== "linux" || !existsSync(NPM_SEMVER),
+	}, async () => {
+		const root = mkdtempSync(join(tmpdir(), "pancode-install-ending-"));
+		try {
+			const mirror = join(root, "mirror");
+			writeRelease(root, mirror, "0.9.0");
+			const runCase = async (name: string, extraArgs: string[], extraEnv: Record<string, string>, answer?: string) => {
+				const home = join(root, name);
+				const installRoot = join(home, "install");
+				const bin = join(home, "bin");
+				const guiLog = join(home, "gui.log");
+				const termLog = join(home, "term.log");
+				mkdirSync(home);
+				let answered = false;
+				const res = await runInteractive(
+					["--install-dir", installRoot, "--bin-dir", bin, "--version", "0.9.0", ...extraArgs],
+					{
+						HOME: home,
+						PATH: "/usr/bin:/bin",
+						LANG: "C",
+						SHELL: "/bin/bash",
+						TMPDIR: root,
+						PANCODE_RELEASE_MIRROR: `file://${mirror}`,
+						PANCODE_TARGET: TARGET,
+						GUI_STUB: "install-ok",
+						GUI_LOG: guiLog,
+						TERM_LOG: termLog,
+						CHECK_LOCK: join(installRoot, ".install-lock"),
+						...extraEnv,
+					},
+					root,
+					answer === undefined
+						? undefined
+						: (chunk, write) => {
+								if (!answered && chunk.includes("Choice [1]:")) {
+									answered = true;
+									write(`${answer}\n`);
+								}
+							},
+				);
+				return {
+					...res,
+					guiCalls: existsSync(guiLog) ? readFileSync(guiLog, "utf8").trim().split("\n").filter(Boolean) : [],
+					termCalls: existsSync(termLog) ? readFileSync(termLog, "utf8").trim().split("\n").filter(Boolean) : [],
+				};
+			};
+
+			// Default answer (Enter) tells where the app lives and opens through gui background open.
+			const graphical = await runCase("graphical", [], { DISPLAY: ":0" }, "");
+			strictEqual(graphical.code, 0, graphical.output);
+			ok(!graphical.output.includes("desktop app installed"), graphical.output);
+			match(graphical.output, /background service ready; open PanCode from your app launcher/u);
+			match(graphical.output, /How would you like to start PanCode\?/u);
+			match(graphical.output, /open PanCode any time from your app launcher/u);
+			ok(graphical.guiCalls.includes("gui background install --json"), String(graphical.guiCalls));
+			ok(graphical.guiCalls.includes("gui background open"), String(graphical.guiCalls));
+			strictEqual(graphical.termCalls.length, 0);
+
+			// WSL desktop names the Windows Start Menu.
+			const wsl = await runCase("wsl", [], { WSL_DISTRO_NAME: "Ubuntu", GUI_WINDOWS: "1" }, "1");
+			strictEqual(wsl.code, 0, wsl.output);
+			ok(!wsl.output.includes("desktop app installed"), wsl.output);
+			match(wsl.output, /Windows Start Menu/u);
+			ok(wsl.guiCalls.includes("gui background open"), String(wsl.guiCalls));
+
+			// Terminal answer starts pancode after releasing the install lock.
+			const terminal = await runCase("terminal", [], { WAYLAND_DISPLAY: "wayland-0" }, "2");
+			strictEqual(terminal.code, 0, terminal.output);
+			ok(!terminal.guiCalls.includes("gui background open"), String(terminal.guiCalls));
+			strictEqual(terminal.termCalls.join("\n"), "terminal:locked=false");
+
+			// Later answer prints the one command and launches nothing.
+			const later = await runCase("later", [], { DISPLAY: ":0" }, "3");
+			strictEqual(later.code, 0, later.output);
+			match(later.output, /Run: pancode/u);
+			ok(!later.guiCalls.includes("gui background open"), String(later.guiCalls));
+			strictEqual(later.termCalls.length, 0);
+
+			// Headless, SSH, CI and --yes print the next step only and never prompt or open.
+			for (const [label, extraArgs, extraEnv] of [
+				["headless", [], {}],
+				["ssh", [], { DISPLAY: ":0", SSH_TTY: "/dev/pts/0" }],
+				["ci", [], { DISPLAY: ":0", CI: "1" }],
+				["yes", ["--yes"], { DISPLAY: ":0" }],
+			] as const) {
+				const res = await runCase(label, [...extraArgs], { ...extraEnv });
+				strictEqual(res.code, 0, `${label}:\n${res.output}`);
+				ok(!res.output.includes("How would you like to start PanCode?"), `${label} must not prompt:\n${res.output}`);
+				match(res.output, /Next: +cd <your project> && pancode/u, label);
+				ok(!res.guiCalls.includes("gui background open"), `${label} must not open GUI`);
+				strictEqual(res.termCalls.length, 0, `${label} must not start terminal`);
 			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });

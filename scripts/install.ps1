@@ -44,6 +44,9 @@ param(
 	[switch]$Rollback,
 	[switch]$LeavePrerelease,
 	[switch]$NoPostInstall,
+	[switch]$Gui,
+	[switch]$NoGui,
+	[switch]$Yes,
 	[switch]$Force,
 	[switch]$DryRun
 )
@@ -90,6 +93,9 @@ function Install-Pancode {
 	if ($env:PANCODE_MODIFY_PATH -and $env:PANCODE_MODIFY_PATH -notin @("0", "1")) {
 		Fail "PANCODE_MODIFY_PATH must be 1 or 0, got '$($env:PANCODE_MODIFY_PATH)'"
 	}
+	if ($env:PANCODE_INSTALL_GUI -and $env:PANCODE_INSTALL_GUI -notin @("0", "1")) {
+		Fail "PANCODE_INSTALL_GUI must be 1 or 0, got '$($env:PANCODE_INSTALL_GUI)'"
+	}
 	function Test-InteractiveTerminal {
 		if ($env:CI) { return $false }
 		if ($env:PANCODE_BACKGROUND_UPDATE -eq "1" -or $env:PANCODE_UPGRADE_PARENT -eq "1") { return $false }
@@ -100,6 +106,21 @@ function Install-Pancode {
 		} catch {
 			return $false
 		}
+	}
+	function Test-SshSession {
+		[bool]($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:SSH_CLIENT)
+	}
+	function Test-DesktopSession {
+		(Test-InteractiveTerminal) -and (-not (Test-SshSession))
+	}
+	$installGui = if ($Options.NoGui) {
+		"0"
+	} elseif ($Options.Gui) {
+		"1"
+	} elseif ($env:PANCODE_INSTALL_GUI) {
+		$env:PANCODE_INSTALL_GUI
+	} else {
+		"ask"
 	}
 	$modifyPath = if ($Options.NoModifyPath) {
 		$false
@@ -235,6 +256,7 @@ function Install-Pancode {
 	[IO.File]::WriteAllText($lockPid, [string]$PID)
 	(Get-Item -LiteralPath $lock).LastWriteTime = Get-Date
 	$work = $null
+	$launchAfter = $null
 	$preExistingChildren = @{}
 	Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID" -ErrorAction SilentlyContinue |
 		ForEach-Object { $preExistingChildren[[int]$_.ProcessId] = $true }
@@ -390,7 +412,13 @@ function Install-Pancode {
 			Fail "candidate checks failed; previous install remains active. Repair with the new version itself, then rerun this installer: $repair"
 		}
 		if (-not $Options.NoPostInstall) {
-			& $node $entry upgrade --post-install
+			$savedInstallGui = $env:PANCODE_INSTALL_GUI
+			$env:PANCODE_INSTALL_GUI = $installGui
+			try {
+				& $node $entry upgrade --post-install
+			} finally {
+				if ($null -eq $savedInstallGui) { Remove-Item Env:PANCODE_INSTALL_GUI -ErrorAction SilentlyContinue } else { $env:PANCODE_INSTALL_GUI = $savedInstallGui }
+			}
 			if ($LASTEXITCODE -ne 0) { Fail "PanCode is installed, but local initialization needs attention. Run pancode upgrade --post-install; the previous version remains available with: pancode upgrade --rollback" }
 		}
 		# When the candidate's helper installed pancode.cmd as the launcher, an exe left beside it would run first.
@@ -446,19 +474,58 @@ function Install-Pancode {
 			if ($envKey) { $envKey.Dispose() }
 		}
 		$run = if (-not $InvokedAsFile -and (Path-Contains $env:Path $binDir)) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
-		if (-not $modifyPath -and -not (Path-Contains $env:Path $binDir)) {
+		$onCurrentPath = Path-Contains $env:Path $binDir
+		if (-not $modifyPath -and -not $onCurrentPath) {
 			Say "PATH changes disabled; use the launcher commands below."
 		}
-		# The installed binary computes the next step for this home: found keys and servers, or the route in use.
-		$next = $null
-		$savedPreference = $ErrorActionPreference
-		$ErrorActionPreference = "Continue"
-		try { $next = & $node $entry setup --next 2>$null; if ($LASTEXITCODE -ne 0) { $next = $null } } catch { $next = $null } finally { $ErrorActionPreference = $savedPreference }
-		if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $run" }
-		# The background service is a separate step: `pancode gui background install` adds the logon task.
-		Write-Host "Desktop app: $run gui"
-		# Last, so the command a user copies from the bottom is one that runs as printed.
-		if (-not (Path-Contains $env:Path $binDir)) { Write-Host "$binDir is not on this terminal's PATH. Until it is, run: $run" }
+
+		$guiReady = $false
+		if ($installGui -ne "0" -and ($installGui -eq "1" -or (Test-DesktopSession))) {
+			$alreadyInstalled = $false
+			if ($installGui -eq "ask") {
+				$savedPreference = $ErrorActionPreference
+				$ErrorActionPreference = "Continue"
+				try {
+					$status = (& $node $entry gui background status 2>$null | Out-String) | ConvertFrom-Json
+					if ($LASTEXITCODE -eq 0 -and $status -and $status.status -eq "installed") { $alreadyInstalled = $true }
+				} catch { $alreadyInstalled = $false } finally { $ErrorActionPreference = $savedPreference }
+			}
+			if ($alreadyInstalled) {
+				$guiReady = $true
+			} else {
+				$guiOut = Join-Path $work "gui.out"
+				$guiErr = Join-Path $work "gui.err"
+				$savedPreference = $ErrorActionPreference
+				$ErrorActionPreference = "Continue"
+				try {
+					& $node $entry gui background install --json 1>$guiOut 2>$guiErr
+					$guiExit = $LASTEXITCODE
+				} finally { $ErrorActionPreference = $savedPreference }
+				$guiErrText = if (Test-Path -LiteralPath $guiErr) { [string](Get-Content -LiteralPath $guiErr -Raw -ErrorAction SilentlyContinue) } else { "" }
+				if ($guiExit -eq 0) {
+					$guiReady = $true
+					Ok "background service ready; open PanCode from the Start Menu, or run: pancode gui"
+					Say "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
+				} elseif ($guiErrText -match "belongs to another installation") {
+					Warn "the desktop app runs from another installation and was left as it is; move it to this one with: $run gui background install --handover"
+				} else {
+					if ($guiErrText) { [Console]::Error.Write($guiErrText) }
+					Warn "the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)"
+				}
+			}
+		}
+
+		$launchMode = if ((Test-DesktopSession) -and -not $Options.Yes -and $installGui -ne "0" -and $guiReady) { "prompt" } else { "next" }
+		$launchAfter = @{
+			Mode = $launchMode
+			Node = $node
+			Entry = $entry
+			Launcher = $launcher
+			Run = $run
+			BinDir = $binDir
+			OnCurrentPath = $onCurrentPath
+			InstallGui = $installGui
+		}
 	} finally {
 		# Stopping this script (Ctrl+C, a quitting session) leaves tar or a
 		# candidate check running and writing into staging; end only children
@@ -495,6 +562,43 @@ function Install-Pancode {
 			Remove-CreatedChain $binDir $createdBinTop
 		}
 	}
+	if ($launchAfter) {
+		if ($launchAfter.Mode -eq "prompt") {
+			Write-Host ""
+			Write-Host "How would you like to start PanCode?"
+			Write-Host "  1) Graphical app (default)"
+			Write-Host "  2) Terminal"
+			Write-Host "  3) Later"
+			$choice = Read-Host "Choice [1]"
+			if ($null -eq $choice) { $choice = "3" }
+			$choice = $choice.Trim()
+			if ($choice -eq "" -or $choice -eq "1" -or $choice -match "^[Gg]") {
+				Say "open PanCode any time from the Start Menu (PanCode)."
+				$savedPreference = $ErrorActionPreference
+				$ErrorActionPreference = "Continue"
+				try {
+					& $launchAfter.Node $launchAfter.Entry gui background open
+					if ($LASTEXITCODE -ne 0) {
+						Warn "could not open the graphical app right now; open it from the Start Menu (PanCode) or run: pancode gui"
+					}
+				} finally { $ErrorActionPreference = $savedPreference }
+			} elseif ($choice -eq "2" -or $choice -match "^[Tt]") {
+				& $launchAfter.Launcher
+			} else {
+				Write-Host "Run: $($launchAfter.Run)"
+			}
+		} else {
+			# The installed binary computes the next step for this home: found keys and servers, or the route in use.
+			$next = $null
+			$savedPreference = $ErrorActionPreference
+			$ErrorActionPreference = "Continue"
+			try { $next = & $launchAfter.Node $launchAfter.Entry setup --next 2>$null; if ($LASTEXITCODE -ne 0) { $next = $null } } catch { $next = $null } finally { $ErrorActionPreference = $savedPreference }
+			if ($next) { $next | ForEach-Object { Write-Host $_ } } else { Write-Host "Run: $($launchAfter.Run)" }
+			if ($launchAfter.InstallGui -ne "0") { Write-Host "Desktop app: $($launchAfter.Run) gui" }
+			# Last, so the command a user copies from the bottom is one that runs as printed.
+			if (-not $launchAfter.OnCurrentPath) { Write-Host "$($launchAfter.BinDir) is not on this terminal's PATH. Until it is, run: $($launchAfter.Run)" }
+		}
+	}
 }
 
 # Set only when PowerShell runs this file with -File; `irm | iex` and a script block leave it empty.
@@ -504,7 +608,8 @@ try {
 		Version = $Version; Channel = $Channel; Bundle = $Bundle
 		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
 		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
-		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Force = [bool]$Force; DryRun = [bool]$DryRun
+		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
+		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
 	})
 } catch {
 	# An installer refusal is one line with its fix, as on Linux; anything else keeps its position for a bug report.
