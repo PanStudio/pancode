@@ -55,7 +55,7 @@ Ask with `ask_user` to continue, skip ahead, or stop.
 
 ## Stop 4: One `configure_pancode` preview
 
-Read live settings with `gateway(op="call", capability="context", args={scope: "settings"})`. Ask with `ask_user` which reversible setting to preview (`interface.outputDetail`, `interface.demo`, or skip). If chosen, run `gateway(op="call", capability="configure_pancode", args={action: "preview", ...})` and show the diff. Do not call `apply` unless explicitly asked (`default` autonomy shows an approval card; `yolo` is preview-only). Mention `/settings` and `/model`.
+Read live settings with `gateway(op="call", capability="context", args={scope: "settings"})`. Ask with `ask_user` which reversible setting to preview (`interface.outputDetail`, `interface.demo`, or skip). If chosen, run `gateway(op="call", capability="configure_pancode", args={action: "preview", ...})` and show the diff. Do not call `apply` unless explicitly asked (applying always shows an approval card, even in `yolo`, auto-denying if unanswered; `rollback` restores the last logged change). Mention `/settings` and `/model`.
 
 ## Stop 5: How bundled packs are suggested
 

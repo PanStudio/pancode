@@ -190,10 +190,10 @@ describe("demo guidance tips", () => {
 		strictEqual(tipOf(guidance().turn("what is the cost of this algorithm?")), undefined);
 	});
 
-	it("keeps settings-change truthful in yolo: preview only, never claiming Apply", () => {
+	it("keeps settings-change truthful in yolo: approval card still holds and auto-denies if unanswered", () => {
 		const tip = tipOf(guidance({ autonomy: () => "yolo" }).turn("How do I switch the model in pancode?")) ?? "";
-		match(tip, /in yolo I can preview a PanCode settings diff/u);
-		doesNotMatch(tip, /for you to Apply/u);
+		match(tip, /even in yolo I can preview a PanCode settings change and show an approval card/u);
+		match(tip, /auto-denies if unanswered/u);
 	});
 
 	it("delivers slash-command tips without TUI keybindings for ACP and GUI sessions", () => {

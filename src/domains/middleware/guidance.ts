@@ -152,7 +152,7 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 			context.autonomy === "default"
 				? "Next time just ask: I can preview a PanCode settings change for you to Apply. /model and /settings open the same controls."
 				: context.autonomy === "yolo"
-					? "Next time just ask: in yolo I can preview a PanCode settings diff for you, and you apply it with /model or /settings."
+					? "Next time just ask: even in yolo I can preview a PanCode settings change and show an approval card before applying (it auto-denies if unanswered). /model and /settings open the same controls."
 					: "/model switches the chat model, and /settings holds every other PanCode option.",
 	},
 	{
