@@ -549,3 +549,17 @@ it("notes when an all-numeric first row is read as data under auto header detect
 	deepStrictEqual(explicit.total, { count: 2 });
 	deepStrictEqual(explicit.notes, []);
 });
+
+it("ambiguous-date refusal shows both month-first and day-first date_format examples neutrally", async () => {
+	const ambig = table(
+		["when", "v"],
+		[
+			["1/2/2011", "1"],
+			["2/3/2011", "2"],
+		],
+	);
+	await rejects(
+		tabularStats(ambig, { where: { when: { gte: "2011-01-01" } }, aggregates: ["count"] }),
+		/\{"when": "M\/D\/YYYY"\} or \{"when": "D\/M\/YYYY"\}/u,
+	);
+});

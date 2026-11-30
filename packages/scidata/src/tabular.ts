@@ -913,9 +913,11 @@ class Plan {
 	refuseAmbiguous(index: number, what: string): void {
 		const ambiguous = this.ambiguous(index);
 		if (ambiguous === null) return;
+		const [firstOrder, secondOrder] = ambiguous.split(" or ");
+		const name = this.names[index] as string;
 		refuse(
 			"invalid-argument",
-			`${what}, but ${JSON.stringify(this.names[index])} holds dates that read as ${ambiguous}; no value settles which field is the day. Pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")}), for example {"${this.names[index]}": "${ambiguous.split(" or ")[0]}"}`,
+			`${what}, but ${JSON.stringify(name)} holds dates that read as ${ambiguous}; no value settles which field is the day. Pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")}), for example {"${name}": "${firstOrder}"} or {"${name}": "${secondOrder}"}`,
 		);
 	}
 
