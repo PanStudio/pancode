@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { runInteropAdoptionReview } from "../../src/cli/interop.js";
 import { interopAgentKind } from "../../src/core/interop-agents.js";
 import { pancodeConfigDir } from "../../src/core/xdg.js";
 import { renderPromptContext } from "../../src/domains/context/prompt-context.js";
@@ -69,7 +70,7 @@ describe("interop discovery and adoption", () => {
 	for (const [host, root, project] of [
 		["claude-code", ".claude", ".claude"],
 		["codex", ".codex", ".codex"],
-		["antigravity", ".gemini/config", ".agents"],
+		["antigravity", ".gemini/antigravity-cli", ".agents"],
 		["copilot", ".copilot", ".github"],
 		["opencode", ".config/opencode", ".opencode"],
 	] as const) {
@@ -196,7 +197,7 @@ describe("interop discovery and adoption", () => {
 			HOME: home,
 			CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
 			CODEX_HOME: path.join(home, ".codex"),
-			ANTIGRAVITY_HOME: path.join(home, ".gemini/config"),
+			ANTIGRAVITY_HOME: path.join(home, ".gemini/antigravity-cli"),
 			OPENCODE_CONFIG_DIR: path.join(home, ".config/opencode"),
 			COPILOT_HOME: path.join(home, ".copilot"),
 		};
@@ -556,5 +557,39 @@ describe("interop discovery and adoption", () => {
 		deepStrictEqual(installed.installed, ["portable"]);
 		const again = planInteropAdoption({ host: "claude-code", inventory: found, cwd });
 		ok(again.entries.every((entry) => entry.action === "skip"));
+	});
+
+	it("offers data from hosts whose CLI is absent on PATH and documents all adoptable kinds in help", async () => {
+		file(".claude/skills/example/SKILL.md", skill);
+		const emptyBin = path.join(home, "empty-bin");
+		mkdirSync(emptyBin, { recursive: true });
+		process.env.PATH = emptyBin;
+		process.env.HOME = home;
+		delete process.env.PANCODE_INTEROP_HOME;
+		process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude");
+		const prompts: string[] = [];
+		const code = await runInteropAdoptionReview({
+			rl: {
+				question: async (query: string) => {
+					prompts.push(query);
+					return "y";
+				},
+			},
+		});
+		strictEqual(code, 0);
+		ok(
+			prompts.some((q) => q.includes("Claude Code")),
+			`expected Claude Code prompt, got ${JSON.stringify(prompts)}`,
+		);
+		ok(listInstalledPlugins(cwd, { all: true }).some((pkg) => pkg.id === "claude-code-skill-example"));
+
+		const help = spawnSync(process.execPath, [path.resolve("dist/cli/index.js"), "interop", "--help"], {
+			cwd,
+			encoding: "utf8",
+			timeout: 30_000,
+		});
+		strictEqual(help.status, 0, help.stderr);
+		ok(help.stdout.includes("hook|instructions"), help.stdout);
+		ok(help.stdout.includes("Streamable HTTP MCP"), help.stdout);
 	});
 });

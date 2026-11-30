@@ -53,7 +53,7 @@ const INVENTORIES: Partial<Record<InteropAgentId, InteropInventoryLayout>> = {
 	},
 	antigravity: {
 		settingsRegistry: "antigravity",
-		userRoot: ".gemini/config",
+		userRoot: ".gemini/antigravity-cli",
 		homeEnv: "ANTIGRAVITY_HOME",
 		projectRoots: [".agents"],
 		roots: MARKDOWN_ROOTS,
