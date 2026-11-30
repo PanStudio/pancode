@@ -134,52 +134,54 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 	if (args.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return "home";
 	if (args.some((arg) => HELP.has(arg))) return "none";
 	const subArgs = stripLeadingGlobalFlags(args);
-	const words = positional(subArgs);
-	const [command, sub, third] = words;
+	const [command, sub, third] = positional(subArgs);
+	const scope = (): "home" | "project" => (targetsScope(subArgs, "project") ? "project" : "home");
+	const home = (mutates: boolean): "none" | "home" => (mutates ? "home" : "none");
 	switch (command) {
 		case "configure": {
 			// Bare `configure` is the setup wizard; only the listing forms read.
 			const rest = subArgs.slice(subArgs.indexOf(command) + 1);
-			return rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg)) ? "home" : "none";
+			return home(rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg)));
 		}
 		case "connections":
-			if (sub === "profile") return third !== undefined && third !== "list" && third !== "bindings" ? "home" : "none";
-			return sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub) ? "home" : "none";
+			return home(
+				sub === "profile"
+					? third !== undefined && third !== "list" && third !== "bindings"
+					: sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub),
+			);
 		case "auth":
-			return sub === "login" || sub === "logout" ? "home" : "none";
+			return home(sub === "login" || sub === "logout");
 		case "config": {
 			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb.
 			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
-			if (verb !== "trust" && verb !== "set" && verb !== "unset") return "none";
-			return targetsScope(subArgs, "project") ? "project" : "home";
+			return verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
 		}
 		case "mcp":
 			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";
 			// `mcp remove` without `--scope user` edits `.pancode/mcp.yaml` when the id is declared there.
-			if (sub === "remove" && !targetsScope(subArgs, "user")) return "project";
-			return targetsScope(subArgs, "project") ? "project" : "home";
+			return sub === "remove" && !targetsScope(subArgs, "user") ? "project" : scope();
 		case "systemone": {
 			// `systemone` accepts `--scope <scope>` before the verb.
 			const verb = positional(subArgs.slice(1), SCOPE_VALUE_FLAGS)[0];
-			if (verb !== "use" && verb !== "off") return "none";
-			return targetsScope(subArgs, "project") ? "project" : "home";
+			return verb === "use" || verb === "off" ? scope() : "none";
 		}
-		case "semantic": {
-			const mutates =
-				sub === "configure" || sub === "qualify" || (sub === "inbox" && (third === "add" || third === "remove"));
-			if (!mutates) return "none";
-			return targetsScope(subArgs, "project") ? "project" : "home";
-		}
+		case "semantic":
+			return sub === "configure" || sub === "qualify" || (sub === "inbox" && (third === "add" || third === "remove"))
+				? scope()
+				: "none";
 		case "telemetry":
-			return sub === "consent" && !(subArgs.includes("--list") && !subArgs.includes("--revoke")) ? "home" : "none";
+			return home(sub === "consent" && !(subArgs.includes("--list") && !subArgs.includes("--revoke")));
 		case "interop":
 			// `adopt` without `--yes`/`-y` only prints the plan on non-TTY; `--dry-run` writes nothing.
 			// Project-scoped hooks and MCP servers still land in `.pancode/` even when `--user` is passed.
 			return sub === "adopt" && !subArgs.includes("--dry-run") && hasConfirmFlag(subArgs) ? "project" : "none";
 		case "fleet":
-			if (sub !== "nodes") return "none";
-			if (third === "test") return subArgs.includes("--record") ? "home" : "none";
-			return third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third) ? "home" : "none";
+			return home(
+				sub === "nodes" &&
+					(third === "test"
+						? subArgs.includes("--record")
+						: third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third)),
+			);
 		case "verifiers": {
 			const verb = verifiersVerb(subArgs.slice(1));
 			return verb !== undefined && ["author", "add", "edit", "rename", "remove"].includes(verb) && hasConfirmFlag(subArgs)
@@ -189,11 +191,11 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 		case "doctor":
 			return subArgs.includes("--fix") ? "project" : "none";
 		case "programs":
-			return sub === "install" || sub === "remove" || sub === "reset-profile" ? "home" : "none";
+			return home(sub === "install" || sub === "remove" || sub === "reset-profile");
 		case "reset":
 		case "uninstall":
 		case "upgrade":
-			return !subArgs.includes("--dry-run") ? "home" : "none";
+			return home(!subArgs.includes("--dry-run"));
 		default:
 			return "none";
 	}
