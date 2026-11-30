@@ -25,6 +25,7 @@
 
 import type { FSWatcher } from "node:fs";
 import { readdirSync, watch } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
@@ -78,6 +79,7 @@ interface Generation {
 	dir: string;
 	live: boolean;
 	watcher: FSWatcher | null;
+	polling: boolean;
 }
 
 export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
@@ -214,19 +216,42 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 			);
 	};
 
+	const drainNames = (gen: Generation, names: ReadonlyArray<string>): void => {
+		for (const name of names) {
+			if (REQUEST_NAME.test(name)) handle(gen, name);
+		}
+	};
+
 	const drain = (gen: Generation): void => {
 		if (disposed) return;
 		try {
 			// A sender's atomic write stages a temp file beside the request; only
 			// the renamed, final name is a request.
-			for (const name of readdirSync(join(gen.dir, "requests"))) {
-				if (REQUEST_NAME.test(name)) handle(gen, name);
-			}
+			drainNames(gen, readdirSync(join(gen.dir, "requests")));
 		} catch (error) {
-			// Runs inside a watcher callback and a timer: nothing thrown here may
-			// reach the event loop. A missing directory is an inbox closed under us.
+			// Runs inside a watcher callback: nothing thrown here may reach the
+			// event loop. A missing directory is an inbox closed under us.
 			log("debug", `peer inbox drain failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
+	};
+
+	// The 250 ms backstop poll runs off the event loop so idle guest panes do not issue
+	// four synchronous directory reads a second while the watcher handles active bursts.
+	const poll = (gen: Generation): void => {
+		if (disposed || !gen.live || gen.polling) return;
+		gen.polling = true;
+		void readdir(join(gen.dir, "requests"))
+			.then(
+				(names) => {
+					if (!disposed && names.length > 0) drainNames(gen, names);
+				},
+				(error: unknown) => {
+					log("debug", `peer inbox drain failed: ${error instanceof Error ? error.message : String(error)}`);
+				},
+			)
+			.finally(() => {
+				gen.polling = false;
+			});
 	};
 
 	const open = (): void => {
@@ -236,7 +261,7 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 			// No inbox directory yet; there is nothing to sweep.
 		}
 		const opened = openPeerInbox(deps.stateDir, { paneId, socketPath, pid: process.pid });
-		const gen: Generation = { ...opened, live: true, watcher: null };
+		const gen: Generation = { ...opened, live: true, watcher: null, polling: false };
 		try {
 			gen.watcher = watch(join(gen.dir, "requests"), () => drain(gen));
 			gen.watcher.on("error", () => undefined);
@@ -290,7 +315,7 @@ export function createPeerInbox(deps: PeerInboxDeps): PeerInbox | null {
 		return null;
 	}
 	const interval = setInterval(() => {
-		if (current !== null) drain(current);
+		if (current !== null) poll(current);
 	}, INBOX_POLL_MS);
 	interval.unref?.();
 	// A crash skips dispose; the exit event still removes the directories, and
