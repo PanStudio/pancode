@@ -117,8 +117,9 @@ if (!bundleFile) throw new Error(`${assets} holds no ${target} bundle`);
 const version = bundleFile.slice("pancode-".length, -`-${target}.tar.gz`.length);
 
 // A short, canonical path: the sandbox and browser sockets fail past 107 characters, and
-// macOS background install checks that the background directory equals its realpath.
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pcs-")));
+// background install checks that the background directory equals its realpath. The native call also
+// expands a Windows 8.3 name such as RUNNER~1, which the product's own realpath does and the JS one does not.
+const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "pcs-")));
 const home = join(scratch, "home");
 const mirror = join(scratch, "mirror");
 mkdirSync(join(mirror, "channel"), { recursive: true });
