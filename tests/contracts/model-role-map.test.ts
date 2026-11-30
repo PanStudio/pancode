@@ -352,15 +352,18 @@ describe("subscription role resolver", () => {
 				vendor: "copilot",
 				runtimeId: "copilot-sdk",
 				preferredFamily: "anthropic",
-				reportedModels: ["gpt-6.2-sol", "gpt-6-luna"],
+				reportedModels: ["gpt-6-luna", "gemini-4-carbon", "gemini-4-neon"],
 			},
 		});
 		const panos = plan.roles["panos-chat"];
 		strictEqual(panos.resolution, "unassigned");
 		strictEqual(panos.assigned, null);
 		strictEqual(panos.sameSeatAlternative?.connectionId, "copilot-org");
-		strictEqual(panos.sameSeatAlternative?.modelId, "gpt-6.2-sol");
-		strictEqual(panos.sameSeatAlternative?.family, "openai");
+		strictEqual(panos.sameSeatAlternative?.modelId, "gemini-4-neon");
+		strictEqual(panos.sameSeatAlternative?.family, "google");
+		const architect = plan.roles.architect;
+		strictEqual(architect.resolution, "unassigned");
+		strictEqual(architect.sameSeatAlternative?.modelId, "gemini-4-carbon");
 	});
 
 	it("keeps worker-only subscription runtimes off chat, memory, and compaction and proposes a chat connection", () => {
@@ -436,6 +439,26 @@ describe("subscription role resolver", () => {
 		if (multiOther.roles["panos-chat"].resolution === "cross-subscription-proposal") {
 			strictEqual(multiOther.roles["panos-chat"].proposal.connectionId, "claude-max");
 			strictEqual(multiOther.roles["panos-chat"].proposal.matchKind, "same-family-exact");
+		}
+
+		// Closer fallback class beats a higher version number in a farther fallback class.
+		const closerFallback = resolveSubscriptionRoleMap({
+			primary: {
+				connectionId: "copilot-free",
+				vendor: "copilot",
+				runtimeId: "copilot-sdk",
+				preferredFamily: "anthropic",
+				tier: "free",
+			},
+			otherConnections: [
+				{ connectionId: "claude-haiku-only", vendor: "claude", reportedModels: ["claude-haiku-5-5"] },
+				{ connectionId: "claude-opus-5", vendor: "claude", reportedModels: ["claude-opus-5"] },
+			],
+		});
+		strictEqual(closerFallback.roles.architect.resolution, "cross-subscription-proposal");
+		if (closerFallback.roles.architect.resolution === "cross-subscription-proposal") {
+			strictEqual(closerFallback.roles.architect.proposal.connectionId, "claude-opus-5");
+			strictEqual(closerFallback.roles.architect.proposal.modelId, "claude-opus-5");
 		}
 
 		const copilotBusinessDefault = resolveSubscriptionRoleMap({

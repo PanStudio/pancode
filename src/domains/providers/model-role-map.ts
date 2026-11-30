@@ -900,12 +900,15 @@ function selectInFamily(
 	models: ReadonlyArray<ClassifiedModel>,
 	family: ModelFamily,
 	desiredClass: ModelClass,
-): { model: ClassifiedModel; assignedClass: ModelClass; exact: boolean } | null {
+): { model: ClassifiedModel; assignedClass: ModelClass; fallbackStep: number } | null {
 	const exact = bestModelForClass(models, family, desiredClass);
-	if (exact !== null) return { model: exact, assignedClass: desiredClass, exact: true };
-	for (const fallbackClass of SAME_FAMILY_FALLBACK_ORDER[desiredClass]) {
+	if (exact !== null) return { model: exact, assignedClass: desiredClass, fallbackStep: 0 };
+	const order = SAME_FAMILY_FALLBACK_ORDER[desiredClass];
+	for (let index = 0; index < order.length; index += 1) {
+		const fallbackClass = order[index];
+		if (!fallbackClass) continue;
 		const candidate = bestModelForClass(models, family, fallbackClass);
-		if (candidate !== null) return { model: candidate, assignedClass: fallbackClass, exact: false };
+		if (candidate !== null) return { model: candidate, assignedClass: fallbackClass, fallbackStep: index + 1 };
 	}
 	return null;
 }
@@ -921,8 +924,9 @@ function pickCrossSubscriptionProposal(
 			(!role.requiresChatRuntime || candidate.chatEligible),
 	);
 
-	// Prefer the same family first (exact class before fallback), then other families (exact before fallback).
-	let best: { priority: number; rank: number; proposal: CrossSubscriptionProposal } | null = null;
+	// Prefer same-family over other-family, then closer fallback class, then higher version rank within the same family.
+	let best: { sameFamily: boolean; fallbackStep: number; rank: number; proposal: CrossSubscriptionProposal } | null =
+		null;
 	for (const candidate of eligible) {
 		const familiesToCheck: ReadonlyArray<ModelFamily> = [
 			preferredFamily,
@@ -932,12 +936,12 @@ function pickCrossSubscriptionProposal(
 			const match = selectInFamily(candidate.models, family, role.desiredClass);
 			if (!match) continue;
 			const sameFamily = family === preferredFamily;
-			const priority = sameFamily ? (match.exact ? 4 : 3) : match.exact ? 2 : 1;
+			const exact = match.fallbackStep === 0;
 			const matchKind: CrossSubscriptionProposal["matchKind"] = sameFamily
-				? match.exact
+				? exact
 					? "same-family-exact"
 					: "same-family-fallback"
-				: match.exact
+				: exact
 					? "other-family-exact"
 					: "other-family-fallback";
 			const proposal: CrossSubscriptionProposal = {
@@ -949,8 +953,14 @@ function pickCrossSubscriptionProposal(
 				matchKind,
 				reason: `Propose ${candidate.input.connectionId}/${match.model.id} (${family} ${match.assignedClass}) from connected ${candidate.input.vendor} subscription for explicit operator approval.`,
 			};
-			if (best === null || priority > best.priority || (priority === best.priority && match.model.rank > best.rank)) {
-				best = { priority, rank: match.model.rank, proposal };
+			const beatsBest =
+				best === null ||
+				(sameFamily && !best.sameFamily) ||
+				(sameFamily === best.sameFamily &&
+					(match.fallbackStep < best.fallbackStep ||
+						(match.fallbackStep === best.fallbackStep && family === best.proposal.family && match.model.rank > best.rank)));
+			if (beatsBest) {
+				best = { sameFamily, fallbackStep: match.fallbackStep, rank: match.model.rank, proposal };
 			}
 			// Within one candidate connection, stop checking other families once preferredFamily matches.
 			if (sameFamily) break;
@@ -965,19 +975,25 @@ function sameSeatOtherFamilyAlternative(
 	role: PanCodeRoleDefinition,
 ): AssignedRoleRoute | undefined {
 	if (role.requiresChatRuntime && !primary.chatEligible) return undefined;
+	let best: { fallbackStep: number; route: AssignedRoleRoute } | undefined;
 	for (const family of MODEL_FAMILIES) {
 		if (family === preferredFamily) continue;
 		const match = selectInFamily(primary.models, family, role.desiredClass);
 		if (!match) continue;
-		return {
-			connectionId: primary.input.connectionId,
-			vendor: primary.input.vendor,
-			modelId: match.model.id,
-			family,
-			assignedClass: match.assignedClass,
-		};
+		if (best === undefined || match.fallbackStep < best.fallbackStep) {
+			best = {
+				fallbackStep: match.fallbackStep,
+				route: {
+					connectionId: primary.input.connectionId,
+					vendor: primary.input.vendor,
+					modelId: match.model.id,
+					family,
+					assignedClass: match.assignedClass,
+				},
+			};
+		}
 	}
-	return undefined;
+	return best?.route;
 }
 
 /**
@@ -1043,21 +1059,22 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 					family: preferredFamily,
 					assignedClass: match.assignedClass,
 				};
-				roles[role.id] = match.exact
-					? {
-							role: role.id,
-							desiredClass: role.desiredClass,
-							resolution: "exact",
-							assigned,
-							reason: `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`,
-						}
-					: {
-							role: role.id,
-							desiredClass: role.desiredClass,
-							resolution: "same-family-fallback",
-							assigned,
-							reason: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
-						};
+				roles[role.id] =
+					match.fallbackStep === 0
+						? {
+								role: role.id,
+								desiredClass: role.desiredClass,
+								resolution: "exact",
+								assigned,
+								reason: `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`,
+							}
+						: {
+								role: role.id,
+								desiredClass: role.desiredClass,
+								resolution: "same-family-fallback",
+								assigned,
+								reason: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
+							};
 				continue;
 			}
 		}
