@@ -1,6 +1,6 @@
 ---
 name: sql-excel
-description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP tools instead of pandas: ad-hoc SQL queries over local CSV/Parquet files without writing a script, or reading and writing formatted .xlsx workbooks with formulas, charts, or PivotTables. Not for time-series forecasting; use time-series-forecast."
+description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP tools instead of pandas: ad-hoc SQL queries over local CSV/Parquet files without writing a script, or reading and writing formatted .xlsx workbooks with formulas, charts, or PivotTables. Not for time-series forecasting; use modelling."
 triggers:
   - query csv with duckdb sql
   - run sql on csv
