@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { launcherId } from "./desktop-entry.js";
 
 /**
  * Which user service manager keeps the background app running from login on a host, and how each one is
@@ -61,9 +62,10 @@ const xml = (value: string) =>
 
 /**
  * A per-user LaunchAgent: launchd starts it at login (RunAtLoad), restarts it when it fails but not after a clean
- * exit (KeepAlive SuccessfulExit false), and creates its files private (Umask 0077).
+ * exit (KeepAlive SuccessfulExit false), links it to PanCode.app (AssociatedBundleIdentifiers), and creates its
+ * files private (Umask 0077).
  */
-export function launchdPlist(label: string, argv: readonly string[]) {
+export function launchdPlist(label: string, argv: readonly string[], bundleId = launcherId) {
 	return [
 		'<?xml version="1.0" encoding="UTF-8"?>',
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -71,6 +73,10 @@ export function launchdPlist(label: string, argv: readonly string[]) {
 		"<dict>",
 		"\t<key>Label</key>",
 		`\t<string>${xml(label)}</string>`,
+		"\t<key>AssociatedBundleIdentifiers</key>",
+		"\t<array>",
+		`\t\t<string>${xml(bundleId)}</string>`,
+		"\t</array>",
 		"\t<key>ProgramArguments</key>",
 		"\t<array>",
 		...argv.map((value) => `\t\t<string>${xml(value)}</string>`),
@@ -247,7 +253,7 @@ export function taskScript(action: ServiceAction) {
 			return [
 				strict,
 				taskLookup,
-				"if ($null -ne $t) { Stop-ScheduledTask -InputObject $t; Unregister-ScheduledTask -InputObject $t -Confirm:$false }",
+				`if ($null -ne $t) { Stop-ScheduledTask -InputObject $t; for ($i = 0; $i -lt 25 -and (Get-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -ErrorAction SilentlyContinue).State -eq 4; $i++) { Start-Sleep -Milliseconds 200 }; Unregister-ScheduledTask -InputObject $t -Confirm:$false }`,
 			].join("; ");
 		case "reload":
 			// A registered task keeps its own copy of the definition: re-register it in place, leaving a running app alone.
@@ -260,7 +266,7 @@ export function taskScript(action: ServiceAction) {
 }
 
 /** The task's state (from the show script's JSON) read as the systemd properties background.ts checks. */
-export function taskStatus(json: string, spec: TaskSpec, unitFile: string) {
+export function taskStatus(json: string, spec: TaskSpec | null, unitFile: string, name = spec?.name ?? "") {
 	const value = JSON.parse(json || "{}") as {
 		state?: number;
 		enabled?: boolean;
@@ -268,10 +274,10 @@ export function taskStatus(json: string, spec: TaskSpec, unitFile: string) {
 		arguments?: string;
 	};
 	const registered = typeof value.state === "number";
-	const ours = value.execute === spec.execute && value.arguments === spec.arguments;
+	const ours = spec !== null && value.execute === spec.execute && value.arguments === spec.arguments;
 	return [
 		// A task with this name whose action is not ours reads as another service; realpath of it never matches.
-		`FragmentPath=${registered ? (ours ? unitFile : `task:${TASK_PATH}${spec.name}`) : ""}`,
+		`FragmentPath=${registered ? (ours ? unitFile : `task:${TASK_PATH}${name}`) : ""}`,
 		`ActiveState=${value.state === 4 ? "active" : "inactive"}`,
 		`UnitFileState=${registered && value.enabled !== false ? "enabled" : "disabled"}`,
 		"MainPID=0",
