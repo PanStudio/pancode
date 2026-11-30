@@ -1317,6 +1317,34 @@ function buildChangesForRoutes(
 	return { changes, patch };
 }
 
+function applyPatchToSnapshot(
+	current: RoleMapSettingsSnapshot,
+	patch: RoleMapSettingsDiff["patch"],
+): RoleMapSettingsSnapshot {
+	const next = structuredClone(current);
+	if (patch.chat) {
+		next.chat.connection = patch.chat.connection;
+		next.chat.model = patch.chat.model;
+	}
+	if (patch.fleet?.default) {
+		next.fleet.default.connection = patch.fleet.default.connection;
+		next.fleet.default.model = patch.fleet.default.model;
+	}
+	if (patch.fleet?.profiles) next.fleet.profiles = structuredClone(patch.fleet.profiles);
+	if (patch.fleet?.agentProfiles) next.fleet.agentProfiles = { ...patch.fleet.agentProfiles };
+	if (patch.context?.memory) {
+		next.context.memory.connection = patch.context.memory.connection;
+		next.context.memory.model = patch.context.memory.model;
+	}
+	if (patch.context?.compaction) {
+		if (patch.context.compaction.provider !== undefined) {
+			next.context.compaction.provider = patch.context.compaction.provider;
+		}
+		next.context.compaction.model = patch.context.compaction.model;
+	}
+	return next;
+}
+
 /**
  * Convert a resolved subscription role map into ordered edits against PanCode's existing settings
  * leaves (`chat`, `fleet.default`, `fleet.profiles`, `fleet.agentProfiles`, `context.memory`, and
@@ -1340,7 +1368,7 @@ export function buildRoleMapSettingsDiff(
 
 	const accepted = new Set<PanCodeRoleId>(options.acceptedProposals ?? []);
 	const activeRoutes: Partial<Record<PanCodeRoleId, { connectionId: string; modelId: string }>> = {};
-	const proposals: CrossSubscriptionDiffProposal[] = [];
+	const pendingProposals: Array<{ role: PanCodeRoleId; proposal: CrossSubscriptionProposal }> = [];
 	const unassigned: Array<{ role: PanCodeRoleId; reason: string }> = [];
 
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
@@ -1351,15 +1379,7 @@ export function buildRoleMapSettingsDiff(
 			continue;
 		}
 		if (assignment.resolution === "cross-subscription-proposal") {
-			const preview = buildChangesForRoutes(
-				{ [roleDef.id]: { connectionId: assignment.proposal.connectionId, modelId: assignment.proposal.modelId } },
-				currentSettings,
-			);
-			proposals.push({
-				role: roleDef.id,
-				proposal: assignment.proposal,
-				changes: preview.changes,
-			});
+			pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
 			continue;
 		}
 		if (assignment.resolution === "unassigned") {
@@ -1368,6 +1388,15 @@ export function buildRoleMapSettingsDiff(
 	}
 
 	const { changes, patch } = buildChangesForRoutes(activeRoutes, currentSettings);
+	const afterActive = changes.length > 0 ? applyPatchToSnapshot(currentSettings, patch) : currentSettings;
+	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
+		role,
+		proposal,
+		changes: buildChangesForRoutes(
+			{ [role]: { connectionId: proposal.connectionId, modelId: proposal.modelId } },
+			afterActive,
+		).changes,
+	}));
 	return {
 		changes,
 		proposals,

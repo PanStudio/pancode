@@ -605,6 +605,18 @@ describe("role map settings diff builder", () => {
 		strictEqual(applied.fleet.profiles.architect?.model, "claude-fable-5-2");
 		strictEqual(applied.fleet.agentProfiles.architect, "architect");
 		strictEqual(applied.context.memory.connection, null);
+
+		// Applying a remaining proposal's preview after the active diff preserves already-applied fleet entries.
+		const workerProposal = approved.proposals.find((entry) => entry.role === "workers");
+		ok(workerProposal);
+		for (const change of workerProposal.changes) {
+			applyControlValue(applied, change.path, change.value, RUNTIME_FACTS);
+		}
+		deepStrictEqual(validateSettings(JSON.parse(JSON.stringify(applied))).issues, []);
+		strictEqual(applied.fleet.profiles.architect?.model, "claude-fable-5-2");
+		strictEqual(applied.fleet.profiles.worker?.model, "claude-sonnet-5-5");
+		strictEqual(applied.fleet.agentProfiles.architect, "architect");
+		strictEqual(applied.fleet.agentProfiles.verifier, "worker");
 	});
 
 	it("emits zero settings changes for Antigravity and returns ACP peer delegation guidance", () => {
