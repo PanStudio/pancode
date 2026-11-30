@@ -4,9 +4,7 @@ import { formatCount, formatElapsed } from "../../core/format-time.js";
 import { type TierPolicy, tierPolicy } from "../../core/presentation-tier.js";
 import {
 	type RunApprovalFacts,
-	type RunCell,
 	type RunFacts,
-	type RunIntegrity,
 	type RunRowLayout,
 	type RunStateKind,
 	type RunTelemetryFacts,
@@ -60,6 +58,8 @@ import {
 	compactQuantity,
 	dockedWorkerApprovalRun,
 	finishedActionFault,
+	paintRunCells,
+	runIntegrityOf,
 	workerActionParts,
 	workerPhaseActivity,
 	workerQuietWords,
@@ -695,12 +695,6 @@ function validationOf(entry: WorkerEntryState): RunValidation {
 	}
 }
 
-/** The record's integrity: verified by its seal, compromised when the seal broke, else unverified. */
-function integrityOf(result: WorkerRunResultSummary): RunIntegrity {
-	const state = result.trust?.artifactIntegrity?.state;
-	return state === "verified" ? "verified" : state === "failed" ? "compromised" : "unverified";
-}
-
 /** Why a run that did not succeed stopped, in the words a person acts on. */
 function failureReason(entry: WorkerEntryState): string {
 	const result = entry.result as WorkerRunResultSummary;
@@ -762,11 +756,16 @@ function runFactsOf(
 			...base,
 			outcome: "succeeded",
 			validation: "none",
-			integrity: integrityOf(result),
+			integrity: runIntegrityOf(result.trust?.artifactIntegrity?.state),
 			task: task === undefined ? found : `${found}${SEPARATOR}${task}`,
 		};
 	}
-	return { ...base, outcome: "succeeded", validation: validationOf(entry), integrity: integrityOf(result) };
+	return {
+		...base,
+		outcome: "succeeded",
+		validation: validationOf(entry),
+		integrity: runIntegrityOf(result.trust?.artifactIntegrity?.state),
+	};
 }
 
 /** The axes a whole trust record carries; a partial one is graded from what it has. */
@@ -882,22 +881,6 @@ function telemetryFacts(entry: WorkerEntryState): RunTelemetryFacts {
 	};
 }
 
-/** Paint the run row's cells: each cell's lead, then its glyph and text in its role. */
-function paintCells(cells: readonly RunCell[], agentPaint?: (text: string) => string): string {
-	let out = "";
-	for (const cell of cells) {
-		const glyph = cell.glyph === undefined ? "" : GLYPH[cell.glyph];
-		const body =
-			cell.slot === "agent" && agentPaint !== undefined
-				? agentPaint(cell.text)
-				: `${glyph}${cell.text}`.length === 0
-					? ""
-					: theme.fg(cell.role, `${glyph}${cell.text}`);
-		out += `${cell.lead}${body}`;
-	}
-	return out;
-}
-
 /** Up to `limit` rows, then one fold row naming how many more there are and where they are. */
 function foldRows(rows: readonly string[], limit: number, width: number, reference: string): string[] {
 	if (rows.length <= limit) return [...rows];
@@ -994,9 +977,9 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 	const tools = !rowOnly && !pending && detailed && trail.length === 0 ? toolLine(entry, width) : null;
 	const presented = !pending && (!rowOnly || detailed) ? presentedContractAnswer(entry)?.footer : undefined;
 	const rows = [
-		paintCells(layout.cells, agentPaint),
-		...(layout.continuation === null ? [] : [paintCells(layout.continuation)]),
-		...(layout.telemetry === null ? [] : [paintCells(layout.telemetry)]),
+		paintRunCells(layout.cells, agentPaint),
+		...(layout.continuation === null ? [] : [paintRunCells(layout.continuation)]),
+		...(layout.telemetry === null ? [] : [paintRunCells(layout.telemetry)]),
 		...(!outcomes && facts.length > 0 ? railLines(joinFacts(facts), "toolMetadata", width) : []),
 		...(!rowOnly && !pending && detailed ? railLines(joinFacts(routeRow(entry)), "metadata", width) : []),
 		...(inspect ? [...inspectFailureLines(entry, width), ...inspectQualityLines(entry, width)] : []),
