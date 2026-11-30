@@ -282,16 +282,16 @@ export function foldSideShare(
 		sideOutputTokens += call.output ?? budgetOf(callId);
 		if (call.automatic) automaticCalls += 1;
 	}
-	const covered = held.filter((call) => call.callId !== null && seen.has(call.callId));
-	const open = held.filter((call) => !covered.includes(call));
-	for (const call of open) sideOutputTokens += call.maxTokens;
+	const covered: SideShareHeld[] = [];
+	for (const call of held) {
+		if (call.callId !== null && seen.has(call.callId)) covered.push(call);
+		else {
+			sideOutputTokens += call.maxTokens;
+			if (!SIDE_SHARE_EXEMPT.has(call.purpose)) automaticCalls += 1;
+		}
+	}
 	return {
-		facts: {
-			automaticCalls: automaticCalls + open.filter((call) => !SIDE_SHARE_EXEMPT.has(call.purpose)).length,
-			sideOutputTokens,
-			mainOutputTokens,
-			premium: premiumReported ? premium : null,
-		},
+		facts: { automaticCalls, sideOutputTokens, mainOutputTokens, premium: premiumReported ? premium : null },
 		covered,
 	};
 }
