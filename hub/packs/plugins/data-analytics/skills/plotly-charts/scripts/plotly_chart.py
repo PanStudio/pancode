@@ -153,6 +153,14 @@ def _preview_rows(frame: pd.DataFrame) -> list[dict[str, object]]:
     return rows
 
 
+def _extremes(table: pd.DataFrame, key: str, val_col: str, key_name: str) -> dict[str, object]:
+    picks = {"max": int(table[val_col].idxmax()), "min": int(table[val_col].idxmin())}
+    return {
+        name: {key_name: str(table.loc[idx, key]), "value": round(float(table.loc[idx, val_col]), 4)}
+        for name, idx in picks.items()
+    }
+
+
 def _run_fig_json_mode(args: argparse.Namespace) -> tuple[object, dict[str, object]]:
     if not args.fig_json.exists():
         raise SystemExit(f"Figure JSON not found: {args.fig_json}")
@@ -205,20 +213,30 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
     plotted_total: float | None = None
     extremes: dict[str, object] = {}
 
-    if args.chart == "bar":
+    if args.chart in ("bar", "line"):
         if not measure_name and agg != "count":
-            raise SystemExit("--y or --y-product is required for bar charts unless --agg count.")
+            raise SystemExit(f"--y or --y-product is required for {args.chart} charts unless --agg count.")
         val_col = measure_name or "_rows"
+        x_key = args.x_col
+        if args.chart == "line" and args.time_freq is not None:
+            parsed = pd.to_datetime(df[args.x_col], errors="coerce")
+            if parsed.isna().any():
+                raise SystemExit(f"Found {int(parsed.isna().sum())} unparseable dates in '{args.x_col}'.")
+            df["_period"] = parsed.dt.to_period(args.time_freq[0]).dt.to_timestamp()
+            x_key = "_period"
+        # Bars keep missing categories as "(Missing)"; lines drop rows without an x value.
+        groups = df.groupby(x_key, dropna=args.chart == "line")
         if agg == "count":
-            table = df.groupby(args.x_col, dropna=False).size().reset_index(name=val_col)
+            table = groups.size().reset_index(name=val_col)
             source_total = float(source_rows)
         elif agg == "nunique":
-            table = df.groupby(args.x_col, dropna=False)[val_col].nunique().reset_index(name=val_col)
+            table = groups[val_col].nunique().reset_index(name=val_col)
             source_total = float(df[val_col].nunique())
         else:
-            table = df.groupby(args.x_col, dropna=False)[val_col].agg(agg).reset_index(name=val_col)
+            table = groups[val_col].agg(agg).reset_index(name=val_col)
             source_total = float(df[val_col].sum()) if agg == "sum" else None
 
+    if args.chart == "bar":
         table[args.x_col] = table[args.x_col].fillna("(Missing)").astype(str)
         if not args.keep_order:
             table = table.sort_values(val_col, ascending=False).reset_index(drop=True)
@@ -240,38 +258,9 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             labels={val_col: x_lbl, args.x_col: y_lbl},
         )
         fig.update_xaxes(rangemode="tozero")
-        idx_max = int(table[val_col].idxmax())
-        idx_min = int(table[val_col].idxmin())
-        extremes = {
-            "max": {"category": str(table.loc[idx_max, args.x_col]), "value": round(float(table.loc[idx_max, val_col]), 4)},
-            "min": {"category": str(table.loc[idx_min, args.x_col]), "value": round(float(table.loc[idx_min, val_col]), 4)},
-            "table_total_before_top": round(full_total, 4),
-        }
+        extremes = {**_extremes(table, args.x_col, val_col, "category"), "table_total_before_top": round(full_total, 4)}
 
     elif args.chart == "line":
-        if not measure_name and agg != "count":
-            raise SystemExit("--y or --y-product is required for line charts unless --agg count.")
-        val_col = measure_name or "_rows"
-        work = df.copy()
-        if args.time_freq is not None:
-            parsed = pd.to_datetime(work[args.x_col], errors="coerce")
-            if parsed.isna().any():
-                raise SystemExit(f"Found {int(parsed.isna().sum())} unparseable dates in '{args.x_col}'.")
-            work["_period"] = parsed.dt.to_period(args.time_freq[0]).dt.to_timestamp()
-            x_key = "_period"
-        else:
-            x_key = args.x_col
-
-        if agg == "count":
-            table = work.groupby(x_key).size().reset_index(name=val_col)
-            source_total = float(source_rows)
-        elif agg == "nunique":
-            table = work.groupby(x_key)[val_col].nunique().reset_index(name=val_col)
-            source_total = float(work[val_col].nunique())
-        else:
-            table = work.groupby(x_key)[val_col].agg(agg).reset_index(name=val_col)
-            source_total = float(work[val_col].sum()) if agg == "sum" else None
-
         table = table.sort_values(x_key).reset_index(drop=True)
         plotted_total = float(table[val_col].sum())
         title = args.title or f"{val_col} over {args.x_col}"
@@ -283,12 +272,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
             title=title,
             labels={x_key: args.x_label or args.x_col, val_col: args.y_label or val_col},
         )
-        idx_max = int(table[val_col].idxmax())
-        idx_min = int(table[val_col].idxmin())
-        extremes = {
-            "max": {"x": str(table.loc[idx_max, x_key]), "value": round(float(table.loc[idx_max, val_col]), 4)},
-            "min": {"x": str(table.loc[idx_min, x_key]), "value": round(float(table.loc[idx_min, val_col]), 4)},
-        }
+        extremes = _extremes(table, x_key, val_col, "x")
 
     elif args.chart == "hist":
         if args.group_by:
