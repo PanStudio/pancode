@@ -1161,7 +1161,7 @@ entries:
       steps without changing features, exact types or speed."
     version: 0.1.0
     sourceUrl: packs/plugins/ts-simplify
-    sha256: 354ca854aa885f9d0123f91f9b0c5a1f71a5a09feea89a3f071e3332dcb73a44
+    sha256: 4865df3e97d8e8455da1b29293d7d34b1dc9c5990b7ac0a33ec7224b4245f3f2
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

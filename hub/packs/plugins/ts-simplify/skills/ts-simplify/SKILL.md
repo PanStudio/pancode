@@ -76,7 +76,9 @@ Hold every step to all of these.
   caller prove the state impossible. Data from disk, network, environment,
   user input or another process is never impossible.
 - Narrating comments that restate the next line. Keep comments that say why,
-  cite an issue, or record a non-obvious constraint.
+  cite an issue, or record a non-obvious constraint. A comment the code
+  contradicts (an "impossible" branch you kept because it is reachable) gets
+  corrected in the same step.
 
 ## Equivalence traps
 

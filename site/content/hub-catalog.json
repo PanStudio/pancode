@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "ae1f026a8dfb99b7d61a0d27a3b4a8895e33bcc1a469d546ea0977acdbc43fa7",
+		"sha256": "50ef9e41d82217821f3a1edc412d3a7e762e336f633464d8d8931dd973b19a02",
 		"rows": 50,
 		"revoked": 0
 	},
@@ -222,7 +222,7 @@
 			"source": {
 				"path": "hub/packs/plugins/ts-simplify"
 			},
-			"sha256": "354ca854aa885f9d0123f91f9b0c5a1f71a5a09feea89a3f071e3332dcb73a44",
+			"sha256": "4865df3e97d8e8455da1b29293d7d34b1dc9c5990b7ac0a33ec7224b4245f3f2",
 			"install": "pancode hub install plugin:ts-simplify"
 		},
 		{
