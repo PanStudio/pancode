@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, realpath, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	lstat,
+	mkdir,
+	mkdtemp,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	rmdir,
+	stat,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { makeDirectory, readInstallerRecord } from "../pancode/http-shims.js";
+import { fileURLToPath } from "node:url";
+import { makeDirectory, readInstallerRecord, resolvePackageRoot } from "../pancode/http-shims.js";
 import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
-import { MACOS_APP_ICON_ICNS } from "./macos-icon.js";
 
 export const MACOS_APP_NAME = "PanCode.app";
 export const MACOS_APP_MANIFEST = "macos-app.json";
@@ -243,6 +256,53 @@ export async function macosAppStatus(
 	return { status: "conflict", appPath: manifest.appPath, manifest: manifestPath, entry: manifest.entry };
 }
 
+function pngOfSize(bytes: Buffer, expected: number): boolean {
+	return (
+		bytes.length >= 24 &&
+		bytes.toString("latin1", 1, 4) === "PNG" &&
+		bytes.readUInt32BE(16) === expected &&
+		bytes.readUInt32BE(20) === expected
+	);
+}
+
+function icnsChunk(type: string, payload: Buffer): Buffer {
+	const header = Buffer.alloc(8);
+	header.write(type, 0, 4, "ascii");
+	header.writeUInt32BE(8 + payload.length, 4);
+	return Buffer.concat([header, payload]);
+}
+
+/** Builds PanCode.icns from the prebuilt brand PNGs shipped with the GUI client bundle. */
+async function buildMacosAppIcon(iconHint?: string): Promise<Buffer> {
+	const dirs = [
+		...(iconHint ? [dirname(iconHint)] : []),
+		join(resolvePackageRoot(), "dist/gui/client"),
+		join(resolvePackageRoot(), "apps/pancode-gui/client/public"),
+		fileURLToPath(new URL("../../client/public", import.meta.url)),
+	];
+	let dir: string | null = null;
+	let png512: Buffer | null = null;
+	for (const candidate of new Set(dirs)) {
+		const found = await readFile(join(candidate, "icon-512.png")).catch(() => null);
+		if (found && pngOfSize(found, 512)) {
+			dir = candidate;
+			png512 = found;
+			break;
+		}
+	}
+	if (!dir || !png512) throw new Error("Prebuilt PanCode 512x512 icon asset is missing from the package.");
+	const png32 = await readFile(join(dir, "favicon.png")).catch(() => null);
+	const chunks: Buffer[] = [
+		...(png32 && pngOfSize(png32, 32) ? [icnsChunk("icp5", png32), icnsChunk("ic11", png32)] : []),
+		icnsChunk("ic09", png512),
+		icnsChunk("ic14", png512),
+	];
+	const header = Buffer.alloc(8);
+	header.write("icns", 0, 4, "ascii");
+	header.writeUInt32BE(8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0), 4);
+	return Buffer.concat([header, ...chunks]);
+}
+
 export async function installMacosApp(
 	manifestDir: string,
 	applicationsDir: string,
@@ -262,9 +322,10 @@ export async function installMacosApp(
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
 	};
 	const stableLauncher = await resolveStableLauncher(resolved.entry);
+	const icnsData = await buildMacosAppIcon(resolved.icon);
 	const desired: Record<MacosOwnedPath, { data: Buffer; mode: number }> = {
 		"Contents/Info.plist": { data: Buffer.from(macosInfoPlist(), "utf8"), mode: 0o644 },
-		"Contents/Resources/PanCode.icns": { data: MACOS_APP_ICON_ICNS, mode: 0o644 },
+		"Contents/Resources/PanCode.icns": { data: icnsData, mode: 0o644 },
 		"Contents/MacOS/PanCode": { data: Buffer.from(macosLauncherScript(resolved, stableLauncher), "utf8"), mode: 0o755 },
 	};
 	const files: OwnedFile[] = MACOS_OWNED_FILES.map((path) => ({
