@@ -553,23 +553,15 @@ async function loadWorkbook(
 	};
 }
 
-interface SheetRow {
-	number: number;
-	cells: Array<Cell | undefined>;
-}
-
-/** The sheet's rows as it inflates, with each row's 1-based number; `onBytes` is charged the inflated bytes. */
+/** The sheet's rows as it inflates; `onBytes` is charged the inflated bytes. */
 async function* sheetRows(
 	book: Workbook,
 	signal: AbortSignal | undefined,
 	onBytes?: (bytes: number) => void,
-): AsyncGenerator<SheetRow> {
-	let expected = 1;
+): AsyncGenerator<Array<Cell | undefined>> {
 	let work = 0;
 	const member = book.members.get(book.sheetPath) as ZipMember;
 	for await (const row of streamElements(memberChunks(book.path, member, book.sheetPath, onBytes), "row")) {
-		const number = Number(attribute(row.attributes, "r") ?? expected);
-		expected = number + 1;
 		const cells: Array<Cell | undefined> = [];
 		let next = 0;
 		for (const cell of elements(row.body ?? "", "c")) {
@@ -584,37 +576,33 @@ async function* sheetRows(
 			cells[column] = cellOf(cell.attributes, cell.body ?? "", book.shared, book.dates);
 		}
 		work += 1;
-		yield { number, cells };
+		yield cells;
 	}
 }
 
 /**
- * Header and blank-row bookkeeping shared by inspect and the table: the first row is the header when the option
- * says so (or, under auto, when it looks like names), and rows the sheet leaves out between two it holds are blank.
+ * Header and empty-row filtering shared by inspect and the table: rows whose cells are all empty are skipped
+ * anywhere in the sheet, and the first non-empty row is the header when the option says so (or, under auto, when
+ * it looks like names).
  */
 class SheetLayout {
 	header: string[] | null = null;
-	private expected = 0;
 	private started = false;
 
 	constructor(private readonly option: CsvHeaderOption) {}
 
-	/** Null for the header row; else the blank rows before this one, and its cells. */
-	take(row: SheetRow): { blanks: number; cells: Array<Cell | undefined> } | null {
+	/** Null for all-empty rows and the header row; else the row's cells. */
+	take(cells: Array<Cell | undefined>): Array<Cell | undefined> | null {
+		if (!cells.some((cell) => cell !== undefined && cell.cls !== "empty")) return null;
 		if (!this.started) {
 			this.started = true;
-			// The sheet starts where its first row is; rows above it are not blank data.
-			this.expected = row.number;
-			const names = Array.from(row.cells, (cell) => cell?.text.trim() ?? "");
+			const names = Array.from(cells, (cell) => cell?.text.trim() ?? "");
 			if (this.option === true || (this.option === "auto" && headerLooksLikeNames(names))) {
 				this.header = names;
-				this.expected = row.number + 1;
 				return null;
 			}
 		}
-		const blanks = Math.max(0, row.number - this.expected);
-		this.expected = row.number + 1;
-		return { blanks, cells: row.cells };
+		return cells;
 	}
 }
 
@@ -632,7 +620,16 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 	let width = 0;
 	let rowsScanned = 0;
 	let stopped = false;
-	const record = (cells: Array<Cell | undefined>): void => {
+	for await (const row of sheetRows(book, options.signal)) {
+		const cells = layout.take(row);
+		if (cells === null) {
+			width = Math.max(width, layout.header?.length ?? 0);
+			continue;
+		}
+		if (rowsScanned >= maxRows) {
+			stopped = true;
+			break;
+		}
 		width = Math.min(COLUMN_TRACK_CAP, Math.max(width, cells.length));
 		for (let column = 0; column < width; column += 1) {
 			const cell = cells[column];
@@ -650,20 +647,6 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 		if (sample.length < sampleRows)
 			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : capText(cell.text).text)));
 		rowsScanned += 1;
-	};
-	outer: for await (const row of sheetRows(book, options.signal)) {
-		const taken = layout.take(row);
-		if (taken === null) {
-			width = layout.header?.length ?? 0;
-			continue;
-		}
-		for (let blank = 0; blank <= taken.blanks; blank += 1) {
-			if (rowsScanned >= maxRows) {
-				stopped = true;
-				break outer;
-			}
-			record(blank < taken.blanks ? [] : taken.cells);
-		}
 	}
 	const header = layout.header;
 	const notes: string[] = [];
@@ -786,11 +769,10 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 					() => indexes.map((index) => raw(cells[index], book)),
 				);
 			};
-			outer: for await (const row of sheetRows(book, options.signal, (inflated) => (bytes += inflated))) {
-				const taken = layout.take(row);
-				if (taken === null) continue;
-				for (let blank = 0; blank < taken.blanks; blank += 1) if (!visit([])) break outer;
-				if (!visit(taken.cells)) break;
+			for await (const row of sheetRows(book, options.signal, (inflated) => (bytes += inflated))) {
+				const cells = layout.take(row);
+				if (cells === null) continue;
+				if (!visit(cells)) break;
 			}
 			announce(0);
 			return { bytes, stoppedBy, notes: [] };

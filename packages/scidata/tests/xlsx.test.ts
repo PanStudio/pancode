@@ -85,20 +85,19 @@ it("an xlsx workbook reads its first sheet with types, blanks and dates kept as 
 	strictEqual(read.sheet, "Orders");
 	deepStrictEqual(read.sheets, ["Orders", "Returns"]);
 	deepStrictEqual(read.header, ["Order ID", "Day", "Region", "Sales", "Paid"]);
-	strictEqual(read.rowCount, 3);
+	strictEqual(read.rowCount, 2);
 	deepStrictEqual(read.sample, [
 		["CA-1", "45659", "Attica & co", "3.5", "TRUE"],
-		[],
 		["CA-3", "45661", "NA", "12", "#N/A"],
 	]);
 	deepStrictEqual(
 		read.columns.map((column) => [column.inferredType, column.dateSerial, column.empty, column.sentinels]),
 		[
-			["string", false, 1, {}],
-			["date", true, 1, {}],
-			["string", false, 1, { NA: 1 }],
-			["float", false, 1, {}],
-			["boolean", false, 1, { "#N/A": 1 }],
+			["string", false, 0, {}],
+			["date", true, 0, {}],
+			["string", false, 0, { NA: 1 }],
+			["float", false, 0, {}],
+			["boolean", false, 0, { "#N/A": 1 }],
 		],
 	);
 	const cut = await inspectXlsx(path, { maxRows: 1 });
@@ -134,4 +133,31 @@ it("stats on a named sheet reads date serials as ISO dates, keeping Excel's none
 		tabularStats(xlsxTable(path, bytes.length, { sheet: "Missing" }), {}),
 		/no sheet "Missing"; sheets are "Orders", "Returns"/u,
 	);
+});
+
+it("skips all-empty rows anywhere in a sheet including trailing formatted empty rows", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "xlsx-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const trailingRows = Array.from(
+		{ length: 20 },
+		(_, index) => `<row r="${index + 5}"><c r="A${index + 5}" s="1" t="n" /><c r="B${index + 5}" s="1" t="n" /></row>`,
+	).join("");
+	const styled = {
+		...workbook,
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>k</t></is></c><c r="B1" t="inlineStr"><is><t>v</t></is></c></row>
+<row r="2"><c r="A2" t="inlineStr"><is><t>a</t></is></c><c r="B2" t="n"><v>1</v></c></row>
+<row r="3"><c r="A3" s="1" t="n" /><c r="B3" s="1" t="n" /></row>
+<row r="4"><c r="A4" t="inlineStr"><is><t>b</t></is></c><c r="B4" t="n"><v>2</v></c></row>
+${trailingRows}
+</sheetData></worksheet>`,
+	};
+	const path = join(dir, "trailing.xlsx");
+	const bytes = zip(styled);
+	writeFileSync(path, bytes);
+	const count = await tabularStats(xlsxTable(path, bytes.length), { aggregates: ["count"] });
+	deepStrictEqual(count.total, { count: 2 });
+	const inspected = await inspectXlsx(path);
+	if (!inspected.ok) throw new Error(inspected.message);
+	strictEqual(inspected.rowCount, 2);
 });
