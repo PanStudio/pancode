@@ -69,6 +69,20 @@ export function mutationCandidates(
 	return candidates;
 }
 
+export function candidatesReachAny(
+	roots: ReadonlyArray<string>,
+	candidates: ReadonlyArray<MutationCandidate>,
+): boolean {
+	return candidates.some((candidate) =>
+		roots.some((root) =>
+			[candidate.lexical, candidate.resolved].some(
+				(location) =>
+					isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
+			),
+		),
+	);
+}
+
 export function skillMutationReason(
 	roots: ReadonlyArray<string>,
 	candidates: ReadonlyArray<MutationCandidate>,

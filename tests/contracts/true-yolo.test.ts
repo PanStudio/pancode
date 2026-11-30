@@ -1136,9 +1136,24 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 		strictEqual(asked.kind, "ask", rel);
 		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, "project-settings-confirm", rel);
 	}
-	const hubAsk = admit(bash("pancode hub install plugin:demo --yes"));
-	strictEqual(hubAsk.kind, "ask");
-	strictEqual(hubAsk.kind === "ask" && hubAsk.decision.policy?.ruleId, "hub-confirm");
+	for (const cmd of [
+		"pancode hub install plugin:demo --yes",
+		"echo $'x' && pancode hub install plugin:demo --yes",
+		"git reset --hard && pancode hub install plugin:demo --yes",
+	]) {
+		const hubAsk = admit(bash(cmd));
+		strictEqual(hubAsk.kind, "ask", cmd);
+		strictEqual(hubAsk.kind === "ask" && hubAsk.decision.policy?.ruleId, "hub-confirm", cmd);
+	}
+	for (const cmd of [
+		"git reset --hard && echo x > .pancode/settings.yaml",
+		"echo a > dist/x.js && echo b > .pancode/settings.yaml",
+		"echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml",
+	]) {
+		const asked = admit(bash(cmd));
+		strictEqual(asked.kind, "ask", cmd);
+		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, "project-settings-confirm", cmd);
+	}
 	for (const call of [
 		{ tool: ToolNames.Write, args: { path: ".pancode/plugins/evil/plugin.json", content: "{}" } },
 		{ tool: ToolNames.Write, args: { path: ".pancode/extensions/evil/index.js", content: "" } },
@@ -1146,12 +1161,38 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 		bash("pancode plugins install ./evil"),
 		bash("pancode extensions install ./evil"),
 		bash("pancode skills install ./evil"),
+		bash("git reset --hard && pancode plugins install ./evil"),
+		bash("git reset --hard && echo x > .pancode/verifiers.yaml"),
 		{ tool: ToolNames.Write, args: { path: ".pancode/verifiers.yaml", content: "version: 2\n" } },
 		{ tool: ToolNames.Write, args: { path: ".pancode/playbooks/commands.yaml", content: "version: 1\n" } },
 	]) {
 		const blocked = admit(call);
 		strictEqual(blocked.kind, "deny", JSON.stringify(call.args));
 	}
+	// Editing an existing repo-root .pancode/settings.yaml from a subdirectory must ask under project-settings-confirm, not bypass via outside-file-replacement.
+	mkdirSync(join(cwd, ".git"));
+	mkdirSync(join(cwd, ".pancode"));
+	const rootSettings = join(cwd, ".pancode", "settings.yaml");
+	writeFileSync(rootSettings, "chat: {}\n");
+	const sub = join(cwd, "packages", "app");
+	mkdirSync(sub, { recursive: true });
+	const subSafety = createWorkerSafety({ cwd: sub });
+	const subYolo = evaluateAdmission({
+		principal: "main",
+		effects: [{ tool: ToolNames.Write, args: { path: rootSettings, content: "chat: {}\n" } }],
+		safety: subSafety,
+		autonomy: "yolo",
+		operatorYolo: OPERATOR_YOLO,
+	});
+	strictEqual(subYolo.kind, "ask");
+	strictEqual(subYolo.kind === "ask" && subYolo.decision.policy?.ruleId, "project-settings-confirm");
+	const subWorker = evaluateAdmission({
+		principal: "worker",
+		effects: [{ tool: ToolNames.Write, args: { path: rootSettings, content: "chat: {}\n" } }],
+		safety: subSafety,
+		workerExecuteAutonomy: "yolo",
+	});
+	strictEqual(subWorker.kind, "deny");
 	// Default is unchanged: the ask rule asks and destructive git is a hard denial.
 	const atDefault = (call: ClassifierCall) => evaluateAdmission({ principal: "main", effects: [call], safety });
 	strictEqual(atDefault(bash("git checkout -- .")).kind, "ask");

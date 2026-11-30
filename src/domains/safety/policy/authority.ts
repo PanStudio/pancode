@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
 import { canonicalizeExistingPath, createPathWalkMemo } from "../../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -20,7 +19,7 @@ import {
 	SETTINGS_AUTHORITY_RULE_ID,
 } from "../settings-authority.js";
 import type { activePancodeSkillRoots, mutationCandidates } from "../skill-authority.js";
-import { foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
+import { candidatesReachAny, foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
 import type { EnginePathPolicies } from "./paths.js";
@@ -44,6 +43,24 @@ export function createEngineAuthority(
 		path.join(dir, "mcp.yaml"),
 		path.join(dir, "hooks.yaml"),
 	]);
+	const ownedResourceBlock = (
+		command: string | null,
+		candidates: ReturnType<typeof mutationCandidates>,
+		walkMemo: ReturnType<typeof createPathWalkMemo>,
+	): AuthorityBlock | null => {
+		const skillReason =
+			command !== null && invokesPancodeSkillMutation(command, true)
+				? "resource installation and lifecycle changes require the operator CLI or an explicit operator install choice; draft outside installed resource roots"
+				: skillMutationReason(skillRoots, candidates, walkMemo);
+		if (skillReason !== null) {
+			return { reasonCode: "skill-authority", reasons: [skillReason], policySource: "builtin-classifier" };
+		}
+		const devRootReason = foreignDevRootReason(candidates, walkMemo);
+		if (devRootReason !== null) {
+			return { reasonCode: "dev-root-owned", reasons: [devRootReason], policySource: "builtin-classifier" };
+		}
+		return null;
+	};
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
@@ -77,14 +94,7 @@ export function createEngineAuthority(
 				candidates,
 				walkMemo,
 			) !== null ||
-			candidates.some((candidate) =>
-				userConfigFiles.some((root) =>
-					[candidate.lexical, candidate.resolved].some(
-						(location) =>
-							isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
-					),
-				),
-			)
+			candidatesReachAny(userConfigFiles, candidates)
 		) {
 			return {
 				reasonCode: "path-policy:readOnlyPaths",
@@ -94,17 +104,8 @@ export function createEngineAuthority(
 				policySource: "builtin-classifier",
 			};
 		}
-		const skillReason =
-			command !== null && invokesPancodeSkillMutation(command, true)
-				? "resource installation and lifecycle changes require the operator CLI or an explicit operator install choice; draft outside installed resource roots"
-				: skillMutationReason(skillRoots, candidates, walkMemo);
-		if (skillReason !== null) {
-			return { reasonCode: "skill-authority", reasons: [skillReason], policySource: "builtin-classifier" };
-		}
-		const devRootReason = foreignDevRootReason(candidates, walkMemo);
-		if (devRootReason !== null) {
-			return { reasonCode: "dev-root-owned", reasons: [devRootReason], policySource: "builtin-classifier" };
-		}
+		const ownedResource = ownedResourceBlock(command, candidates, walkMemo);
+		if (ownedResource !== null) return ownedResource;
 		// The path policy runs regardless of project policy validity. When
 		// `.pancode/safety.yaml` is invalid, the loader has already dropped every
 		// project-authored path entry and forced `disableDefaultPathPolicy`
@@ -194,5 +195,5 @@ export function createEngineAuthority(
 			...provenance,
 		};
 	};
-	return { authorityBlock, operatorRuleBlock };
+	return { authorityBlock, ownedResourceBlock, operatorRuleBlock };
 }

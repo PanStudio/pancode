@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import path from "node:path";
 import { bashSearchPath } from "../../../core/bash-exec.js";
 import { canonicalizePath, createPathWalkMemo } from "../../../core/path-canonical.js";
-import { isSameOrDescendant } from "../../../core/path-containment.js";
-import { pancodeProjectRoot } from "../../../core/project-root.js";
 import { mainSandboxWritableRoots } from "../../../core/sandbox/main-session.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
@@ -50,38 +47,11 @@ export interface EngineScopedDeps {
 	floorBlock: ReturnType<typeof createEngineFloor>["floorBlock"];
 	operatorRuleBlock: ReturnType<typeof createEngineAuthority>["operatorRuleBlock"];
 	evaluateCall: ReturnType<typeof createEngineNet>["evaluateCall"];
+	yoloHeldDecision: ReturnType<typeof createEngineNet>["yoloHeldDecision"];
 }
 
 export function createEngineScoped(deps: EngineScopedDeps) {
-	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall } = deps;
-	// Operator-authored command catalogs in `.pancode/` keep their read-only block
-	// under unconfined yolo too, so a model cannot redefine what verify() or
-	// playbook code steps execute.
-	const projectCatalogRoots = [
-		...new Set([
-			path.join(cwd, ".pancode", "verifiers.yaml"),
-			path.join(pancodeProjectRoot(cwd, "verifiers.yaml"), ".pancode", "verifiers.yaml"),
-			path.join(cwd, ".pancode", "playbooks", "commands.yaml"),
-			path.join(
-				pancodeProjectRoot(cwd, path.join("playbooks", "commands.yaml")),
-				".pancode",
-				"playbooks",
-				"commands.yaml",
-			),
-		]),
-	];
-	const mutatesProjectCatalog = (call: ClassifierCall, callCwd: string, command: string | null): boolean => {
-		const targets = pathPolicyTargets(command === null ? call : { tool: ToolNames.Bash, args: { command } }, callCwd);
-		const candidates = mutationCandidates(targets, callCwd, command, createPathWalkMemo());
-		return candidates.some((candidate) =>
-			projectCatalogRoots.some((root) =>
-				[candidate.lexical, candidate.resolved].some(
-					(location) =>
-						isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
-				),
-			),
-		);
-	};
+	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall, yoloHeldDecision } = deps;
 
 	/** The command a call runs and the directory it runs from, as the floor and the net judge them. */
 	const commandUnderJudgment = (call: ClassifierCall): { callCwd: string; judgedCommand: string | null } => {
@@ -157,20 +127,16 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		}
 		const normal = evaluateCall(rawCall, posture, undefined, homes);
 		if (normal.kind === "allow" || holdsAtYolo(normal)) return normal;
-		if (
-			normal.kind === "block" &&
-			normal.reasonCode === "path-policy:readOnlyPaths" &&
-			mutatesProjectCatalog(call, callCwd, judgedCommand)
-		) {
-			return normal;
-		}
-		const operator = operatorRuleBlock(call, callCwd, judgedCommand);
-		if (operator !== null)
-			return gateDecision(
-				"block",
-				{ ...base, classification: normal.classification, actionClass: normal.actionClass },
-				operator,
-			);
+		const heldDecision = yoloHeldDecision(
+			call,
+			callCwd,
+			judgedCommand,
+			{ ...base, classification: normal.classification, actionClass: normal.actionClass },
+			normal,
+			posture,
+			() => operatorRuleBlock(call, callCwd, judgedCommand),
+		);
+		if (heldDecision !== null) return heldDecision;
 		const { rejection: _rejection, match: _match, ...rest } = normal;
 		return {
 			...rest,

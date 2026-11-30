@@ -326,13 +326,17 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 	const paths = createEnginePathPolicies(projectPolicy, projectPolicyRoot);
 	const informationFlow = compileEngineInformationFlow(cwd, projectPolicy, projectPolicyRoot);
 	const { floorBlock } = createEngineFloor(cwd, ownedTrees, sourcedRules);
-	const { authorityBlock, operatorRuleBlock } = createEngineAuthority(skillRoots, projectPolicy, paths);
+	const { authorityBlock, ownedResourceBlock, operatorRuleBlock } = createEngineAuthority(
+		skillRoots,
+		projectPolicy,
+		paths,
+	);
 	const { resortDamageControl, workerContainedUnrecognized, settleDefault } = createEngineResort(
 		cwd,
 		workerSandboxContained,
 		sourcedRules,
 	);
-	const { evaluateCall } = createEngineNet({
+	const { evaluateCall, yoloHeldDecision } = createEngineNet({
 		cwd,
 		writeRootCwd,
 		writeRoots,
@@ -346,6 +350,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		sourcedRules,
 		paths,
 		authorityBlock,
+		ownedResourceBlock,
 		resortDamageControl,
 		workerContainedUnrecognized,
 		settleDefault,
@@ -357,6 +362,7 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 		floorBlock,
 		operatorRuleBlock,
 		evaluateCall,
+		yoloHeldDecision,
 	});
 	const { taskGateUnderJudgment, evaluateTaskGate } = createEngineTaskGate(cwd, {
 		evaluateScoped,
