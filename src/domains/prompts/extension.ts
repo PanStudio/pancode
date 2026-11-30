@@ -775,7 +775,7 @@ export function agentCatalogPurpose(spec: Pick<AgentSpec, "audience" | "capabili
 	return markers ? `${markers} ${spec.description}` : spec.description;
 }
 
-const CATALOG_PURPOSE_MAX_CHARS = 80;
+const CATALOG_PURPOSE_MAX_CHARS = 140;
 /** Far past the 64 the prior-session line quotes, and small enough that redacting it cannot stall a session start. */
 const PRIOR_TOPIC_MAX_CHARS = 4_096;
 const CATALOG_MAX_ENTRIES = 60;

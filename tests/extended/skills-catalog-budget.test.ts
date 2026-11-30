@@ -527,6 +527,8 @@ describe("contracts/skills reminder ranking", () => {
 
 		const first = turn("Summarize the columns of data/run.parquet as a table", "operator");
 		ok(first.includes("- science-data") && !first.includes("plotting"), "a rejected skill is not shown");
+		ok(!first.includes("skip all"), "a gated list does not invite the model to skip every match");
+		ok(first.includes("Respect tool and task restrictions."), first);
 		ok(first.includes("Load the one for the current step") && first.includes("another may follow"), first);
 		rejected.clear();
 		const verified = turn(boilerplate, "continuation");
