@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "db7bf9d9356a75156d97b2bd569aa866e5b574bccec6ecaa32e7cae1febe43dc",
-		"rows": 49,
+		"sha256": "50ef9e41d82217821f3a1edc412d3a7e762e336f633464d8d8931dd973b19a02",
+		"rows": 50,
 		"revoked": 0
 	},
 	"rows": [
@@ -209,6 +209,21 @@
 			},
 			"sha256": "a17d7bb7ddf1dae4c7219685085e0ce55314f13f9fc715add7dc9250aefa00ed",
 			"install": "pancode hub install plugin:science-data"
+		},
+		{
+			"kind": "plugin",
+			"name": "ts-simplify",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Behavior-preserving TypeScript simplification: a ts-simplify skill (doctrine, equivalence traps, anti-patterns, per-step checklist) and a ts-simplifier agent that binds it, removing dead code, single-use abstractions, duplicate helpers and needless indirection in small checked steps without changing features, exact types or speed.",
+			"category": null,
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/plugins/ts-simplify"
+			},
+			"sha256": "4865df3e97d8e8455da1b29293d7d34b1dc9c5990b7ac0a33ec7224b4245f3f2",
+			"install": "pancode hub install plugin:ts-simplify"
 		},
 		{
 			"kind": "plugin",
@@ -488,7 +503,7 @@
 			"kind": "skill",
 			"name": "pancode-dev",
 			"publisher": "pancode",
-			"version": "0.7.6",
+			"version": "0.7.7",
 			"description": "Develop PanCode inside its own repository: orient on the running build versus the workspace, trace owners, avoid the checks that fail landings, apply each edit the right way and hand the work back. Use before changing PanCode source, prompts, tools or the hub; pair with pancode-test for validation.",
 			"category": "meta",
 			"tier": "core",
@@ -496,7 +511,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-dev"
 			},
-			"sha256": "6d9d67b1f2d1f147d76fe88f1118e2d0b58e77701959d3c0ba91fc1e68297f08",
+			"sha256": "2a4a371181b22ac2e8630964f2f951f242e8837db84c2b02b26a075bbd1c974a",
 			"install": "pancode hub install skill:pancode-dev"
 		},
 		{
