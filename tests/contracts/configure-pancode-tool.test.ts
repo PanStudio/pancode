@@ -518,9 +518,10 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 			detail: decision.kind === "ask" ? decision.rejection.detail : "",
 		};
 	});
-	const approveLatest = async (verdictPromise: Promise<RegistryVerdict>) => {
+	const approveLatest = async (verdictPromise: Promise<RegistryVerdict>, beforeApprove?: () => void) => {
 		strictEqual(await settledWithin(verdictPromise, 50), "pending");
 		ok(pendingAsk);
+		beforeApprove?.();
 		const ask = pendingAsk;
 		pendingAsk = null;
 		await registry.resumeParkedCalls({
@@ -610,24 +611,97 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	const yoloTool = createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" });
 	strictEqual((await yoloTool.run({ action: "rollback" })).kind, "error");
 
-	// A tampered settings-changes.jsonl entry naming an operator-only setting is refused.
-	writeFileSync(
-		join(pancodeStateDir(), "settings-changes.jsonl"),
-		`${JSON.stringify({
+	// A tampered settings-changes.jsonl entry naming an operator-only setting or credential-bearing connection
+	// raises no approval card and is refused without writing.
+	const logPath = join(pancodeStateDir(), "settings-changes.jsonl");
+	const tamperedEntries = [
+		{
 			id: "tampered-1",
-			at: new Date().toISOString(),
-			source: "configure_pancode",
 			path: "safety.sandbox",
 			paths: ["safety.sandbox"],
-			changes: ["safety.sandbox: off → required"],
 			before: { "safety.sandbox": "off" },
+			expected: /operator-only setting safety\.sandbox/u,
+		},
+		{
+			id: "tampered-url",
+			path: "connections.gw",
+			paths: ["connections.gw"],
+			before: { "connections.gw": { url: "http://user:pw@192.0.2.1:4000/v1" } },
+			expected: /must not carry credentials/u,
+		},
+		{
+			id: "tampered-env",
+			path: "connections.gw",
+			paths: ["connections.gw"],
+			before: { "connections.gw": { auth: { apiKeyEnvVar: "sk-live-secret" } } },
+			expected: /NAME of an environment variable/u,
+		},
+	];
+	writeFileSync(
+		logPath,
+		`${tamperedEntries
+			.map((entry) =>
+				JSON.stringify({
+					id: entry.id,
+					at: new Date().toISOString(),
+					source: "configure_pancode",
+					path: entry.path,
+					paths: entry.paths,
+					changes: [],
+					before: entry.before,
+				}),
+			)
+			.join("\n")}\n`,
+		"utf8",
+	);
+	const asksBeforeTampered = askCount;
+	for (const entry of tamperedEntries) {
+		const refused = await registry.invoke({
+			tool: ToolNames.ConfigurePancode,
+			args: { action: "rollback", changeId: entry.id },
+		});
+		ok(refused.kind === "ok" && refused.result.kind === "error", JSON.stringify(refused));
+		match(refused.result.message, entry.expected);
+	}
+	strictEqual(askCount, asksBeforeTampered, "tampered rollback entries must not show an approval card");
+	strictEqual(readSettings().safety.sandbox, "auto");
+	strictEqual(readSettings().connections[0]?.url, "http://192.0.2.1:4000/v1");
+	strictEqual(readSettings().connections[0]?.auth?.apiKeyEnvVar, "OLD_KEY");
+
+	// Bare rollback pins the entry shown on its approval card even if a newer entry lands before approval.
+	writeFileSync(
+		logPath,
+		`${JSON.stringify({
+			id: "pin-first",
+			at: new Date().toISOString(),
+			source: "configure_pancode",
+			path: "chat.thinkingLevel",
+			paths: ["chat.thinkingLevel"],
+			changes: ["chat.thinkingLevel: medium → low"],
+			before: { "chat.thinkingLevel": "medium" },
 		})}\n`,
 		"utf8",
 	);
-	const attendedTool = createConfigurePancodeTool(attended);
-	const refusedTampered = await attendedTool.run({ action: "rollback", changeId: "tampered-1" });
-	strictEqual(refusedTampered.kind, "error");
-	match(refusedTampered.kind === "error" ? refusedTampered.message : "", /operator-only setting safety\.sandbox/u);
-	strictEqual(readSettings().safety.sandbox, "auto");
+	const pinned = await approveLatest(
+		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } }),
+		() => {
+			writeFileSync(
+				logPath,
+				`${readFileSync(logPath, "utf8")}${JSON.stringify({
+					id: "pin-newer",
+					at: new Date().toISOString(),
+					source: "configure_pancode",
+					path: "chat.prewarm",
+					paths: ["chat.prewarm"],
+					changes: ["chat.prewarm: true → false"],
+					before: { "chat.prewarm": true },
+				})}\n`,
+				"utf8",
+			);
+		},
+	);
+	strictEqual(pinned.verdict.kind, "ok", JSON.stringify(pinned.verdict));
+	strictEqual(readSettings().chat.thinkingLevel, "medium");
+	strictEqual(readSettings().chat.prewarm, false);
 	ok(askCount >= 5);
 });

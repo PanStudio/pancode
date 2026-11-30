@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
+import { isRecord } from "../core/type-guards.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, PANCODE_SETTINGS_RULE_ID, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
@@ -51,10 +52,185 @@ export interface SettingsChangeLogEntry {
 /** The one pending proposal per tool instance, shared by the eager approval card and the lazily loaded runner. */
 export interface ConfigurePancodeState {
 	pending: ConfigurePancodeProposal | null;
+	pendingRollback: { args: Record<string, unknown>; id: string } | null;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
+/**
+ * Settings the model may propose. Autonomy, confinement, sandbox, permissions,
+ * trust, integrations, telemetry, keybindings, credentials and auto-update stay
+ * with the operator.
+ */
+const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
+	"chat.connection",
+	"chat.model",
+	"chat.thinkingLevel",
+	"chat.modelPicker.cycleSet",
+	"chat.modelPicker.favorites",
+	"chat.modelPicker.recentLimit",
+	"chat.maxOutputTokens",
+	"chat.prewarm",
+	"chat.cacheKeepalive",
+	"chat.replyLanguage",
+	"fleet.defaultNode",
+	"fleet.profiles",
+	"fleet.rosters",
+	"fleet.agentProfiles",
+	"fleet.concurrency",
+	"context.memory.connection",
+	"context.memory.model",
+	"safety.judge.connection",
+	"safety.judge.model",
+	"interface.exitSummary",
+	"interface.demo",
+	"interface.terminalProgress",
+	"interface.outputDetail",
+	"interface.mode",
+	"interface.fullscreenScrollbar",
+	"interface.smoothStreaming",
+	"interface.desktopNotifications",
+	"interface.panes.notifications",
+	"interface.panes.layout",
+	"interface.panes.inEditorTerminal",
+	"interface.panes.workers.ratio",
+	"interface.panes.board.ratio",
+	"interface.panes.files.enabled",
+	"interface.panes.files.mode",
+	"interface.panes.files.profile",
+	"interface.panes.files.followCwd",
+	"interface.panes.files.ratio",
+]);
+const ELIGIBLE_PREFIXES = [
+	"chat.retry.",
+	"fleet.default.",
+	"fleet.limits.",
+	"fleet.retry.",
+	"context.compaction.",
+] as const;
+
+export const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+export const CONNECTION_FIELDS = new Set([
+	"runtime",
+	"url",
+	"defaultModel",
+	"wireModels",
+	"modelRouter",
+	"capabilities",
+	"auth",
+]);
+export const CONNECTION_AUTH_FIELDS = new Set(["apiKeyEnvVar", "oauthProfile"]);
+const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
+const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
+
+export function isEligibleSettingPath(path: string): boolean {
+	return ELIGIBLE_PATHS.has(path) || ELIGIBLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function validateConnectionPatchFields(
+	id: string,
+	fields: Record<string, unknown>,
+	isKnownRuntime?: (runtime: string) => boolean,
+): string | null {
+	const refused = Object.keys(fields).filter((key) => !CONNECTION_FIELDS.has(key));
+	if (refused.length > 0) {
+		return `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`;
+	}
+	if ("runtime" in fields) {
+		if (typeof fields.runtime !== "string" || (isKnownRuntime !== undefined && !isKnownRuntime(fields.runtime))) {
+			return `unknown runtime ${JSON.stringify(fields.runtime)}; pancode configure --list names the runtimes`;
+		}
+	}
+	if ("url" in fields) {
+		const url = fields.url;
+		if (typeof url !== "string") return "url is a string";
+		let parsed: URL;
+		try {
+			parsed = new URL(url);
+		} catch {
+			return `url ${JSON.stringify(url)} is not a URL`;
+		}
+		if (parsed.username !== "" || parsed.password !== "") {
+			return "the url must not carry credentials; name the key's environment variable in auth.apiKeyEnvVar";
+		}
+		if ([...parsed.searchParams.keys()].some((key) => SECRET_QUERY.test(key))) {
+			return "the url must not carry a key or token in its query";
+		}
+	}
+	if ("defaultModel" in fields && (typeof fields.defaultModel !== "string" || fields.defaultModel === "")) {
+		return "defaultModel is a non-empty string";
+	}
+	if ("wireModels" in fields) {
+		const models = fields.wireModels;
+		if (!Array.isArray(models) || !models.every((model) => typeof model === "string")) {
+			return "wireModels is an array of model id strings";
+		}
+	}
+	if ("modelRouter" in fields && typeof fields.modelRouter !== "boolean") {
+		return "modelRouter is true or false";
+	}
+	if ("capabilities" in fields && !isRecord(fields.capabilities)) {
+		return "capabilities is a JSON object";
+	}
+	if ("auth" in fields) {
+		if (!isRecord(fields.auth)) return "auth is a JSON object";
+		const extra = Object.keys(fields.auth).filter((key) => !CONNECTION_AUTH_FIELDS.has(key));
+		if (extra.length > 0) {
+			return `configure_pancode never stores credentials; auth may name only apiKeyEnvVar (an environment variable NAME) or oauthProfile. The operator stores a key with pancode auth login ${id}.`;
+		}
+		if (
+			"apiKeyEnvVar" in fields.auth &&
+			(typeof fields.auth.apiKeyEnvVar !== "string" || !ENV_NAME.test(fields.auth.apiKeyEnvVar))
+		) {
+			return "auth.apiKeyEnvVar is the NAME of an environment variable, such as LITELLM_API_KEY, never the key";
+		}
+		if (
+			"oauthProfile" in fields.auth &&
+			(typeof fields.auth.oauthProfile !== "string" || !/^[\w.@-]{1,128}$/u.test(fields.auth.oauthProfile))
+		) {
+			return "auth.oauthProfile is a profile name";
+		}
+	}
+	return null;
+}
+
+function isAllowedRollbackKey(path: string, checkPath: (path: string) => boolean): boolean {
+	if (path === "safety.autonomy") return false;
+	if (checkPath(path)) return true;
+	if (CONNECTION_PATH.test(path)) return true;
+	if (!path.startsWith("connections.")) return false;
+	const parts = path.split(".");
+	if (parts.length === 3 && CONNECTION_PATH.test(`${parts[0]}.${parts[1]}`)) {
+		return CONNECTION_FIELDS.has(parts[2] ?? "");
+	}
+	if (parts.length === 4 && CONNECTION_PATH.test(`${parts[0]}.${parts[1]}`) && parts[2] === "auth") {
+		return CONNECTION_AUTH_FIELDS.has(parts[3] ?? "");
+	}
+	return false;
+}
+
+export function validateRollbackEntry(
+	entry: SettingsChangeLogEntry,
+	checkPath: (path: string) => boolean = isEligibleSettingPath,
+	isKnownRuntime?: (runtime: string) => boolean,
+): string | null {
+	for (const [key, value] of Object.entries(entry.before)) {
+		if (key.startsWith("connections.")) {
+			if (!CONNECTION_PATH.test(key)) return `cannot roll back operator-only setting ${key} through configure_pancode`;
+			if (!isRecord(value)) return `invalid connection before snapshot for ${key}`;
+			const id = key.slice("connections.".length);
+			const problem = validateConnectionPatchFields(id, value, isKnownRuntime);
+			if (problem !== null) return problem;
+			continue;
+		}
+		if (key === "safety.autonomy" || !checkPath(key)) {
+			return `cannot roll back operator-only setting ${key} through configure_pancode`;
+		}
+	}
+	for (const key of entry.absentBefore) {
+		if (!isAllowedRollbackKey(key, checkPath)) {
+			return `cannot roll back operator-only setting ${key} through configure_pancode`;
+		}
+	}
+	return null;
 }
 
 /**
@@ -80,7 +256,7 @@ export function findRestorableSettingsChange(changeId?: string): SettingsChangeL
 		} catch {
 			continue;
 		}
-		if (!isPlainRecord(parsed)) continue;
+		if (!isRecord(parsed)) continue;
 		parsedLines.push({ index, record: parsed });
 		if (parsed.action === "rollback" && typeof parsed.rolledBackId === "string" && parsed.rolledBackId.length > 0) {
 			rolledBackIds.add(parsed.rolledBackId);
@@ -89,7 +265,7 @@ export function findRestorableSettingsChange(changeId?: string): SettingsChangeL
 	const restorable: SettingsChangeLogEntry[] = [];
 	for (const { index, record } of parsedLines) {
 		if (record.source !== "configure_pancode" || record.action === "rollback") continue;
-		const before = isPlainRecord(record.before) ? record.before : null;
+		const before = isRecord(record.before) ? record.before : null;
 		const absentBefore = Array.isArray(record.absentBefore)
 			? record.absentBefore.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
 			: [];
@@ -178,7 +354,7 @@ export function configurePancodeApplyRefusal(context: {
  * safety, autonomy, confinement, sandbox or trust settings, or arbitrary paths.
  */
 export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec {
-	const state: ConfigurePancodeState = { pending: null };
+	const state: ConfigurePancodeState = { pending: null, pendingRollback: null };
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
 		description:
@@ -221,10 +397,16 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): ToolSpec
 				};
 			}
 			if (args.action === "rollback") {
-				const changeId =
+				const explicitId =
 					typeof args.changeId === "string" && args.changeId.trim().length > 0 ? args.changeId.trim() : undefined;
-				const entry = findRestorableSettingsChange(changeId);
-				if (entry === null || entry.rolledBack) return undefined;
+				const pinnedId =
+					explicitId === undefined && state.pendingRollback?.args === args ? state.pendingRollback.id : undefined;
+				const entry = findRestorableSettingsChange(explicitId ?? pinnedId);
+				if (entry === null || entry.rolledBack || validateRollbackEntry(entry) !== null) {
+					state.pendingRollback = null;
+					return undefined;
+				}
+				state.pendingRollback = explicitId === undefined ? { args, id: entry.id } : null;
 				const routing = entry.paths.some(isFleetRoutingPath);
 				return {
 					ruleId: routing ? "fleet-routing-settings" : PANCODE_SETTINGS_RULE_ID,

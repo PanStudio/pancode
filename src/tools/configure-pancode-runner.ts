@@ -26,86 +26,26 @@ import type {
 	ConfigurePancodeState,
 	SettingsChangeLogEntry,
 } from "./configure-pancode.js";
-import { configurePancodeApplyRefusal, findRestorableSettingsChange } from "./configure-pancode.js";
+import {
+	CONNECTION_AUTH_FIELDS,
+	CONNECTION_FIELDS,
+	CONNECTION_PATH,
+	configurePancodeApplyRefusal,
+	findRestorableSettingsChange,
+	isEligibleSettingPath,
+	validateConnectionPatchFields,
+	validateRollbackEntry,
+} from "./configure-pancode.js";
 import type { ToolSurface } from "./lazy-tool.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
-
-/**
- * Settings the model may propose. Autonomy, confinement, sandbox, permissions,
- * trust, integrations, telemetry, keybindings, credentials and auto-update stay
- * with the operator.
- */
-const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
-	"chat.connection",
-	"chat.model",
-	"chat.thinkingLevel",
-	"chat.modelPicker.cycleSet",
-	"chat.modelPicker.favorites",
-	"chat.modelPicker.recentLimit",
-	"chat.maxOutputTokens",
-	"chat.prewarm",
-	"chat.cacheKeepalive",
-	"chat.replyLanguage",
-	"fleet.defaultNode",
-	"fleet.profiles",
-	"fleet.rosters",
-	"fleet.agentProfiles",
-	"fleet.concurrency",
-	"context.memory.connection",
-	"context.memory.model",
-	"safety.judge.connection",
-	"safety.judge.model",
-	"interface.exitSummary",
-	"interface.demo",
-	"interface.terminalProgress",
-	"interface.outputDetail",
-	"interface.mode",
-	"interface.fullscreenScrollbar",
-	"interface.smoothStreaming",
-	"interface.desktopNotifications",
-	"interface.panes.notifications",
-	"interface.panes.layout",
-	"interface.panes.inEditorTerminal",
-	"interface.panes.workers.ratio",
-	"interface.panes.board.ratio",
-	"interface.panes.files.enabled",
-	"interface.panes.files.mode",
-	"interface.panes.files.profile",
-	"interface.panes.files.followCwd",
-	"interface.panes.files.ratio",
-]);
-const ELIGIBLE_PREFIXES = [
-	"chat.retry.",
-	"fleet.default.",
-	"fleet.limits.",
-	"fleet.retry.",
-	"context.compaction.",
-] as const;
 
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
 
 function eligiblePath(path: string): boolean {
-	return (
-		(ELIGIBLE_PATHS.has(path) || ELIGIBLE_PREFIXES.some((prefix) => path.startsWith(prefix))) &&
-		settingControl(path) !== undefined
-	);
+	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
 }
-
-const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const CONNECTION_FIELDS = new Set([
-	"runtime",
-	"url",
-	"defaultModel",
-	"wireModels",
-	"modelRouter",
-	"capabilities",
-	"auth",
-]);
-const CONNECTION_AUTH_FIELDS = new Set(["apiKeyEnvVar", "oauthProfile"]);
-const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
-const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
 
 interface RawChangeRequest {
 	path: string;
@@ -131,7 +71,7 @@ export function configurePancodeRunner(
 				return runPreview(args, state, blocked);
 			}
 			if (args.action === "rollback") {
-				return runRollback(args, blocked, options?.sessionId);
+				return runRollback(args, state, blocked, options?.sessionId);
 			}
 			return runApply(args, state, blocked, options?.sessionId);
 		},
@@ -309,52 +249,6 @@ async function runApply(
 	}
 }
 
-function isRollbackPathAllowed(path: string): boolean {
-	if (path === "safety.autonomy") return false;
-	if (eligiblePath(path) || path === "chat.model") return true;
-	if (CONNECTION_PATH.test(path)) return true;
-	if (!path.startsWith("connections.")) return false;
-	const parts = path.split(".");
-	if (parts.length === 3 && CONNECTION_PATH.test(`${parts[0]}.${parts[1]}`)) {
-		return CONNECTION_FIELDS.has(parts[2] ?? "");
-	}
-	if (parts.length === 4 && CONNECTION_PATH.test(`${parts[0]}.${parts[1]}`) && parts[2] === "auth") {
-		return CONNECTION_AUTH_FIELDS.has(parts[3] ?? "");
-	}
-	return false;
-}
-
-function validateRollbackEntry(entry: SettingsChangeLogEntry): string | null {
-	for (const key of Object.keys(entry.before)) {
-		if (!isRollbackPathAllowed(key)) {
-			return `cannot roll back operator-only setting ${key} through configure_pancode`;
-		}
-		if (key.startsWith("connections.")) {
-			const value = entry.before[key];
-			if (!isRecord(value)) return `invalid connection before snapshot for ${key}`;
-			for (const field of Object.keys(value)) {
-				if (!CONNECTION_FIELDS.has(field)) {
-					return `cannot roll back disallowed connection field ${key}.${field}`;
-				}
-				if (field === "auth" && value.auth !== undefined) {
-					if (!isRecord(value.auth)) return `invalid connection auth snapshot for ${key}`;
-					for (const authKey of Object.keys(value.auth)) {
-						if (!CONNECTION_AUTH_FIELDS.has(authKey)) {
-							return `cannot roll back credential field ${key}.auth.${authKey}`;
-						}
-					}
-				}
-			}
-		}
-	}
-	for (const key of entry.absentBefore) {
-		if (!isRollbackPathAllowed(key)) {
-			return `cannot roll back operator-only setting ${key} through configure_pancode`;
-		}
-	}
-	return null;
-}
-
 function restoreConnectionEntry(
 	current: PancodeSettings,
 	id: string,
@@ -394,16 +288,38 @@ function restoreConnectionEntry(
 	}
 }
 
+function applyRollbackSnapshot(
+	current: PancodeSettings,
+	entry: SettingsChangeLogEntry,
+	touchedControls: ReadonlySet<string>,
+	touchedConnectionIds: ReadonlySet<string>,
+): void {
+	// Restore controls before dropping connections so references to removed connections clear first.
+	for (const path of touchedControls) {
+		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
+		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
+	}
+	for (const id of touchedConnectionIds) {
+		const key = `connections.${id}`;
+		const fields = Object.hasOwn(entry.before, key) ? (entry.before[key] as Record<string, unknown>) : undefined;
+		restoreConnectionEntry(current, id, fields, entry.absentBefore);
+	}
+}
+
 async function runRollback(
 	args: Record<string, unknown>,
+	state: ConfigurePancodeState,
 	blocked: string | null,
 	sessionId: string | undefined,
 ): Promise<ToolResult> {
+	const pinnedId = state.pendingRollback?.args === args ? state.pendingRollback.id : undefined;
+	state.pendingRollback = null;
 	if (blocked !== null) {
 		return { kind: "error", message: `configure_pancode cannot rollback here: ${blocked}.` };
 	}
-	const changeId =
+	const explicitId =
 		typeof args.changeId === "string" && args.changeId.trim().length > 0 ? args.changeId.trim() : undefined;
+	const changeId = explicitId ?? pinnedId;
 	const entry = findRestorableSettingsChange(changeId);
 	if (entry === null) {
 		return {
@@ -417,7 +333,11 @@ async function runRollback(
 	if (entry.rolledBack) {
 		return { kind: "error", message: `settings change ${entry.id} was already rolled back` };
 	}
-	const eligibilityError = validateRollbackEntry(entry);
+	const eligibilityError = validateRollbackEntry(
+		entry,
+		eligiblePath,
+		(runtime) => findBuiltinRuntimeBootMetadata(runtime) !== null,
+	);
 	if (eligibilityError !== null) return { kind: "error", message: eligibilityError };
 	try {
 		const beforeRollback = readSettings();
@@ -431,17 +351,17 @@ async function runRollback(
 				touchedControls.add(key);
 			}
 		}
+		const previewCandidate = structuredClone(beforeRollback);
+		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
+		if (settingsValuesEqual(beforeRollback, previewCandidate)) {
+			return {
+				kind: "ok",
+				output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
+				details: { path: entry.path, paths: entry.paths, changeId: entry.id },
+			};
+		}
 		const afterRollback = updateSettings((current) => {
-			// Restore controls before dropping connections so references to removed connections clear first.
-			for (const path of touchedControls) {
-				if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
-				else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
-			}
-			for (const id of touchedConnectionIds) {
-				const key = `connections.${id}`;
-				const fields = Object.hasOwn(entry.before, key) ? (entry.before[key] as Record<string, unknown>) : undefined;
-				restoreConnectionEntry(current, id, fields, entry.absentBefore);
-			}
+			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
 			return current;
 		});
 		const restoredPaths = [...[...touchedControls], ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
@@ -580,98 +500,35 @@ function mergeConnection(
 			error: 'a connections.<id> value is a JSON object, for example {"runtime":"litellm","url":"http://host:4000"}',
 		};
 	}
-	if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+	if (!isRecord(patch)) {
 		return { error: "a connections.<id> value is a JSON object" };
 	}
-	const fields = patch as Record<string, unknown>;
-	const refused = Object.keys(fields).filter((key) => !CONNECTION_FIELDS.has(key));
-	if (refused.length > 0) {
-		return {
-			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
-		};
-	}
+	const invalid = validateConnectionPatchFields(
+		id,
+		patch,
+		(runtime) => findBuiltinRuntimeBootMetadata(runtime) !== null,
+	);
+	if (invalid !== null) return { error: invalid };
 	const connection: ConnectionDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
-	if ("runtime" in fields) {
-		if (typeof fields.runtime !== "string" || findBuiltinRuntimeBootMetadata(fields.runtime) === null) {
-			return {
-				error: `unknown runtime ${JSON.stringify(fields.runtime)}; pancode configure --list names the runtimes`,
-			};
-		}
-		connection.runtime = fields.runtime;
-	}
+	if ("runtime" in patch) connection.runtime = patch.runtime as string;
 	if (connection.runtime === "") return { error: `a new connection needs a runtime, for example {"runtime":"litellm"}` };
-	if ("url" in fields) {
-		const url = fields.url;
-		if (typeof url !== "string") return { error: "url is a string" };
-		let parsed: URL;
-		try {
-			parsed = new URL(url);
-		} catch {
-			return { error: `url ${JSON.stringify(url)} is not a URL` };
-		}
-		if (parsed.username !== "" || parsed.password !== "") {
-			return { error: "the url must not carry credentials; name the key's environment variable in auth.apiKeyEnvVar" };
-		}
-		if ([...parsed.searchParams.keys()].some((key) => SECRET_QUERY.test(key))) {
-			return { error: "the url must not carry a key or token in its query" };
-		}
-		connection.url = url;
-	}
-	for (const key of ["defaultModel"] as const) {
-		if (key in fields) {
-			if (typeof fields[key] !== "string" || fields[key] === "") return { error: `${key} is a non-empty string` };
-			connection[key] = fields[key] as string;
-		}
-	}
-	if ("wireModels" in fields) {
-		const models = fields.wireModels;
-		if (!Array.isArray(models) || !models.every((model) => typeof model === "string")) {
-			return { error: "wireModels is an array of model id strings" };
-		}
-		connection.wireModels = [...(models as string[])];
-	}
-	if ("modelRouter" in fields) {
-		if (typeof fields.modelRouter !== "boolean") return { error: "modelRouter is true or false" };
-		connection.modelRouter = fields.modelRouter;
-	}
-	if ("capabilities" in fields) {
-		const capabilities = fields.capabilities;
-		if (capabilities === null || typeof capabilities !== "object" || Array.isArray(capabilities)) {
-			return { error: "capabilities is a JSON object" };
-		}
+	if ("url" in patch) connection.url = patch.url as string;
+	if ("defaultModel" in patch) connection.defaultModel = patch.defaultModel as string;
+	if ("wireModels" in patch) connection.wireModels = [...(patch.wireModels as string[])];
+	if ("modelRouter" in patch) connection.modelRouter = patch.modelRouter as boolean;
+	if ("capabilities" in patch) {
 		connection.capabilities = {
 			...(connection.capabilities ?? {}),
-			...(capabilities as ConnectionDescriptor["capabilities"]),
+			...(patch.capabilities as ConnectionDescriptor["capabilities"]),
 		};
 	}
-	if ("auth" in fields) {
-		const auth = fields.auth;
-		if (auth === null || typeof auth !== "object" || Array.isArray(auth)) return { error: "auth is a JSON object" };
-		const entries = auth as Record<string, unknown>;
-		const extra = Object.keys(entries).filter((key) => !CONNECTION_AUTH_FIELDS.has(key));
-		if (extra.length > 0) {
-			return {
-				error: `configure_pancode never stores credentials; auth may name only apiKeyEnvVar (an environment variable NAME) or oauthProfile. The operator stores a key with pancode auth login ${id}.`,
-			};
-		}
-		const next = { ...(connection.auth ?? {}) };
-		if ("apiKeyEnvVar" in entries) {
-			if (typeof entries.apiKeyEnvVar !== "string" || !ENV_NAME.test(entries.apiKeyEnvVar)) {
-				return {
-					error: "auth.apiKeyEnvVar is the NAME of an environment variable, such as LITELLM_API_KEY, never the key",
-				};
-			}
-			next.apiKeyEnvVar = entries.apiKeyEnvVar;
-		}
-		if ("oauthProfile" in entries) {
-			if (typeof entries.oauthProfile !== "string" || !/^[\w.@-]{1,128}$/u.test(entries.oauthProfile)) {
-				return { error: "auth.oauthProfile is a profile name" };
-			}
-			next.oauthProfile = entries.oauthProfile;
-		}
-		connection.auth = next;
+	if ("auth" in patch) {
+		connection.auth = {
+			...(connection.auth ?? {}),
+			...(patch.auth as NonNullable<ConnectionDescriptor["auth"]>),
+		};
 	}
-	return { connection, patchedKeys: Object.keys(fields) };
+	return { connection, patchedKeys: Object.keys(patch) };
 }
 
 function captureBeforeSnapshot(
