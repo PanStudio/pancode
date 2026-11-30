@@ -22,6 +22,14 @@ function pathPresent(path: string): boolean {
 	}
 }
 
+function readText(path: string): string | null {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+}
+
 function listMatching(dir: string, match: (name: string) => boolean): string[] {
 	try {
 		return readdirSync(dir).filter(match).sort();
@@ -34,12 +42,19 @@ const unescapeXml = (value: string) =>
 	value.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&");
 
 function macosManifestLive(manifestPath: string): boolean {
+	const text = readText(manifestPath);
+	if (text === null) return false;
 	try {
-		const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { entry?: unknown };
+		const parsed = JSON.parse(text) as { entry?: unknown };
 		return typeof parsed?.entry === "string" && existsSync(parsed.entry);
 	} catch {
 		return false;
 	}
+}
+
+function serviceOwnerLive(file: string, pattern: RegExp, decode?: (value: string) => string): boolean {
+	const match = pattern.exec(readText(file) ?? "")?.[1];
+	return match !== undefined && existsSync(join(dirname(decode ? decode(match) : match), "owner.json"));
 }
 
 /**
@@ -53,6 +68,7 @@ export function guiOrphanFindings(
 	platform: NodeJS.Platform = process.platform,
 ): DoctorFinding[] {
 	const rows: DoctorFinding[] = [];
+	const warn = (detail: string) => rows.push({ ok: true, level: "warn", name: "GUI orphan", detail });
 	const bgDir = join(stateDir, "gui/background");
 	const hasBackground = existsSync(join(bgDir, "owner.json"));
 	const expectedHash = createHash("sha256").update(bgDir).digest("hex").slice(0, 12);
@@ -67,54 +83,34 @@ export function guiOrphanFindings(
 				if (seenUnits.has(name) || (hasBackground && name === expectedUnit)) continue;
 				seenUnits.add(name);
 				const file = join(dir, name);
-				let live = false;
-				if (existsSync(file)) {
-					try {
-						const text = readFileSync(file, "utf8");
-						const match = /"--persistent"\s+"([^"]+)"/.exec(text);
-						live = match?.[1] !== undefined && existsSync(join(dirname(match[1]), "owner.json"));
-					} catch {
-						live = false;
-					}
-				}
-				if (!live) {
-					rows.push({
-						ok: true,
-						level: "warn",
-						name: "GUI orphan",
-						detail: `orphaned systemd unit ${file} has no matching background setup; disable and remove it with \`systemctl --user disable --now ${name}\``,
-					});
-				}
+				if (!serviceOwnerLive(file, /"--persistent"\s+"([^"]+)"/))
+					warn(
+						`orphaned systemd unit ${file} has no matching background setup; disable and remove it with \`systemctl --user disable --now ${name}\``,
+					);
 			}
 		}
 		const appsDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "applications");
-		const desktopFile = join(appsDir, "dev.pancode.PanCode.desktop");
-		const desktopManifest = join(appsDir, "dev.pancode.PanCode.desktop.owner.json");
-		const hasDesktop = pathPresent(desktopFile);
-		const hasDesktopManifest = pathPresent(desktopManifest);
-		if (hasDesktop || hasDesktopManifest) {
-			let orphaned = !hasDesktop || !hasDesktopManifest;
-			if (!orphaned) {
+		const hasDesktop = pathPresent(join(appsDir, "dev.pancode.PanCode.desktop"));
+		const manifestPath = join(appsDir, "dev.pancode.PanCode.desktop.owner.json");
+		const hasManifest = pathPresent(manifestPath);
+		if (hasDesktop || hasManifest) {
+			let live = false;
+			if (hasDesktop && hasManifest) {
 				try {
-					const parsed = JSON.parse(readFileSync(desktopManifest, "utf8")) as {
+					const parsed = JSON.parse(readText(manifestPath) ?? "") as {
 						launch?: { background?: unknown; entry?: unknown };
 					};
 					const bg = typeof parsed?.launch?.background === "string" ? parsed.launch.background : null;
 					const entry = typeof parsed?.launch?.entry === "string" ? parsed.launch.entry : null;
-					if ((bg !== null && !existsSync(join(bg, "owner.json"))) || (entry !== null && !existsSync(entry)))
-						orphaned = true;
+					live = (bg === null || existsSync(join(bg, "owner.json"))) && (entry === null || existsSync(entry));
 				} catch {
-					orphaned = true;
+					live = false;
 				}
 			}
-			if (orphaned) {
-				rows.push({
-					ok: true,
-					level: "warn",
-					name: "GUI orphan",
-					detail: `orphaned desktop launcher in ${appsDir} has no matching installation or background setup; remove it with \`pancode gui launcher uninstall\``,
-				});
-			}
+			if (!live)
+				warn(
+					`orphaned desktop launcher in ${appsDir} has no matching installation or background setup; remove it with \`pancode gui launcher uninstall\``,
+				);
 		}
 	} else if (platform === "darwin") {
 		const expectedPlist = `dev.pancode.gui.${expectedHash}.plist`;
@@ -122,73 +118,38 @@ export function guiOrphanFindings(
 		for (const name of listMatching(agentsDir, (entry) => /^dev\.pancode\.gui\.[a-f0-9]{12}\.plist$/.test(entry))) {
 			if (hasBackground && name === expectedPlist) continue;
 			const file = join(agentsDir, name);
-			let live = false;
-			try {
-				const text = readFileSync(file, "utf8");
-				const match = /<string>([^<]+\/server\.json)<\/string>/.exec(text);
-				live = match?.[1] !== undefined && existsSync(join(dirname(unescapeXml(match[1])), "owner.json"));
-			} catch {
-				live = false;
-			}
-			if (!live) {
-				const label = name.slice(0, -".plist".length);
-				rows.push({
-					ok: true,
-					level: "warn",
-					name: "GUI orphan",
-					detail: `orphaned LaunchAgent plist ${file} has no matching background setup; unload and remove it with \`launchctl bootout gui/$(id -u)/${label} && rm ${shellQuote(file)}\``,
-				});
-			}
+			if (!serviceOwnerLive(file, /<string>([^<]+\/server\.json)<\/string>/, unescapeXml))
+				warn(
+					`orphaned LaunchAgent plist ${file} has no matching background setup; unload and remove it with \`launchctl bootout gui/$(id -u)/${name.slice(0, -".plist".length)} && rm ${shellQuote(file)}\``,
+				);
 		}
 		const appPath = join(home, "Applications", "PanCode.app");
 		if (pathPresent(appPath)) {
-			let live = macosManifestLive(join(bgDir, "macos-app.json"));
-			if (!live) {
-				try {
-					const script = readFileSync(join(appPath, "Contents", "MacOS", "PanCode"), "utf8");
-					const match = /'--directory'\s+'((?:[^']|'\\'')+)'/.exec(script);
-					const customDir = match?.[1]?.replaceAll("'\\''", "'");
-					live = customDir !== undefined && macosManifestLive(join(customDir, "macos-app.json"));
-				} catch {
-					live = false;
-				}
-			}
-			if (!live) {
-				rows.push({
-					ok: true,
-					level: "warn",
-					name: "GUI orphan",
-					detail: `orphaned macOS application ${appPath} has no matching ownership manifest; remove it or reinstall with \`pancode gui background install\``,
-				});
-			}
+			const customDir = /'--directory'\s+'((?:[^']|'\\'')+)'/
+				.exec(readText(join(appPath, "Contents", "MacOS", "PanCode")) ?? "")?.[1]
+				?.replaceAll("'\\''", "'");
+			const live =
+				macosManifestLive(join(bgDir, "macos-app.json")) ||
+				(customDir !== undefined && macosManifestLive(join(customDir, "macos-app.json")));
+			if (!live)
+				warn(
+					`orphaned macOS application ${appPath} has no matching ownership manifest; remove it or reinstall with \`pancode gui background install\``,
+				);
 		}
-	} else if (platform === "win32") {
-		const hasWinBackground = hasBackground && existsSync(join(bgDir, "windows.json"));
+	} else if (platform === "win32" && !(hasBackground && existsSync(join(bgDir, "windows.json")))) {
 		const shortcut = join(
-			env.APPDATA || join(home, "AppData", "Roaming"),
-			"Microsoft",
-			"Windows",
-			"Start Menu",
-			"Programs",
-			"PanCode.lnk",
+			env.APPDATA || join(home, "AppData/Roaming"),
+			"Microsoft/Windows/Start Menu/Programs/PanCode.lnk",
 		);
-		if (pathPresent(shortcut) && !hasWinBackground) {
-			rows.push({
-				ok: true,
-				level: "warn",
-				name: "GUI orphan",
-				detail: `orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
-			});
-		}
-		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "pancode", "gui");
-		if (listMatching(localGuiDir, () => true).length > 0 && !hasWinBackground) {
-			rows.push({
-				ok: true,
-				level: "warn",
-				name: "GUI orphan",
-				detail: `orphaned Windows launcher files in ${localGuiDir} have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
-			});
-		}
+		if (pathPresent(shortcut))
+			warn(
+				`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
+			);
+		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData/Local"), "pancode/gui");
+		if (listMatching(localGuiDir, () => true).length > 0)
+			warn(
+				`orphaned Windows launcher files in ${localGuiDir} have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
+			);
 	}
 	return rows;
 }
