@@ -400,6 +400,7 @@ interface Cell {
 	text: string;
 	cls: CellClass;
 	dateSerial: boolean;
+	error?: boolean;
 }
 
 function cellOf(attributes: string, body: string, shared: readonly string[], dates: readonly boolean[]): Cell {
@@ -414,10 +415,18 @@ function cellOf(attributes: string, body: string, shared: readonly string[], dat
 			const text = itemText(firstBody(body, "is") ?? "");
 			return { text, cls: classifyText(text), dateSerial: false };
 		}
-		case "str":
+		case "str": {
+			const text = unescapeXml(value ?? "");
+			return { text, cls: text.length > 0 ? classifyText(text) : "empty", dateSerial: false };
+		}
 		case "e": {
 			const text = unescapeXml(value ?? "");
-			return { text, cls: type === "e" || text.length > 0 ? classifyText(text) : "empty", dateSerial: false };
+			return {
+				text,
+				cls: text.length > 0 ? "sentinel" : "empty",
+				dateSerial: false,
+				...(text.length > 0 ? { error: true } : {}),
+			};
 		}
 		case "b":
 			return value === undefined
@@ -619,6 +628,7 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 	const layout = new SheetLayout(options.header ?? "auto");
 	let width = 0;
 	let rowsScanned = 0;
+	let errorCells = 0;
 	let stopped = false;
 	for await (const row of sheetRows(book, options.signal)) {
 		const cells = layout.take(row);
@@ -637,6 +647,7 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 			histograms[column] = histogram;
 			const cls = cell?.cls ?? "empty";
 			histogram[cls] += 1;
+			if (cell?.error) errorCells += 1;
 			if (cls === "sentinel" && cell !== undefined) {
 				const held = sentinels[column] ?? {};
 				sentinels[column] = held;
@@ -651,6 +662,7 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 	const header = layout.header;
 	const notes: string[] = [];
 	if (serials.some(Boolean)) notes.push("date columns hold Excel serial day numbers (days since 1899-12-30)");
+	if (errorCells > 0) notes.push(`skipped ${errorCells} xlsx error cell(s) as missing`);
 	const columns: XlsxColumnReport[] = Array.from({ length: Math.max(width, header?.length ?? 0) }, (_, index) => {
 		const histogram = histograms[index] ?? emptyCellHistogram();
 		// A column that first appears below the top was blank in every row read before it.
@@ -715,13 +727,16 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 	let loaded: Promise<Workbook> | null = null;
 	let sheet: string | null = null;
 	let converted = false;
-	const value = (cell: Cell | undefined, book: Workbook): TableCell | null => {
-		if (cell === undefined) return null;
+	const value = (cell: Cell | undefined, book: Workbook, onError: () => void): TableCell | null => {
+		if (cell === undefined || cell.cls === "empty") return null;
+		if (cell.error) {
+			onError();
+			return null;
+		}
 		if (cell.dateSerial) {
 			converted = true;
 			return excelSerialCell(cell.text, book.date1904);
 		}
-		if (cell.cls === "empty") return null;
 		if (cell.cls === "integer" || cell.cls === "float") {
 			const num = valueCell(Number(cell.text));
 			return num === null ? null : { ...num, raw: cell.text };
@@ -730,7 +745,7 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 		return textCell(cell.text);
 	};
 	const raw = (cell: Cell | undefined, book: Workbook): unknown => {
-		if (cell === undefined || cell.cls === "empty") return null;
+		if (cell === undefined || cell.cls === "empty" || cell.error) return null;
 		if (cell.dateSerial) return excelSerialCell(cell.text, book.date1904)?.key ?? cell.text;
 		if (cell.cls === "integer" || cell.cls === "float")
 			return valueCell(Number(cell.text)) === null ? cell.text : Number(cell.text);
@@ -752,6 +767,7 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 			let needed: number[] | null = null;
 			let bytes = 0;
 			let rows = 0;
+			let errorCells = 0;
 			let stoppedBy: TabularScanEnd["stoppedBy"] = null;
 			const announce = (width: number): number[] => {
 				needed ??= sink.header(layout.header ?? Array.from({ length: width }, (_, index) => `column_${index + 1}`));
@@ -765,7 +781,11 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 				if (stoppedBy !== null) return false;
 				rows += 1;
 				return sink.row(
-					indexes.map((index) => value(cells[index], book)),
+					indexes.map((index) =>
+						value(cells[index], book, () => {
+							errorCells += 1;
+						}),
+					),
 					() => indexes.map((index) => raw(cells[index], book)),
 				);
 			};
@@ -775,7 +795,11 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 				if (!visit(cells)) break;
 			}
 			announce(0);
-			return { bytes, stoppedBy, notes: [] };
+			return {
+				bytes,
+				stoppedBy,
+				notes: errorCells > 0 ? [`skipped ${errorCells} xlsx error cell(s) as missing`] : [],
+			};
 		},
 	};
 }

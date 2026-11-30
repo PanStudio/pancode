@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -160,4 +160,24 @@ ${trailingRows}
 	const inspected = await inspectXlsx(path);
 	if (!inspected.ok) throw new Error(inspected.message);
 	strictEqual(inspected.rowCount, 2);
+});
+
+it("treats xlsx error cells as missing with a skipped note", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "xlsx-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const errors = ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"];
+	const rows = [
+		'<row r="1"><c r="A1" t="inlineStr"><is><t>err</t></is></c></row>',
+		...errors.map((code, index) => `<row r="${index + 2}"><c r="A${index + 2}" t="e"><v>${code}</v></c></row>`),
+		`<row r="${errors.length + 2}"><c r="A${errors.length + 2}" t="n"><v>42</v></c></row>`,
+	].join("");
+	const path = join(dir, "errors.xlsx");
+	const bytes = zip({
+		...workbook,
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+	});
+	writeFileSync(path, bytes);
+	const res = await tabularStats(xlsxTable(path, bytes.length), { aggregates: ["count:err", "sum:err"] });
+	deepStrictEqual(res.total, { "count:err": 1, "sum:err": 42 });
+	ok((res.notes as string[]).some((note) => note.includes("skipped 7 xlsx error cell(s) as missing")));
 });
