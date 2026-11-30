@@ -23,8 +23,9 @@ import { type LaunchPaths, launcherId } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 export const MACOS_APP_NAME = "PanCode.app";
-export const MACOS_APP_MANIFEST = "macos-app.json";
+const MACOS_APP_MANIFEST = "macos-app.json";
 const MACOS_APP_OWNER = "pancode-gui-macos";
+const MACOS_SUBDIRS = ["Contents", "Contents/MacOS", "Contents/Resources"] as const;
 const MACOS_OWNED_FILES = ["Contents/Info.plist", "Contents/Resources/PanCode.icns", "Contents/MacOS/PanCode"] as const;
 type MacosOwnedPath = (typeof MACOS_OWNED_FILES)[number];
 
@@ -37,11 +38,42 @@ type MacosAppManifest = {
 	files: OwnedFile[];
 };
 
-export type MacosAppStatus =
+type MacosAppStatus =
 	| { status: "unsupported"; appPath: string; manifest: string }
 	| { status: "absent"; appPath: string; manifest: string; entry?: string }
 	| { status: "installed"; appPath: string; manifest: string; entry: string }
 	| { status: "conflict"; appPath: string; manifest: string; entry?: string };
+
+const MACOS_INFO_PLIST = Buffer.from(
+	`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>PanCode</string>
+	<key>CFBundleExecutable</key>
+	<string>PanCode</string>
+	<key>CFBundleIconFile</key>
+	<string>PanCode.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>${launcherId}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>PanCode</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSUIElement</key>
+	<false/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+`,
+	"utf8",
+);
 
 export function defaultMacosApplicationsDir(env: NodeJS.ProcessEnv = process.env): string {
 	return join(env.HOME || homedir(), "Applications");
@@ -59,11 +91,11 @@ function posixShellQuote(value: string): string {
  * launch, whereas a versioned server entry goes stale at the next upgrade.
  */
 export async function resolveStableLauncher(entry: string): Promise<string | null> {
-	const normalized = entry.replaceAll("\\", "/");
-	const root = /^(.+)\/versions\/[^/]+\/lib\/node_modules\/pancode\/dist\/gui\/server\.js$/.exec(normalized)?.[1];
+	const root = /^(.+)\/versions\/[^/]+\/lib\/node_modules\/pancode\/dist\/gui\/server\.js$/.exec(
+		entry.replaceAll("\\", "/"),
+	)?.[1];
 	if (!root) return null;
-	const nativeRoot = entry.slice(0, root.length);
-	const record = readInstallerRecord(nativeRoot);
+	const record = readInstallerRecord(entry.slice(0, root.length));
 	if (!record?.launcher || !isAbsolute(record.launcher)) return null;
 	try {
 		return (await stat(record.launcher)).isFile() ? record.launcher : null;
@@ -72,43 +104,11 @@ export async function resolveStableLauncher(entry: string): Promise<string | nul
 	}
 }
 
-export function macosInfoPlist(): string {
-	return [
-		'<?xml version="1.0" encoding="UTF-8"?>',
-		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-		'<plist version="1.0">',
-		"<dict>",
-		"\t<key>CFBundleDevelopmentRegion</key>",
-		"\t<string>en</string>",
-		"\t<key>CFBundleDisplayName</key>",
-		"\t<string>PanCode</string>",
-		"\t<key>CFBundleExecutable</key>",
-		"\t<string>PanCode</string>",
-		"\t<key>CFBundleIconFile</key>",
-		"\t<string>PanCode.icns</string>",
-		"\t<key>CFBundleIdentifier</key>",
-		`\t<string>${launcherId}</string>`,
-		"\t<key>CFBundleInfoDictionaryVersion</key>",
-		"\t<string>6.0</string>",
-		"\t<key>CFBundleName</key>",
-		"\t<string>PanCode</string>",
-		"\t<key>CFBundlePackageType</key>",
-		"\t<string>APPL</string>",
-		"\t<key>LSUIElement</key>",
-		"\t<false/>",
-		"\t<key>NSHighResolutionCapable</key>",
-		"\t<true/>",
-		"</dict>",
-		"</plist>",
-		"",
-	].join("\n");
-}
-
 /**
  * Thin launcher executable inside PanCode.app. Does not forward "$@" because macOS passes a
  * -psn_* argument when launched from Finder.
  */
-export function macosLauncherScript(launch: LaunchPaths, stableLauncher: string | null): string {
+function macosLauncherScript(launch: LaunchPaths, stableLauncher: string | null): string {
 	if (!Object.values(launch).every(isAbsolute)) throw new Error("Launcher paths must be absolute.");
 	if (stableLauncher !== null && !isAbsolute(stableLauncher)) throw new Error("Stable launcher path must be absolute.");
 	const argv =
@@ -125,6 +125,16 @@ export function macosLauncherScript(launch: LaunchPaths, stableLauncher: string 
 						: ["--open", "--idle-exit", "60000"]),
 				];
 	return `#!/bin/sh\nexec ${argv.map(posixShellQuote).join(" ")}\n`;
+}
+
+async function existsLstat(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if (missing(error)) return false;
+		throw error;
+	}
 }
 
 async function publishFile(path: string, data: Buffer | string, mode: number): Promise<void> {
@@ -181,35 +191,29 @@ async function readManifest(manifestDir: string): Promise<MacosAppManifest | nul
 	throw new Error(`macOS app manifest at ${file} is invalid; ownership could not be verified. No files were changed.`);
 }
 
-async function inspectApp(manifest: MacosAppManifest): Promise<"intact" | "missing" | "modified" | "conflict"> {
+async function inspectApp(manifest: MacosAppManifest): Promise<"intact" | "missing" | "conflict"> {
 	try {
-		const info = await lstat(manifest.appPath);
-		if (!info.isDirectory()) return "conflict";
+		if (!(await lstat(manifest.appPath)).isDirectory()) return "conflict";
 	} catch (error) {
-		if (missing(error)) return "missing";
-		return "conflict";
+		return missing(error) ? "missing" : "conflict";
 	}
-	for (const subdir of ["Contents", "Contents/MacOS", "Contents/Resources"]) {
+	for (const subdir of MACOS_SUBDIRS) {
 		try {
-			const info = await lstat(join(manifest.appPath, subdir));
-			if (!info.isDirectory()) return "conflict";
-		} catch (error) {
-			if (missing(error)) return "modified";
+			if (!(await lstat(join(manifest.appPath, subdir))).isDirectory()) return "conflict";
+		} catch {
 			return "conflict";
 		}
 	}
 	for (const file of manifest.files) {
-		const target = join(manifest.appPath, file.path);
 		try {
 			const bytes = await readBoundedFile(
-				target,
+				join(manifest.appPath, file.path),
 				2_097_152,
 				(info) => info.nlink === 1 && (!process.getuid || info.uid === process.getuid()),
 				() => new Error("Unsafe macOS app file."),
 			);
 			if (sha256Hex(bytes) !== file.sha256) return "conflict";
-		} catch (error) {
-			if (missing(error)) return "modified";
+		} catch {
 			return "conflict";
 		}
 	}
@@ -235,25 +239,14 @@ export async function macosAppStatus(
 	const manifest = await readManifest(manifestDir);
 	if (manifest === null) {
 		if (applicationsDir === null) return { status: "absent", appPath: "", manifest: manifestPath };
-		if (platform !== "darwin")
-			return { status: "unsupported", appPath: join(applicationsDir, MACOS_APP_NAME), manifest: manifestPath };
-		await assertApplicationsDir(applicationsDir);
 		const appPath = join(applicationsDir, MACOS_APP_NAME);
-		const exists = await lstat(appPath).then(
-			() => true,
-			(error: unknown) => {
-				if (missing(error)) return false;
-				throw error;
-			},
-		);
-		return { status: exists ? "conflict" : "absent", appPath, manifest: manifestPath };
+		if (platform !== "darwin") return { status: "unsupported", appPath, manifest: manifestPath };
+		await assertApplicationsDir(applicationsDir);
+		return { status: (await existsLstat(appPath)) ? "conflict" : "absent", appPath, manifest: manifestPath };
 	}
 	const state = await inspectApp(manifest);
-	if (state === "intact")
-		return { status: "installed", appPath: manifest.appPath, manifest: manifestPath, entry: manifest.entry };
-	if (state === "missing")
-		return { status: "absent", appPath: manifest.appPath, manifest: manifestPath, entry: manifest.entry };
-	return { status: "conflict", appPath: manifest.appPath, manifest: manifestPath, entry: manifest.entry };
+	const status = state === "intact" ? "installed" : state === "missing" ? "absent" : "conflict";
+	return { status, appPath: manifest.appPath, manifest: manifestPath, entry: manifest.entry };
 }
 
 function pngOfSize(bytes: Buffer, expected: number): boolean {
@@ -280,27 +273,18 @@ async function buildMacosAppIcon(iconHint?: string): Promise<Buffer> {
 		join(resolvePackageRoot(), "apps/pancode-gui/client/public"),
 		fileURLToPath(new URL("../../client/public", import.meta.url)),
 	];
-	let dir: string | null = null;
-	let png512: Buffer | null = null;
-	for (const candidate of new Set(dirs)) {
-		const found = await readFile(join(candidate, "icon-512.png")).catch(() => null);
-		if (found && pngOfSize(found, 512)) {
-			dir = candidate;
-			png512 = found;
-			break;
-		}
+	for (const dir of new Set(dirs)) {
+		const png512 = await readFile(join(dir, "icon-512.png")).catch(() => null);
+		if (!png512 || !pngOfSize(png512, 512)) continue;
+		const png32 = await readFile(join(dir, "favicon.png")).catch(() => null);
+		const chunks = [
+			...(png32 && pngOfSize(png32, 32) ? [icnsChunk("icp5", png32), icnsChunk("ic11", png32)] : []),
+			icnsChunk("ic09", png512),
+			icnsChunk("ic14", png512),
+		];
+		return icnsChunk("icns", Buffer.concat(chunks));
 	}
-	if (!dir || !png512) throw new Error("Prebuilt PanCode 512x512 icon asset is missing from the package.");
-	const png32 = await readFile(join(dir, "favicon.png")).catch(() => null);
-	const chunks: Buffer[] = [
-		...(png32 && pngOfSize(png32, 32) ? [icnsChunk("icp5", png32), icnsChunk("ic11", png32)] : []),
-		icnsChunk("ic09", png512),
-		icnsChunk("ic14", png512),
-	];
-	const header = Buffer.alloc(8);
-	header.write("icns", 0, 4, "ascii");
-	header.writeUInt32BE(8 + chunks.reduce((sum, chunk) => sum + chunk.length, 0), 4);
-	return Buffer.concat([header, ...chunks]);
+	throw new Error("Prebuilt PanCode 512x512 icon asset is missing from the package.");
 }
 
 export async function installMacosApp(
@@ -310,8 +294,8 @@ export async function installMacosApp(
 	platform: NodeJS.Platform = process.platform,
 ): Promise<MacosAppStatus> {
 	const manifestPath = join(manifestDir, MACOS_APP_MANIFEST);
-	if (platform !== "darwin")
-		return { status: "unsupported", appPath: join(applicationsDir, MACOS_APP_NAME), manifest: manifestPath };
+	const appPath = join(applicationsDir, MACOS_APP_NAME);
+	if (platform !== "darwin") return { status: "unsupported", appPath, manifest: manifestPath };
 	if (!isAbsolute(manifestDir)) throw new Error("The background directory must be absolute.");
 	await assertApplicationsDir(applicationsDir);
 	const resolved: LaunchPaths = {
@@ -321,29 +305,20 @@ export async function installMacosApp(
 		entry: await realpath(paths.entry),
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
 	};
-	const stableLauncher = await resolveStableLauncher(resolved.entry);
-	const icnsData = await buildMacosAppIcon(resolved.icon);
 	const desired: Record<MacosOwnedPath, { data: Buffer; mode: number }> = {
-		"Contents/Info.plist": { data: Buffer.from(macosInfoPlist(), "utf8"), mode: 0o644 },
-		"Contents/Resources/PanCode.icns": { data: icnsData, mode: 0o644 },
-		"Contents/MacOS/PanCode": { data: Buffer.from(macosLauncherScript(resolved, stableLauncher), "utf8"), mode: 0o755 },
+		"Contents/Info.plist": { data: MACOS_INFO_PLIST, mode: 0o644 },
+		"Contents/Resources/PanCode.icns": { data: await buildMacosAppIcon(resolved.icon), mode: 0o644 },
+		"Contents/MacOS/PanCode": {
+			data: Buffer.from(macosLauncherScript(resolved, await resolveStableLauncher(resolved.entry)), "utf8"),
+			mode: 0o755,
+		},
 	};
-	const files: OwnedFile[] = MACOS_OWNED_FILES.map((path) => ({
-		path,
-		sha256: sha256Hex(desired[path].data),
-	}));
-	const appPath = join(applicationsDir, MACOS_APP_NAME);
-	const record: MacosAppManifest = {
-		v: 1,
-		owner: MACOS_APP_OWNER,
-		appPath,
-		entry: resolved.entry,
-		files,
-	};
+	const files: OwnedFile[] = MACOS_OWNED_FILES.map((path) => ({ path, sha256: sha256Hex(desired[path].data) }));
+	const record: MacosAppManifest = { v: 1, owner: MACOS_APP_OWNER, appPath, entry: resolved.entry, files };
 	const existing = await readManifest(manifestDir);
 	if (existing !== null) {
 		const state = await inspectApp(existing);
-		if (state === "conflict" || state === "modified")
+		if (state === "conflict")
 			throw new Error(
 				`The PanCode application at ${existing.appPath} was modified or cannot be verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
 			);
@@ -352,30 +327,19 @@ export async function installMacosApp(
 				throw new Error(
 					`PanCode.app is already installed at ${existing.appPath}. Uninstall it before moving it to ${appPath}.`,
 				);
-			const unchanged =
-				existing.entry === record.entry &&
-				files.every((file) => existing.files.some((prev) => prev.path === file.path && prev.sha256 === file.sha256));
-			if (unchanged) return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
-			for (const rel of MACOS_OWNED_FILES) {
-				const prev = existing.files.find((item) => item.path === rel);
-				const next = files.find((item) => item.path === rel);
-				if (prev?.sha256 !== next?.sha256) await publishFile(join(appPath, rel), desired[rel].data, desired[rel].mode);
-			}
+			const prevHashes = new Map(existing.files.map((item) => [item.path, item.sha256]));
+			if (existing.entry === record.entry && files.every((file) => prevHashes.get(file.path) === file.sha256))
+				return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
+			for (const file of files)
+				if (prevHashes.get(file.path) !== file.sha256)
+					await publishFile(join(appPath, file.path), desired[file.path].data, desired[file.path].mode);
 			await publishFile(manifestPath, `${JSON.stringify(record, null, 2)}\n`, 0o600);
 			return { status: "installed", appPath, manifest: manifestPath, entry: record.entry };
 		}
-	} else {
-		const clash = await lstat(appPath).then(
-			() => true,
-			(error: unknown) => {
-				if (missing(error)) return false;
-				throw error;
-			},
+	} else if (await existsLstat(appPath)) {
+		throw new Error(
+			`An application at ${appPath} already exists and is not verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
 		);
-		if (clash)
-			throw new Error(
-				`An application at ${appPath} already exists and is not verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
-			);
 	}
 	await makeDirectory(applicationsDir);
 	await makeDirectory(manifestDir, 0o700);
@@ -383,9 +347,7 @@ export async function installMacosApp(
 	let moved = false;
 	try {
 		await chmod(staging, 0o755);
-		await mkdir(join(staging, "Contents"), { mode: 0o755 });
-		await mkdir(join(staging, "Contents/MacOS"), { mode: 0o755 });
-		await mkdir(join(staging, "Contents/Resources"), { mode: 0o755 });
+		for (const subdir of MACOS_SUBDIRS) await mkdir(join(staging, subdir), { mode: 0o755 });
 		for (const rel of MACOS_OWNED_FILES) {
 			const target = join(staging, rel);
 			await writeFile(target, desired[rel].data, { flag: "wx", mode: desired[rel].mode });
@@ -411,12 +373,7 @@ async function removeOwnedBundle(appPath: string): Promise<void> {
 			if (!missing(error)) throw error;
 		});
 	}
-	for (const dir of [
-		join(appPath, "Contents/MacOS"),
-		join(appPath, "Contents/Resources"),
-		join(appPath, "Contents"),
-		appPath,
-	]) {
+	for (const dir of [...[...MACOS_SUBDIRS].reverse().map((subdir) => join(appPath, subdir)), appPath]) {
 		await rmdir(dir).catch((error: NodeJS.ErrnoException) => {
 			if (!missing(error) && error.code !== "ENOTEMPTY") throw error;
 		});
@@ -428,7 +385,7 @@ export async function assertMacosAppRemovable(manifestDir: string): Promise<stri
 	const manifest = await readManifest(manifestDir);
 	if (manifest === null) return null;
 	const state = await inspectApp(manifest);
-	if (state === "conflict" || state === "modified")
+	if (state === "conflict")
 		throw new Error(
 			`The PanCode application at ${manifest.appPath} was modified; ownership could not be verified, so it was not removed.`,
 		);
@@ -436,14 +393,8 @@ export async function assertMacosAppRemovable(manifestDir: string): Promise<stri
 }
 
 export async function uninstallMacosApp(manifestDir: string): Promise<"absent"> {
-	const manifest = await readManifest(manifestDir);
-	if (manifest === null) return "absent";
-	const state = await inspectApp(manifest);
-	if (state === "conflict" || state === "modified")
-		throw new Error(
-			`The PanCode application at ${manifest.appPath} was modified; ownership could not be verified, so it was not removed.`,
-		);
-	if (state === "intact") await removeOwnedBundle(manifest.appPath);
+	const appPath = await assertMacosAppRemovable(manifestDir);
+	if (appPath !== null) await removeOwnedBundle(appPath);
 	await unlink(join(manifestDir, MACOS_APP_MANIFEST)).catch((error: NodeJS.ErrnoException) => {
 		if (!missing(error)) throw error;
 	});
