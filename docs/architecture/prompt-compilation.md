@@ -92,7 +92,7 @@ An attended session whose provider supports tools, with `gateway` attached and `
 
 When the routing row does not render, an attended `identity.pancode` prompt inlines `operating.memory-guidance` and `operating.support-guidance` into the identity section, keeps `identity.self-awareness-attended`, and adds a one-line settings row when `context` is an attached schema. `identity.docs-routing` and `identity.settings-routing` never enter a compiled prompt.
 
-Demo guidance is appended to the operating contract only for the TUI, when `interface.demo` is on. ACP, the GUI and headless runs never carry it.
+Attended prompts (`operating.contract-attended` in v1 and `operating.attended` in v2) carry one tour line directing learn, tour and setup requests to the bundled `pancode-tour` skill instead of a separate demo-guidance block. When `pancode_hub` is reachable in an attended session (outside `answer` and `proposal` turn modes), `# Catalogs` lists uninstalled bundled extensions and plugins (each purpose capped at 140 characters, `CATALOG_PURPOSE_MAX_CHARS`) so Panos can propose installing one when a task clearly benefits without installing on its own.
 
 ## Shared and role fragments
 
