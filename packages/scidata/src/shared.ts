@@ -428,7 +428,7 @@ export const MAX_NUMBER_LITERAL_CHARS = 512;
  * makes the form comparable across the source text and what JavaScript prints
  * for the double it parsed to. Null when the text is not a plain decimal.
  */
-function canonicalDecimal(literal: string): string | null {
+export function canonicalDecimal(literal: string): string | null {
 	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(literal);
 	if (match === null) return null;
 	const intDigits = match[2] ?? "";
