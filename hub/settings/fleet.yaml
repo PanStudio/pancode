@@ -11,7 +11,7 @@ settings:
       recentLimit: 12
     maxOutputTokens: 0
     prewarm: false
-    cacheKeepalive: true
+    cacheKeepalive: false
     loopsUntilStopped: false
     replyLanguage: null
     retry:
