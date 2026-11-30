@@ -241,7 +241,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         if args.group_by:
             # min_count=1 keeps an entity whose values are all missing as missing rather than 0.
             # Rows without an entity key cannot belong to an entity; they are counted, not pooled into one.
-            groups = numeric.groupby(df[args.group_by], dropna=True)
+            # count and nunique tally the raw values, so text IDs and codes are counted, not dropped as non-numeric.
+            groups = (df[cols] if agg in ("count", "nunique") else numeric).groupby(df[args.group_by], dropna=True)
             table = groups.sum(min_count=1) if agg in ("sum", "none") else groups.agg(agg)
             table = table.reset_index()
         else:
