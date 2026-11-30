@@ -674,15 +674,6 @@ function prepareConnection(input: SubscriptionConnectionInput): PreparedConnecti
 	return { input, chatEligible, models: [], inventorySource: "none" };
 }
 
-function resolvePreferredFamily(prepared: PreparedConnection): ModelFamily {
-	if (prepared.input.preferredFamily !== undefined) return prepared.input.preferredFamily;
-	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[prepared.input.vendor];
-	if (!vendorSpec.multiFamily) return vendorSpec.defaultFamily;
-	return (
-		MODEL_FAMILIES.find((family) => prepared.models.some((model) => model.family === family)) ?? vendorSpec.defaultFamily
-	);
-}
-
 interface FamilyMatch {
 	readonly model: ClassifiedModel;
 	readonly assignedClass: ModelClass;
@@ -778,7 +769,12 @@ function sameSeatOtherFamilyAlternative(
 export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): SubscriptionRoleMap {
 	const primary = prepareConnection(input.primary);
 	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[input.primary.vendor];
-	const preferredFamily = resolvePreferredFamily(primary);
+	const preferredFamily =
+		input.primary.preferredFamily ??
+		(vendorSpec.multiFamily
+			? MODEL_FAMILIES.find((family) => primary.models.some((model) => model.family === family))
+			: undefined) ??
+		vendorSpec.defaultFamily;
 	const base = {
 		indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
 		primaryConnectionId: input.primary.connectionId,
