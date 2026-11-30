@@ -563,3 +563,9 @@ it("ambiguous-date refusal shows both month-first and day-first date_format exam
 		/\{"when": "M\/D\/YYYY"\} or \{"when": "D\/M\/YYYY"\}/u,
 	);
 });
+
+it("a number bound still orders the numbers of a column that holds text", async () => {
+	const mixed = table(["inv"], [["536365"], ["C536379"], ["536500"], ["15E02"]]);
+	const res = await tabularStats(mixed, { where: { inv: { lt: 536400 } }, aggregates: ["count"] });
+	deepStrictEqual(res.total, { count: 1 });
+});

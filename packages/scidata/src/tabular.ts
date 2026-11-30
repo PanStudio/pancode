@@ -101,6 +101,7 @@ const COLUMNS_NAMED = 50;
 const ISO_FORMAT = "ISO 8601";
 const HLL_ESTIMATE_NOTE = "HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)";
 
+const ORDERING: ReadonlyArray<string> = ["lt", "lte", "gt", "gte"];
 const OPERATORS = ["eq", "ne", "in", "lt", "lte", "gt", "gte", "is_null", "starts_with", "contains"] as const;
 type Operator = (typeof OPERATORS)[number];
 const FUNCTIONS = ["count", "count_distinct", "sum", "mean", "min", "max"] as const;
@@ -857,7 +858,7 @@ class Plan {
 					if (typeof given === "boolean") return { kind: "boolean", key: String(given) };
 					if (typeof given !== "string") return null;
 					const cell = textCell(given);
-					if (cell !== null && cell.kind === "number" && this.textColumns.has(index)) {
+					if (cell?.kind === "number" && this.textColumns.has(index) && !ORDERING.includes(condition.op)) {
 						return { kind: "text", key: given, raw: given };
 					}
 					const dates = this.dates.get(index);
@@ -959,8 +960,12 @@ function test(condition: Condition, cell: Cell | null): boolean {
 			return (cell.raw ?? cell.key).includes(condition.given as string);
 		default: {
 			const bound = condition.cell;
-			if (bound === null || cell.kind !== bound.kind) return false;
-			const order = compareCells(cell, bound);
+			if (bound === null) return false;
+			// A text column keeps its numbers as text; a number bound still orders the cells that read as numbers.
+			const key = bound.kind === "number" && cell.kind === "text" ? numericKey(cell) : null;
+			const value: Cell = key === null ? cell : { kind: "number", key };
+			if (value.kind !== bound.kind) return false;
+			const order = compareCells(value, bound);
 			if (condition.op === "lt") return order < 0;
 			if (condition.op === "lte") return order <= 0;
 			if (condition.op === "gt") return order > 0;
