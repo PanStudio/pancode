@@ -37,6 +37,7 @@ import type { HubImportApplyResult, HubImportPlan } from "../../domains/interop/
 import {
 	type Component,
 	isKeyRelease,
+	type KeyId,
 	matchesKey,
 	type OverlayHandle,
 	type TUI,
@@ -841,7 +842,7 @@ interface ReviewOverlaySpec {
 	/** Apply, and return the body the outcome half renders. Called only after Enter. */
 	commit: () => (width: number) => string[];
 	/** Optional secondary apply choice (for example keeping or skipping egress presets). */
-	secondary?: { key: string; verb: string; commit: () => (width: number) => string[] };
+	secondary?: { key: KeyId; verb: string; commit: () => (width: number) => string[] };
 	/** Refresh only; returns the replacement outcome body. Never repeats a write. */
 	retryRefresh: () => (width: number) => string[];
 	/** Whether the outcome's refresh failed, which is when the footer offers R. */
@@ -900,7 +901,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 					tui.requestRender();
 					return;
 				}
-				if (spec.secondary && data === spec.secondary.key) {
+				if (spec.secondary && matchesKey(data, spec.secondary.key)) {
 					if (!spec.applicable) return;
 					settled = true;
 					body.outcome = spec.secondary.commit();
