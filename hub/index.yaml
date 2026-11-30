@@ -314,24 +314,33 @@ entries:
   - kind: plugin
     publisher: pancode
     name: data-analytics
-    description: "General data analytics pack: 13 skills for pandas, charts, data
-      grain, Tableau reconciliation and calculations, supervised ML baselines,
-      customer clustering, reproducible notebooks, time-series forecasting,
-      cohort retention, Pareto/RFM, and local DuckDB SQL and Excel MCP servers,
-      with three analytics agents and a skill that starts a pinned uv analysis
-      project."
-    version: 0.1.0
+    description: "General data analytics pack: 9 skills for pandas, static
+      matplotlib and interactive Plotly charts, AppTest-verified Streamlit
+      dashboards, data grain, Tableau calculations and reconciliation, modelling
+      (supervised baselines, customer clustering, time-series forecasts),
+      customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL
+      and Excel MCP servers, with four analytics agents and a skill that starts
+      a pinned uv analysis project, checks its workspace and structures its
+      notebook."
+    version: 0.2.0
     sourceUrl: packs/plugins/data-analytics
-    sha256: b2e1cf68fed847c0bf16eeca97c5be9b76fb2bd427f62cfc7708c5b01ea0c434
+    sha256: 961a7a44011364a241da2331690644a75d55c68e8a0a1cb603f545e5f31264dc
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 207de6edfe0d4096635bb85682d989b41689cf98d21cb19c3455ba224a430a37
+    mcpDigest: 00d6c1a34fb4cc2cb855b3194c978808f1bd0c3306811ca5a84433c985e863d3
     provides:
       - kind: agent
-        name: chart-reviewer
-        description: Read-only visual and numerical reviewer of a saved chart against
-          the data table and code behind it. Checks axes, units, baseline,
-          sorting, labels and plotted values; never edits files.
+        name: dashboard-builder
+        description: Builds interactive Plotly charts and single- or multi-page
+          Streamlit dashboards from tabular data, verifying every displayed KPI
+          against independent pandas calculations through headless AppTest
+          before shipping.
+      - kind: agent
+        name: dashboard-reviewer
+        description: Read-only visual and numerical reviewer of saved charts (PNG or
+          Plotly HTML/JSON) and Streamlit dashboards. Checks axes, units,
+          baselines, sorting, filter logic, caching, and runs headless AppTest
+          read-only; never edits files.
       - kind: agent
         name: data-analyst
         description: Plans and runs reproducible tabular data analyses under prompt ->
@@ -344,82 +353,52 @@ entries:
           and join fan-out risks before analysis. Never edits files.
       - kind: skill
         name: analysis-project
-        description: Starts a new data-analysis project in a folder the user names by
-          copying this skill's pinned uv Python project (pyproject.toml,
-          uv.lock, .python-version, PANCODE.md, data/README.md) into it, then
-          syncs the environment only with the user's go. Not for…
+        description: Start a pinned uv analysis project or check one is ready
+          (check_workspace.py), then lay out its notebook and prompt appendix.
+          Read-only check; syncs only with the user's go. Not for the analysis
+          itself; use pandas-descriptive.
       - kind: skill
-        name: chart-check
-        description: "Make and verify a matplotlib chart on tabular data: print the
-          table behind the chart first, pick the chart type that fits the
-          question and grain, label axes with units, save under out/, and check
-          totals, extremes and any external BI view before…"
+        name: charts
+        description: "Make and check bar, line, histogram or scatter charts
+          (plotly_chart.py, matplotlib): backing table printed, sorted,
+          labelled, bars from zero. Not for dashboards; use streamlit-app."
       - kind: skill
-        name: cohort-retention
-        description: Builds New vs Returning customer counts and acquisition cohort
-          retention tables from transaction CSVs, enforcing distinct-customer
-          grain, Table-Across denominators, and left-censoring checks. Not for
-          customer value concentration or RFM segments; use…
+        name: customer-analytics
+        description: Cohort retention, top-customer share and RFM (cohort_table.py,
+          pareto_rfm.py) for repeat and best customers, counting customers and
+          orders, not lines. Not for k-means clusters; use modelling.
       - kind: skill
-        name: customer-clustering
-        description: "Segments customers with k-means on tabular transaction data:
-          builds one row per customer (Recency, Frequency as distinct orders,
-          Monetary), scales features, chooses k with elbow and silhouette
-          checks, tests seed stability with adjusted Rand index, and…"
+        name: excel
+        description: "Turn spreadsheet work into Python: VLOOKUP, SUMIFS and pivot
+          tables to pandas, .xlsx read and write, with merged-header,
+          text-number and total traps. Not for Tableau exports; use tableau."
       - kind: skill
         name: grain-check
-        description: "Establishes what one row of a table represents (order line, order,
-          customer, product, month) before counting, summing, averaging or
-          joining, and catches grain errors: counting lines as orders, adding
-          distinct counts across groups, averaging ratios…"
+        description: "Check messy rows and double counts before totals
+          (grain_report.py): row meaning, cancellations, negative quantities,
+          missing IDs, duplicates. Not for Tableau exports; use tableau."
       - kind: skill
-        name: ml-baseline
-        description: "Guides a first supervised tabular model with scikit-learn:
-          regression or classification, fixed train/test split, leakage audit,
-          honest baselines (DummyRegressor, DummyClassifier, simple business
-          rule), MAE/accuracy/precision/recall/confusion matrix…"
+        name: modelling
+        description: Forecast sales (ets_holdout.py), predict outcomes or cluster
+          customers, each judged against a simple baseline on held-out data with
+          leakage checks. Not for RFM, Pareto or cohort tables; use
+          customer-analytics.
       - kind: skill
         name: pandas-descriptive
-        description: "Descriptive analysis of tabular datasets with pandas: load with
-          explicit dtypes and date parsing, filter with row counts, groupby,
-          pivot tables, validated joins, percent of total, running totals,
-          aggregate margins and per-entity distributions. Not for…"
+        description: "Summary tables by group: total sales, profit margin, share of
+          total, average order and pivots, each checked against the grand total.
+          Not for models or segments; use modelling or customer-analytics."
       - kind: skill
-        name: pareto-rfm
-        description: Computes Profit and Sales Pareto (80/20) concentration curves and
-          Recency-Frequency-Monetary (RFM) customer segments from transaction
-          CSVs, guarding distinct-order Frequency and negative-profit Pareto
-          overshoot. Not for cohort retention tables; use…
+        name: streamlit-app
+        description: "Build a Streamlit dashboard and verify every KPI headlessly
+          (verify_app.py): cached loading, sidebar filters, KPI cards, Plotly
+          charts, multipage state and branding. Not for single charts; use
+          charts."
       - kind: skill
-        name: project-notebook
-        description: "Structures a decision-oriented, top-to-bottom re-runnable analysis
-          notebook: question, data and grain, method, result, independent check,
-          interpretation, limitations and an audit/prompt appendix built from
-          pancode session prompts or /export --prompts.…"
-      - kind: skill
-        name: sql-excel
-        description: "Guides when to use the bundled DuckDB SQL and Excel workbook MCP
-          tools instead of pandas: ad-hoc SQL queries over local CSV/Parquet
-          files without writing a script, or reading and writing formatted .xlsx
-          workbooks with formulas, charts, or PivotTables. Not…"
-      - kind: skill
-        name: tableau-calcs
-        description: Translates Tableau FIXED/INCLUDE/EXCLUDE LOD expressions, Running
-          Totals, Percent of Total, Moving Average, YoY Growth, LOOKUP/FIRST,
-          and Table Across vs Table Down calculations into exact pandas code and
-          reconciles the result. Not for raw export grain…
-      - kind: skill
-        name: tableau-reconcile
-        description: Reproduces a Tableau view (Tableau Public or Desktop) in pandas on
-          local tabular files, reads Tableau CSV and Excel exports (UTF-16,
-          tabs, currency signs, decimal commas, Grand Total rows, wide
-          crosstabs), and explains every difference by grain, filter…
-      - kind: skill
-        name: time-series-forecast
-        description: Builds a completed monthly series from transaction CSVs, checks
-          moving-average smoothing and seasonal decomposition, and evaluates
-          Holt-Winters / ETS with 95% prediction intervals on a chronological
-          holdout against a seasonal-naive baseline and a linear…
+        name: tableau
+        description: "Match Tableau in pandas (read_tableau_export.py,
+          check_direction.py): exports, LODs, table calculations, Across vs
+          Down, each difference traced. Not for base grain; use grain-check."
   - kind: skill
     publisher: pancode
     name: design-council
