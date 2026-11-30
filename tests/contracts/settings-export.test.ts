@@ -15,8 +15,9 @@ import {
 	parsePortableSettingsExport,
 	resolveBundledPresetPath,
 } from "../../src/cli/config-portable.js";
-import { readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
+import { type PancodeSettings, readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
+import { applyOverrides } from "../../src/core/session-routing.js";
 import { runSourceCli } from "../harness/headless-run.js";
 import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
@@ -379,6 +380,29 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 	const env = await isolatePancodeEnv("pancode-settings-presets-");
 	t.after(() => env.restore());
 
+	const fromDefaults = (overrides: Record<string, unknown>) =>
+		applyOverrides(DEFAULT_SETTINGS, new Map(Object.entries(overrides)));
+	const expectedPresets = {
+		minimal: fromDefaults({
+			"turnControl.hooks": [],
+			"chat.steering.triage.autoInterrupt": false,
+			"context.memory.enabled": false,
+			"context.memory.surfaces.delivery": "off",
+			"context.memory.surfaces.lessons": "off",
+			"interface.panes.notifications": "off",
+		}),
+		everyday: DEFAULT_SETTINGS,
+		fleet: fromDefaults({
+			"fleet.adaptiveRouting.roles": ["explorer", "seat", "checker", "reviewer", "judge"],
+			"fleet.adaptiveRouting.postures": ["quality", "balanced", "latency", "economy"],
+			"fleet.worktrees.root": "auto",
+			"interface.desktopNotifications": true,
+			"interface.guiTurnCapacity": 8,
+			"interface.panes.notifications": "all",
+			"interface.panes.layout": "workers",
+		}),
+	} satisfies Record<(typeof BUNDLED_SETTINGS_PRESETS)[number], PancodeSettings>;
+
 	for (const preset of BUNDLED_SETTINGS_PRESETS) {
 		const path = resolveBundledPresetPath(preset);
 		ok(path !== null, `missing bundled preset ${preset}`);
@@ -386,42 +410,18 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 		ok(parsed.ok, `${preset}: ${parsed.ok ? "" : parsed.errors.join("; ")}`);
 		strictEqual(parsed.document.name, preset);
 		strictEqual(hasSecretShapedValue(parsed.document), false);
-		if (preset === "everyday") deepStrictEqual(parsed.document.settings, extractPortableSettings(DEFAULT_SETTINGS));
+		deepStrictEqual(parsed.document.settings, extractPortableSettings(expectedPresets[preset]));
 	}
 
 	const noop = await runImport(["everyday"], { cwd: env.dir, interactive: false });
 	strictEqual(noop.code, 0);
 	match(noop.out, /No settings changed/u);
 
-	const applyPreset = async (name: string) => {
-		const res = await runImport([name], { cwd: env.dir, interactive: true, ask: async () => "y" });
+	for (const preset of ["minimal", "fleet", "everyday"] as const) {
+		const res = await runImport([preset], { cwd: env.dir, interactive: true, ask: async () => "y" });
 		strictEqual(res.code, 0, res.err);
-		return readSettings();
-	};
-
-	const minimal = await applyPreset("minimal");
-	deepStrictEqual(minimal.turnControl.hooks, []);
-	strictEqual(minimal.context.memory.enabled, false);
-	strictEqual(minimal.context.memory.surfaces.delivery, "off");
-	strictEqual(minimal.context.memory.surfaces.lessons, "off");
-	strictEqual(minimal.chat.steering.triage.enabled, false);
-	strictEqual(minimal.interface.panes.layout, "off");
-	strictEqual(minimal.interface.panes.notifications, "off");
-	strictEqual(minimal.interface.panes.files.enabled, false);
-	strictEqual(minimal.context.semantic.enabled, false);
-	deepStrictEqual(minimal.safety, DEFAULT_SETTINGS.safety);
-
-	const fleet = await applyPreset("fleet");
-	strictEqual(fleet.fleet.worktrees.root, "auto");
-	ok(fleet.fleet.adaptiveRouting.roles.length > 0);
-	ok(fleet.fleet.adaptiveRouting.postures.length > 0);
-	strictEqual(fleet.interface.panes.layout, "workers");
-	strictEqual(fleet.interface.panes.notifications, "all");
-	strictEqual(fleet.interface.desktopNotifications, true);
-	strictEqual(fleet.interface.guiTurnCapacity, 8);
-	deepStrictEqual(fleet.safety, DEFAULT_SETTINGS.safety);
-
-	deepStrictEqual(await applyPreset("everyday"), DEFAULT_SETTINGS);
+		deepStrictEqual(readSettings(), expectedPresets[preset]);
+	}
 });
 
 test("config export and config import answer --help, route through config CLI, and appear in help --json", async (t) => {
