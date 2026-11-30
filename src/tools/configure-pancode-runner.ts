@@ -96,48 +96,45 @@ export function configurePancodeRunner(
 function parsePreviewRequests(
 	args: Record<string, unknown>,
 ): { requests: RawChangeRequest[]; batch: boolean } | { error: string } {
-	const hasPath = args.path !== undefined;
-	const hasValue = args.value !== undefined;
 	const hasChanges = args.changes !== undefined;
-	if (hasChanges && (hasPath || hasValue)) {
+	if (hasChanges && (args.path !== undefined || args.value !== undefined)) {
 		return { error: "preview accepts either path and value or changes, not both" };
 	}
-	if (hasChanges) {
-		if (!Array.isArray(args.changes) || args.changes.length === 0) {
-			return { error: "preview changes must be a non-empty list of { path, value } objects" };
+	if (!hasChanges) {
+		const path = typeof args.path === "string" ? args.path.trim() : undefined;
+		const value = typeof args.value === "string" ? args.value.trim() : undefined;
+		if (path === undefined || value === undefined) {
+			return { error: "preview requires path and value strings, or a changes array" };
 		}
-		if (args.changes.length > MAX_BATCH_CHANGES) {
-			return { error: `preview changes exceeds maximum batch size of ${MAX_BATCH_CHANGES}` };
+		if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) {
+			return { error: `settings value exceeds ${MAX_VALUE_BYTES} bytes` };
 		}
-		const requests: RawChangeRequest[] = [];
-		const seen = new Set<string>();
-		for (let i = 0; i < args.changes.length; i += 1) {
-			const entry = args.changes[i];
-			if (!isRecord(entry) || typeof entry.path !== "string" || typeof entry.value !== "string") {
-				return { error: `changes[${i}] requires path and value strings` };
-			}
-			const trimmedPath = entry.path.trim();
-			const trimmedValue = entry.value.trim();
-			if (trimmedPath.length === 0) return { error: `changes[${i}].path cannot be empty` };
-			if (trimmedPath === "safety.autonomy") return { error: AUTONOMY_REFUSAL };
-			if (Buffer.byteLength(trimmedValue, "utf8") > MAX_VALUE_BYTES) {
-				return { error: `settings value for ${trimmedPath} exceeds ${MAX_VALUE_BYTES} bytes` };
-			}
-			if (seen.has(trimmedPath)) return { error: `duplicate path in batch: ${trimmedPath}` };
-			seen.add(trimmedPath);
-			requests.push({ path: trimmedPath, value: trimmedValue });
+		return { requests: [{ path, value }], batch: false };
+	}
+	if (!Array.isArray(args.changes) || args.changes.length === 0) {
+		return { error: "preview changes must be a non-empty list of { path, value } objects" };
+	}
+	if (args.changes.length > MAX_BATCH_CHANGES) {
+		return { error: `preview changes exceeds maximum batch size of ${MAX_BATCH_CHANGES}` };
+	}
+	const requests: RawChangeRequest[] = [];
+	const seen = new Set<string>();
+	for (const [i, entry] of args.changes.entries()) {
+		if (!isRecord(entry) || typeof entry.path !== "string" || typeof entry.value !== "string") {
+			return { error: `changes[${i}] requires path and value strings` };
 		}
-		return { requests, batch: true };
+		const path = entry.path.trim();
+		const value = entry.value.trim();
+		if (!path) return { error: `changes[${i}].path cannot be empty` };
+		if (path === "safety.autonomy") return { error: AUTONOMY_REFUSAL };
+		if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) {
+			return { error: `settings value for ${path} exceeds ${MAX_VALUE_BYTES} bytes` };
+		}
+		if (seen.has(path)) return { error: `duplicate path in batch: ${path}` };
+		seen.add(path);
+		requests.push({ path, value });
 	}
-	const path = typeof args.path === "string" ? args.path.trim() : undefined;
-	const value = typeof args.value === "string" ? args.value.trim() : undefined;
-	if (path === undefined || value === undefined) {
-		return { error: "preview requires path and value strings, or a changes array" };
-	}
-	if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) {
-		return { error: `settings value exceeds ${MAX_VALUE_BYTES} bytes` };
-	}
-	return { requests: [{ path, value }], batch: false };
+	return { requests, batch: true };
 }
 
 function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState, blocked: string | null): ToolResult {
@@ -373,6 +370,12 @@ async function runRollback(
 	);
 	if (eligibilityError !== null) return { kind: "error", message: eligibilityError };
 	try {
+		const details = { path: entry.path, paths: entry.paths, changeId: entry.id };
+		const noop = (): ToolResult => ({
+			kind: "ok",
+			output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
+			details,
+		});
 		const beforeRollback = readSettings();
 		const touchedConnectionIds = new Set<string>();
 		const touchedControls = new Set<string>();
@@ -380,19 +383,11 @@ async function runRollback(
 			if (key.startsWith("connections.")) {
 				const id = key.split(".")[1];
 				if (id) touchedConnectionIds.add(id);
-			} else {
-				touchedControls.add(key);
-			}
+			} else touchedControls.add(key);
 		}
 		const previewCandidate = structuredClone(beforeRollback);
 		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
-		if (settingsValuesEqual(beforeRollback, previewCandidate)) {
-			return {
-				kind: "ok",
-				output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
-				details: { path: entry.path, paths: entry.paths, changeId: entry.id },
-			};
-		}
+		if (settingsValuesEqual(beforeRollback, previewCandidate)) return noop();
 		const afterRollback = updateSettings((current) => {
 			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
 			return current;
@@ -409,13 +404,7 @@ async function runRollback(
 			"before-rollback",
 			"restored",
 		);
-		if (restoredLines.length === 0) {
-			return {
-				kind: "ok",
-				output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
-				details: { path: entry.path, paths: entry.paths, changeId: entry.id },
-			};
-		}
+		if (restoredLines.length === 0) return noop();
 		await appendSettingsChangeLog(randomUUID(), {
 			action: "rollback",
 			rolledBackId: entry.id,
@@ -427,7 +416,7 @@ async function runRollback(
 		return {
 			kind: "ok",
 			output: `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`,
-			details: { path: entry.path, paths: entry.paths, changeId: entry.id },
+			details,
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
