@@ -520,8 +520,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			skillViolation: surfaceViolation,
 		});
 	}
-	// Dispatched workers never modify protected editor, agent, git or shell
-	// startup paths, even under escalate or yolo permits; the main session asks
+	const settingsConfirmation = settingsAsk !== undefined || isSettingsConfirmationRule(input.confirmationRuleId);
+	// Dispatched workers never modify protected startup paths or PanCode settings
+	// and configuration, even under escalate or yolo permits; the main session asks
 	// the operator directly on an approval card.
 	if (principal === "worker") {
 		const startupDecision = allDecisions.find((candidate) => candidate?.policy?.ruleId === STARTUP_PATH_RULE_ID);
@@ -536,24 +537,20 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 					: { ...startupDecision, kind: "block", rejection: { short: reason, detail: reason, hints: [] } };
 			return deny("safety_net", reason, blocked);
 		}
-	}
-
-	const settingsConfirmation = settingsAsk !== undefined || isSettingsConfirmationRule(input.confirmationRuleId);
-	// Dispatched workers and fleet sessions can never change PanCode settings or
-	// configuration, even under escalate or yolo permits.
-	if (principal === "worker" && settingsConfirmation) {
-		const reason =
-			settingsAsk?.rejection.short ?? `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
-		const blocked: SafetyDecision =
-			settingsAsk !== undefined
-				? { ...settingsAsk, kind: "block" }
-				: {
-						kind: "block",
-						classification: decision.classification,
-						rejection: { short: reason, detail: reason, hints: [] },
-						...(decision.policy !== undefined ? { policy: { ...decision.policy, kind: "block" } } : {}),
-					};
-		return deny("safety_net", reason, blocked);
+		if (settingsConfirmation) {
+			const reason =
+				settingsAsk?.rejection.short ?? `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
+			const blocked: SafetyDecision =
+				settingsAsk !== undefined
+					? { ...settingsAsk, kind: "block" }
+					: {
+							kind: "block",
+							classification: decision.classification,
+							rejection: { short: reason, detail: reason, hints: [] },
+							...(decision.policy !== undefined ? { policy: { ...decision.policy, kind: "block" } } : {}),
+						};
+			return deny("safety_net", reason, blocked);
+		}
 	}
 
 	// Under true yolo the net already held only the floor, operator-authored

@@ -97,11 +97,12 @@ const YOLO_HELD_RULE_IDS: ReadonlySet<string> = new Set([
 
 /** True for a block or settings confirmation the true-yolo evaluation keeps (#407). */
 export function holdsAtYolo(decision: SafetyPolicyDecision): boolean {
-	if (decision.kind === "block") {
-		if (decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId)) return true;
-		return decision.reasonCode.startsWith(YOLO_FLOOR_REASON_PREFIX) || decision.reasonCode.startsWith("operator-rule:");
-	}
-	return decision.kind === "ask" && decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId);
+	if (decision.kind === "allow") return false;
+	if (decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId)) return true;
+	return (
+		decision.kind === "block" &&
+		(decision.reasonCode.startsWith(YOLO_FLOOR_REASON_PREFIX) || decision.reasonCode.startsWith("operator-rule:"))
+	);
 }
 
 /** A script operand as the shell resolves it; a name it expands at run time stays unplaceable. */

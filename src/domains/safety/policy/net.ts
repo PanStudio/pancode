@@ -126,14 +126,17 @@ export function createEngineNet(deps: EngineNetDeps) {
 		return blockInput;
 	};
 
+	const confirmDecision = (base: DecisionBase, input: DeferredAsk, posture: string | undefined) =>
+		posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input);
+
 	const projectSettingsConfirmInput = (candidates: ReadonlyArray<MutationCandidate>): DeferredAsk | null => {
-		const kind = mutatesProjectRoots(projectSettingsRoots, projectConfigRoots, candidates);
-		if (kind === null) return null;
+		const settings = candidatesReachAny(projectSettingsRoots, candidates);
+		if (!settings && !candidatesReachAny(projectConfigRoots, candidates)) return null;
 		return {
 			ruleId: PROJECT_SETTINGS_CONFIRM_RULE_ID,
 			reasonCode: PROJECT_SETTINGS_CONFIRM_RULE_ID,
 			reasons: [
-				kind === "settings"
+				settings
 					? `Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`
 					: "Project PanCode configuration under .pancode/ (mcp.yaml, hooks.yaml) is operator-owned; changing it requires operator approval.",
 			],
@@ -388,11 +391,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// from a subdirectory targeting the repository root's `.pancode/` always
 		// ask under project-settings-confirm across every autonomy mode.
 		const projectMutation = projectSettingsConfirmInput(candidates);
-		if (projectMutation !== null) {
-			return settle(
-				posture === CONFIRMED_POSTURE ? allowDecision(base, projectMutation) : gateDecision("ask", base, projectMutation),
-			);
-		}
+		if (projectMutation !== null) return settle(confirmDecision(base, projectMutation, posture));
 		const outsideReplacement = outsideExistingTypedMutationTarget(call, cwd, classification, posture);
 		if (outsideReplacement !== null) {
 			const input = {
@@ -410,8 +409,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// default and yolo. Checked ahead of bash-hidden-quoting so ANSI-C/locale
 		// quoting in the same command cannot shadow the operator-only ask.
 		if (mutationCommand !== null && invokesPancodeSkillMutation(mutationCommand)) {
-			const input = hubConfirmInput(posture);
-			return settle(posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input));
+			return settle(confirmDecision(base, hubConfirmInput(posture), posture));
 		}
 
 		// A contained call runs in the main-session sandbox, which bounds what
@@ -616,14 +614,9 @@ export function createEngineNet(deps: EngineNetDeps) {
 		const operator = operatorBlock();
 		if (operator !== null) return gateDecision("block", base, operator);
 		const projectMutation = projectSettingsConfirmInput(candidates);
-		if (projectMutation !== null) {
-			return posture === CONFIRMED_POSTURE
-				? allowDecision(base, projectMutation)
-				: gateDecision("ask", base, projectMutation);
-		}
+		if (projectMutation !== null) return confirmDecision(base, projectMutation, posture);
 		if (command !== null && invokesPancodeSkillMutation(command)) {
-			const input = hubConfirmInput(posture);
-			return posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input);
+			return confirmDecision(base, hubConfirmInput(posture), posture);
 		}
 		return null;
 	};
@@ -653,22 +646,6 @@ function mcpExecutePolicy<T extends Pick<SafetyPolicyDecision, "kind">>(bash: T)
 		policySource: "mcp-trust",
 		execRecognition: "unrecognized",
 	};
-}
-
-/**
- * The roots stay lexical: `cwd` is already canonical and the settings loader
- * refuses a symlinked `.pancode`, so resolving them would only add realpath
- * calls the admission fs budget forbids. A candidate's resolved path still
- * catches an alias that lands on any protected file.
- */
-function mutatesProjectRoots(
-	settingsRoots: ReadonlyArray<string>,
-	configRoots: ReadonlyArray<string>,
-	candidates: ReadonlyArray<MutationCandidate>,
-): "settings" | "config" | null {
-	if (candidatesReachAny(settingsRoots, candidates)) return "settings";
-	if (candidatesReachAny(configRoots, candidates)) return "config";
-	return null;
 }
 
 const DELETE_TARGET_RULE_ID = "delete-outside-workspace";
