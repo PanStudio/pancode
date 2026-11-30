@@ -13,8 +13,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `streamlit-app`: build single- and multi-page (`pages/`) Streamlit dashboards with mtime-keyed `@st.cache_data`, sidebar filters, KPI metrics, Plotly charts, theming in `.streamlit/config.toml`, and mandatory headless KPI checks via `streamlit.testing.v1.AppTest` (`scripts/verify_app.py`).
   - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
   - `modelling`: supervised regression and classification against honest baselines with leakage checks, customer-level k-means clustering with silhouette and seed-stability checks, and monthly ETS forecasts on a chronological holdout with prediction intervals (`scripts/ets_holdout.py`).
-  - `cohort-retention`: New vs Returning counts and acquisition cohort retention matrices (`scripts/cohort_table.py`).
-  - `pareto-rfm`: Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/pareto_rfm.py`).
+  - `customer-analytics`: New vs Returning counts and acquisition cohort retention matrices, Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/cohort_table.py`, `scripts/pareto_rfm.py`).
   - `sql-excel`: choose between local DuckDB SQL MCP, Excel workbook MCP and pandas notebooks.
 - **4 PanCode agents** (`native/agents/`):
   - `data-analyst`: plans and executes reproducible analyses under `prompt -> code -> result -> check -> interpret`.
