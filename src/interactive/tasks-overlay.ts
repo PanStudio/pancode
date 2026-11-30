@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { isAbsolute, relative, resolve } from "node:path";
-import { tierPolicy } from "../core/presentation-tier.js";
+import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import type { SessionArtifact } from "../domains/session/session-artifacts.js";
 import type { SessionTaskHistoryBoard, TaskBoardSnapshot, TaskBoardTask } from "../domains/session/task-board.js";
 import {
@@ -26,6 +26,7 @@ import {
 import { confirmOnceRail } from "./overlays/confirm-once.js";
 import type { PancodeToken } from "./theme/index.js";
 import { fitUnits, GLYPH, pancodeTheme, positionRow } from "./theme/index.js";
+import { skinEpoch } from "./theme/tokens.js";
 
 /**
  * The `/tasks` overlay: one reopenable board for current agent work, prior
@@ -588,10 +589,31 @@ export interface OpenTasksOverlayOptions {
 /** An operator task title typed and stepped out of with Esc, offered again by the next `a`. */
 let keptTaskTitle = "";
 
+function boardRenderKey(board: TaskBoardSnapshot | null): string {
+	if (board === null) return "";
+	return [
+		board.boardId,
+		board.title,
+		board.activeRunIds.join(","),
+		board.tasks
+			.map((task) => {
+				const checks = task.requiredValidationEvidence
+					?.map(
+						(entry) =>
+							`${entry.id}:${entry.status}:${entry.description}:${entry.command ?? ""}:${entry.artifactPath ?? ""}:${entry.notes ?? ""}`,
+					)
+					.join(",");
+				return `${task.id}:${task.status}:${task.title}:${task.origin ?? ""}:${task.userTaskId ?? ""}:${task.reason ?? ""}:${task.evidence ?? ""}:${checks ?? ""}`;
+			})
+			.join(";"),
+	].join("|");
+}
+
 class TasksOverlayBody implements Component, RowBudgetedBody {
 	private history: ReadonlyArray<SessionTaskHistoryBoard> = [];
 	private artifacts: ReadonlyArray<SessionArtifact> = [];
 	private userTasks: ReadonlyArray<UserTask> = [];
+	private capturedEpoch = 0;
 	private selectedIndex = 0;
 	/** The operator task `x` was pressed on once; the next `x` on it drops it. */
 	private armedDrop: string | null = null;
@@ -610,6 +632,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	/** Set by a selection move; the next render, which knows the layout, scrolls to it. */
 	private followSelection = false;
 	private layout: TasksOverlayLayout | null = null;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(
 		private readonly getBoard: () => TaskBoardSnapshot | null,
@@ -625,6 +648,23 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, Math.floor(width));
 		const state = this.state();
+		const boardKey = this.addInput === null ? boardRenderKey(state.board) : "";
+		const cacheKey = (offset: number, followFlag: number): string =>
+			[
+				safeWidth,
+				this.bodyRows,
+				skinEpoch(),
+				tierRevision(),
+				this.capturedEpoch,
+				this.selectedIndex,
+				this.armedDrop ?? "",
+				this.status,
+				offset,
+				followFlag,
+				boardKey,
+			].join("\0");
+		const memoKey = this.addInput === null ? cacheKey(this.offset, this.followSelection ? 1 : 0) : null;
+		if (memoKey !== null && this.renderMemo?.key === memoKey) return this.renderMemo.lines;
 		const layout = layoutCompositeTasksOverlay(state, safeWidth);
 		this.layout = layout;
 		const pinned: string[] = [];
@@ -643,7 +683,9 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (this.bodyRows <= 0 || total + pinned.length <= this.bodyRows || room < 1) {
 			this.windowRows = 0;
 			this.offset = 0;
-			return [...layout.lines, ...pinned];
+			const lines = [...layout.lines, ...pinned];
+			this.renderMemo = this.addInput === null ? { key: cacheKey(0, 0), lines } : null;
+			return lines;
 		}
 		this.windowRows = room;
 		this.offset =
@@ -670,7 +712,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		if (cut && lastShown !== undefined && next !== undefined && next.trim().length > 0) {
 			window[window.length - 1] = cutRowWithEllipsis(lastShown, safeWidth);
 		}
-		return [...window, fitRow(position, safeWidth), ...pinned];
+		const lines = [...window, fitRow(position, safeWidth), ...pinned];
+		// Save under the settled offset and followSelection=false so the next 1s tick hits immediately.
+		this.renderMemo = this.addInput === null ? { key: cacheKey(this.offset, 0), lines } : null;
+		return lines;
 	}
 
 	handleInput(data: string): void {
@@ -746,6 +791,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	}
 
 	invalidate(): void {
+		this.renderMemo = null;
 		this.addInput?.invalidate();
 	}
 
@@ -828,10 +874,14 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			errors.push(error instanceof Error ? error.message : String(error));
 		}
 		this.status = errors.join("; ");
+		this.capturedEpoch += 1;
 	}
 
 	private refreshUserTasks(): void {
-		if (this.options.getUserTasks) this.userTasks = this.options.getUserTasks();
+		if (this.options.getUserTasks) {
+			this.userTasks = this.options.getUserTasks();
+			this.capturedEpoch += 1;
+		}
 	}
 
 	private beginAdd(): void {
