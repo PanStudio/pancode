@@ -76,40 +76,21 @@ def check_environment() -> dict[str, object]:
     }
 
 
-def export_static_png(fig: object, out_png: Path, scale: float = 2.0) -> dict[str, object]:
+def export_static_png(fig: object, out_png: Path) -> dict[str, object]:
     """Export a Plotly figure to PNG when kaleido and Chrome are both available."""
     chrome = detect_chrome()
-    kaleido_ok = importlib.util.find_spec("kaleido") is not None
-    if not kaleido_ok:
-        return {
-            "written": False,
-            "path": None,
-            "chrome": chrome,
-            "reason": "kaleido is not installed (run `uv sync --extra export`); kept interactive HTML.",
-        }
-    if not chrome["found"]:
-        return {
-            "written": False,
-            "path": None,
-            "chrome": chrome,
-            "reason": "no local Chrome or Chromium binary was detected; kept interactive HTML.",
-        }
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fig.write_image(str(out_png), scale=scale)  # type: ignore[attr-defined]
-    except Exception as exc:
-        return {
-            "written": False,
-            "path": None,
-            "chrome": chrome,
-            "reason": f"kaleido PNG export failed ({exc}); kept interactive HTML.",
-        }
-    return {
-        "written": True,
-        "path": str(out_png),
-        "chrome": chrome,
-        "reason": None,
-    }
+    reason = None
+    if importlib.util.find_spec("kaleido") is None:
+        reason = "kaleido is not installed (run `uv sync --extra export`); kept interactive HTML."
+    elif not chrome["found"]:
+        reason = "no local Chrome or Chromium binary was detected; kept interactive HTML."
+    else:
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fig.write_image(str(out_png), scale=2.0)  # type: ignore[attr-defined]
+        except Exception as exc:
+            reason = f"kaleido PNG export failed ({exc}); kept interactive HTML."
+    return {"written": reason is None, "path": None if reason else str(out_png), "chrome": chrome, "reason": reason}
 
 
 def parse_args() -> argparse.Namespace:
