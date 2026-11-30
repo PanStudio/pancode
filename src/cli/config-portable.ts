@@ -57,64 +57,42 @@ const EXTRA_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
  * in canonical export order. Every leaf is a boolean, finite number, null, closed enum,
  * closed enum array, BCP 47 language tag, or symbolic worktree mode (`disk`, `tmpfs`, `auto`).
  */
-const PORTABLE_LEAF_GROUPS: ReadonlyArray<readonly [prefix: string, leaves: string]> = [
-	["turnControl", "hooks"],
-	[
-		"chat",
-		"thinkingLevel modelPicker.recentLimit maxOutputTokens prewarm cacheKeepalive loopsUntilStopped replyLanguage",
-	],
-	["chat.retry", "enabled maxRetries baseDelayMs maxDelayMs streamStallMs firstTokenStallMs"],
-	["chat.steering.triage", "enabled thinkingLevel minQueued timeoutMs autoInterrupt"],
-	[
-		"fleet",
-		"default.thinkingLevel adaptiveRouting.roles adaptiveRouting.postures permissions.mode permissions.escalation.timeoutMs permissions.escalation.fallback concurrency staggerSharedPrefix worktrees.root",
-	],
-	["fleet.retry", "maxRetries routeCooldownMs breakerThreshold"],
-	["fleet.limits", "toolCallsPerRun runTimeoutMs internalRunTimeoutMs"],
-	["fleet.history", "maxRuns journal"],
-	["context", "toolResultMaxBytes"],
-	[
-		"context.workingSet",
-		"enabled policy profile target protectLastTurns protectLastSteps minEvictableTokens rearmFraction",
-	],
-	["context.compaction", "auto threshold maxTokens provider"],
-	[
-		"context.memory",
-		"enabled sideShare surfaces.observe surfaces.delivery surfaces.lessons surfaces.correct surfaces.bank surfaces.history thinkingLevel cadenceToolCalls trajectorySteps maxOutputTokens timeoutMs",
-	],
-	["context.semantic", "enabled modalities background"],
-	["safety", "autonomy"],
-	[
-		"safety.limits",
-		"sessionCostUsd chatToolCallsPerTurn readBytesPerCall observationBytesPerTurn templateToolCallsPerTurnMax templateObservationBytesPerTurnMax workerResponseTimeoutMs autonomousToolCalls autonomousMinutes autonomousTokens bashIdleTimeoutMs",
-	],
-	[
-		"safety",
-		"review.enabled review.cadenceToolCalls sandbox egress.main.mode egress.main.presets egress.workers.mode egress.workers.presets",
-	],
-	["safety.resources.main", "memoryMiB tasks cpuPercent"],
-	["safety.resources.workers", "memoryMiB tasks cpuPercent"],
-	[
-		"safety",
-		"sandboxUnixSockets workerIsolation sandboxCacheMaxGiB homeReads.main homeReads.workers homeReads.toolchains snapshots unattendedAfterMs yoloConfinement judge.enabled",
-	],
-	[
-		"interface",
-		"exitSummary demo terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity",
-	],
-	[
-		"interface.panes",
-		"notifications layout inEditorTerminal workers.ratio board.ratio files.enabled files.mode files.profile files.followCwd files.ratio",
-	],
-	["integrations.externalAgents.defaults", "connectTimeoutMs turnTimeoutMs permissionTimeoutMs toolGovernance"],
-	["integrations", "hub.sync git.commitAttribution git.commitAuthor"],
-	["telemetry", "mode research.content research.deltas research.providerHeaders research.busTrace"],
-	["report", "offers"],
-	["prompts", "profile"],
-];
+const PORTABLE_LEAF_SPEC = `
+turnControl: hooks
+chat: thinkingLevel modelPicker.recentLimit maxOutputTokens prewarm cacheKeepalive loopsUntilStopped replyLanguage
+chat.retry: enabled maxRetries baseDelayMs maxDelayMs streamStallMs firstTokenStallMs
+chat.steering.triage: enabled thinkingLevel minQueued timeoutMs autoInterrupt
+fleet: default.thinkingLevel adaptiveRouting.roles adaptiveRouting.postures permissions.mode permissions.escalation.timeoutMs permissions.escalation.fallback concurrency staggerSharedPrefix worktrees.root
+fleet.retry: maxRetries routeCooldownMs breakerThreshold
+fleet.limits: toolCallsPerRun runTimeoutMs internalRunTimeoutMs
+fleet.history: maxRuns journal
+context: toolResultMaxBytes
+context.workingSet: enabled policy profile target protectLastTurns protectLastSteps minEvictableTokens rearmFraction
+context.compaction: auto threshold maxTokens provider
+context.memory: enabled sideShare surfaces.observe surfaces.delivery surfaces.lessons surfaces.correct surfaces.bank surfaces.history thinkingLevel cadenceToolCalls trajectorySteps maxOutputTokens timeoutMs
+context.semantic: enabled modalities background
+safety: autonomy
+safety.limits: sessionCostUsd chatToolCallsPerTurn readBytesPerCall observationBytesPerTurn templateToolCallsPerTurnMax templateObservationBytesPerTurnMax workerResponseTimeoutMs autonomousToolCalls autonomousMinutes autonomousTokens bashIdleTimeoutMs
+safety: review.enabled review.cadenceToolCalls sandbox egress.main.mode egress.main.presets egress.workers.mode egress.workers.presets
+safety.resources.main: memoryMiB tasks cpuPercent
+safety.resources.workers: memoryMiB tasks cpuPercent
+safety: sandboxUnixSockets workerIsolation sandboxCacheMaxGiB homeReads.main homeReads.workers homeReads.toolchains snapshots unattendedAfterMs yoloConfinement judge.enabled
+interface: exitSummary demo terminalProgress outputDetail mode fullscreenScrollbar smoothStreaming desktopNotifications autoUpdate guiTurnCapacity
+interface.panes: notifications layout inEditorTerminal workers.ratio board.ratio files.enabled files.mode files.profile files.followCwd files.ratio
+integrations.externalAgents.defaults: connectTimeoutMs turnTimeoutMs permissionTimeoutMs toolGovernance
+integrations: hub.sync git.commitAttribution git.commitAuthor
+telemetry: mode research.content research.deltas research.providerHeaders research.busTrace
+report: offers
+prompts: profile
+`;
 
 export const PORTABLE_SETTING_LEAVES: ReadonlySet<string> = new Set(
-	PORTABLE_LEAF_GROUPS.flatMap(([prefix, leaves]) => leaves.split(" ").map((leaf) => `${prefix}.${leaf}`)),
+	PORTABLE_LEAF_SPEC.trim()
+		.split("\n")
+		.flatMap((line) => {
+			const [prefix = "", leaves = ""] = line.split(": ");
+			return leaves.split(" ").map((leaf) => `${prefix}.${leaf}`);
+		}),
 );
 
 /** Strict ancestor prefixes of `PORTABLE_SETTING_LEAVES`, used to validate nested YAML maps. */
@@ -237,10 +215,6 @@ export function buildPortableSettingsExport(
 	const problem = validateMetadata(name, description, pancodeVersion)[0];
 	if (problem !== undefined) throw new Error(problem);
 	return { name, description, pancodeVersion, settings: extractPortableSettings(settings) };
-}
-
-export function renderPortableSettingsYaml(doc: PortableSettingsExport): string {
-	return renderYamlPreservingLayout(null, doc);
 }
 
 /** Parse a portable settings YAML document, rejecting unknown keys, disallowed leaves, secrets and schema issues. */

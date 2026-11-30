@@ -8,11 +8,11 @@ import { resolve } from "node:path";
 import { readSettings } from "../core/config.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
+import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import {
 	buildPortableSettingsExport,
 	describeSettingsError,
 	PORTABLE_SETTING_LEAVES,
-	renderPortableSettingsYaml,
 	type TextSink,
 } from "./config-portable.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
@@ -65,7 +65,7 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 	} catch (error) {
 		return fail("usage", describeSettingsError(error), EXIT_CODES.notStarted);
 	}
-	const yaml = renderPortableSettingsYaml(exported);
+	const yaml = renderYamlPreservingLayout(null, exported);
 	const json = parsed.flags.json === true;
 	const meta = { name: exported.name, description: exported.description, pancodeVersion: exported.pancodeVersion };
 	if (parsed.flags.out !== undefined && parsed.flags.out !== "-") {
