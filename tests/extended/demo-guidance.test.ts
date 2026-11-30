@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { extractGlobalFlags } from "../../src/cli/argv.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
@@ -35,7 +35,7 @@ test("demo ships enabled, supports validated settings and last-wins session flag
 	deepStrictEqual(extractGlobalFlags(["run", "--demo"]).rest, ["run", "--demo"]);
 });
 
-test("only an explicit interactive prompt input adds guidance; disabling restores identical prompt", () => {
+test("attended prompts share the short tour line regardless of demo flag; headless omits it", () => {
 	const table = loadFragments();
 	const base = {
 		identity: "identity.pancode",
@@ -45,12 +45,15 @@ test("only an explicit interactive prompt input adds guidance; disabling restore
 	};
 	const normal = compile(table, base);
 	const demo = compile(table, { ...base, sessionInputs: { ...base.sessionInputs, demo: true } });
-	// Which input renders the guidance is pinned in tests/contracts/prompt-section-matrix.test.ts.
-	notStrictEqual(demo.systemPrompt, normal.systemPrompt);
+	const headless = compile(table, { ...base, sessionInputs: { ...base.sessionInputs, headless: true, demo: true } });
+	strictEqual(demo.systemPrompt, normal.systemPrompt);
 	strictEqual(
 		compile(table, { ...base, sessionInputs: { ...base.sessionInputs, demo: false } }).systemPrompt,
 		normal.systemPrompt,
 	);
+	match(normal.systemPrompt, /pancode-tour/u);
+	doesNotMatch(normal.systemPrompt, /## Demo guidance/u);
+	doesNotMatch(headless.systemPrompt, /pancode-tour/u);
 	deepStrictEqual(
 		demo.sections.map((s) => s.id),
 		normal.sections.map((s) => s.id),

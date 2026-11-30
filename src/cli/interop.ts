@@ -54,7 +54,7 @@ export async function runInteropAdoptionReview(io: {
 	let offered = 0;
 	let failed = false;
 	for (const kind of INTEROP_AGENT_KINDS) {
-		const inventory = report.agents.find((agent) => agent.kind === kind.id && agent.presence !== "absent")?.inventory;
+		const inventory = report.agents.find((agent) => agent.kind === kind.id)?.inventory;
 		if (!kind.inventory || !inventory || inventory.items.length === 0) continue;
 		const plan = planInteropAdoption({ host: kind.id, inventory });
 		if (!plan.entries.some((entry) => entry.action === "install")) continue;
@@ -85,10 +85,11 @@ Detected external coding agents and how far each one is wired.
 
 Subcommands:
   inspect [--json]              show host inventory and connection state
-  adopt <host> [--kind skill|agent|prompt|plugin|mcp] [--project|--user]
-               [--yes|-y] [--dry-run] [--verbose] [--json]
+  adopt <host> [--kind skill|agent|prompt|plugin|mcp|hook|instructions]
+               [--project|--user] [--yes|-y] [--dry-run] [--verbose] [--json]
                                 review and adopt a host's skills, agents,
-                                prompts, plugins and stdio MCP servers in one
+                                prompts, plugins, hooks, instructions and
+                                stdio or Streamable HTTP MCP servers in one
                                 plan; --json prints the plan and its result as
                                 one document and asks on stderr; skipped
                                 resources fold into one line per plugin

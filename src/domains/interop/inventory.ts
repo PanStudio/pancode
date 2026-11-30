@@ -168,30 +168,38 @@ export function discoverInteropInventory(
 	};
 
 	// A null home means PANCODE_INTEROP_HOME=none (interopUserHome): only the workspace is inventoried.
+	const cwdIsHome = home !== null && path.resolve(cwd) === path.resolve(home);
 	if (home !== null) scan(home, "user", undefined, layout.userDeclarations ?? [], []);
-	scan(cwd, "project", undefined, layout.projectDeclarations ?? [], []);
-	if (layout.projectModuleConfig) {
-		const file = path.join(cwd, layout.projectModuleConfig);
-		const data = json(file);
-		if (Array.isArray(data?.plugin))
-			for (const value of data.plugin) {
-				const name =
-					typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
-				if (name)
-					add(file, "executable", "project", undefined, {
-						name: name.startsWith("file:") || path.isAbsolute(name) ? path.basename(name) : name,
-					});
-				else unknown("Unsupported project executable plugin declaration.");
-			}
+	if (!cwdIsHome) {
+		scan(cwd, "project", undefined, layout.projectDeclarations ?? [], []);
+		if (layout.projectModuleConfig) {
+			const file = path.join(cwd, layout.projectModuleConfig);
+			const data = json(file);
+			if (Array.isArray(data?.plugin))
+				for (const value of data.plugin) {
+					const name =
+						typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
+					if (name)
+						add(file, "executable", "project", undefined, {
+							name: name.startsWith("file:") || path.isAbsolute(name) ? path.basename(name) : name,
+						});
+					else unknown("Unsupported project executable plugin declaration.");
+				}
+		}
 	}
 	// The same root the skill and prompt loaders read (interopAgentUserDir).
 	const userRoot = interopAgentUserDir(layout, home, env);
+	const userRoots = [
+		...(userRoot === undefined ? [] : [userRoot]),
+		...(home === null ? [] : (layout.additionalUserRoots ?? []).map((root) => path.join(home, root))),
+	];
+	const userRootSet = new Set(userRoots.map((root) => path.resolve(root)));
 	const roots: Array<{ root: string; scope: "user" | "project" }> = [
-		...(userRoot === undefined ? [] : [{ root: userRoot, scope: "user" as const }]),
-		...(home === null
-			? []
-			: (layout.additionalUserRoots ?? []).map((root) => ({ root: path.join(home, root), scope: "user" as const }))),
-		...layout.projectRoots.map((root) => ({ root: path.join(cwd, root), scope: "project" as const })),
+		...userRoots.map((root) => ({ root, scope: "user" as const })),
+		...layout.projectRoots
+			.map((root) => path.join(cwd, root))
+			.filter((root) => !userRootSet.has(path.resolve(root)))
+			.map((root) => ({ root, scope: "project" as const })),
 	];
 	const pluginRoots = new Set<string>();
 	if (userRoot !== undefined)

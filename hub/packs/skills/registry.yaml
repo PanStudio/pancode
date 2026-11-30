@@ -83,6 +83,10 @@ skills:
     path: meta/pancode-test
     version: 0.5.5
     sha256: fe01a2e73a239f55e0cfb9fe45e1d6999d26c38f87f55bf31177bae89c31294a
+  - name: pancode-tour
+    path: meta/pancode-tour
+    version: 0.1.0
+    sha256: f66f03deeb352aa7b6b2368a4060848e84079e2968d26aa9d9bd5cc9d5f76811
   - name: skill-authoring
     path: meta/skill-authoring
     version: 0.4.4

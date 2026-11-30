@@ -51,6 +51,7 @@ import type { callRepeatsAsRead } from "../../engine/loop-guard.js";
 import type { actionKeyLabel } from "../../interactive/keybinding-manager.js";
 import type { createToolProseRegistration } from "../../interactive/tool-prose-registration.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
+import { effectiveYoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop, createTurnControlRunner } from "../../session-control/chat-loop.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
@@ -361,14 +362,20 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 				canAsk: () => cells.askUserHandler !== null,
 			}),
 		);
-		// Demo guidance: operator-only capability tips after a turn. Everything it
-		// does, profile writes included, stops while interface.demo is off.
+	}
+	if (!options.headless) {
+		// Demo guidance: operator-only capability tips after a turn on attended TUI, GUI and ACP sessions.
+		// Everything it does, profile writes included, stops while interface.demo is off.
 		middlewareRegistrar.registerHook(
 			createGuidanceRegistration({
 				enabled: () => interfaceGuidanceEnabled(getCurrentSettings().interface),
 				autonomy: () => resolveEffectiveAutonomy(),
+				yoloConfinement: () => effectiveYoloConfinement(getCurrentSettings().safety),
+				// ACP and GUI sessions have no TUI keybindings, so key-only tips skip cleanly while command tips still fire.
 				keyFor: (actionId) =>
-					Object.hasOwn(PANCODE_KEYBINDINGS, actionId) ? actionKeyLabel(actionId as PancodeKeybinding) : null,
+					!options.acp && Object.hasOwn(PANCODE_KEYBINDINGS, actionId)
+						? actionKeyLabel(actionId as PancodeKeybinding)
+						: null,
 				hasProjectContext: () => existsSync(join(process.cwd(), "PANCODE.md")),
 				contextPressure: () => {
 					const ledger = cells.chat.contextLedger();

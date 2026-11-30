@@ -448,12 +448,14 @@ it("projects transcript notices for plain ACP clients while keeping footer state
 		"[PanCode] This model's context window is unknown, so PanCode compacts at its token budget instead. pancode configure can set the window.",
 	];
 	const hostWarning = "[PanCode] auto-compaction failed; this turn goes on without it.";
+	const guidanceTip = "tip: /view shows every tool call and its full output.";
 	const peer = stdioPeer();
 	const served = servePancodeAcpAgent({
 		transport: peer.transport,
 		chat: scriptedChat(
 			({ emit }) => {
 				emit({ type: "notice", surface: "footer", level: "info", text: "cold cache" });
+				emit({ type: "notice", surface: "footer", level: "info", text: guidanceTip, key: "guidance.view" });
 				for (const text of hostStatus)
 					emit({ type: "notice", surface: "transcript", level: "info", text, key: HOST_STATUS_NOTICE_KEY });
 				emit({ type: "notice", surface: "transcript", level: "warning", text: hostWarning, key: HOST_STATUS_NOTICE_KEY });
@@ -480,12 +482,12 @@ it("projects transcript notices for plain ACP clients while keeping footer state
 		.filter((update) => update.sessionUpdate === "agent_message_chunk")
 		.map((update) => (update.content as { text: string }).text);
 	deepStrictEqual(texts, [`${hostWarning}\n`, `${untagged}\n`, "Done."]);
-	// bt-47: context engine status crosses as session metadata, the startup notices' channel.
+	// bt-47: context engine status and guidance tips cross as session metadata, the startup notices' channel.
 	const notices = updates
 		.filter((update) => update.sessionUpdate === "session_info_update")
 		.map((update) => (update._meta as Record<string, unknown>)["pancode/notice"]);
 	deepStrictEqual(
 		notices,
-		[...hostStatus, ...status, clamp].map((text) => ({ level: "info", text })),
+		[guidanceTip, ...hostStatus, ...status, clamp].map((text) => ({ level: "info", text })),
 	);
 });

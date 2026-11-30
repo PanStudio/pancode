@@ -585,17 +585,31 @@ const rows: Row[] = [
 		absent: [REPORT_RULE],
 	},
 
-	// demo-guidance.test.ts
-	...[true, false, undefined].map(
-		(demo): Row => ({
-			name: `only an explicit interactive prompt input adds guidance; disabling restores identical prompt (demo=${demo})`,
-			inputs: {
-				tier: "session" as const,
-				...(demo === undefined ? {} : { session: { coordinatorCapabilities: [], demo } }),
-			},
-			...(demo ? { present: ["## Demo guidance", "interface.demo"] } : { absent: ["## Demo guidance"] }),
-		}),
-	),
+	// attended tour guidance (replaces passive demo-guidance block on v1 and v2 attended sessions)
+	...(["v1", "v2"] as const).flatMap((profile): Row[] => [
+		...[true, false, undefined].map(
+			(demo): Row => ({
+				name: `renders the attended tour line regardless of demo flag and omits the removed Demo guidance block (${profile} demo=${demo})`,
+				inputs: {
+					tier: "session" as const,
+					profile,
+					...(demo === undefined ? {} : { session: { coordinatorCapabilities: [], demo } }),
+				},
+				present: ["No tips normally", "pancode-tour skill"],
+				absent: ["## Demo guidance", "The harness shows capability tips itself"],
+			}),
+		),
+		{
+			name: `omits the attended tour line on headless sessions (${profile})`,
+			inputs: { tier: "session" as const, profile, headless: true },
+			absent: ["pancode-tour", "## Demo guidance"],
+		},
+	]),
+	{
+		name: "omits the attended tour line on worker prompts",
+		inputs: { tier: "worker" },
+		absent: ["pancode-tour", "## Demo guidance"],
+	},
 ];
 
 let env: IsolatedPancodeEnv;

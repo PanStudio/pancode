@@ -185,7 +185,7 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	[
 		"interop adopt",
 		"",
-		"interop adopt <host> [--kind skill|agent|prompt|plugin|mcp] [--project|--user] [--yes] [--dry-run] [--verbose] [--json]",
+		"interop adopt <host> [--kind skill|agent|prompt|plugin|mcp|hook|instructions] [--project|--user] [--yes] [--dry-run] [--verbose] [--json]",
 	],
 	["interop inspect", "show host inventory and connection state", "interop inspect [--json]"],
 	[

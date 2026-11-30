@@ -45,13 +45,14 @@ async function promptCompiler(t: TestContext, record: InteropAgentRecord, tools:
 	const bundle = createPromptsBundle(context, { fleetInventory: renderFleetInventory });
 	await bundle.extension.start();
 	t.after(() => bundle.extension.stop?.());
-	return async (contextWindow?: number) => {
+	return async (contextWindow?: number, extra?: Partial<SessionPromptInputs>) => {
 		const sessionInputs: SessionPromptInputs = {
 			coordinatorCapabilities: [...tools],
 			toolNames: [...tools],
 			providerSupportsTools: true,
 			promptProfile: "v2",
 			...(contextWindow !== undefined ? { contextWindow } : {}),
+			...extra,
 		};
 		return (await bundle.contract.compileSessionPrompt({ sessionId: "peers", cwd, autonomy: "default", sessionInputs }))
 			.systemPrompt;
@@ -92,3 +93,18 @@ for (const [why, record, tools] of [
 		ok(!prompt.includes(row), "no harness row");
 	});
 }
+
+it("lists uninstalled bundled specialist packs on attended sessions that reach pancode_hub, and omits them headless", async (t) => {
+	const compile = await promptCompiler(t, claude(undefined), ["gateway", "pancode_hub"]);
+	const attended = await compile(undefined, { toolNames: ["gateway"] });
+	ok(
+		attended.includes("Bundled packs (not installed; propose installing one only when the task clearly benefits"),
+		attended,
+	);
+	for (const ref of ["extension:arena", "extension:campaign", "extension:music", "extension:research"]) {
+		ok(attended.includes(`- ${ref}:`), `expected ${ref} in attended catalog`);
+	}
+	ok(!attended.includes("extension:local-status"), "example extension stays out of specialist pack suggestions");
+	const headless = await compile(undefined, { toolNames: ["gateway"], headless: true });
+	ok(!headless.includes("Bundled packs ("), "headless session omits bundled pack suggestions");
+});
