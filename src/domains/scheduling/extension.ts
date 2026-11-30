@@ -78,8 +78,10 @@ export function createSchedulingBundle(
 	// Sessions and ceilings whose crossing is journaled; a crossing is one per ceiling value, not one per held call.
 	const crossings = new Set<string>();
 
+	const currentSettings = (): Readonly<PancodeSettings> => options.getSettings?.() ?? config.get();
+
 	function syncBudget(): void {
-		const nextCeiling = (options.getSettings?.() ?? config.get()).safety.limits.sessionCostUsd;
+		const nextCeiling = currentSettings().safety.limits.sessionCostUsd;
 		if (nextCeiling === budget.ceilingUsd) return;
 		budget = createBudgetState(nextCeiling);
 	}
@@ -159,9 +161,8 @@ export function createSchedulingBundle(
 				context.bus.subscribe("run.enqueued", (payload) => {
 					syncBudget();
 					if (budget.ceilingUsd <= 0) return;
-					const current = options.getSettings?.() ?? config.get();
 					const route =
-						routeFundingForConnection(current, payload?.connectionId) ??
+						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
 						(payload?.runtimeId ? { runtime: payload.runtimeId } : undefined);
 					const { verdict, spend } = evaluate(route);
 					if (verdict !== "under") {
@@ -228,8 +229,7 @@ export function createSchedulingBundle(
 			};
 			for (;;) {
 				syncBudget();
-				const currentSettings = options.getSettings?.() ?? config.get();
-				const effectiveRoute = resolveAdmissionRoute(route, telemetry, currentSettings);
+				const effectiveRoute = resolveAdmissionRoute(route, telemetry, currentSettings());
 				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
 					if (held) recordHold("cleared", 0);
 					return;
@@ -241,7 +241,7 @@ export function createSchedulingBundle(
 				// admission flushed is counted once: in the spend, not again in the projection (#434).
 				const additionalUsd = typeof additional === "function" ? additional() : additional;
 				const spend = (spent?.usd ?? 0) + additionalUsd;
-				if (!sessionCeilingReached(spend, ceilingUsd, effectiveRoute)) {
+				if (!sessionCeilingReached(spend, ceilingUsd)) {
 					if (held)
 						recordHold(ceilingUsd <= 0 ? "removed" : ceilingUsd > held.block.ceilingUsd ? "raised" : "cleared", ceilingUsd);
 					return;
