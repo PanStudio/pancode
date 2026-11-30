@@ -1,6 +1,6 @@
 ---
 name: grain-check
-description: "Audit messy rows and double-counts before totaling any table (grain_report.py). Catches multi-line orders, cancellations, negative qty, missing IDs, zero prices and duplicates with data tool first and decide/state/count rules. Not for Tableau exports; use tableau."
+description: "Check messy rows and double counts before totals (grain_report.py): row meaning, cancellations, negative quantities, missing IDs, duplicates. Not for Tableau exports; use tableau."
 triggers:
   - what does one row represent
   - check the grain
@@ -9,9 +9,12 @@ triggers:
   - double counting
   - join duplicated rows
   - cancellations or returns
+  - cancelled orders
   - negative quantities
   - missing customer id
-  - messy transaction data
+  - repeated lines
+  - messy rows
+  - orders on multiple lines
 ---
 
 # Establish what one row represents

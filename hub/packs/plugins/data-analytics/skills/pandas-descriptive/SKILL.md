@@ -1,14 +1,20 @@
 ---
 name: pandas-descriptive
-description: "Summarize tables by group: totals, margins, shares, order averages and pivots. Uses PanCode's data tool first for CSV/Parquet/SQLite/JSON, then verified pandas groupby, ratios of sums, percent of total and validated joins. Not for models, forecasts or segments (use modelling or customer-analytics) or BI discrepancies (use tableau)."
+description: "Summary tables by group: total sales, profit margin, share of total, average order and pivots, each checked against the grand total. Not for models or segments; use modelling or customer-analytics."
 triggers:
-  - pandas
-  - groupby
-  - pivot
+  - breakdown by
+  - summary table
+  - total sales
+  - profit margin
+  - share of total
+  - percentage of total
+  - percent of total
+  - average order
+  - running total
   - pivot table
   - descriptive analysis
-  - percent of total
-  - running total
+  - groupby
+  - pandas
 ---
 
 # Descriptive analysis with pandas

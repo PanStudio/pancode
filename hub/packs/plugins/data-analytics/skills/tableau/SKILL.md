@@ -1,6 +1,6 @@
 ---
 name: tableau
-description: "Translates Tableau calculations (LODs, table calculations, Table Across vs Down) into pandas and reconciles Tableau views or CSV/Excel exports with pandas: FIXED/INCLUDE/EXCLUDE, running totals, percent of total, LOOKUP, moving averages, YoY, UTF-16 crosstabs with currency signs, decimal commas and Grand Total rows, explaining every difference by grain, filter, direction, join or rounding. Not for Tableau Server publishing or base table grain; use grain-check."
+description: "Match Tableau in pandas (read_tableau_export.py, check_direction.py): exports, LODs, table calculations, Across vs Down, each difference traced. Not for base grain; use grain-check."
 triggers:
   - translate tableau calculation to pandas
   - fixed lod in pandas

@@ -1,9 +1,11 @@
 ---
 name: streamlit-app
-description: "Builds and verifies single-page and multi-page (pages/) Streamlit analytics dashboards with cached data loading, sidebar filters, KPI metrics, Plotly charts, and .streamlit/config.toml theming, enforcing headless KPI verification via streamlit.testing.v1.AppTest against independent pandas calculations. Not for standalone HTML charts or static matplotlib figures; use charts."
+description: "Build a Streamlit dashboard and verify every KPI headlessly (verify_app.py): cached loading, sidebar filters, KPI cards, Plotly charts, theming. Not for single charts; use charts."
 triggers:
   - streamlit
   - streamlit dashboard
+  - build a dashboard
+  - kpi dashboard
   - analytics dashboard
   - interactive dashboard
   - multipage streamlit

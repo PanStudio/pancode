@@ -1,6 +1,6 @@
 ---
 name: modelling
-description: "Forecasts, predicts and clusters tabular data honestly: monthly sales forecasts with ETS on a chronological holdout against seasonal naive with 95% intervals, regression and classification pipelines against Dummy and rule baselines with leakage audits and Experiment board records, and k-means customer clusters checked by silhouette and seed stability. Not for rule-based RFM, Pareto or cohort tables; use customer-analytics."
+description: "Forecast sales (ets_holdout.py), predict outcomes or cluster customers, each judged against a simple baseline on held-out data with leakage checks. Not for RFM, Pareto or cohort tables; use customer-analytics."
 triggers:
   - predict profit
   - regression model
@@ -10,12 +10,12 @@ triggers:
   - beat the baseline
   - confusion matrix
   - data leakage
-  - accuracy
-  - recall
-  - precision
+  - model accuracy
+  - precision and recall
   - customer segmentation
   - cluster customers
   - segment customers into groups
+  - group similar customers
   - clustering
   - kmeans
   - k-means
@@ -23,6 +23,7 @@ triggers:
   - silhouette score
   - time series forecast
   - monthly sales forecast
+  - forecast sales
   - holt winters ets forecast
   - seasonal decomposition and moving average
   - ets

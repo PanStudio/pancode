@@ -1,16 +1,18 @@
 ---
 name: customer-analytics
-description: "Customer analytics on transaction CSVs: acquisition cohort retention with New vs Returning counts, Profit and Sales Pareto (80/20) concentration, and RFM segments, guarding distinct-customer and distinct-order grain, Table-Across denominators, left censoring and the negative-profit Pareto overshoot. Not for k-means clusters; use modelling."
+description: "Cohort retention, top-customer share and RFM (cohort_table.py, pareto_rfm.py) for repeat and best customers, counting customers and orders, not lines. Not for k-means clusters; use modelling."
 triggers:
   - cohort retention table
   - new vs returning customers
-  - customer retention by cohort
-  - cohort
-  - profit pareto 80 20
-  - sales pareto customer concentration
+  - repeat customers
+  - customer retention
+  - top customers
+  - best customers
   - customer revenue concentration
+  - profit pareto 80 20
   - rfm customer segmentation
   - recency frequency monetary
+  - cohort
   - pareto
   - rfm
   - champions

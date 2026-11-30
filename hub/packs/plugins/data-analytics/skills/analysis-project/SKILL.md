@@ -1,6 +1,6 @@
 ---
 name: analysis-project
-description: "Data-analysis project setup: checks read-only whether a workspace is ready to work in (uv, pinned Python, .venv vs uv.lock, Jupyter, uvx, pypi.org) without syncing, starts a new project by copying a pinned uv template into a folder the user names, and structures its decision-oriented notebook with a prompt appendix. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check."
+description: "Start a pinned uv analysis project or check one is ready (check_workspace.py), then lay out its notebook and prompt appendix. Read-only check; syncs only with the user's go. Not for the analysis itself; use pandas-descriptive."
 triggers:
   - start an analysis project
   - new analysis project

@@ -1,20 +1,21 @@
 ---
 name: excel
-description: "Read/write .xlsx and convert spreadsheet formulas or pivots to Python safely. Catches merged headers, text numbers, hidden rows, VLOOKUP/SUMIFS traps and grand-total errors, and routes between PanCode's data tool, DuckDB SQL MCP, Excel MCP and pandas. Not for Tableau exports; use tableau."
+description: "Turn spreadsheet work into Python: VLOOKUP, SUMIFS and pivot tables to pandas, .xlsx read and write, with merged-header, text-number and total traps. Not for Tableau exports; use tableau."
 triggers:
+  - spreadsheet
+  - sumifs
+  - vlookup
+  - xlookup
+  - pivot table
+  - convert pivot to python
+  - excel formula
+  - excel workbook
   - excel to pandas
-  - vlookup in pandas
-  - xlookup in pandas
-  - sumifs in pandas
-  - excel formula to pandas
-  - read or create excel xlsx workbook
   - export summary to excel
   - query csv with duckdb sql
-  - run sql on csv
   - excel
   - xlsx
   - duckdb
-  - sql
 ---
 
 # Excel, DuckDB SQL and pandas

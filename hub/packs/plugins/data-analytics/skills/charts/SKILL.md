@@ -1,17 +1,20 @@
 ---
 name: charts
-description: "Makes and verifies bar, line, histogram and scatter charts from a CSV: interactive Plotly HTML through the bundled helper script (PNG via Kaleido only when Chrome is found) or static matplotlib PNGs. Prints the backing table first, matches chart type to question and grain, sorts categories, labels units, starts bars at zero, saves under out/ and reconciles totals and extremes. Not for Streamlit dashboards; use streamlit-app."
+description: "Make and check bar, line, histogram or scatter charts (plotly_chart.py, matplotlib): backing table printed, sorted, labelled, bars from zero. Not for dashboards; use streamlit-app."
 triggers:
-  - chart
-  - plot
-  - histogram
   - bar chart
   - line chart
-  - matplotlib
+  - pie chart
+  - scatter plot
+  - histogram
+  - make a chart
+  - draw a graph
+  - interactive chart
+  - chart of sales
+  - visualize the data
   - plotly
-  - plotly express
+  - matplotlib
   - kaleido png
-  - visualize
 ---
 
 # Make and verify a chart
