@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { lstat, readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { makeDirectory } from "../pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import type { LaunchPaths } from "./desktop-entry.js";
-import { missing, sha256Hex } from "./fs-util.js";
+import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 import { windowsAppScript, windowsIdentitySource } from "./windows-app.js";
 
 /**
@@ -74,9 +74,12 @@ async function publish(path: string, value: string | Buffer) {
 
 async function bytes(path: string) {
 	try {
-		const info = await lstat(path);
-		if (!info.isFile() || info.size > 1_048_576) throw new Error("A Windows launcher file is not a small regular file.");
-		return await readFile(path);
+		return await readBoundedFile(
+			path,
+			1_048_576,
+			() => true,
+			() => new Error("A Windows launcher file is not a small regular file."),
+		);
 	} catch (error) {
 		if (missing(error)) return null;
 		throw error;

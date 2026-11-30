@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { Token } from "../../contracts/auth.js";
 import { resolvePackageRoot, resolvePancodeDirs } from "../pancode/http-shims.js";
+import { readBoundedFile } from "./fs-util.js";
 import { launchdPlist, serviceHost, serviceIdentity, taskSpec } from "./service-model.js";
 
 const path = Type.String({ minLength: 1, maxLength: 4096 });
@@ -40,31 +40,26 @@ export function backgroundPaths(directory: string, platform: string = process.pl
 	};
 }
 export async function readBackgroundConfig(file: string): Promise<BackgroundConfig> {
-	const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-	try {
-		const stat = await handle.stat();
-		if (
-			!stat.isFile() ||
-			stat.nlink !== 1 ||
-			stat.size > 16_384 ||
-			(process.platform !== "win32" && (stat.mode & 0o077) !== 0) ||
-			(process.getuid && stat.uid !== process.getuid())
+	const data = await readBoundedFile(
+		file,
+		16_384,
+		(stat) =>
+			stat.nlink === 1 &&
+			(process.platform === "win32" || (stat.mode & 0o077) === 0) &&
+			(!process.getuid || stat.uid === process.getuid()),
+		() => new Error(`Background credentials at ${file} must be a private regular file owned by this user.`),
+	);
+	const value: unknown = JSON.parse(data.toString("utf8"));
+	if (
+		!Value.Check(BackgroundConfig, value) ||
+		![...Object.values(value.roots), value.packageRoot, value.desktopPrefix, ...Object.values(value.launch)].every(
+			isAbsolute,
 		)
-			throw new Error(`Background credentials at ${file} must be a private regular file owned by this user.`);
-		const value: unknown = JSON.parse(await handle.readFile("utf8"));
-		if (
-			!Value.Check(BackgroundConfig, value) ||
-			![...Object.values(value.roots), value.packageRoot, value.desktopPrefix, ...Object.values(value.launch)].every(
-				isAbsolute,
-			)
-		)
-			throw new Error(
-				`Background configuration at ${file} is invalid. No settings were applied. Stop the PanCode background app if running, delete ${dirname(file)}, then run pancode gui background install.`,
-			);
-		return value;
-	} finally {
-		await handle.close();
-	}
+	)
+		throw new Error(
+			`Background configuration at ${file} is invalid. No settings were applied. Stop the PanCode background app if running, delete ${dirname(file)}, then run pancode gui background install.`,
+		);
+	return value;
 }
 export async function newBackgroundConfig(
 	port: number,

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { constants } from "node:fs";
-import { access, lstat, readFile, realpath, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, realpath, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { makeDirectory, xdgBaseDir } from "../pancode/http-shims.js";
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
-import { missing, sha256Hex } from "./fs-util.js";
+import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
 
@@ -16,10 +16,13 @@ class UnsafeLauncherFile extends Error {}
 
 export async function contents(path: string) {
 	try {
-		const info = await lstat(path);
-		if (!info.isFile() || info.nlink !== 1 || info.size > 16_384 || (process.getuid && info.uid !== process.getuid()))
-			throw new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user.");
-		return await readFile(path, "utf8");
+		const data = await readBoundedFile(
+			path,
+			16_384,
+			(info) => info.nlink === 1 && (!process.getuid || info.uid === process.getuid()),
+			() => new UnsafeLauncherFile("Launcher file is not a small regular file owned by this user."),
+		);
+		return data.toString("utf8");
 	} catch (error) {
 		if (missing(error)) return null;
 		throw error;
