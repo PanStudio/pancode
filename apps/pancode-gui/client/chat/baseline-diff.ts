@@ -21,6 +21,13 @@ function lines(value: string): string[] {
 const MAX_BASELINE_CELLS = 250_000;
 const BASELINE_CONTEXT = 2;
 
+function nearChange(steps: ReadonlyArray<{ kind: "context" | "del" | "add" }>, index: number): boolean {
+	const start = Math.max(0, index - BASELINE_CONTEXT);
+	const end = Math.min(steps.length - 1, index + BASELINE_CONTEXT);
+	for (let at = start; at <= end; at += 1) if (steps[at]?.kind !== "context") return true;
+	return false;
+}
+
 /**
  * A line diff of the file now against the proposed text, so the preview counts what the write will add and remove
  * exactly as the applied result will. It shows at most `limit` rows. Null when nothing differs or the files are too
@@ -40,6 +47,7 @@ export function baselineRows(before: string, after: string, limit: number): Pars
 		tail += 1;
 	const a = old.slice(head, old.length - tail);
 	const b = next.slice(head, next.length - tail);
+	if (a.length === 0 && b.length === 0) return null;
 	if ((a.length + 1) * (b.length + 1) > MAX_BASELINE_CELLS) return null;
 	// Longest common subsequence over the changed middle, walked forward into keep/del/add steps.
 	const width = b.length + 1;
@@ -50,9 +58,10 @@ export function baselineRows(before: string, after: string, limit: number): Pars
 				a[i] === b[j]
 					? (table[(i + 1) * width + j + 1] ?? 0) + 1
 					: Math.max(table[(i + 1) * width + j] ?? 0, table[i * width + j + 1] ?? 0);
-	const steps: Array<{ kind: "context" | "del" | "add"; text: string }> = old
-		.slice(0, head)
-		.map((line) => ({ kind: "context" as const, text: line }));
+	const headSkip = Math.max(0, head - BASELINE_CONTEXT);
+	const tailKeep = Math.min(tail, BASELINE_CONTEXT);
+	const steps: Array<{ kind: "context" | "del" | "add"; text: string }> = [];
+	for (let k = headSkip; k < head; k += 1) steps.push({ kind: "context", text: old[k] ?? "" });
 	let i = 0;
 	let j = 0;
 	while (i < a.length || j < b.length) {
@@ -69,16 +78,17 @@ export function baselineRows(before: string, after: string, limit: number): Pars
 			j += 1;
 		}
 	}
-	for (const line of old.slice(old.length - tail)) steps.push({ kind: "context", text: line });
+	const tailStart = old.length - tail;
+	for (let k = 0; k < tailKeep; k += 1) steps.push({ kind: "context", text: old[tailStart + k] ?? "" });
 	const rows: DiffRow[] = [];
-	let oldLine = 1;
-	let newLine = 1;
+	if (headSkip > 0) rows.push(row("elision", "...", null, null));
+	let oldLine = headSkip + 1;
+	let newLine = headSkip + 1;
 	let adds = 0;
 	let dels = 0;
-	steps.forEach((step, index) => {
-		const near = steps
-			.slice(Math.max(0, index - BASELINE_CONTEXT), index + BASELINE_CONTEXT + 1)
-			.some((other) => other.kind !== "context");
+	for (let index = 0; index < steps.length; index += 1) {
+		const step = steps[index];
+		if (!step) continue;
 		if (step.kind === "del") {
 			rows.push(row("del", step.text, oldLine, null));
 			oldLine += 1;
@@ -88,12 +98,13 @@ export function baselineRows(before: string, after: string, limit: number): Pars
 			newLine += 1;
 			adds += 1;
 		} else {
-			if (near) rows.push(row("ctx", step.text, oldLine, newLine));
+			if (nearChange(steps, index)) rows.push(row("ctx", step.text, oldLine, newLine));
 			else if (rows.at(-1)?.kind !== "elision") rows.push(row("elision", "...", null, null));
 			oldLine += 1;
 			newLine += 1;
 		}
-	});
+	}
+	if (tail > tailKeep && rows.at(-1)?.kind !== "elision") rows.push(row("elision", "...", null, null));
 	if (rows.length === 0) return null;
 	const shown = rows.slice(0, limit).map((entry, index) => ({ ...entry, id: `r${index}` }));
 	const cut = rows.length > shown.length;
