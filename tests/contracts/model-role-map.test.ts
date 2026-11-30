@@ -82,6 +82,7 @@ describe("subscription model index and classification", () => {
 		strictEqual(subscriptionVendorForRuntime("antigravity"), "antigravity");
 		strictEqual(subscriptionVendorForRuntime("anthropic"), null);
 		strictEqual(subscriptionVendorForRuntime("ollama"), null);
+		strictEqual(subscriptionVendorForRuntime("constructor"), null);
 
 		const claudeProDefault = listTierModels("claude", "pro");
 		ok(!claudeProDefault.some((model) => model.classes.includes("fable-class")));
@@ -95,6 +96,12 @@ describe("subscription model index and classification", () => {
 		ok(codexEnterpriseAdmin.some((model) => model.id === "gpt-6.2-sol"));
 		ok(codexEnterpriseAdmin.some((model) => model.id === "gpt-6.2-astra"));
 		deepStrictEqual(listTierModels("claude", "unknown-tier"), []);
+		deepStrictEqual(listTierModels("claude", "constructor"), []);
+		strictEqual(
+			resolveSubscriptionRoleMap({ primary: { connectionId: "x", vendor: "claude", tier: "unknown-tier" } })
+				.inventorySource,
+			"none",
+		);
 	});
 
 	it("classifies known, dotted, hyphenated, dated, and dual-class model ids without misreading dates", () => {

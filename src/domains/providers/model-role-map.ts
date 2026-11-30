@@ -473,13 +473,19 @@ export interface TierModelQueryOptions {
 	includeAdminOptInModels?: boolean;
 }
 
+function tierSpecFor(vendor: SubscriptionVendor, tier: string): SubscriptionTierSpec | undefined {
+	const key = tier.trim().toLowerCase();
+	const tiers = SUBSCRIPTION_MODEL_INDEX[vendor].tiers;
+	return Object.hasOwn(tiers, key) ? tiers[key] : undefined;
+}
+
 /** Models offered by a vendor subscription tier after applying billing and admin-gate filters. */
 export function listTierModels(
 	vendor: SubscriptionVendor,
 	tier: string,
 	options: TierModelQueryOptions = {},
 ): ReadonlyArray<SubscriptionModelEntry> {
-	const spec = SUBSCRIPTION_MODEL_INDEX[vendor].tiers[tier];
+	const spec = tierSpecFor(vendor, tier);
 	if (!spec) return [];
 	return spec.models.filter((entry) => {
 		if (entry.access === "included") return true;
@@ -509,7 +515,8 @@ const WORKER_ONLY_RUNTIMES: ReadonlySet<string> = new Set([
 
 /** Map a PanCode runtime id to its subscription vendor, or null for API-key and local runtimes. */
 export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVendor | null {
-	return RUNTIME_TO_VENDOR[runtimeId.trim().toLowerCase()] ?? null;
+	const key = runtimeId.trim().toLowerCase();
+	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
 }
 
 export interface ClassifiedModel {
@@ -865,7 +872,7 @@ function prepareConnection(input: SubscriptionConnectionInput): PreparedConnecti
 		}
 		return { input, chatEligible, models, inventorySource: "cli-reported" };
 	}
-	if (input.tier !== undefined) {
+	if (input.tier !== undefined && tierSpecFor(input.vendor, input.tier) !== undefined) {
 		const entries = listTierModels(input.vendor, input.tier, {
 			...(input.includeUsageCreditModels !== undefined
 				? { includeUsageCreditModels: input.includeUsageCreditModels }
