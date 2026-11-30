@@ -5,7 +5,7 @@ import { defineCommandSpec } from "../lib/help.js";
 export const spec = defineCommandSpec({
 	path: ["config"],
 	summary:
-		"inspect effective customization; get, set or unset one setting; review or approve project safety, hooks, settings, extensions, plugins, or handbook",
+		"inspect effective customization; get, set, unset, export or import user settings; review or approve project trust",
 	hidden: false,
 });
 
@@ -26,6 +26,18 @@ export const leafSpecs = [
 		summary: "remove one setting from the user or project scope",
 		hidden: false,
 	}),
+	defineCommandSpec({
+		path: ["config", "export"],
+		summary: "export portable user settings to YAML",
+		usage: "config export [--name <name>] [--description <text>] [--out <file>] [--json]",
+		hidden: false,
+	}),
+	defineCommandSpec({
+		path: ["config", "import"],
+		summary: "validate, diff and import portable settings or a bundled preset",
+		usage: "config import <file-or-preset> [--json]",
+		hidden: false,
+	}),
 	defineCommandSpec({ path: ["config", "trust"], summary: "review or approve a project surface", hidden: false }),
 ] as const;
 
@@ -33,6 +45,8 @@ export const CONFIG_HELP = `pancode config inspect [--json]
 pancode config get <path> [--scope effective|user|project] [--json]
 pancode config set <path> <value> [--scope user|project] [--json]
 pancode config unset <path> [--scope user|project] [--json]
+pancode config export [--name <name>] [--description <text>] [--out <file>] [--json]
+pancode config import <file-or-preset> [--json]
 pancode config trust safety|hooks|settings|extensions|plugins|handbook [--json | --hash SHA256 | --revoke]
 
 inspect (the default) prints the effective-customization graph: what settings, context
@@ -45,6 +59,12 @@ in scripts instead of the table.
 
 get, set and unset address one setting by its dotted path, such as
 interface.exitSummary. See pancode config set --help for the paths it accepts.
+
+export writes a named portable YAML built strictly from the portable settings
+allowlist (never connections, credentials, paths, proxies, nodes, trust grants,
+or acceptance records). import reads a file or a bundled preset (minimal,
+everyday, fleet), validates against the allowlist and schema, prints a unified
+diff, and writes user settings only after attended operator approval.
 
 Trust previews show the captured project files and their digest. Approve only
 the reviewed digest with --hash, or remove a surface's approval with --revoke.
@@ -102,4 +122,35 @@ back to the next layer or the shipped default.
   --json            one JSON object: version, path, scope, removed, file
 
 A path the scope's file does not set exits 1 (not_found) and writes nothing.
+`;
+
+export const CONFIG_EXPORT_HELP = `pancode config export [--name <name>] [--description <text>] [--out <file>] [--json]
+
+Export portable user settings to YAML on stdout or to --out <file>.
+
+Only allowlisted portable toggles and profile values are exported. Connections,
+credentials, auth references, funding, node hosts, identity files, absolute
+paths, egress allowlists, proxies, trust grants, yolo acceptance records, hub
+confirmedRemote, embedding fingerprints and schema version are always excluded.
+
+  --name <name>          name written into the export document (default: user)
+  --description <text>   description written into the export document
+  --out, -o <file>       write the YAML document to <file> instead of stdout
+  --json                 print one JSON document with metadata and YAML output
+`;
+
+export const CONFIG_IMPORT_HELP = `pancode config import <file-or-preset> [--json]
+
+Validate a portable settings YAML file or a bundled preset (minimal, everyday,
+fleet), display a unified diff against current user settings, and apply the
+changes to XDG user settings after explicit operator approval.
+
+  <file-or-preset>   path to an exported YAML file, or a bundled preset name:
+                     minimal, everyday, fleet
+  --json             print one JSON document on stdout
+
+Any disallowed key, secret-shaped value, filesystem path or schema violation is
+rejected before prompting and writes nothing. Import is never silent: without an
+attended terminal it auto-denies in both default and yolo autonomy, and when
+attended it always asks before writing user settings.yaml.
 `;
