@@ -6,7 +6,7 @@ General-purpose tabular data analytics pack for PanCode.
 
 - **15 skills** (`skills/`):
   - `analysis-project`: start a new analysis project by copying a pinned uv project (`assets/`: `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, `data/README.md`) into a folder the user names, syncing it only with the user's go.
-  - `grain-check`: establish what one row represents before counting, summing, averaging or joining (`scripts/grain_report.py`).
+  - `grain-check`: establish what one row represents and apply a decide, state, count pass on messy transactional rows before counting, summing, averaging or joining (`scripts/grain_report.py`).
   - `pandas-descriptive`: descriptive analysis in pandas with explicit types, filters, groupby, pivots, validated joins, ratios of sums and distributions.
   - `chart-check`: print the table behind a figure first, choose an honest chart type, label units, save under `out/` and verify totals and plotted values.
   - `plotly-charts`: build and verify interactive Plotly charts under the same table-first discipline, saving standalone HTML under `out/` and exporting static PNG via Kaleido only when Chrome is detected (`scripts/plotly_chart.py`).

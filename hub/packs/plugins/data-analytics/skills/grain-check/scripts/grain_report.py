@@ -1,10 +1,10 @@
-"""Say what one row of a table is, and which columns belong to which level.
+"""Say what one row of a table is, flag messy transactional lines, and map columns to levels.
 
-For every identifier column (a name ending in "ID", or the --key columns you
-name) it prints how many distinct values there are, whether the identifier is
-unique per row, and which other columns never change within one value of it:
-those columns describe that level (the order, the customer, the product), so
-summing them over rows counts the same thing several times.
+For every identifier column (names ending in ID/No, or explicit --key columns)
+it prints distinct counts, missing key rows, whether the identifier is unique,
+and which other columns never vary within one value. It also flags exact
+duplicates, missing values, cancellation/return markers, and negative or zero
+values in numeric measures so every total states what it includes.
 
     uv run python <this script> data/orders.csv
     uv run python <this script> data/orders.csv --key "Order ID" "Customer ID"
@@ -21,23 +21,73 @@ from pathlib import Path
 
 import pandas as pd
 
+KEY_COL = re.compile(r"(?i:(?:^|[\s_-])(?:id|no)$)|[a-z](?:ID|No)$|^[A-Z]{2,}(?:ID|NO)$")
+ZERO_COL = re.compile(r"qty|quant|price|cost|amount|sales|rev", re.I)
+STATUS_COL = re.compile(r"invoice|order|trans|receipt|return|cancel|status|type", re.I)
+FLAG_COL = re.compile(r"return|cancel", re.I)
+CANCEL_TEXT = re.compile(r"\b(?:cancel\w*|return\w*|refund\w*|credit\s*memo)\b", re.I)
+
 
 def describe(frame, key):
-    distinct = frame[key].nunique(dropna=False)
-    unique = distinct == len(frame)
-    per_value = len(frame) / distinct if distinct else 0
-    others = [column for column in frame.columns if column != key and frame[column].nunique(dropna=False) > 1]
-    constant = frame.groupby(key, dropna=False)[others].nunique(dropna=False).max()
-    level = sorted(constant[constant <= 1].index, key=list(frame.columns).index)
-    lines = [f"{key!r}: {distinct} distinct values"]
+    nulls = int(frame[key].isna().sum())
+    non_null = frame.dropna(subset=[key])
+    distinct = int(non_null[key].nunique())
+    unique = nulls == 0 and distinct == len(frame)
+    label = f"{distinct} distinct non-null values ({nulls} rows missing)" if nulls else f"{distinct} distinct values"
+    lines = [f"{key!r}: {label}"]
     if unique:
         lines.append(f"  unique: every row has its own {key}, so one row is one {key}")
-    else:
-        lines.append(f"  not unique: {per_value:.2f} rows per value on average, "
-                     f"up to {frame[key].value_counts(dropna=False).max()}")
-        if level:
-            lines.append(f"  fixed within one {key}: {', '.join(level)}")
-            lines.append(f"  so count {key} with nunique(), and do not sum or average these over rows")
+    elif distinct:
+        per_value = len(non_null) / distinct
+        max_rows = int(non_null[key].value_counts().max())
+        lines.append(f"  not unique: {per_value:.2f} rows per value on average, up to {max_rows}")
+        others = [c for c in frame.columns if c != key and non_null[c].nunique(dropna=False) > 1]
+        if others:
+            constant = non_null.groupby(key)[others].nunique(dropna=False).max()
+            level = sorted(constant[constant <= 1].index, key=list(frame.columns).index)
+            if level:
+                lines.append(f"  fixed within one {key}: {', '.join(level)}")
+                lines.append(f"  so count {key} with nunique(), and do not sum or average these over rows")
+    return lines
+
+
+def messy_lines(frame):
+    lines = []
+    missing = [(c, int(n)) for c, n in frame.isna().sum().items() if n > 0]
+    if missing:
+        parts = [f"{c}={n} ({n / len(frame) * 100:.1f}%)" for c, n in missing]
+        lines.append(f"  missing values: {', '.join(parts)}")
+    markers = []
+    for col in frame.columns:
+        if not STATUS_COL.search(col):
+            continue
+        series = frame[col]
+        if pd.api.types.is_bool_dtype(series):
+            count = int(series.fillna(False).sum()) if FLAG_COL.search(col) else 0
+        elif not pd.api.types.is_numeric_dtype(series):
+            text = series.dropna().astype(str).str.strip()
+            mask = text.str.match(r"^[Cc]\d") | text.str.contains(CANCEL_TEXT)
+            if FLAG_COL.search(col):
+                mask = mask | text.str.fullmatch(r"(?i)y|yes|true|1")
+            count = int(mask.sum())
+        else:
+            count = 0
+        if count:
+            markers.append(f"{col}={count}")
+    if markers:
+        lines.append(f"  cancellation/return markers: {', '.join(markers)}")
+    sign_notes = []
+    for col in frame.columns:
+        series = frame[col]
+        if pd.api.types.is_bool_dtype(series) or not pd.api.types.is_numeric_dtype(series):
+            continue
+        neg = int((series < 0).sum())
+        zero = int((series == 0).sum()) if ZERO_COL.search(col) else 0
+        bits = [*(["%d negative" % neg] if neg else []), *(["%d zero" % zero] if zero else [])]
+        if bits:
+            sign_notes.append(f"{col}={' and '.join(bits)}")
+    if sign_notes:
+        lines.append(f"  non-positive values: {'; '.join(sign_notes)}")
     return lines
 
 
@@ -77,11 +127,11 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv", type=Path)
-    parser.add_argument("--key", nargs="+", help="identifier columns to test (default: every column ending in ID)")
+    parser.add_argument("--key", nargs="+", help="identifier columns to test (default: columns ending in ID or No)")
     parser.add_argument("--rows-were", type=int, help="row count before a join or filter, to show fan-out or loss")
     args = parser.parse_args()
     frame = pd.read_csv(args.csv)
-    keys = args.key or [column for column in frame.columns if column.upper().endswith("ID")]
+    keys = args.key or [column for column in frame.columns if KEY_COL.search(column)]
     missing = [key for key in keys if key not in frame.columns]
     if missing:
         parser.exit(2, f"no column {missing[0]!r}; columns are {list(frame.columns)}\n")
@@ -96,6 +146,8 @@ def main():
     same = [column for column in frame.columns if frame[column].nunique(dropna=False) == 1]
     if same:
         print(f"  the same value on every row: {', '.join(same)}")
+    for line in messy_lines(frame):
+        print(line)
     if not keys:
         print("  no identifier column; ask what one row represents before aggregating")
     for key in keys:
@@ -104,7 +156,7 @@ def main():
     facts = os.environ.get("PANCODE_BOARD_FACTS")
     if facts:
         # The declared grain is the --key columns together; without them, the first identifier unique on its own.
-        grain = args.key or next(([key] for key in keys if frame[key].nunique(dropna=False) == len(frame)), [])
+        grain = args.key or next(([key] for key in keys if frame[key].notna().all() and frame[key].nunique() == len(frame)), [])
         print(f"board fact: {write_dataset_fact(Path(facts), args.csv, frame, grain)}")
 
 
