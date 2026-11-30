@@ -4,7 +4,7 @@
  * A session's board for the desktop app, read in the reads worker: the same view list the terminal's board dock and
  * `/view` read. Pictures and dataset previews resolve only inside the session's workspace.
  */
-import { open, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { inspectCsv, inspectXlsx } from "@pancode/scidata";
 import { boardFailureDocument } from "../../../../../src/core/views/board-source.js";
@@ -28,7 +28,7 @@ import {
 	DATASET_PREVIEW_LIMITS,
 	type DatasetPreview,
 } from "../../../contracts/board-views.js";
-import { resolveWorkspaceFile } from "../../services/file-preview.js";
+import { openWorkspaceFile, resolveWorkspaceFile } from "../../services/file-preview.js";
 
 export interface BoardSession {
 	/** The session's working directory, its workspace. */
@@ -165,13 +165,15 @@ export async function readBoardImage(session: BoardSession, query: BoardImageQue
 	if (mimeType === undefined)
 		return { status: "unsupported", path: file.path, reason: "The board draws PNG, JPEG, GIF, WebP and SVG images." };
 	if (file.size > BOARD_IMAGE_MAX_BYTES) return tooLarge(file.path);
-	const handle = await open(file.real, "r");
+	const opened = await openWorkspaceFile(file);
+	if ("status" in opened) return opened;
 	try {
-		const bytes = Buffer.alloc(file.size);
-		const { bytesRead } = await handle.read(bytes, 0, file.size, 0);
+		if (opened.size > BOARD_IMAGE_MAX_BYTES) return tooLarge(file.path);
+		const bytes = Buffer.alloc(opened.size);
+		const { bytesRead } = await opened.handle.read(bytes, 0, opened.size, 0);
 		return imageOf(file.path, mimeType, bytes.subarray(0, bytesRead));
 	} finally {
-		await handle.close();
+		await opened.handle.close();
 	}
 }
 

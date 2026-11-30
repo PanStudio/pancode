@@ -40,6 +40,9 @@ import { AppProblem } from "../../services/problem.js";
  * the same `planReport` and sends with the same `runReportSend` as the terminal and ACP. Runs in the ops lane, so
  * `gh` and the browser opener run with this process's environment, as other operations do.
  */
+const MAX_HOSTS = 32;
+const MAX_SHOWN_BUNDLES = 8;
+
 const hosts = new Map<string, ReportDialogHost>();
 function identitySettings(cwd: string) {
 	try {
@@ -51,14 +54,22 @@ function identitySettings(cwd: string) {
 }
 function hostFor(cwd: string): ReportDialogHost {
 	let host = hosts.get(cwd);
-	if (host === undefined) {
-		host = createReportDialogHost({
-			stateDir: resolvePancodeDirs().state,
-			cwd: () => cwd,
-			session: (id) => (id === undefined ? null : { id }),
-			identitySettings: () => identitySettings(cwd),
-		});
+	if (host !== undefined) {
+		hosts.delete(cwd);
 		hosts.set(cwd, host);
+		return host;
+	}
+	host = createReportDialogHost({
+		stateDir: resolvePancodeDirs().state,
+		cwd: () => cwd,
+		session: (id) => (id === undefined ? null : { id }),
+		identitySettings: () => identitySettings(cwd),
+	});
+	hosts.set(cwd, host);
+	while (hosts.size > MAX_HOSTS) {
+		const oldest = hosts.keys().next().value;
+		if (oldest === undefined) break;
+		hosts.delete(oldest);
 	}
 	return host;
 }
@@ -94,7 +105,13 @@ async function bundle(cwd: string, draftId: string, request: ProblemReportBundle
 		shownBundles.delete(draftId);
 		throw new AppProblem("validation", `No bundle was built: ${error instanceof Error ? error.message : String(error)}`);
 	}
+	shownBundles.delete(draftId);
 	shownBundles.set(draftId, built);
+	while (shownBundles.size > MAX_SHOWN_BUNDLES) {
+		const oldest = shownBundles.keys().next().value;
+		if (oldest === undefined) break;
+		shownBundles.delete(oldest);
+	}
 	const { summary } = built;
 	const text = consentText();
 	const { readable } = summary;
@@ -141,7 +158,9 @@ async function send(cwd: string, draftId: string, choices: ProblemReportChoices)
 		saveBuiltBundle(stateDir, draft, built);
 	}
 	if (attach !== "debug" || rest.consent !== true) shownBundles.delete(draftId);
-	return mapped(() => hostFor(cwd).send(draftId, rest));
+	const result = await mapped(() => hostFor(cwd).send(draftId, rest));
+	if (result.status !== "blocked") shownBundles.delete(draftId);
+	return result;
 }
 
 /**

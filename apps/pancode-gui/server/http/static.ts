@@ -27,6 +27,29 @@ const COMPRESSIBLE = new Set([".js", ".css", ".html", ".svg", ".webmanifest"]);
 const COMPRESS_FROM = 1024;
 // Vite names every `/assets/` file by its content hash, so a changed file is a new URL.
 const IMMUTABLE = "public, max-age=31536000, immutable";
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+	".html": "text/html; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".svg": "image/svg+xml",
+	".woff2": "font/woff2",
+	".webmanifest": "application/manifest+json; charset=utf-8",
+	".png": "image/png",
+	".webp": "image/webp",
+	".mp4": "video/mp4",
+};
+
+const entryBytes = (entry: CachedFile) => entry.raw.length + (entry.gzip?.length ?? 0);
+
+function gzipped(key: string, entry: CachedFile): Uint8Array<ArrayBuffer> {
+	if (entry.gzip) return entry.gzip;
+	const compressed = new Uint8Array(gzipSync(entry.raw));
+	if (files.get(key) === entry && cachedBytes + compressed.length <= CACHE_LIMIT) {
+		entry.gzip = compressed;
+		cachedBytes += compressed.length;
+	}
+	return compressed;
+}
 
 async function load(key: string, file: string, info: Stats, rewrite?: (text: string) => string): Promise<CachedFile> {
 	const hit = files.get(key);
@@ -41,7 +64,7 @@ async function load(key: string, file: string, info: Stats, rewrite?: (text: str
 	};
 	if (hit) {
 		files.delete(key);
-		cachedBytes -= hit.raw.length;
+		cachedBytes -= entryBytes(hit);
 	}
 	if (raw.length > CACHE_LIMIT) return entry;
 	if (cachedBytes + raw.length > CACHE_LIMIT) {
@@ -80,10 +103,20 @@ async function locate(root: string, path: string): Promise<{ file: string; info:
 }
 
 export function staticClient(app: Hono, directory: string, pwa = false) {
+	let rootPromise: Promise<string> | undefined;
+	const resolveRoot = () => {
+		if (!rootPromise) {
+			rootPromise = realpath(directory).catch((error) => {
+				rootPromise = undefined;
+				throw error;
+			});
+		}
+		return rootPromise;
+	};
 	app.all("*", async (context) => {
 		if (context.req.method !== "GET" && context.req.method !== "HEAD")
 			throw new AppProblem("unsupported", "Only GET and HEAD are supported.", 405);
-		const root = await realpath(directory);
+		const root = await resolveRoot();
 		if (
 			!pwa &&
 			["/manifest.webmanifest", "/sw.js", "/offline.html", "/offline.js", "/offline.css"].includes(context.req.path)
@@ -100,19 +133,8 @@ export function staticClient(app: Hono, directory: string, pwa = false) {
 		}
 		if (!found) throw new AppProblem("not_found", "Page or asset was not found.");
 		const { file, info } = found;
-		const types: Record<string, string> = {
-			".html": "text/html; charset=utf-8",
-			".js": "text/javascript; charset=utf-8",
-			".css": "text/css; charset=utf-8",
-			".svg": "image/svg+xml",
-			".woff2": "font/woff2",
-			".webmanifest": "application/manifest+json; charset=utf-8",
-			".png": "image/png",
-			".webp": "image/webp",
-			".mp4": "video/mp4",
-		};
 		const extension = extname(file);
-		context.header("Content-Type", types[extension] ?? "application/octet-stream");
+		context.header("Content-Type", CONTENT_TYPES[extension] ?? "application/octet-stream");
 		context.header(
 			"Content-Security-Policy",
 			"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -138,12 +160,13 @@ export function staticClient(app: Hono, directory: string, pwa = false) {
 			return context.body(Uint8Array.from(bytes));
 		}
 		// The installable shell links its manifest, so that variant is different bytes under its own key and tag.
+		const cacheKey = path === "index.html" && pwa ? `${file}#pwa` : file;
 		const entry =
 			path === "index.html" && pwa
-				? await load(`${file}#pwa`, file, info, (text) =>
+				? await load(cacheKey, file, info, (text) =>
 						text.replace("<head>", '<head><link rel="manifest" href="/manifest.webmanifest">'),
 					)
-				: await load(file, file, info);
+				: await load(cacheKey, file, info);
 		const status = missingPage ? 404 : 200;
 		if (!missingPage) context.header("ETag", entry.etag);
 		const compressible = COMPRESSIBLE.has(extension) && entry.raw.length >= COMPRESS_FROM;
@@ -153,7 +176,6 @@ export function staticClient(app: Hono, directory: string, pwa = false) {
 		if (gzip) context.header("Content-Encoding", "gzip");
 		if (context.req.method === "HEAD") return context.body(null, status);
 		if (!gzip) return context.body(entry.raw, status);
-		entry.gzip ??= new Uint8Array(gzipSync(entry.raw));
-		return context.body(entry.gzip, status);
+		return context.body(gzipped(cacheKey, entry), status);
 	});
 }

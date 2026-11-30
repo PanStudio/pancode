@@ -91,6 +91,7 @@ export function nodesRoutes(app: Hono, hub: EventHub, machines?: NodesService, a
 		if (
 			routed === routes.authClients.path ||
 			routed === routes.authChallenge.path ||
+			routed === routes.authLaunchTicket.path ||
 			routed === routes.authRotate.path ||
 			routed === routes.authRevoke.path ||
 			routed === routes.eventTicket.path

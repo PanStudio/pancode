@@ -64,6 +64,31 @@ export function matchesEvidence(item: EvidenceRow, verdict: string, query: strin
 	);
 }
 
+export const EVIDENCE_VERDICTS = {
+	unknown: "Trust information is missing or has not been checked.",
+	unverified: "The record is intact. Its result has no observed validation.",
+	grounded: "The record is intact and validation was observed.",
+	reviewed: "The record is intact and an independent review passed.",
+	compromised: "At least one trust check failed or a validation claim lacked an observed command.",
+} as const;
+
+export type EvidenceVerdict = keyof typeof EVIDENCE_VERDICTS;
+
+/* A compromised card named no check, so a newcomer read the count as blaming the runs beside it, a verified passing
+   run whose skill blocked a tool, when the two were a failed check and a correlated review elsewhere (R2-F11). The
+   server's reason is the sentence the TUI worker card prints for the same axes. */
+export function evidenceVerdictLine(verdict: EvidenceVerdict, reason: string, integrity: string): string {
+	if (verdict !== "compromised") return EVIDENCE_VERDICTS[verdict];
+	const said = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`;
+	return integrity === "verified" ? `${said} The record seal is intact.` : said;
+}
+
+/* Evidence runs carry no task title, so the agent alone left every "coder" run looking the same; the run id's tail
+   tells them apart. */
+export function evidenceRunLabel(run: { agentId: string | null; runId: string }): string {
+	return `${run.agentId ?? "Run"} · ${run.runId.slice(-8)}`;
+}
+
 export function evidenceVerdictTally(items: readonly { verdict: string }[]): {
 	supported: number;
 	compromised: number;

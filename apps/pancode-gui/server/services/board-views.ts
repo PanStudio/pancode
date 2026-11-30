@@ -38,8 +38,10 @@ function checked<S extends TSchema>(schema: S, value: unknown): Static<S> {
  */
 export class BoardViewService {
 	private readonly watchers = new Map<string, { watcher: FSWatcher; timer?: NodeJS.Timeout }>();
+	private readonly watching = new Set<string>();
 	/** Loads running now, by session, view and open word. */
 	private readonly loading = new Map<string, Promise<BoardViewLoaded>>();
+	private closed = false;
 	constructor(
 		private readonly supervisor: Supervisor,
 		private readonly workspaces: WorkspaceService,
@@ -77,6 +79,7 @@ export class BoardViewService {
 		return checked(DatasetPreview, await this.reads.call("board.dataset", { ...(await this.session(id)), word }));
 	}
 	private async watch(session: { cwd: string; sessionId: string }): Promise<void> {
+		if (this.closed) return;
 		const id = session.sessionId;
 		const held = this.watchers.get(id);
 		if (held) {
@@ -85,14 +88,18 @@ export class BoardViewService {
 			this.watchers.set(id, held);
 			return;
 		}
+		if (this.watching.has(id)) return;
+		this.watching.add(id);
 		let file: string | null;
 		try {
 			file = await this.reads.call("board.store", session, { background: true });
 		} catch {
 			// A board that is not watched still reads on every turn's end; the next read tries again.
 			return;
+		} finally {
+			this.watching.delete(id);
 		}
-		if (file === null || this.watchers.has(id) || !this.supervisor.knows(id)) return;
+		if (this.closed || file === null || this.watchers.has(id) || !this.supervisor.knows(id)) return;
 		const name = basename(file);
 		let watcher: FSWatcher;
 		try {
@@ -128,6 +135,7 @@ export class BoardViewService {
 		this.watchers.delete(id);
 	}
 	close(): void {
+		this.closed = true;
 		for (const id of [...this.watchers.keys()]) this.unwatch(id);
 	}
 }

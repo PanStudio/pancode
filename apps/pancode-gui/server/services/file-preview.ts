@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { open, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { type FileHandle, open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { FilePreview } from "../../contracts/sessions.js";
 import { isSecretPath, relativePathEscapes, WORKSPACE_SECRET_PATHS } from "../pancode/http-shims.js";
@@ -9,6 +10,10 @@ import { isSecretPath, relativePathEscapes, WORKSPACE_SECRET_PATHS } from "../pa
 export const PREVIEW_MAX_BYTES = 256 * 1024;
 /** A NUL in the first stretch of a file marks it as binary, the same test Git uses. */
 const BINARY_SNIFF_BYTES = 8_000;
+const OPEN_READ_FLAGS =
+	process.platform === "win32"
+		? constants.O_RDONLY
+		: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 function globExpression(pattern: string): RegExp {
 	const source = pattern.replace(/[.+?^${}()|[\]\\]/gu, "\\$&").replace(/\*/gu, "[^/]*");
@@ -88,11 +93,43 @@ export async function resolveWorkspaceFile(
 	return { path, real, size: info.size };
 }
 
+/**
+ * Opens an already-resolved workspace file without following a raced link or blocking on a FIFO, then verifies
+ * its handle is still a regular file before reading from it.
+ */
+export async function openWorkspaceFile(file: {
+	path: string;
+	real: string;
+}): Promise<{ handle: FileHandle; size: number } | WorkspaceFileRefusal> {
+	let handle: FileHandle;
+	try {
+		handle = await open(file.real, OPEN_READ_FLAGS);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | null)?.code;
+		if (code === "ELOOP")
+			return { status: "outside", path: file.path, reason: "This path changed to a link before it was read." };
+		return { status: "missing", path: file.path, reason: "No file by this name exists in the workspace now." };
+	}
+	try {
+		const info = await handle.stat();
+		if (!info.isFile()) {
+			await handle.close();
+			return { status: "not-a-file", path: file.path, reason: "This is a folder or a special file, not a file." };
+		}
+		return { handle, size: info.size };
+	} catch (error) {
+		await handle.close();
+		throw error;
+	}
+}
+
 export async function readFilePreview(root: string, input: string): Promise<FilePreview> {
 	const file = await resolveWorkspaceFile(root, input);
 	if ("status" in file) return file;
-	const { path, real, size } = file;
-	const handle = await open(real, "r");
+	const opened = await openWorkspaceFile(file);
+	if ("status" in opened) return opened;
+	const { path } = file;
+	const { handle, size } = opened;
 	try {
 		const buffer = Buffer.alloc(Math.min(size, PREVIEW_MAX_BYTES));
 		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
