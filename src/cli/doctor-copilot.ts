@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { copilotKeychainOnlyDetail } from "../core/copilot-keychain.js";
-import { resolveCopilotSdkEntry } from "../domains/install/copilot-sdk-install.js";
 import { connectionIsActive } from "../domains/install/doctor/connections.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
+import { inspectRuntimeComponent } from "../domains/install/runtime-components.js";
 import type { CopilotSignInCheck } from "../domains/providers/copilot-setup.js";
 
 const NAME = "copilot sign-in";
@@ -66,7 +66,8 @@ export async function copilotSignInReport(): Promise<CopilotSignInReport | null>
 		// An unreadable settings file has its own doctor row.
 		return null;
 	}
-	if (connections.length === 0 || !resolveCopilotSdkEntry()) return null;
+	// A missing or broken component has its own connection row; the sign-in probe needs a working one.
+	if (connections.length === 0 || inspectRuntimeComponent("copilot-sdk").state !== "installed") return null;
 	const { checkCopilotSignIn } = await import("../domains/providers/copilot-setup.js");
 	const check = await checkCopilotSignIn(process.stdin.isTTY === true);
 	return { check, finding: copilotSignInFinding(check, active) };
