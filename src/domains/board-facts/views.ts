@@ -277,9 +277,11 @@ function dataView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	return document("Data", total === 1 ? "1 dataset" : `${total} datasets`, sections, now);
 }
 
+/** The best run per target and metric among runs with no leakage flag: a leaked score is not a result to rank. */
 function bestRuns(runs: ReadonlyArray<{ fact: BoardFact; experiment: ExperimentFact }>): Set<BoardFact> {
 	const best = new Map<string, { fact: BoardFact; experiment: ExperimentFact }>();
 	for (const run of runs) {
+		if (run.experiment.leakage.length > 0) continue;
 		const key = `${run.experiment.target}\u0000${run.experiment.metric.name}`;
 		const held = best.get(key);
 		const better =
@@ -352,8 +354,8 @@ function runDrill(
 
 /**
  * Model runs in this project, newest first, one openable row each so the view reads at 40 columns: ★ marks the best
- * run per target and metric, a run that does not beat its baseline or carries leakage flags reads as failed, and
- * A run's word opens it with its features, split and flags.
+ * run per target and metric among runs without leakage flags, a run that does not beat its baseline or carries
+ * leakage flags reads as failed, and a run's word opens it with its features, split and flags.
  */
 function experimentView(input: BoardFactsInput, arg?: string): BoardViewDocument {
 	const { facts, now } = input;

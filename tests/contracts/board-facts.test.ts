@@ -235,7 +235,7 @@ test("views: Data, Chart and Experiment documents validate, with and without fac
 		?.load();
 	const runs = experiment?.sections.find((section) => section.kind === "status");
 	deepStrictEqual(runs?.kind === "status" ? runs.rows.map((row) => [row.label, row.state]) : null, [
-		["★ DecisionTreeClassifier → Loss", "fail"],
+		["DecisionTreeClassifier → Loss", "fail"],
 	]);
 	// The word names the run, not its place in a newest-first list, so a drilled-in pane keeps its run.
 	const word = runs?.kind === "status" ? runs.rows[0]?.open : undefined;
