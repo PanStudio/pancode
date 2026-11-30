@@ -45,11 +45,15 @@ runs through `uv run`, so the model uses the project's pinned packages.
   clusters, forecasts) and customer analytics (cohorts, Pareto, RFM). PanCode
   names a likely skill in the turn's reminder when your words match its
   triggers, and the model can load it before working.
-- **The data tool first.** Before writing Python, the skills ask PanCode's
-  [`data` tool](tool-usage.md#data-inspect-structured-files-through-the-gateway)
-  for a `stats` profile of each column, exact counts of rows that match a
-  `where` condition, and `group_by` totals with the grand total they must add
-  up to. pandas is for joins, models, charts and apps.
+- **The data tool first.** Before writing Python, the skills and agents take a
+  first look with PanCode's
+  [`data` tool](tool-usage.md#data-inspect-structured-files-through-the-gateway):
+  `inspect` for schema, `.xlsx` sheets and SQLite tables; `stats` for column
+  profiles, exact counts of rows that match a `where` condition, and `group_by`
+  totals with the grand total they must add up to (checking `complete: true`
+  and passing `date_format` when dates are ambiguous); and `select` with `where`
+  to inspect sample matching rows (never for exact counts). pandas, Plotly and
+  Streamlit are for joins, models, charts, notebooks and apps.
 - **SQL and workbooks.** The `duckdb` MCP server runs SQL over local CSV and
   Parquet files in an in-memory database, and the `excel` server reads and
   writes `.xlsx` workbooks inside the project. Their read tools run without a
