@@ -39,9 +39,10 @@ and the source disagree, the source in `src/` is authoritative.
 
 1. **Install and connect.** Run the installer, then `pancode` in a project.
    Until a model is chosen, the first launch runs setup. It lists any key,
-   sign-in or model server it found for you to choose, or asks what you have,
-   then sends one short test request before saving. A model server on a local
-   port is used only after you say yes. The first connection you save serves
+   sign-in, installed vendor CLI or model server it found for you to choose, or asks what you have,
+   then sends one short test request before saving (and for subscriptions,
+   offers model role assignments in one batch). A model server on a local
+   port is used only after you say yes. The first chat connection you save serves
    chat and workers.
    Read [First-run flow](guide/configuration-and-connections.md#first-run-flow);
    if it fails, see [Install and startup](guide/troubleshooting.md#install-and-startup).
@@ -160,7 +161,7 @@ reference data, and review define the acceptance criteria for a change.
 | Which fragments each prompt tier carries, how they are selected, substitutions, and the dynamic sections | [Prompt Compilation](architecture/prompt-compilation.md) |
 | Prompt-envelope reuse, the builtin tool planes and their placement, promoted extension tools and pinned context, provider tool delivery, and bounded results | [Prompt Envelope and Tools](architecture/prompt-envelope-and-tools.md) |
 | Built-in tool contracts, operating boundaries, and core workflows | [Tool Usage](guide/tool-usage.md) |
-| Read-only HDF5, NetCDF and Parquet inspection through the `data` tool | [Data Tool](guide/tool-usage.md#data-inspect-structured-files-through-the-gateway) |
+| Read-only inspection, exact profiles, filtered counts and group-by totals across CSV, TSV, xlsx, Parquet, JSON, SQLite, HDF5, NetCDF, Zarr and ADIOS2 through the `data` tool | [Data Tool](guide/tool-usage.md#data-inspect-structured-files-through-the-gateway) |
 | Implementing a runtime or inference-server adapter | [Provider Adapter Cookbook](architecture/provider-adapter-cookbook.md) |
 | Delegate to installed coding agents through their supported ACP, headless CLI, or pane modes; inspect and adopt their resources | [Coding Agent Interoperability](guide/interop.md) |
 | Middleware hooks, effects, budgets, and component snapshots | [Middleware and Components](architecture/middleware-and-components.md) |
