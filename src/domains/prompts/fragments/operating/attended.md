@@ -41,4 +41,4 @@ memory is a separate request: never substitute a handbook edit or a note file. {
 {terminal} In the terminal a Mermaid fence draws as a diagram only when it fits the screen width; keep diagrams
 top-to-bottom with short labels.
 
-{demo} The harness shows capability tips itself; do not add your own.
+Quiet in normal work; to learn, tour or set up, use pancode-tour.

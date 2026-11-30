@@ -33,6 +33,7 @@ import {
 	selectProjectPreload,
 } from "../context/index.js";
 import type { HubContract } from "../hub/contract.js";
+import { readHubInventory } from "../hub/index.js";
 import { suggestableSkills } from "../hub/skills/loader.js";
 import { interopAgentKind, peerModeCapabilities } from "../interop/index.js";
 import type { InteropAgentRecord } from "../interop/types.js";
@@ -138,6 +139,7 @@ export function createPromptsBundle(
 			mcpServers: [],
 			peers: [],
 			peerConnections: [],
+			bundledPacks: [],
 		};
 		try {
 			const skills = resourcesDomain()?.skills(cwd).items ?? [];
@@ -184,6 +186,24 @@ export function createPromptsBundle(
 			snapshot.peerConnections = (config()?.get().connections ?? []).map(({ id, runtime }) => ({ id, runtime }));
 		} catch {
 			// An unreadable report lists no peers; /interop shows the agents and why.
+		}
+		try {
+			const inventory = readHubInventory({
+				cwd,
+				audience: "model",
+				include: { packages: true, copies: false, resources: false },
+			});
+			snapshot.bundledPacks = inventory.packages
+				.filter(
+					(pkg) =>
+						pkg.origin.kind === "bundled" &&
+						(pkg.kind === "extension" || pkg.kind === "plugin") &&
+						pkg.copies.length === 0 &&
+						pkg.ref !== "extension:local-status",
+				)
+				.map((pkg) => ({ name: pkg.ref, purpose: pkg.description }));
+		} catch {
+			// pancode_hub remains the live catalog lookup.
 		}
 		return snapshot;
 	}
@@ -706,6 +726,7 @@ interface CatalogSnapshot {
 	mcpServers: string[];
 	peers: Array<{ record: InteropAgentRecord; configuredAcp: boolean }>;
 	peerConnections: Array<{ id: string; runtime: string }>;
+	bundledPacks: CatalogEntry[];
 }
 
 /**
@@ -844,6 +865,20 @@ function catalogFragments(
 	if (catalogs.mcpServers.length > 0 && names.has("gateway")) {
 		sections.push(
 			`MCP servers (list their tools with gateway(op="find", server="<id>")): ${[...catalogs.mcpServers].sort().join(", ")}.`,
+		);
+	}
+	const canReachHub =
+		names.has("pancode_hub") || (names.has("gateway") && inputs.coordinatorCapabilities.includes("pancode_hub"));
+	if (
+		catalogs.bundledPacks.length > 0 &&
+		inputs.headless !== true &&
+		canReachHub &&
+		inputs.turnConstraints?.mode !== "answer" &&
+		inputs.turnConstraints?.mode !== "proposal"
+	) {
+		sections.push(
+			"Bundled packs (not installed; propose installing one only when the task clearly benefits, never install on your own; ask the operator to approve and install through /hub or `pancode hub install <ref> --user`):",
+			...catalogLines(catalogs.bundledPacks, namesOnly),
 		);
 	}
 	if (sections.length === 0) return [];

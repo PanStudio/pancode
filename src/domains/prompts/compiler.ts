@@ -26,7 +26,6 @@ import {
 import type { ProjectPreloadClass } from "../context/index.js";
 import { askRouteForMode, type WorkerPermit, workerPermitPromptLine } from "../safety/worker-permit.js";
 import { ceilChars } from "../session/context-accounting.js";
-import { DEMO_GUIDANCE } from "./demo-guidance.js";
 import { copilotRouteFragmentId, modelGuidanceFragmentId } from "./model-guidance.js";
 
 /**
@@ -1393,10 +1392,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 		.join("\n\n");
 	const rendered = new Map<string, string>([
 		["identity", identityBody],
-		[
-			"operating-contract",
-			[mainOperatingContract, session.demo && !v2 ? DEMO_GUIDANCE : ""].filter(Boolean).join("\n\n"),
-		],
+		["operating-contract", mainOperatingContract],
 		["harness", harnessGuide?.body ?? ""],
 		["operator", operatorGuide?.body ?? ""],
 		["harness-awareness", harnessAwareness],
