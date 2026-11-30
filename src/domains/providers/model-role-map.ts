@@ -1,0 +1,1102 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+
+import type { PancodeSettings } from "../../core/config.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import { formatControlValue } from "../../core/settings-controls.js";
+import type { ThinkingLevel } from "./types/capability-flags.js";
+
+/** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
+export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-11-30";
+
+export const SUBSCRIPTION_VENDORS = ["claude", "codex", "copilot", "antigravity"] as const;
+export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];
+
+export const MODEL_FAMILIES = ["anthropic", "openai", "google"] as const;
+export type ModelFamily = (typeof MODEL_FAMILIES)[number];
+
+export const MODEL_CLASSES = ["haiku-class", "sonnet-class", "opus-class", "fable-class"] as const;
+export type ModelClass = (typeof MODEL_CLASSES)[number];
+
+/**
+ * How a subscription tier grants access to a model:
+ * - included: covered by the subscription's standard allowance.
+ * - usage-credits: requires separate pay-as-you-go usage credits beyond the plan allowance.
+ * - admin-opt-in: disabled by default until an organization or workspace administrator enables it.
+ */
+export type ModelAccessKind = "included" | "usage-credits" | "admin-opt-in";
+
+export interface ClassifiedModel {
+	readonly id: string;
+	readonly family: ModelFamily;
+	readonly classes: readonly [ModelClass, ...ModelClass[]];
+	readonly rank: number;
+}
+
+export interface SubscriptionModelEntry extends ClassifiedModel {
+	readonly access: ModelAccessKind;
+}
+
+export interface SubscriptionTierSpec {
+	readonly tier: string;
+	readonly label: string;
+	readonly models: ReadonlyArray<SubscriptionModelEntry>;
+	readonly notes?: string;
+}
+
+export interface CliModelDiscoverySpec {
+	readonly binary: string;
+	/** Documented non-interactive CLI subcommand, or null when only an SDK or protocol RPC lists models. */
+	readonly nonInteractiveCommand: string | null;
+	readonly protocol: string;
+	readonly notes: string;
+}
+
+export interface VendorSubscriptionIndex {
+	readonly vendor: SubscriptionVendor;
+	readonly displayName: string;
+	readonly defaultFamily: ModelFamily;
+	readonly multiFamily: boolean;
+	readonly eligibility: "panos-and-fleet" | "acp-peer-only";
+	readonly eligibilityNote: string;
+	readonly cliModelDiscovery: CliModelDiscoverySpec;
+	readonly sources: ReadonlyArray<string>;
+	readonly tiers: Readonly<Record<string, SubscriptionTierSpec>>;
+}
+
+const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
+	fable: "fable-class",
+	opus: "opus-class",
+	sonnet: "sonnet-class",
+	haiku: "haiku-class",
+};
+
+const GPT_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
+	astra: "fable-class",
+	sol: "opus-class",
+	terra: "sonnet-class",
+	codex: "sonnet-class",
+	luna: "haiku-class",
+	mini: "haiku-class",
+	nano: "haiku-class",
+};
+
+const GEMINI_LINE_CLASSES: Readonly<Record<string, readonly [ModelClass, ...ModelClass[]]>> = {
+	carbon: ["fable-class"],
+	neon: ["opus-class", "sonnet-class"],
+	argon: ["sonnet-class"],
+	pro: ["sonnet-class"],
+	hydrogen: ["haiku-class"],
+	flash: ["haiku-class"],
+};
+
+function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
+	const major = Number(majorText ?? "0");
+	const minor = Number(minorText ?? "0");
+	if (!Number.isFinite(major) || !Number.isFinite(minor)) return 0;
+	// Prefer base release ids over specialized suffixes (for example healthcare or fast preview) at the same version.
+	return major * 1000 + minor - (hasSuffix ? 0.5 : 0);
+}
+
+/**
+ * Classify a wire model id into its family, role class labels, and relative rank.
+ * Preserves the caller's exact `id` string so CLI-reported spellings stay intact on the wire.
+ */
+export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): ClassifiedModel | null {
+	const stripped = modelId.trim();
+	const rawLast = stripped.toLowerCase().split("/").at(-1) ?? "";
+	if (!rawLast || rawLast === "auto" || rawLast === "default" || rawLast === "fusion") return null;
+
+	// Claude Code appends bracket context-window tags such as `[1m]`; rank variants below the base id.
+	const bracket = /^(.+)\[\d+[km]\]$/u.exec(rawLast);
+	const lower = bracket?.[1] ?? rawLast;
+	const hasBracketSuffix = bracket !== null;
+
+	// Claude Code exposes bare aliases alongside concrete ids; rank aliases below concrete snapshots.
+	if (Object.hasOwn(CLAUDE_LINE_CLASS, lower)) {
+		const modelClass = CLAUDE_LINE_CLASS[lower];
+		if (modelClass) return { id: stripped, family: "anthropic", classes: [modelClass], rank: hasBracketSuffix ? 0.5 : 1 };
+	}
+
+	const claude =
+		/^claude-(fable|opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?=$|[-.]))?(?:[-.]([\w.-]+))?$/u.exec(lower) ??
+		/^claude-(\d+)(?:[.-](\d{1,2}))?-(opus|sonnet|haiku)(?:[-.]([\w.-]+))?$/u.exec(lower);
+	if (claude) {
+		const legacy = claude[1] !== undefined && /^\d+$/u.test(claude[1]);
+		const line = (legacy ? claude[3] : claude[1]) ?? "";
+		const rank = parseVersionRank(
+			legacy ? claude[1] : claude[2],
+			legacy ? claude[2] : claude[3],
+			hasBracketSuffix || Boolean(claude[4]),
+		);
+		return { id: stripped, family: "anthropic", classes: [CLAUDE_LINE_CLASS[line] ?? "haiku-class"], rank };
+	}
+
+	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:[-.]([\w.-]+))?$/u.exec(
+		lower,
+	);
+	if (gpt) {
+		const line = gpt[3] ?? "";
+		const suffix = gpt[4];
+		const miniCodex = line === "codex" && suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
+		const modelClass = miniCodex ? "haiku-class" : (GPT_LINE_CLASS[line] ?? "haiku-class");
+		return {
+			id: stripped,
+			family: "openai",
+			classes: [modelClass],
+			rank: parseVersionRank(gpt[1], gpt[2], hasBracketSuffix || Boolean(suffix)),
+		};
+	}
+
+	const gemini =
+		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:[-.]([\w.-]+))?$/u.exec(lower);
+	if (gemini) {
+		const classes = GEMINI_LINE_CLASSES[gemini[3] ?? ""] ?? (["haiku-class"] as const);
+		return {
+			id: stripped,
+			family: "google",
+			classes,
+			rank: parseVersionRank(gemini[1], gemini[2], hasBracketSuffix || Boolean(gemini[4])),
+		};
+	}
+
+	return null;
+}
+
+function tierModels(ids: string, access: ModelAccessKind = "included"): ReadonlyArray<SubscriptionModelEntry> {
+	return ids
+		.trim()
+		.split(/\s+/u)
+		.filter(Boolean)
+		.map((id) => {
+			const classified = classifyModelId(id);
+			if (!classified) throw new Error(`Unclassifiable shipped subscription model id: ${id}`);
+			return { ...classified, access };
+		});
+}
+
+function tierTable(
+	rows: ReadonlyArray<
+		readonly [tier: string, label: string, models: ReadonlyArray<SubscriptionModelEntry>, notes?: string]
+	>,
+): Readonly<Record<string, SubscriptionTierSpec>> {
+	return Object.fromEntries(
+		rows.map(([tier, label, models, notes]) => [
+			tier,
+			{ tier, label, models, ...(notes !== undefined ? { notes } : {}) },
+		]),
+	);
+}
+
+// Claude: https://claude.com/pricing, https://platform.claude.com/docs/en/models/overview,
+// https://code.claude.com/docs/en/model-config, https://support.claude.com/en/articles/11940350-claude-code-model-configuration,
+// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-11-30).
+const CLAUDE_FABLE_IDS = "claude-fable-5-2 claude-fable-5-1 claude-fable-5";
+const CLAUDE_CORE_MODELS = tierModels(
+	"claude-opus-5-5 claude-opus-5 claude-opus-4-8 claude-opus-4-7 claude-opus-4-6 claude-opus-4-5 " +
+		"claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-sonnet-4-5 claude-haiku-5-5 claude-haiku-4-5",
+);
+const CLAUDE_CREDIT_MODELS = [...tierModels(CLAUDE_FABLE_IDS, "usage-credits"), ...CLAUDE_CORE_MODELS];
+const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODELS];
+
+// ChatGPT and Codex: https://learn.chatgpt.com/docs/pricing, https://learn.chatgpt.com/docs/models,
+// https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex,
+// https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits,
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-11-30).
+const CODEX_GATED_IDS = "gpt-6.2-astra gpt-6-astra gpt-6.2-sol";
+const CODEX_BASELINE_MODELS = tierModels(
+	"gpt-6.1-sol gpt-6-sol gpt-5.6-sol gpt-6.1-terra gpt-5.6-terra gpt-6-luna gpt-5.6-luna",
+);
+const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELINE_MODELS];
+
+// GitHub Copilot: https://docs.github.com/en/copilot/get-started/plans,
+// https://docs.github.com/en/copilot/reference/ai-models/supported-models,
+// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-11-30).
+const COPILOT_PRO_MODELS = tierModels(
+	"claude-sonnet-5.5 claude-sonnet-5 claude-sonnet-4.6 claude-haiku-5.5 claude-haiku-4.5 " +
+		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna gemini-4-hydrogen gemini-3.8-flash",
+);
+const COPILOT_FABLE_IDS = "claude-fable-5.2 claude-fable-5.1 claude-fable-5";
+const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels(
+	"claude-opus-5.5 claude-sonnet-5.5 claude-sonnet-5 claude-haiku-5.5 claude-haiku-4.5 " +
+		"gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-sol gpt-5.6-sol " +
+		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna " +
+		"gemini-4-carbon gemini-4-neon gemini-4-hydrogen gemini-3.8-flash",
+);
+const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
+
+// Google Antigravity: https://antigravity.google/docs/plans, https://antigravity.google/docs/models,
+// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-11-30).
+const ANTIGRAVITY_FREE_MODELS = tierModels("gemini-4-hydrogen");
+const ANTIGRAVITY_PAID_GEMINI_MODELS = tierModels("gemini-4-carbon gemini-4-neon gemini-4-hydrogen");
+const ANTIGRAVITY_PARTNER_CLAUDE_IDS = "claude-opus-5-5 claude-sonnet-5-5";
+const ANTIGRAVITY_PAID_MODELS = [...ANTIGRAVITY_PAID_GEMINI_MODELS, ...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS)];
+
+export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, VendorSubscriptionIndex>> = {
+	claude: {
+		vendor: "claude",
+		displayName: "Claude (Anthropic)",
+		defaultFamily: "anthropic",
+		multiFamily: false,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		cliModelDiscovery: {
+			binary: "claude",
+			nonInteractiveCommand: null,
+			protocol: "@anthropic-ai/claude-agent-sdk query().supportedModels() or ACP session/new",
+			notes:
+				"The claude CLI has no standalone list-models subcommand; initialization-only SDK query().supportedModels() lists account models without an inference turn.",
+		},
+		sources: [
+			"https://claude.com/pricing",
+			"https://platform.claude.com/docs/en/models/overview",
+			"https://code.claude.com/docs/en/model-config",
+			"https://support.claude.com/en/articles/11940350-claude-code-model-configuration",
+			"https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan",
+		],
+		tiers: tierTable([
+			[
+				"pro",
+				"Claude Pro",
+				CLAUDE_CREDIT_MODELS,
+				"Opus, Sonnet, and Haiku are included in plan limits; Fable models bill pay-as-you-go usage credits.",
+			],
+			[
+				"max-5x",
+				"Claude Max (5x)",
+				CLAUDE_FULL_MODELS,
+				"Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
+			],
+			[
+				"max-20x",
+				"Claude Max (20x / Ultra)",
+				CLAUDE_FULL_MODELS,
+				"Branded Ultra on claude.com/pricing (?plan=max_20x); includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
+			],
+			[
+				"team-standard",
+				"Claude Team (Standard seat)",
+				CLAUDE_CREDIT_MODELS,
+				"Opus, Sonnet, and Haiku are included; Fable runs on usage credits and organization owners control enabled models.",
+			],
+			[
+				"team-premium",
+				"Claude Team (Premium seat)",
+				CLAUDE_FULL_MODELS,
+				"Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku subject to organization controls.",
+			],
+			[
+				"enterprise",
+				"Claude Enterprise",
+				[...tierModels(CLAUDE_FABLE_IDS, "admin-opt-in"), ...CLAUDE_CORE_MODELS],
+				"Usage bills at API rates or contract credits; Fable 5.2 stays off until an administrator enables it.",
+			],
+		]),
+	},
+	codex: {
+		vendor: "codex",
+		displayName: "ChatGPT and Codex (OpenAI)",
+		defaultFamily: "openai",
+		multiFamily: false,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		cliModelDiscovery: {
+			binary: "codex",
+			nonInteractiveCommand: null,
+			protocol: "codex app-server --listen stdio:// JSON-RPC model/list (or ACP session/new via codex-acp)",
+			notes:
+				"The codex CLI has no standalone list-models subcommand; codex app-server exposes model/list (note OpenAI docs caution that some provider configs return a bundled catalog rather than an entitlement check).",
+		},
+		sources: [
+			"https://learn.chatgpt.com/docs/pricing",
+			"https://learn.chatgpt.com/docs/models",
+			"https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex",
+			"https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits",
+			"https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits",
+			"https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server",
+		],
+		tiers: tierTable([
+			["free", "ChatGPT Free", tierModels("gpt-6-luna"), "GPT-6 Luna only (subject to rollout)."],
+			[
+				"plus",
+				"ChatGPT Plus",
+				CODEX_FULL_PAID_MODELS,
+				"Includes GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, and limited GPT-6.2/6 Astra allowance.",
+			],
+			[
+				"pro",
+				"ChatGPT Pro",
+				CODEX_FULL_PAID_MODELS,
+				"Includes full Codex model lineup ($100, $200, and $500 tiers differ in allowance and Ultrafast speed).",
+			],
+			[
+				"business",
+				"ChatGPT Business",
+				CODEX_FULL_PAID_MODELS,
+				"Includes GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, and GPT-6 Luna subject to workspace settings.",
+			],
+			[
+				"enterprise",
+				"ChatGPT Enterprise",
+				[...tierModels(CODEX_GATED_IDS, "admin-opt-in"), ...CODEX_BASELINE_MODELS],
+				"GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra are off by default until a workspace administrator enables them.",
+			],
+		]),
+	},
+	copilot: {
+		vendor: "copilot",
+		displayName: "GitHub Copilot",
+		defaultFamily: "anthropic",
+		multiFamily: true,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat and fleet worker profiles through the official Copilot SDK.",
+		cliModelDiscovery: {
+			binary: "copilot",
+			nonInteractiveCommand: null,
+			protocol: "@github/copilot-sdk client.listModels() (models.list RPC) or copilot --acp session/new",
+			notes:
+				"The copilot CLI has no standalone list-models subcommand; the official Copilot SDK client.listModels() queries enabled account models through the user's copilot login without PanCode reading tokens.",
+		},
+		sources: [
+			"https://docs.github.com/en/copilot/get-started/plans",
+			"https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+			"https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model",
+		],
+		tiers: tierTable([
+			["free", "Copilot Free", [], "Auto model selection only; no fixed per-role model can be pinned on this tier."],
+			[
+				"pro",
+				"Copilot Pro",
+				COPILOT_PRO_MODELS,
+				"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, and Carbon.",
+			],
+			[
+				"pro-plus",
+				"Copilot Pro+",
+				[...tierModels(`${COPILOT_FABLE_IDS} claude-opus-4.8 claude-sonnet-4.6`), ...COPILOT_FRONTIER_NON_FABLE_MODELS],
+				"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups.",
+			],
+			[
+				"max",
+				"Copilot Max",
+				[...tierModels(COPILOT_FABLE_IDS), ...COPILOT_FRONTIER_NON_FABLE_MODELS],
+				"Includes current frontier Anthropic, OpenAI, and Gemini 4 lineups (omits legacy Claude Opus 4.8 and Sonnet 4.6).",
+			],
+			[
+				"business",
+				"Copilot Business",
+				COPILOT_ORG_MODELS,
+				"Includes Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4; Fable requires admin opt-in.",
+			],
+			[
+				"enterprise",
+				"Copilot Enterprise",
+				COPILOT_ORG_MODELS,
+				"Matches Business model eligibility with larger credit allowance and priority access; Fable requires admin opt-in.",
+			],
+		]),
+	},
+	antigravity: {
+		vendor: "antigravity",
+		displayName: "Google Antigravity",
+		defaultFamily: "google",
+		multiFamily: true,
+		eligibility: "acp-peer-only",
+		eligibilityNote:
+			"Antigravity receives no Panos or fleet role until third-party harness access opens (expected 2026-12-02); keep using the existing agy acp peer delegation.",
+		cliModelDiscovery: {
+			binary: "agy",
+			nonInteractiveCommand: "agy models",
+			protocol: "agy models CLI subcommand or agy acp session/new config options (category: model)",
+			notes: "agy models prints the models available to the signed-in Antigravity CLI profile.",
+		},
+		sources: [
+			"https://antigravity.google/docs/plans",
+			"https://antigravity.google/docs/models",
+			"https://antigravity.google/docs/enterprise",
+			"https://antigravity.google/docs/cli/reference",
+		],
+		tiers: tierTable([
+			[
+				"free",
+				"Antigravity Free",
+				ANTIGRAVITY_FREE_MODELS,
+				"Gemini 4 Hydrogen after the 2026-11-30 model removals; ACP peer delegation only.",
+			],
+			[
+				"plus",
+				"Google AI Plus",
+				ANTIGRAVITY_FREE_MODELS,
+				"Same model eligibility as Free (Gemini 4 Hydrogen); ACP peer delegation only.",
+			],
+			[
+				"pro",
+				"Google AI Pro (paid)",
+				ANTIGRAVITY_PAID_MODELS,
+				"Paid Google AI Pro includes Gemini 4 Carbon, Neon, Hydrogen, plus Claude Opus 5.5 and Sonnet 5.5; ACP peer delegation only.",
+			],
+			[
+				"ultra",
+				"Google AI Ultra",
+				ANTIGRAVITY_PAID_MODELS,
+				"Highest Antigravity quotas across Gemini 4 and partner Claude 5.5 models; ACP peer delegation only.",
+			],
+			[
+				"enterprise",
+				"Gemini Enterprise",
+				[
+					...ANTIGRAVITY_PAID_GEMINI_MODELS,
+					...tierModels("gemini-3.1-pro-preview gemini-3.7-flash gemini-3.6-flash"),
+					...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS, "admin-opt-in"),
+				],
+				"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in. ACP peer delegation only.",
+			],
+		]),
+	},
+};
+
+export interface TierModelQueryOptions {
+	includeUsageCreditModels?: boolean;
+	includeAdminOptInModels?: boolean;
+}
+
+function tierSpecFor(vendor: SubscriptionVendor, tier: string): SubscriptionTierSpec | undefined {
+	const key = tier.trim().toLowerCase();
+	const tiers = SUBSCRIPTION_MODEL_INDEX[vendor].tiers;
+	return Object.hasOwn(tiers, key) ? tiers[key] : undefined;
+}
+
+/** Models offered by a vendor subscription tier after applying billing and admin-gate filters. */
+export function listTierModels(
+	vendor: SubscriptionVendor,
+	tier: string,
+	options: TierModelQueryOptions = {},
+): ReadonlyArray<SubscriptionModelEntry> {
+	const spec = tierSpecFor(vendor, tier);
+	if (!spec) return [];
+	return spec.models.filter(
+		(entry) =>
+			entry.access === "included" ||
+			(entry.access === "usage-credits"
+				? options.includeUsageCreditModels === true
+				: options.includeAdminOptInModels === true),
+	);
+}
+
+const RUNTIME_TO_VENDOR: Readonly<Record<string, SubscriptionVendor>> = {
+	"anthropic-max": "claude",
+	"claude-sdk": "claude",
+	"claude-code": "claude",
+	"openai-codex": "codex",
+	"codex-cli": "codex",
+	"copilot-sdk": "copilot",
+	antigravity: "antigravity",
+};
+
+/** Map a PanCode runtime id to its subscription vendor, or null for API-key and local runtimes. */
+export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVendor | null {
+	const key = runtimeId.trim().toLowerCase();
+	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
+}
+
+export type PanCodeRoleId =
+	| "panos-chat"
+	| "critical-verdicts"
+	| "harness-mechanics"
+	| "memory"
+	| "portable-compaction"
+	| "workers"
+	| "architect";
+
+export interface PanCodeRoleDefinition {
+	readonly id: PanCodeRoleId;
+	readonly label: string;
+	readonly desiredClass: ModelClass;
+	/** Chat, memory, and compaction require an orchestrator-eligible HTTP runtime. */
+	readonly requiresChatRuntime: boolean;
+	/** Key under `fleet.profiles` populated for this role, when applicable. */
+	readonly fleetProfileKey?: string;
+	/** Built-in PanCode agent ids bound to `fleetProfileKey` under `fleet.agentProfiles`. */
+	readonly agentIds: ReadonlyArray<string>;
+}
+
+function roleDef(
+	id: PanCodeRoleId,
+	label: string,
+	desiredClass: ModelClass,
+	requiresChatRuntime: boolean,
+	fleetProfileKey?: string,
+	agentIds: ReadonlyArray<string> = [],
+): PanCodeRoleDefinition {
+	return { id, label, desiredClass, requiresChatRuntime, ...(fleetProfileKey ? { fleetProfileKey } : {}), agentIds };
+}
+
+/** Role mapping across PanCode's chat loop, side surfaces, and all 16 built-in agents. */
+export const PANCODE_ROLE_DEFINITIONS: ReadonlyArray<PanCodeRoleDefinition> = [
+	roleDef("panos-chat", "Panos main chat", "opus-class", true),
+	roleDef("critical-verdicts", "Critical safety and release verdicts", "opus-class", false, "critical", [
+		"oracle",
+		"debugger",
+	]),
+	roleDef(
+		"harness-mechanics",
+		"Shadow agents, context bootstrap, and harness mechanics",
+		"haiku-class",
+		false,
+		"harness",
+		["scout", "provenance", "researcher", "world-knowledge", "context-bootstrap", "wiki-repair"],
+	),
+	roleDef("memory", "Proactive memory", "haiku-class", true),
+	roleDef("portable-compaction", "Portable compaction", "haiku-class", true),
+	roleDef("workers", "Verifiers, testers, reviewers, and token-heavy workers", "sonnet-class", false, "worker", [
+		"verifier",
+		"tester",
+		"reviewer",
+		"coder",
+		"documenter",
+		"wiki-writer",
+		"git-master",
+	]),
+	roleDef("architect", "Architect and serious work", "fable-class", false, "architect", ["architect"]),
+];
+
+/**
+ * Fallback class order within the same family when `desiredClass` is absent on the seat.
+ * Stepping down avoids jumping into higher-cost classes for opus/fable; sonnet prefers opus before haiku for quality.
+ */
+const SAME_FAMILY_FALLBACK_ORDER: Readonly<Record<ModelClass, ReadonlyArray<ModelClass>>> = {
+	"fable-class": ["opus-class", "sonnet-class", "haiku-class"],
+	"opus-class": ["sonnet-class", "fable-class", "haiku-class"],
+	"sonnet-class": ["opus-class", "haiku-class", "fable-class"],
+	"haiku-class": ["sonnet-class", "opus-class", "fable-class"],
+};
+
+export interface SubscriptionConnectionInput extends TierModelQueryOptions {
+	connectionId: string;
+	vendor: SubscriptionVendor;
+	runtimeId?: string;
+	chatEligible?: boolean;
+	tier?: string;
+	/** Model ids reported by the vendor's official CLI or SDK; authoritative over the static tier table when supplied. */
+	reportedModels?: ReadonlyArray<string>;
+	preferredFamily?: ModelFamily;
+}
+
+export interface ResolveRoleMapInput {
+	primary: SubscriptionConnectionInput;
+	/** Other connected subscriptions proposed (never silently routed) when the primary seat lacks the family. */
+	otherConnections?: ReadonlyArray<SubscriptionConnectionInput>;
+}
+
+export interface AssignedRoleRoute {
+	readonly connectionId: string;
+	readonly vendor: SubscriptionVendor;
+	readonly modelId: string;
+	readonly family: ModelFamily;
+	readonly assignedClass: ModelClass;
+}
+
+export interface CrossSubscriptionProposal extends AssignedRoleRoute {
+	readonly matchKind: "same-family-exact" | "same-family-fallback" | "other-family-exact" | "other-family-fallback";
+	readonly reason: string;
+}
+
+export interface AntigravityPeerDelegationNote {
+	readonly peerId: "antigravity";
+	readonly command: "agy";
+	readonly args: ReadonlyArray<string>;
+	readonly reason: string;
+}
+
+interface RoleAssignmentBase {
+	readonly role: PanCodeRoleId;
+	readonly desiredClass: ModelClass;
+	readonly reason: string;
+}
+
+export type RoleAssignment = RoleAssignmentBase &
+	(
+		| { readonly resolution: "exact" | "same-family-fallback"; readonly assigned: AssignedRoleRoute }
+		| {
+				readonly resolution: "cross-subscription-proposal";
+				readonly assigned: null;
+				readonly proposal: CrossSubscriptionProposal;
+		  }
+		| { readonly resolution: "acp-peer-only"; readonly assigned: null; readonly acpPeerId: "antigravity" }
+		| { readonly resolution: "unassigned"; readonly assigned: null; readonly sameSeatAlternative?: AssignedRoleRoute }
+	);
+
+export interface SubscriptionRoleMap {
+	readonly indexDate: string;
+	readonly primaryConnectionId: string;
+	readonly primaryVendor: SubscriptionVendor;
+	readonly primaryTier?: string;
+	readonly preferredFamily: ModelFamily;
+	readonly inventorySource: "cli-reported" | "tier-index" | "none";
+	readonly acpPeerOnly: boolean;
+	readonly acpPeerDelegation?: AntigravityPeerDelegationNote;
+	readonly roles: Readonly<Record<PanCodeRoleId, RoleAssignment>>;
+}
+
+interface PreparedConnection {
+	readonly input: SubscriptionConnectionInput;
+	readonly chatEligible: boolean;
+	readonly models: ReadonlyArray<ClassifiedModel>;
+	readonly inventorySource: "cli-reported" | "tier-index" | "none";
+}
+
+function prepareConnection(input: SubscriptionConnectionInput): PreparedConnection {
+	const meta =
+		input.runtimeId !== undefined ? findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase()) : null;
+	const chatEligible =
+		SUBSCRIPTION_MODEL_INDEX[input.vendor].eligibility !== "acp-peer-only" &&
+		(input.chatEligible ?? (meta === null || meta.kind === "http"));
+	if (input.reportedModels !== undefined) {
+		const seen = new Set<string>();
+		const models: ClassifiedModel[] = [];
+		for (const rawId of input.reportedModels) {
+			const classified = classifyModelId(rawId, input.vendor);
+			const key = classified?.id.toLowerCase();
+			if (!classified || !key || seen.has(key)) continue;
+			seen.add(key);
+			models.push(classified);
+		}
+		return { input, chatEligible, models, inventorySource: "cli-reported" };
+	}
+	if (input.tier !== undefined && tierSpecFor(input.vendor, input.tier) !== undefined) {
+		return {
+			input,
+			chatEligible,
+			models: listTierModels(input.vendor, input.tier, input),
+			inventorySource: "tier-index",
+		};
+	}
+	return { input, chatEligible, models: [], inventorySource: "none" };
+}
+
+interface FamilyMatch {
+	readonly model: ClassifiedModel;
+	readonly assignedClass: ModelClass;
+	readonly fallbackStep: number;
+}
+
+function selectInFamily(
+	models: ReadonlyArray<ClassifiedModel>,
+	family: ModelFamily,
+	desiredClass: ModelClass,
+): FamilyMatch | null {
+	const classes = [desiredClass, ...SAME_FAMILY_FALLBACK_ORDER[desiredClass]];
+	for (let step = 0; step < classes.length; step += 1) {
+		const target = classes[step];
+		if (!target) continue;
+		let best: ClassifiedModel | null = null;
+		for (const model of models) {
+			if (model.family === family && model.classes.includes(target) && (best === null || model.rank > best.rank)) {
+				best = model;
+			}
+		}
+		if (best !== null) return { model: best, assignedClass: target, fallbackStep: step };
+	}
+	return null;
+}
+
+function toRoute(conn: PreparedConnection, match: FamilyMatch, family: ModelFamily): AssignedRoleRoute {
+	return {
+		connectionId: conn.input.connectionId,
+		vendor: conn.input.vendor,
+		modelId: match.model.id,
+		family,
+		assignedClass: match.assignedClass,
+	};
+}
+
+function pickCrossSubscriptionProposal(
+	role: PanCodeRoleDefinition,
+	preferredFamily: ModelFamily,
+	others: ReadonlyArray<PreparedConnection>,
+): CrossSubscriptionProposal | null {
+	const families = [preferredFamily, ...MODEL_FAMILIES.filter((family) => family !== preferredFamily)];
+	// Prefer same-family over other-family, then closer fallback class, then higher version rank within the same family.
+	let best: { conn: PreparedConnection; family: ModelFamily; match: FamilyMatch; sameFamily: boolean } | null = null;
+	for (const candidate of others) {
+		if (role.requiresChatRuntime && !candidate.chatEligible) continue;
+		for (const family of families) {
+			const match = selectInFamily(candidate.models, family, role.desiredClass);
+			if (!match) continue;
+			const sameFamily = family === preferredFamily;
+			const beatsBest =
+				best === null ||
+				(sameFamily && !best.sameFamily) ||
+				(sameFamily === best.sameFamily &&
+					(match.fallbackStep < best.match.fallbackStep ||
+						(match.fallbackStep === best.match.fallbackStep &&
+							family === best.family &&
+							match.model.rank > best.match.model.rank)));
+			if (beatsBest) best = { conn: candidate, family, match, sameFamily };
+			// Within one candidate connection, stop checking other families once preferredFamily matches.
+			if (sameFamily) break;
+		}
+	}
+	if (!best) return null;
+	const route = toRoute(best.conn, best.match, best.family);
+	return {
+		...route,
+		matchKind: `${best.sameFamily ? "same-family" : "other-family"}-${best.match.fallbackStep === 0 ? "exact" : "fallback"}`,
+		reason: `Propose ${route.connectionId}/${route.modelId} (${route.family} ${route.assignedClass}) from connected ${route.vendor} subscription for explicit operator approval.`,
+	};
+}
+
+function sameSeatOtherFamilyAlternative(
+	primary: PreparedConnection,
+	preferredFamily: ModelFamily,
+	role: PanCodeRoleDefinition,
+): AssignedRoleRoute | undefined {
+	if (role.requiresChatRuntime && !primary.chatEligible) return undefined;
+	let best: { match: FamilyMatch; family: ModelFamily } | undefined;
+	for (const family of MODEL_FAMILIES) {
+		if (family === preferredFamily) continue;
+		const match = selectInFamily(primary.models, family, role.desiredClass);
+		if (match && (best === undefined || match.fallbackStep < best.match.fallbackStep)) best = { match, family };
+	}
+	return best ? toRoute(primary, best.match, best.family) : undefined;
+}
+
+/**
+ * Pure subscription-to-role resolver. Assigns each role to the primary seat's preferred family
+ * (exact then same-family fallback), or proposes another connected subscription without silent
+ * cross-account routing. Antigravity receives no Panos or fleet role.
+ */
+export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): SubscriptionRoleMap {
+	const primary = prepareConnection(input.primary);
+	const vendorSpec = SUBSCRIPTION_MODEL_INDEX[input.primary.vendor];
+	const preferredFamily =
+		input.primary.preferredFamily ??
+		(vendorSpec.multiFamily
+			? MODEL_FAMILIES.find((family) => primary.models.some((model) => model.family === family))
+			: undefined) ??
+		vendorSpec.defaultFamily;
+	const base = {
+		indexDate: SUBSCRIPTION_MODEL_INDEX_DATE,
+		primaryConnectionId: input.primary.connectionId,
+		primaryVendor: input.primary.vendor,
+		...(input.primary.tier !== undefined ? { primaryTier: input.primary.tier } : {}),
+		preferredFamily,
+		inventorySource: primary.inventorySource,
+	};
+
+	if (vendorSpec.eligibility === "acp-peer-only") {
+		const acpPeerDelegation: AntigravityPeerDelegationNote = {
+			peerId: "antigravity",
+			command: "agy",
+			args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
+			reason: vendorSpec.eligibilityNote,
+		};
+		const roles = Object.fromEntries(
+			PANCODE_ROLE_DEFINITIONS.map((role): [PanCodeRoleId, RoleAssignment] => [
+				role.id,
+				{
+					role: role.id,
+					desiredClass: role.desiredClass,
+					resolution: "acp-peer-only",
+					assigned: null,
+					acpPeerId: "antigravity",
+					reason: vendorSpec.eligibilityNote,
+				},
+			]),
+		) as Record<PanCodeRoleId, RoleAssignment>;
+		return { ...base, acpPeerOnly: true, acpPeerDelegation, roles };
+	}
+
+	const others = (input.otherConnections ?? [])
+		.filter(
+			(candidate) =>
+				candidate.connectionId !== input.primary.connectionId &&
+				SUBSCRIPTION_MODEL_INDEX[candidate.vendor].eligibility === "panos-and-fleet",
+		)
+		.map(prepareConnection);
+
+	const roles = {} as Record<PanCodeRoleId, RoleAssignment>;
+	const workerOnlyLabel = `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only`;
+	for (const role of PANCODE_ROLE_DEFINITIONS) {
+		const runtimeBlocked = role.requiresChatRuntime && !primary.chatEligible;
+		const match = runtimeBlocked ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
+		if (match) {
+			const exact = match.fallbackStep === 0;
+			roles[role.id] = {
+				role: role.id,
+				desiredClass: role.desiredClass,
+				resolution: exact ? "exact" : "same-family-fallback",
+				assigned: toRoute(primary, match, preferredFamily),
+				reason: exact
+					? `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`
+					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
+			};
+			continue;
+		}
+
+		const proposal = pickCrossSubscriptionProposal(role, preferredFamily, others);
+		if (proposal) {
+			const why = runtimeBlocked
+				? `${workerOnlyLabel} and cannot serve ${role.label.toLowerCase()}.`
+				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()}.`;
+			roles[role.id] = {
+				role: role.id,
+				desiredClass: role.desiredClass,
+				resolution: "cross-subscription-proposal",
+				assigned: null,
+				proposal,
+				reason: `${why} ${proposal.reason}`,
+			};
+			continue;
+		}
+
+		const sameSeatAlternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
+		const reason = runtimeBlocked
+			? `${workerOnlyLabel} and no chat-eligible connected subscription was supplied.`
+			: primary.inventorySource === "none"
+				? `No subscription tier or CLI-reported model list was supplied for ${primary.input.connectionId}.`
+				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()} and no other connected subscription can cover it.`;
+		roles[role.id] = {
+			role: role.id,
+			desiredClass: role.desiredClass,
+			resolution: "unassigned",
+			assigned: null,
+			reason,
+			...(sameSeatAlternative !== undefined ? { sameSeatAlternative } : {}),
+		};
+	}
+
+	return { ...base, acpPeerOnly: false, roles };
+}
+
+/** Existing settings leaves only; this module never introduces new settings keys. */
+export type RoleMapSettingsLeafPath =
+	| "chat.connection"
+	| "chat.model"
+	| "fleet.default.connection"
+	| "fleet.default.model"
+	| "fleet.profiles"
+	| "fleet.agentProfiles"
+	| "context.memory.connection"
+	| "context.memory.model"
+	| "context.compaction.provider"
+	| "context.compaction.model";
+
+export type RoleMapSettingsSnapshot = Pick<PancodeSettings, "chat" | "fleet" | "context">;
+
+export interface SettingsLeafChange {
+	readonly path: RoleMapSettingsLeafPath;
+	/** Control text value ready for `applyControlValue` and `configure_pancode`. */
+	readonly value: string;
+	readonly before: unknown;
+	readonly after: unknown;
+	readonly preview: string;
+}
+
+export interface CrossSubscriptionDiffProposal {
+	readonly role: PanCodeRoleId;
+	readonly proposal: CrossSubscriptionProposal;
+	/** Exact leaf edits that would be added if the operator explicitly accepts this proposal. */
+	readonly changes: ReadonlyArray<SettingsLeafChange>;
+}
+
+export interface RoleMapSettingsDiff {
+	/** Ordered leaf edits safe for step-by-step approval and apply (connections before models, profiles before agentProfiles). */
+	readonly changes: ReadonlyArray<SettingsLeafChange>;
+	/** Unapproved cross-subscription proposals kept out of `changes` so no cross-account route applies silently. */
+	readonly proposals: ReadonlyArray<CrossSubscriptionDiffProposal>;
+	/** Roles that remained unassigned with no eligible route. */
+	readonly unassigned: ReadonlyArray<{ readonly role: PanCodeRoleId; readonly reason: string }>;
+	readonly acpPeerDelegation?: AntigravityPeerDelegationNote;
+	/** Partial patch covering only the six existing leaves touched by `changes`. */
+	readonly patch: {
+		chat?: { connection: string; model: string };
+		fleet?: {
+			default?: { connection: string; model: string };
+			profiles?: PancodeSettings["fleet"]["profiles"];
+			agentProfiles?: PancodeSettings["fleet"]["agentProfiles"];
+		};
+		context?: {
+			memory?: { connection: string; model: string };
+			compaction?: { provider?: "off"; model: string };
+		};
+	};
+}
+
+export interface BuildRoleMapDiffOptions {
+	/** Cross-subscription role proposals the operator explicitly approved for inclusion in `changes`. */
+	acceptedProposals?: ReadonlyArray<PanCodeRoleId>;
+}
+
+function makeChange(path: RoleMapSettingsLeafPath, before: unknown, after: unknown, value: string): SettingsLeafChange {
+	return {
+		path,
+		value,
+		before,
+		after,
+		preview: `${path}: ${formatControlValue(before)} -> ${formatControlValue(after)}`,
+	};
+}
+
+type ConnectionModelPrefix = "chat" | "fleet.default" | "context.memory";
+
+function emitRouteChanges(
+	changes: SettingsLeafChange[],
+	prefix: ConnectionModelPrefix,
+	current: { connection: string | null; model: string | null },
+	route: { connectionId: string; modelId: string } | undefined,
+): { connection: string; model: string } | undefined {
+	if (!route) return undefined;
+	const connectionChanged = current.connection !== route.connectionId;
+	// Changing a route's connection clears its saved model in applyControlValue, so re-emit model whenever connection moves.
+	if (connectionChanged) {
+		changes.push(makeChange(`${prefix}.connection`, current.connection, route.connectionId, route.connectionId));
+	}
+	if (connectionChanged || current.model !== route.modelId) {
+		changes.push(makeChange(`${prefix}.model`, current.model, route.modelId, route.modelId));
+		return { connection: route.connectionId, model: route.modelId };
+	}
+	return undefined;
+}
+
+function buildChangesForRoutes(
+	routes: Readonly<Partial<Record<PanCodeRoleId, { connectionId: string; modelId: string }>>>,
+	current: RoleMapSettingsSnapshot,
+): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
+	const changes: SettingsLeafChange[] = [];
+	const patch: RoleMapSettingsDiff["patch"] = {};
+
+	const chatPatch = emitRouteChanges(changes, "chat", current.chat, routes["panos-chat"]);
+	if (chatPatch) patch.chat = chatPatch;
+
+	const defaultPatch = emitRouteChanges(changes, "fleet.default", current.fleet.default, routes.workers);
+	if (defaultPatch) patch.fleet = { default: defaultPatch };
+
+	const nextProfiles: PancodeSettings["fleet"]["profiles"] = structuredClone(current.fleet.profiles);
+	const nextAgentProfiles: PancodeSettings["fleet"]["agentProfiles"] = { ...current.fleet.agentProfiles };
+	let profilesChanged = false;
+	let agentsChanged = false;
+	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
+		if (!roleDef.fleetProfileKey) continue;
+		const route = routes[roleDef.id];
+		if (!route) continue;
+		const existing = nextProfiles[roleDef.fleetProfileKey];
+		const thinkingLevel: ThinkingLevel = existing?.thinkingLevel ?? "off";
+		if (
+			existing?.connection !== route.connectionId ||
+			existing?.model !== route.modelId ||
+			existing?.thinkingLevel !== thinkingLevel
+		) {
+			nextProfiles[roleDef.fleetProfileKey] = {
+				connection: route.connectionId,
+				model: route.modelId,
+				thinkingLevel,
+				...(existing?.node !== undefined ? { node: existing.node } : {}),
+			};
+			profilesChanged = true;
+		}
+		for (const agentId of roleDef.agentIds) {
+			if (nextAgentProfiles[agentId] !== roleDef.fleetProfileKey) {
+				nextAgentProfiles[agentId] = roleDef.fleetProfileKey;
+				agentsChanged = true;
+			}
+		}
+	}
+	// Profiles always precede agentProfiles because applyControlValue rejects bindings to missing profiles.
+	if (profilesChanged) {
+		changes.push(makeChange("fleet.profiles", current.fleet.profiles, nextProfiles, JSON.stringify(nextProfiles)));
+		patch.fleet = { ...patch.fleet, profiles: nextProfiles };
+	}
+	if (agentsChanged) {
+		changes.push(
+			makeChange("fleet.agentProfiles", current.fleet.agentProfiles, nextAgentProfiles, JSON.stringify(nextAgentProfiles)),
+		);
+		patch.fleet = { ...patch.fleet, agentProfiles: nextAgentProfiles };
+	}
+
+	const memoryPatch = emitRouteChanges(changes, "context.memory", current.context.memory, routes.memory);
+	if (memoryPatch) patch.context = { memory: memoryPatch };
+
+	const compactionRoute = routes["portable-compaction"];
+	if (compactionRoute) {
+		const modelRef = `${compactionRoute.connectionId}/${compactionRoute.modelId}`;
+		const providerChanged = current.context.compaction.provider === "native";
+		const modelChanged = current.context.compaction.model !== modelRef;
+		if (providerChanged) {
+			changes.push(makeChange("context.compaction.provider", current.context.compaction.provider, "off", "off"));
+		}
+		if (modelChanged) {
+			changes.push(makeChange("context.compaction.model", current.context.compaction.model, modelRef, modelRef));
+		}
+		if (providerChanged || modelChanged) {
+			patch.context = {
+				...patch.context,
+				compaction: { ...(providerChanged ? { provider: "off" as const } : {}), model: modelRef },
+			};
+		}
+	}
+
+	return { changes, patch };
+}
+
+function applyPatchToSnapshot(
+	current: RoleMapSettingsSnapshot,
+	patch: RoleMapSettingsDiff["patch"],
+): RoleMapSettingsSnapshot {
+	const next = structuredClone(current);
+	if (patch.chat) Object.assign(next.chat, patch.chat);
+	if (patch.fleet?.default) Object.assign(next.fleet.default, patch.fleet.default);
+	if (patch.fleet?.profiles) next.fleet.profiles = structuredClone(patch.fleet.profiles);
+	if (patch.fleet?.agentProfiles) next.fleet.agentProfiles = { ...patch.fleet.agentProfiles };
+	if (patch.context?.memory) Object.assign(next.context.memory, patch.context.memory);
+	if (patch.context?.compaction) Object.assign(next.context.compaction, patch.context.compaction);
+	return next;
+}
+
+/**
+ * Convert a resolved subscription role map into ordered edits against PanCode's existing settings
+ * leaves (`chat`, `fleet.default`, `fleet.profiles`, `fleet.agentProfiles`, `context.memory`, and
+ * `context.compaction`). Unaccepted cross-subscription proposals are returned separately so they
+ * can be presented for explicit operator approval without ever creating a silent cross-account route.
+ */
+export function buildRoleMapSettingsDiff(
+	plan: SubscriptionRoleMap,
+	currentSettings: RoleMapSettingsSnapshot,
+	options: BuildRoleMapDiffOptions = {},
+): RoleMapSettingsDiff {
+	if (plan.acpPeerOnly) {
+		return {
+			changes: [],
+			proposals: [],
+			unassigned: [],
+			...(plan.acpPeerDelegation !== undefined ? { acpPeerDelegation: plan.acpPeerDelegation } : {}),
+			patch: {},
+		};
+	}
+
+	const accepted = new Set<PanCodeRoleId>(options.acceptedProposals ?? []);
+	const activeRoutes: Partial<Record<PanCodeRoleId, { connectionId: string; modelId: string }>> = {};
+	const pendingProposals: Array<{ role: PanCodeRoleId; proposal: CrossSubscriptionProposal }> = [];
+	const unassigned: Array<{ role: PanCodeRoleId; reason: string }> = [];
+
+	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
+		const assignment = plan.roles[roleDef.id];
+		if (assignment.assigned !== null) {
+			activeRoutes[roleDef.id] = assignment.assigned;
+		} else if (assignment.resolution === "cross-subscription-proposal") {
+			if (accepted.has(assignment.role)) activeRoutes[roleDef.id] = assignment.proposal;
+			else pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
+		} else if (assignment.resolution === "unassigned") {
+			unassigned.push({ role: roleDef.id, reason: assignment.reason });
+		}
+	}
+
+	const { changes, patch } = buildChangesForRoutes(activeRoutes, currentSettings);
+	const afterActive = changes.length > 0 ? applyPatchToSnapshot(currentSettings, patch) : currentSettings;
+	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
+		role,
+		proposal,
+		changes: buildChangesForRoutes({ [role]: proposal }, afterActive).changes,
+	}));
+	return { changes, proposals, unassigned, patch };
+}
