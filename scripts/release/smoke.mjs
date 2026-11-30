@@ -180,6 +180,14 @@ const guiSupported =
 	windows ||
 	(linux && spawnSync("systemctl", ["--user", "show-environment"], { env: guiEnv, stdio: "ignore" }).status === 0);
 
+const macApp = join(home, "Applications", "PanCode.app");
+const macAgent = (unit) => join(home, "Library", "LaunchAgents", `${unit}.plist`);
+const winShortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
+const winLocalGui = join(env.LOCALAPPDATA, "pancode", "gui");
+const linuxDesktopFiles = ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"].map((name) =>
+	join(home, ".local", "share", "applications", name),
+);
+
 function installBundle(modifyPath) {
 	if (windows)
 		run(
@@ -218,8 +226,8 @@ function waitRemoved() {
 	}
 }
 
-function windowsTaskRegistered(unit) {
-	const result = spawnSync(
+const winTask = (unit, action) =>
+	spawnSync(
 		"powershell.exe",
 		[
 			"-NoProfile",
@@ -227,12 +235,18 @@ function windowsTaskRegistered(unit) {
 			"-ExecutionPolicy",
 			"Bypass",
 			"-Command",
-			"$t = Get-ScheduledTask -TaskPath '\\PanCode\\' -TaskName $env:PANCODE_SMOKE_TASK -ErrorAction SilentlyContinue; if ($null -ne $t) { 'present' }",
+			`$t = Get-ScheduledTask -TaskPath '\\PanCode\\' -TaskName $env:PANCODE_SMOKE_TASK -ErrorAction SilentlyContinue; if ($null -ne $t) { ${action} }`,
 		],
 		{ env: { ...guiEnv, PANCODE_SMOKE_TASK: unit }, encoding: "utf8", cwd: home },
 	);
+const windowsTaskRegistered = (unit) => {
+	const result = winTask(unit, "'present'");
 	return result.status === 0 && result.stdout.trim() === "present";
-}
+};
+const launchctlPrint = (unit) =>
+	spawnSync("launchctl", ["print", `gui/${process.getuid()}/${unit}`], { env: guiEnv, encoding: "utf8" });
+const systemdFragment = (unit) =>
+	spawnSync("systemctl", ["--user", "show", unit, "--property=FragmentPath"], { env: guiEnv, encoding: "utf8" });
 
 function verifyGuiArtifacts(unit) {
 	const status = JSON.parse(run(command("pancode"), ["gui", "background", "status"], guiEnv));
@@ -240,84 +254,62 @@ function verifyGuiArtifacts(unit) {
 		throw new Error(`unexpected gui background status: ${JSON.stringify(status)}`);
 	if (status.unit !== unit) throw new Error(`expected unit ${unit}, got ${status.unit}`);
 	if (macos) {
-		const appPath = join(home, "Applications", "PanCode.app");
-		const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
+		const plist = readFileSync(join(macApp, "Contents", "Info.plist"), "utf8");
 		for (const needle of [
 			"dev.pancode.PanCode",
 			"<string>PanCode</string>",
 			"<key>LSUIElement</key>\n\t<false/>",
 			"PanCode.icns",
-		]) {
+		])
 			if (!plist.includes(needle)) throw new Error(`Info.plist missing ${needle}`);
-		}
-		const icns = readFileSync(join(appPath, "Contents", "Resources", "PanCode.icns"));
+		const icns = readFileSync(join(macApp, "Contents", "Resources", "PanCode.icns"));
 		if (icns.subarray(0, 4).toString("ascii") !== "icns" || icns.readUInt32BE(4) !== icns.length)
 			throw new Error("PanCode.icns is not a valid Apple ICNS file");
-		const execPath = join(appPath, "Contents", "MacOS", "PanCode");
+		const execPath = join(macApp, "Contents", "MacOS", "PanCode");
 		if ((statSync(execPath).mode & 0o111) === 0) throw new Error("PanCode.app executable is not executable");
 		const script = readFileSync(execPath, "utf8");
 		if (!script.includes(command("pancode")) || !script.includes("background"))
 			throw new Error(`PanCode.app executable does not exec stable launcher: ${script}`);
 		if (!existsSync(join(bgDir, "macos-app.json"))) throw new Error("missing macos-app.json ownership manifest");
-		const agentPlist = join(home, "Library", "LaunchAgents", `${unit}.plist`);
-		const agentText = readFileSync(agentPlist, "utf8");
+		const agentText = readFileSync(macAgent(unit), "utf8");
 		if (!agentText.includes("<key>AssociatedBundleIdentifiers</key>") || !agentText.includes("dev.pancode.PanCode"))
 			throw new Error("LaunchAgent plist missing AssociatedBundleIdentifiers");
-		const printed = spawnSync("launchctl", ["print", `gui/${process.getuid()}/${unit}`], {
-			env: guiEnv,
-			encoding: "utf8",
-		});
+		const printed = launchctlPrint(unit);
 		if (printed.status !== 0) throw new Error(`LaunchAgent ${unit} is not loaded:\n${printed.stderr}`);
 	} else if (windows) {
-		const shortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
-		if (!existsSync(shortcut)) throw new Error(`missing Start Menu shortcut ${shortcut}`);
+		if (!existsSync(winShortcut)) throw new Error(`missing Start Menu shortcut ${winShortcut}`);
 		if (!existsSync(join(bgDir, "windows.json"))) throw new Error("missing windows.json ownership manifest");
 		if (!windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} is not registered`);
 	} else if (linux) {
-		const apps = join(home, ".local", "share", "applications");
-		for (const name of ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"]) {
-			if (!existsSync(join(apps, name))) throw new Error(`missing desktop launcher artifact ${join(apps, name)}`);
-		}
-		const shown = spawnSync("systemctl", ["--user", "show", unit, "--property=FragmentPath"], {
-			env: guiEnv,
-			encoding: "utf8",
-		});
+		for (const file of linuxDesktopFiles)
+			if (!existsSync(file)) throw new Error(`missing desktop launcher artifact ${file}`);
+		const shown = systemdFragment(unit);
 		if (shown.status !== 0 || !shown.stdout.includes(`FragmentPath=${join(bgDir, unit)}`))
 			throw new Error(`systemd unit ${unit} does not reference ${join(bgDir, unit)}: ${shown.stdout}`);
 	}
 }
 
 function verifyZeroGuiResidue(unit) {
-	if (existsSync(bgDir)) throw new Error(`uninstall left ${bgDir}`);
-	if (macos) {
-		const appPath = join(home, "Applications", "PanCode.app");
-		const agentPlist = join(home, "Library", "LaunchAgents", `${unit}.plist`);
-		if (existsSync(appPath)) throw new Error(`uninstall left ${appPath}`);
-		if (existsSync(agentPlist)) throw new Error(`uninstall left ${agentPlist}`);
-		const printed = spawnSync("launchctl", ["print", `gui/${process.getuid()}/${unit}`], {
-			env: guiEnv,
-			stdio: "ignore",
-		});
-		if (printed.status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);
-	} else if (windows) {
-		const shortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
-		if (existsSync(shortcut)) throw new Error(`uninstall left ${shortcut}`);
-		const localGui = join(env.LOCALAPPDATA, "pancode", "gui");
-		if (existsSync(localGui)) throw new Error(`uninstall left ${localGui}`);
-		if (windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} remained after uninstall`);
-	} else if (linux) {
-		const apps = join(home, ".local", "share", "applications");
-		for (const name of ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"]) {
-			if (existsSync(join(apps, name))) throw new Error(`uninstall left ${join(apps, name)}`);
-		}
-		const shown = spawnSync("systemctl", ["--user", "show", unit, "--property=FragmentPath"], {
-			env: guiEnv,
-			encoding: "utf8",
-		});
+	const paths = [
+		bgDir,
+		...(macos ? [macApp, macAgent(unit)] : windows ? [winShortcut, winLocalGui] : linuxDesktopFiles),
+	];
+	for (const file of paths) if (existsSync(file)) throw new Error(`uninstall left ${file}`);
+	if (macos && launchctlPrint(unit).status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);
+	if (windows && windowsTaskRegistered(unit))
+		throw new Error(`scheduled task \\PanCode\\${unit} remained after uninstall`);
+	if (linux) {
+		const shown = systemdFragment(unit);
 		if (shown.stdout.trim() !== "FragmentPath=")
 			throw new Error(`systemd unit ${unit} remained after uninstall: ${shown.stdout}`);
 	}
 }
+
+const installGuiBackground = () => {
+	const result = JSON.parse(run(command("pancode"), ["gui", "background", "install", "--json"], guiEnv));
+	activeGuiUnit = result.unit;
+	verifyGuiArtifacts(activeGuiUnit);
+};
 
 let activeGuiUnit = null;
 let failed = false;
@@ -341,15 +333,8 @@ try {
 		const method = JSON.parse(result.stdout).findings.find((finding) => finding.name === "install method");
 		if (!method?.detail.startsWith("installer ")) throw new Error(`doctor reports install method: ${method?.detail}`);
 	});
-	if (guiSupported) {
-		step("gui background install", () => {
-			const result = JSON.parse(run(command("pancode"), ["gui", "background", "install", "--json"], guiEnv));
-			activeGuiUnit = result.unit;
-			verifyGuiArtifacts(activeGuiUnit);
-		});
-	} else {
-		console.log("skip gui background lifecycle (no systemd user session in this environment)");
-	}
+	if (guiSupported) step("gui background install", installGuiBackground);
+	else console.log("skip gui background lifecycle (no systemd user session in this environment)");
 	step(`upgrade to ${next}`, () => {
 		writeFileSync(join(mirror, "channel", "latest"), `${next}\n`);
 		run(command("pancode"), ["upgrade"], guiEnv);
@@ -378,9 +363,7 @@ try {
 			writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
 			installBundle(false);
 			expectVersion(version);
-			const result = JSON.parse(run(command("pancode"), ["gui", "background", "install", "--json"], guiEnv));
-			activeGuiUnit = result.unit;
-			verifyGuiArtifacts(activeGuiUnit);
+			installGuiBackground();
 		});
 		step("final uninstall after reinstall", () => {
 			run(command("pancode"), ["uninstall", "--yes"], guiEnv);
@@ -403,17 +386,9 @@ try {
 				stdio: "ignore",
 			});
 		else if (windows)
-			spawnSync(
-				"powershell.exe",
-				[
-					"-NoProfile",
-					"-NonInteractive",
-					"-ExecutionPolicy",
-					"Bypass",
-					"-Command",
-					"$t = Get-ScheduledTask -TaskPath '\\PanCode\\' -TaskName $env:PANCODE_SMOKE_TASK -ErrorAction SilentlyContinue; if ($null -ne $t) { Stop-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $t -Confirm:$false }",
-				],
-				{ env: { ...guiEnv, PANCODE_SMOKE_TASK: activeGuiUnit }, stdio: "ignore" },
+			winTask(
+				activeGuiUnit,
+				"Stop-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $t -Confirm:$false",
 			);
 		else if (linux)
 			spawnSync("systemctl", ["--user", "disable", "--now", "--", activeGuiUnit], { env: guiEnv, stdio: "ignore" });
