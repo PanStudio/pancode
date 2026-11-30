@@ -15,7 +15,18 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -23,6 +34,8 @@ import { DEV_VERSION } from "../release-version-policy.mjs";
 import { hostTarget } from "./bundle.mjs";
 
 const windows = process.platform === "win32";
+const macos = process.platform === "darwin";
+const linux = process.platform === "linux";
 const TAR = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 
 function step(label, action) {
@@ -103,8 +116,9 @@ const bundleFile = readdirSync(assets).find((name) => name.endsWith(`-${target}.
 if (!bundleFile) throw new Error(`${assets} holds no ${target} bundle`);
 const version = bundleFile.slice("pancode-".length, -`-${target}.tar.gz`.length);
 
-// A short path: the sandbox and browser sockets a session opens under its home fail past 107 characters.
-const scratch = mkdtempSync(join(tmpdir(), "pcs-"));
+// A short, canonical path: the sandbox and browser sockets fail past 107 characters, and
+// macOS background install checks that the background directory equals its realpath.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pcs-")));
 const home = join(scratch, "home");
 const mirror = join(scratch, "mirror");
 mkdirSync(join(mirror, "channel"), { recursive: true });
@@ -117,9 +131,12 @@ const server = await serve(mirror);
 
 const bin = join(home, "bin");
 const root = join(home, "install");
-// This process's environment without anything that names another PanCode home or npm configuration.
+const rcFile = join(home, ".bashrc");
+const pathMark = "# added by pancode install.sh";
+const bgDir = join(home, "pancode", "state", "gui", "background");
+// This process's environment without anything that names another PanCode home, shell redirect or npm configuration.
 const inherited = Object.fromEntries(
-	Object.entries(process.env).filter(([name]) => !/^(?:PANCODE_|XDG_|npm_config_)/iu.test(name)),
+	Object.entries(process.env).filter(([name]) => !/^(?:PANCODE_|XDG_|ZDOTDIR|npm_config_)/iu.test(name)),
 );
 const env = {
 	...inherited,
@@ -127,6 +144,7 @@ const env = {
 	USERPROFILE: home,
 	APPDATA: join(home, "AppData", "Roaming"),
 	LOCALAPPDATA: join(home, "AppData", "Local"),
+	...(!windows ? { SHELL: "/bin/bash" } : {}),
 	PATH: [bin, process.env.PATH].join(windows ? ";" : ":"),
 	TMPDIR: scratch,
 	TEMP: scratch,
@@ -135,6 +153,16 @@ const env = {
 	PANCODE_INSTALL_GUI: "0",
 	PANCODE_RELEASE_MIRROR: `http://127.0.0.1:${server.port}`,
 	...(process.env.PANCODE_TARGET ? { PANCODE_TARGET: process.env.PANCODE_TARGET } : {}),
+};
+// Install runs without bin on PATH on POSIX so --modify-path writes the marked PATH block into the throwaway rc file.
+const installEnv = windows ? env : { ...env, PATH: process.env.PATH ?? "" };
+const guiEnv = {
+	...env,
+	PANCODE_REAL_SYSTEMD: "1",
+	...(linux && process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
+	...(linux && process.env.DBUS_SESSION_BUS_ADDRESS
+		? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }
+		: {}),
 };
 const command = (name) => join(bin, windows && name !== "pancode" ? `${name}.cmd` : windows ? "pancode.exe" : name);
 const installed = () => run(command("pancode"), ["--version"], env).split("\n")[0].trim();
@@ -147,28 +175,162 @@ const expectVersion = (wanted) => {
 	if (!named) throw new Error(`pancode --version printed "${line}"; expected PanCode ${wanted}`);
 };
 
+const guiSupported =
+	macos ||
+	windows ||
+	(linux && spawnSync("systemctl", ["--user", "show-environment"], { env: guiEnv, stdio: "ignore" }).status === 0);
+
+function installBundle(modifyPath) {
+	if (windows)
+		run(
+			"powershell.exe",
+			[
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				join(assets, "install.ps1"),
+				"-InstallDir",
+				root,
+				"-BinDir",
+				bin,
+				"-NoModifyPath",
+			],
+			installEnv,
+		);
+	else
+		run(
+			"sh",
+			[join(assets, "install.sh"), "--install-dir", root, "--bin-dir", bin, ...(modifyPath ? ["--modify-path"] : [])],
+			installEnv,
+		);
+}
+
+function waitRemoved() {
+	// Windows removes the running launcher, its Node and the installed versions from a detached process
+	// after this one has exited, so they outlive the command by however long that removal takes.
+	const left = () => [root, command("pancode")].filter((file) => existsSync(file));
+	for (let waited = 0; left().length > 0 && waited < 360; waited++)
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+	if (left().length > 0) {
+		const inside = existsSync(root) ? readdirSync(root, { recursive: true }).slice(0, 40).join(", ") : "";
+		throw new Error(`uninstall left ${left().join(", ")}${inside ? `, holding ${inside}` : ""}`);
+	}
+}
+
+function windowsTaskRegistered(unit) {
+	const result = spawnSync(
+		"powershell.exe",
+		[
+			"-NoProfile",
+			"-NonInteractive",
+			"-ExecutionPolicy",
+			"Bypass",
+			"-Command",
+			"$t = Get-ScheduledTask -TaskPath '\\PanCode\\' -TaskName $env:PANCODE_SMOKE_TASK -ErrorAction SilentlyContinue; if ($null -ne $t) { 'present' }",
+		],
+		{ env: { ...guiEnv, PANCODE_SMOKE_TASK: unit }, encoding: "utf8", cwd: home },
+	);
+	return result.status === 0 && result.stdout.trim() === "present";
+}
+
+function verifyGuiArtifacts(unit) {
+	const status = JSON.parse(run(command("pancode"), ["gui", "background", "status"], guiEnv));
+	if (status.status !== "installed" || status.ready !== true || status.desktop !== "installed")
+		throw new Error(`unexpected gui background status: ${JSON.stringify(status)}`);
+	if (status.unit !== unit) throw new Error(`expected unit ${unit}, got ${status.unit}`);
+	if (macos) {
+		const appPath = join(home, "Applications", "PanCode.app");
+		const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
+		for (const needle of [
+			"dev.pancode.PanCode",
+			"<string>PanCode</string>",
+			"<key>LSUIElement</key>\n\t<false/>",
+			"PanCode.icns",
+		]) {
+			if (!plist.includes(needle)) throw new Error(`Info.plist missing ${needle}`);
+		}
+		const icns = readFileSync(join(appPath, "Contents", "Resources", "PanCode.icns"));
+		if (icns.subarray(0, 4).toString("ascii") !== "icns" || icns.readUInt32BE(4) !== icns.length)
+			throw new Error("PanCode.icns is not a valid Apple ICNS file");
+		const execPath = join(appPath, "Contents", "MacOS", "PanCode");
+		if ((statSync(execPath).mode & 0o111) === 0) throw new Error("PanCode.app executable is not executable");
+		const script = readFileSync(execPath, "utf8");
+		if (!script.includes(command("pancode")) || !script.includes("background"))
+			throw new Error(`PanCode.app executable does not exec stable launcher: ${script}`);
+		if (!existsSync(join(bgDir, "macos-app.json"))) throw new Error("missing macos-app.json ownership manifest");
+		const agentPlist = join(home, "Library", "LaunchAgents", `${unit}.plist`);
+		const agentText = readFileSync(agentPlist, "utf8");
+		if (!agentText.includes("<key>AssociatedBundleIdentifiers</key>") || !agentText.includes("dev.pancode.PanCode"))
+			throw new Error("LaunchAgent plist missing AssociatedBundleIdentifiers");
+		const printed = spawnSync("launchctl", ["print", `gui/${process.getuid()}/${unit}`], {
+			env: guiEnv,
+			encoding: "utf8",
+		});
+		if (printed.status !== 0) throw new Error(`LaunchAgent ${unit} is not loaded:\n${printed.stderr}`);
+	} else if (windows) {
+		const shortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
+		if (!existsSync(shortcut)) throw new Error(`missing Start Menu shortcut ${shortcut}`);
+		if (!existsSync(join(bgDir, "windows.json"))) throw new Error("missing windows.json ownership manifest");
+		if (!windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} is not registered`);
+	} else if (linux) {
+		const apps = join(home, ".local", "share", "applications");
+		for (const name of ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"]) {
+			if (!existsSync(join(apps, name))) throw new Error(`missing desktop launcher artifact ${join(apps, name)}`);
+		}
+		const shown = spawnSync("systemctl", ["--user", "show", unit, "--property=FragmentPath"], {
+			env: guiEnv,
+			encoding: "utf8",
+		});
+		if (shown.status !== 0 || !shown.stdout.includes(`FragmentPath=${join(bgDir, unit)}`))
+			throw new Error(`systemd unit ${unit} does not reference ${join(bgDir, unit)}: ${shown.stdout}`);
+	}
+}
+
+function verifyZeroGuiResidue(unit) {
+	if (existsSync(bgDir)) throw new Error(`uninstall left ${bgDir}`);
+	if (macos) {
+		const appPath = join(home, "Applications", "PanCode.app");
+		const agentPlist = join(home, "Library", "LaunchAgents", `${unit}.plist`);
+		if (existsSync(appPath)) throw new Error(`uninstall left ${appPath}`);
+		if (existsSync(agentPlist)) throw new Error(`uninstall left ${agentPlist}`);
+		const printed = spawnSync("launchctl", ["print", `gui/${process.getuid()}/${unit}`], {
+			env: guiEnv,
+			stdio: "ignore",
+		});
+		if (printed.status === 0) throw new Error(`LaunchAgent ${unit} remained loaded after uninstall`);
+	} else if (windows) {
+		const shortcut = join(env.APPDATA, "Microsoft", "Windows", "Start Menu", "Programs", "PanCode.lnk");
+		if (existsSync(shortcut)) throw new Error(`uninstall left ${shortcut}`);
+		const localGui = join(env.LOCALAPPDATA, "pancode", "gui");
+		if (existsSync(localGui)) throw new Error(`uninstall left ${localGui}`);
+		if (windowsTaskRegistered(unit)) throw new Error(`scheduled task \\PanCode\\${unit} remained after uninstall`);
+	} else if (linux) {
+		const apps = join(home, ".local", "share", "applications");
+		for (const name of ["dev.pancode.PanCode.desktop", "dev.pancode.PanCode.desktop.owner.json"]) {
+			if (existsSync(join(apps, name))) throw new Error(`uninstall left ${join(apps, name)}`);
+		}
+		const shown = spawnSync("systemctl", ["--user", "show", unit, "--property=FragmentPath"], {
+			env: guiEnv,
+			encoding: "utf8",
+		});
+		if (shown.stdout.trim() !== "FragmentPath=")
+			throw new Error(`systemd unit ${unit} remained after uninstall: ${shown.stdout}`);
+	}
+}
+
+let activeGuiUnit = null;
 let failed = false;
 try {
 	step(`install ${version} (${target})`, () => {
-		if (windows)
-			run(
-				"powershell.exe",
-				[
-					"-NoProfile",
-					"-ExecutionPolicy",
-					"Bypass",
-					"-File",
-					join(assets, "install.ps1"),
-					"-InstallDir",
-					root,
-					"-BinDir",
-					bin,
-					"-NoModifyPath",
-				],
-				env,
-			);
-		else run("sh", [join(assets, "install.sh"), "--install-dir", root, "--bin-dir", bin], env);
+		installBundle(true);
 		expectVersion(version);
+		if (!windows) {
+			if (!existsSync(rcFile)) throw new Error(`--modify-path did not write ${rcFile}`);
+			const text = readFileSync(rcFile, "utf8");
+			const expected = `${pathMark}\nexport PATH="${bin}:$PATH"`;
+			if (!text.includes(expected)) throw new Error(`${rcFile} missing marked PATH block:\n${text}`);
+		}
 	});
 	step("pancode store answers", () => {
 		if (!run(command("pancode"), ["store", "--help"], env).trim())
@@ -179,32 +341,83 @@ try {
 		const method = JSON.parse(result.stdout).findings.find((finding) => finding.name === "install method");
 		if (!method?.detail.startsWith("installer ")) throw new Error(`doctor reports install method: ${method?.detail}`);
 	});
+	if (guiSupported) {
+		step("gui background install", () => {
+			const result = JSON.parse(run(command("pancode"), ["gui", "background", "install", "--json"], guiEnv));
+			activeGuiUnit = result.unit;
+			verifyGuiArtifacts(activeGuiUnit);
+		});
+	} else {
+		console.log("skip gui background lifecycle (no systemd user session in this environment)");
+	}
 	step(`upgrade to ${next}`, () => {
 		writeFileSync(join(mirror, "channel", "latest"), `${next}\n`);
-		run(command("pancode"), ["upgrade"], env);
+		run(command("pancode"), ["upgrade"], guiEnv);
 		expectVersion(next);
+		if (guiSupported && activeGuiUnit) verifyGuiArtifacts(activeGuiUnit);
 	});
 	step(`rollback to ${version}`, () => {
-		run(command("pancode"), ["upgrade", "--rollback"], env);
+		run(command("pancode"), ["upgrade", "--rollback"], guiEnv);
 		expectVersion(version);
 	});
 	step("uninstall", () => {
-		run(command("pancode"), ["uninstall", "--yes"], env);
-		// Windows removes the running launcher, its Node and the installed versions from a detached process
-		// after this one has exited, so they outlive the command by however long that removal takes.
-		const left = () => [root, command("pancode")].filter((file) => existsSync(file));
-		for (let waited = 0; left().length > 0 && waited < 360; waited++)
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
-		if (left().length > 0) {
-			const inside = existsSync(root) ? readdirSync(root, { recursive: true }).slice(0, 40).join(", ") : "";
-			throw new Error(`uninstall left ${left().join(", ")}${inside ? `, holding ${inside}` : ""}`);
+		run(command("pancode"), ["uninstall", "--yes"], guiEnv);
+		waitRemoved();
+		if (!windows) {
+			const text = existsSync(rcFile) ? readFileSync(rcFile, "utf8") : "";
+			if (text.includes(pathMark) || text.includes(bin))
+				throw new Error(`uninstall left marked PATH block in ${rcFile}:\n${text}`);
+		}
+		if (guiSupported && activeGuiUnit) {
+			verifyZeroGuiResidue(activeGuiUnit);
+			activeGuiUnit = null;
 		}
 	});
+	if (guiSupported) {
+		step("reinstall after uninstall", () => {
+			writeFileSync(join(mirror, "channel", "latest"), `${version}\n`);
+			installBundle(false);
+			expectVersion(version);
+			const result = JSON.parse(run(command("pancode"), ["gui", "background", "install", "--json"], guiEnv));
+			activeGuiUnit = result.unit;
+			verifyGuiArtifacts(activeGuiUnit);
+		});
+		step("final uninstall after reinstall", () => {
+			run(command("pancode"), ["uninstall", "--yes"], guiEnv);
+			waitRemoved();
+			verifyZeroGuiResidue(activeGuiUnit);
+			activeGuiUnit = null;
+		});
+	}
 	console.log(`SMOKE_OK ${target} ${version} node ${process.version}`);
 } catch (error) {
 	failed = true;
 	console.error(`smoke: ${error.message}`);
 } finally {
+	if (activeGuiUnit) {
+		if (existsSync(command("pancode")))
+			spawnSync(command("pancode"), ["gui", "background", "uninstall"], { env: guiEnv, stdio: "ignore" });
+		if (macos)
+			spawnSync("launchctl", ["bootout", `gui/${process.getuid()}/${activeGuiUnit}`], {
+				env: guiEnv,
+				stdio: "ignore",
+			});
+		else if (windows)
+			spawnSync(
+				"powershell.exe",
+				[
+					"-NoProfile",
+					"-NonInteractive",
+					"-ExecutionPolicy",
+					"Bypass",
+					"-Command",
+					"$t = Get-ScheduledTask -TaskPath '\\PanCode\\' -TaskName $env:PANCODE_SMOKE_TASK -ErrorAction SilentlyContinue; if ($null -ne $t) { Stop-ScheduledTask -InputObject $t -ErrorAction SilentlyContinue; Unregister-ScheduledTask -InputObject $t -Confirm:$false }",
+				],
+				{ env: { ...guiEnv, PANCODE_SMOKE_TASK: activeGuiUnit }, stdio: "ignore" },
+			);
+		else if (linux)
+			spawnSync("systemctl", ["--user", "disable", "--now", "--", activeGuiUnit], { env: guiEnv, stdio: "ignore" });
+	}
 	await server.close();
 	rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
 }
