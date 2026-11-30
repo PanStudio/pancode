@@ -12,11 +12,11 @@ import { BOARD_VIEW_LIMITS, BOARD_VIEW_SCHEMA, validateBoardView } from "../../s
 
 const valid = {
 	schema: BOARD_VIEW_SCHEMA,
-	title: "Course",
-	subtitle: "checks per lab",
+	title: "Analysis",
+	subtitle: "checks per dataset",
 	updatedAt: "2026-11-29T21:40:00Z",
 	sections: [
-		{ kind: "status", title: "Labs", rows: [{ label: "D9", state: "fail", detail: "7/9", open: "d9" }] },
+		{ kind: "status", title: "Datasets", rows: [{ label: "D9", state: "fail", detail: "7/9", open: "d9" }] },
 		{ kind: "keyValue", rows: [{ key: "rows", value: "9994" }] },
 		{
 			kind: "table",
@@ -47,7 +47,7 @@ describe("board view document", () => {
 	it("takes one open word or null per table row and lays out only the words as openable rows", () => {
 		const table = {
 			kind: "table",
-			columns: ["lab", "passed"],
+			columns: ["dataset", "passed"],
 			rows: [
 				["D8", 3],
 				["D9", 2],
@@ -156,15 +156,15 @@ describe("board view document", () => {
 	it("resolves /board view names by exact id, unambiguous short id or title, and names the candidates of an ambiguous one", () => {
 		const views = [
 			{ id: "data", title: "Data" },
-			{ id: "plugin:analytics-classroom/lab", title: "Lab" },
+			{ id: "plugin:analysis-pack/checks", title: "Checks" },
 			{ id: "plugin:a/summary", title: "Summary" },
 			{ id: "plugin:b/summary", title: "Summary" },
 		];
-		deepStrictEqual(resolveBoardViewId(views, "plugin:analytics-classroom/lab"), {
-			id: "plugin:analytics-classroom/lab",
+		deepStrictEqual(resolveBoardViewId(views, "plugin:analysis-pack/checks"), {
+			id: "plugin:analysis-pack/checks",
 		});
-		deepStrictEqual(resolveBoardViewId(views, "lab"), { id: "plugin:analytics-classroom/lab" });
-		deepStrictEqual(resolveBoardViewId(views, "Lab"), { id: "plugin:analytics-classroom/lab" });
+		deepStrictEqual(resolveBoardViewId(views, "checks"), { id: "plugin:analysis-pack/checks" });
+		deepStrictEqual(resolveBoardViewId(views, "Checks"), { id: "plugin:analysis-pack/checks" });
 		deepStrictEqual(resolveBoardViewId(views, "Data"), { id: "data" });
 		deepStrictEqual(resolveBoardViewId(views, "summary"), { ambiguous: ["plugin:a/summary", "plugin:b/summary"] });
 		strictEqual(resolveBoardViewId(views, "nope"), null);

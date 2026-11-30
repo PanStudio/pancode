@@ -36,8 +36,6 @@ export {
 	enabledPluginResourceRootsFor,
 	pluginSnapshotFor,
 	reloadPluginResources,
-	type SkillTriggerGrant,
-	skillTriggerGrants,
 } from "./resources.js";
 export { readServedPlugins } from "./served-plugins.js";
 export {

@@ -55,7 +55,7 @@ it("activates every bundled skill from its native package in a workspace with pe
 		const skillsFirst = [...installableCatalog].sort(
 			(left, right) => Number(left.kind !== "skill") - Number(right.kind !== "skill"),
 		);
-		// A pack's plan also installs the packs it requires (analytics-classroom brings data-analytics), so a pack an
+		// A pack's plan also installs the packs it requires (plugin:literature brings skill:arxiv-literature), so a pack an
 		// earlier plan installed is not installed again.
 		const installed = new Set<string>();
 		for (const entry of skillsFirst) {

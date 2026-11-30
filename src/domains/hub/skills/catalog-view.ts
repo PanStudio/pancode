@@ -10,7 +10,7 @@ import {
 	SKILL_SUGGESTION_ANCHOR,
 } from "../../../core/skill-activation.js";
 import { type LexicalMatchMode, lexicalMatches, normalize } from "./lexical-match.js";
-import { type Skill, type SkillMcpOrigin, skillTriggerPhrases } from "./loader.js";
+import type { Skill, SkillMcpOrigin } from "./loader.js";
 import type { MarketplaceSkill } from "./marketplace.js";
 
 /**
@@ -208,7 +208,11 @@ function sessionSkills(skills: ReadonlyArray<Skill>): Skill[] {
 
 /** The text a query is matched against, per row kind. */
 function haystackForSkill(skill: Skill): string {
-	return `${skill.name.replace(/-/g, " ")} ${skill.description} ${skillTriggerPhrases(skill).join(" ")}`;
+	const triggers = skill.metadata.triggers;
+	const triggerText = Array.isArray(triggers)
+		? triggers.filter((entry): entry is string => typeof entry === "string").join(" ")
+		: "";
+	return `${skill.name.replace(/-/g, " ")} ${skill.description} ${triggerText}`;
 }
 
 /** An MCP skill names the server that serves it and whether this version is approved; its text is the server's. */

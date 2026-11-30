@@ -563,7 +563,7 @@ export function sublineParts(
 export function settledStatus(finished: ToolExecutionFinished): HeaderStatus {
 	if (finished.notRunCause !== undefined) return "not_run";
 	// verify in a workspace that declares and derives no check ran nothing and failed nothing (its result stays an error
-	// so it never reads as a pass); a red `✗ failed` told a student something broke.
+	// so it never reads as a pass); a red `✗ failed` told the user something broke.
 	if (detailsOf(finished.result)?.noChecksDeclared === true) return "no_checks";
 	// A delegation whose worker was cancelled did not fail; its card under the row already says who stopped it.
 	if (finished.isError) {

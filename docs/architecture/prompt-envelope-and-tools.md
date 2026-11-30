@@ -358,6 +358,6 @@ carries one line naming how to run Python there ([project-python.ts](../../src/c
 present, else the project's `.venv` interpreter (`.venv/bin/python`, or
 `.venv\Scripts\python.exe` on Windows) as a path relative to the working
 directory. The working directory is checked first, then the project root, so a
-session started in a lab subfolder finds the course's environment. Bare `python3` and `pip install`
+session started in a subfolder finds the project's environment. Bare `python3` and `pip install`
 miss the project's packages, so the model is told before it reaches for them.
 Neither case adds a line to a directory without a project environment.

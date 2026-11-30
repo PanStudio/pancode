@@ -19,7 +19,6 @@ import {
 	discoverMarketplaceSkills,
 	installedSkillNames,
 	installSkill,
-	skillTriggerPhrases,
 	suggestableSkills,
 } from "../../domains/hub/index.js";
 import {
@@ -220,7 +219,9 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 				candidates: (readySkillSnapshot?.skills ?? []).map((skill) => ({
 					id: skill.name,
 					description: skill.description,
-					triggers: skillTriggerPhrases(skill),
+					triggers: Array.isArray(skill.metadata.triggers)
+						? skill.metadata.triggers.filter((value): value is string => typeof value === "string")
+						: [],
 				})),
 			});
 		};

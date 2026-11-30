@@ -328,7 +328,7 @@ function surfacePaths(root: string, surface: ProjectTrustSurface): string[] {
 
 /**
  * Repository files a hook declaration names by relative path (`./scripts/lint.sh`,
- * `tools/check.py`), resolved from the workspace root and from each declared
+ * `scripts/check.py`), resolved from the workspace root and from each declared
  * `cwd`, with their content hashes: approving the hooks file then pins the
  * scripts it runs, so an edit to one asks again. Only regular files inside
  * the root count; a declaration naming none keeps its plain hash.

@@ -155,7 +155,7 @@ export interface FooterDashboardRenderState {
 	silenceNotes?: readonly string[] | null;
 	/** Optional learning is enabled; immediate controls are independent. */
 	demo?: boolean;
-	/** The effective `fleet.permissions.mode` is `deny` (a classroom project), so no tip teaches dispatch, loops or task boards. */
+	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
 	keyHintFacts?: KeyHintFacts;
