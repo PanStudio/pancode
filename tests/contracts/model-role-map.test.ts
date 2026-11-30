@@ -116,9 +116,17 @@ describe("subscription model index and classification", () => {
 		ok(claudeBase.rank > claudeDated.rank);
 
 		const bareAlias = classifyModelId("opus", "claude");
-		ok(bareAlias);
+		const bracketVariant = classifyModelId("claude-opus-5-5[1m]", "claude");
+		const legacyClaude = classifyModelId("claude-3-7-sonnet-latest", "claude");
+		const codexMini = classifyModelId("gpt-5.1-codex-mini", "codex");
+		ok(bareAlias && bracketVariant && legacyClaude && codexMini);
 		ok(claudeDated.rank > bareAlias.rank);
+		ok(claudeNewer.rank > bracketVariant.rank && bracketVariant.rank > claudeBase.rank);
+		deepStrictEqual(legacyClaude.classes, ["sonnet-class"]);
+		deepStrictEqual(codexMini.classes, ["haiku-class"]);
 
+		strictEqual(classifyModelId("claude-opus-5-5:free", "claude"), null);
+		strictEqual(classifyModelId("gpt-6-luna trailing garbage", "codex"), null);
 		strictEqual(classifyModelId("auto", "copilot"), null);
 		strictEqual(classifyModelId("grok-4.7", "copilot"), null);
 		strictEqual(classifyModelId("kimi-k3", "copilot"), null);

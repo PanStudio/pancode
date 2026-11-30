@@ -456,7 +456,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				label: "Gemini Enterprise",
 				models: [
 					...ANTIGRAVITY_PAID_GEMINI_MODELS,
-					modelEntry("gemini-3.1-pro-preview", "google", ["sonnet-class"], 3001),
+					modelEntry("gemini-3.1-pro-preview", "google", ["sonnet-class"], 3000.5),
 					modelEntry("gemini-3.7-flash", "google", ["haiku-class"], 3007),
 					modelEntry("gemini-3.6-flash", "google", ["haiku-class"], 3006),
 					...withAccess(ANTIGRAVITY_PARTNER_CLAUDE_MODELS, "admin-opt-in"),
@@ -540,54 +540,68 @@ function parseVersionRank(majorText: string | undefined, minorText: string | und
 	return major * 1000 + minor - (hasSuffix ? 0.5 : 0);
 }
 
+const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
+	fable: "fable-class",
+	opus: "opus-class",
+	sonnet: "sonnet-class",
+	haiku: "haiku-class",
+};
+
 function classifyByPattern(rawId: string): ClassifiedModel | null {
 	const stripped = rawId.trim();
-	const lower = stripped.toLowerCase().split("/").at(-1) ?? "";
-	if (!lower || lower === "auto" || lower === "default" || lower === "fusion") return null;
+	const rawLast = stripped.toLowerCase().split("/").at(-1) ?? "";
+	if (!rawLast || rawLast === "auto" || rawLast === "default" || rawLast === "fusion") return null;
+
+	// Claude Code appends bracket context-window tags such as `[1m]`; rank variants below the base id.
+	const bracket = /^(.+)\[\d+[km]\]$/u.exec(rawLast);
+	const lower = bracket?.[1] ?? rawLast;
+	const hasBracketSuffix = bracket !== null;
 
 	// Claude Code exposes bare aliases alongside concrete ids; rank aliases below concrete snapshots.
-	if (lower === "fable") return { id: stripped, family: "anthropic", classes: ["fable-class"], rank: 1 };
-	if (lower === "opus") return { id: stripped, family: "anthropic", classes: ["opus-class"], rank: 1 };
-	if (lower === "sonnet") return { id: stripped, family: "anthropic", classes: ["sonnet-class"], rank: 1 };
-	if (lower === "haiku") return { id: stripped, family: "anthropic", classes: ["haiku-class"], rank: 1 };
+	if (Object.hasOwn(CLAUDE_LINE_CLASS, lower)) {
+		const modelClass = CLAUDE_LINE_CLASS[lower];
+		if (modelClass) return { id: stripped, family: "anthropic", classes: [modelClass], rank: hasBracketSuffix ? 0.5 : 1 };
+	}
 
-	const claude = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?=$|[-.]))?(?:$|[-.]([\w.-]+))/u.exec(lower);
+	const claude =
+		/^claude-(fable|opus|sonnet|haiku)-(\d+)(?:[.-](\d{1,2})(?=$|[-.]))?(?:[-.]([\w.-]+))?$/u.exec(lower) ??
+		/^claude-(\d+)(?:[.-](\d{1,2}))?-(opus|sonnet|haiku)(?:[-.]([\w.-]+))?$/u.exec(lower);
 	if (claude) {
-		const line = claude[1];
-		const rank = parseVersionRank(claude[2], claude[3], Boolean(claude[4]));
-		const modelClass: ModelClass =
-			line === "fable"
-				? "fable-class"
-				: line === "opus"
-					? "opus-class"
-					: line === "sonnet"
-						? "sonnet-class"
-						: "haiku-class";
+		const legacyOrder = claude[1] !== undefined && /^\d+$/u.test(claude[1]);
+		const line = (legacyOrder ? claude[3] : claude[1]) ?? "";
+		const rank = parseVersionRank(
+			legacyOrder ? claude[1] : claude[2],
+			legacyOrder ? claude[2] : claude[3],
+			hasBracketSuffix || Boolean(claude[4]),
+		);
+		const modelClass = CLAUDE_LINE_CLASS[line] ?? "haiku-class";
 		return { id: stripped, family: "anthropic", classes: [modelClass], rank };
 	}
 
-	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:$|[-.]([\w.-]+))/u.exec(
+	const gpt = /^gpt-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(astra|sol|terra|luna|codex|mini|nano)(?:[-.]([\w.-]+))?$/u.exec(
 		lower,
 	);
 	if (gpt) {
 		const line = gpt[3];
-		const rank = parseVersionRank(gpt[1], gpt[2], Boolean(gpt[4]));
+		const suffix = gpt[4];
+		const rank = parseVersionRank(gpt[1], gpt[2], hasBracketSuffix || Boolean(suffix));
+		const miniSuffix = suffix !== undefined && /(?:^|[-.])(mini|nano)(?:$|[-.])/u.test(suffix);
 		const modelClass: ModelClass =
 			line === "astra"
 				? "fable-class"
 				: line === "sol"
 					? "opus-class"
-					: line === "terra" || line === "codex"
+					: line === "terra" || (line === "codex" && !miniSuffix)
 						? "sonnet-class"
 						: "haiku-class";
 		return { id: stripped, family: "openai", classes: [modelClass], rank };
 	}
 
 	const gemini =
-		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:$|[-.]([\w.-]+))/u.exec(lower);
+		/^gemini-(\d+)(?:\.(\d{1,2})(?=$|[-.]))?-(carbon|neon|argon|hydrogen|pro|flash)(?:[-.]([\w.-]+))?$/u.exec(lower);
 	if (gemini) {
 		const line = gemini[3];
-		const rank = parseVersionRank(gemini[1], gemini[2], Boolean(gemini[4]));
+		const rank = parseVersionRank(gemini[1], gemini[2], hasBracketSuffix || Boolean(gemini[4]));
 		if (line === "neon") {
 			return { id: stripped, family: "google", classes: ["opus-class", "sonnet-class"], rank };
 		}
