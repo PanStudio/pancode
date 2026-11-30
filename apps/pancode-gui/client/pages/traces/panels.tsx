@@ -7,6 +7,7 @@ import type { TraceRun, TraceRunRecord } from "../../../contracts/traces.js";
 import type { CostReportV1, RunTelemetryV1, RunTimelineEntry } from "../../../contracts/wire.js";
 import type { Client } from "../../api/client.js";
 import { clock, formatDuration } from "../../api/clock.js";
+import { record as plainRecord } from "../../api/narrow.js";
 import { tokensText } from "../../chat/session-usage-model.js";
 import { Facts as RecordFacts } from "../../design/facts.js";
 import { humanizeKey } from "../../design/facts-model.js";
@@ -23,9 +24,6 @@ import {
 	runSpend,
 	stageBars,
 } from "./trace-model.js";
-export function object(value: unknown): Record<string, unknown> {
-	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 export function Json({ value }: { value: unknown }) {
 	return <RecordFacts value={value} empty="Nothing was recorded for this field." />;
 }
@@ -232,8 +230,8 @@ export function RunRecordPanel({
 	const { evidence } = data;
 	const sealed = evidence.sealed;
 	const record = data.record;
-	const settled = object(record?.settled);
-	const tools = Array.isArray(settled.tools) ? settled.tools.map(object) : [];
+	const settled = plainRecord(record?.settled) ?? {};
+	const tools = Array.isArray(settled.tools) ? settled.tools.map((entry) => plainRecord(entry) ?? {}) : [];
 	return (
 		<section className="trace-panel">
 			<div className="page-heading">

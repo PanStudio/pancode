@@ -16,6 +16,9 @@ import { Explained } from "../telemetry/Explained.js";
 import { explainable } from "../telemetry/quantity-model.js";
 import { ARTIFACT_MAX_PAGES, ARTIFACT_PAGE_SIZE, admittedPages, retainedLinksLive } from "./artifact-pagination.js";
 import {
+	EVIDENCE_VERDICTS,
+	evidenceRunLabel,
+	evidenceVerdictLine,
 	evidenceVerdictTally,
 	evidenceVerdictTone,
 	inspectionSort,
@@ -25,29 +28,6 @@ import {
 } from "./run-inspection-model.js";
 import "./run-inspection.css";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
-
-const verdictText = {
-	unknown: "Trust information is missing or has not been checked.",
-	unverified: "The record is intact. Its result has no observed validation.",
-	grounded: "The record is intact and validation was observed.",
-	reviewed: "The record is intact and an independent review passed.",
-	compromised: "At least one trust check failed or a validation claim lacked an observed command.",
-};
-
-/* A compromised card named no check, so a newcomer read the count as blaming the runs beside it, a verified passing
-   run whose skill blocked a tool, when the two were a failed check and a correlated review elsewhere (R2-F11). The
-   server's reason is the sentence the TUI worker card prints for the same axes. */
-function verdictLine(verdict: keyof typeof verdictText, reason: string, integrity: string): string {
-	if (verdict !== "compromised") return verdictText[verdict];
-	const said = `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.`;
-	return integrity === "verified" ? `${said} The record seal is intact.` : said;
-}
-
-/* Evidence runs carry no task title, so the agent alone left every "coder" run looking the same; the run id's tail
-   tells them apart. */
-function runLabel(run: { agentId: string | null; runId: string }): string {
-	return `${run.agentId ?? "Run"} · ${run.runId.slice(-8)}`;
-}
 
 const trustChecks = [
 	{
@@ -268,7 +248,7 @@ export function EvidencePage({ client }: { client: Client }) {
 				loaded.filter((item) => matchesEvidence(item, verdict, q)),
 				sort,
 				(item) => ({
-					name: runLabel(item.run),
+					name: evidenceRunLabel(item.run),
 					date: item.run.settledAt ?? "",
 					id: item.run.runId,
 				}),
@@ -308,7 +288,7 @@ export function EvidencePage({ client }: { client: Client }) {
 					Trust verdict
 					<select name="verdict" defaultValue={verdict}>
 						<option value="">All verdicts</option>
-						{Object.keys(verdictText).map((value) => (
+						{Object.keys(EVIDENCE_VERDICTS).map((value) => (
 							<option key={value}>{value}</option>
 						))}
 					</select>
@@ -374,17 +354,17 @@ export function EvidencePage({ client }: { client: Client }) {
 						<h2 className="inspection-card-title">
 							{live ? (
 								<Link to={listDestination(`/evidence/${encodeURIComponent(run.runId)}`, search, ["q", "verdict", "sort"])}>
-									{runLabel(run)}
+									{evidenceRunLabel(run)}
 								</Link>
 							) : (
-								runLabel(run)
+								evidenceRunLabel(run)
 							)}
 						</h2>
 						<p>
 							<StatusMark tone={evidenceVerdictTone(verdict)} label={verdict} />
 							{run.settledAt ? ` · ${formatTime(run.settledAt)}` : ""}
 						</p>
-						<p>{verdictLine(verdict, reason, run.integrity)}</p>
+						<p>{evidenceVerdictLine(verdict, reason, run.integrity)}</p>
 						<p className="inspection-id">{run.runId}</p>
 						{run.outcome && <p>{run.outcome}</p>}
 						{run.quantities && (
@@ -416,7 +396,7 @@ export function EvidenceDetail({ client }: { client: Client }) {
 	return (
 		<section className="run-inspection">
 			<Link to={listDestination("/evidence", search, ["q", "verdict", "sort"])}>← Evidence inventory</Link>
-			<PanelHeading panel={PANELS.evidenceBundle} level={1} title={data ? runLabel(data.run) : "Run evidence"} />
+			<PanelHeading panel={PANELS.evidenceBundle} level={1} title={data ? evidenceRunLabel(data.run) : "Run evidence"} />
 			{detail.isPending && <p>Reading evidence…</p>}
 			{detail.error && (
 				<>
@@ -437,7 +417,7 @@ export function EvidenceDetail({ client }: { client: Client }) {
 						<StatusMark tone={evidenceVerdictTone(data.verdict)} label={data.verdict} />
 						{data.run.assessedAt ? ` · Assessed ${formatTime(data.run.assessedAt)}` : " · Not assessed"}
 					</p>
-					<p>{verdictLine(data.verdict, data.reason, data.run.integrity)}</p>
+					<p>{evidenceVerdictLine(data.verdict, data.reason, data.run.integrity)}</p>
 					{data.run.sealReason && <p role="alert">Seal: {data.run.sealReason}</p>}
 					<nav className="inspection-jumps" aria-label="Evidence sections">
 						<a href="#evidence-findings">Findings</a>
