@@ -761,7 +761,7 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 		}
 		if (cell.durationSerial) {
 			converted = true;
-			return { kind: "text", key: formatExcelDuration(cell.text) };
+			return { kind: "duration", key: formatExcelDuration(cell.text) };
 		}
 		if (cell.dateSerial) {
 			converted = true;

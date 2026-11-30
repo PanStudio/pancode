@@ -34,7 +34,7 @@ import {
  * - A pass cut short by the byte cap or the deadline says so, and every figure is then marked partial.
  */
 
-export type CellKind = "number" | "date" | "text" | "boolean" | "sentinel";
+export type CellKind = "number" | "date" | "duration" | "text" | "boolean" | "sentinel";
 
 export interface Cell {
 	kind: CellKind;
@@ -609,7 +609,16 @@ class ValueCounts {
 // ---------------------------------------------------------------------------------------------------------------
 // Ordering and rendering
 
-const KIND_RANK: Record<CellKind, number> = { number: 0, date: 1, boolean: 2, text: 3, sentinel: 4 };
+const KIND_RANK: Record<CellKind, number> = { number: 0, date: 1, duration: 2, boolean: 3, text: 4, sentinel: 5 };
+const DURATION = /^(-?)(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/u;
+
+/** Seconds of a `H:MM:SS[.fff]` duration key, or null when the text is not one. */
+function durationSeconds(key: string): number | null {
+	const match = DURATION.exec(key);
+	if (match === null) return null;
+	const seconds = Number(match[2]) * 3600 + Number(match[3]) * 60 + Number(match[4]);
+	return match[1] === "-" ? -seconds : seconds;
+}
 
 function compareCells(a: Cell | null, b: Cell | null): number {
 	if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
@@ -618,6 +627,10 @@ function compareCells(a: Cell | null, b: Cell | null): number {
 		const difference = Number(a.key) - Number(b.key);
 		if (difference !== 0) return difference;
 		return a.key === b.key ? 0 : compareDecimal(keyDecimal(a.key), keyDecimal(b.key));
+	}
+	if (a.kind === "duration") {
+		const difference = (durationSeconds(a.key) ?? 0) - (durationSeconds(b.key) ?? 0);
+		if (difference !== 0) return difference;
 	}
 	return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 }
@@ -964,8 +977,13 @@ function test(condition: Condition, cell: Cell | null): boolean {
 			// A text column keeps its numbers as text; a number bound still orders the cells that read as numbers.
 			const key = bound.kind === "number" && cell.kind === "text" ? numericKey(cell) : null;
 			const value: Cell = key === null ? cell : { kind: "number", key };
-			if (value.kind !== bound.kind) return false;
-			const order = compareCells(value, bound);
+			// A duration bound arrives as text such as "10:00:00".
+			const target: Cell =
+				value.kind === "duration" && bound.kind === "text" && DURATION.test(bound.key)
+					? { kind: "duration", key: bound.key }
+					: bound;
+			if (value.kind !== target.kind) return false;
+			const order = compareCells(value, target);
 			if (condition.op === "lt") return order < 0;
 			if (condition.op === "lte") return order <= 0;
 			if (condition.op === "gt") return order > 0;
@@ -1121,7 +1139,13 @@ class ColumnProfile {
 	count = 0;
 	nulls = 0;
 	readonly sentinels = new Map<string, number>();
-	readonly kinds: Record<"number" | "date" | "text" | "boolean", number> = { number: 0, date: 0, text: 0, boolean: 0 };
+	readonly kinds: Record<Exclude<CellKind, "sentinel">, number> = {
+		number: 0,
+		date: 0,
+		duration: 0,
+		text: 0,
+		boolean: 0,
+	};
 	readonly values: ValueCounts;
 	readonly numbers = new NumberSummary();
 	earliest: Cell | null = null;
