@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/**
- * Clean installs do not auto-install specialist packs: `hub/defaults.yaml` is
- * empty and the bundled index carries no `default: true` rows, while music,
- * arena, research, and campaign remain bundled, listed, and installable on
- * request.
- */
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { parse } from "yaml";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { planHubAction, releaseHubAction } from "../../src/domains/hub/hub-actions.js";
 import { bundledPluginCatalog, parseHubIndexRows } from "../../src/domains/plugins/catalog.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
-
-let scratch: IsolatedPancodeEnv;
+import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 describe("default first-party packs", () => {
-	beforeEach(async () => {
-		scratch = await isolatePancodeEnv("pancode-default-packs-home-");
-	});
-
-	afterEach(() => scratch.restore());
-
-	it("ships no auto-installed default packs while keeping specialist packs bundled and installable", () => {
+	it("ships no auto-installed default packs while keeping specialist packs bundled and installable", async (t) => {
+		const scratch = await isolatePancodeEnv("pancode-default-packs-home-");
+		t.after(() => scratch.restore());
 		const defaultsDoc = parse(readFileSync(path.join(resolvePackageRoot(), "hub", "defaults.yaml"), "utf8")) as {
 			defaults?: unknown;
 		};
