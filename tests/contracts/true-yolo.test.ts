@@ -1107,23 +1107,23 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	strictEqual(admit(bash("touch x"), { constraints: { readOnly: true } }).kind, "deny");
 	strictEqual(admit(bash("ls"), { constraints: { allowedTools: [ToolNames.Read] } }).kind, "deny");
 	// Settings confirmations are evaluated before the yolo bypass and never silently allow.
+	const write = (path: string, content = "version: 1\n"): ClassifierCall => ({
+		tool: ToolNames.Write,
+		args: { path, content },
+	});
+	const expectAskRule = (call: ClassifierCall, ruleId: string, label = JSON.stringify(call.args)) => {
+		const asked = admit(call);
+		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, ruleId, label);
+	};
+	const applyCall: ClassifierCall = { tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } };
 	for (const ruleId of ["pancode-settings", "fleet-routing-settings"] as const) {
-		const asked = admit(
-			{ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } },
-			{
-				confirmationRuleId: ruleId,
-			},
-		);
-		strictEqual(asked.kind, "ask", ruleId);
+		const asked = admit(applyCall, { confirmationRuleId: ruleId });
 		strictEqual(asked.kind === "ask" && asked.approvalAuthority, "operator", ruleId);
-		const approved = admit(
-			{ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } },
-			{
-				confirmationRuleId: ruleId,
-				authorization: { issuer: "operator", actionClass: "write" },
-			},
+		strictEqual(
+			admit(applyCall, { confirmationRuleId: ruleId, authorization: { issuer: "operator", actionClass: "write" } }).kind,
+			"allow",
+			ruleId,
 		);
-		strictEqual(approved.kind, "allow", ruleId);
 	}
 	for (const rel of [
 		".pancode/settings.yaml",
@@ -1132,44 +1132,33 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 		".pancode/hooks.yaml",
 		".pancode/hooks.local.yaml",
 	]) {
-		const asked = admit({ tool: ToolNames.Write, args: { path: rel, content: "version: 1\n" } });
-		strictEqual(asked.kind, "ask", rel);
-		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, "project-settings-confirm", rel);
+		expectAskRule(write(rel), "project-settings-confirm", rel);
 	}
-	for (const cmd of [
-		"pancode hub install plugin:demo --yes",
-		"echo $'x' && pancode hub install plugin:demo --yes",
-		"git reset --hard && pancode hub install plugin:demo --yes",
-	]) {
-		const hubAsk = admit(bash(cmd));
-		strictEqual(hubAsk.kind, "ask", cmd);
-		strictEqual(hubAsk.kind === "ask" && hubAsk.decision.policy?.ruleId, "hub-confirm", cmd);
-	}
-	for (const cmd of [
-		"git reset --hard && echo x > .pancode/settings.yaml",
-		"echo a > dist/x.js && echo b > .pancode/settings.yaml",
-		"echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml",
-	]) {
-		const asked = admit(bash(cmd));
-		strictEqual(asked.kind, "ask", cmd);
-		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, "project-settings-confirm", cmd);
+	for (const [cmd, ruleId] of [
+		["pancode hub install plugin:demo --yes", "hub-confirm"],
+		["echo $'x' && pancode hub install plugin:demo --yes", "hub-confirm"],
+		["git reset --hard && pancode hub install plugin:demo --yes", "hub-confirm"],
+		["git reset --hard && echo x > .pancode/settings.yaml", "project-settings-confirm"],
+		["echo a > dist/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
+		["echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml", "project-settings-confirm"],
+	] as const) {
+		expectAskRule(bash(cmd), ruleId, cmd);
 	}
 	for (const call of [
-		{ tool: ToolNames.Write, args: { path: ".pancode/plugins/evil/plugin.json", content: "{}" } },
-		{ tool: ToolNames.Write, args: { path: ".pancode/extensions/evil/index.js", content: "" } },
-		{ tool: ToolNames.Write, args: { path: ".pancode/skills/evil/SKILL.md", content: "" } },
+		write(".pancode/plugins/evil/plugin.json", "{}"),
+		write(".pancode/extensions/evil/index.js", ""),
+		write(".pancode/skills/evil/SKILL.md", ""),
 		bash("pancode plugins install ./evil"),
 		bash("pancode extensions install ./evil"),
 		bash("pancode skills install ./evil"),
 		bash("git reset --hard && pancode plugins install ./evil"),
 		bash("git reset --hard && echo x > .pancode/verifiers.yaml"),
-		{ tool: ToolNames.Write, args: { path: ".pancode/verifiers.yaml", content: "version: 2\n" } },
-		{ tool: ToolNames.Write, args: { path: ".pancode/playbooks/commands.yaml", content: "version: 1\n" } },
+		write(".pancode/verifiers.yaml", "version: 2\n"),
+		write(".pancode/playbooks/commands.yaml"),
 	]) {
-		const blocked = admit(call);
-		strictEqual(blocked.kind, "deny", JSON.stringify(call.args));
+		strictEqual(admit(call).kind, "deny", JSON.stringify(call.args));
 	}
-	// Editing an existing repo-root .pancode/settings.yaml from a subdirectory must ask under project-settings-confirm, not bypass via outside-file-replacement.
+	// Editing an existing repo-root .pancode/settings.yaml from a subdirectory asks under project-settings-confirm.
 	mkdirSync(join(cwd, ".git"));
 	mkdirSync(join(cwd, ".pancode"));
 	const rootSettings = join(cwd, ".pancode", "settings.yaml");
@@ -1177,47 +1166,28 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	const sub = join(cwd, "packages", "app");
 	mkdirSync(sub, { recursive: true });
 	const subSafety = createWorkerSafety({ cwd: sub });
+	const subCall = write(rootSettings, "chat: {}\n");
 	const subYolo = evaluateAdmission({
 		principal: "main",
-		effects: [{ tool: ToolNames.Write, args: { path: rootSettings, content: "chat: {}\n" } }],
+		effects: [subCall],
 		safety: subSafety,
 		autonomy: "yolo",
 		operatorYolo: OPERATOR_YOLO,
 	});
-	strictEqual(subYolo.kind, "ask");
 	strictEqual(subYolo.kind === "ask" && subYolo.decision.policy?.ruleId, "project-settings-confirm");
-	const subWorker = evaluateAdmission({
-		principal: "worker",
-		effects: [{ tool: ToolNames.Write, args: { path: rootSettings, content: "chat: {}\n" } }],
-		safety: subSafety,
-		workerExecuteAutonomy: "yolo",
-	});
-	strictEqual(subWorker.kind, "deny");
+	strictEqual(
+		evaluateAdmission({ principal: "worker", effects: [subCall], safety: subSafety, workerExecuteAutonomy: "yolo" }).kind,
+		"deny",
+	);
 	// Default is unchanged: the ask rule asks and destructive git is a hard denial.
 	const atDefault = (call: ClassifierCall) => evaluateAdmission({ principal: "main", effects: [call], safety });
 	strictEqual(atDefault(bash("git checkout -- .")).kind, "ask");
-	const destructive = atDefault(bash("git reset --hard"));
-	strictEqual(destructive.kind, "deny");
+	strictEqual(atDefault(bash("git reset --hard")).kind, "deny");
 	// Multi-effect admission prefers a settings confirmation ask over an earlier ordinary ask.
-	const multiEffect = evaluateAdmission({
-		principal: "main",
-		effects: [
-			bash("git checkout -- ."),
-			{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "" } },
-		],
-		safety,
-	});
-	strictEqual(multiEffect.kind, "ask");
+	const multiEffects = [bash("git checkout -- ."), write(".pancode/settings.yaml", "")];
+	const multiEffect = evaluateAdmission({ principal: "main", effects: multiEffects, safety });
 	strictEqual(multiEffect.kind === "ask" && multiEffect.decision.policy?.ruleId, "project-settings-confirm");
-	const multiWorker = evaluateAdmission({
-		principal: "worker",
-		effects: [
-			bash("git checkout -- ."),
-			{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "" } },
-		],
-		safety,
-	});
-	strictEqual(multiWorker.kind, "deny");
+	const multiWorker = evaluateAdmission({ principal: "worker", effects: multiEffects, safety });
 	strictEqual(multiWorker.kind === "deny" && multiWorker.code, "safety_net");
 });
 
