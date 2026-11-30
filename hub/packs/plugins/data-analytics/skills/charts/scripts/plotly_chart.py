@@ -174,6 +174,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
     hist_on_measure = args.chart == "hist" and (args.y_col or args.y_product)
     if not args.x_col and not hist_on_measure:
         raise SystemExit("--x is required in CSV mode (a histogram may use --y or --y-product instead).")
+    if hist_on_measure and args.x_col:
+        raise SystemExit("A histogram plots one column: pass --x, or --y/--y-product for a measure, not both.")
     if args.top is not None and args.top < 1:
         raise SystemExit("--top must be at least 1.")
 
@@ -236,12 +238,13 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         if args.group_by and args.group_by not in df.columns:
             raise SystemExit(f"Missing --group-by column '{args.group_by}'. Found: {list(df.columns)}")
         numeric = df[cols].apply(pd.to_numeric, errors="coerce")
-        bad = {col: {"missing": int(df[col].isna().sum()), "not_numeric": int((numeric[col].isna() & df[col].notna()).sum())}
-               for col in cols}
+        bad = {col: {"missing": int(df[col].isna().sum())} for col in cols}
+        if not (args.group_by and agg in ("count", "nunique")):  # grouped counts tally raw text values
+            for col in cols:
+                bad[col]["not_numeric"] = int((numeric[col].isna() & df[col].notna()).sum())
         if args.group_by:
             # min_count=1 keeps an entity whose values are all missing as missing rather than 0.
             # Rows without an entity key cannot belong to an entity; they are counted, not pooled into one.
-            # count and nunique tally the raw values, so text IDs and codes are counted, not dropped as non-numeric.
             groups = (df[cols] if agg in ("count", "nunique") else numeric).groupby(df[args.group_by], dropna=True)
             table = groups.sum(min_count=1) if agg in ("sum", "none") else groups.agg(agg)
             table = table.reset_index()
@@ -257,12 +260,13 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         table[args.x_col] = _category_labels(table[args.x_col])
         if not args.keep_order:
             table = table.sort_values(val_col, ascending=False).reset_index(drop=True)
-        plotted_total = float(table[val_col].sum())
+        table_total = plotted_total = float(table[val_col].sum())
         if args.top is not None:
-            shown = float(table[val_col].head(args.top).sum())
-            share = round(100 * shown / plotted_total, 2) if plotted_total and agg in ("sum", "count") else None
-            top = {"n": args.top, "of_categories": int(len(table)), "total": round(shown, 4), "share_of_total_pct": share}
+            categories = int(len(table))
             table = table.head(args.top).reset_index(drop=True)
+            plotted_total = float(table[val_col].sum())
+            share = round(100 * plotted_total / table_total, 2) if table_total and agg in ("sum", "count") else None
+            top = {"n": args.top, "of_categories": categories, "plotted_share_pct": share}
 
         plot_df = table.iloc[::-1] if not args.keep_order else table
         x_lbl = args.x_label or val_col
@@ -309,7 +313,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
     diff = None
     matches = None
     if source_total is not None and agg != "nunique":
-        diff = round(plotted_total - source_total, 6)
+        diff = round((table_total if args.chart == "bar" else plotted_total) - source_total, 6)
         matches = abs(diff) <= 1e-4
 
     return fig, {
@@ -327,6 +331,8 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         "table_preview": _preview_rows(table),
         "reconciliation": {
             "source_total": round(source_total, 4) if source_total is not None else None,
+            # With --top the full table reconciles with the source; the bars show plotted_total of it.
+            **({"table_total": round(table_total, 4)} if args.chart == "bar" and args.top is not None else {}),
             "plotted_total": round(plotted_total, 4),
             "difference": diff,
             "matches": matches,
