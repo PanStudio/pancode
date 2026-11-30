@@ -1,6 +1,6 @@
 ---
 name: charts
-description: "Makes and verifies honest charts on tabular data, static matplotlib PNGs or interactive Plotly HTML (PNG via Kaleido only when Chrome is found): prints the backing table first, matches chart type to question and grain, sorts categories, labels units, starts bars at zero, saves under out/ and reconciles totals and extremes. Not for Streamlit dashboards; use streamlit-app."
+description: "Makes and verifies bar, line, histogram and scatter charts from a CSV: interactive Plotly HTML through the bundled helper script (PNG via Kaleido only when Chrome is found) or static matplotlib PNGs. Prints the backing table first, matches chart type to question and grain, sorts categories, labels units, starts bars at zero, saves under out/ and reconciles totals and extremes. Not for Streamlit dashboards; use streamlit-app."
 triggers:
   - chart
   - plot
