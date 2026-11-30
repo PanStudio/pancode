@@ -8,7 +8,7 @@ import { newAttemptId, newCallId } from "../../src/core/telemetry/ids.js";
 import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { beginCall, registerTelemetrySink } from "../../src/core/telemetry/producer.js";
-import type { SideShareFacts } from "../../src/domains/memory/background-budget.js";
+import type { BackgroundRouteFacts, SideShareFacts } from "../../src/domains/memory/background-budget.js";
 import {
 	decideBackgroundStep,
 	foldSideShare,
@@ -233,9 +233,15 @@ test("the side-share governor admits three free calls, then refuses automatic ca
 	};
 	type Governor = ReturnType<typeof processGovernor>["governor"];
 	const memory = { ...DEFAULT_SETTINGS.context.memory, sideShare: 0.15, maxOutputTokens: 2000 };
-	const decideWith = (facts: SideShareFacts) => {
+	const meteredRoute: BackgroundRouteFacts = {
+		pricedBy: "connection-rates",
+		rates: { input: 3, output: 15 },
+		runtime: { id: "anthropic", auth: "api-key", tier: "cloud" },
+		quotaProviderId: null,
+	};
+	const decideWith = (facts: SideShareFacts, route: BackgroundRouteFacts = meteredRoute) => {
 		const decision = decideBackgroundStep({
-			route: { pricedBy: "free", rates: null, runtime: { auth: "none", tier: "local-native" }, quotaProviderId: null },
+			route,
 			inputTokens: 100,
 			maxOutputTokens: 2000,
 			timeoutCapMs: 1000,
@@ -347,6 +353,26 @@ test("the side-share governor admits three free calls, then refuses automatic ca
 		);
 		strictEqual(decideWith({ ...under, premium: { side: 0, main: 0 } }), "admit", "zero memory units refuse nothing");
 		strictEqual(decideWith({ ...resumed.facts, share: 0 }), "admit", "0 turns it off");
+		strictEqual(
+			decideWith(resumed.facts, {
+				pricedBy: "free",
+				rates: null,
+				runtime: { id: "ollama", auth: "none", tier: "local-native" },
+				quotaProviderId: null,
+			}),
+			"admit",
+			"local routes are not governed by sideShare",
+		);
+		strictEqual(
+			decideWith(resumed.facts, {
+				pricedBy: "catalog",
+				rates: { input: 3, output: 15 },
+				runtime: { id: "copilot-sdk", auth: "none", tier: "subscription" },
+				quotaProviderId: "copilot",
+			}),
+			"admit",
+			"subscription seat routes are not governed by sideShare",
+		);
 	} finally {
 		second.model.stop();
 		await journal.close();

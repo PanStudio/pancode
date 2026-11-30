@@ -32,6 +32,7 @@ import { performance } from "node:perf_hooks";
 import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
+import { isSubscriptionRuntime } from "../../core/funding-config.js";
 import { isLiteLLMConnectionFailure } from "../../core/model-router-routing.js";
 import { isProviderAuthRejection } from "../../core/provider-auth-error.js";
 import { isProviderQuotaExhausted } from "../../core/quota-exhaustion.js";
@@ -146,20 +147,72 @@ function isModelLoadingErrorMessage(errorMessage: string | null | undefined): bo
 	return MODEL_LOADING_PATTERN.test(errorMessage);
 }
 
+const SUBSCRIPTION_MESSAGE_APIS: ReadonlySet<string> = new Set([
+	"openai-codex-responses",
+	"copilot-sdk",
+	"claude-agent-sdk",
+	"claude-code-subprocess",
+]);
+
+const SUBSCRIPTION_QUOTA_OR_RATE_LIMIT_PATTERN =
+	/rate.?limit|too many requests|(?<![a-z0-9.$])429(?![a-z0-9])|usage[-_ ]?limit|quota[-_ ]?(?:exceeded|exhausted|limit|reached)|premium request(?:s)?\s+(?:limit|quota)|seat[-_ ]?(?:limit|quota)/i;
+
+const NON_PROVIDER_QUOTA_PATTERN =
+	/\b(?:disk|filesystem|inotify|storage)\s+quota\b|^antigravity\s+quota\s+exhausted\b/im;
+
+function isSubscriptionRuntimeContext(runtimeId?: string | null, message?: unknown): boolean {
+	if (isSubscriptionRuntime(runtimeId)) return true;
+	if (!message || typeof message !== "object") return false;
+	const facts = message as { api?: unknown; provider?: unknown; runtimeId?: unknown };
+	if (typeof facts.runtimeId === "string" && isSubscriptionRuntime(facts.runtimeId)) return true;
+	if (typeof facts.provider === "string" && isSubscriptionRuntime(facts.provider)) return true;
+	if (typeof facts.api === "string" && SUBSCRIPTION_MESSAGE_APIS.has(facts.api)) return true;
+	return false;
+}
+
+/**
+ * Subscription seats (Claude, Codex, Copilot) enforce rolling rate-limit and
+ * quota windows that clear over time rather than prepaid balance exhaustion.
+ * Backing off and pausing cleanly avoids failing a turn on transient seat limits.
+ */
+function isSubscriptionRateLimitOrQuotaSignal(errorMessage: string | null | undefined, status?: unknown): boolean {
+	if (!errorMessage || errorMessage.length === 0) return status === 429;
+	if (errorMessage.startsWith(`${SESSION_COST_CEILING_REASON}:`)) return false;
+	if (
+		isHarmonyTerminalFailure(errorMessage) ||
+		isCopilotRefusal(errorMessage) ||
+		isEngineContextOverflow(errorMessage) ||
+		isProviderAuthRejection(errorMessage, status) ||
+		NON_PROVIDER_QUOTA_PATTERN.test(errorMessage)
+	) {
+		return false;
+	}
+	return (
+		status === 429 ||
+		isProviderQuotaExhausted(errorMessage) ||
+		SUBSCRIPTION_QUOTA_OR_RATE_LIMIT_PATTERN.test(errorMessage)
+	);
+}
+
 /**
  * True when an error message looks like a transient failure worth retrying:
- * a provider backing off, or a self-hosted connection loading the model.
- * Context-overflow errors are intentionally excluded: those route through
- * compaction + one-shot recovery, not this retry loop.
+ * a provider backing off, a subscription seat rate-limit or quota window, or a
+ * self-hosted connection loading the model. Context-overflow errors are
+ * intentionally excluded: those route through compaction + one-shot recovery,
+ * not this retry loop.
  *
  * Callers pass `assistantMessage.errorMessage` directly; an empty string
  * returns false so a missing provider error never triggers an unnecessary
  * retry.
  */
-export function isRetryableErrorMessage(errorMessage: string | null | undefined): boolean {
+export function isRetryableErrorMessage(errorMessage: string | null | undefined, runtimeId?: string): boolean {
 	if (!errorMessage || errorMessage.length === 0) return false;
-	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage) || isProviderQuotaExhausted(errorMessage))
+	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return false;
+	if (isSubscriptionRuntime(runtimeId)) {
+		if (isSubscriptionRateLimitOrQuotaSignal(errorMessage)) return true;
+	} else if (isProviderQuotaExhausted(errorMessage)) {
 		return false;
+	}
 	return (
 		isEngineRetryableAssistantError(errorMessage) ||
 		MODEL_LOADING_PATTERN.test(errorMessage) ||
@@ -180,6 +233,7 @@ export type RecoveryFailure = {
 	[Kind in RecoveryFailureKind]: {
 		kind: Kind;
 		message: string;
+		runtimeId?: string;
 		cause?: unknown;
 		status?: unknown;
 	};
@@ -197,18 +251,22 @@ export interface RecoveryFailureInput {
 
 /** Preserve route policy at the recovery boundary, before any backoff decision. */
 export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFailure {
+	const subscription = isSubscriptionRuntime(input.runtimeId);
 	let kind: RecoveryFailureKind;
 	if (input.cancelled) kind = "cancelled";
 	// PanCode's own ceiling refused the request before any provider saw it. Its
 	// dollar amounts can contain "500", which the provider pattern reads as a
 	// server error, and another attempt meets the same ceiling (#423).
 	else if (input.message.startsWith(`${SESSION_COST_CEILING_REASON}:`)) kind = "terminal-provider";
-	else if (isCopilotRefusal(input.message) || isProviderQuotaExhausted(input.message)) kind = "terminal-provider";
+	else if (isCopilotRefusal(input.message)) kind = "terminal-provider";
+	else if (!subscription && isProviderQuotaExhausted(input.message)) kind = "terminal-provider";
 	else if (input.contextOverflow ?? isEngineContextOverflow(input.message)) kind = "context-overflow";
 	// The engine already retried a Harmony server failure once and wrote this
 	// code; its code, not its wording, makes it final here (#435).
 	else if (isHarmonyTerminalFailure(input.message)) kind = "terminal-provider";
 	else if (isProviderAuthRejection(input.message, input.status)) kind = "auth";
+	else if (subscription && isSubscriptionRateLimitOrQuotaSignal(input.message, input.status))
+		kind = "transient-provider";
 	else if (input.runtimeId === "litellm") {
 		kind = !input.hasAttemptOutput && isLiteLLMConnectionFailure(input.message) ? "connection" : "terminal-provider";
 	} else if (isModelLoadingErrorMessage(input.message)) kind = "model-loading";
@@ -218,6 +276,7 @@ export function classifyRecoveryFailure(input: RecoveryFailureInput): RecoveryFa
 	return {
 		kind,
 		message: input.message,
+		runtimeId: input.runtimeId,
 		...(input.cause !== undefined ? { cause: input.cause } : {}),
 		...(input.status !== undefined ? { status: input.status } : {}),
 	};
@@ -249,11 +308,14 @@ function isTransientProviderMessage(errorMessage: string | null | undefined): er
 }
 
 /**
- * A provider naming a rate limit, which only time clears. Quota and billing exhaustion stay terminal, because waiting
- * does not clear them. Overload wording is not a rate limit: a server that says it is busy gets the capped ladder a 500
- * gets, since waiting out the hour on it hammered a down endpoint 425 times at 200 ms (M-9).
+ * A provider naming a rate limit, or a subscription seat naming a quota window,
+ * which only time clears. Pay-per-token quota and billing exhaustion stay
+ * terminal, because waiting does not clear them. Overload wording is not a rate
+ * limit: a server that says it is busy gets the capped ladder a 500 gets, since
+ * waiting out the hour on it hammered a down endpoint 425 times at 200 ms (M-9).
  */
-export function isRateLimitErrorMessage(errorMessage: string | null | undefined): boolean {
+export function isRateLimitErrorMessage(errorMessage: string | null | undefined, runtimeId?: string): boolean {
+	if (isSubscriptionRuntime(runtimeId)) return isSubscriptionRateLimitOrQuotaSignal(errorMessage);
 	return isTransientProviderMessage(errorMessage) && NAMED_RATE_LIMIT_PATTERN.test(errorMessage);
 }
 
@@ -262,17 +324,43 @@ export type RetryWaitCause = "model-loading" | "capacity" | "rate-limit";
 
 export function retryWaitCause(failure: RecoveryFailure): RetryWaitCause | null {
 	if (failure.kind === "model-loading") return "model-loading";
-	if (isRateLimitErrorMessage(failure.message)) return "rate-limit";
+	if (isRateLimitErrorMessage(failure.message, failure.runtimeId)) return "rate-limit";
 	return isTransientProviderMessage(failure.message) && CAPACITY_PATTERN.test(failure.message) ? "capacity" : null;
+}
+
+function parseResetTimestampMs(value: unknown): number | null {
+	if (typeof value === "number" && Number.isFinite(value)) {
+		return value > 1e12 ? value : value > 1e9 ? value * 1000 : null;
+	}
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	if (/^\d{10,13}$/u.test(trimmed)) {
+		const num = Number(trimmed);
+		return trimmed.length >= 13 ? num : num * 1000;
+	}
+	if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u.test(trimmed)) {
+		const parsed = Date.parse(trimmed);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	return null;
 }
 
 /**
  * The provider's own wait for this failure: the response header the call tracker saw, the Anthropic response facts,
- * or the error text; null when it named none.
+ * a future reset timestamp, or the error text; null when it named none.
  */
-export function failureRetryAfterMs(message: unknown, errorMessage: string | null | undefined): number | null {
+export function failureRetryAfterMs(
+	message: unknown,
+	errorMessage: string | null | undefined,
+	nowMs = Date.now(),
+): number | null {
 	const facts = message as
-		| { retryAfterMs?: unknown; anthropicResponse?: { retryAfterSeconds?: unknown } }
+		| {
+				retryAfterMs?: unknown;
+				retryUntil?: unknown;
+				resetAt?: unknown;
+				anthropicResponse?: { retryAfterSeconds?: unknown };
+		  }
 		| null
 		| undefined;
 	if (typeof facts?.retryAfterMs === "number" && Number.isFinite(facts.retryAfterMs) && facts.retryAfterMs >= 0) {
@@ -280,35 +368,58 @@ export function failureRetryAfterMs(message: unknown, errorMessage: string | nul
 	}
 	const observed = facts?.anthropicResponse?.retryAfterSeconds;
 	if (typeof observed === "number" && Number.isFinite(observed) && observed >= 0) return observed * 1000;
+	for (const candidate of [facts?.retryUntil, facts?.resetAt]) {
+		const resetMs = parseResetTimestampMs(candidate);
+		if (resetMs !== null && resetMs > nowMs) return resetMs - nowMs;
+	}
 	const named = errorMessage?.match(
-		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(ms|milliseconds?|m|mins?|minutes?|h|hours?)?/i,
+		/(?:retry[- ]after[:=\s]+|try again in\s+|please retry in\s+|retry in\s+|resets? in\s+|server requested\s+)(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hours?)?/i,
 	);
-	if (!named?.[1]) return null;
-	const unit = (named[2] ?? "s").toLowerCase();
-	const scale =
-		unit.startsWith("ms") || unit.startsWith("milli")
-			? 1
-			: unit.startsWith("h")
-				? 3_600_000
-				: unit.startsWith("m")
-					? 60_000
-					: 1000;
-	return Number(named[1]) * scale;
+	if (named?.[1]) {
+		const unit = (named[2] ?? "s").toLowerCase();
+		const scale =
+			unit.startsWith("ms") || unit.startsWith("milli")
+				? 1
+				: unit.startsWith("h")
+					? 3_600_000
+					: unit.startsWith("m")
+						? 60_000
+						: 1000;
+		return Number(named[1]) * scale;
+	}
+	if (errorMessage) {
+		const epochMatch = /"x-ratelimit-reset"\s*:\s*"?(\d{10,13})"?/iu.exec(errorMessage)?.[1];
+		const isoMatch =
+			/(?:resets?(?:\s+at)?|quotaResetTimeStamp)\s*[:=]?\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))/iu.exec(
+				errorMessage,
+			)?.[1];
+		for (const candidate of [epochMatch, isoMatch]) {
+			const resetMs = parseResetTimestampMs(candidate);
+			if (resetMs !== null && resetMs > nowMs) return resetMs - nowMs;
+		}
+	}
+	return null;
 }
 
 /**
- * The wait a provider stated for a failure that time can clear; null when it stated none. An error a wait does not
- * clear, such as spent quota or a bad request, stays what it is whatever its response carried.
+ * The wait a provider stated for a failure that time can clear; null when it stated none. On pay-per-token routes an
+ * error a wait does not clear, such as spent billing quota or a bad request, stays terminal whatever its response
+ * carried. On subscription seats, rate-limit and quota reset waits are honored cleanly.
  */
-export function statedRetryWaitMs(message: unknown, errorMessage: string | null | undefined): number | null {
+export function statedRetryWaitMs(
+	message: unknown,
+	errorMessage: string | null | undefined,
+	runtimeId?: string,
+	nowMs?: number,
+): number | null {
 	if (!errorMessage || errorMessage.startsWith(`${SESSION_COST_CEILING_REASON}:`)) return null;
-	if (
-		isHarmonyTerminalFailure(errorMessage) ||
-		isCopilotRefusal(errorMessage) ||
-		!isEngineRetryableAssistantError(errorMessage)
-	)
-		return null;
-	const wait = failureRetryAfterMs(message, errorMessage);
+	if (isHarmonyTerminalFailure(errorMessage) || isCopilotRefusal(errorMessage)) return null;
+	const subscription = isSubscriptionRuntimeContext(runtimeId, message);
+	const eligible = subscription
+		? isSubscriptionRateLimitOrQuotaSignal(errorMessage) || isEngineRetryableAssistantError(errorMessage)
+		: !isProviderQuotaExhausted(errorMessage) && isEngineRetryableAssistantError(errorMessage);
+	if (!eligible) return null;
+	const wait = failureRetryAfterMs(message, errorMessage, nowMs);
 	return wait !== null && wait > 0 ? wait : null;
 }
 

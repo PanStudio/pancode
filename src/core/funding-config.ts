@@ -55,6 +55,75 @@ export function isInstitutionalPool(pool: FundingPool): boolean {
 	return pool.payer === "sponsor" || pool.payer === "employer";
 }
 
+/**
+ * Built-in runtimes backed by a subscription seat or OAuth plan rather than
+ * per-token billing: Claude Pro/Max and Claude Code, ChatGPT/Codex, and GitHub
+ * Copilot seats.
+ */
+const SUBSCRIPTION_RUNTIME_IDS: ReadonlySet<string> = new Set([
+	"anthropic-max",
+	"claude-code",
+	"claude-sdk",
+	"openai-codex",
+	"codex-cli",
+	"copilot-sdk",
+]);
+
+export type SubscriptionRuntimeHint =
+	| string
+	| { id?: string | undefined; tier?: string | undefined; auth?: string | undefined }
+	| null
+	| undefined;
+
+/**
+ * True when a runtime is subscription or OAuth seat funded rather than billed
+ * per token. Subscription runtimes carry no USD spend ceiling and handle rate
+ * limits and quota windows by backing off and pausing cleanly.
+ */
+export function isSubscriptionRuntime(runtime: SubscriptionRuntimeHint): boolean {
+	if (!runtime) return false;
+	if (typeof runtime === "string") return SUBSCRIPTION_RUNTIME_IDS.has(runtime);
+	return (
+		(runtime.id !== undefined && SUBSCRIPTION_RUNTIME_IDS.has(runtime.id)) ||
+		runtime.tier === "subscription" ||
+		runtime.auth === "claude-cli" ||
+		runtime.auth === "oauth"
+	);
+}
+
+export interface RouteFundingFacts {
+	runtime?: SubscriptionRuntimeHint;
+	funding?: FundingResolution | null;
+	definitions?: Readonly<FundingDefinitions>;
+	binding?: FundingBinding | undefined;
+}
+
+function isRecurringSubscriptionPool(pool: FundingPool): boolean {
+	return pool.fee !== undefined && pool.fee.period !== "one-time";
+}
+
+/**
+ * True when a route is funded by a subscription seat rather than pay-per-token
+ * billing, either from its runtime (Claude, Codex, Copilot, OAuth/subscription
+ * tier) or from a detected OAuth or declared recurring-fee funding pool.
+ */
+export function isSubscriptionFundedRoute(route: RouteFundingFacts): boolean {
+	if (isSubscriptionRuntime(route.runtime)) return true;
+	const resolved = route.funding;
+	if (resolved !== undefined && resolved !== null) {
+		if (resolved.status === "detected" && resolved.detection.signal === "oauth-login") return true;
+		if (resolved.status !== "unknown" && isRecurringSubscriptionPool(resolved.pool)) return true;
+	}
+	if (route.definitions !== undefined && route.binding !== undefined) {
+		const pool = Object.hasOwn(route.definitions, route.binding.pool) ? route.definitions[route.binding.pool] : undefined;
+		if (pool !== undefined && pool.scheme !== "unknown") {
+			if (pool.scheme === "detected" && route.binding.detection?.signal === "oauth-login") return true;
+			if (isRecurringSubscriptionPool(pool)) return true;
+		}
+	}
+	return false;
+}
+
 /** Only derived from route metadata and a non-secret credential revision, never a key or provider account number. */
 export function makeFundingObservation(
 	signal: FundingSignal,

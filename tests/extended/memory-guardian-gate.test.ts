@@ -664,6 +664,69 @@ describe("memory guardian gate", () => {
 				{ route: copilot, quota: copilotAllUnlimited },
 				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
 			],
+			[
+				"copilot-sdk ignores catalog rates and cost ceiling",
+				{
+					route: { ...copilot, pricedBy: "catalog", rates: { input: 3, output: 15 } },
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					quota: null,
+				},
+				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
+			],
+			[
+				"declared recurring subscription pool ignores cost ceiling and sideShare",
+				{
+					route: {
+						...metered,
+						funding: {
+							status: "declared",
+							poolId: "seat",
+							pool: { scheme: "declared", fee: { amount: 20, currency: "USD", period: "month" } },
+						},
+					},
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					sideShare: {
+						share: 0.15,
+						automatic: true,
+						automaticCalls: 5,
+						sideOutputTokens: 5000,
+						mainOutputTokens: 1000,
+						premium: null,
+					},
+				},
+				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
+			],
+			[
+				"subscription quota route ignores sideShare governor",
+				{
+					route: quota,
+					quota: window(10),
+					sideShare: {
+						share: 0.15,
+						automatic: true,
+						automaticCalls: 5,
+						sideOutputTokens: 5000,
+						mainOutputTokens: 1000,
+						premium: null,
+					},
+				},
+				{ admit: true, kind: "quota", timeoutMs: 60_000 },
+			],
+			[
+				"pay-per-token metered route enforces sideShare governor",
+				{
+					route: metered,
+					sideShare: {
+						share: 0.15,
+						automatic: true,
+						automaticCalls: 5,
+						sideOutputTokens: 5000,
+						mainOutputTokens: 1000,
+						premium: null,
+					},
+				},
+				{ admit: false, kind: "metered", reason: "side_share" },
+			],
 		];
 		for (const [label, facts, expected] of cases) {
 			deepStrictEqual(decideBackgroundStep({ ...base, ...facts }), expected, label);

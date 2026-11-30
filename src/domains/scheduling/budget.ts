@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { RouteFundingFacts } from "../../core/funding-config.js";
+import { isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
+import type { PricedBy } from "../../core/telemetry/pricing.js";
 import {
 	renderCostRemaining,
 	renderUsdEstimate,
@@ -11,8 +14,41 @@ import {
 } from "../../core/telemetry/render.js";
 /**
  * Session budget state. Admission checks priced spend before the next paid
- * request; unpriced requests never enter this gate.
+ * pay-per-token request; subscription-funded and unpriced routes carry no USD
+ * spend ceiling and never enter this gate.
  */
+
+export interface RouteCostFunding extends RouteFundingFacts {
+	pricedBy?: PricedBy | undefined;
+	reportsCallCost?: boolean | undefined;
+}
+
+/**
+ * True when USD spend ceilings (`safety.limits.sessionCostUsd`) apply to a
+ * route. Subscription-funded routes (Claude, Codex, Copilot seats, OAuth or
+ * subscription runtimes, and connections bound to recurring-fee or OAuth
+ * funding pools) and local/free routes carry no spend ceiling; only
+ * pay-per-token routes do.
+ */
+export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
+	if (isSubscriptionFundedRoute(route)) return false;
+	if (typeof route.runtime === "object" && route.runtime?.tier === "local-native") return false;
+	if (
+		route.funding !== undefined &&
+		route.funding !== null &&
+		route.funding.status !== "unknown" &&
+		route.funding.pool.local !== undefined
+	) {
+		return false;
+	}
+	if (route.definitions !== undefined && route.binding !== undefined) {
+		const pool = Object.hasOwn(route.definitions, route.binding.pool) ? route.definitions[route.binding.pool] : undefined;
+		if (pool !== undefined && pool.scheme !== "unknown" && pool.local !== undefined) return false;
+	}
+	if (route.pricedBy === "free") return false;
+	if (route.pricedBy === "none") return route.reportsCallCost === true;
+	return true;
+}
 
 export type BudgetVerdict = "under" | "at" | "over";
 
@@ -181,11 +217,13 @@ export function createRunCostCap(startUsd: number, maxUsd: number): RunCostCap {
 }
 
 /**
- * `safety.limits.sessionCostUsd: 0` means no ceiling. Every reader that
- * compares spend against the configured value goes through here so none of
- * them treats zero as a ceiling already crossed.
+ * `safety.limits.sessionCostUsd: 0` means no ceiling, and subscription-funded
+ * or local routes carry no spend ceiling. Every reader that compares spend
+ * against the configured value goes through here so none of them treats zero
+ * or a subscription seat as a ceiling already crossed.
  */
-export function sessionCeilingReached(spendUsd: number, ceilingUsd: number): boolean {
+export function sessionCeilingReached(spendUsd: number, ceilingUsd: number, route?: RouteCostFunding): boolean {
+	if (route !== undefined && !routeCarriesSpendCeiling(route)) return false;
 	return ceilingUsd > 0 && spendUsd >= ceilingUsd;
 }
 
@@ -202,7 +240,7 @@ export function runCostCeilingUsd(input: { spentUsd: number; runMaxUsd: number; 
 
 export interface BudgetState {
 	ceilingUsd: number;
-	checkCeiling(currentUsd: number): BudgetVerdict;
+	checkCeiling(currentUsd: number, route?: RouteCostFunding): BudgetVerdict;
 	raise(newCeilingUsd: number): void;
 }
 
@@ -214,8 +252,9 @@ export function createBudgetState(initialCeilingUsd: number): BudgetState {
 		get ceilingUsd() {
 			return ceiling;
 		},
-		checkCeiling(currentUsd) {
+		checkCeiling(currentUsd, route) {
 			if (ceiling === 0) return "under";
+			if (route !== undefined && !routeCarriesSpendCeiling(route)) return "under";
 			if (currentUsd > ceiling) return "over";
 			if (currentUsd === ceiling) return "at";
 			return "under";

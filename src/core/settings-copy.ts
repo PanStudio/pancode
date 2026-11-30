@@ -161,7 +161,8 @@ export const SETTINGS_DESCRIPTIONS_BY_ID = {
 	"chat.modelPicker.cycleSet": "Models the quick-switch key cycles through.",
 	"chat.modelPicker.recentLimit": "How many recently used models /model remembers.",
 	"chat.modelPicker.favorites": "Connections and models pinned in the model picker.",
-	"safety.limits.sessionCostUsd": "Per-session cost cap.",
+	"safety.limits.sessionCostUsd":
+		"Per-session cost cap for pay-per-token routes; subscription seats carry no spend ceiling.",
 	"chat.maxOutputTokens": "Output tokens requested per turn, applied to every connection.",
 	"context.toolResultMaxBytes": "Maximum bytes returned from one tool result before the full text spills to scratch.",
 	"fleet.concurrency": "Maximum number of workers running at the same time.",
@@ -529,7 +530,7 @@ export const EXTRA_HELP: Record<string, [string, string]> = {
 	],
 	"context.memory.sideShare": [
 		"Memory side share",
-		"After three automatic memory calls, a session skips more while its memory output tokens (and premium units, where the route reports them) exceed this share of its main output. Calls you ask for, such as remember, are never skipped. 0 turns the governor off.",
+		"On pay-per-token routes, after three automatic memory calls a session skips more while its memory output tokens exceed this share of its main output. Subscription seats and local routes are not governed by sideShare, and calls you ask for, such as remember, are never skipped. 0 turns the governor off.",
 	],
 	"context.memory.surfaces.history": [
 		"History mining",

@@ -16,6 +16,8 @@ import {
 	budgetRemainingText,
 	describeBudgetBlock,
 	readBudgetBlock,
+	routeCarriesSpendCeiling,
+	sessionCeilingReached,
 } from "../../src/domains/scheduling/budget.js";
 import { createSchedulingBundle } from "../../src/domains/scheduling/extension.js";
 
@@ -163,4 +165,94 @@ it("the session budget a spend leaves carries the spend's estimate, and an unpri
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: true, unpriced: false }), "~$3.75 est");
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: false, unpriced: true }), "at most $3.75");
 	strictEqual(budgetRemainingText(5, 1.25, { estimated: true, unpriced: true }), "at most ~$3.75 est");
+});
+
+it("subscription-funded routes carry no USD spend ceiling while pay-per-token routes still enforce it", async () => {
+	for (const runtime of ["anthropic-max", "claude-sdk", "claude-code", "openai-codex", "codex-cli", "copilot-sdk"]) {
+		strictEqual(routeCarriesSpendCeiling({ runtime, pricedBy: "catalog" }), false, runtime);
+		strictEqual(sessionCeilingReached(50, 5, { runtime, pricedBy: "catalog" }), false, runtime);
+	}
+	const monthlyPool = {
+		status: "declared" as const,
+		poolId: "seat",
+		pool: { scheme: "declared" as const, fee: { amount: 20, currency: "USD", period: "month" as const } },
+	};
+	strictEqual(
+		routeCarriesSpendCeiling({
+			runtime: { id: "openai-compat", tier: "protocol", auth: "api-key" },
+			funding: monthlyPool,
+		}),
+		false,
+	);
+	strictEqual(
+		routeCarriesSpendCeiling({
+			runtime: { id: "anthropic", tier: "cloud", auth: "api-key" },
+			pricedBy: "catalog",
+		}),
+		true,
+	);
+	strictEqual(
+		routeCarriesSpendCeiling({
+			runtime: { id: "openrouter", tier: "cloud", auth: "api-key" },
+			pricedBy: "none",
+			reportsCallCost: true,
+		}),
+		true,
+	);
+
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.limits.sessionCostUsd = 1;
+	settings.funding = {
+		pro: { scheme: "declared", fee: { amount: 20, currency: "USD", period: "month" } },
+	};
+	settings.connections = [
+		{ id: "codex-seat", runtime: "openai-codex", defaultModel: "gpt-6-luna" },
+		{ id: "declared-seat", runtime: "openai-compat", url: "http://127.0.0.1:4000", funding: { pool: "pro" } },
+		{ id: "api-paid", runtime: "anthropic", defaultModel: "claude-sonnet-5-5" },
+	];
+	settings.chat.connection = "codex-seat";
+	const config = { get: () => settings, onChange: () => () => {} } as unknown as ConfigContract;
+	const spent = { usd: 25, estimated: false, unpriced: false, ref: null };
+	const telemetryContract = { sessionSpend: () => spent, settledSessionSpend: async () => spent };
+	const bus = createTelemetryHub();
+	const { contract, extension } = createSchedulingBundle({
+		bus,
+		getContract: (<T>(name: string) =>
+			(name === "config" ? config : name === "telemetry" ? telemetryContract : undefined) as T | undefined) as never,
+	});
+	const mainTelemetry = {
+		sessionId: "sub-session",
+		agent: { role: "main" as const, id: "sub-session" },
+		callId: "cal_sub",
+		attemptId: "att_sub",
+	};
+	try {
+		await extension.start?.();
+		let blocked = 0;
+		// Subscription chat route admits without holding or alerting even well past sessionCostUsd.
+		await contract.admitPaidRequest?.({
+			waitForRaise: false,
+			telemetry: mainTelemetry,
+			onBlocked: () => {
+				blocked += 1;
+			},
+		});
+		strictEqual(blocked, 0);
+		strictEqual(contract.preflight({ runtime: "openai-codex", pricedBy: "catalog" }).verdict, "under");
+		strictEqual(contract.preflight({ runtime: "openai-codex", pricedBy: "catalog" }).ceilingUsd, 0);
+
+		// Declared monthly funding pool on an otherwise API-key runtime also carries no spend ceiling.
+		settings.chat.connection = "declared-seat";
+		await contract.admitPaidRequest?.({ waitForRaise: false, telemetry: mainTelemetry });
+
+		// Switching to a pay-per-token API route enforces the ceiling.
+		settings.chat.connection = "api-paid";
+		let refused: unknown;
+		await contract.admitPaidRequest?.({ waitForRaise: false, telemetry: mainTelemetry }).catch((err) => {
+			refused = err;
+		});
+		ok(refused instanceof Error && refused.message.includes("safety.limits.sessionCostUsd"));
+	} finally {
+		await extension.stop?.();
+	}
 });

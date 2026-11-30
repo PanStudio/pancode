@@ -9,6 +9,7 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
+import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetAlertPayload, ConfigChangePayload, ConfigChangeSource } from "../../core/telemetry/live-events.js";
@@ -18,7 +19,9 @@ import {
 	type BudgetSpendPricing,
 	combineBudgetPricing,
 	createBudgetState,
+	type RouteCostFunding,
 	type RunCostCap,
+	routeCarriesSpendCeiling,
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "./budget.js";
@@ -94,10 +97,37 @@ export function createSchedulingBundle(
 		return spendOf((await telemetry?.settledSessionSpend(admitting)) ?? NOTHING_SPENT);
 	}
 
-	function evaluate(): { verdict: ReturnType<typeof budget.checkCeiling>; spend: Spend } {
+	function routeFundingForConnection(
+		current: Readonly<PancodeSettings>,
+		connectionId: string | null | undefined,
+	): RouteCostFunding | undefined {
+		if (!connectionId) return undefined;
+		const connection = current.connections.find((entry) => entry.id === connectionId);
+		if (!connection) return undefined;
+		return {
+			runtime: connection.runtime,
+			definitions: current.funding,
+			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+		};
+	}
+
+	function resolveAdmissionRoute(
+		explicit: RouteCostFunding | undefined,
+		callTelemetry: TelemetryContext | undefined,
+		current: Readonly<PancodeSettings>,
+	): RouteCostFunding | undefined {
+		if (explicit !== undefined) return explicit;
+		if (callTelemetry?.agent.role === "main" || callTelemetry?.agent.role === "compaction")
+			return routeFundingForConnection(current, current.chat.connection);
+		if (callTelemetry?.agent.role === "memory")
+			return routeFundingForConnection(current, current.context.memory.connection ?? current.chat.connection);
+		return undefined;
+	}
+
+	function evaluate(route?: RouteCostFunding): { verdict: ReturnType<typeof budget.checkCeiling>; spend: Spend } {
 		syncBudget();
 		const spend = spendNow();
-		return { verdict: budget.checkCeiling(spend.usd), spend };
+		return { verdict: budget.checkCeiling(spend.usd, route), spend };
 	}
 
 	const extension: DomainExtension = {
@@ -143,15 +173,17 @@ export function createSchedulingBundle(
 			syncBudget();
 			return budget.ceilingUsd;
 		},
-		preflight: () => {
-			const { verdict, spend } = evaluate();
-			return { verdict, currentUsd: spend.usd, ceilingUsd: budget.ceilingUsd, pricing: spend.pricing };
+		preflight: (route) => {
+			const { verdict, spend } = evaluate(route);
+			const ceilingUsd = route !== undefined && !routeCarriesSpendCeiling(route) ? 0 : budget.ceilingUsd;
+			return { verdict, currentUsd: spend.usd, ceilingUsd, pricing: spend.pricing };
 		},
 		admitPaidRequest: async ({
 			waitForRaise,
 			additionalUsd: additional = 0,
 			additionalPricing,
 			getCeilingUsd,
+			route,
 			contextTokens,
 			onBlocked,
 			telemetry,
@@ -182,6 +214,12 @@ export function createSchedulingBundle(
 			};
 			for (;;) {
 				syncBudget();
+				const currentSettings = options.getSettings?.() ?? config.get();
+				const effectiveRoute = resolveAdmissionRoute(route, telemetry, currentSettings);
+				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
+					if (held) recordHold("cleared", 0);
+					return;
+				}
 				const ceilingUsd = getCeilingUsd?.() ?? budget.ceilingUsd;
 				// No ceiling compares nothing, so an uncapped session's calls pay for no flush and no seed.
 				const spent = ceilingUsd > 0 ? await settledSpend(telemetry?.attemptId) : null;
@@ -189,7 +227,7 @@ export function createSchedulingBundle(
 				// admission flushed is counted once: in the spend, not again in the projection (#434).
 				const additionalUsd = typeof additional === "function" ? additional() : additional;
 				const spend = (spent?.usd ?? 0) + additionalUsd;
-				if (!sessionCeilingReached(spend, ceilingUsd)) {
+				if (!sessionCeilingReached(spend, ceilingUsd, effectiveRoute)) {
 					if (held)
 						recordHold(ceilingUsd <= 0 ? "removed" : ceilingUsd > held.block.ceilingUsd ? "raised" : "cleared", ceilingUsd);
 					return;

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { BudgetAlertPayload } from "../../core/telemetry/live-events.js";
-import type { BudgetSpendPricing, BudgetVerdict, RunCostCap } from "./budget.js";
+import type { BudgetSpendPricing, BudgetVerdict, RouteCostFunding, RunCostCap } from "./budget.js";
 import type { FleetRegistry } from "./cluster.js";
 import type { LocalCapacity } from "./local-capacity.js";
 
@@ -23,7 +23,7 @@ export interface SchedulingContract {
 	 * Dispatch records this session budget without denying reservations
 	 * from the verdict; callers gate paid requests through admitPaidRequest.
 	 */
-	preflight(): BudgetPreflight;
+	preflight(route?: RouteCostFunding): BudgetPreflight;
 	/** Park an interactive paid request until the operator raises the ceiling, or reject a headless one. */
 	admitPaidRequest?(options: {
 		waitForRaise: boolean;
@@ -35,6 +35,8 @@ export interface SchedulingContract {
 		/** How `additionalUsd` was priced, so a stop that counts it marks it (#434 §6.3). */
 		additionalPricing?: BudgetSpendPricing;
 		getCeilingUsd?: () => number;
+		/** Route funding metadata; subscription-funded and local routes carry no spend ceiling. */
+		route?: RouteCostFunding;
 		/** Estimated input tokens the parked request sends, so a ceiling stop shows what each call costs (#423). */
 		contextTokens?: number;
 		/** Record the first block before either waiting or rejecting (#424). */

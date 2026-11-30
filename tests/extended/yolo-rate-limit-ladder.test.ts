@@ -3,7 +3,15 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { setImmediate as nextLoop } from "node:timers/promises";
-import { DEFAULT_RETRY_SETTINGS, RATE_LIMIT_WAIT_BUDGET_MS } from "../../src/domains/session/retry.js";
+import {
+	classifyRecoveryFailure,
+	DEFAULT_RETRY_SETTINGS,
+	isRateLimitErrorMessage,
+	isRetryableErrorMessage,
+	RATE_LIMIT_WAIT_BUDGET_MS,
+	retryWaitCause,
+	statedRetryWaitMs,
+} from "../../src/domains/session/retry.js";
 import type { RetryStatusPayload, TurnRecoveryDeps } from "../../src/session-control/turn-recovery.js";
 import { createTurnRecovery } from "../../src/session-control/turn-recovery.js";
 import { type AgentRuntime, createTurnState } from "../../src/session-control/turn-state.js";
@@ -120,15 +128,47 @@ describe("rate limit ladder at yolo (#445)", () => {
 		strictEqual(continues, 3);
 	});
 
-	it("keeps quota terminal at yolo", async (c) => {
+	it("keeps pay-per-token quota terminal at yolo", async (c) => {
 		const { continues, delays, state } = await run(c, {
 			yolo: true,
+			runtimeId: "openai",
 			errorMessage: "429 insufficient_quota: You exceeded your current quota",
 			failingContinues: 1000,
 		});
 		strictEqual(continues, 0);
 		deepStrictEqual(delays, []);
 		strictEqual(state.continuation.stop, null);
+	});
+
+	it("backs off and pauses cleanly on subscription runtime quota and rate-limit signals", async (c) => {
+		for (const runtimeId of ["anthropic-max", "openai-codex", "copilot-sdk", "claude-sdk"]) {
+			const quotaMsg = "Usage limit reached. Resets in 90s.";
+			const classified = classifyRecoveryFailure({ runtimeId, message: quotaMsg, status: 429 });
+			strictEqual(classified.kind, "transient-provider", runtimeId);
+			strictEqual(retryWaitCause(classified), "rate-limit", runtimeId);
+			strictEqual(isRetryableErrorMessage(quotaMsg, runtimeId), true, runtimeId);
+			strictEqual(isRateLimitErrorMessage(quotaMsg, runtimeId), true, runtimeId);
+			strictEqual(statedRetryWaitMs(null, quotaMsg, runtimeId), 90_000, runtimeId);
+		}
+		const now = Date.parse("2026-11-30T12:00:00.000Z");
+		strictEqual(
+			statedRetryWaitMs(
+				{ api: "openai-codex-responses" },
+				"You exceeded your current quota; resets at 2026-11-30T12:02:00.000Z",
+				undefined,
+				now,
+			),
+			120_000,
+		);
+		const paused = await run(c, {
+			yolo: false,
+			runtimeId: "anthropic-max",
+			errorMessage: "429 insufficient_quota: You exceeded your current quota",
+			failingContinues: 1,
+		});
+		deepStrictEqual(paused.delays, [2000, 4000]);
+		strictEqual(paused.continues, 2);
+		strictEqual(paused.phases.at(-1), "recovered");
 	});
 
 	it("waits out a litellm rate limit only at yolo", async (c) => {
