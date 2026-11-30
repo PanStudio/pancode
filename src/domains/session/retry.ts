@@ -31,6 +31,7 @@
 import { performance } from "node:perf_hooks";
 import { isCopilotRefusal } from "../../core/copilot-refusal.js";
 import type { RetrySettings } from "../../core/defaults.js";
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { isLiteLLMConnectionFailure } from "../../core/model-router-routing.js";
 import { isProviderAuthRejection } from "../../core/provider-auth-error.js";
 import { isProviderQuotaExhausted } from "../../core/quota-exhaustion.js";
@@ -48,16 +49,9 @@ export type { RetrySettings } from "../../core/defaults.js";
 
 /**
  * User-facing retry configuration lives in core defaults so settings and the
- * session retry helper share one structural type.
+ * session retry helper share one source of truth.
  */
-export const DEFAULT_RETRY_SETTINGS: RetrySettings = {
-	enabled: true,
-	maxRetries: 3,
-	baseDelayMs: 2000,
-	maxDelayMs: 60000,
-	streamStallMs: 180000,
-	firstTokenStallMs: 600000,
-};
+export const DEFAULT_RETRY_SETTINGS: RetrySettings = { ...DEFAULT_SETTINGS.chat.retry };
 
 /** First tokens a hosted route must have shown in this process before its first-token limit adapts to them. */
 const ADAPTIVE_FIRST_TOKEN_MIN_SAMPLES = 5;

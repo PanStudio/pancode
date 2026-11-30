@@ -14,7 +14,6 @@ import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
 import type { TurnControlSettings } from "../lib/turn-control/index.js";
 import type { FundingDefinitions } from "./funding-config.js";
-import { GUARDRAIL_DEFAULTS } from "./guardrails.js";
 import type { ModelTier } from "./model-tier.js";
 import type {
 	EgressMode,
@@ -1105,7 +1104,7 @@ export const DEFAULT_SETTINGS = {
 			runTimeoutMs: 1800000,
 			internalRunTimeoutMs: 2700000,
 		},
-		history: { maxRuns: GUARDRAIL_DEFAULTS.maxDispatchRuns, journal: true },
+		history: { maxRuns: 1000, journal: true },
 	} as FleetSettings,
 	context: {
 		toolResultMaxBytes: 65536,
@@ -1155,9 +1154,9 @@ export const DEFAULT_SETTINGS = {
 		autonomy: "default" as AutonomyLevel,
 		limits: {
 			sessionCostUsd: 5,
-			chatToolCallsPerTurn: GUARDRAIL_DEFAULTS.turnToolCallBudget,
-			readBytesPerCall: GUARDRAIL_DEFAULTS.readMaxBytes,
-			observationBytesPerTurn: GUARDRAIL_DEFAULTS.observationTurnBudgetBytes,
+			chatToolCallsPerTurn: 60,
+			readBytesPerCall: 50 * 1024,
+			observationBytesPerTurn: 192 * 1024,
 			templateToolCallsPerTurnMax: null as number | null,
 			templateObservationBytesPerTurnMax: null as number | null,
 			workerResponseTimeoutMs: 600_000,

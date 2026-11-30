@@ -11,6 +11,8 @@
  * settings.yaml themselves.
  */
 
+import { DEFAULT_SETTINGS } from "./defaults.js";
+
 interface GuardrailValues {
 	/**
 	 * Orchestrator per-turn soft tool-call budget. Crossing it blocks every
@@ -65,17 +67,6 @@ type NumericGuardrail = {
 }[keyof GuardrailValues];
 type TemplateCeilingGuardrail = "templateTurnToolCallCeiling" | "templateObservationTurnCeilingBytes";
 
-export const GUARDRAIL_DEFAULTS: GuardrailValues = {
-	turnToolCallBudget: 60,
-	workerToolCallCap: 150,
-	maxDispatchRuns: 1000,
-	readMaxBytes: 50 * 1024,
-	observationTurnBudgetBytes: 192 * 1024,
-	internalDispatchTimeoutMs: 15 * 60 * 1000,
-	templateTurnToolCallCeiling: null,
-	templateObservationTurnCeilingBytes: null,
-};
-
 /** Project canonical v2 settings leaves onto the process-local guardrail registry. */
 export function guardrailValuesFromSettings(settings: {
 	safety: {
@@ -103,6 +94,8 @@ export function guardrailValuesFromSettings(settings: {
 		templateObservationTurnCeilingBytes: settings.safety.limits.templateObservationBytesPerTurnMax ?? null,
 	};
 }
+
+export const GUARDRAIL_DEFAULTS: GuardrailValues = guardrailValuesFromSettings(DEFAULT_SETTINGS);
 
 /**
  * One turn limit under a prompt template's budget: the smaller of the
