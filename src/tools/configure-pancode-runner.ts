@@ -42,6 +42,22 @@ import type { ToolResult, ToolSpec } from "./tool-spec.js";
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
+const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {
+	"chat.connection": "chat.model",
+	"fleet.default.connection": "fleet.default.model",
+	"context.memory.connection": "context.memory.model",
+};
+
+function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {
+	const explicit = new Set(changes.map(changePath));
+	const models: string[] = [];
+	for (const change of changes) {
+		if (change.kind !== "control") continue;
+		const modelPath = COUPLED_MODEL_BY_CONNECTION[change.path];
+		if (modelPath !== undefined && !explicit.has(modelPath)) models.push(modelPath);
+	}
+	return models;
+}
 
 function eligiblePath(path: string): boolean {
 	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
@@ -147,29 +163,34 @@ function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState,
 					.join("; ")}`,
 			};
 		}
-		const beforeKey = snapshotKey(saved, builtChanges);
-		const afterKey = snapshotKey(candidate, builtChanges);
-		const paths = builtChanges.map(changePath);
-		if (beforeKey === afterKey) {
+		const effectiveChanges = builtChanges.filter((change) => {
+			if (!settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change))) return true;
+			const coupled = change.kind === "control" ? COUPLED_MODEL_BY_CONNECTION[change.path] : undefined;
+			return coupled !== undefined && !settingsValuesEqual(getAtPath(saved, coupled), getAtPath(candidate, coupled));
+		});
+		if (effectiveChanges.length === 0) {
+			const paths = builtChanges.map(changePath);
 			const label = paths.length === 1 ? (paths[0] ?? "setting") : "the requested settings";
 			return {
 				kind: "ok",
 				output: `${label} already ${paths.length === 1 ? "has" : "have"} the requested value${paths.length === 1 ? "" : "s"}; nothing to apply.`,
 			};
 		}
-		const summaryLines = buildSummaryLines(saved, candidate, builtChanges);
+		const beforeKey = snapshotKey(saved, effectiveChanges);
+		const paths = effectiveChanges.map(changePath);
+		const summaryLines = buildSummaryLines(saved, candidate, effectiveChanges);
 		const preview = parsed.batch
-			? buildBatchUnifiedDiff(saved, candidate, builtChanges)
+			? buildBatchUnifiedDiff(saved, candidate, effectiveChanges)
 			: boundedSettingPreview(summaryLines);
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
 			return {
 				kind: "ok",
-				output: `Proposed saved settings change (not applied: ${blocked}):\n${preview}\n\n${operatorSteps(builtChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
+				output: `Proposed saved settings change (not applied: ${blocked}):\n${preview}\n\n${operatorSteps(effectiveChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
 			};
 		}
-		const { beforeSnapshot, absentBefore } = captureBeforeSnapshot(saved, candidate, builtChanges);
+		const { beforeSnapshot, absentBefore } = captureBeforeSnapshot(saved, candidate, effectiveChanges);
 		const label =
 			paths.length === 1
 				? (paths[0] as string)
@@ -178,7 +199,7 @@ function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState,
 			id: randomUUID(),
 			path: label,
 			paths,
-			changes: builtChanges,
+			changes: effectiveChanges,
 			beforeKey,
 			beforeSnapshot,
 			absentBefore,
@@ -421,8 +442,8 @@ function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeCh
 
 function snapshotKey(settings: Readonly<PancodeSettings>, changes: ReadonlyArray<ConfigurePancodeChange>): string {
 	const values: Array<[string, unknown]> = changes.map((change) => [changePath(change), valueAt(settings, change)]);
-	if (changes.some((change) => change.kind === "control" && change.path === "chat.connection")) {
-		values.push(["chat.model", settings.chat.model]);
+	for (const modelPath of coupledModelPaths(changes)) {
+		values.push([modelPath, getAtPath(settings, modelPath)]);
 	}
 	return JSON.stringify(values);
 }
@@ -538,18 +559,13 @@ function captureBeforeSnapshot(
 ): { beforeSnapshot: Record<string, unknown>; absentBefore: string[] } {
 	const beforeSnapshot: Record<string, unknown> = {};
 	const absentBefore: string[] = [];
-	const explicitPaths = new Set(changes.map(changePath));
 	for (const change of changes) {
 		if (change.kind === "control") {
 			const before = getAtPath(saved, change.path);
-			if (before === undefined) absentBefore.push(change.path);
-			else beforeSnapshot[change.path] = structuredClone(before);
-			if (
-				change.path === "chat.connection" &&
-				saved.chat.model !== candidate.chat.model &&
-				!explicitPaths.has("chat.model")
-			) {
-				beforeSnapshot["chat.model"] = saved.chat.model;
+			const after = getAtPath(candidate, change.path);
+			if (!settingsValuesEqual(before, after)) {
+				if (before === undefined) absentBefore.push(change.path);
+				else beforeSnapshot[change.path] = structuredClone(before);
 			}
 			continue;
 		}
@@ -564,7 +580,7 @@ function captureBeforeSnapshot(
 			if (!CONNECTION_FIELDS.has(key)) continue;
 			if (key === "auth") {
 				if (existing.auth === undefined) {
-					absentBefore.push(`${connKey}.auth`);
+					if (change.connection.auth !== undefined) absentBefore.push(`${connKey}.auth`);
 				} else {
 					const authBefore: Record<string, unknown> = {};
 					for (const authKey of CONNECTION_AUTH_FIELDS) {
@@ -579,10 +595,17 @@ function captureBeforeSnapshot(
 				continue;
 			}
 			const prevVal = (existing as unknown as Record<string, unknown>)[key];
+			const nextVal = (change.connection as unknown as Record<string, unknown>)[key];
+			if (settingsValuesEqual(prevVal, nextVal)) continue;
 			if (prevVal === undefined) absentBefore.push(`${connKey}.${key}`);
 			else savedFields[key] = structuredClone(prevVal);
 		}
 		if (Object.keys(savedFields).length > 0) beforeSnapshot[connKey] = savedFields;
+	}
+	for (const modelPath of coupledModelPaths(changes)) {
+		const before = getAtPath(saved, modelPath);
+		const after = getAtPath(candidate, modelPath);
+		if (!settingsValuesEqual(before, after)) beforeSnapshot[modelPath] = structuredClone(before);
 	}
 	return { beforeSnapshot, absentBefore };
 }
@@ -693,17 +716,14 @@ function buildSummaryLines(
 	changes: ReadonlyArray<ConfigurePancodeChange>,
 ): string[] {
 	const lines: string[] = [];
-	const explicitPaths = new Set(changes.map(changePath));
 	for (const change of changes) {
-		const path = changePath(change);
-		lines.push(...changedSettingLines(path, valueAt(saved, change), valueAt(candidate, change)));
-		if (
-			change.kind === "control" &&
-			change.path === "chat.connection" &&
-			saved.chat.model !== candidate.chat.model &&
-			!explicitPaths.has("chat.model")
-		) {
-			lines.push(`chat.model: ${formatControlValue(saved.chat.model)} → ${formatControlValue(candidate.chat.model)}`);
+		lines.push(...changedSettingLines(changePath(change), valueAt(saved, change), valueAt(candidate, change)));
+	}
+	for (const modelPath of coupledModelPaths(changes)) {
+		const before = getAtPath(saved, modelPath);
+		const after = getAtPath(candidate, modelPath);
+		if (!settingsValuesEqual(before, after)) {
+			lines.push(`${modelPath}: ${formatControlValue(before)} → ${formatControlValue(after)}`);
 		}
 	}
 	return lines;
@@ -775,7 +795,6 @@ function buildBatchUnifiedDiff(
 ): string {
 	const beforeDoc: Record<string, unknown> = {};
 	const afterDoc: Record<string, unknown> = {};
-	const explicitPaths = new Set(changes.map(changePath));
 	for (const change of changes) {
 		if (change.kind === "connection") {
 			const prev = saved.connections.find((c) => c.id === change.id);
@@ -794,13 +813,15 @@ function buildBatchUnifiedDiff(
 			beforeDoc,
 			afterDoc,
 		);
-		if (
-			change.path === "chat.connection" &&
-			saved.chat.model !== candidate.chat.model &&
-			!explicitPaths.has("chat.model")
-		) {
-			addChangedLeavesToDiffDocs("chat.model", saved.chat.model, candidate.chat.model, beforeDoc, afterDoc);
-		}
+	}
+	for (const modelPath of coupledModelPaths(changes)) {
+		addChangedLeavesToDiffDocs(
+			modelPath,
+			getAtPath(saved, modelPath),
+			getAtPath(candidate, modelPath),
+			beforeDoc,
+			afterDoc,
+		);
 	}
 	const beforeYaml = Object.keys(beforeDoc).length > 0 ? renderYamlPreservingLayout(null, beforeDoc) : "";
 	const afterYaml = Object.keys(afterDoc).length > 0 ? renderYamlPreservingLayout(null, afterDoc) : "";

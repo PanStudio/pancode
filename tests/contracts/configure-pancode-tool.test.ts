@@ -542,7 +542,8 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	);
 	strictEqual(readSettings().chat.thinkingLevel, "high");
 
-	// Change 2: batch updating existing connection, adding a new connection, judge route and compaction fields.
+	// Change 2: batch updating existing connection, adding a new connection, judge route, memory connection
+	// (which couples context.memory.model), compaction fields, and a no-op setting (chat.prewarm=false).
 	const p2 = await registry.invoke({
 		tool: ToolNames.ConfigurePancode,
 		args: {
@@ -558,8 +559,10 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 				},
 				{ path: "safety.judge.connection", value: "extra" },
 				{ path: "safety.judge.model", value: "m2" },
+				{ path: "context.memory.connection", value: "extra" },
 				{ path: "context.compaction.threshold", value: "0.65" },
 				{ path: "context.compaction.model", value: "extra/m2" },
+				{ path: "chat.prewarm", value: "false" },
 			],
 		},
 	});
@@ -568,11 +571,20 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	);
 	strictEqual(readSettings().connections.length, 2);
 	strictEqual(readSettings().safety.judge.connection, "extra");
+	strictEqual(readSettings().context.memory.connection, "extra");
+	strictEqual(readSettings().context.memory.model, "m2");
 	strictEqual(readSettings().context.compaction.model, "extra/m2");
 
-	// Verify logged before snapshot omits untouched operator fields such as pricing.
+	// Verify logged before snapshot omits untouched operator fields and no-op batch items.
 	const logText = readFileSync(join(pancodeStateDir(), "settings-changes.jsonl"), "utf8");
 	ok(!logText.includes('"pricing"'), "settings-changes.jsonl must not copy untouched operator fields");
+	ok(!logText.includes('"chat.prewarm"'), "no-op batch items must not enter before snapshot");
+
+	// Operator flips chat.prewarm after Change 2; rolling back Change 2 must preserve it.
+	updateSettings((settings) => {
+		settings.chat.prewarm = true;
+		return settings;
+	});
 
 	// Canceled rollback restores nothing.
 	cancelNext = true;
@@ -581,7 +593,7 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(readSettings().connections.length, 2);
 	strictEqual(readSettings().safety.judge.connection, "extra");
 
-	// Approved rollback restores Change 2 atomically and preserves operator-only pricing on gw.
+	// Approved rollback restores Change 2 atomically, including coupled context.memory.model, without clobbering chat.prewarm.
 	const rolledBack2 = await approveLatest(
 		registry.invoke({ tool: ToolNames.ConfigurePancode, args: { action: "rollback" } }),
 	);
@@ -594,9 +606,16 @@ test("configure_pancode rollback requires approval, restores before snapshots at
 	strictEqual(afterRb2.connections[0]?.pricing, "free");
 	strictEqual(afterRb2.safety.judge.connection, null);
 	strictEqual(afterRb2.safety.judge.model, null);
+	strictEqual(afterRb2.context.memory.connection, null);
+	strictEqual(afterRb2.context.memory.model, null);
 	strictEqual(afterRb2.context.compaction.threshold, 0.8);
 	strictEqual(afterRb2.context.compaction.model, undefined);
 	strictEqual(afterRb2.chat.thinkingLevel, "high");
+	strictEqual(afterRb2.chat.prewarm, true);
+	updateSettings((settings) => {
+		settings.chat.prewarm = false;
+		return settings;
+	});
 
 	// Second bare rollback walks back to Change 1.
 	const rolledBack1 = await approveLatest(
