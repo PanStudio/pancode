@@ -24,13 +24,14 @@ export type ModelClass = (typeof MODEL_CLASSES)[number];
  */
 export type ModelAccessKind = "included" | "usage-credits" | "admin-opt-in";
 
-export interface SubscriptionModelEntry {
+export interface ClassifiedModel {
 	readonly id: string;
 	readonly family: ModelFamily;
-	/** One or more role classes this model satisfies natively (for example, Gemini 4 Neon serves both opus-class and sonnet-class). */
 	readonly classes: readonly [ModelClass, ...ModelClass[]];
-	/** Relative preference within the same family and class; higher wins. */
 	readonly rank: number;
+}
+
+export interface SubscriptionModelEntry extends ClassifiedModel {
 	readonly access: ModelAccessKind;
 }
 
@@ -61,484 +62,6 @@ export interface VendorSubscriptionIndex {
 	readonly tiers: Readonly<Record<string, SubscriptionTierSpec>>;
 }
 
-function modelEntry(
-	id: string,
-	family: ModelFamily,
-	classes: readonly [ModelClass, ...ModelClass[]],
-	rank: number,
-	access: ModelAccessKind = "included",
-): SubscriptionModelEntry {
-	return { id, family, classes, rank, access };
-}
-
-function withAccess(
-	entries: ReadonlyArray<SubscriptionModelEntry>,
-	access: ModelAccessKind,
-): ReadonlyArray<SubscriptionModelEntry> {
-	return entries.map((entry) => ({ ...entry, access }));
-}
-
-// Claude subscription models verified 2026-11-30 against:
-//   https://claude.com/pricing
-//   https://platform.claude.com/docs/en/models/overview
-//   https://code.claude.com/docs/en/model-config
-//   https://support.claude.com/en/articles/11940350-claude-code-model-configuration
-//   https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan
-// Claude Pro and Team Standard include Opus, Sonnet, and Haiku in plan limits; Fable models run on
-// pay-as-you-go usage credits there. Max 5x, Max 20x (branded Ultra on claude.com/pricing), and Team
-// Premium include Fable up to 50% of weekly limits. Enterprise bills at API rates and leaves Fable 5.2
-// off by default until an administrator enables it.
-const CLAUDE_FABLE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-fable-5-2", "anthropic", ["fable-class"], 5002),
-	modelEntry("claude-fable-5-1", "anthropic", ["fable-class"], 5001),
-	modelEntry("claude-fable-5", "anthropic", ["fable-class"], 5000),
-];
-
-const CLAUDE_CORE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-opus-5-5", "anthropic", ["opus-class"], 5005),
-	modelEntry("claude-opus-5", "anthropic", ["opus-class"], 5000),
-	modelEntry("claude-opus-4-8", "anthropic", ["opus-class"], 4008),
-	modelEntry("claude-opus-4-7", "anthropic", ["opus-class"], 4007),
-	modelEntry("claude-opus-4-6", "anthropic", ["opus-class"], 4006),
-	modelEntry("claude-opus-4-5", "anthropic", ["opus-class"], 4005),
-	modelEntry("claude-sonnet-5-5", "anthropic", ["sonnet-class"], 5005),
-	modelEntry("claude-sonnet-5", "anthropic", ["sonnet-class"], 5000),
-	modelEntry("claude-sonnet-4-6", "anthropic", ["sonnet-class"], 4006),
-	modelEntry("claude-sonnet-4-5", "anthropic", ["sonnet-class"], 4005),
-	modelEntry("claude-haiku-5-5", "anthropic", ["haiku-class"], 5005),
-	modelEntry("claude-haiku-4-5", "anthropic", ["haiku-class"], 4005),
-];
-
-// ChatGPT and Codex subscription models verified 2026-11-30 against:
-//   https://learn.chatgpt.com/docs/pricing
-//   https://learn.chatgpt.com/docs/models
-//   https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex
-//   https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits
-//   https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits
-// GPT-5.5 retired from ChatGPT Codex sign-ins on 2026-10-14; GPT-5.4 and GPT-5.4-mini retired on
-// 2026-08-31. Enterprise leaves GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra off until admin opt-in.
-const CODEX_ADMIN_GATED_ENTERPRISE: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("gpt-6.2-astra", "openai", ["fable-class"], 6002),
-	modelEntry("gpt-6-astra", "openai", ["fable-class"], 6000),
-	modelEntry("gpt-6.2-sol", "openai", ["opus-class"], 6002),
-];
-
-const CODEX_BASELINE_PAID_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("gpt-6.1-sol", "openai", ["opus-class"], 6001),
-	modelEntry("gpt-6-sol", "openai", ["opus-class"], 6000),
-	modelEntry("gpt-5.6-sol", "openai", ["opus-class"], 5006),
-	modelEntry("gpt-6.1-terra", "openai", ["sonnet-class"], 6001),
-	modelEntry("gpt-5.6-terra", "openai", ["sonnet-class"], 5006),
-	modelEntry("gpt-6-luna", "openai", ["haiku-class"], 6000),
-	modelEntry("gpt-5.6-luna", "openai", ["haiku-class"], 5006),
-];
-
-const CODEX_FULL_PAID_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	...CODEX_ADMIN_GATED_ENTERPRISE,
-	...CODEX_BASELINE_PAID_MODELS,
-];
-
-// GitHub Copilot subscription models verified 2026-11-30 against:
-//   https://docs.github.com/en/copilot/get-started/plans
-//   https://docs.github.com/en/copilot/reference/ai-models/supported-models
-//   https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model
-// Copilot Free offers auto model selection only. Copilot Pro omits Opus, Fable, Sol, Astra, Neon,
-// and Carbon. Business and Enterprise require administrator opt-in for Claude Fable models because
-// Fable operates outside standard zero data retention unless separately approved.
-const COPILOT_PRO_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-sonnet-5.5", "anthropic", ["sonnet-class"], 5005),
-	modelEntry("claude-sonnet-5", "anthropic", ["sonnet-class"], 5000),
-	modelEntry("claude-sonnet-4.6", "anthropic", ["sonnet-class"], 4006),
-	modelEntry("claude-haiku-5.5", "anthropic", ["haiku-class"], 5005),
-	modelEntry("claude-haiku-4.5", "anthropic", ["haiku-class"], 4005),
-	modelEntry("gpt-6.1-terra", "openai", ["sonnet-class"], 6001),
-	modelEntry("gpt-5.3-codex", "openai", ["sonnet-class"], 5003),
-	modelEntry("gpt-6-luna", "openai", ["haiku-class"], 6000),
-	modelEntry("gpt-5.6-luna", "openai", ["haiku-class"], 5006),
-	modelEntry("gemini-4-hydrogen", "google", ["haiku-class"], 4000),
-	modelEntry("gemini-3.8-flash", "google", ["haiku-class"], 3008),
-];
-
-const COPILOT_FABLE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-fable-5.2", "anthropic", ["fable-class"], 5002),
-	modelEntry("claude-fable-5.1", "anthropic", ["fable-class"], 5001),
-	modelEntry("claude-fable-5", "anthropic", ["fable-class"], 5000),
-];
-
-const COPILOT_FRONTIER_NON_FABLE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-opus-5.5", "anthropic", ["opus-class"], 5005),
-	modelEntry("claude-sonnet-5.5", "anthropic", ["sonnet-class"], 5005),
-	modelEntry("claude-sonnet-5", "anthropic", ["sonnet-class"], 5000),
-	modelEntry("claude-haiku-5.5", "anthropic", ["haiku-class"], 5005),
-	modelEntry("claude-haiku-4.5", "anthropic", ["haiku-class"], 4005),
-	modelEntry("gpt-6.2-astra", "openai", ["fable-class"], 6002),
-	modelEntry("gpt-6-astra", "openai", ["fable-class"], 6000),
-	modelEntry("gpt-6.2-sol", "openai", ["opus-class"], 6002),
-	modelEntry("gpt-6.1-sol", "openai", ["opus-class"], 6001),
-	modelEntry("gpt-6-sol", "openai", ["opus-class"], 6000),
-	modelEntry("gpt-5.6-sol", "openai", ["opus-class"], 5006),
-	modelEntry("gpt-6.1-terra", "openai", ["sonnet-class"], 6001),
-	modelEntry("gpt-5.3-codex", "openai", ["sonnet-class"], 5003),
-	modelEntry("gpt-6-luna", "openai", ["haiku-class"], 6000),
-	modelEntry("gpt-5.6-luna", "openai", ["haiku-class"], 5006),
-	modelEntry("gemini-4-carbon", "google", ["fable-class"], 4000),
-	modelEntry("gemini-4-neon", "google", ["opus-class", "sonnet-class"], 4000),
-	modelEntry("gemini-4-hydrogen", "google", ["haiku-class"], 4000),
-	modelEntry("gemini-3.8-flash", "google", ["haiku-class"], 3008),
-];
-
-const COPILOT_PRO_PLUS_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	...COPILOT_FABLE_MODELS,
-	modelEntry("claude-opus-4.8", "anthropic", ["opus-class"], 4008),
-	modelEntry("claude-sonnet-4.6", "anthropic", ["sonnet-class"], 4006),
-	...COPILOT_FRONTIER_NON_FABLE_MODELS,
-];
-
-const COPILOT_ORG_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	...withAccess(COPILOT_FABLE_MODELS, "admin-opt-in"),
-	...COPILOT_FRONTIER_NON_FABLE_MODELS,
-];
-
-// Google Antigravity subscription models verified 2026-11-30 against:
-//   https://antigravity.google/docs/plans
-//   https://antigravity.google/docs/models
-//   https://antigravity.google/docs/enterprise
-//   https://antigravity.google/docs/cli/reference
-// Gemini 4 Argon, Gemini 3.8 Flash, Claude 4.6, and GPT-OSS-120b leave Antigravity on 2026-11-30.
-// Antigravity third-party harness access is expected to open on 2026-12-02, so PanCode keeps it
-// restricted to existing ACP peer delegation (`agy acp`) and assigns it no Panos or fleet role.
-const ANTIGRAVITY_FREE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("gemini-4-hydrogen", "google", ["haiku-class"], 4000),
-];
-
-const ANTIGRAVITY_PAID_GEMINI_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("gemini-4-carbon", "google", ["fable-class"], 4000),
-	modelEntry("gemini-4-neon", "google", ["opus-class", "sonnet-class"], 4000),
-	modelEntry("gemini-4-hydrogen", "google", ["haiku-class"], 4000),
-];
-
-const ANTIGRAVITY_PARTNER_CLAUDE_MODELS: ReadonlyArray<SubscriptionModelEntry> = [
-	modelEntry("claude-opus-5-5", "anthropic", ["opus-class"], 5005),
-	modelEntry("claude-sonnet-5-5", "anthropic", ["sonnet-class"], 5005),
-];
-
-export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, VendorSubscriptionIndex>> = {
-	claude: {
-		vendor: "claude",
-		displayName: "Claude (Anthropic)",
-		defaultFamily: "anthropic",
-		multiFamily: false,
-		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
-		cliModelDiscovery: {
-			binary: "claude",
-			nonInteractiveCommand: null,
-			protocol: "@anthropic-ai/claude-agent-sdk query().supportedModels() or ACP session/new",
-			notes:
-				"The claude CLI has no standalone list-models subcommand; initialization-only SDK query().supportedModels() lists account models without an inference turn.",
-		},
-		sources: [
-			"https://claude.com/pricing",
-			"https://platform.claude.com/docs/en/models/overview",
-			"https://code.claude.com/docs/en/model-config",
-			"https://support.claude.com/en/articles/11940350-claude-code-model-configuration",
-			"https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan",
-		],
-		tiers: {
-			pro: {
-				tier: "pro",
-				label: "Claude Pro",
-				models: [...withAccess(CLAUDE_FABLE_MODELS, "usage-credits"), ...CLAUDE_CORE_MODELS],
-				notes: "Opus, Sonnet, and Haiku are included in plan limits; Fable models bill pay-as-you-go usage credits.",
-			},
-			"max-5x": {
-				tier: "max-5x",
-				label: "Claude Max (5x)",
-				models: [...CLAUDE_FABLE_MODELS, ...CLAUDE_CORE_MODELS],
-				notes: "Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
-			},
-			"max-20x": {
-				tier: "max-20x",
-				label: "Claude Max (20x / Ultra)",
-				models: [...CLAUDE_FABLE_MODELS, ...CLAUDE_CORE_MODELS],
-				notes:
-					"Branded Ultra on claude.com/pricing (?plan=max_20x); includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
-			},
-			"team-standard": {
-				tier: "team-standard",
-				label: "Claude Team (Standard seat)",
-				models: [...withAccess(CLAUDE_FABLE_MODELS, "usage-credits"), ...CLAUDE_CORE_MODELS],
-				notes:
-					"Opus, Sonnet, and Haiku are included; Fable runs on usage credits and organization owners control enabled models.",
-			},
-			"team-premium": {
-				tier: "team-premium",
-				label: "Claude Team (Premium seat)",
-				models: [...CLAUDE_FABLE_MODELS, ...CLAUDE_CORE_MODELS],
-				notes: "Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku subject to organization controls.",
-			},
-			enterprise: {
-				tier: "enterprise",
-				label: "Claude Enterprise",
-				models: [...withAccess(CLAUDE_FABLE_MODELS, "admin-opt-in"), ...CLAUDE_CORE_MODELS],
-				notes: "Usage bills at API rates or contract credits; Fable 5.2 stays off until an administrator enables it.",
-			},
-		},
-	},
-	codex: {
-		vendor: "codex",
-		displayName: "ChatGPT and Codex (OpenAI)",
-		defaultFamily: "openai",
-		multiFamily: false,
-		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
-		cliModelDiscovery: {
-			binary: "codex",
-			nonInteractiveCommand: null,
-			protocol: "codex app-server --listen stdio:// JSON-RPC model/list (or ACP session/new via codex-acp)",
-			notes:
-				"The codex CLI has no standalone list-models subcommand; codex app-server exposes model/list (note OpenAI docs caution that some provider configs return a bundled catalog rather than an entitlement check).",
-		},
-		sources: [
-			"https://learn.chatgpt.com/docs/pricing",
-			"https://learn.chatgpt.com/docs/models",
-			"https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex",
-			"https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits",
-			"https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits",
-			"https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server",
-		],
-		tiers: {
-			free: {
-				tier: "free",
-				label: "ChatGPT Free",
-				models: [modelEntry("gpt-6-luna", "openai", ["haiku-class"], 6000)],
-				notes: "GPT-6 Luna only (subject to rollout).",
-			},
-			plus: {
-				tier: "plus",
-				label: "ChatGPT Plus",
-				models: CODEX_FULL_PAID_MODELS,
-				notes: "Includes GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, and limited GPT-6.2/6 Astra allowance.",
-			},
-			pro: {
-				tier: "pro",
-				label: "ChatGPT Pro",
-				models: CODEX_FULL_PAID_MODELS,
-				notes: "Includes full Codex model lineup ($100, $200, and $500 tiers differ in allowance and Ultrafast speed).",
-			},
-			business: {
-				tier: "business",
-				label: "ChatGPT Business",
-				models: CODEX_FULL_PAID_MODELS,
-				notes:
-					"Includes GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, and GPT-6 Luna subject to workspace settings.",
-			},
-			enterprise: {
-				tier: "enterprise",
-				label: "ChatGPT Enterprise",
-				models: [...withAccess(CODEX_ADMIN_GATED_ENTERPRISE, "admin-opt-in"), ...CODEX_BASELINE_PAID_MODELS],
-				notes:
-					"GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra are off by default until a workspace administrator enables them.",
-			},
-		},
-	},
-	copilot: {
-		vendor: "copilot",
-		displayName: "GitHub Copilot",
-		defaultFamily: "anthropic",
-		multiFamily: true,
-		eligibility: "panos-and-fleet",
-		eligibilityNote: "Eligible for Panos chat and fleet worker profiles through the official Copilot SDK.",
-		cliModelDiscovery: {
-			binary: "copilot",
-			nonInteractiveCommand: null,
-			protocol: "@github/copilot-sdk client.listModels() (models.list RPC) or copilot --acp session/new",
-			notes:
-				"The copilot CLI has no standalone list-models subcommand; the official Copilot SDK client.listModels() queries enabled account models through the user's copilot login without PanCode reading tokens.",
-		},
-		sources: [
-			"https://docs.github.com/en/copilot/get-started/plans",
-			"https://docs.github.com/en/copilot/reference/ai-models/supported-models",
-			"https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model",
-		],
-		tiers: {
-			free: {
-				tier: "free",
-				label: "Copilot Free",
-				models: [],
-				notes: "Auto model selection only; no fixed per-role model can be pinned on this tier.",
-			},
-			pro: {
-				tier: "pro",
-				label: "Copilot Pro",
-				models: COPILOT_PRO_MODELS,
-				notes:
-					"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, and Carbon.",
-			},
-			"pro-plus": {
-				tier: "pro-plus",
-				label: "Copilot Pro+",
-				models: COPILOT_PRO_PLUS_MODELS,
-				notes:
-					"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups.",
-			},
-			max: {
-				tier: "max",
-				label: "Copilot Max",
-				models: [...COPILOT_FABLE_MODELS, ...COPILOT_FRONTIER_NON_FABLE_MODELS],
-				notes:
-					"Includes current frontier Anthropic, OpenAI, and Gemini 4 lineups (omits legacy Claude Opus 4.8 and Sonnet 4.6).",
-			},
-			business: {
-				tier: "business",
-				label: "Copilot Business",
-				models: COPILOT_ORG_MODELS,
-				notes:
-					"Includes Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4; Fable requires admin opt-in.",
-			},
-			enterprise: {
-				tier: "enterprise",
-				label: "Copilot Enterprise",
-				models: COPILOT_ORG_MODELS,
-				notes:
-					"Matches Business model eligibility with larger credit allowance and priority access; Fable requires admin opt-in.",
-			},
-		},
-	},
-	antigravity: {
-		vendor: "antigravity",
-		displayName: "Google Antigravity",
-		defaultFamily: "google",
-		multiFamily: true,
-		eligibility: "acp-peer-only",
-		eligibilityNote:
-			"Antigravity receives no Panos or fleet role until third-party harness access opens (expected 2026-12-02); keep using the existing agy acp peer delegation.",
-		cliModelDiscovery: {
-			binary: "agy",
-			nonInteractiveCommand: "agy models",
-			protocol: "agy models CLI subcommand or agy acp session/new config options (category: model)",
-			notes: "agy models prints the models available to the signed-in Antigravity CLI profile.",
-		},
-		sources: [
-			"https://antigravity.google/docs/plans",
-			"https://antigravity.google/docs/models",
-			"https://antigravity.google/docs/enterprise",
-			"https://antigravity.google/docs/cli/reference",
-		],
-		tiers: {
-			free: {
-				tier: "free",
-				label: "Antigravity Free",
-				models: ANTIGRAVITY_FREE_MODELS,
-				notes: "Gemini 4 Hydrogen after the 2026-11-30 model removals; ACP peer delegation only.",
-			},
-			plus: {
-				tier: "plus",
-				label: "Google AI Plus",
-				models: ANTIGRAVITY_FREE_MODELS,
-				notes: "Same model eligibility as Free (Gemini 4 Hydrogen); ACP peer delegation only.",
-			},
-			pro: {
-				tier: "pro",
-				label: "Google AI Pro (paid)",
-				models: [...ANTIGRAVITY_PAID_GEMINI_MODELS, ...ANTIGRAVITY_PARTNER_CLAUDE_MODELS],
-				notes:
-					"Paid Google AI Pro includes Gemini 4 Carbon, Neon, Hydrogen, plus Claude Opus 5.5 and Sonnet 5.5; ACP peer delegation only.",
-			},
-			ultra: {
-				tier: "ultra",
-				label: "Google AI Ultra",
-				models: [...ANTIGRAVITY_PAID_GEMINI_MODELS, ...ANTIGRAVITY_PARTNER_CLAUDE_MODELS],
-				notes: "Highest Antigravity quotas across Gemini 4 and partner Claude 5.5 models; ACP peer delegation only.",
-			},
-			enterprise: {
-				tier: "enterprise",
-				label: "Gemini Enterprise",
-				models: [
-					...ANTIGRAVITY_PAID_GEMINI_MODELS,
-					modelEntry("gemini-3.1-pro-preview", "google", ["sonnet-class"], 3000.5),
-					modelEntry("gemini-3.7-flash", "google", ["haiku-class"], 3007),
-					modelEntry("gemini-3.6-flash", "google", ["haiku-class"], 3006),
-					...withAccess(ANTIGRAVITY_PARTNER_CLAUDE_MODELS, "admin-opt-in"),
-				],
-				notes:
-					"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in. ACP peer delegation only.",
-			},
-		},
-	},
-};
-
-export interface TierModelQueryOptions {
-	includeUsageCreditModels?: boolean;
-	includeAdminOptInModels?: boolean;
-}
-
-function tierSpecFor(vendor: SubscriptionVendor, tier: string): SubscriptionTierSpec | undefined {
-	const key = tier.trim().toLowerCase();
-	const tiers = SUBSCRIPTION_MODEL_INDEX[vendor].tiers;
-	return Object.hasOwn(tiers, key) ? tiers[key] : undefined;
-}
-
-/** Models offered by a vendor subscription tier after applying billing and admin-gate filters. */
-export function listTierModels(
-	vendor: SubscriptionVendor,
-	tier: string,
-	options: TierModelQueryOptions = {},
-): ReadonlyArray<SubscriptionModelEntry> {
-	const spec = tierSpecFor(vendor, tier);
-	if (!spec) return [];
-	return spec.models.filter((entry) => {
-		if (entry.access === "included") return true;
-		if (entry.access === "usage-credits") return options.includeUsageCreditModels === true;
-		return options.includeAdminOptInModels === true;
-	});
-}
-
-const RUNTIME_TO_VENDOR: Readonly<Record<string, SubscriptionVendor>> = {
-	"anthropic-max": "claude",
-	"claude-sdk": "claude",
-	"claude-code": "claude",
-	"openai-codex": "codex",
-	"codex-cli": "codex",
-	"copilot-sdk": "copilot",
-	antigravity: "antigravity",
-};
-
-/** Runtimes that PanCode admits only for worker dispatch, never for chat, memory, or compaction. */
-const WORKER_ONLY_RUNTIMES: ReadonlySet<string> = new Set([
-	"claude-code",
-	"claude-sdk",
-	"codex-cli",
-	"opencode-cli",
-	"pi-cli",
-]);
-
-/** Map a PanCode runtime id to its subscription vendor, or null for API-key and local runtimes. */
-export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVendor | null {
-	const key = runtimeId.trim().toLowerCase();
-	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
-}
-
-export interface ClassifiedModel {
-	readonly id: string;
-	readonly family: ModelFamily;
-	readonly classes: readonly [ModelClass, ...ModelClass[]];
-	readonly rank: number;
-}
-
-const INDEXED_MODELS_BY_VENDOR: ReadonlyMap<SubscriptionVendor, ReadonlyMap<string, SubscriptionModelEntry>> = new Map(
-	SUBSCRIPTION_VENDORS.map((vendor) => {
-		const map = new Map<string, SubscriptionModelEntry>();
-		for (const tierSpec of Object.values(SUBSCRIPTION_MODEL_INDEX[vendor].tiers)) {
-			for (const entry of tierSpec.models) {
-				const key = entry.id.toLowerCase();
-				if (!map.has(key)) map.set(key, entry);
-			}
-		}
-		return [vendor, map];
-	}),
-);
-
 function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
 	const major = Number(majorText ?? "0");
 	const minor = Number(minorText ?? "0");
@@ -554,8 +77,12 @@ const CLAUDE_LINE_CLASS: Readonly<Record<string, ModelClass>> = {
 	haiku: "haiku-class",
 };
 
-function classifyByPattern(rawId: string): ClassifiedModel | null {
-	const stripped = rawId.trim();
+/**
+ * Classify a wire model id into its family, role class labels, and relative rank.
+ * Preserves the caller's exact `id` string so CLI-reported spellings stay intact on the wire.
+ */
+export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): ClassifiedModel | null {
+	const stripped = modelId.trim();
 	const rawLast = stripped.toLowerCase().split("/").at(-1) ?? "";
 	if (!rawLast || rawLast === "auto" || rawLast === "default" || rawLast === "fusion") return null;
 
@@ -620,23 +147,396 @@ function classifyByPattern(rawId: string): ClassifiedModel | null {
 	return null;
 }
 
-/**
- * Classify a wire model id into its family, role class labels, and relative rank.
- * Preserves the caller's exact `id` string so CLI-reported spellings stay intact on the wire.
- */
-export function classifyModelId(modelId: string, vendor?: SubscriptionVendor): ClassifiedModel | null {
-	const trimmed = modelId.trim();
-	if (!trimmed) return null;
-	const lower = trimmed.toLowerCase();
-	if (vendor !== undefined) {
-		const exact = INDEXED_MODELS_BY_VENDOR.get(vendor)?.get(lower);
-		if (exact) return { id: trimmed, family: exact.family, classes: exact.classes, rank: exact.rank };
-	}
-	for (const table of INDEXED_MODELS_BY_VENDOR.values()) {
-		const exact = table.get(lower);
-		if (exact) return { id: trimmed, family: exact.family, classes: exact.classes, rank: exact.rank };
-	}
-	return classifyByPattern(trimmed);
+function tierModels(
+	ids: ReadonlyArray<string>,
+	access: ModelAccessKind = "included",
+): ReadonlyArray<SubscriptionModelEntry> {
+	return ids.map((id) => {
+		const classified = classifyModelId(id);
+		if (!classified) throw new Error(`Unclassifiable shipped subscription model id: ${id}`);
+		return { ...classified, access };
+	});
+}
+
+// Claude: https://claude.com/pricing, https://platform.claude.com/docs/en/models/overview,
+// https://code.claude.com/docs/en/model-config, https://support.claude.com/en/articles/11940350-claude-code-model-configuration,
+// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-11-30).
+const CLAUDE_FABLE_IDS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"];
+const CLAUDE_CORE_MODELS = tierModels([
+	"claude-opus-5-5",
+	"claude-opus-5",
+	"claude-opus-4-8",
+	"claude-opus-4-7",
+	"claude-opus-4-6",
+	"claude-opus-4-5",
+	"claude-sonnet-5-5",
+	"claude-sonnet-5",
+	"claude-sonnet-4-6",
+	"claude-sonnet-4-5",
+	"claude-haiku-5-5",
+	"claude-haiku-4-5",
+]);
+const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODELS];
+
+// ChatGPT and Codex: https://learn.chatgpt.com/docs/pricing, https://learn.chatgpt.com/docs/models,
+// https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex,
+// https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits,
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-11-30).
+const CODEX_GATED_IDS = ["gpt-6.2-astra", "gpt-6-astra", "gpt-6.2-sol"];
+const CODEX_BASELINE_MODELS = tierModels([
+	"gpt-6.1-sol",
+	"gpt-6-sol",
+	"gpt-5.6-sol",
+	"gpt-6.1-terra",
+	"gpt-5.6-terra",
+	"gpt-6-luna",
+	"gpt-5.6-luna",
+]);
+const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELINE_MODELS];
+
+// GitHub Copilot: https://docs.github.com/en/copilot/get-started/plans,
+// https://docs.github.com/en/copilot/reference/ai-models/supported-models,
+// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-11-30).
+const COPILOT_PRO_MODELS = tierModels([
+	"claude-sonnet-5.5",
+	"claude-sonnet-5",
+	"claude-sonnet-4.6",
+	"claude-haiku-5.5",
+	"claude-haiku-4.5",
+	"gpt-6.1-terra",
+	"gpt-5.3-codex",
+	"gpt-6-luna",
+	"gpt-5.6-luna",
+	"gemini-4-hydrogen",
+	"gemini-3.8-flash",
+]);
+const COPILOT_FABLE_IDS = ["claude-fable-5.2", "claude-fable-5.1", "claude-fable-5"];
+const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels([
+	"claude-opus-5.5",
+	"claude-sonnet-5.5",
+	"claude-sonnet-5",
+	"claude-haiku-5.5",
+	"claude-haiku-4.5",
+	"gpt-6.2-astra",
+	"gpt-6-astra",
+	"gpt-6.2-sol",
+	"gpt-6.1-sol",
+	"gpt-6-sol",
+	"gpt-5.6-sol",
+	"gpt-6.1-terra",
+	"gpt-5.3-codex",
+	"gpt-6-luna",
+	"gpt-5.6-luna",
+	"gemini-4-carbon",
+	"gemini-4-neon",
+	"gemini-4-hydrogen",
+	"gemini-3.8-flash",
+]);
+const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
+
+// Google Antigravity: https://antigravity.google/docs/plans, https://antigravity.google/docs/models,
+// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-11-30).
+const ANTIGRAVITY_FREE_MODELS = tierModels(["gemini-4-hydrogen"]);
+const ANTIGRAVITY_PAID_GEMINI_MODELS = tierModels(["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]);
+const ANTIGRAVITY_PARTNER_CLAUDE_IDS = ["claude-opus-5-5", "claude-sonnet-5-5"];
+const ANTIGRAVITY_PAID_MODELS = [...ANTIGRAVITY_PAID_GEMINI_MODELS, ...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS)];
+
+export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, VendorSubscriptionIndex>> = {
+	claude: {
+		vendor: "claude",
+		displayName: "Claude (Anthropic)",
+		defaultFamily: "anthropic",
+		multiFamily: false,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		cliModelDiscovery: {
+			binary: "claude",
+			nonInteractiveCommand: null,
+			protocol: "@anthropic-ai/claude-agent-sdk query().supportedModels() or ACP session/new",
+			notes:
+				"The claude CLI has no standalone list-models subcommand; initialization-only SDK query().supportedModels() lists account models without an inference turn.",
+		},
+		sources: [
+			"https://claude.com/pricing",
+			"https://platform.claude.com/docs/en/models/overview",
+			"https://code.claude.com/docs/en/model-config",
+			"https://support.claude.com/en/articles/11940350-claude-code-model-configuration",
+			"https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan",
+		],
+		tiers: {
+			pro: {
+				tier: "pro",
+				label: "Claude Pro",
+				models: [...tierModels(CLAUDE_FABLE_IDS, "usage-credits"), ...CLAUDE_CORE_MODELS],
+				notes: "Opus, Sonnet, and Haiku are included in plan limits; Fable models bill pay-as-you-go usage credits.",
+			},
+			"max-5x": {
+				tier: "max-5x",
+				label: "Claude Max (5x)",
+				models: CLAUDE_FULL_MODELS,
+				notes: "Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
+			},
+			"max-20x": {
+				tier: "max-20x",
+				label: "Claude Max (20x / Ultra)",
+				models: CLAUDE_FULL_MODELS,
+				notes:
+					"Branded Ultra on claude.com/pricing (?plan=max_20x); includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku.",
+			},
+			"team-standard": {
+				tier: "team-standard",
+				label: "Claude Team (Standard seat)",
+				models: [...tierModels(CLAUDE_FABLE_IDS, "usage-credits"), ...CLAUDE_CORE_MODELS],
+				notes:
+					"Opus, Sonnet, and Haiku are included; Fable runs on usage credits and organization owners control enabled models.",
+			},
+			"team-premium": {
+				tier: "team-premium",
+				label: "Claude Team (Premium seat)",
+				models: CLAUDE_FULL_MODELS,
+				notes: "Includes Fable (up to 50% of weekly limits), Opus, Sonnet, and Haiku subject to organization controls.",
+			},
+			enterprise: {
+				tier: "enterprise",
+				label: "Claude Enterprise",
+				models: [...tierModels(CLAUDE_FABLE_IDS, "admin-opt-in"), ...CLAUDE_CORE_MODELS],
+				notes: "Usage bills at API rates or contract credits; Fable 5.2 stays off until an administrator enables it.",
+			},
+		},
+	},
+	codex: {
+		vendor: "codex",
+		displayName: "ChatGPT and Codex (OpenAI)",
+		defaultFamily: "openai",
+		multiFamily: false,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat (on HTTP runtimes) and fleet worker profiles.",
+		cliModelDiscovery: {
+			binary: "codex",
+			nonInteractiveCommand: null,
+			protocol: "codex app-server --listen stdio:// JSON-RPC model/list (or ACP session/new via codex-acp)",
+			notes:
+				"The codex CLI has no standalone list-models subcommand; codex app-server exposes model/list (note OpenAI docs caution that some provider configs return a bundled catalog rather than an entitlement check).",
+		},
+		sources: [
+			"https://learn.chatgpt.com/docs/pricing",
+			"https://learn.chatgpt.com/docs/models",
+			"https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex",
+			"https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits",
+			"https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits",
+			"https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server",
+		],
+		tiers: {
+			free: {
+				tier: "free",
+				label: "ChatGPT Free",
+				models: tierModels(["gpt-6-luna"]),
+				notes: "GPT-6 Luna only (subject to rollout).",
+			},
+			plus: {
+				tier: "plus",
+				label: "ChatGPT Plus",
+				models: CODEX_FULL_PAID_MODELS,
+				notes: "Includes GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, and limited GPT-6.2/6 Astra allowance.",
+			},
+			pro: {
+				tier: "pro",
+				label: "ChatGPT Pro",
+				models: CODEX_FULL_PAID_MODELS,
+				notes: "Includes full Codex model lineup ($100, $200, and $500 tiers differ in allowance and Ultrafast speed).",
+			},
+			business: {
+				tier: "business",
+				label: "ChatGPT Business",
+				models: CODEX_FULL_PAID_MODELS,
+				notes:
+					"Includes GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, and GPT-6 Luna subject to workspace settings.",
+			},
+			enterprise: {
+				tier: "enterprise",
+				label: "ChatGPT Enterprise",
+				models: [...tierModels(CODEX_GATED_IDS, "admin-opt-in"), ...CODEX_BASELINE_MODELS],
+				notes:
+					"GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra are off by default until a workspace administrator enables them.",
+			},
+		},
+	},
+	copilot: {
+		vendor: "copilot",
+		displayName: "GitHub Copilot",
+		defaultFamily: "anthropic",
+		multiFamily: true,
+		eligibility: "panos-and-fleet",
+		eligibilityNote: "Eligible for Panos chat and fleet worker profiles through the official Copilot SDK.",
+		cliModelDiscovery: {
+			binary: "copilot",
+			nonInteractiveCommand: null,
+			protocol: "@github/copilot-sdk client.listModels() (models.list RPC) or copilot --acp session/new",
+			notes:
+				"The copilot CLI has no standalone list-models subcommand; the official Copilot SDK client.listModels() queries enabled account models through the user's copilot login without PanCode reading tokens.",
+		},
+		sources: [
+			"https://docs.github.com/en/copilot/get-started/plans",
+			"https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+			"https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model",
+		],
+		tiers: {
+			free: {
+				tier: "free",
+				label: "Copilot Free",
+				models: [],
+				notes: "Auto model selection only; no fixed per-role model can be pinned on this tier.",
+			},
+			pro: {
+				tier: "pro",
+				label: "Copilot Pro",
+				models: COPILOT_PRO_MODELS,
+				notes:
+					"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, and Carbon.",
+			},
+			"pro-plus": {
+				tier: "pro-plus",
+				label: "Copilot Pro+",
+				models: [
+					...tierModels([...COPILOT_FABLE_IDS, "claude-opus-4.8", "claude-sonnet-4.6"]),
+					...COPILOT_FRONTIER_NON_FABLE_MODELS,
+				],
+				notes:
+					"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups.",
+			},
+			max: {
+				tier: "max",
+				label: "Copilot Max",
+				models: [...tierModels(COPILOT_FABLE_IDS), ...COPILOT_FRONTIER_NON_FABLE_MODELS],
+				notes:
+					"Includes current frontier Anthropic, OpenAI, and Gemini 4 lineups (omits legacy Claude Opus 4.8 and Sonnet 4.6).",
+			},
+			business: {
+				tier: "business",
+				label: "Copilot Business",
+				models: COPILOT_ORG_MODELS,
+				notes:
+					"Includes Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Astra/Sol, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4; Fable requires admin opt-in.",
+			},
+			enterprise: {
+				tier: "enterprise",
+				label: "Copilot Enterprise",
+				models: COPILOT_ORG_MODELS,
+				notes:
+					"Matches Business model eligibility with larger credit allowance and priority access; Fable requires admin opt-in.",
+			},
+		},
+	},
+	antigravity: {
+		vendor: "antigravity",
+		displayName: "Google Antigravity",
+		defaultFamily: "google",
+		multiFamily: true,
+		eligibility: "acp-peer-only",
+		eligibilityNote:
+			"Antigravity receives no Panos or fleet role until third-party harness access opens (expected 2026-12-02); keep using the existing agy acp peer delegation.",
+		cliModelDiscovery: {
+			binary: "agy",
+			nonInteractiveCommand: "agy models",
+			protocol: "agy models CLI subcommand or agy acp session/new config options (category: model)",
+			notes: "agy models prints the models available to the signed-in Antigravity CLI profile.",
+		},
+		sources: [
+			"https://antigravity.google/docs/plans",
+			"https://antigravity.google/docs/models",
+			"https://antigravity.google/docs/enterprise",
+			"https://antigravity.google/docs/cli/reference",
+		],
+		tiers: {
+			free: {
+				tier: "free",
+				label: "Antigravity Free",
+				models: ANTIGRAVITY_FREE_MODELS,
+				notes: "Gemini 4 Hydrogen after the 2026-11-30 model removals; ACP peer delegation only.",
+			},
+			plus: {
+				tier: "plus",
+				label: "Google AI Plus",
+				models: ANTIGRAVITY_FREE_MODELS,
+				notes: "Same model eligibility as Free (Gemini 4 Hydrogen); ACP peer delegation only.",
+			},
+			pro: {
+				tier: "pro",
+				label: "Google AI Pro (paid)",
+				models: ANTIGRAVITY_PAID_MODELS,
+				notes:
+					"Paid Google AI Pro includes Gemini 4 Carbon, Neon, Hydrogen, plus Claude Opus 5.5 and Sonnet 5.5; ACP peer delegation only.",
+			},
+			ultra: {
+				tier: "ultra",
+				label: "Google AI Ultra",
+				models: ANTIGRAVITY_PAID_MODELS,
+				notes: "Highest Antigravity quotas across Gemini 4 and partner Claude 5.5 models; ACP peer delegation only.",
+			},
+			enterprise: {
+				tier: "enterprise",
+				label: "Gemini Enterprise",
+				models: [
+					...ANTIGRAVITY_PAID_GEMINI_MODELS,
+					...tierModels(["gemini-3.1-pro-preview", "gemini-3.7-flash", "gemini-3.6-flash"]),
+					...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS, "admin-opt-in"),
+				],
+				notes:
+					"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in. ACP peer delegation only.",
+			},
+		},
+	},
+};
+
+export interface TierModelQueryOptions {
+	includeUsageCreditModels?: boolean;
+	includeAdminOptInModels?: boolean;
+}
+
+function tierSpecFor(vendor: SubscriptionVendor, tier: string): SubscriptionTierSpec | undefined {
+	const key = tier.trim().toLowerCase();
+	const tiers = SUBSCRIPTION_MODEL_INDEX[vendor].tiers;
+	return Object.hasOwn(tiers, key) ? tiers[key] : undefined;
+}
+
+/** Models offered by a vendor subscription tier after applying billing and admin-gate filters. */
+export function listTierModels(
+	vendor: SubscriptionVendor,
+	tier: string,
+	options: TierModelQueryOptions = {},
+): ReadonlyArray<SubscriptionModelEntry> {
+	const spec = tierSpecFor(vendor, tier);
+	if (!spec) return [];
+	return spec.models.filter((entry) => {
+		if (entry.access === "included") return true;
+		if (entry.access === "usage-credits") return options.includeUsageCreditModels === true;
+		return options.includeAdminOptInModels === true;
+	});
+}
+
+const RUNTIME_TO_VENDOR: Readonly<Record<string, SubscriptionVendor>> = {
+	"anthropic-max": "claude",
+	"claude-sdk": "claude",
+	"claude-code": "claude",
+	"openai-codex": "codex",
+	"codex-cli": "codex",
+	"copilot-sdk": "copilot",
+	antigravity: "antigravity",
+};
+
+/** Runtimes that PanCode admits only for worker dispatch, never for chat, memory, or compaction. */
+const WORKER_ONLY_RUNTIMES: ReadonlySet<string> = new Set([
+	"claude-code",
+	"claude-sdk",
+	"codex-cli",
+	"opencode-cli",
+	"pi-cli",
+]);
+
+/** Map a PanCode runtime id to its subscription vendor, or null for API-key and local runtimes. */
+export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVendor | null {
+	const key = runtimeId.trim().toLowerCase();
+	return Object.hasOwn(RUNTIME_TO_VENDOR, key) ? (RUNTIME_TO_VENDOR[key] ?? null) : null;
 }
 
 export type PanCodeRoleId =
