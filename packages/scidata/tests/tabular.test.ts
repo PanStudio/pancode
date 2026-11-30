@@ -441,3 +441,53 @@ it("skips nested Parquet columns on default profile and where-select with a note
 		/nested column; pick top-level columns/u,
 	);
 });
+
+it("limits rows read and marks partial when max_bytes stops a single-row-group Parquet scan", async () => {
+	const totalRows = 50_000;
+	let maxBatch = 0;
+	const lib: ParquetLibrary = {
+		asyncBufferFromFile: async () => ({ byteLength: 500_000 }),
+		parquetMetadataAsync: async () => ({
+			version: 2,
+			num_rows: totalRows,
+			schema: [
+				{ name: "schema", num_children: 1 },
+				{ name: "country", type: "BYTE_ARRAY", logical_type: { type: "STRING" } },
+			],
+			row_groups: [
+				{
+					num_rows: totalRows,
+					total_byte_size: 20_000,
+					columns: [
+						{
+							meta_data: {
+								type: "BYTE_ARRAY",
+								path_in_schema: ["country"],
+								codec: "SNAPPY",
+								encodings: ["RLE_DICTIONARY"],
+								num_values: totalRows,
+								total_compressed_size: 10_000,
+								total_uncompressed_size: 15_000,
+							},
+						},
+					],
+				},
+			],
+		}),
+		parquetReadObjects: async ({ rowStart, rowEnd }) => {
+			maxBatch = Math.max(maxBatch, rowEnd - rowStart);
+			return Array.from({ length: rowEnd - rowStart }, () => ({ country: "United Kingdom" }));
+		},
+	};
+	const cut = await statsParquet(lib, {
+		op: "stats",
+		container: "parquet",
+		path: "retail.parquet",
+		tabular: { maxBytes: 100_000 },
+	});
+	strictEqual(cut.complete, false);
+	strictEqual(cut.stoppedBy, "byte-cap");
+	deepStrictEqual(cut.view, { exact: false, sampled: true, converted: false });
+	ok((cut.rowsScanned as number) > 0 && (cut.rowsScanned as number) < totalRows);
+	ok(maxBatch <= 32_768, `maxBatch ${maxBatch}`);
+});

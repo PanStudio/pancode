@@ -525,8 +525,18 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 	};
 }
 
-/** Rows read first when the sink is likely to stop early (date detection), before whole row groups. */
+/** Rows read first when the sink is likely to stop early (date detection), before larger batches. */
 const PROBE_ROWS = 1024;
+/** Maximum rows requested per hyparquet batch so a large single-row-group file never buffers whole-file objects. */
+const BATCH_ROWS = 32_768;
+
+function decodedValueBytes(value: unknown): number {
+	if (typeof value === "string") return value.length;
+	if (value instanceof Uint8Array) return value.byteLength;
+	if (typeof value === "number" || typeof value === "bigint" || value instanceof Date) return 8;
+	if (value === null || value === undefined || typeof value === "boolean") return 1;
+	return 16;
+}
 
 /** Column names explicitly referenced by a table query, to refuse nested columns with an actionable message. */
 function namedQueryColumns(query: TabularQueryOptions): string[] {
@@ -631,21 +641,41 @@ function parquetTable(lib: ParquetLibrary, path: string, query: TabularQueryOpti
 			let first = true;
 			outer: for (const group of metadata.row_groups) {
 				const groupRows = n(group.num_rows);
-				const groupBytes = projected.reduce(
-					(total, leaf) => total + n(group.columns[leaf.index]?.meta_data?.total_uncompressed_size),
-					0,
-				);
-				for (let from = groupStart; from < groupStart + groupRows; ) {
+				const groupEnd = groupStart + groupRows;
+				const groupBytes =
+					projected.length > 0
+						? projected.reduce((total, leaf) => total + n(group.columns[leaf.index]?.meta_data?.total_uncompressed_size), 0)
+						: n(group.total_byte_size);
+				const pageBytesPerRow = groupBytes / Math.max(1, groupRows);
+				const minRowBytes = Math.max(pageBytesPerRow, columns.length > 0 ? columns.length * 4 : 8, 1);
+				for (let from = groupStart; from < groupEnd; ) {
 					if (rows >= maxRows) break outer;
-					const to = limits.probe && first ? Math.min(groupStart + groupRows, from + PROBE_ROWS) : groupStart + groupRows;
+					if (performance.now() > limits.deadline) {
+						stoppedBy = "deadline";
+						break outer;
+					}
+					const remaining = limits.maxBytes - bytes;
+					if (remaining <= 0) {
+						stoppedBy = "byte-cap";
+						break outer;
+					}
+					const step =
+						limits.probe && first ? PROBE_ROWS : Math.min(BATCH_ROWS, Math.max(1, Math.ceil(remaining / minRowBytes)));
+					const to = Math.min(groupEnd, from + step);
 					first = false;
-					const stepBytes = Math.ceil(((to - from) / Math.max(1, groupRows)) * groupBytes);
-					if (bytes + stepBytes > limits.maxBytes) stoppedBy = "byte-cap";
-					else if (performance.now() > limits.deadline) stoppedBy = "deadline";
-					if (stoppedBy !== null) break outer;
-					let objects: Array<Record<string, unknown>>;
-					if (columns.length === 0) objects = Array.from({ length: to - from }, () => ({}));
-					else {
+					if (columns.length === 0) {
+						for (let index = from; index < to; index += 1) {
+							if (rows >= maxRows) break outer;
+							bytes += minRowBytes;
+							if (bytes > limits.maxBytes) {
+								stoppedBy = "byte-cap";
+								break outer;
+							}
+							rows += 1;
+							if (!sink.row([], () => [])) break outer;
+						}
+					} else {
+						let objects: Array<Record<string, unknown>>;
 						try {
 							objects = await lib.parquetReadObjects({
 								file,
@@ -658,23 +688,29 @@ function parquetTable(lib: ParquetLibrary, path: string, query: TabularQueryOpti
 						} catch (error) {
 							refuse("read-error", `cannot read rows ${from} to ${to} of ${path}: ${errorText(error)}`);
 						}
-					}
-					bytes += stepBytes;
-					for (const object of objects) {
-						if (rows >= maxRows) break outer;
-						rows += 1;
-						const cells = columns.map((column, slot) => toCell(object[column], slot));
-						if (!sink.row(cells, () => columns.map((column, slot) => toRaw(object[column], slot)))) break outer;
+						for (const object of objects) {
+							if (rows >= maxRows) break outer;
+							let decoded = 0;
+							for (const column of columns) decoded += decodedValueBytes(object[column]);
+							bytes += Math.max(pageBytesPerRow, decoded);
+							if (bytes > limits.maxBytes) {
+								stoppedBy = "byte-cap";
+								break outer;
+							}
+							rows += 1;
+							const cells = columns.map((column, slot) => toCell(object[column], slot));
+							if (!sink.row(cells, () => columns.map((column, slot) => toRaw(object[column], slot)))) break outer;
+						}
 					}
 					from = to;
 				}
-				groupStart += groupRows;
+				groupStart = groupEnd;
 			}
 			const notes =
 				nestedFields.length > 0 && query.columns === undefined && !query.groupBy?.length && !query.aggregates?.length
 					? [`skipped nested column(s): ${nestedFields.join(", ")}`]
 					: [];
-			return { bytes, stoppedBy, notes };
+			return { bytes: Math.round(bytes), stoppedBy, notes };
 		},
 	};
 }
