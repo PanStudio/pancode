@@ -40,10 +40,8 @@ export interface ConfigurePancodeProposal {
 /** One restorable entry read from `settings-changes.jsonl`. */
 export interface SettingsChangeLogEntry {
 	id: string;
-	at: string;
 	path: string;
 	paths: string[];
-	changes: string[];
 	before: Record<string, unknown>;
 	absentBefore: string[];
 	rolledBack: boolean;
@@ -60,45 +58,15 @@ export interface ConfigurePancodeState {
  * trust, integrations, telemetry, keybindings, credentials and auto-update stay
  * with the operator.
  */
-const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
-	"chat.connection",
-	"chat.model",
-	"chat.thinkingLevel",
-	"chat.modelPicker.cycleSet",
-	"chat.modelPicker.favorites",
-	"chat.modelPicker.recentLimit",
-	"chat.maxOutputTokens",
-	"chat.prewarm",
-	"chat.cacheKeepalive",
-	"chat.replyLanguage",
-	"fleet.defaultNode",
-	"fleet.profiles",
-	"fleet.rosters",
-	"fleet.agentProfiles",
-	"fleet.concurrency",
-	"context.memory.connection",
-	"context.memory.model",
-	"safety.judge.connection",
-	"safety.judge.model",
-	"interface.exitSummary",
-	"interface.demo",
-	"interface.terminalProgress",
-	"interface.outputDetail",
-	"interface.mode",
-	"interface.fullscreenScrollbar",
-	"interface.smoothStreaming",
-	"interface.desktopNotifications",
-	"interface.panes.notifications",
-	"interface.panes.layout",
-	"interface.panes.inEditorTerminal",
-	"interface.panes.workers.ratio",
-	"interface.panes.board.ratio",
-	"interface.panes.files.enabled",
-	"interface.panes.files.mode",
-	"interface.panes.files.profile",
-	"interface.panes.files.followCwd",
-	"interface.panes.files.ratio",
-]);
+const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
+	[
+		"chat.connection chat.model chat.thinkingLevel chat.modelPicker.cycleSet chat.modelPicker.favorites chat.modelPicker.recentLimit chat.maxOutputTokens chat.prewarm chat.cacheKeepalive chat.replyLanguage",
+		"fleet.defaultNode fleet.profiles fleet.rosters fleet.agentProfiles fleet.concurrency",
+		"context.memory.connection context.memory.model safety.judge.connection safety.judge.model",
+		"interface.exitSummary interface.demo interface.terminalProgress interface.outputDetail interface.mode interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications",
+		"interface.panes.notifications interface.panes.layout interface.panes.inEditorTerminal interface.panes.workers.ratio interface.panes.board.ratio interface.panes.files.enabled interface.panes.files.mode interface.panes.files.profile interface.panes.files.followCwd interface.panes.files.ratio",
+	].flatMap((group) => group.split(" ")),
+);
 const ELIGIBLE_PREFIXES = [
 	"chat.retry.",
 	"fleet.default.",
@@ -233,6 +201,31 @@ export function validateRollbackEntry(
 	return null;
 }
 
+function nonEmptyStrings(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0) : [];
+}
+
+/** Sanitize and bound preview or diff lines shown on approval cards and tool output. */
+export function boundPreviewLines(
+	lines: ReadonlyArray<string>,
+	maxLines: number,
+	moreLabel: string,
+	keepDiffPrefix = false,
+): string {
+	const visible = lines.slice(0, maxLines).map((line) => {
+		let clean: string;
+		if (keepDiffPrefix) {
+			const [, prefix = "", body = line] = /^([ +-]*)([\s\S]*)$/u.exec(line) ?? [];
+			clean = `${prefix}${body.length > 0 ? sanitizeCallTargetText(body) : ""}`;
+		} else {
+			clean = sanitizeCallTargetText(line);
+		}
+		return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
+	});
+	if (lines.length > visible.length) visible.push(`… ${lines.length - visible.length} ${moreLabel}`);
+	return visible.join("\n");
+}
+
 /**
  * Read `settings-changes.jsonl` and locate either a specific `changeId` or the
  * most recent non-rolled-back `configure_pancode` entry carrying a `before` snapshot.
@@ -245,83 +238,45 @@ export function findRestorableSettingsChange(changeId?: string): SettingsChangeL
 		return null;
 	}
 	const rolledBackIds = new Set<string>();
-	const parsedLines: Array<{ index: number; record: Record<string, unknown> }> = [];
-	const lines = rawText.split("\n");
-	for (let index = 0; index < lines.length; index += 1) {
-		const trimmed = (lines[index] ?? "").trim();
-		if (trimmed.length === 0) continue;
-		let parsed: unknown;
+	const records: Array<{ index: number; record: Record<string, unknown> }> = [];
+	for (const [index, raw] of rawText.split("\n").entries()) {
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
 		try {
-			parsed = JSON.parse(trimmed);
-		} catch {
-			continue;
-		}
-		if (!isRecord(parsed)) continue;
-		parsedLines.push({ index, record: parsed });
-		if (parsed.action === "rollback" && typeof parsed.rolledBackId === "string" && parsed.rolledBackId.length > 0) {
-			rolledBackIds.add(parsed.rolledBackId);
-		}
+			const parsed: unknown = JSON.parse(trimmed);
+			if (!isRecord(parsed)) continue;
+			records.push({ index, record: parsed });
+			if (parsed.action === "rollback" && typeof parsed.rolledBackId === "string" && parsed.rolledBackId) {
+				rolledBackIds.add(parsed.rolledBackId);
+			}
+		} catch {}
 	}
-	const restorable: SettingsChangeLogEntry[] = [];
-	for (const { index, record } of parsedLines) {
+	for (let i = records.length - 1; i >= 0; i -= 1) {
+		const { index, record } = records[i] as { index: number; record: Record<string, unknown> };
 		if (record.source !== "configure_pancode" || record.action === "rollback") continue;
-		const before = isRecord(record.before) ? record.before : null;
-		const absentBefore = Array.isArray(record.absentBefore)
-			? record.absentBefore.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
-			: [];
-		if (before === null && absentBefore.length === 0) continue;
-		const beforeMap = before ?? {};
-		if (Object.keys(beforeMap).length === 0 && absentBefore.length === 0) continue;
-		const id = typeof record.id === "string" && record.id.length > 0 ? record.id : `line-${index + 1}`;
-		const path = typeof record.path === "string" ? record.path : (Object.keys(beforeMap)[0] ?? absentBefore[0] ?? "");
-		const paths = Array.isArray(record.paths)
-			? record.paths.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
-			: path.length > 0
-				? [path]
-				: [...Object.keys(beforeMap), ...absentBefore];
-		const changes = Array.isArray(record.changes)
-			? record.changes.filter((entry): entry is string => typeof entry === "string")
-			: [];
-		restorable.push({
-			id,
-			at: typeof record.at === "string" ? record.at : "",
-			path,
-			paths,
-			changes,
-			before: beforeMap,
-			absentBefore,
-			rolledBack: rolledBackIds.has(id),
-		});
-	}
-	if (changeId !== undefined) {
-		for (let i = restorable.length - 1; i >= 0; i -= 1) {
-			const entry = restorable[i];
-			if (entry !== undefined && entry.id === changeId) return entry;
-		}
-		return null;
-	}
-	for (let i = restorable.length - 1; i >= 0; i -= 1) {
-		const entry = restorable[i];
-		if (entry !== undefined && !entry.rolledBack) return entry;
+		const before = isRecord(record.before) ? record.before : {};
+		const absentBefore = nonEmptyStrings(record.absentBefore);
+		if (Object.keys(before).length === 0 && absentBefore.length === 0) continue;
+		const id = typeof record.id === "string" && record.id ? record.id : `line-${index + 1}`;
+		const rolledBack = rolledBackIds.has(id);
+		if (changeId !== undefined ? id !== changeId : rolledBack) continue;
+		const path = typeof record.path === "string" ? record.path : (Object.keys(before)[0] ?? absentBefore[0] ?? "");
+		const rawPaths = nonEmptyStrings(record.paths);
+		const paths = rawPaths.length > 0 ? rawPaths : path ? [path] : [...Object.keys(before), ...absentBefore];
+		return { id, path, paths, before, absentBefore, rolledBack };
 	}
 	return null;
 }
 
 function formatRollbackCardPreview(entry: SettingsChangeLogEntry): string {
-	const lines: string[] = [];
-	for (const [key, value] of Object.entries(entry.before)) {
-		const rendered = value === null ? "(automatic)" : typeof value === "object" ? JSON.stringify(value) : String(value);
-		lines.push(`+ ${key}: ${rendered}`);
-	}
-	for (const key of entry.absentBefore) {
-		lines.push(`- ${key}: (remove)`);
-	}
-	const visible = lines.slice(0, 20).map((line) => {
-		const clean = sanitizeCallTargetText(line);
-		return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
-	});
-	if (lines.length > visible.length) visible.push(`… ${lines.length - visible.length} more restored values`);
-	return visible.join("\n");
+	const lines = [
+		...Object.entries(entry.before).map(
+			([key, val]) =>
+				`+ ${key}: ${val === null ? "(automatic)" : typeof val === "object" ? JSON.stringify(val) : String(val)}`,
+		),
+		...entry.absentBefore.map((key) => `- ${key}: (remove)`),
+	];
+	return boundPreviewLines(lines, 20, "more restored values");
 }
 
 /**

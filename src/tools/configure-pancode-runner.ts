@@ -18,7 +18,6 @@ import { guidanceForSettings, renderGuidance } from "../domains/prompts/runtime-
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import type {
 	ConfigurePancodeChange,
 	ConfigurePancodeDeps,
@@ -27,6 +26,7 @@ import type {
 	SettingsChangeLogEntry,
 } from "./configure-pancode.js";
 import {
+	boundPreviewLines,
 	CONNECTION_AUTH_FIELDS,
 	CONNECTION_FIELDS,
 	CONNECTION_PATH,
@@ -181,7 +181,7 @@ function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState,
 		const summaryLines = buildSummaryLines(saved, candidate, effectiveChanges);
 		const preview = parsed.batch
 			? buildBatchUnifiedDiff(saved, candidate, effectiveChanges)
-			: boundedSettingPreview(summaryLines);
+			: boundPreviewLines(summaryLines, 20, "more changed values");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
@@ -414,10 +414,15 @@ async function runRollback(
 		}
 		const beforeYaml = Object.keys(beforeDoc).length > 0 ? renderYamlPreservingLayout(null, beforeDoc) : "";
 		const afterYaml = Object.keys(afterDoc).length > 0 ? renderYamlPreservingLayout(null, afterDoc) : "";
-		const diff = boundDiffText(
+		const diff = boundPreviewLines(
 			createTwoFilesPatch("settings.yaml", "settings.yaml", beforeYaml, afterYaml, "before-rollback", "restored", {
 				context: 3,
-			}),
+			})
+				.trimEnd()
+				.split("\n"),
+			40,
+			"more diff lines",
+			true,
 		);
 		await recordRollbackEntry(entry, restoredLines, sessionId);
 		return {
@@ -825,30 +830,20 @@ function buildBatchUnifiedDiff(
 	}
 	const beforeYaml = Object.keys(beforeDoc).length > 0 ? renderYamlPreservingLayout(null, beforeDoc) : "";
 	const afterYaml = Object.keys(afterDoc).length > 0 ? renderYamlPreservingLayout(null, afterDoc) : "";
-	return boundDiffText(
-		createTwoFilesPatch("settings.yaml", "settings.yaml", beforeYaml, afterYaml, "before", "after", { context: 3 }),
+	return boundPreviewLines(
+		createTwoFilesPatch("settings.yaml", "settings.yaml", beforeYaml, afterYaml, "before", "after", { context: 3 })
+			.trimEnd()
+			.split("\n"),
+		40,
+		"more diff lines",
+		true,
 	);
-}
-
-function boundDiffText(diff: string): string {
-	const rawLines = diff.trimEnd().split("\n");
-	const visible = rawLines.slice(0, 40).map((line) => {
-		const match = /^([ +-]*)([\s\S]*)$/u.exec(line);
-		const prefix = match?.[1] ?? "";
-		const body = match?.[2] ?? line;
-		const clean = `${prefix}${body.length > 0 ? sanitizeCallTargetText(body) : ""}`;
-		return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
-	});
-	if (rawLines.length > visible.length) visible.push(`… ${rawLines.length - visible.length} more diff lines`);
-	return visible.join("\n");
 }
 
 function changedSettingLines(path: string, before: unknown, after: unknown): string[] {
 	if (JSON.stringify(before) === JSON.stringify(after)) return [];
-	const objectMap = (value: unknown): Record<string, unknown> | null =>
-		value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-	const oldMap = objectMap(before);
-	const newMap = objectMap(after);
+	const oldMap = isRecord(before) ? before : null;
+	const newMap = isRecord(after) ? after : null;
 	if (oldMap || newMap) {
 		const keys = new Set([...Object.keys(oldMap ?? {}), ...Object.keys(newMap ?? {})]);
 		return [...keys].flatMap((key) => changedSettingLines(`${path}.${key}`, oldMap?.[key], newMap?.[key]));
@@ -860,13 +855,4 @@ function changedSettingLines(path: string, before: unknown, after: unknown): str
 				? `${path}: ${formatControlValue(after, path)}`
 				: `${path}: ${formatControlValue(before, path)} → ${formatControlValue(after, path)}`,
 	];
-}
-
-function boundedSettingPreview(lines: string[]): string {
-	const visible = lines.slice(0, 20).map((line) => {
-		const clean = sanitizeCallTargetText(line);
-		return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
-	});
-	if (lines.length > visible.length) visible.push(`… ${lines.length - visible.length} more changed values`);
-	return visible.join("\n");
 }
