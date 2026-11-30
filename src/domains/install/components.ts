@@ -61,6 +61,16 @@ export function componentNpmEnv(node: string): Record<string, string> {
 /** The separately installed runtime components `pancode programs install` provides. */
 export type RuntimeComponentId = "copilot-sdk" | "claude-sdk";
 
+/** The runtime component a connection runtime requires, or null when the runtime needs none. */
+export function runtimeComponentForRuntime(runtimeId: string): RuntimeComponentId | null {
+	return runtimeId === "copilot-sdk" || runtimeId === "claude-sdk" ? runtimeId : null;
+}
+
+/** The exact CLI command that installs a runtime component. */
+export function runtimeComponentInstallCommand(id: RuntimeComponentId): string {
+	return `pancode programs install ${id}`;
+}
+
 /** CopilotSdkUnavailableError and ClaudeAgentSdkUnavailableError wording, which names the install command. */
 const MISSING_COMPONENT =
 	/\bthe (?:copilot-sdk|claude sdk) runtime needs \S+\. run: pancode programs install (copilot-sdk|claude-sdk)\b/iu;

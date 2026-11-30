@@ -13,6 +13,7 @@ import {
 	componentNpmEnv,
 	componentSearchDirs,
 	operatorComponentDir,
+	runtimeComponentInstallCommand,
 	usesOperatorComponents,
 } from "./components.js";
 import { inspectInstallation } from "./install-method.js";
@@ -24,7 +25,7 @@ import { inspectInstallation } from "./install-method.js";
  */
 export const COPILOT_SDK_PACKAGE = "@github/copilot-sdk";
 export const COPILOT_SDK_VERSION = "1.0.26";
-const COPILOT_SDK_INSTALL_COMMAND = "pancode programs install copilot-sdk";
+const COPILOT_SDK_INSTALL_COMMAND = runtimeComponentInstallCommand("copilot-sdk");
 
 export interface CopilotSdkInstallOptions {
 	confirm?: (question: string) => Promise<boolean>;
@@ -76,7 +77,13 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 	return withStateFileLock(
 		target,
 		async () => {
-			if (resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE)) return target;
+			let present = false;
+			try {
+				present = resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE) !== null;
+			} catch {
+				// A broken install in this user's own component prefix is replaced from clean staging below.
+			}
+			if (present) return target;
 			const installation = inspectInstallation();
 			const node = installation.installer?.node ?? process.execPath;
 			const npm = claudeSdkNpmCommand(node, installation.installer !== undefined, "");
@@ -118,6 +125,7 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 				if (typeof sdk.CopilotClient !== "function")
 					throw new Error("Provisioned Copilot SDK does not export CopilotClient.");
 				options.signal?.throwIfAborted();
+				rmSync(target, { recursive: true, force: true });
 				renameSync(staging, target);
 				return target;
 			} finally {

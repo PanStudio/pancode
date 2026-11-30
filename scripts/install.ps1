@@ -140,6 +140,7 @@ function Install-Pancode {
 			return
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
+		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
 		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode programs install herdr"
 		Ok "dry run complete; nothing was downloaded or changed"
 		return

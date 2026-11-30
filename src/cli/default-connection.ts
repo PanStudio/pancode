@@ -7,6 +7,8 @@ import { projectChosenConnectionUrl, projectConnectionKeyVariable } from "../cor
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
 import { readSettingsDocument } from "../core/settings-document.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
+import { type RuntimeComponentId, runtimeComponentForRuntime } from "../domains/install/components.js";
+import { inspectRuntimeComponent, type RuntimeComponentInspection } from "../domains/install/runtime-components.js";
 import {
 	describeMissing,
 	type Missing,
@@ -28,7 +30,16 @@ export type DefaultConnectionVerdict =
 	| { kind: "no-connection" }
 	| { kind: "no-model"; connectionId: string }
 	| { kind: "ineligible-runtime"; connectionId: string; runtime: string }
+	| {
+			kind: "missing-component";
+			connectionId: string;
+			component: RuntimeComponentId;
+			preparedPrefix?: string;
+			broken?: string;
+	  }
 	| { kind: "missing-credential"; connectionId: string; store: string };
+
+export type RuntimeComponentInspector = (id: RuntimeComponentId) => RuntimeComponentInspection;
 
 /**
  * Whether a user has made a route choice in this home before the current launch.
@@ -51,7 +62,10 @@ export function homeIsReturning(): boolean {
  * The facts `setupStatus` reads for the saved chat route, gathered cheaply: the runtime's metadata and
  * credential presence, never a probe. Only an unusable answer loads route discovery.
  */
-function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
+function setupFactsFor(
+	settings: Readonly<PancodeSettings>,
+	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
+): SetupFacts {
 	const connectionId = settings.chat.connection;
 	// A chat connection naming an id that is not in `connections` cannot arrive here: the schema normalizes dangling
 	// routing references to null, so deleting a connection reaches `setupStatus` as an unchosen route.
@@ -66,6 +80,18 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 		drivesChat: runtime?.kind === "http",
 	};
 	if (runtime?.kind !== "http") return { chat: settings.chat, connection: facts };
+	const componentId = runtimeComponentForRuntime(connection.runtime);
+	if (componentId !== null) {
+		const inspected = inspectComponent(componentId);
+		facts.component = {
+			id: componentId,
+			available: inspected.state === "installed",
+			...(inspected.state === "missing" && inspected.preparedPrefix !== undefined
+				? { preparedPrefix: inspected.preparedPrefix }
+				: {}),
+			...(inspected.state === "broken" ? { broken: inspected.error } : {}),
+		};
+	}
 	const auth = bootAuthStatus(connection, runtime);
 	const envVariable = connection.auth?.apiKeyEnvVar?.trim();
 	if (auth.required) {
@@ -84,8 +110,9 @@ function setupFactsFor(settings: Readonly<PancodeSettings>): SetupFacts {
 
 export function classifyDefaultConnection(
 	settings: Readonly<PancodeSettings> = readSettings(),
+	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
 ): DefaultConnectionVerdict {
-	const facts = setupFactsFor(settings);
+	const facts = setupFactsFor(settings, inspectComponent);
 	const status = setupStatus(facts);
 	if (status.stage === "choose") return { kind: "no-connection" };
 	if (status.stage === "ready") return { kind: "usable" };
@@ -93,6 +120,14 @@ export function classifyDefaultConnection(
 	switch (first?.kind) {
 		case "runtime":
 			return { kind: "ineligible-runtime", connectionId: first.connection, runtime: first.runtime };
+		case "component":
+			return {
+				kind: "missing-component",
+				connectionId: first.connection,
+				component: first.component,
+				...(first.preparedPrefix !== undefined ? { preparedPrefix: first.preparedPrefix } : {}),
+				...(first.broken !== undefined ? { broken: first.broken } : {}),
+			};
 		case "model":
 			return { kind: "no-model", connectionId: first.connection };
 		default:
@@ -105,8 +140,11 @@ export function classifyDefaultConnection(
 }
 
 /** The first thing the saved chat route lacks, for a verdict that is not usable and names a connection. */
-export function firstMissing(settings: Readonly<PancodeSettings>): Missing | null {
-	const status = setupStatus(setupFactsFor(settings));
+export function firstMissing(
+	settings: Readonly<PancodeSettings>,
+	inspectComponent: RuntimeComponentInspector = inspectRuntimeComponent,
+): Missing | null {
+	const status = setupStatus(setupFactsFor(settings, inspectComponent));
 	return status.stage === "needs" ? (status.missing[0] ?? null) : null;
 }
 
@@ -124,6 +162,14 @@ export function describeVerdict(verdict: DefaultConnectionVerdict): string {
 			return "No model connection is configured.";
 		case "ineligible-runtime":
 			return describeMissing({ kind: "runtime", connection: verdict.connectionId, runtime: verdict.runtime }).sentence;
+		case "missing-component":
+			return describeMissing({
+				kind: "component",
+				connection: verdict.connectionId,
+				component: verdict.component,
+				...(verdict.preparedPrefix !== undefined ? { preparedPrefix: verdict.preparedPrefix } : {}),
+				...(verdict.broken !== undefined ? { broken: verdict.broken } : {}),
+			}).sentence;
 		case "no-model":
 			return describeMissing({ kind: "model", connection: verdict.connectionId }).sentence;
 		default:
