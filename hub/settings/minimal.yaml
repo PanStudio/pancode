@@ -1,6 +1,6 @@
 name: minimal
 description: Lean single-session settings with delegation side-subsystems off while keeping PanCode safety defaults.
-pancodeVersion: 0.9.4
+pancodeVersion: 0.9.5
 settings:
   turnControl:
     hooks: []

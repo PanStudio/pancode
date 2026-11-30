@@ -1,6 +1,6 @@
 name: everyday
 description: Shipped PanCode defaults with balanced safety, working-set context management, and rule-based memory.
-pancodeVersion: 0.9.4
+pancodeVersion: 0.9.5
 settings:
   turnControl:
     hooks:

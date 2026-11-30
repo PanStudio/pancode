@@ -1,6 +1,6 @@
 name: fleet
 description: Multi-worker defaults enabling adaptive routing, tmpfs-capable worktrees, and worker panes without machine-specific wiring.
-pancodeVersion: 0.9.4
+pancodeVersion: 0.9.5
 settings:
   turnControl:
     hooks:
