@@ -234,6 +234,23 @@ function formatParquetTime(value: unknown, unit: ParquetTimeUnit): string | null
 	return `${base}.${frac.toString().padStart(width, "0").replace(/0+$/u, "")}`;
 }
 
+function encodeParquetValue(
+	value: unknown,
+	scale: number | null | undefined,
+	unit: ParquetTimeUnit | null | undefined,
+	float32 = false,
+): EncodedValue {
+	if (scale !== null && scale !== undefined) {
+		const unscaled = unscaledDecimal(value);
+		if (unscaled !== null) return decimalJson(unscaled, scale);
+	}
+	if (unit !== null && unit !== undefined) {
+		const formatted = formatParquetTime(value, unit);
+		if (formatted !== null) return formatted;
+	}
+	return encodeValue(value, float32);
+}
+
 function logicalType(element: SchemaElement): string | undefined {
 	const logical = element.logical_type;
 	if (logical !== undefined) {
@@ -475,15 +492,7 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 		if (decimalColumns.size === 0 && timeColumns.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
 		const out: Record<string, EncodedValue> = {};
 		for (const [key, value] of Object.entries(row)) {
-			const scale = decimalColumns.get(key);
-			const unscaled = scale === undefined ? null : unscaledDecimal(value);
-			if (unscaled !== null && scale !== undefined) {
-				out[key] = decimalJson(unscaled, scale);
-				continue;
-			}
-			const unit = timeColumns.get(key);
-			const formatted = unit === undefined ? null : formatParquetTime(value, unit);
-			out[key] = formatted ?? encodeValue(value);
+			out[key] = encodeParquetValue(value, decimalColumns.get(key), timeColumns.get(key));
 		}
 		return out;
 	});
@@ -620,19 +629,8 @@ function parquetTable(lib: ParquetLibrary, path: string, query: TabularQueryOpti
 				}
 				return valueCell(value, float32[slot]);
 			};
-			const toRaw = (value: unknown, slot: number): EncodedValue => {
-				const scale = scales[slot];
-				if (scale !== null && scale !== undefined) {
-					const unscaled = unscaledDecimal(value);
-					if (unscaled !== null) return decimalJson(unscaled, scale);
-				}
-				const unit = times[slot];
-				if (unit !== null && unit !== undefined) {
-					const formatted = formatParquetTime(value, unit);
-					if (formatted !== null) return formatted;
-				}
-				return encodeValue(value, float32[slot]);
-			};
+			const toRaw = (value: unknown, slot: number): EncodedValue =>
+				encodeParquetValue(value, scales[slot], times[slot], float32[slot]);
 			const maxRows = limits.maxRows ?? Number.POSITIVE_INFINITY;
 			let bytes = 0;
 			let rows = 0;

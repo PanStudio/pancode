@@ -99,6 +99,7 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
 const COLUMNS_NAMED = 50;
 const ISO_FORMAT = "ISO 8601";
+const HLL_ESTIMATE_NOTE = "HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)";
 
 const OPERATORS = ["eq", "ne", "in", "lt", "lte", "gt", "gte", "is_null", "starts_with", "contains"] as const;
 type Operator = (typeof OPERATORS)[number];
@@ -1223,9 +1224,7 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 		notes: [
 			"count is present values; nulls are empty cells; sentinels (NA, NaN, ...) are counted apart and left out of distinct, top and the numbers",
 			...(estimatedColumns.length > 0
-				? [
-						`${estimatedColumns.join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)`,
-					]
+				? [`${estimatedColumns.join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a ${HLL_ESTIMATE_NOTE}`]
 				: []),
 			...(totalSentinels > 0 ? [`${totalSentinels} missing-value marker(s) were treated as missing`] : []),
 			...(topValues < TOP_VALUES ? [`top values were cut to ${topValues} per column to fit the result`] : []),
@@ -1469,7 +1468,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 		if (keySlots.length === 0) {
 			return totalEstimated.size > 0
 				? [
-						`${[...totalEstimated].join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error)`,
+						`${[...totalEstimated].join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a ${HLL_ESTIMATE_NOTE}`,
 					]
 				: [];
 		}
@@ -1478,12 +1477,12 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 		return [
 			...(onlyTotal.length > 0
 				? [
-						`${onlyTotal.join(", ")}: total past ${DISTINCT_EXACT_CAP} distinct values is a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error); per-group counts at or below ${DISTINCT_EXACT_CAP} are exact`,
+						`${onlyTotal.join(", ")}: total past ${DISTINCT_EXACT_CAP} distinct values is a ${HLL_ESTIMATE_NOTE}; per-group counts at or below ${DISTINCT_EXACT_CAP} are exact`,
 					]
 				: []),
 			...(withGroups.length > 0
 				? [
-						`${withGroups.join(", ")}: values past ${DISTINCT_EXACT_CAP} distinct are a HyperLogLog estimate (standard error ~0.8%, up to ~2.5% error); counts at or below ${DISTINCT_EXACT_CAP} are exact`,
+						`${withGroups.join(", ")}: values past ${DISTINCT_EXACT_CAP} distinct are a ${HLL_ESTIMATE_NOTE}; counts at or below ${DISTINCT_EXACT_CAP} are exact`,
 					]
 				: []),
 		];
