@@ -297,3 +297,77 @@ it("trims surrounding whitespace before numeric parsing so padded numbers sum cl
 	deepStrictEqual(res.total, { "sum:price": 12.05 });
 	deepStrictEqual(res.notes, []);
 });
+
+it("formats Parquet TIME columns as readable times for MILLIS, MICROS and NANOS units", async () => {
+	const rows = [
+		{ t_ms: 30_600_500, t_us: 30_600_000_000n, t_ns: 30_600_000_000_123n },
+		{ t_ms: 86_399_000, t_us: 86_399_000_000n, t_ns: 86_399_000_000_000n },
+	];
+	const lib: ParquetLibrary = {
+		asyncBufferFromFile: async () => ({ byteLength: 64 }),
+		parquetMetadataAsync: async () => ({
+			version: 2,
+			num_rows: rows.length,
+			schema: [
+				{ name: "schema", num_children: 3 },
+				{ name: "t_ms", type: "INT32", converted_type: "TIME_MILLIS" },
+				{ name: "t_us", type: "INT64", logical_type: { type: "TIME", isAdjustedToUTC: false, unit: "MICROS" } },
+				{ name: "t_ns", type: "INT64", logical_type: { type: "TIME", isAdjustedToUTC: false, unit: "NANOS" } },
+			],
+			row_groups: [
+				{
+					num_rows: rows.length,
+					total_byte_size: 40,
+					columns: [
+						{
+							meta_data: {
+								type: "INT32",
+								path_in_schema: ["t_ms"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: 2,
+								total_compressed_size: 8,
+								total_uncompressed_size: 8,
+							},
+						},
+						{
+							meta_data: {
+								type: "INT64",
+								path_in_schema: ["t_us"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: 2,
+								total_compressed_size: 16,
+								total_uncompressed_size: 16,
+							},
+						},
+						{
+							meta_data: {
+								type: "INT64",
+								path_in_schema: ["t_ns"],
+								codec: "UNCOMPRESSED",
+								encodings: ["PLAIN"],
+								num_values: 2,
+								total_compressed_size: 16,
+								total_uncompressed_size: 16,
+							},
+						},
+					],
+				},
+			],
+		}),
+		parquetReadObjects: async ({ rowStart, rowEnd }) => rows.slice(rowStart, rowEnd),
+	};
+	const res = await statsParquet(lib, {
+		op: "stats",
+		container: "parquet",
+		path: "times.parquet",
+		tabular: { aggregates: ["min:t_ms", "min:t_us", "min:t_ns", "max:t_us"] },
+	});
+	deepStrictEqual(res.total, {
+		"min:t_ms": "08:30:00.5",
+		"min:t_us": "08:30:00",
+		"min:t_ns": "08:30:00.000000123",
+		"max:t_us": "23:59:59",
+	});
+});

@@ -203,6 +203,36 @@ function rawDecimalMetadata(metadata: FileMetaData): FileMetaData {
 	};
 }
 
+type ParquetTimeUnit = "MILLIS" | "MICROS" | "NANOS";
+
+function timeUnit(element: SchemaElement): ParquetTimeUnit | null {
+	if (element.logical_type?.type === "TIME") {
+		const unit = element.logical_type.unit;
+		if (unit === "MILLIS" || unit === "MICROS" || unit === "NANOS") return unit;
+	}
+	if (element.converted_type === "TIME_MILLIS") return "MILLIS";
+	if (element.converted_type === "TIME_MICROS") return "MICROS";
+	return null;
+}
+
+function formatParquetTime(value: unknown, unit: ParquetTimeUnit): string | null {
+	if (typeof value !== "bigint" && (typeof value !== "number" || !Number.isFinite(value))) return null;
+	const raw = typeof value === "bigint" ? value : BigInt(Math.trunc(value));
+	const divisor = unit === "MILLIS" ? 1_000n : unit === "MICROS" ? 1_000_000n : 1_000_000_000n;
+	const width = unit === "MILLIS" ? 3 : unit === "MICROS" ? 6 : 9;
+	const sign = raw < 0n ? "-" : "";
+	const abs = raw < 0n ? -raw : raw;
+	const totalSeconds = abs / divisor;
+	const frac = abs % divisor;
+	const seconds = Number(totalSeconds % 60n);
+	const totalMinutes = totalSeconds / 60n;
+	const minutes = Number(totalMinutes % 60n);
+	const hours = totalMinutes / 60n;
+	const base = `${sign}${hours.toString().padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+	if (frac === 0n) return base;
+	return `${base}.${frac.toString().padStart(width, "0").replace(/0+$/u, "")}`;
+}
+
 function logicalType(element: SchemaElement): string | undefined {
 	const logical = element.logical_type;
 	if (logical !== undefined) {
@@ -415,9 +445,13 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 	refuseUnsupportedCodecs(metadata, leaves, request.path);
 	const readMetadata = rawDecimalMetadata(metadata);
 	const decimalColumns = new Map<string, number>();
+	const timeColumns = new Map<string, ParquetTimeUnit>();
 	for (const leaf of leaves) {
+		if (leaf.path.includes(".")) continue;
 		const scale = decimalScale(leaf.element);
-		if (scale !== null && !leaf.path.includes(".")) decimalColumns.set(leaf.path, scale);
+		if (scale !== null) decimalColumns.set(leaf.path, scale);
+		const unit = timeUnit(leaf.element);
+		if (unit !== null) timeColumns.set(leaf.path, unit);
 	}
 	const requestedLimit = request.limit ?? DEFAULT_SELECT_ROWS;
 	const { offset, limit } = windowArgs(request, rows, DEFAULT_SELECT_ROWS, MAX_SELECT_ROWS);
@@ -436,12 +470,18 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 		refuse("read-error", `cannot read rows ${offset} to ${end} of ${request.path}: ${errorText(error)}`);
 	}
 	let encoded = objects.map((row) => {
-		if (decimalColumns.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
+		if (decimalColumns.size === 0 && timeColumns.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
 		const out: Record<string, EncodedValue> = {};
 		for (const [key, value] of Object.entries(row)) {
 			const scale = decimalColumns.get(key);
 			const unscaled = scale === undefined ? null : unscaledDecimal(value);
-			out[key] = unscaled !== null && scale !== undefined ? decimalJson(unscaled, scale) : encodeValue(value);
+			if (unscaled !== null && scale !== undefined) {
+				out[key] = decimalJson(unscaled, scale);
+				continue;
+			}
+			const unit = timeColumns.get(key);
+			const formatted = unit === undefined ? null : formatParquetTime(value, unit);
+			out[key] = formatted ?? encodeValue(value);
 		}
 		return out;
 	});
@@ -513,11 +553,17 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 			const readMetadata = rawDecimalMetadata(metadata);
 			const float32 = projected.map((leaf) => leaf.element.type === "FLOAT");
 			const scales = projected.map((leaf) => decimalScale(leaf.element));
+			const times = projected.map((leaf) => timeUnit(leaf.element));
 			const toCell = (value: unknown, slot: number): Cell | null => {
 				const scale = scales[slot];
 				if (scale !== null && scale !== undefined) {
 					const unscaled = unscaledDecimal(value);
 					return unscaled === null ? valueCell(value) : decimalCell(unscaled, scale);
+				}
+				const unit = times[slot];
+				if (unit !== null && unit !== undefined) {
+					const formatted = formatParquetTime(value, unit);
+					return formatted === null ? valueCell(value) : { kind: "text", key: formatted };
 				}
 				return valueCell(value, float32[slot]);
 			};
@@ -526,6 +572,11 @@ function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
 				if (scale !== null && scale !== undefined) {
 					const unscaled = unscaledDecimal(value);
 					if (unscaled !== null) return decimalJson(unscaled, scale);
+				}
+				const unit = times[slot];
+				if (unit !== null && unit !== undefined) {
+					const formatted = formatParquetTime(value, unit);
+					if (formatted !== null) return formatted;
 				}
 				return encodeValue(value, float32[slot]);
 			};
