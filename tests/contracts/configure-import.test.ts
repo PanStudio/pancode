@@ -20,6 +20,7 @@ import { clearPluginSnapshots, listInstalledPlugins } from "../../src/domains/pl
 import { openAuthStorage } from "../../src/domains/providers/auth/index.js";
 import { getRuntimeRegistry } from "../../src/domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../../src/domains/providers/runtimes/builtins.js";
+import { createConfigurePancodeTool } from "../../src/tools/configure-pancode.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const LAB = `notes: The lab gateway. Ask Ana for a key.
@@ -467,7 +468,7 @@ test("role map onboarding applies same-family fallback in one batch via configur
 	const claudeSdk = registry.get("claude-sdk");
 	assert.ok(copilot && claudeSdk);
 
-	// 1. Copilot seat with Sonnet and Haiku only (no Opus or Fable): same-family fallback runs first and applies in one batch.
+	// 1. Copilot seat with Sonnet and Haiku only (no Opus or Fable): skipping changes nothing; approval applies in one batch and rolls back as one batch.
 	const copilotConn = { id: "copilot-pro", runtime: "copilot-sdk", defaultModel: "gpt-6-luna" };
 	updateSettings((draft) => {
 		draft.connections = [copilotConn];
@@ -476,23 +477,22 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		draft.fleet.default.connection = "copilot-pro";
 		draft.fleet.default.model = "gpt-6-luna";
 	});
-	const sameFamilyWizard = fakeWizard([0]);
-	await offerRoleMapAssignment(
-		sameFamilyWizard.wizard,
-		{
-			mode: "first",
-			offered: [],
-			runtime: copilot,
-			connectionId: "copilot-pro",
-			model: "gpt-6-luna",
-			inventory: {
-				models: ["claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.1-terra", "gpt-6-luna"],
-				source: "probe",
-			},
+	const copilotAnswers: Answers = {
+		mode: "first",
+		offered: [],
+		runtime: copilot,
+		connectionId: "copilot-pro",
+		model: "gpt-6-luna",
+		inventory: {
+			models: ["claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6.1-terra", "gpt-6-luna"],
+			source: "probe",
 		},
-		copilotConn,
-		copilot,
-	);
+	};
+	await offerRoleMapAssignment(fakeWizard([1]).wizard, copilotAnswers, copilotConn, copilot);
+	assert.equal(readSettings().chat.model, "gpt-6-luna", "skipping role map must not write settings");
+
+	const sameFamilyWizard = fakeWizard([0]);
+	await offerRoleMapAssignment(sameFamilyWizard.wizard, copilotAnswers, copilotConn, copilot);
 	assert.equal(sameFamilyWizard.prompts.length, 1);
 	const headingText = sameFamilyWizard.prompts[0]?.heading.join("\n") ?? "";
 	assert.match(headingText, /Apply model role assignments/u);
@@ -517,6 +517,18 @@ test("role map onboarding applies same-family fallback in one batch via configur
 	assert.equal(logLines.length, 1);
 	assert.equal(logLines[0]?.source, "configure_pancode");
 	assert.ok((logLines[0]?.paths?.length ?? 0) >= 6);
+
+	const rollback = await createConfigurePancodeTool({ interactive: true, getAutonomy: () => "default" }).run({
+		action: "rollback",
+	});
+	assert.equal(rollback.kind, "ok");
+	const rolledBack = readSettings();
+	assert.equal(rolledBack.chat.model, "gpt-6-luna");
+	assert.equal(rolledBack.fleet.default.model, "gpt-6-luna");
+	assert.deepEqual(rolledBack.fleet.profiles, {});
+	assert.deepEqual(rolledBack.fleet.agentProfiles, {});
+	assert.equal(rolledBack.context.memory.model, null);
+	assert.equal(rolledBack.context.compaction.model, undefined);
 
 	// 2. Worker-only claude-sdk with connected openai-codex: primary worker roles apply without silently adopting chat proposals.
 	openAuthStorage().set("openai-codex", {
@@ -565,7 +577,7 @@ test("role map onboarding applies same-family fallback in one batch via configur
 	assert.equal(afterWorkerOnly.fleet.profiles.architect?.model, "claude-fable-5-2");
 	assert.equal(afterWorkerOnly.fleet.profiles.worker?.model, "claude-sonnet-5-5");
 
-	// 3. Explicitly selecting cross-subscription suggestions applies them in one batch.
+	// 3. Explicitly selecting cross-subscription suggestions previews their settings diff and applies them in one batch.
 	const acceptProposalsWizard = fakeWizard([0]);
 	await offerRoleMapAssignment(
 		acceptProposalsWizard.wizard,
@@ -574,6 +586,9 @@ test("role map onboarding applies same-family fallback in one batch via configur
 		claudeSdk,
 		{ inspectComponent: installed },
 	);
+	const proposalHeading = acceptProposalsWizard.prompts[0]?.heading.join("\n") ?? "";
+	assert.match(proposalHeading, /Settings diff:/u);
+	assert.match(proposalHeading, /\[proposed\] chat\.connection:/u);
 	const afterProposals = readSettings();
 	assert.equal(afterProposals.chat.connection, "openai-codex");
 	assert.equal(afterProposals.chat.model, "gpt-6.2-sol");

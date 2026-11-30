@@ -195,8 +195,12 @@ export async function offerRoleMapAssignment(
 	if (primaryProposalId === null && diff.proposals.length === 0) return;
 
 	const roleLines = PANCODE_ROLE_DEFINITIONS.map((role) => formatRoleLine(plan, role.id));
-	const diffLines = diff.changes.slice(0, 10).map(formatDiffLine);
-	if (diff.changes.length > 10) diffLines.push(`... ${diff.changes.length - 10} more changes`);
+	const allDiffLines = [
+		...diff.changes.map(formatDiffLine),
+		...diff.proposals.flatMap((entry) => entry.changes).map((change) => `[proposed] ${formatDiffLine(change)}`),
+	];
+	const diffLines = allDiffLines.slice(0, 12);
+	if (allDiffLines.length > 12) diffLines.push(`... ${allDiffLines.length - 12} more changes`);
 	const proposalCount = diff.proposals.length;
 	const choices: Array<{ value: RoleMapAction; label: string; hint?: string }> = [];
 	if (primaryProposalId !== null) {
