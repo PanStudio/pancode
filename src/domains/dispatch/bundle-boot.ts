@@ -7,7 +7,7 @@ import { useMainCacheLaneStore } from "../../engine/ai.js";
 import { createStartupRecovery } from "./bundle-recovery.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
 import { mainCacheLaneStore } from "./capacity-lease.js";
-import { createDurableWriteTracker } from "./durable-writes.js";
+import { flushDeferredWrites } from "./deferred-writes.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import { agentRoleFactsResolver, agentRunRoles } from "./execution-role.js";
 import { sweepDispatchReservationsAtStartup } from "./reservation-store.js";
@@ -25,7 +25,17 @@ export function createDispatchBoot(context: DomainContext, options?: DispatchBun
 	const agents = context.getContract("agents");
 	const getEffectiveSettings = (): EffectiveSettings => options?.getSettings?.() ?? config?.get();
 	const now = options?.now ?? (() => Date.now());
-	const { trackDurableWrite, flushDurableWrites } = createDurableWriteTracker();
+	const durableWrites = new Set<Promise<unknown>>();
+	function trackDurableWrite<T>(operation: Promise<T>): Promise<T> {
+		durableWrites.add(operation);
+		operation.finally(() => durableWrites.delete(operation)).catch(() => {});
+		return operation;
+	}
+	/** A settlement can queue a reservation release as it lands, so loop until none is pending (#428). */
+	async function flushDurableWrites(): Promise<void> {
+		while (durableWrites.size > 0) await Promise.allSettled([...durableWrites]);
+		await flushDeferredWrites();
+	}
 	const recovery = createStartupRecovery({ options, trackDurableWrite });
 	let ledger: RunRegistry | null = null;
 	let started: Promise<void> | null = null;
