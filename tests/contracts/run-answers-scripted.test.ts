@@ -305,12 +305,11 @@ test("headless --answers keeps configure_pancode strictly preview-only without p
 			parks += 1;
 		});
 		ok(registry.get(ToolNames.AskUser) !== undefined, "ask_user stays available for scripted operator_only questions");
-		ok(registry.get(ToolNames.RestartSession) === undefined, "headless --answers never offers restart_session");
+		strictEqual(registry.get(ToolNames.RestartSession), undefined, "headless --answers never offers restart_session");
 		const preview = await registry.invoke({
 			tool: ToolNames.ConfigurePancode,
 			args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
 		});
-		strictEqual(preview.kind, "ok", JSON.stringify(preview));
 		const previewText = preview.kind === "ok" && preview.result.kind === "ok" ? preview.result.output : "";
 		match(previewText, /not applied: no operator is attached to approve it \(headless run\)/u);
 		ok(!previewText.includes("proposalId="), previewText);
@@ -318,12 +317,7 @@ test("headless --answers keeps configure_pancode strictly preview-only without p
 			tool: ToolNames.ConfigurePancode,
 			args: { action: "apply", proposalId: "any" },
 		});
-		strictEqual(apply.kind, "ok");
-		strictEqual(apply.kind === "ok" && apply.result.kind, "error");
-		if (apply.kind === "ok" && apply.result.kind === "error") {
-			match(apply.result.message, /headless run/u);
-		}
-		strictEqual(parks, 0, `${level}: headless apply must refuse without parking`);
-		strictEqual(readSettings().chat.thinkingLevel, "low");
+		match(apply.kind === "ok" && apply.result.kind === "error" ? apply.result.message : "", /headless run/u);
+		deepStrictEqual([parks, readSettings().chat.thinkingLevel], [0, "low"], level);
 	}
 });
