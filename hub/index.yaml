@@ -801,7 +801,7 @@ entries:
       - set up pancode
     version: 0.1.0
     sourceUrl: packs/skills/meta/pancode-tour
-    sha256: 104dcf76cb0f46ed8ac63c1c24c07663bc8a6c42346ebe65012c718ca024b8bc
+    sha256: c3110dd73e11e2badb16d39618a6efb3d9a6f1881ed56ca7e8255f769aac8908
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

@@ -41,12 +41,12 @@ as they ask to end or move to real work.
 
 ## Stop 1: Inspect the workspace
 
-Inspect the actual repository using `ls`, `code_nav` (mode `project` or
-`entries`), or `read` on top-level manifest files (`package.json`,
-`pyproject.toml`, `Cargo.toml`, `go.mod`, or `README.md`). Summarize what you
-observed in three short lines: project stack, layout, and whether `PANCODE.md`
-exists. Mention that `/context init` builds a `PANCODE.md` handbook and codemap
-so future sessions start oriented.
+Inspect the actual repository using `code_nav` (mode `project` or `entries`),
+`grep`, or `read` on top-level manifest files (`package.json`, `pyproject.toml`,
+`Cargo.toml`, `go.mod`, or `README.md`). Summarize what you observed in three
+short lines: project stack, layout, and whether `PANCODE.md` exists. Mention
+that `/context init` builds a `PANCODE.md` handbook and codemap so future
+sessions start oriented.
 
 Ask with `ask_user` whether to continue to parallel workers, skip ahead, or stop.
 
@@ -60,7 +60,8 @@ two bounded read-only `scout` tasks:
 Explain in two lines why this works smoothly: read-only parallel `scout` workers
 run side by side without modifying files, skip the plan approval card, and keep
 the main conversation context small. Spot-check one cited path from the worker
-results with `read` or `ls` before repeating it, then give a concise synthesis.
+results with `read` or `code_nav` before repeating it, then give a concise
+synthesis.
 
 Ask with `ask_user` whether to continue to `/view` and `/rewind`, skip ahead, or
 stop.
@@ -94,9 +95,9 @@ making the same changes directly.
 
 ## Stop 5: How bundled packs are suggested
 
-Inspect available packs with
-`gateway(op="call", capability="pancode_hub", args={kind: "extension"})` or name
-the bundled packs relevant to their workspace from the catalog. Explain:
+Inspect available packs with `gateway(op="call", capability="pancode_hub", args={})`
+(or pass `query` for a domain) or name the bundled packs relevant to their
+workspace from the catalog. Explain:
 - Specialist packs (`extension:arena` for blind model comparisons,
   `extension:research` for metric hill-climbing, `extension:campaign` for model
   trials, `extension:music` for focus radio, and domain plugins such as
