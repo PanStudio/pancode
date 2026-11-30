@@ -199,6 +199,7 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		if (
 			name === ToolNames.Bash ||
 			name === ToolNames.RunScript ||
+			name === ToolNames.Dispatch ||
 			(isMcpToolName(name) && input.metadata?.actionClass !== "read")
 		)
 			turn.acted = true;
