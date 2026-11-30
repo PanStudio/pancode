@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { stringify as stringifyYaml } from "yaml";
 import { runConfigExportCommand } from "../../src/cli/config-export.js";
-import { runConfigImportCommand } from "../../src/cli/config-import.js";
+import { type ConfigImportOptions, runConfigImportCommand } from "../../src/cli/config-import.js";
 import {
 	BUNDLED_SETTINGS_PRESETS,
 	extractPortableSettings,
@@ -20,15 +20,35 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { runSourceCli } from "../harness/headless-run.js";
 import { isolatePancodeEnv, makeScratchHome } from "../harness/scratch-env.js";
 
-function captureStreams() {
-	let stdout = "";
-	let stderr = "";
-	return {
-		stdout: { write: (chunk: string) => (stdout += chunk) },
-		stderr: { write: (chunk: string) => (stderr += chunk) },
-		out: () => stdout,
-		err: () => stderr,
-	};
+function runExport(args: ReadonlyArray<string>, cwd: string) {
+	let out = "";
+	let err = "";
+	const code = runConfigExportCommand(args, {
+		cwd,
+		stdout: { write: (chunk: string) => (out += chunk) },
+		stderr: { write: (chunk: string) => (err += chunk) },
+	});
+	return { code, out, err };
+}
+
+async function runImport(args: ReadonlyArray<string>, options: Omit<ConfigImportOptions, "stdout" | "stderr">) {
+	let out = "";
+	let err = "";
+	const code = await runConfigImportCommand(args, {
+		...options,
+		stdout: { write: (chunk: string) => (out += chunk) },
+		stderr: { write: (chunk: string) => (err += chunk) },
+	});
+	return { code, out, err };
+}
+
+function leaf(obj: Record<string, unknown>, path: string): unknown {
+	let cur: unknown = obj;
+	for (const part of path.split(".")) {
+		if (cur === null || typeof cur !== "object") return undefined;
+		cur = (cur as Record<string, unknown>)[part];
+	}
+	return cur;
 }
 
 test("config export builds strictly from the allowlist and strips every excluded key and secret", async (t) => {
@@ -50,21 +70,13 @@ test("config export builds strictly from the allowlist and strips every excluded
 				},
 			},
 		],
-		funding: {
-			lab: { scheme: "declared", payer: "sponsor" },
-		},
+		funding: { lab: { scheme: "declared", payer: "sponsor" } },
 		chat: {
 			connection: "gw",
 			model: "corp-private-model",
 			thinkingLevel: "high",
-			modelPicker: {
-				cycleSet: ["gw/corp-private-model"],
-				favorites: ["gw/corp-private-model"],
-				recentLimit: 20,
-			},
-			steering: {
-				triage: { enabled: true, connection: "gw", model: "corp-private-model" },
-			},
+			modelPicker: { cycleSet: ["gw/corp-private-model"], favorites: ["gw/corp-private-model"], recentLimit: 20 },
+			steering: { triage: { enabled: true, connection: "gw", model: "corp-private-model" } },
 		},
 		fleet: {
 			defaultNode: "gpu1",
@@ -93,17 +105,8 @@ test("config export builds strictly from the allowlist and strips every excluded
 			concurrency: 4,
 		},
 		context: {
-			compaction: {
-				auto: true,
-				threshold: 0.75,
-				model: "gw/mini",
-				systemPrompt: "/home/alice/prompt.md",
-			},
-			memory: {
-				enabled: true,
-				connection: "gw",
-				model: "corp-private-model",
-			},
+			compaction: { auto: true, threshold: 0.75, model: "gw/mini", systemPrompt: "/home/alice/prompt.md" },
+			memory: { enabled: true, connection: "gw", model: "corp-private-model" },
 			semantic: {
 				enabled: false,
 				connection: "gw",
@@ -114,10 +117,7 @@ test("config export builds strictly from the allowlist and strips every excluded
 				inboxes: [{ id: "docs", root: "/home/alice/docs", scope: "global", project: null }],
 			},
 		},
-		systemOne: {
-			use: "gw",
-			engines: { local: { kind: "llm", connection: "gw" } },
-		},
+		systemOne: { use: "gw", engines: { local: { kind: "llm", connection: "gw" } } },
 		safety: {
 			sandbox: "required",
 			scratchRoots: ["/var/tmp/alice-scratch"],
@@ -127,12 +127,7 @@ test("config export builds strictly from the allowlist and strips every excluded
 				workers: { mode: "off", allow: ["mirror.internal:8443"], presets: [] },
 				upstreamProxy: "http://alice:hunter2@proxy.corp.local:8080",
 			},
-			homeReads: {
-				main: "listed",
-				workers: "listed",
-				roots: ["/home/alice/repos"],
-				toolchains: ["cargo"],
-			},
+			homeReads: { main: "listed", workers: "listed", roots: ["/home/alice/repos"], toolchains: ["cargo"] },
 			yoloAccepted: true,
 			yoloUnconfinedAccepted: true,
 			judge: {
@@ -145,10 +140,7 @@ test("config export builds strictly from the allowlist and strips every excluded
 			},
 			review: { enabled: true, connection: "gw", cadenceToolCalls: 12 },
 		},
-		interface: {
-			outputDetail: "compact",
-			keybindings: { submit: "enter" },
-		},
+		interface: { outputDetail: "compact", keybindings: { submit: "enter" } },
 		integrations: {
 			providerPackages: ["/home/alice/provider-pkg"],
 			hub: {
@@ -181,49 +173,27 @@ test("config export builds strictly from the allowlist and strips every excluded
 	};
 	writeFileSync(settingsPath(), stringifyYaml(rawSettings), "utf8");
 
-	const streams = captureStreams();
-	const code = runConfigExportCommand(["--name", "workstation", "--description", "Portable workstation toggles"], {
-		cwd: env.dir,
-		stdout: streams.stdout,
-		stderr: streams.stderr,
-	});
-	strictEqual(code, 0, streams.err());
-	strictEqual(streams.err(), "");
-	const yamlText = streams.out();
-
-	const parsed = parsePortableSettingsExport(yamlText);
+	const exp = runExport(["--name", "workstation", "--description", "Portable workstation toggles"], env.dir);
+	strictEqual(exp.code, 0, exp.err);
+	strictEqual(exp.err, "");
+	const parsed = parsePortableSettingsExport(exp.out);
 	ok(parsed.ok, parsed.ok ? "" : parsed.errors.join("; "));
 	strictEqual(parsed.document.name, "workstation");
 	strictEqual(parsed.document.description, "Portable workstation toggles");
 	ok(parsed.document.pancodeVersion.length > 0);
 	strictEqual(hasSecretShapedValue(parsed.document), false);
 
-	// Portable values survived.
-	const exportedSettings = parsed.document.settings as Record<string, Record<string, unknown>>;
-	strictEqual((exportedSettings.chat as Record<string, unknown>).thinkingLevel, "high");
-	strictEqual((exportedSettings.fleet as Record<string, unknown>).concurrency, 4);
-	strictEqual((exportedSettings.safety as Record<string, unknown>).sandbox, "required");
-	strictEqual((exportedSettings.interface as Record<string, unknown>).outputDetail, "compact");
-	strictEqual(
-		((exportedSettings.safety as Record<string, Record<string, unknown>>).review as Record<string, unknown>)
-			.cadenceToolCalls,
-		12,
-	);
-	deepStrictEqual(
-		(
-			(exportedSettings.safety as Record<string, Record<string, Record<string, unknown>>>).egress?.main as Record<
-				string,
-				unknown
-			>
-		).presets,
-		["github"],
-	);
-	deepStrictEqual((exportedSettings.safety as Record<string, Record<string, unknown>>).homeReads?.toolchains, ["cargo"]);
-	// Absolute worktree root path was excluded by construction.
-	strictEqual((exportedSettings.fleet as Record<string, unknown>).worktrees, undefined);
+	const exported = parsed.document.settings;
+	strictEqual(leaf(exported, "chat.thinkingLevel"), "high");
+	strictEqual(leaf(exported, "fleet.concurrency"), 4);
+	strictEqual(leaf(exported, "safety.sandbox"), "required");
+	strictEqual(leaf(exported, "interface.outputDetail"), "compact");
+	strictEqual(leaf(exported, "safety.review.cadenceToolCalls"), 12);
+	deepStrictEqual(leaf(exported, "safety.egress.main.presets"), ["github"]);
+	deepStrictEqual(leaf(exported, "safety.homeReads.toolchains"), ["cargo"]);
+	strictEqual(leaf(exported, "fleet.worktrees"), undefined);
 
-	// No excluded key, path, host, evidence stamp, trust grant or secret survives anywhere in the exported YAML.
-	const forbiddenSnippets = [
+	const forbidden = [
 		"connections:",
 		"funding:",
 		"systemOne:",
@@ -263,49 +233,26 @@ test("config export builds strictly from the allowlist and strips every excluded
 		"providerPackages",
 		"keybindings",
 	];
-	for (const snippet of forbiddenSnippets) {
-		ok(!yamlText.includes(snippet), `exported YAML leaked excluded snippet: ${snippet}`);
-	}
+	for (const snippet of forbidden) ok(!exp.out.includes(snippet), `exported YAML leaked: ${snippet}`);
 
 	// Symbolic worktree modes survive export, and --out writes the file atomically.
 	updateSettings((settings) => {
 		settings.fleet.worktrees.root = "tmpfs";
-		return settings;
 	});
 	const outFile = join(env.dir, "exported.yaml");
-	const outStreams = captureStreams();
-	strictEqual(
-		runConfigExportCommand(["--name", "tmpfs-export", "--out", outFile, "--json"], {
-			cwd: env.dir,
-			stdout: outStreams.stdout,
-			stderr: outStreams.stderr,
-		}),
-		0,
-		outStreams.err(),
-	);
-	const outDoc = JSON.parse(outStreams.out()) as { version: number; file: string; allowlistCount: number };
+	const outRes = runExport(["--name", "tmpfs-export", "--out", outFile, "--json"], env.dir);
+	strictEqual(outRes.code, 0, outRes.err);
+	const outDoc = JSON.parse(outRes.out) as { version: number; file: string; allowlistCount: number };
 	strictEqual(outDoc.version, 1);
 	strictEqual(outDoc.file, outFile);
 	strictEqual(outDoc.allowlistCount, PORTABLE_SETTING_LEAVES.size);
 	const fileParsed = parsePortableSettingsExport(readFileSync(outFile, "utf8"));
 	ok(fileParsed.ok);
-	strictEqual(
-		((fileParsed.document.settings.fleet as Record<string, Record<string, unknown>>).worktrees as Record<string, unknown>)
-			.root,
-		"tmpfs",
-	);
+	strictEqual(leaf(fileParsed.document.settings, "fleet.worktrees.root"), "tmpfs");
 
-	// Secret-shaped metadata on export is refused.
-	const badMeta = captureStreams();
-	strictEqual(
-		runConfigExportCommand(["--name", "bad", "--description", "key ghp_1234567890abcdefghij1234567890"], {
-			cwd: env.dir,
-			stdout: badMeta.stdout,
-			stderr: badMeta.stderr,
-		}),
-		2,
-	);
-	match(badMeta.err(), /secret-shaped/u);
+	const badMeta = runExport(["--name", "bad", "--description", "key ghp_1234567890abcdefghij1234567890"], env.dir);
+	strictEqual(badMeta.code, 2);
+	match(badMeta.err, /secret-shaped/u);
 });
 
 test("config import rejects every disallowed key, path, secret and schema error without writing", async (t) => {
@@ -313,226 +260,71 @@ test("config import rejects every disallowed key, path, secret and schema error 
 	t.after(() => env.restore());
 	updateSettings((settings) => {
 		settings.chat.thinkingLevel = "medium";
-		return settings;
 	});
 	const beforeText = readFileSync(settingsPath(), "utf8");
+	const base = (settings: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+		name: "bad",
+		description: "ok",
+		pancodeVersion: "0.9.4",
+		settings,
+		...extra,
+	});
 
-	const cases: Array<{ label: string; doc: Record<string, unknown>; expected: RegExp }> = [
-		{
-			label: "top-level schema version",
-			doc: { name: "bad", description: "x", pancodeVersion: "0.9.4", version: 2, settings: {} },
-			expected: /unknown top-level key: version/u,
-		},
-		{
-			label: "settings.version",
-			doc: { name: "bad", description: "x", pancodeVersion: "0.9.4", settings: { version: 2 } },
-			expected: /disallowed setting key: version/u,
-		},
-		{
-			label: "connections",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { connections: [{ id: "gw", runtime: "openai-compat", url: "http://127.0.0.1:4000" }] },
-			},
-			expected: /disallowed setting key: connections/u,
-		},
-		{
-			label: "funding",
-			doc: { name: "bad", description: "x", pancodeVersion: "0.9.4", settings: { funding: { lab: {} } } },
-			expected: /disallowed setting key: funding/u,
-		},
-		{
-			label: "fleet.nodes",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { fleet: { nodes: [{ id: "n1", host: "10.0.0.1", maxWorkers: 2 }] } },
-			},
-			expected: /disallowed setting key: fleet\.nodes/u,
-		},
-		{
-			label: "absolute worktree root path",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { fleet: { worktrees: { root: "/mnt/worktrees" } } },
-			},
-			expected: /fleet\.worktrees\.root must be disk, tmpfs or auto/u,
-		},
-		{
-			label: "safety.scratchRoots",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { scratchRoots: ["/var/tmp/x"] } },
-			},
-			expected: /disallowed setting key: safety\.scratchRoots/u,
-		},
-		{
-			label: "safety.egress.main.allow",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { egress: { main: { allow: ["example.com:443"] } } } },
-			},
-			expected: /disallowed setting key: safety\.egress\.main\.allow/u,
-		},
-		{
-			label: "safety.egress.upstreamProxy",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { egress: { upstreamProxy: "http://proxy:8080" } } },
-			},
-			expected: /disallowed setting key: safety\.egress\.upstreamProxy/u,
-		},
-		{
-			label: "safety.homeReads.roots",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { homeReads: { roots: ["/home/user/src"] } } },
-			},
-			expected: /disallowed setting key: safety\.homeReads\.roots/u,
-		},
-		{
-			label: "safety.yoloAccepted",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { yoloAccepted: true } },
-			},
-			expected: /disallowed setting key: safety\.yoloAccepted/u,
-		},
-		{
-			label: "safety.yoloUnconfinedAccepted",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { safety: { yoloUnconfinedAccepted: true } },
-			},
-			expected: /disallowed setting key: safety\.yoloUnconfinedAccepted/u,
-		},
-		{
-			label: "integrations.hub.confirmedRemote",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { integrations: { hub: { confirmedRemote: "https://example.com/hub" } } },
-			},
-			expected: /disallowed setting key: integrations\.hub\.confirmedRemote/u,
-		},
-		{
-			label: "integrations.hub.trustProjectImports",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { integrations: { hub: { trustProjectImports: true } } },
-			},
-			expected: /disallowed setting key: integrations\.hub\.trustProjectImports/u,
-		},
-		{
-			label: "context.semantic.assetIdentity",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { context: { semantic: { assetIdentity: "sha256:abc" } } },
-			},
-			expected: /disallowed setting key: context\.semantic\.assetIdentity/u,
-		},
-		{
-			label: "context.semantic.inboxes",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { context: { semantic: { inboxes: [] } } },
-			},
-			expected: /disallowed setting key: context\.semantic\.inboxes/u,
-		},
-		{
-			label: "store.roots",
-			doc: {
-				name: "bad",
-				description: "x",
-				pancodeVersion: "0.9.4",
-				settings: { store: { roots: [] } },
-			},
-			expected: /disallowed setting key: store/u,
-		},
-		{
-			label: "secret-shaped description",
-			doc: {
-				name: "bad",
-				description: "uses sk_test_1234567890abcdef",
-				pancodeVersion: "0.9.4",
-				settings: { chat: { thinkingLevel: "high" } },
-			},
-			expected: /secret-shaped/u,
-		},
-		{
-			label: "secret-shaped pancodeVersion",
-			doc: {
-				name: "bad",
-				description: "ok",
-				pancodeVersion: "ghp_1234567890abcdefghij1234567890",
-				settings: { chat: { thinkingLevel: "high" } },
-			},
-			expected: /secret-shaped/u,
-		},
-		{
-			label: "secret-shaped leaf value",
-			doc: {
-				name: "bad",
-				description: "ok",
-				pancodeVersion: "0.9.4",
-				settings: { chat: { replyLanguage: "ghp_1234567890abcdefghij1234567890" } },
-			},
-			expected: /secret-shaped/u,
-		},
-		{
-			label: "schema violation",
-			doc: {
-				name: "bad",
-				description: "ok",
-				pancodeVersion: "0.9.4",
-				settings: { context: { compaction: { threshold: 2.5 } } },
-			},
-			expected: /context\.compaction\.threshold/u,
-		},
+	const nested = (path: string, value: unknown): Record<string, unknown> =>
+		path.split(".").reduceRight<unknown>((acc, key) => ({ [key]: acc }), value) as Record<string, unknown>;
+	const disallowed = (path: string, value: unknown, reported = path): [string, Record<string, unknown>, RegExp] => [
+		path,
+		base(nested(path, value)),
+		new RegExp(`disallowed setting key: ${reported.replaceAll(".", "\\.")}`, "u"),
 	];
 
-	for (const [index, entry] of cases.entries()) {
+	const cases: ReadonlyArray<[string, Record<string, unknown>, RegExp]> = [
+		["top-level schema version", base({}, { version: 2 }), /unknown top-level key: version/u],
+		disallowed("version", 2),
+		disallowed("connections", [{ id: "gw", runtime: "openai-compat", url: "http://127.0.0.1:4000" }]),
+		disallowed("funding", { lab: {} }),
+		disallowed("fleet.nodes", [{ id: "n1", host: "10.0.0.1", maxWorkers: 2 }]),
+		["worktrees path", base(nested("fleet.worktrees.root", "/mnt/worktrees")), /fleet\.worktrees\.root must be disk/u],
+		disallowed("safety.scratchRoots", ["/var/tmp/x"]),
+		disallowed("safety.egress.main.allow", ["example.com:443"]),
+		disallowed("safety.egress.upstreamProxy", "http://proxy:8080"),
+		disallowed("safety.homeReads.roots", ["/home/user/src"]),
+		disallowed("safety.yoloAccepted", true),
+		disallowed("safety.yoloUnconfinedAccepted", true),
+		disallowed("integrations.hub.confirmedRemote", "https://example.com/hub"),
+		disallowed("integrations.hub.trustProjectImports", true),
+		disallowed("context.semantic.assetIdentity", "sha256:abc"),
+		disallowed("context.semantic.inboxes", []),
+		disallowed("store.roots", [], "store"),
+		[
+			"secret description",
+			base({ chat: { thinkingLevel: "high" } }, { description: "sk_test_1234567890abcdef" }),
+			/secret-shaped/u,
+		],
+		[
+			"secret version",
+			base({ chat: { thinkingLevel: "high" } }, { pancodeVersion: "ghp_1234567890abcdefghij1234567890" }),
+			/secret-shaped/u,
+		],
+		["secret leaf", base(nested("chat.replyLanguage", "ghp_1234567890abcdefghij1234567890")), /secret-shaped/u],
+		["schema violation", base(nested("context.compaction.threshold", 2.5)), /context\.compaction\.threshold/u],
+	];
+
+	for (const [index, [label, doc, expected]] of cases.entries()) {
 		const file = join(env.dir, `bad-${index}.yaml`);
-		writeFileSync(file, stringifyYaml(entry.doc), "utf8");
+		writeFileSync(file, stringifyYaml(doc), "utf8");
 		let asked = 0;
-		const streams = captureStreams();
-		const code = await runConfigImportCommand([file], {
+		const res = await runImport([file], {
 			cwd: env.dir,
 			interactive: true,
 			ask: async () => {
 				asked += 1;
 				return "y";
 			},
-			stdout: streams.stdout,
-			stderr: streams.stderr,
 		});
-		strictEqual(code, 2, `${entry.label}: expected exit 2, got ${code}\nstderr=${streams.err()}`);
-		strictEqual(asked, 0, `${entry.label}: rejected import must never prompt`);
-		match(streams.err(), entry.expected, entry.label);
+		strictEqual(res.code, 2, `${label}: expected exit 2, got ${res.code}\nstderr=${res.err}`);
+		strictEqual(asked, 0, `${label}: rejected import must never prompt`);
+		match(res.err, expected, label);
 	}
 	strictEqual(readFileSync(settingsPath(), "utf8"), beforeText);
 });
@@ -549,7 +341,6 @@ test("config import shows unified diff, auto-denies unattended in default and yo
 		settings.connections = [{ id: "gw", runtime: "openai-compat", url: "http://192.0.2.1:4000/v1" }];
 		settings.safety.autonomy = "default";
 		settings.safety.yoloAccepted = true;
-		return settings;
 	});
 
 	const importFile = join(env.dir, "tweak.yaml");
@@ -559,101 +350,51 @@ test("config import shows unified diff, auto-denies unattended in default and yo
 			name: "tweak",
 			description: "Small portable tweak",
 			pancodeVersion: "0.9.4",
-			settings: {
-				chat: { thinkingLevel: "high" },
-				interface: { outputDetail: "compact" },
-			},
+			settings: { chat: { thinkingLevel: "high" }, interface: { outputDetail: "compact" } },
 		}),
 		"utf8",
 	);
 
 	// No --yes flag exists (never silent).
-	const yesFlag = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile, "--yes"], {
-			cwd: projectDir,
-			interactive: true,
-			stdout: yesFlag.stdout,
-			stderr: yesFlag.stderr,
-		}),
-		2,
-	);
-	match(yesFlag.err(), /unknown flag: --yes/u);
+	const yesFlag = await runImport([importFile, "--yes"], { cwd: projectDir, interactive: true });
+	strictEqual(yesFlag.code, 2);
+	match(yesFlag.err, /unknown flag: --yes/u);
 
 	// Unattended in default autonomy: prints unified diff and auto-denies without writing.
-	const unattendedDefault = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile], {
-			cwd: projectDir,
-			interactive: false,
-			stdout: unattendedDefault.stdout,
-			stderr: unattendedDefault.stderr,
-		}),
-		2,
+	const unattendedDefault = await runImport([importFile], { cwd: projectDir, interactive: false });
+	strictEqual(unattendedDefault.code, 2);
+	match(
+		unattendedDefault.out,
+		/--- settings\.yaml[\s\S]*\+\+\+ settings\.yaml[\s\S]*- {2}thinkingLevel: low[\s\S]*\+ {2}thinkingLevel: high/u,
 	);
-	match(unattendedDefault.out(), /--- settings\.yaml/u);
-	match(unattendedDefault.out(), /\+\+\+ settings\.yaml/u);
-	match(unattendedDefault.out(), /- {2}thinkingLevel: low/u);
-	match(unattendedDefault.out(), /\+ {2}thinkingLevel: high/u);
-	match(unattendedDefault.err(), /attended operator/u);
+	match(unattendedDefault.err, /attended operator/u);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 
-	// Switch user settings to yolo autonomy: unattended MUST STILL auto-deny.
+	// Switch to yolo: unattended still auto-denies, attended still prompts.
 	updateSettings((settings) => {
 		settings.safety.autonomy = "yolo";
-		return settings;
 	});
-	const unattendedYolo = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile, "--json"], {
-			cwd: projectDir,
-			interactive: false,
-			stdout: unattendedYolo.stdout,
-			stderr: unattendedYolo.stderr,
-		}),
-		2,
-	);
-	strictEqual(JSON.parse(unattendedYolo.out()).error.code, "confirmation_required");
+	const unattendedYolo = await runImport([importFile, "--json"], { cwd: projectDir, interactive: false });
+	strictEqual(unattendedYolo.code, 2);
+	strictEqual(JSON.parse(unattendedYolo.out).error.code, "confirmation_required");
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 
-	// Attended in yolo autonomy: STILL prompts; declining writes nothing.
 	let prompts = 0;
-	const declinedYolo = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile], {
-			cwd: projectDir,
-			interactive: true,
-			ask: async () => {
-				prompts += 1;
-				return "n";
-			},
-			stdout: declinedYolo.stdout,
-			stderr: declinedYolo.stderr,
-		}),
-		1,
-	);
+	const reply = (text: string) => async () => {
+		prompts += 1;
+		return text;
+	};
+	const declinedYolo = await runImport([importFile], { cwd: projectDir, interactive: true, ask: reply("n") });
+	strictEqual(declinedYolo.code, 1);
 	strictEqual(prompts, 1);
-	match(declinedYolo.err(), /declined/u);
+	match(declinedYolo.err, /declined/u);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 
-	// Attended in yolo autonomy: approving writes ONLY XDG user settings and preserves excluded keys and project settings.
-	const approvedYolo = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile], {
-			cwd: projectDir,
-			interactive: true,
-			ask: async () => {
-				prompts += 1;
-				return "yes";
-			},
-			stdout: approvedYolo.stdout,
-			stderr: approvedYolo.stderr,
-		}),
-		0,
-		approvedYolo.err(),
-	);
+	// Approving writes ONLY XDG user settings and preserves excluded keys and project settings.
+	const approvedYolo = await runImport([importFile], { cwd: projectDir, interactive: true, ask: reply("yes") });
+	strictEqual(approvedYolo.code, 0, approvedYolo.err);
 	strictEqual(prompts, 2);
-	match(approvedYolo.out(), /Applied 2 setting change\(s\)/u);
+	match(approvedYolo.out, /Applied 2 setting change\(s\)/u);
 	const after = readSettings();
 	strictEqual(after.chat.thinkingLevel, "high");
 	strictEqual(after.interface.outputDetail, "compact");
@@ -662,17 +403,9 @@ test("config import shows unified diff, auto-denies unattended in default and yo
 	strictEqual(readFileSync(projectSettingsFile, "utf8"), "chat:\n  thinkingLevel: high\n");
 
 	// Re-importing the same file is a no-op and does not prompt.
-	const noop = captureStreams();
-	strictEqual(
-		await runConfigImportCommand([importFile], {
-			cwd: projectDir,
-			interactive: false,
-			stdout: noop.stdout,
-			stderr: noop.stderr,
-		}),
-		0,
-	);
-	match(noop.out(), /No settings changed/u);
+	const noop = await runImport([importFile], { cwd: projectDir, interactive: false });
+	strictEqual(noop.code, 0);
+	match(noop.out, /No settings changed/u);
 });
 
 test("bundled minimal, everyday and fleet presets validate, match their contracts and import cleanly", async (t) => {
@@ -686,42 +419,20 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 		ok(parsed.ok, `${preset}: ${parsed.ok ? "" : parsed.errors.join("; ")}`);
 		strictEqual(parsed.document.name, preset);
 		strictEqual(hasSecretShapedValue(parsed.document), false);
+		if (preset === "everyday") deepStrictEqual(parsed.document.settings, extractPortableSettings(DEFAULT_SETTINGS));
 	}
 
-	// everyday equals the shipped defaults on every allowlisted leaf.
-	const everydayPath = resolveBundledPresetPath("everyday");
-	ok(everydayPath);
-	const everydayParsed = parsePortableSettingsExport(readFileSync(everydayPath, "utf8"));
-	ok(everydayParsed.ok);
-	deepStrictEqual(everydayParsed.document.settings, extractPortableSettings(DEFAULT_SETTINGS));
+	const noop = await runImport(["everyday"], { cwd: env.dir, interactive: false });
+	strictEqual(noop.code, 0);
+	match(noop.out, /No settings changed/u);
 
-	// Importing everyday on fresh defaults is a clean no-op.
-	const noopStreams = captureStreams();
-	strictEqual(
-		await runConfigImportCommand(["everyday"], {
-			cwd: env.dir,
-			interactive: false,
-			stdout: noopStreams.stdout,
-			stderr: noopStreams.stderr,
-		}),
-		0,
-	);
-	match(noopStreams.out(), /No settings changed/u);
+	const applyPreset = async (name: string) => {
+		const res = await runImport([name], { cwd: env.dir, interactive: true, ask: async () => "y" });
+		strictEqual(res.code, 0, res.err);
+		return readSettings();
+	};
 
-	// minimal turns off delegation side-subsystems while keeping safety defaults intact.
-	const minimalStreams = captureStreams();
-	strictEqual(
-		await runConfigImportCommand(["minimal"], {
-			cwd: env.dir,
-			interactive: true,
-			ask: async () => "y",
-			stdout: minimalStreams.stdout,
-			stderr: minimalStreams.stderr,
-		}),
-		0,
-		minimalStreams.err(),
-	);
-	const minimal = readSettings();
+	const minimal = await applyPreset("minimal");
 	deepStrictEqual(minimal.turnControl.hooks, []);
 	strictEqual(minimal.context.memory.enabled, false);
 	strictEqual(minimal.context.memory.surfaces.delivery, "off");
@@ -733,20 +444,7 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 	strictEqual(minimal.context.semantic.enabled, false);
 	deepStrictEqual(minimal.safety, DEFAULT_SETTINGS.safety);
 
-	// fleet enables fleet-facing defaults without machine-specific values.
-	const fleetStreams = captureStreams();
-	strictEqual(
-		await runConfigImportCommand(["fleet"], {
-			cwd: env.dir,
-			interactive: true,
-			ask: async () => "y",
-			stdout: fleetStreams.stdout,
-			stderr: fleetStreams.stderr,
-		}),
-		0,
-		fleetStreams.err(),
-	);
-	const fleet = readSettings();
+	const fleet = await applyPreset("fleet");
 	strictEqual(fleet.fleet.worktrees.root, "auto");
 	ok(fleet.fleet.adaptiveRouting.roles.length > 0);
 	ok(fleet.fleet.adaptiveRouting.postures.length > 0);
@@ -756,20 +454,7 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 	strictEqual(fleet.interface.guiTurnCapacity, 8);
 	deepStrictEqual(fleet.safety, DEFAULT_SETTINGS.safety);
 
-	// Importing everyday reverts back to shipped defaults.
-	const revertStreams = captureStreams();
-	strictEqual(
-		await runConfigImportCommand(["everyday"], {
-			cwd: env.dir,
-			interactive: true,
-			ask: async () => "y",
-			stdout: revertStreams.stdout,
-			stderr: revertStreams.stderr,
-		}),
-		0,
-		revertStreams.err(),
-	);
-	deepStrictEqual(readSettings(), DEFAULT_SETTINGS);
+	deepStrictEqual(await applyPreset("everyday"), DEFAULT_SETTINGS);
 });
 
 test("config export and config import answer --help, route through config CLI, and appear in help --json", async (t) => {
@@ -790,8 +475,8 @@ test("config export and config import answer --help, route through config CLI, a
 	strictEqual(impHelp.code, 0, impHelp.stderr);
 	match(impHelp.stdout, /^pancode config import /u);
 	strictEqual(manifest.code, 0, manifest.stderr);
-	const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves.map((leaf) =>
-		leaf.path.join(" "),
+	const leaves = (JSON.parse(manifest.stdout) as { leaves: Array<{ path: string[] }> }).leaves.map((l) =>
+		l.path.join(" "),
 	);
 	ok(leaves.includes("config export"), "help --json includes config export");
 	ok(leaves.includes("config import"), "help --json includes config import");
