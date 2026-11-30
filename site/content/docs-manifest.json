@@ -70,6 +70,12 @@
       "sourceSha256": "bcaf8027d9b555e968937f9dd232f4163dd1e971a213bfdb2bd62496f158559f"
     },
     {
+      "path": "guide/analytics.md",
+      "source": "docs/guide/analytics.md",
+      "sha256": "8a94e36df5a8826ff5dab3713d81aa7008557b60018103eaf38f18778d889c23",
+      "sourceSha256": "9ff733e62c25a85e4349be934ac305289dacca9d38332cb380fc6b41c58bd7d3"
+    },
+    {
       "path": "guide/panstore.md",
       "source": "docs/guide/panstore.md",
       "sha256": "279494685a3d8cede292ee497e7ac9b9ba57869a86c02fc211f6f3c2c1cd6caa",

@@ -41,8 +41,11 @@ On native Windows, run `irm https://pancode.dev/install.ps1 | iex` in
 PowerShell. Windows has no command sandbox and the test suites run on Linux
 only, so WSL2 is the recommended route.
 
-The installer puts the launcher at `~/.local/bin/pancode`. If your shell
-cannot find `pancode`, follow the installer's `PATH` instruction, then run
+The installer puts the launcher at `~/.local/bin/pancode`, adds it to `PATH`
+by default on interactive installs (pass `--no-modify-path` or `-NoModifyPath`
+to skip), and sets up the desktop app on interactive desktop sessions (pass
+`--no-gui` or `-NoGui` to skip). If your shell cannot find `pancode`, open a
+new shell or follow the installer's `PATH` instruction, then run
 `command -v pancode` to see which file the bare name reaches.
 
 <details>
@@ -78,8 +81,11 @@ upgrade, rollback, reset and uninstall.
 ## Your first task
 
 Start PanCode in a project. The first launch connects a model: it offers what
-it found on this machine, or you pick an API key, a subscription, a model
-server or a setup file from your lab.
+it found on this machine (environment keys, stored logins, installed vendor
+CLIs, or local model servers), or you pick an API key, a subscription, a model
+server or a setup file from your lab. From inside a session, ask
+`Take a 2-minute tour with Panos` for a read-only hands-on tour of your
+workspace.
 
 ```bash
 cd /path/to/your/project
@@ -108,7 +114,8 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 
 - **Terminal and desktop.** The terminal is the primary interface, and
   `pancode gui` serves a desktop app (alpha) from your machine on the same
-  runtime, settings and sessions. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
+  runtime, settings and sessions, with background login services and native
+  launchers on Linux, macOS (`~/Applications/PanCode.app`) and Windows. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
   machine or on SSH nodes you have verified, and `pancode fleet run` runs a
   saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
@@ -133,13 +140,17 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   `science-data` plugin one for dataset catalogs. `pancode hub install
   plugin:hpc` adds it, and Claude Code and Codex can run the same servers.
   [Science packs](docs/guide/panhub.md#science-packs)
-- **Data analytics.** `pancode hub install plugin:data-analytics --project`
-  adds skills for pandas, charts, scikit-learn and time series, DuckDB and
-  Excel MCP servers, three analytics agents, and a skill that starts a pinned
-  uv Python project on request. `Alt+K` opens the board, where PanCode shows
-  the session's data, charts and model runs, and in VS Code's terminal PanCode
-  draws charts inline when the terminal's image setting is on and opens files
-  in the editor. [Data analytics](docs/guide/analytics.md)
+- **Data analytics.** PanCode's built-in `data` tool computes exact column
+  profiles, filtered counts, group-by aggregates and exact decimal sums across
+  CSV, TSV, `.xlsx` and Parquet without a script.
+  `pancode hub install plugin:data-analytics --project` adds nine skills for
+  pandas, matplotlib and interactive Plotly charts, AppTest-verified Streamlit
+  dashboards, Tableau, scikit-learn and time series, DuckDB and Excel MCP
+  servers, four analytics agents, a `pypi` egress preset, and a skill that
+  starts and checks a pinned uv Python project on request. `Alt+K` opens the
+  board, where PanCode shows the session's data, charts and model runs, and in
+  VS Code's terminal PanCode draws charts inline when the terminal's image
+  setting is on and opens files in the editor. [Data analytics](docs/guide/analytics.md)
 - **ACP beside other agents.** `pancode acp` serves PanCode to ACP editors, and
   Panos can delegate a task to an installed coding agent, and
   `pancode interop adopt` brings that agent's skills, agents and prompts in

@@ -87,6 +87,15 @@
 		"summary": "gui.md"
 	},
 	{
+		"path": "guide/analytics.md",
+		"source": "docs/guide/analytics.md",
+		"title": "Data analytics with PanCode",
+		"group": "Everyday use",
+		"excerpt": "Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.",
+		"description": "Profile and aggregate CSV, TSV, xlsx and Parquet tables with PanCode's data tool, use the data-analytics pack, and review outputs on the board.",
+		"summary": "analytics.md"
+	},
+	{
 		"path": "guide/panstore.md",
 		"source": "docs/guide/panstore.md",
 		"title": "Keep results in PanStore",

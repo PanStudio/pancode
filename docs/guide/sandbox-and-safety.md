@@ -34,10 +34,17 @@ machines. Commands run unsandboxed, as you, with your credentials. It needs
 `safety.yoloConfinement: unconfined` in your user settings and its own one-time
 acceptance. A short floor still blocks wiping `/`, your home directory or a
 system tree, formatting disks, fork bombs, and writes into PanCode's own
-settings and credentials. The floor also reads the shell scripts a
-command runs by path, through `exec` or with `source`. A change only you may
-make, such as project trust or PanCode's own settings, is refused with a
-message that sends the agent to you.
+settings, user `mcp.yaml`, `hooks.yaml`, user `PANCODE.md` handbook, credentials
+and workspace trust records, as well as shell calls that run mutating PanCode
+CLI commands (such as `configure`, `config set|unset|trust`, `interop adopt -y`,
+`fleet nodes`, `verifiers ... -y`, `doctor --fix`, `programs` and `upgrade`).
+The floor also reads the shell scripts a command runs by path, through `exec`
+or with `source`. Operator-only settings confirmations (`configure_pancode`,
+project `.pancode/{settings*.yaml,mcp.yaml,hooks*.yaml}` edits, hub mutations
+and MCP skill approvals) still ask you on an approval card at both `default`
+and `yolo` (auto-denying if unanswered) and are denied for workers. A change
+only you may make, such as project trust or PanCode's own settings, is refused
+with a message that sends the agent to you.
 
 Set the level in `/settings`, `pancode configure`, with `--autonomy`, or
 with the leader key and `y`. The first switch to yolo shows a one-time
@@ -304,7 +311,15 @@ sets dispatched workers' commands:
 `allow` lists exact `host:port` origins (`registry.npmjs.org:443`, IPv6 in
 brackets, no wildcards). `presets` names bundles of exact hosts: `npm`,
 `pypi`, `github`, `crates` and `go`. A refused connection is named in the
-command's result, which also lists any port the command was listening on.
+command's result, which also lists any port the command was listening on. When
+a refused or asked origin belongs to a built-in preset, the hint and approval
+card name that preset (and any installed pack in the main session workspace
+that declares it) along with where to grant it permanently (`Settings -> Safety
+-> Sandbox`, `pancode configure --settings`, or user `settings.yaml`). Hub packs
+may declare built-in presets in `extensions["dev.pancode"].egressPresets`; user
+installs review and add them to `safety.egress.main.presets` only with attended
+approval, never touching workers' egress and never from project scope
+([Pack egress presets](panhub.md#pack-egress-presets)).
 
 ```yaml
 safety:

@@ -1,5 +1,95 @@
 # Changelog
 
+## 0.9.5 - 2026-11-30
+
+### Data tool and data analytics
+
+- The `data` tool answers counts and totals on CSV, TSV, `.xlsx` and Parquet tables exactly, so they need no script. It streams the file, so a large table stays in bounded memory.
+- `op: "stats"` profiles every column, or the ones `columns` names. A profile gives present values, empty cells, missing-value markers such as `NA`, `N/A`, `#N/A`, `NaN`, `null`, `None` and `-` counted apart, distinct values, the top 5 values, `min`, `max`, `mean`, `sum` and population `std` for numbers, and earliest and latest for dates. Past 100,000 distinct values in a column, or 4,000,000 across one call, the distinct count is an estimate, marked as one.
+- `where` filters rows for `stats` and `select`. Its operators are `eq`, `ne`, `in`, `lt`, `lte`, `gt`, `gte`, `is_null`, `starts_with` and `contains`; a bare value means `eq`, and only `is_null` matches an empty cell. `starts_with` and `contains` test the cell text as written.
+- `op: "stats"` with `aggregates` (`count`, `count:col`, `count_distinct:col`, `sum:col`, `mean:col`, `min:col`, `max:col`, where `col` may be a product `A*B`) and `group_by` returns one row per group, up to 100,000 groups, plus a `total` over every matching row so the groups reconcile. `order_by` sorts the groups (default `-count`), and a group whose sort value is null comes last. Without `group_by` it returns the `total` alone, so `aggregates: ["count"]` is an exact filtered count.
+- A filtered `select` returns matching rows a page at a time. When it stops at its `limit`, `rowsMatched` is `null` and the result points to a `stats` count.
+- Sums, means and standard deviations are exact decimals, Parquet `DECIMAL` columns included. Numbers compare and group by value, so `17850.0` equals `17850`, while `00123` stays text. In a column that also holds text, values group as text, so an id such as `15E02` is not read as 1500; `sum`, `mean` and the bounds `lt`, `lte`, `gt` and `gte` still read the numbers.
+- ISO 8601 text is a date. A day/month column such as `12/1/2010` is a date only when some value settles which field is the day. Otherwise `stats` reports it ambiguous, and `where` or `min`/`max` on it is refused with both readings shown until you pass `date_format`, such as `"D/M/YYYY"` or one format per column.
+- `.xlsx` workbooks are a new `data` format. `table` or `sheet` names the sheet, the first by default. `inspect` keeps Excel date serials as stored, while `stats` and `select` turn date cells into ISO dates and say so in `view.converted`. Elapsed-time formats such as `[h]:mm` read as durations ordered by length, error cells count as missing with a note, and empty rows are skipped anywhere in a sheet.
+- On Parquet, `stats` now gives the table profile above instead of `argmin`, `argmax` and a row window. `TIME` columns read as times, nested columns are skipped with a note and refused when you name one, and `max_bytes` bounds a scan even inside one row group.
+- With `header: "auto"`, a first row of only numbers is read as data, and the result says so.
+- `plugin:data-analytics` 0.2.0 merges its skills into nine: `analysis-project`, `grain-check`, `pandas-descriptive`, `excel`, `charts`, `streamlit-app`, `tableau`, `modelling` and `customer-analytics`. `analysis-project` checks a project folder read-only with `check_workspace.py`, `charts` draws Plotly charts with `plotly_chart.py`, `streamlit-app` tests a dashboard headless with `verify_app.py`, and `tableau` reads GBP exports.
+- The pack has four agents: `data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`. Its skills and agents look at data with the `data` tool before writing Python, and the pack declares the `pypi` egress preset.
+
+### Onboarding, models and workers
+
+- First-run setup finds installed vendor CLIs that are already signed in: `copilot`, `claude`, `codex` and Antigravity's `agy`. It only reads what is on disk, never starts a sign-in, never runs `agy`, and honours `PANCODE_INTEROP_HOME`.
+- A found `copilot` or `claude` login is offered even before its SDK component is installed. One confirmation, `Install and connect` or `Not now`, installs `copilot-sdk` or `claude-sdk` and connects. A found `codex` becomes a `codex-cli` worker connection. A found `agy` is offered only as the ACP delegation peer `antigravity` in `integrations.externalAgents.entries`, never as a chat or fleet route.
+- In the desktop app's setup wizard, GitHub Copilot sign-in names `copilot login` (or `gh auth login`) and offers `Check again` without cancelling setup.
+- After you add a Claude, Codex or Copilot subscription connection (`anthropic-max`, `claude-sdk`, `claude-code`, `openai-codex`, `codex-cli`, `copilot-sdk`), setup proposes a model for each of seven roles: Panos chat, critical verdicts, harness mechanics, proactive memory, portable compaction, workers and architect. It prefers the models the CLI or SDK reports, falls back inside the same model family, and offers another connected subscription only as an optional suggestion.
+- The role proposal is one settings diff, previewed through `configure_pancode` in the terminal and the desktop app. `Apply role assignments` saves it in one batch to `chat`, `fleet.default`, `fleet.profiles`, `fleet.agentProfiles`, `context.memory` and `context.compaction.model`, and sets `context.compaction.provider: off` when it was `native`. `Skip for now` keeps the saved default model only.
+- A first run offers a checklist of skills, agents and other resources found in other coding agents' folders, to import into your user scope. Adopted skills and agents stay text-only, and the source folders are never changed.
+- After setup in your home directory or a system folder, PanCode offers a project folder it found under your home, a path you type, a new folder, the current folder anyway, or exit.
+- New bundled `skill:pancode-tour` gives a read-only, hands-on tour of your workspace. Ask `Take a 2-minute tour with Panos`; the first-boot TUI welcome dashboard and the desktop app's Home page and chat starters suggest it. It replaces the separate demo guidance in attended prompts.
+- Post-turn tips (`interface.demo`) now also appear in attended ACP and desktop app sessions as `session_info_update` notices, without the TUI-only key tips. YOLO tips follow `safety.yoloConfinement` and mention the `configure_pancode` approval card.
+- `claude-code` and `codex-cli` connections in user settings take write-capable worker tasks by default. Set `trustedUnmediated: false` on the connection to opt out. `opencode-cli`, `pi-cli` and other unmediated runtimes still need `trustedUnmediated: true`, and a connection declared in project settings never gets this trust.
+- `pancode connections`, `pancode configure` and `pancode doctor` show whether each unmediated CLI connection's write workers are trusted.
+- Antigravity's user folder is `~/.gemini/antigravity-cli`, or `ANTIGRAVITY_HOME`. `pancode interop adopt` and `pancode configure --section workspace` find resources on disk even when the host's CLI is not installed, and started from home they no longer list user items again as project items. `pancode interop adopt --help` lists the `hook` and `instructions` kinds.
+
+### Settings and cost limits
+
+- `pancode config export [--name <name>] [--description <text>] [--out <file>] [--json]` writes your portable user settings as YAML. It never exports connections, credentials, paths, proxies, nodes, trust grants or acceptance records.
+- `pancode config import <file-or-preset> [--json]` reads an exported file or one of three bundled presets, `minimal`, `everyday` and `fleet`, from `hub/settings/`. It validates the file, shows a diff against your user settings, and writes `settings.yaml` only after you approve. It has no `--yes`, and without an attended terminal it writes nothing, at `default` and `yolo` alike.
+- `configure_pancode` takes a batch of up to 25 changes, `changes: [{path, value}, ...]`, approved on one card and saved together. `action: "rollback"` restores a change logged in `<state>/settings-changes.jsonl` after you approve; `changeId` picks one, else the latest. `safety.judge.connection`, `safety.judge.model` and `context.compaction.*` are now eligible paths.
+- `safety.limits.sessionCostUsd` and `context.memory.sideShare` now apply only to pay-per-token routes. Subscription routes (`anthropic-max`, `claude-code`, `claude-sdk`, `openai-codex`, `codex-cli`, `copilot-sdk`, or a connection bound to an OAuth or recurring-fee funding pool) and local or free routes have no spend ceiling. That holds for compaction overrides, zero-rate connections and queued runs too.
+- On a subscription route, a rate-limit or quota window is waited out and retried, honouring the reset time the provider gives. Content filters and disk or storage quota errors still fail at once.
+- `chat.cacheKeepalive` now defaults to `false`.
+- `fleet.default.node` is removed; placement never read it. A `settings.yaml` that still sets it fails validation as an unknown key until you delete the key. Use `fleet.defaultNode` or `fleet.profiles.<name>.node`.
+- The connection and model pickers in `pancode configure` save the entry you chose. A list that hid some models could save a different one.
+
+### Safety
+
+- Settings confirmations ask the operator at `default` and at `yolo`, unconfined yolo included: `configure_pancode` apply and rollback, `fleet-routing-settings`, `project-settings-confirm`, `hub-confirm` and MCP skill approval. Unanswered, they are denied, and a dispatched worker is always denied.
+- `project-settings-confirm` covers `.pancode/settings.yaml`, `settings.local.yaml`, `mcp.yaml`, `hooks.yaml` and `hooks.local.yaml`.
+- Settings cards, and every card at `yolo`, never wait forever. With `safety.unattendedAfterMs: 0` they wait the 300-second default and are then denied. After any card goes unanswered, later cards wait at most 30 seconds until you press a key or answer one.
+- Writes to the user `mcp.yaml`, `hooks.yaml` and `PANCODE.md` in `<configDir>` are blocked like writes to `settings.yaml` and workspace trust records.
+- The model's shell calls are blocked from more PanCode commands: `pancode interop adopt --yes` or `-y` without `--dry-run`, `pancode fleet nodes add|remove|setup|install|programs` and `test --record`, `pancode verifiers` changes with `--yes` or `-y`, `pancode doctor --fix`, `pancode programs install|remove|reset-profile`, `pancode upgrade` without `--dry-run`, and `pancode semantic qualify` and `inbox add|remove`.
+- The `settings-authority` rule also catches these commands after leading global flags or a moved `--scope` flag, and relocating `PANCODE_*` variables no longer exempts a project-scoped change.
+- `pancode run --answers <file>` stays headless. `configure_pancode` only previews, `restart_session` is not offered, and each permission ask is denied.
+
+### Install and uninstall
+
+- Interactive `install.sh` and `install.ps1` runs now put PanCode on `PATH` by default. `install.sh` appends a line marked `# added by pancode install.sh` to your shell startup file; `install.ps1` adds the bin folder to the user `PATH` and the current PowerShell session. Pass `--no-modify-path` (`-NoModifyPath`) or `PANCODE_MODIFY_PATH=0` to skip it.
+- Non-interactive installs (CI, background updates, no terminal) leave `PATH` alone unless you pass `--modify-path` (`-ModifyPath`) or `PANCODE_MODIFY_PATH=1`. `install.ps1` no longer accepts `-AddToPath`. A `PATH` entry with a trailing slash now counts as present.
+- On an interactive desktop session, both installers set up the desktop app's background service and launcher. `--gui` (`-Gui`) or `PANCODE_INSTALL_GUI=1` sets it up without a desktop session, and `--no-gui` (`-NoGui`) or `PANCODE_INSTALL_GUI=0` skips it.
+- Both installers then ask `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal` and `3) Later`. `--yes`/`-y` (`-Yes`) or `--no-gui` (`-NoGui`) skips the question.
+- The installers never pass `--handover`. An app another installation runs is left alone, and the installer names `gui background install --handover`. An existing service counts as ready only when its `server.json` points into this install's `versions/`, and under WSL the Windows Start Menu is named only when its shortcut was made.
+- `pancode uninstall` removes the `PATH` block whether it names the bin folder directly or through a symlink, edits a symlinked startup file once, and checks both `~/.config/fish/config.fish` and `$XDG_CONFIG_HOME/fish/config.fish`. It removes the Windows user `PATH` entry with or without a trailing slash. It keeps `PATH` as it is while another program uses the bin folder or after a removal failed.
+- `pancode upgrade --rollback` to an older version no longer records an accepted downgrade in `home.json`. The older version asks before opening a home the newer one used, and headless runs and ACP need `PANCODE_ALLOW_OLDER=1`.
+- An install no longer removes the `pankit` launcher a 0.9.1 install left.
+
+### Desktop app
+
+- On macOS, `pancode gui background install` and `pancode gui launcher install` create `~/Applications/PanCode.app`, or `<prefix>/PanCode.app` with `--prefix`. Its `Contents/MacOS/PanCode` opens PanCode through the stable launcher, and PanCode tracks `Contents/Info.plist`, `Contents/Resources/PanCode.icns` and that file by SHA-256 in `<state>/gui/background/macos-app.json`. The LaunchAgent names the app, `dev.pancode.PanCode`, in `AssociatedBundleIdentifiers`.
+- On macOS, `pancode gui` and `pancode gui background open` open a window without browser chrome in Google Chrome, Microsoft Edge or Chromium from `/Applications` or `~/Applications`, and fall back to the default browser.
+- On native Windows, `pancode gui background install` adds a Start Menu `PanCode.lnk` with its icon under `%LOCALAPPDATA%\pancode\gui\`.
+- `pancode gui background install` checks for a clashing launcher before it changes the service. `restart` waits until the Windows logon task or the macOS LaunchAgent has stopped before it starts again.
+- `pancode uninstall` and `pancode reset --state` or `--all` remove the background service and its launcher on Linux, macOS and Windows. On macOS, `reset --state` removes an owned `~/Applications/PanCode.app` and stops if the app is foreign or modified.
+- Version pruning, `pancode uninstall --inactive` and a new `GUI orphan` warning in `pancode doctor` check desktop files on all three platforms: `<state>/gui/background/*.{json,service,plist}`, Linux systemd units and `.desktop` entries, macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist` and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and Windows `PanCode.lnk` and `%LOCALAPPDATA%\pancode\gui`.
+
+### Hub, egress and skills
+
+- Clean installs no longer install specialist packs, and `hub/defaults.yaml` is empty. `extension:music`, `extension:arena`, `extension:research` and `extension:campaign` stay bundled and install through `/hub` or `pancode hub install`.
+- Packs an earlier release installed by default stay installed, and `pancode upgrade --post-install` no longer installs or updates them.
+- In an attended session where `pancode_hub` is reachable, the prompt's `# Catalogs` lists bundled packs you have not installed. Panos proposes one only when a task clearly benefits and never installs on its own.
+- A plugin or skill manifest can ask for built-in egress presets (`npm`, `pypi`, `github`, `crates`, `go`) in `extensions["dev.pancode"].egressPresets`, and `pancode hub inspect` shows them.
+- A user-scope `install`, `update`, `enable`, `disable` or `remove` shows the presets it would add or remove with their exact origins, and changes `safety.egress.main.presets` only when you approve: `[y/N]` in the CLI, `Enter` or `k` in the TUI review. Unattended runs, `hub update --all` and project-scope packs never change user settings, and workers' egress is never touched.
+- Disabling or removing a pack removes a preset it added only when no other enabled user pack declares it and you had not set it yourself.
+- A refused shell connection to a host in a built-in preset names that preset, any installed pack that declares it, and where to grant it: `Settings -> Safety -> Sandbox`, `pancode configure --settings` or user `settings.yaml`.
+- Skill offers match more of what you type. Words of 5 or more letters match across English endings and one-letter typos, a typo-only match ranks below an exact one, and skills are filtered for relevance before the top 5 are picked.
+- The skill reminder now reads `[Skills] Matching workflows for this task. Respect tool and task restrictions.` Catalog purposes run to 140 characters, up from 80, and the prompt asks the model to load a matching skill before it starts the task.
+
+### ACP
+
+- `pancode acp` answers the first session request (`session/new`, `session/load`, `session/resume` or `session/list`) before it loads the dispatch engine, so a client connects sooner. Later requests wait in order until the engine is ready.
+- A `session/cancel` during that wait cancels the held prompt with `{stopReason: "cancelled"}`, and closing the transport ends the startup cleanly. If the engine fails to load, requests fail with `dispatch_engine_failed` or `incomplete_installation`.
+
 ## 0.9.4 - 2026-11-30
 
 ### Notebooks and Python

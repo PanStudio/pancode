@@ -75,6 +75,7 @@ A skill in the package can confine itself to those server tools: its `allowed-to
 | `manifestVersion` | Must be `1` whenever the object is present. |
 | `kind` | `plugin` (default) or `skill`. |
 | `requires` | Package dependencies as `kind:name` references (see [Package dependencies](#package-dependencies)). |
+| `egressPresets` | Optional list of built-in network egress preset names (`npm`, `pypi`, `github`, `crates`, `go`); arbitrary hosts, unknown names and duplicates fail validation. User-scope hub installs review and ask before adding missing presets to `safety.egress.main.presets`; project-scope installs never modify user settings ([Pack egress presets](panhub.md#pack-egress-presets)). |
 | `compatibility.pancode` | Optional SemVer range. Install and load refuse a package whose range excludes the running PanCode. |
 | `resources` | Map from `skills`, `prompts`, `agents` or `playbooks` to a relative directory inside the package. |
 | `components` | Up to 1024 component declarations (see [Components and references](#components-and-references)). |

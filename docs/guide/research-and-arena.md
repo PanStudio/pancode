@@ -4,11 +4,11 @@ PanCode has two ways to compare work by evidence instead of by impression:
 
 - **`pancode research`** improves one measured number in your project, such as wall time, an error or a score. It
   runs PanCode's own agent again and again and keeps a change only when the measurement shows a real improvement and every
-  correctness check still passes. It is the first-party `extension:research` pack, installed with PanCode; its
+  correctness check still passes. It is the bundled first-party `extension:research` pack (`pancode hub install extension:research`); its
   [README](../../hub/packs/extensions/research/README.md) is its reference.
 - **`pancode arena`** gives one prompt to 2 to 4 connection/model pairs side by side. You see their answers and diffs
-  without knowing which model produced which, vote, and get standings from your votes. It is the first-party
-  `extension:arena` pack, installed with PanCode; its [README](../../hub/packs/extensions/arena/README.md) is its guide.
+  without knowing which model produced which, vote, and get standings from your votes. It is the bundled first-party
+  `extension:arena` pack (`pancode hub install extension:arena`); its [README](../../hub/packs/extensions/arena/README.md) is its guide.
 
 Research works headless with `--json`. It builds on the project verifier catalog, `.pancode/verifiers.yaml`
 (see [Project quality policies](quality-policy.md)), and runs every agent as a normal `pancode run` in a Git worktree,
@@ -193,10 +193,10 @@ Research also writes to the [claims ledger](../architecture/evidence-and-memory.
 
 ## Arena
 
-`pancode arena run`, `show`, `vote`, `list` and `standings` come from the `extension:arena` pack, which PanCode installs
-by default. Its [README](../../hub/packs/extensions/arena/README.md) covers running a match, voting blind, standings,
-storage under `.pancode/data/arena/`, limits and exit codes. `pancode hub remove extension:arena` removes it, and
-`pancode hub install extension:arena` brings it back.
+`pancode arena run`, `show`, `vote`, `list` and `standings` come from the bundled `extension:arena` pack. Install it with
+`pancode hub install extension:arena` and remove it with `pancode hub remove extension:arena`. Its
+[README](../../hub/packs/extensions/arena/README.md) covers running a match, voting blind, standings, storage under
+`.pancode/data/arena/`, limits and exit codes.
 
 ## In the GUI
 
@@ -206,10 +206,10 @@ campaign, one per project at a time. See [Graphical application](gui.md#research
 ## Model campaigns
 
 `pancode campaign run` answers a third question: how does one seeded project, driven the same way, go on each of
-several models? It is unrelated to the research campaigns above. It comes from the `extension:campaign` pack, which
-PanCode installs by default. Its [README](../../hub/packs/extensions/campaign/README.md) covers the roster and answers
-files, how each entry runs in its own copy and home, the report, storage under the `--out` directory, limits and exit
-codes. `pancode hub remove extension:campaign` removes it, and `pancode hub install extension:campaign` brings it back.
+several models? It is unrelated to the research campaigns above. It comes from the bundled `extension:campaign` pack.
+Install it with `pancode hub install extension:campaign` and remove it with `pancode hub remove extension:campaign`.
+Its [README](../../hub/packs/extensions/campaign/README.md) covers the roster and answers files, how each entry runs in
+its own copy and home, the report, storage under the `--out` directory, limits and exit codes.
 
 ## Where things are stored
 

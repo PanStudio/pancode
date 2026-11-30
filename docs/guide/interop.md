@@ -35,8 +35,10 @@ agent, their directories (`.windsurf/`, `.clinerules/`, `~/.codeium/windsurf/`,
 To give an agent write work as a managed run, add a connection for its headless
 runtime and start it with `/run --connection <id> --worktree <agent> <task>`, so its changes land
 on a branch of their own. That agent runs its own tools, which PanCode
-cannot check one by one, so the connection needs `trustedUnmediated: true`; see
-the example below.
+cannot check one by one: user-declared `claude-code` and `codex-cli` connections
+trust write workers by default (set `trustedUnmediated: false` to opt out),
+while `opencode-cli` and `pi-cli` require `trustedUnmediated: true` in user
+settings; see the example below.
 
 ## Delegate work to an installed coding agent
 
@@ -114,7 +116,7 @@ integrations:
         toolGovernance: pancode-policy
 ```
 
-Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. Admission therefore refuses write-capable work on such a connection unless the connection sets `trustedUnmediated: true`, which is read only from the operator's own settings file; a project settings layer that sets it is ignored with a warning. Without it, `/run --connection opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode connection needs the opt-in for any headless work. If OpenCode's provider
+Keep the rest of your settings when adding these entries. Every headless peer runtime (`claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`) runs its own tool loop, so PanCode cannot mediate its individual calls. User-declared `claude-code` and `codex-cli` connections trust write-capable workers by default (set `trustedUnmediated: false` on the connection in user `settings.yaml` to opt out); `opencode-cli`, `pi-cli` and any other unmediated runtime still require explicit `trustedUnmediated: true` in user `settings.yaml`. Project-declared connections never grant unmediated write trust (even for `claude-code` or `codex-cli`), and a project settings layer that sets `trustedUnmediated` is ignored with a warning. Without `trustedUnmediated: true`, `/run --connection opencode-local` fails admission with `runtime 'opencode-cli' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work`, and a read-only run is refused on every headless peer but Codex whatever `trustedUnmediated` says (see below), so the OpenCode connection needs the opt-in for any headless work. If OpenCode's provider
 uses an environment credential such as `apiKey: "{env:LAB_GATEWAY_KEY}"` in its
 user `opencode.json` or `opencode.jsonc`, the headless connector passes that
 named variable to OpenCode when it is set. For ACP, add
@@ -525,7 +527,7 @@ It never traverses session history or starts a conversational agent.
 | --- | --- | --- | --- |
 | Claude Code | `~/.claude` (`CLAUDE_CONFIG_DIR`) | `.claude` | Skills, agents, commands, output styles, hooks, MCP (including `~/.claude.json` and project-root `.mcp.json`); installed plugin paths, versions and marketplace from `plugins/installed_plugins.json`. Evidence: `claude --version`, `claude plugin list --json`. |
 | Codex | `~/.codex` (`CODEX_HOME`), shared `~/.agents` | `.codex`, `.agents` | Skills, TOML agents, legacy prompts, hooks, MCP, plugin cache and plugin configuration. Evidence: `codex --version`, `codex plugin list --json`. |
-| Antigravity CLI | `~/.gemini/config` (`ANTIGRAVITY_HOME`) | `.agents` | Skills, agents, commands, plugins, import manifest, hooks, MCP. Evidence: `agy --version`, `agy plugin list`. Imported commands may already be converted into skills. |
+| Antigravity CLI | `~/.gemini/antigravity-cli` (`ANTIGRAVITY_HOME`) | `.agents` | Skills, agents, commands, plugins, import manifest, hooks, MCP. Evidence: `agy --version`, `agy plugin list`. Imported commands may already be converted into skills. |
 | GitHub Copilot CLI | `~/.copilot` (`COPILOT_HOME`) | `.github`, `.copilot` | Skills, agents, commands, hooks, MCP, plugin directories and local directory marketplaces in `settings.json`. Remote marketplace source paths remain unknown when no local installation is found. Evidence: `copilot plugin list`. |
 | OpenCode | `~/.config/opencode` (`OPENCODE_CONFIG_DIR`, or `XDG_CONFIG_HOME/opencode`) | `.opencode` | Skills, singular/plural agent and command directories, MCP declarations and `opencode.json` at the project root, JavaScript/TypeScript plugins and tools. Evidence: `opencode --version`, `opencode agent list`. JSONC that cannot be parsed as JSON is reported unknown. |
 
@@ -542,10 +544,7 @@ therefore always `unknown`.
 
 ### Adopt resources from an installed host
 
-`pancode configure --section workspace` offers "Adopt from Claude Code, Codex
-and other agents": it shows the adoption plan of each detected host that has
-something new and asks before applying it. Without a terminal it prints the
-plans and writes nothing.
+During first-run setup (terminal and desktop app), if adoptable user-scope resources exist in other coding agents' directories on disk, PanCode offers an interactive checklist to import selected items into user scope (adopted skills and agents stay text-only and source directories are never modified). Later, `pancode configure --section workspace` offers "Adopt from Claude Code, Codex and other agents": it shows the adoption plan of each host that has adoptable data on disk (even when that host's CLI binary is not installed) and asks before applying it. Without a terminal it prints the plans and writes nothing.
 
 ```bash
 pancode interop adopt claude-code --dry-run

@@ -16,7 +16,7 @@ On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. Both 
 PanCode installs with `scripts/install.sh` (or `scripts/install.ps1` on Windows), which unpacks a bundle that carries its own Node.js; from the npm registry as
 `@panstudio/pancode` using npm, pnpm, or Bun; or from a source checkout using the
 pinned pnpm workflow. The [README quick start](../../README.md#get-started) covers
-installing and first run. A bare npm, pnpm, or Bun install gets the default first-party packs from `pancode upgrade --post-install`. The package routes require Node.js `>=22.19.0`,
+installing and first run. The package routes require Node.js `>=22.19.0`,
 including installations managed by Bun; the installer satisfies that itself. On
 an older Node, the package's `pancode` command says so before loading anything
 else and names the installer, or a newer Node given by `PANCODE_NODE`.
@@ -168,15 +168,18 @@ Global npm/Bun users reinstall `@panstudio/pancode@latest` with their package ma
 | `.../install.json` | Manifest naming the current and previous versions, the current version's Node, the launcher, the channel, any version pin, whether background updates are on, whether a package manager wraps the install, and whether the installer added the launcher directory to `PATH`. Activating a version is one atomic write of this file. |
 | `.../launchers/` | The launcher's helper script. Each running launcher also writes one receipt under the state root's `launches/`, naming its install root, version and Node, which pruning and `uninstall` check before they remove anything; a launcher that cannot write it (a read-only state root) still runs. Receipts whose local process is gone are removed. |
 | `.../.installer-owner`, `.../.install-lock/` | The ownership marker that stops an installer from claiming a directory that already holds `versions/`, and the lock held while an install, rollback or uninstall runs. Each installer reclaims a lock on its own when this machine wrote it, the owner pid is gone and the lock is older than 10 minutes, which covers a lock an interrupted `pancode uninstall` or prune left behind. A lock held by a live process, a foreign host or a recent crash stops the run with exit status 75, and deleting only that directory once its owner has exited clears it. |
-| `~/.local/bin/pancode` (`%USERPROFILE%\.local\bin\pancode.exe` and `pancode.launch` on Windows) | A small launcher that starts the current version's Node on the helper, which reads the manifest on each start and runs the current version. Each activation and rollback rewrites it for the version it activates. Activation also removes any other launcher the installer wrote in that directory for this install root for a command the version does not ship, such as the `pankit` launcher 0.9.1 left; each removal prints `removed <file>, a launcher this version does not ship`. A file without the installer's mark, a symlink and another install root's launcher are never touched. |
+| `~/.local/bin/pancode` (`%USERPROFILE%\.local\bin\pancode.exe` and `pancode.launch` on Windows) | A small launcher that starts the current version's Node on the helper, which reads the manifest on each start and runs the current version. Each activation and rollback rewrites it for the version it activates. |
 
 #### Pruning versions
 
 Every activation (install, `upgrade`, a background update and `--rollback`) prunes the
 install root with one rule on every platform. It keeps the current and previous
-versions, a desktop manager's version, the launcher's helper and every version
+versions, the launcher's helper and every version
 named by a live session receipt, a running build record, the desktop app's
-background service, or a process of the current user that runs from the root
+background service or platform launchers (`<state>/gui/background/*.{json,service,plist}`,
+Linux systemd units and XDG desktop entries, macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`
+and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and the Windows Start Menu `PanCode.lnk`),
+or a process of the current user that runs from the root
 (`/proc` on Linux, `ps` on macOS, CIM on Windows). When that inventory is complete,
 everything else goes at once, including a same-version reinstall. When it is not,
 such as on a network filesystem or with an unreadable receipt, versions
@@ -219,22 +222,22 @@ lock, which exits 75. `--help` exits 0.
 | `--install-dir <dir>` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$XDG_DATA_HOME/pancode-install` on Linux, `~/Library/Application Support/pancode/install` on macOS, `$PANCODE_HOME/install` when `PANCODE_HOME` is set. |
 | `--bin-dir <dir>` | `PANCODE_BIN_DIR` | Where the `pancode` launcher goes. Default `~/.local/bin`. |
 | `--include-claude-sdk` | none | Provision the optional Claude Agent SDK component, about 224 MB, with `pancode programs install claude-sdk` after the bundle is unpacked. See [Lean install](#lean-install-the-claude-agent-sdk). |
-| `--modify-path` | `PANCODE_MODIFY_PATH=1` | Append a `PATH` line for the bin dir to the shell startup file: `~/.zshrc` (or `$ZDOTDIR/.zshrc`) for zsh, `~/.bashrc` for bash, `$XDG_CONFIG_HOME/fish/config.fish` (default `~/.config/fish/config.fish`) with `fish_add_path` for fish, `~/.profile` otherwise. The line carries the marker `# added by pancode install.sh`, so a rerun does not add it twice. |
-| `--no-modify-path` | none | Leave startup files unchanged. This is the default; the installer prints the line to add instead. |
+| `--modify-path` | `PANCODE_MODIFY_PATH=1` | Append a `PATH` line for the bin dir to the shell startup file: `~/.zshrc` (or `$ZDOTDIR/.zshrc` when `ZDOTDIR` is absolute) for zsh, `~/.bashrc` for bash, `$XDG_CONFIG_HOME/fish/config.fish` (when `XDG_CONFIG_HOME` is absolute, else `~/.config/fish/config.fish`) with `fish_add_path` for fish, `~/.profile` otherwise. The line carries the marker `# added by pancode install.sh`, so a rerun does not add it twice. Default on interactive installs; opt-in on non-interactive installs (CI, background updates, or no terminal). |
+| `--no-modify-path` | `PANCODE_MODIFY_PATH=0` | Leave shell startup files unchanged and print the line to add instead. Default on non-interactive installs. |
 | `--auto-update` | `PANCODE_AUTO_UPDATE=1` | Turn background updates on. They apply to unpinned installs only. |
 | `--no-auto-update` | `PANCODE_AUTO_UPDATE=0` | Turn background updates off and record the choice. |
 | `--rollback` | none | Point the launcher at the previous installed version. Needs the manifest and a complete previous install. Without `install.json` the run stops with `no installer manifest at <root>/install.json; nothing to roll back`. `--dry-run` prints `would roll back <root> from <current> (versions/<dir>) to <previous> (versions/<dir>)` and changes nothing. |
 | `--no-post-install` | none | Skip the `pancode upgrade --post-install` run after installing. |
-| `--gui` | `PANCODE_INSTALL_GUI=1` | Install the desktop app without asking. See [Desktop app offer](#desktop-app-offer-linux-and-wsl). |
-| `--no-gui` | `PANCODE_INSTALL_GUI=0` | Skip the desktop app. |
+| `--gui` | `PANCODE_INSTALL_GUI=1` | Set up the background service and graphical launcher (macOS `~/Applications/PanCode.app`; Linux app launcher, plus Windows Start Menu under WSL). See [Graphical app setup](#graphical-app-setup). |
+| `--no-gui` | `PANCODE_INSTALL_GUI=0` | Skip graphical app setup. Default: set up on an interactive desktop session, skip otherwise. |
+| `--yes`, `-y` | none | Accept defaults without prompting and print next steps only, skipping the start choice prompt. |
 | `--force`, `-f` | none | Replace a `pancode` launcher this installer did not write, including a symlink that points outside the install. A `pancode` symlink into an npm install of PanCode is replaced without it, with a warning. |
 | `--dry-run` | none | Print the platform, bundle, install root and launcher, then what would run. Nothing is downloaded or changed. |
 | `-h`, `--help` | none | Print the usage text. |
 
 The installer always runs `pancode programs install herdr --json`, as `install.ps1` does, which downloads PanCode's pinned herdr into its own data directory unless that version is already there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal copy. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pin, launch installs the new pin. A herdr on `PATH` is never used to host PanCode.
 
-`install.ps1` takes PowerShell parameters with the same meanings. It has no GUI
-parameter and no forced target; it needs `tar.exe`, which Windows 10 1803 and later include.
+`install.ps1` takes PowerShell parameters with the same meanings. It has no forced target and needs `tar.exe`, which Windows 10 1803 and later include.
 
 | Parameter | Environment | Effect |
 | --- | --- | --- |
@@ -244,19 +247,21 @@ parameter and no forced target; it needs `tar.exe`, which Windows 10 1803 and la
 | `-InstallDir` | `PANCODE_INSTALL_DIR` | The install root. Defaults: `$PANCODE_HOME\install`, else `%LOCALAPPDATA%\pancode\install`. |
 | `-BinDir` | `PANCODE_BIN_DIR` | Where `pancode.exe` goes. Default `%USERPROFILE%\.local\bin`. |
 | `-IncludeClaudeSdk` | none | Provision the optional Claude Agent SDK component. |
-| `-AddToPath` | none | Accepted and redundant, because the installer already appends the bin dir to the user `PATH` registry value and to the current session. |
-| `-NoModifyPath` | `PANCODE_MODIFY_PATH=0` | Leave `PATH` unchanged and print `PATH changes disabled; use the launcher commands below.` when the bin dir is not on `PATH`. |
+| `-ModifyPath` | `PANCODE_MODIFY_PATH=1` | Add the bin dir to the user `PATH` registry value and to the current PowerShell session. Default on interactive installs; opt-in on non-interactive installs. |
+| `-NoModifyPath` | `PANCODE_MODIFY_PATH=0` | Leave `PATH` unchanged and print `PATH changes disabled; use the launcher commands below.` when the bin dir is not on `PATH`. Default on non-interactive installs. |
 | `-AutoUpdate`, `-NoAutoUpdate` | `PANCODE_AUTO_UPDATE` | As the `install.sh` flags. |
-| `-Rollback` | none | Point the launcher at the previous version. Without `install.json` a real run fails before creating anything with `no installer manifest at <root>\install.json; nothing to roll back`. With `-DryRun` it prints `would point <launcher> back at the previous version recorded in <root>\install.json` and changes nothing. Run directly, it only moves the launcher; `pancode upgrade --rollback` runs it and also records an older restored version in `home.json` (see [Upgrades](#b-upgrades-pancode-upgrade)). |
+| `-Rollback` | none | Point the launcher at the previous version. Without `install.json` a real run fails before creating anything with `no installer manifest at <root>\install.json; nothing to roll back`. With `-DryRun` it prints `would point <launcher> back at the previous version recorded in <root>\install.json` and changes nothing. |
 | `-NoPostInstall` | none | Skip `pancode upgrade --post-install`. |
 | `-LeavePrerelease` | none | With the `latest` channel, move from an active pre-release to the stable release even when stable is older. With any other channel or version the run stops with `-LeavePrerelease only moves to the latest channel, not <name>`. |
+| `-Gui` | `PANCODE_INSTALL_GUI=1` | Set up the background service and Windows Start Menu shortcut. |
+| `-NoGui` | `PANCODE_INSTALL_GUI=0` | Skip graphical app setup. Default sets it up on an interactive desktop session, skips otherwise. |
+| `-Yes` | none | Accept defaults without prompting and print next steps only, skipping the start choice prompt. |
 | `-Force` | none | Replace a `pancode` launcher the installer did not write. |
 | `-DryRun` | none | Print the plan and change nothing. |
 
 `install.cmd` has no options of its own. It passes its arguments to
 `install.ps1`, so a CMD user writes PowerShell parameter names such as
-`-Version 0.9.0`. Both installers end with the next step for this home, then `Desktop app: pancode gui`
-(`install.sh` leaves that line out under `--no-gui`).
+`-Version 0.9.0`. On an interactive desktop session where the graphical app is ready (and neither `--yes`/`-Yes` nor `--no-gui`/`-NoGui` was given), both installers ask `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Otherwise both end with the next step for this home, then `Desktop app: pancode gui` (omitted under `--no-gui`/`-NoGui`).
 The next step is `PanCode <version> is installed.`, `Next:  cd <your project> && pancode` (on Windows `cd <your project>; pancode`, which Windows PowerShell 5.1 accepts) and one line
 about the first launch, such as `The first launch sets up a model. Found: ANTHROPIC_API_KEY.` or
 `Chat uses <connection> / <model>.` While the launcher
@@ -277,7 +282,7 @@ inputs preserves the recorded choice.
 | --- | --- | --- |
 | `PANCODE_VERSION`, `PANCODE_CHANNEL`, `PANCODE_BUNDLE`, `PANCODE_INSTALL_DIR`, `PANCODE_BIN_DIR`, `PANCODE_MODIFY_PATH`, `PANCODE_AUTO_UPDATE` | `install.sh`, `install.ps1` | Defaults for the options in the tables above. A flag beats the variable. |
 | `PANCODE_HOME` | `install.sh`, `install.ps1` | Selects `$PANCODE_HOME/install` as the install root when no directory is given. |
-| `PANCODE_INSTALL_GUI` | `install.sh` | `1` or `0`, as `--gui` and `--no-gui`; unset asks on a terminal. Any other value stops the run with `PANCODE_INSTALL_GUI must be 1 or 0, got '<value>'`. |
+| `PANCODE_INSTALL_GUI` | `install.sh`, `install.ps1` | `1` or `0`, as `--gui`/`-Gui` and `--no-gui`/`-NoGui`; unset sets up the graphical app on an interactive desktop session and skips otherwise. Any other value stops the run with `PANCODE_INSTALL_GUI must be 1 or 0, got '<value>'`. |
 | `PANCODE_INSTALL_ALLOW_SUDO` | `install.sh` | Any non-empty value lets root install when `SUDO_USER` is set. Without it the installer refuses to run under `sudo`, because it installs into the invoking home directory. |
 | `PANCODE_RELEASE_MIRROR` | both | Base URL of a mirror of the releases, laid out as `<base>/channel/<latest\|beta>` and `<base>/v<version>/<release asset>`. Both installers take `https://`, `http://` and `file://`. With it set, the channel file and every download come from the mirror. |
 | `PANCODE_TARGET` | `install.sh` | Force a bundle: `linux-x64`, `linux-arm64`, `linux-x64-glibc-217`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-x64` or `darwin-arm64`. |
@@ -324,11 +329,10 @@ for it in this order:
 
 When none resolves:
 
-- **An operator who can answer.** The configure wizard, the line-prompt connection
-  setup and an attended dispatch ask once:
+- **An operator who can answer.** The onboarding and configure wizard asks once, `Install Claude SDK component and connect`, with **Install and connect** (the default) and **Not now**; confirming installs the component and connects your existing Claude login. The line-prompt connection setup and an attended dispatch ask once:
   `The Claude SDK runtime needs a separate component. Install it now?`
-  The wizard and a dispatch offer **Install now** and **Not now**, and the line prompt
-  takes yes or no; each defaults to declining. Accepting runs the Node that runs PanCode
+  An attended dispatch offers **Install now** and **Not now**, and the line prompt
+  takes yes or no; those default to declining. Accepting runs the Node that runs PanCode
  with its paired npm, `npm install --prefix <staging> --save-exact --omit=dev --include=optional @anthropic-ai/claude-agent-sdk@0.3.292`,
   in a staging directory beside the component with a 10 minute limit. PanCode checks that
   the package exports `query` and renames the staging directory into place. The
@@ -373,38 +377,17 @@ the `connection <id>` row, and probes nothing for that connection. A bare
 `pancode` whose chat route needs it exits 2 with the command
 ([Chat route detection](configuration-and-connections.md#chat-route-detection)).
 
-### Desktop app offer (Linux and WSL)
+### Graphical app setup
 
-After a successful install, `install.sh` offers
-`pancode gui background install` on Linux, which includes WSL, and on macOS. The offer is
-skipped when the background app already reports `installed`. The default is to
-ask, and only when stdout is a terminal and `/dev/tty` is readable, so a pipe
-from `curl` with no terminal skips it. The prompt reads
-`Add the PanCode desktop app? It starts at login and appears in your app menu. [Y/n]`,
-or on macOS `Add the PanCode desktop app? It starts at login; open it with pancode gui. [Y/n]`.
-Enter or `y` installs; anything else skips. `--gui` installs without asking and
-`--no-gui` skips; `PANCODE_INSTALL_GUI` sets the same choice. A failed
-install is a warning, not an installer failure:
-`the desktop app was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`. The installer runs `pancode gui background install --handover`, which takes over a verified idle background app that another installation owns and keeps its address and credentials.
+After a successful install on Linux (WSL included), macOS or Windows, `install.sh` and `install.ps1` set up the graphical background service and platform launcher automatically during an interactive desktop session (not over SSH, CI or a background update), or whenever `--gui`/`-Gui` or `PANCODE_INSTALL_GUI=1` is passed. `--no-gui`/`-NoGui` or `PANCODE_INSTALL_GUI=0` skips it. In the default mode, the installer checks `gui background status` first and verifies that `server.json` points inside this install root's `versions/` directory before treating the service as already ready.
 
-The installer does not echo the command's JSON report. After a successful
-install it states the outcome in two lines. The first is
-`desktop app installed; it starts at login and is in your app menu as PanCode, or run: pancode gui`,
-on macOS `desktop app installed; it starts at login; open it with: pancode gui`,
-or, when the report shows the Windows shortcut installed under WSL,
-`desktop app installed; open PanCode from the Windows Start Menu or your app menu, or run: pancode gui`.
-The second is `the desktop app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`.
-The `origin` in the report from `gui background install` names the port the app
-actually listens on, which is `7373` while another program holds `4343`.
+The installer runs `pancode gui background install --json` and never passes `--handover`: if the background app belongs to another installation, it is left in place and the installer warns `the desktop app runs from another installation and was left as it is; move it to this one with: <launcher> gui background install --handover`. Any other failure is a warning, not an installer failure: `the graphical background service was not set up. Retry with: pancode doctor --fix (verified service handover waits until active work finishes)`.
 
-On Linux the background app starts at login and appears in the app menu; under
-WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it
-starts at login as a launchd agent. Elsewhere the default offer is silent, and an
-explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns
-`the desktop app runs as a login service on Linux and macOS only; start it here with: pancode gui`.
-`install.ps1` has no GUI parameter. Both installers end with
-`Desktop app: pancode gui`, which starts a private server for that terminal.
-[The desktop app](gui.md) covers the app itself.
+The installer does not echo the command's JSON report. After a successful setup it prints two lines: `background service ready; open PanCode from <location>, or run: pancode gui` (where `<location>` is `Finder > Applications > PanCode (~/Applications/PanCode.app)` on macOS, `your app launcher (PanCode)` on Linux, `the Windows Start Menu (PanCode) or your app launcher` under WSL only when the Windows shortcut succeeded, or `the Start Menu` on native Windows), followed by `the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>`. The `origin` in the report from `gui background install` names the port the app listens on, which is `7373` while another program holds `4343`.
+
+On Linux the background app starts at login and appears in the app menu; under WSL it also adds a Start Menu shortcut and a sign-in entry on Windows. On macOS it installs a LaunchAgent linked to `~/Applications/PanCode.app` (`AssociatedBundleIdentifiers`). On native Windows it installs a Task Scheduler logon task and a Start Menu shortcut. Elsewhere the default is quiet, and an explicit `--gui` (or `PANCODE_INSTALL_GUI=1`) warns `the graphical background service runs on Linux, macOS and Windows only; start it here with: pancode gui`.
+
+Once setup finishes on an interactive desktop session with a ready graphical app (unless `--yes`/`-Yes` or `--no-gui`/`-NoGui` was passed), the installer asks `How would you like to start PanCode?` with `1) Graphical app (default)`, `2) Terminal`, and `3) Later`. Choosing 1 runs `gui background open`; choosing 2 launches the terminal UI; choosing 3 prints `Run: pancode` (or the launcher path when not on `PATH`). [The desktop app](gui.md) covers the app itself.
 
 ### Start, change settings, or recover
 
@@ -670,11 +653,6 @@ a completed run, a dry run and a run that is already current exit 0. `--json` em
 one report document with `command`, `title`, `method`, `status`, `items`, `steps`,
 `warnings`, `errors`, `advice` and `summary`.
 
-The post-install also installs the first-party packs that ship with PanCode, such
-as `extension:music`, the first time a release offers each one, and moves an
-installed one forward when its new version asks for nothing more. A pack you
-removed stays removed. See [Packs that ship with PanCode](panhub.md#packs-that-ship-with-pancode).
-
 On a source checkout, the command refreshes `home.json` and prints the checkout
 path and source update steps. Fetch tags, choose the desired release, and run
 `pnpm run install:local`; the installer runs `upgrade --post-install` and then
@@ -739,14 +717,8 @@ and exits 0. A real run relays the installer's lines,
 `Rolled back to <previous>; <replaced> stays installed and another rollback returns to it`
 and `Background updates disabled until explicitly enabled`, then notes that sessions
 already running keep the old version and that `pancode --resume` in the project
-picks one up on the restored version. When the restored version is older
-than the one `home.json` records, a successful rollback also records it there as an accepted
-downgrade, so the older version opens the home the newer one used without the newer-version prompt
-and without `PANCODE_ALLOW_OLDER=1` for headless runs and ACP. Sessions are not converted back: a version
-refuses a session in a newer format than it reads and asks for an upgrade. A rollback to a newer version (the second rollback
-returning to the version just replaced) leaves `home.json` as it is, and that version's next start
-records the upgrade. If the record cannot be written, a warning says the restored version will ask
-first. A failed installer run exits 1 with
+picks one up on the restored version. Sessions are not converted back: a version
+refuses a session in a newer format than it reads and asks for an upgrade. A failed installer run exits 1 with
 `Rollback failed; the active version is unchanged`. A version pin moves to the
 restored version, so the next bare `upgrade` keeps that version, and the second line then ends with
 `; pinned <version>`. `--rollback` cannot combine with `--post-install`
@@ -869,7 +841,7 @@ another method:
 | Move | What post-install does |
 | --- | --- |
 | Installer to a source checkout, npm, pnpm or Bun | Names the installer root left behind with its size and the command `pancode uninstall --inactive`, and warns when that root's launcher still comes first on `PATH`. `pancode doctor` warns about the same root. |
-| Any method, with the desktop app's background service installed from another one | Moves the app to this installation, as `pancode gui background install --handover` does. While it has active work the move is refused, and the command to run later is printed. |
+| Any method, with the desktop app's background service installed from another one | Leaves the desktop app running from the installation it belongs to and prints the `gui background install --handover` command to move it when you choose. |
 | A newer version of the same installation | Prints `pancode gui background restart` for the background app. |
 
 #### Upgrade notice
@@ -992,9 +964,13 @@ pancode reset --state|--data|--cache|--auth|--settings|--all [--dry-run] [--yes]
 ```
 Levels are combinable except `--all`, which exits 2 with `--all cannot be combined with --state, --data, --cache, --auth, or --settings`. With no level, reset exits 2 without touching anything, because a default would delete every transcript. Each level clears exactly the root or file it names and nothing else, then recreates the empty structure unless `--dry-run` is present. `--yes` (`-y`) skips the confirmation prompt and is required when there is no terminal to confirm on; without a terminal, `--yes` or `--dry-run`, the command exits 2 with `pancode reset: needs a terminal to confirm; pass --yes to skip the prompt`. A dry run never needs it. An unknown flag and an unsafe directory layout also exit 2. A declined confirmation exits 0; a failure to delete exits 1.
 
-Before clearing state, reset stops and removes an owned background app service through its
-ownership checks, and lists `Removed Background service` among the completed steps.
-Independent desktop launchers remain installed. If this build does not include the
+Before clearing state, reset stops and removes an owned background app service and its
+platform launcher through its ownership checks across Linux, macOS and Windows, and lists
+`Removed Background service` (and `Removed Desktop launcher` when present) among the
+completed steps. Independent Linux desktop launchers remain installed; on macOS, because the
+`macos-app.json` manifest lives under `<state>/gui/background`, a state reset also removes an
+owned standalone `~/Applications/PanCode.app` (or refuses if it belongs to another installation
+or was modified) rather than deleting its manifest and orphaning the bundle. If this build does not include the
 desktop app to verify the service with, or the service cannot be stopped, reset
 exits 1 with `PanCode state was preserved` before deleting any user root; a dry run reports
 the same limit and exits 0. Previews never stop processes. Reinstall the optional
@@ -1057,27 +1033,28 @@ checkout or a package manager, is listed as `Inactive install` and removed the s
 installer launcher that still names them, and keeps every home, the running installation and
 the desktop app. It refuses with exit 1 while a process runs from the root, naming each one
 (`pid N (launched from it)`, or `pid N@host` for another host). It also refuses while the
-desktop app's `server.json`, a `pancode-gui-*.service` unit or a `dev.pancode.*.desktop` entry
+desktop app's `server.json`, a `pancode-gui-*.service` unit, a `dev.pancode.*.desktop` entry,
+a macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist`, `~/Applications/PanCode.app/Contents/MacOS/PanCode`,
+or a Windows Start Menu `PanCode.lnk`
 still starts from the root, names that file, and advises
 `pancode gui background install --handover`. It cannot combine with a `--keep-*` flag. For an installer install, uninstall also removes
 every installed version with the Node inside it: only what the installer created inside the install root
-(`versions/`, `launchers/`, `launcher.cjs`, `install.json` and its ownership
+(`versions/`, `launchers/`, `install.json` and its ownership
 marker), then the root itself if nothing else is left in it. It takes the
 installer's lock first and refuses while another session started from that
 install is still running (`Another native session (pid N) is still running; close it before uninstalling`).
-The `PATH` block `install.sh --modify-path` appended for this launcher's directory, the
+The `PATH` block `install.sh` appended for this launcher's directory, the
 `# added by pancode install.sh` line and the exact `export PATH=...` or `fish_add_path` line
-after it, is removed with the launcher and kept with it under `--keep-binary`. It is also kept,
+after it (matching either the lexical or canonical bin directory), is removed with the launcher and kept with it under `--keep-binary`. It is also kept,
 under `Kept, and why`, while any other program shares that directory (pipx, uv and
-`pip --user` install into `~/.local/bin` too and rely on the line). The edit changes only those
+`pip --user` install into `~/.local/bin` too and rely on the line) or when an earlier removal failed. Symlinked startup files are deduplicated by real path; the edit changes only those
 bytes, lands at the target of a symlinked startup file, and replaces the file through a synced
 rename that keeps its mode and owner, so a failure leaves the original as it was. Any other line
 in a shell startup file that mentions PanCode is reported as a `Shell config` row and never
-edited. The candidates are the files `install.sh --modify-path` writes: `~/.bashrc`, `~/.zshrc`,
-`$ZDOTDIR/.zshrc` when `ZDOTDIR` is absolute, `~/.profile`, and fish's `config.fish` under an
-absolute `$XDG_CONFIG_HOME` or `~/.config`. A file is reported when it contains `pancode` or
+edited. The candidates are the files `install.sh` writes: `~/.bashrc`, `~/.zshrc`,
+`$ZDOTDIR/.zshrc` when `ZDOTDIR` is absolute, `~/.profile`, `~/.config/fish/config.fish`, and `$XDG_CONFIG_HOME/fish/config.fish` when `XDG_CONFIG_HOME` is absolute. A file is reported when it contains `pancode` or
 `PANCODE`. On Windows, the user `PATH` entry `install.ps1` added is removed whenever its
-manifest records `pathAdded`. On Windows, where a running `node.exe`
+manifest records `pathAdded`, under the same shared-directory and failure guards. On Windows, where a running `node.exe`
 is locked, the launcher and the installed versions are removed a few seconds after the command exits.
 
 For an npm global install on Linux or macOS, uninstall runs
