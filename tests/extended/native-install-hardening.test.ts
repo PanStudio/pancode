@@ -413,7 +413,10 @@ test("prune keeps versions named by macOS LaunchAgent, PanCode.app and Windows S
 		`<plist><string>${macPlistVer}/bin/node</string></plist>`,
 	);
 	writeFileSync(join(appExec, "PanCode"), `#!/bin/sh\nexec '${macAppVer}/bin/node'\n`);
-	writeFileSync(join(programs, "PanCode.lnk"), Buffer.from(`lnk ${winLnkVer}/node.exe`, "utf16le"));
+	writeFileSync(
+		join(programs, "PanCode.lnk"),
+		Buffer.concat([Buffer.from([0x4c]), Buffer.from(`${winLnkVer}/node.exe`, "utf16le")]),
+	);
 	for (const [name, value] of [
 		["HOME", fakeHome],
 		["APPDATA", join(fakeHome, "AppData/Roaming")],

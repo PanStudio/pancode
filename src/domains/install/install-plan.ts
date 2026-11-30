@@ -185,8 +185,8 @@ export function installRootServiceFiles(
 		],
 	];
 	const matchesRoot = (text: string): boolean => {
-		// JSON escapes Windows separators, so its text is compared decoded too.
-		const decoded = text.replaceAll("\\\\", "\\");
+		// JSON escapes Windows separators and LaunchAgent plists XML-escape &, so compare decoded text too.
+		const decoded = text.replaceAll("\\\\", "\\").replaceAll("&amp;", "&");
 		const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
 		const haystacks = [fold(text), fold(decoded)];
 		return spellings.some((spelling) => {
@@ -209,7 +209,12 @@ export function installRootServiceFiles(
 			try {
 				if (binary) {
 					const raw = readFileSync(file);
-					if (matchesRoot(raw.toString("utf8")) || matchesRoot(raw.toString("utf16le"))) found.push(file);
+					if (
+						matchesRoot(raw.toString("utf8")) ||
+						matchesRoot(raw.toString("utf16le")) ||
+						matchesRoot(raw.subarray(1).toString("utf16le"))
+					)
+						found.push(file);
 				} else if (matchesRoot(readFileSync(file, "utf8"))) {
 					found.push(file);
 				}

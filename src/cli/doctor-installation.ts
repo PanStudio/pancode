@@ -30,6 +30,18 @@ function listMatching(dir: string, match: (name: string) => boolean): string[] {
 	}
 }
 
+const unescapeXml = (value: string) =>
+	value.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&");
+
+function macosManifestLive(manifestPath: string): boolean {
+	try {
+		const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { entry?: unknown };
+		return typeof parsed?.entry === "string" && existsSync(parsed.entry);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Orphaned GUI background services or desktop launchers left on disk without a matching
  * verified background directory, checked across Linux, macOS and Windows without invoking
@@ -114,7 +126,7 @@ export function guiOrphanFindings(
 			try {
 				const text = readFileSync(file, "utf8");
 				const match = /<string>([^<]+\/server\.json)<\/string>/.exec(text);
-				live = match?.[1] !== undefined && existsSync(join(dirname(match[1]), "owner.json"));
+				live = match?.[1] !== undefined && existsSync(join(dirname(unescapeXml(match[1])), "owner.json"));
 			} catch {
 				live = false;
 			}
@@ -129,16 +141,19 @@ export function guiOrphanFindings(
 			}
 		}
 		const appPath = join(home, "Applications", "PanCode.app");
-		if (pathPresent(appPath) && !existsSync(join(bgDir, "macos-app.json"))) {
-			let liveCustom = false;
-			try {
-				const script = readFileSync(join(appPath, "Contents", "MacOS", "PanCode"), "utf8");
-				const match = /'--directory'\s+'([^']+)'/.exec(script);
-				liveCustom = match?.[1] !== undefined && existsSync(join(match[1], "macos-app.json"));
-			} catch {
-				liveCustom = false;
+		if (pathPresent(appPath)) {
+			let live = macosManifestLive(join(bgDir, "macos-app.json"));
+			if (!live) {
+				try {
+					const script = readFileSync(join(appPath, "Contents", "MacOS", "PanCode"), "utf8");
+					const match = /'--directory'\s+'((?:[^']|'\\'')+)'/.exec(script);
+					const customDir = match?.[1]?.replaceAll("'\\''", "'");
+					live = customDir !== undefined && macosManifestLive(join(customDir, "macos-app.json"));
+				} catch {
+					live = false;
+				}
 			}
-			if (!liveCustom) {
+			if (!live) {
 				rows.push({
 					ok: true,
 					level: "warn",
@@ -148,7 +163,7 @@ export function guiOrphanFindings(
 			}
 		}
 	} else if (platform === "win32") {
-		const hasWinManifest = existsSync(join(bgDir, "windows.json"));
+		const hasWinBackground = hasBackground && existsSync(join(bgDir, "windows.json"));
 		const shortcut = join(
 			env.APPDATA || join(home, "AppData", "Roaming"),
 			"Microsoft",
@@ -157,7 +172,7 @@ export function guiOrphanFindings(
 			"Programs",
 			"PanCode.lnk",
 		);
-		if (pathPresent(shortcut) && !hasWinManifest) {
+		if (pathPresent(shortcut) && !hasWinBackground) {
 			rows.push({
 				ok: true,
 				level: "warn",
@@ -166,7 +181,7 @@ export function guiOrphanFindings(
 			});
 		}
 		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "pancode", "gui");
-		if (listMatching(localGuiDir, () => true).length > 0 && !hasWinManifest) {
+		if (listMatching(localGuiDir, () => true).length > 0 && !hasWinBackground) {
 			rows.push({
 				ok: true,
 				level: "warn",

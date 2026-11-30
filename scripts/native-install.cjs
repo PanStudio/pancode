@@ -501,35 +501,37 @@ function prune(root, options = {}) {
 			return [];
 		}
 	};
+	const readGuiText = (file, decodeXml = false) => {
+		try {
+			const text = fs.readFileSync(file, "utf8");
+			protect(text, "GUI service");
+			if (windows && file.endsWith(".json")) protect(text.replaceAll("\\\\", "\\"), "GUI service");
+			if (decodeXml) protect(text.replaceAll("&amp;", "&"), "GUI service");
+		} catch (error) {
+			if (error.code !== "ENOENT") unproven(`cannot read ${file}: ${error.code}`);
+		}
+	};
 	for (const file of listed(
 		path.join(state, "gui/background"),
 		(name) => name.endsWith(".json") || name.endsWith(".service") || name.endsWith(".plist"),
-	)) {
-		readText(file, "GUI service");
-		if (windows && file.endsWith(".json")) {
-			try {
-				protect(fs.readFileSync(file, "utf8").replaceAll("\\\\", "\\"), "GUI service");
-			} catch {
-				/* Already accounted for by readText above. */
-			}
-		}
-	}
+	))
+		readGuiText(file, file.endsWith(".plist"));
 	for (const file of listed(
 		path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "systemd/user"),
 		(name) => /^pancode-gui-.*\.service$/.test(name),
 	))
-		readText(file, "GUI service");
+		readGuiText(file);
 	for (const file of listed(
 		path.join(process.env.XDG_DATA_HOME || path.join(home, ".local/share"), "applications"),
 		(name) => /^dev\.pancode\..*\.desktop$/.test(name),
 	))
-		readText(file, "GUI service");
+		readGuiText(file);
 	for (const file of listed(path.join(home, "Library/LaunchAgents"), (name) =>
 		/^dev\.pancode\.gui\..*\.plist$/.test(name),
 	))
-		readText(file, "GUI service");
+		readGuiText(file, true);
 	for (const file of listed(path.join(home, "Applications/PanCode.app/Contents/MacOS"), (name) => name === "PanCode"))
-		readText(file, "GUI service");
+		readGuiText(file);
 	for (const file of listed(
 		path.join(process.env.APPDATA || path.join(home, "AppData/Roaming"), "Microsoft/Windows/Start Menu/Programs"),
 		(name) => name.toLowerCase() === "pancode.lnk",
@@ -538,6 +540,7 @@ function prune(root, options = {}) {
 			const raw = fs.readFileSync(file);
 			protect(raw.toString("utf8"), "GUI service");
 			protect(raw.toString("utf16le"), "GUI service");
+			protect(raw.subarray(1).toString("utf16le"), "GUI service");
 		} catch (error) {
 			if (error.code !== "ENOENT") unproven(`cannot read ${file}: ${error.code}`);
 		}
