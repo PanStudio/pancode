@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { access, chmod, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../core/hash.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
+import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { type ArchiveEntry, readTarGzEntries, readZipEntries } from "./archive.js";
@@ -83,6 +83,15 @@ export interface ProgramInstallResult {
 /** How long one asset download may take. */
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 
+async function pathExists(target: string): Promise<boolean> {
+	try {
+		await access(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Install by registry id. */
 export async function installProgram(id: string, options: ProgramInstallOptions = {}): Promise<ProgramInstallResult> {
 	const entry = findPinnedProgram(id);
@@ -111,7 +120,7 @@ export async function installPinnedProgram(
 	}
 
 	const installedBinaries = Object.keys(download.binaryMembers).map((name) => join(dir, executableName(name, platform)));
-	if (!options.force && installedBinaries.every((path) => existsSync(path))) {
+	if (!options.force && (await Promise.all(installedBinaries.map(pathExists))).every(Boolean)) {
 		const swept = prune(root, entry);
 		return {
 			ok: true,
@@ -184,38 +193,38 @@ export async function installPinnedProgram(
 	const binaries: string[] = [];
 	const documents: string[] = [];
 	try {
-		makeDirectorySync(staging);
+		await makeDirectory(staging);
 		for (const [name, memberPath] of Object.entries(download.binaryMembers)) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
 			const target = join(staging, executableName(name, platform));
-			writeFileSync(target, member.data);
-			chmodSync(target, 0o755);
+			await writeFile(target, member.data);
+			await chmod(target, 0o755);
 			binaries.push(join(dir, executableName(name, platform)));
 		}
 		for (const memberPath of download.documentMembers) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
 			const target = join(staging, basename(memberPath));
-			writeFileSync(target, member.data, { mode: 0o644 });
+			await writeFile(target, member.data, { mode: 0o644 });
 			documents.push(join(dir, basename(memberPath)));
 		}
 		for (const memberPath of download.runtimeMembers ?? []) {
 			const member = members.get(memberPath);
 			if (member === undefined) continue;
 			const target = join(staging, memberPath);
-			makeDirectorySync(dirname(target));
-			writeFileSync(target, member.data, { mode: 0o755 });
+			await makeDirectory(dirname(target));
+			await writeFile(target, member.data, { mode: 0o755 });
 		}
 		for (const [name, bytes] of documentBytes) {
-			writeFileSync(join(staging, name), bytes, { mode: 0o644 });
+			await writeFile(join(staging, name), bytes, { mode: 0o644 });
 			documents.push(join(dir, name));
 		}
 		if (entry.notice !== undefined) {
 			safeResourceWrite(join(staging, "NOTICE"), `${entry.notice}\n`, { mode: 0o644 });
 			documents.push(join(dir, "NOTICE"));
 		}
-		writeFileSync(
+		await writeFile(
 			join(staging, "pancode-install.json"),
 			`${JSON.stringify(
 				{
@@ -233,21 +242,21 @@ export async function installPinnedProgram(
 			)}\n`,
 			{ mode: 0o644 },
 		);
-		if (options.force && existsSync(dir)) {
-			renameSync(dir, retired);
+		if (options.force && (await pathExists(dir))) {
+			await rename(dir, retired);
 			retiredOld = true;
 		}
-		renameSync(staging, dir);
+		await rename(staging, dir);
 		if (retiredOld) {
-			rmSync(retired, { recursive: true, force: true });
+			await rm(retired, { recursive: true, force: true });
 			retiredOld = false;
 		}
 	} catch (error) {
-		rmSync(staging, { recursive: true, force: true });
+		await rm(staging, { recursive: true, force: true });
 		// The new version never landed, so put the copy the operator had back.
-		if (retiredOld && !existsSync(dir)) {
+		if (retiredOld && !(await pathExists(dir))) {
 			try {
-				renameSync(retired, dir);
+				await rename(retired, dir);
 				retiredOld = false;
 			} catch {
 				// Leave the retired directory in place: it is the only surviving copy.
@@ -255,7 +264,7 @@ export async function installPinnedProgram(
 		}
 		// A rename losing to a concurrent installer is not a failure: the version
 		// directory the caller asked for exists and holds the same pinned bytes.
-		if (!options.force && existsSync(dir)) {
+		if (!options.force && (await pathExists(dir))) {
 			const swept = prune(root, entry);
 			return {
 				ok: true,
@@ -374,7 +383,7 @@ async function fetchVerified(
 }
 
 async function fetchAsset(url: string, timeoutMs: number): Promise<Buffer> {
-	if (!/^https?:\/\//iu.test(url)) return readFileSync(url);
+	if (!/^https?:\/\//iu.test(url)) return readFile(url);
 	const response = await fetch(url, {
 		redirect: "follow",
 		signal: AbortSignal.timeout(timeoutMs),
