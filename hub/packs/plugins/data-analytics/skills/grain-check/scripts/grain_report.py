@@ -22,10 +22,11 @@ from pathlib import Path
 import pandas as pd
 
 KEY_COL = re.compile(r"(?i:(?:^|[\s_-])(?:id|no)$)|[a-z](?:ID|No)$|^[A-Z]{2,}(?:ID|NO)$")
+MEASURE_COL = re.compile(r"qty|quant|price|cost|amount|sales|rev|profit|total|net|gross", re.I)
 ZERO_COL = re.compile(r"qty|quant|price|cost|amount|sales|rev", re.I)
 STATUS_COL = re.compile(r"invoice|order|trans|receipt|return|cancel|status|type", re.I)
 FLAG_COL = re.compile(r"return|cancel", re.I)
-CANCEL_TEXT = re.compile(r"\b(?:cancel\w*|return\w*|refund\w*|credit\s*memo)\b", re.I)
+CANCEL_TEXT = re.compile(r"\b(?:cancel(?:led|ed|lation)?|return(?:ed|s)?|refund(?:ed|s)?|credit\s*memo)\b", re.I)
 
 
 def describe(frame, key):
@@ -51,41 +52,45 @@ def describe(frame, key):
     return lines
 
 
-def messy_lines(frame):
+def messy_lines(frame, cancel_cols=None, measure_cols=None):
     lines = []
     missing = [f"{c}={n} ({n / len(frame) * 100:.1f}%)" for c, n in frame.isna().sum().items() if n > 0]
     if missing:
         lines.append(f"  missing values: {', '.join(missing)}")
     markers = []
-    for col in filter(STATUS_COL.search, frame.columns):
+    for col in (cancel_cols if cancel_cols is not None else filter(STATUS_COL.search, frame.columns)):
         series = frame[col]
         # bool is also a numeric dtype, so test it first.
         if pd.api.types.is_bool_dtype(series):
-            count = int(series.fillna(False).sum()) if FLAG_COL.search(col) else 0
+            count = int(series.fillna(False).sum()) if (cancel_cols is not None or FLAG_COL.search(col)) else 0
         elif pd.api.types.is_numeric_dtype(series):
             continue
         else:
             text = series.dropna().astype(str).str.strip()
-            mask = text.str.match(r"^[Cc]\d") | text.str.contains(CANCEL_TEXT)
-            if FLAG_COL.search(col):
+            mask = text.str.contains(CANCEL_TEXT)
+            c_prefix = text.str.match(r"^[Cc]\d")
+            # A C-digit prefix is only a cancellation candidate when not every row shares it, unless named.
+            if cancel_cols is not None or 0 < int(c_prefix.sum()) < len(text):
+                mask = mask | c_prefix
+            if cancel_cols is not None or FLAG_COL.search(col):
                 mask = mask | text.str.fullmatch(r"(?i)y|yes|true|1")
             count = int(mask.sum())
         if count:
             markers.append(f"{col}={count}")
     if markers:
-        lines.append(f"  cancellation/return markers: {', '.join(markers)}")
+        lines.append(f"  cancellation/return candidates (confirm): {', '.join(markers)}")
     sign_notes = []
-    for col in frame.columns:
+    for col in (measure_cols if measure_cols is not None else filter(MEASURE_COL.search, frame.columns)):
         series = frame[col]
         if pd.api.types.is_bool_dtype(series) or not pd.api.types.is_numeric_dtype(series):
             continue
         neg = int((series < 0).sum())
-        zero = int((series == 0).sum()) if ZERO_COL.search(col) else 0
+        zero = int((series == 0).sum()) if (measure_cols is not None or ZERO_COL.search(col)) else 0
         bits = [f"{n} {word}" for n, word in ((neg, "negative"), (zero, "zero")) if n]
         if bits:
             sign_notes.append(f"{col}={' and '.join(bits)}")
     if sign_notes:
-        lines.append(f"  non-positive values: {'; '.join(sign_notes)}")
+        lines.append(f"  non-positive measures: {'; '.join(sign_notes)}")
     return lines
 
 
@@ -126,11 +131,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--key", nargs="+", help="identifier columns to test (default: columns ending in ID or No)")
+    parser.add_argument("--cancel-col", nargs="+", help="columns to scan for cancellation/return candidates")
+    parser.add_argument("--measure", nargs="+", help="numeric quantity/price/amount columns to check for negatives or zeros")
     parser.add_argument("--rows-were", type=int, help="row count before a join or filter, to show fan-out or loss")
     args = parser.parse_args()
     frame = pd.read_csv(args.csv)
     keys = args.key or [column for column in frame.columns if KEY_COL.search(column)]
-    missing = [key for key in keys if key not in frame.columns]
+    checked = [*(keys or []), *(args.cancel_col or []), *(args.measure or [])]
+    missing = [col for col in checked if col not in frame.columns]
     if missing:
         parser.exit(2, f"no column {missing[0]!r}; columns are {list(frame.columns)}\n")
     print(f"{args.csv.name}: {len(frame)} rows, {len(frame.columns)} columns")
@@ -144,7 +152,7 @@ def main():
     same = [column for column in frame.columns if frame[column].nunique(dropna=False) == 1]
     if same:
         print(f"  the same value on every row: {', '.join(same)}")
-    for line in messy_lines(frame):
+    for line in messy_lines(frame, args.cancel_col, args.measure):
         print(line)
     if not keys:
         print("  no identifier column; ask what one row represents before aggregating")
