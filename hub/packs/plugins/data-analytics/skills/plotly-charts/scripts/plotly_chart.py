@@ -48,7 +48,7 @@ def detect_chrome() -> dict[str, str | bool | None]:
         Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google/Chrome/Application/chrome.exe",
     )
     for path in common_paths:
-        if str(path) and path.is_file():
+        if path.is_file():
             return {"found": True, "path": str(path), "source": "standard_path"}
 
     try:
@@ -209,9 +209,6 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     agg = args.agg or ("sum" if args.chart in ("bar", "line") else "none")
     source_rows = int(len(df))
-    source_total: float | None = None
-    plotted_total: float | None = None
-    extremes: dict[str, object] = {}
 
     if args.chart in ("bar", "line"):
         if not measure_name and agg != "count":
@@ -322,7 +319,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
 
     diff = None
     matches = None
-    if source_total is not None and plotted_total is not None and args.top is None and agg != "nunique":
+    if source_total is not None and args.top is None and agg != "nunique":
         diff = round(plotted_total - source_total, 6)
         matches = abs(diff) <= 1e-4
 
@@ -341,7 +338,7 @@ def _build_csv_chart(args: argparse.Namespace) -> tuple[object, dict[str, object
         "table_preview": _preview_rows(table),
         "reconciliation": {
             "source_total": round(source_total, 4) if source_total is not None else None,
-            "plotted_total": round(plotted_total, 4) if plotted_total is not None else None,
+            "plotted_total": round(plotted_total, 4),
             "difference": diff,
             "matches": matches,
         },
