@@ -206,20 +206,8 @@ describe("dispatch admission during boot recovery", () => {
 	}
 
 	it("starts recovery on the first dispatch and admits it only once recovery settles", async () => {
-		const abandoned = openRunRegistry({ maxRuns: 10 });
-		const row = abandoned.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "interrupted work",
-			connectionId: "default",
-			wireModelId: "gpt-4o",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd: scratch.dir,
-		});
-		abandoned.update(row.id, { status: "running", pid: 999_999, heartbeatAt: row.startedAt });
-		await abandoned.persist();
+		const { ledger, row } = abandonedRow(scratch.dir);
+		await ledger.persist();
 
 		const recovery = heldRecovery();
 		const { bundle, spawned } = fleet(recovery);
@@ -352,10 +340,15 @@ describe("deferred dispatch engine", () => {
 	});
 	afterEach(() => scratch.restore());
 
-	async function domain(recovery: WorktreeBootRecovery, deferEngine: boolean, context?: DomainContext) {
+	async function domain(
+		recovery: WorktreeBootRecovery,
+		deferEngine: boolean,
+		context?: DomainContext,
+		extraOptions?: Partial<DispatchBundleOptions>,
+	) {
 		const parts = fleetParts(recovery);
 		const module = createDispatchDomainModule(
-			{ collectReproducibility: fastReproducibility, ...parts.options },
+			{ collectReproducibility: fastReproducibility, ...parts.options, ...extraOptions },
 			{ deferEngine },
 		);
 		const bundle = await module.createExtension(dispatchTestContext(context ?? parts.context));
@@ -441,23 +434,15 @@ describe("deferred dispatch engine", () => {
 	it("drops queued warmRouteHistory when drain races an in-flight load", async (t) => {
 		const recovery = heldRecovery();
 		recovery.release();
-		const parts = fleetParts(recovery);
 		let warmCalls = 0;
-		const baseObserver = createRouteObserver({});
-		const module = createDispatchDomainModule(
-			{
-				collectReproducibility: fastReproducibility,
-				...parts.options,
-				routeObserver: {
-					...baseObserver,
-					warmHistory: async () => {
-						warmCalls += 1;
-					},
+		const { module, bundle } = await domain(recovery, true, undefined, {
+			routeObserver: {
+				...createRouteObserver({}),
+				warmHistory: async () => {
+					warmCalls += 1;
 				},
 			},
-			{ deferEngine: true },
-		);
-		const bundle = await module.createExtension(dispatchTestContext(parts.context));
+		});
 		t.mock.timers.enable({ apis: ["setTimeout"] });
 		try {
 			await bundle.extension.start();
