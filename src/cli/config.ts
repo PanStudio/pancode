@@ -8,6 +8,7 @@ import { writeCliFailure } from "./lib/json-out.js";
 type CustomizationGraph = ReturnType<typeof buildCustomizationGraph>;
 
 type ConfigLeaf = "get" | "set" | "unset";
+type ConfigHelpLeaf = ConfigLeaf | "export" | "import";
 const LEAVES: ReadonlySet<string> = new Set<ConfigLeaf>(["get", "set", "unset"]);
 
 /**
@@ -15,11 +16,13 @@ const LEAVES: ReadonlySet<string> = new Set<ConfigLeaf>(["get", "set", "unset"])
  * import() reaches ./specs/config.js, so the build keeps it one file instead of
  * a re-export stub over a shared chunk, and `help --json` loads one file for it.
  */
-async function configHelp(leaf?: ConfigLeaf): Promise<string> {
+async function configHelp(leaf?: ConfigHelpLeaf): Promise<string> {
 	const specs = await import("./specs/config.js");
 	if (leaf === "get") return specs.CONFIG_GET_HELP;
 	if (leaf === "set") return specs.CONFIG_SET_HELP;
 	if (leaf === "unset") return specs.CONFIG_UNSET_HELP;
+	if (leaf === "export") return specs.CONFIG_EXPORT_HELP;
+	if (leaf === "import") return specs.CONFIG_IMPORT_HELP;
 	return specs.CONFIG_HELP;
 }
 
@@ -67,7 +70,7 @@ function renderText(cwd: string, graph: CustomizationGraph): string {
 }
 
 /** Flags whose next token is their value, so it is never read as the verb. */
-const VALUE_FLAGS = new Set(["--hash", "--scope"]);
+const VALUE_FLAGS = new Set(["--hash", "--scope", "--name", "--description", "--out", "-o"]);
 
 function verbIndex(args: ReadonlyArray<string>): number {
 	for (let i = 0; i < args.length; i += 1) {
@@ -97,6 +100,20 @@ export async function runConfigCommand(args: ReadonlyArray<string> = []): Promis
 			return 0;
 		}
 		return (await import("./config-trust.js")).runConfigTrustCommand(rest);
+	}
+	if (sub === "export") {
+		if (helpRequested(rest)) {
+			process.stdout.write(await configHelp("export"));
+			return 0;
+		}
+		return (await import("./config-export.js")).runConfigExportCommand(rest);
+	}
+	if (sub === "import") {
+		if (helpRequested(rest)) {
+			process.stdout.write(await configHelp("import"));
+			return 0;
+		}
+		return (await import("./config-import.js")).runConfigImportCommand(rest);
 	}
 	if (LEAVES.has(sub)) {
 		if (helpRequested(rest)) {

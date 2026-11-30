@@ -1,0 +1,185 @@
+name: everyday
+description: Shipped PanCode defaults with balanced safety, working-set context management, and rule-based memory.
+pancodeVersion: 0.9.4
+settings:
+  turnControl:
+    hooks:
+      - detached-collection
+  chat:
+    thinkingLevel: low
+    modelPicker:
+      recentLimit: 12
+    maxOutputTokens: 0
+    prewarm: false
+    cacheKeepalive: true
+    loopsUntilStopped: false
+    replyLanguage: null
+    retry:
+      enabled: true
+      maxRetries: 3
+      baseDelayMs: 2000
+      maxDelayMs: 60000
+      streamStallMs: 180000
+      firstTokenStallMs: 600000
+    steering:
+      triage:
+        enabled: false
+        thinkingLevel: 'off'
+        minQueued: 2
+        timeoutMs: 8000
+        autoInterrupt: true
+  fleet:
+    default:
+      thinkingLevel: 'off'
+    adaptiveRouting:
+      roles: []
+      postures: []
+    permissions:
+      mode: judge
+      escalation:
+        timeoutMs: 120000
+        fallback: deny
+    concurrency: auto
+    staggerSharedPrefix: true
+    worktrees:
+      root: disk
+    retry:
+      maxRetries: 2
+      routeCooldownMs: 15000
+      breakerThreshold: 1
+    limits:
+      toolCallsPerRun: 300
+      runTimeoutMs: 1800000
+      internalRunTimeoutMs: 2700000
+    history:
+      maxRuns: 1000
+      journal: true
+  context:
+    toolResultMaxBytes: 65536
+    workingSet:
+      enabled: true
+      policy: structural-v2
+      profile: default
+      target: 0.6
+      protectLastTurns: 6
+      protectLastSteps: 8
+      minEvictableTokens: 200
+      rearmFraction: 0.1
+    compaction:
+      auto: true
+      threshold: 0.8
+      maxTokens: 400000
+      provider: 'off'
+    memory:
+      enabled: true
+      sideShare: 0.15
+      surfaces:
+        observe: 'off'
+        delivery: decision
+        lessons: agent
+        correct: rules
+        bank: rules
+        history: 'off'
+      thinkingLevel: 'off'
+      cadenceToolCalls: 10
+      trajectorySteps: 8
+      maxOutputTokens: 2000
+      timeoutMs: 60000
+    semantic:
+      enabled: false
+      modalities:
+        - text
+      background: false
+  safety:
+    autonomy: default
+    limits:
+      sessionCostUsd: 5
+      chatToolCallsPerTurn: 60
+      readBytesPerCall: 51200
+      observationBytesPerTurn: 196608
+      templateToolCallsPerTurnMax: null
+      templateObservationBytesPerTurnMax: null
+      workerResponseTimeoutMs: 600000
+      autonomousToolCalls: 600
+      autonomousMinutes: 120
+      autonomousTokens: 5000000
+      bashIdleTimeoutMs: 0
+    review:
+      enabled: false
+    sandbox: auto
+    egress:
+      main:
+        mode: proxied
+        presets: []
+      workers:
+        mode: 'off'
+        presets: []
+    resources:
+      main:
+        memoryMiB: null
+        tasks: null
+        cpuPercent: null
+      workers:
+        memoryMiB: null
+        tasks: null
+        cpuPercent: null
+    sandboxUnixSockets: block
+    workerIsolation: children
+    sandboxCacheMaxGiB: 4
+    homeReads:
+      main: open
+      workers: open
+      toolchains: []
+    snapshots: auto
+    unattendedAfterMs: 300000
+    yoloConfinement: contained
+    judge:
+      enabled: true
+  interface:
+    exitSummary: 'on'
+    demo: true
+    terminalProgress: false
+    outputDetail: standard
+    mode: regular
+    fullscreenScrollbar: auto
+    smoothStreaming: auto
+    desktopNotifications: false
+    autoUpdate: true
+    guiTurnCapacity: 4
+    panes:
+      notifications: failures
+      layout: 'off'
+      inEditorTerminal: false
+      workers:
+        ratio: 0.34
+      board:
+        ratio: 0.34
+      files:
+        enabled: false
+        mode: companion
+        profile: managed
+        followCwd: true
+        ratio: 0.3
+  integrations:
+    externalAgents:
+      defaults:
+        connectTimeoutMs: 30000
+        turnTimeoutMs: 0
+        permissionTimeoutMs: 120000
+        toolGovernance: pancode-policy
+    hub:
+      sync: false
+    git:
+      commitAttribution: true
+      commitAuthor: auto
+  telemetry:
+    mode: standard
+    research:
+      content: false
+      deltas: true
+      providerHeaders: true
+      busTrace: false
+  report:
+    offers: ask
+  prompts:
+    profile: v1

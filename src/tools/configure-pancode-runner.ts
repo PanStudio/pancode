@@ -3,90 +3,69 @@
 import { randomUUID } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type PancodeSettings, readSettings, updateSettings } from "../core/config.js";
+import { createTwoFilesPatch } from "diff";
+import type { PancodeSettings } from "../core/config.js";
+import { readSettings, settingsValuesEqual, updateSettings } from "../core/config.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
-import { getAtPath, isRoutingPath } from "../core/session-routing.js";
+import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
 import { settingsChangeKind } from "../core/settings-change-kind.js";
 import { applyControlValue, formatControlValue, settingControl } from "../core/settings-controls.js";
 import { validateSettings } from "../core/settings-validate.js";
+import { isRecord } from "../core/type-guards.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { guidanceForSettings, renderGuidance } from "../domains/prompts/runtime-guidance.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import { isFleetRoutingPath, ROUTING_PIN_HINT } from "../domains/safety/routing-settings.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type {
+	ConfigurePancodeChange,
+	ConfigurePancodeDeps,
+	ConfigurePancodeState,
+	SettingsChangeLogEntry,
+} from "./configure-pancode.js";
 import {
-	type ConfigurePancodeChange,
-	type ConfigurePancodeDeps,
-	type ConfigurePancodeProposal,
-	type ConfigurePancodeState,
+	boundPreviewLines,
+	CONNECTION_AUTH_FIELDS,
+	CONNECTION_FIELDS,
+	CONNECTION_PATH,
 	configurePancodeApplyRefusal,
+	findRestorableSettingsChange,
+	isEligibleSettingPath,
+	validateConnectionPatchFields,
+	validateRollbackEntry,
 } from "./configure-pancode.js";
 import type { ToolSurface } from "./lazy-tool.js";
-import type { ToolSpec } from "./tool-spec.js";
+import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
-/**
- * Settings the model may propose. Safety, permissions, autonomy, trust,
- * integrations, telemetry, keybindings and auto-update stay with the operator.
- */
-const ELIGIBLE_PATHS: ReadonlySet<string> = new Set([
-	"chat.connection",
-	"chat.model",
-	"chat.thinkingLevel",
-	"chat.modelPicker.cycleSet",
-	"chat.modelPicker.favorites",
-	"chat.modelPicker.recentLimit",
-	"chat.maxOutputTokens",
-	"chat.prewarm",
-	"chat.cacheKeepalive",
-	"chat.replyLanguage",
-	"fleet.defaultNode",
-	"fleet.profiles",
-	"fleet.rosters",
-	"fleet.agentProfiles",
-	"fleet.concurrency",
-	"context.memory.connection",
-	"context.memory.model",
-	"interface.exitSummary",
-	"interface.demo",
-	"interface.terminalProgress",
-	"interface.outputDetail",
-	"interface.mode",
-	"interface.fullscreenScrollbar",
-	"interface.smoothStreaming",
-	"interface.desktopNotifications",
-	"interface.panes.notifications",
-	"interface.panes.layout",
-	"interface.panes.inEditorTerminal",
-	"interface.panes.workers.ratio",
-	"interface.panes.board.ratio",
-	"interface.panes.files.enabled",
-	"interface.panes.files.mode",
-	"interface.panes.files.profile",
-	"interface.panes.files.followCwd",
-	"interface.panes.files.ratio",
-]);
-const ELIGIBLE_PREFIXES = ["chat.retry.", "fleet.default.", "fleet.limits.", "fleet.retry."] as const;
+const MAX_BATCH_CHANGES = 25;
+const MAX_VALUE_BYTES = 8192;
+const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
+const COUPLED_MODEL_BY_CONNECTION: Readonly<Record<string, string>> = {
+	"chat.connection": "chat.model",
+	"fleet.default.connection": "fleet.default.model",
+	"context.memory.connection": "context.memory.model",
+};
 
-function eligiblePath(path: string): boolean {
-	return (
-		(ELIGIBLE_PATHS.has(path) || ELIGIBLE_PREFIXES.some((prefix) => path.startsWith(prefix))) &&
-		settingControl(path) !== undefined
-	);
+function coupledModelPaths(changes: ReadonlyArray<ConfigurePancodeChange>): string[] {
+	const explicit = new Set(changes.map(changePath));
+	const models: string[] = [];
+	for (const change of changes) {
+		if (change.kind !== "control") continue;
+		const modelPath = COUPLED_MODEL_BY_CONNECTION[change.path];
+		if (modelPath !== undefined && !explicit.has(modelPath)) models.push(modelPath);
+	}
+	return models;
 }
 
-const CONNECTION_PATH = /^connections\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const CONNECTION_FIELDS = new Set([
-	"runtime",
-	"url",
-	"defaultModel",
-	"wireModels",
-	"modelRouter",
-	"capabilities",
-	"auth",
-]);
-const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,127}$/u;
-const SECRET_QUERY = /key|token|secret|password|passwd|sig|auth/iu;
+function eligiblePath(path: string): boolean {
+	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
+}
+
+interface RawChangeRequest {
+	path: string;
+	value: string;
+}
 
 export function configurePancodeRunner(
 	surface: ToolSurface,
@@ -99,113 +78,349 @@ export function configurePancodeRunner(
 		...surface,
 		async run(args, options) {
 			const path = typeof args.path === "string" ? args.path.trim() : undefined;
-			const inputValue = typeof args.value === "string" ? args.value.trim() : undefined;
-			if (path === "safety.autonomy" || state.pending?.path === "safety.autonomy") {
-				return {
-					kind: "error",
-					message: "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy",
-				};
+			if (path === "safety.autonomy" || state.pending?.paths.includes("safety.autonomy") === true) {
+				return { kind: "error", message: AUTONOMY_REFUSAL };
 			}
 			const blocked = refusal(options?.turnConstraints?.readOnly === true);
 			if (args.action === "preview") {
-				if (path === undefined || inputValue === undefined) {
-					return { kind: "error", message: "preview requires path and value strings" };
-				}
-				if (Buffer.byteLength(inputValue, "utf8") > 8192) {
-					return { kind: "error", message: "settings value exceeds 8192 bytes" };
-				}
-				try {
-					const saved = readSettings();
-					const built = buildChange(saved, path, inputValue);
-					if ("error" in built) return { kind: "error", message: built.error };
-					const { change, candidate } = built;
-					const valuePath = changePath(change);
-					const before = JSON.stringify(valueAt(saved, change));
-					const after = JSON.stringify(valueAt(candidate, change));
-					if (before === after) return { kind: "ok", output: `${path} already has the requested value; nothing to apply.` };
-					const issues = validateSettings(JSON.parse(JSON.stringify(candidate))).issues;
-					if (issues.length > 0) {
-						return {
-							kind: "error",
-							message: `the change would make the settings invalid: ${issues
-								.slice(0, 5)
-								.map((issue) => `${issue.path}: ${issue.message}`)
-								.join("; ")}`,
-						};
-					}
-					const affected = changedSettingLines(valuePath, valueAt(saved, change), valueAt(candidate, change));
-					if (path === "chat.connection" && saved.chat.model !== candidate.chat.model) {
-						affected.push(
-							`chat.model: ${formatControlValue(saved.chat.model)} → ${formatControlValue(candidate.chat.model)}`,
-						);
-					}
-					const preview = boundedSettingPreview(affected);
-					const routing = isFleetRoutingPath(valuePath) ? ` ${ROUTING_PIN_HINT}` : "";
-					if (blocked !== null) {
-						state.pending = null;
-						return {
-							kind: "ok",
-							output: `Proposed saved settings change (not applied: ${blocked}):\n${preview}\n\n${operatorSteps(change)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
-						};
-					}
-					state.pending = {
-						id: randomUUID(),
-						path: valuePath,
-						change,
-						before,
-						preview,
-						expiresAt: Date.now() + 10 * 60_000,
-					};
-					return {
-						kind: "ok",
-						output: `Proposed saved settings change:\n${preview}\n\nCall configure_pancode(action="apply", proposalId="${state.pending.id}") to show the operator the approval card. This proposal expires in 10 minutes.${routing}${renderGuidance(guidanceForSettings())}`,
-					};
-				} catch (error) {
-					return { kind: "error", message: error instanceof Error ? error.message : String(error) };
-				}
+				return runPreview(args, state, blocked);
 			}
-			if (blocked !== null) {
-				state.pending = null;
-				return {
-					kind: "error",
-					message: `configure_pancode cannot apply here: ${blocked}. Preview the change and hand the operator the diff and steps it returns.`,
-				};
+			if (args.action === "rollback") {
+				return runRollback(args, state, blocked, options?.sessionId);
 			}
-			if (
-				args.action !== "apply" ||
-				typeof args.proposalId !== "string" ||
-				!state.pending ||
-				args.proposalId !== state.pending.id
-			) {
-				return { kind: "error", message: "no matching settings proposal; preview the change again" };
-			}
-			const proposal = state.pending;
-			state.pending = null;
-			if (Date.now() > proposal.expiresAt)
-				return { kind: "error", message: "settings proposal expired; preview it again" };
-			try {
-				if (JSON.stringify(valueAt(readSettings(), proposal.change)) !== proposal.before) {
-					return { kind: "error", message: "saved setting changed since preview; preview it again" };
-				}
-				updateSettings((current) => {
-					if (JSON.stringify(valueAt(current, proposal.change)) !== proposal.before) {
-						throw new Error("saved setting changed during approval; preview it again");
-					}
-					applyChange(current, proposal.change);
-					return current;
-				});
-				await recordSettingsChange(proposal, options?.sessionId);
-				return {
-					kind: "ok",
-					output: `Saved ${proposal.path}. ${savedSettingEffect(proposal.path)}`,
-					// The apply call carries only the proposal id; the transcript row names the setting from this.
-					details: { path: proposal.path },
-				};
-			} catch (error) {
-				return { kind: "error", message: error instanceof Error ? error.message : String(error) };
-			}
+			return runApply(args, state, blocked, options?.sessionId);
 		},
 	};
+}
+
+function parsePreviewRequests(
+	args: Record<string, unknown>,
+): { requests: RawChangeRequest[]; batch: boolean } | { error: string } {
+	const hasChanges = args.changes !== undefined;
+	if (hasChanges && (args.path !== undefined || args.value !== undefined)) {
+		return { error: "preview accepts either path and value or changes, not both" };
+	}
+	if (!hasChanges) {
+		const path = typeof args.path === "string" ? args.path.trim() : undefined;
+		const value = typeof args.value === "string" ? args.value.trim() : undefined;
+		if (path === undefined || value === undefined) {
+			return { error: "preview requires path and value strings, or a changes array" };
+		}
+		if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) {
+			return { error: `settings value exceeds ${MAX_VALUE_BYTES} bytes` };
+		}
+		return { requests: [{ path, value }], batch: false };
+	}
+	if (!Array.isArray(args.changes) || args.changes.length === 0) {
+		return { error: "preview changes must be a non-empty list of { path, value } objects" };
+	}
+	if (args.changes.length > MAX_BATCH_CHANGES) {
+		return { error: `preview changes exceeds maximum batch size of ${MAX_BATCH_CHANGES}` };
+	}
+	const requests: RawChangeRequest[] = [];
+	const seen = new Set<string>();
+	for (const [i, entry] of args.changes.entries()) {
+		if (!isRecord(entry) || typeof entry.path !== "string" || typeof entry.value !== "string") {
+			return { error: `changes[${i}] requires path and value strings` };
+		}
+		const path = entry.path.trim();
+		const value = entry.value.trim();
+		if (!path) return { error: `changes[${i}].path cannot be empty` };
+		if (path === "safety.autonomy") return { error: AUTONOMY_REFUSAL };
+		if (Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES) {
+			return { error: `settings value for ${path} exceeds ${MAX_VALUE_BYTES} bytes` };
+		}
+		if (seen.has(path)) return { error: `duplicate path in batch: ${path}` };
+		seen.add(path);
+		requests.push({ path, value });
+	}
+	return { requests, batch: true };
+}
+
+function runPreview(args: Record<string, unknown>, state: ConfigurePancodeState, blocked: string | null): ToolResult {
+	const parsed = parsePreviewRequests(args);
+	if ("error" in parsed) return { kind: "error", message: parsed.error };
+	try {
+		const saved = readSettings();
+		const candidate = structuredClone(saved);
+		const builtChanges: ConfigurePancodeChange[] = [];
+		for (const request of parsed.requests) {
+			const built = buildChange(candidate, request.path, request.value);
+			if ("error" in built) return { kind: "error", message: built.error };
+			builtChanges.push(built.change);
+		}
+		const issues = validateSettings(JSON.parse(JSON.stringify(candidate))).issues;
+		if (issues.length > 0) {
+			return {
+				kind: "error",
+				message: `the change would make the settings invalid: ${issues
+					.slice(0, 5)
+					.map((issue) => `${issue.path}: ${issue.message}`)
+					.join("; ")}`,
+			};
+		}
+		const effectiveChanges = builtChanges.filter((change) => {
+			if (!settingsValuesEqual(valueAt(saved, change), valueAt(candidate, change))) return true;
+			const coupled = change.kind === "control" ? COUPLED_MODEL_BY_CONNECTION[change.path] : undefined;
+			return coupled !== undefined && !settingsValuesEqual(getAtPath(saved, coupled), getAtPath(candidate, coupled));
+		});
+		if (effectiveChanges.length === 0) {
+			const paths = builtChanges.map(changePath);
+			const label = paths.length === 1 ? (paths[0] ?? "setting") : "the requested settings";
+			return {
+				kind: "ok",
+				output: `${label} already ${paths.length === 1 ? "has" : "have"} the requested value${paths.length === 1 ? "" : "s"}; nothing to apply.`,
+			};
+		}
+		const beforeKey = snapshotKey(saved, effectiveChanges);
+		const paths = effectiveChanges.map(changePath);
+		const diffEntries = [
+			...effectiveChanges.map((c) =>
+				c.kind === "connection"
+					? ({ kind: "connection", id: c.id } as const)
+					: ({ kind: "control", path: c.path } as const),
+			),
+			...coupledModelPaths(effectiveChanges).map((path) => ({ kind: "control", path }) as const),
+		];
+		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(saved, candidate, diffEntries, "before", "after");
+		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
+		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
+		if (blocked !== null) {
+			state.pending = null;
+			return {
+				kind: "ok",
+				output: `Proposed saved settings change (not applied: ${blocked}):\n${preview}\n\n${operatorSteps(effectiveChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
+			};
+		}
+		const { beforeSnapshot, absentBefore } = captureBeforeSnapshot(saved, candidate, effectiveChanges);
+		const label =
+			paths.length === 1
+				? (paths[0] as string)
+				: `${paths.length} settings (${paths.slice(0, 3).join(", ")}${paths.length > 3 ? ", ..." : ""})`;
+		state.pending = {
+			id: randomUUID(),
+			path: label,
+			paths,
+			changes: effectiveChanges,
+			beforeKey,
+			beforeSnapshot,
+			absentBefore,
+			summaryLines,
+			preview,
+			expiresAt: Date.now() + 10 * 60_000,
+		};
+		return {
+			kind: "ok",
+			output: `Proposed saved settings change:\n${preview}\n\nCall configure_pancode(action="apply", proposalId="${state.pending.id}") to show the operator the approval card. This proposal expires in 10 minutes.${routing}${renderGuidance(guidanceForSettings())}`,
+		};
+	} catch (error) {
+		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+async function runApply(
+	args: Record<string, unknown>,
+	state: ConfigurePancodeState,
+	blocked: string | null,
+	sessionId: string | undefined,
+): Promise<ToolResult> {
+	if (blocked !== null) {
+		state.pending = null;
+		return {
+			kind: "error",
+			message: `configure_pancode cannot apply here: ${blocked}. Preview the change and hand the operator the diff and steps it returns.`,
+		};
+	}
+	if (
+		args.action !== "apply" ||
+		typeof args.proposalId !== "string" ||
+		!state.pending ||
+		args.proposalId !== state.pending.id
+	) {
+		return { kind: "error", message: "no matching settings proposal; preview the change again" };
+	}
+	const proposal = state.pending;
+	state.pending = null;
+	if (Date.now() > proposal.expiresAt) {
+		return { kind: "error", message: "settings proposal expired; preview it again" };
+	}
+	try {
+		if (snapshotKey(readSettings(), proposal.changes) !== proposal.beforeKey) {
+			return { kind: "error", message: "saved setting changed since preview; preview it again" };
+		}
+		updateSettings((current) => {
+			if (snapshotKey(current, proposal.changes) !== proposal.beforeKey) {
+				throw new Error("saved setting changed during approval; preview it again");
+			}
+			for (const change of proposal.changes) applyChange(current, change);
+			return current;
+		});
+		await appendSettingsChangeLog(proposal.id, {
+			...(sessionId !== undefined ? { sessionId } : {}),
+			path: proposal.path,
+			paths: proposal.paths,
+			changes: proposal.summaryLines,
+			before: proposal.beforeSnapshot,
+			...(proposal.absentBefore.length > 0 ? { absentBefore: proposal.absentBefore } : {}),
+		});
+		const effect = settingEffectMessage(proposal.paths);
+		const summary =
+			proposal.paths.length === 1
+				? `Saved ${proposal.path}. ${effect}`
+				: `Saved ${proposal.paths.length} settings (${proposal.paths.join(", ")}). ${effect}`;
+		return {
+			kind: "ok",
+			output: summary,
+			// The apply call carries only the proposal id; the transcript row names the setting from this.
+			details: { path: proposal.path, paths: proposal.paths, changeId: proposal.id },
+		};
+	} catch (error) {
+		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+	}
+}
+
+function restoreConnectionEntry(
+	current: PancodeSettings,
+	id: string,
+	beforeFields: Record<string, unknown> | undefined,
+	absentBefore: ReadonlyArray<string>,
+): void {
+	const connKey = `connections.${id}`;
+	if (absentBefore.includes(connKey)) {
+		current.connections = current.connections.filter((connection) => connection.id !== id);
+		return;
+	}
+	const connection = current.connections.find((item) => item.id === id);
+	if (connection === undefined) {
+		throw new Error(`connection ${id} no longer exists; cannot restore patched fields`);
+	}
+	if (beforeFields !== undefined) {
+		for (const [field, value] of Object.entries(beforeFields)) {
+			if (field === "auth" && isRecord(value)) {
+				connection.auth = {
+					...(connection.auth ?? {}),
+					...(structuredClone(value) as NonNullable<ConnectionDescriptor["auth"]>),
+				};
+			} else {
+				(connection as unknown as Record<string, unknown>)[field] = structuredClone(value);
+			}
+		}
+	}
+	for (const absent of absentBefore) {
+		if (!absent.startsWith(`${connKey}.`)) continue;
+		const rest = absent.slice(`${connKey}.`.length).split(".");
+		if (rest.length === 1 && rest[0] !== undefined) {
+			delete (connection as unknown as Record<string, unknown>)[rest[0]];
+		} else if (rest.length === 2 && rest[0] === "auth" && rest[1] !== undefined && connection.auth) {
+			delete (connection.auth as Record<string, unknown>)[rest[1]];
+			if (Object.keys(connection.auth).length === 0) delete connection.auth;
+		}
+	}
+}
+
+function applyRollbackSnapshot(
+	current: PancodeSettings,
+	entry: SettingsChangeLogEntry,
+	touchedControls: ReadonlySet<string>,
+	touchedConnectionIds: ReadonlySet<string>,
+): void {
+	// Restore controls before dropping connections so references to removed connections clear first.
+	for (const path of touchedControls) {
+		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
+		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
+	}
+	for (const id of touchedConnectionIds) {
+		const key = `connections.${id}`;
+		const fields = Object.hasOwn(entry.before, key) ? (entry.before[key] as Record<string, unknown>) : undefined;
+		restoreConnectionEntry(current, id, fields, entry.absentBefore);
+	}
+}
+
+async function runRollback(
+	args: Record<string, unknown>,
+	state: ConfigurePancodeState,
+	blocked: string | null,
+	sessionId: string | undefined,
+): Promise<ToolResult> {
+	const pinnedId = state.pendingRollback?.args === args ? state.pendingRollback.id : undefined;
+	state.pendingRollback = null;
+	if (blocked !== null) {
+		return { kind: "error", message: `configure_pancode cannot rollback here: ${blocked}.` };
+	}
+	const explicitId =
+		typeof args.changeId === "string" && args.changeId.trim().length > 0 ? args.changeId.trim() : undefined;
+	const changeId = explicitId ?? pinnedId;
+	const entry = findRestorableSettingsChange(changeId);
+	if (entry === null) {
+		return {
+			kind: "error",
+			message:
+				changeId !== undefined
+					? `no restorable settings change with id ${changeId} in settings-changes.jsonl`
+					: "no restorable settings change found in settings-changes.jsonl",
+		};
+	}
+	if (entry.rolledBack) {
+		return { kind: "error", message: `settings change ${entry.id} was already rolled back` };
+	}
+	const eligibilityError = validateRollbackEntry(
+		entry,
+		eligiblePath,
+		(runtime) => findBuiltinRuntimeBootMetadata(runtime) !== null,
+	);
+	if (eligibilityError !== null) return { kind: "error", message: eligibilityError };
+	try {
+		const details = { path: entry.path, paths: entry.paths, changeId: entry.id };
+		const noop = (): ToolResult => ({
+			kind: "ok",
+			output: `Saved settings already match the before snapshot of ${entry.id}; nothing to restore.`,
+			details,
+		});
+		const beforeRollback = readSettings();
+		const touchedConnectionIds = new Set<string>();
+		const touchedControls = new Set<string>();
+		for (const key of [...Object.keys(entry.before), ...entry.absentBefore]) {
+			if (key.startsWith("connections.")) {
+				const id = key.split(".")[1];
+				if (id) touchedConnectionIds.add(id);
+			} else touchedControls.add(key);
+		}
+		const previewCandidate = structuredClone(beforeRollback);
+		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
+		if (settingsValuesEqual(beforeRollback, previewCandidate)) return noop();
+		const afterRollback = updateSettings((current) => {
+			applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
+			return current;
+		});
+		const restoredEntries = [
+			...[...touchedControls].map((path) => ({ kind: "control", path }) as const),
+			...[...touchedConnectionIds].map((id) => ({ kind: "connection", id }) as const),
+		];
+		const restoredPaths = [...touchedControls, ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
+		const { lines: restoredLines, unifiedDiff: diff } = diffSettingsChanges(
+			beforeRollback,
+			afterRollback,
+			restoredEntries,
+			"before-rollback",
+			"restored",
+		);
+		if (restoredLines.length === 0) return noop();
+		await appendSettingsChangeLog(randomUUID(), {
+			action: "rollback",
+			rolledBackId: entry.id,
+			...(sessionId !== undefined ? { sessionId } : {}),
+			path: entry.path,
+			paths: entry.paths,
+			changes: restoredLines,
+		});
+		return {
+			kind: "ok",
+			output: `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`,
+			details,
+		};
+	} catch (error) {
+		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
+	}
 }
 
 function changePath(change: ConfigurePancodeChange): string {
@@ -216,6 +431,14 @@ function valueAt(settings: Readonly<PancodeSettings>, change: ConfigurePancodeCh
 	return change.kind === "connection"
 		? settings.connections.find((connection) => connection.id === change.id)
 		: getAtPath(settings, change.path);
+}
+
+function snapshotKey(settings: Readonly<PancodeSettings>, changes: ReadonlyArray<ConfigurePancodeChange>): string {
+	const values: Array<[string, unknown]> = changes.map((change) => [changePath(change), valueAt(settings, change)]);
+	for (const modelPath of coupledModelPaths(changes)) {
+		values.push([modelPath, getAtPath(settings, modelPath)]);
+	}
+	return JSON.stringify(values);
 }
 
 function applyChange(settings: PancodeSettings, change: ConfigurePancodeChange): void {
@@ -240,34 +463,37 @@ function connectionIdOf(saved: PancodeSettings, path: string): { id: string } | 
 }
 
 function buildChange(
-	saved: PancodeSettings,
+	candidate: PancodeSettings,
 	path: string,
 	value: string,
-): { change: ConfigurePancodeChange; candidate: PancodeSettings } | { error: string } {
-	const connectionId = connectionIdOf(saved, path);
+): { change: ConfigurePancodeChange } | { error: string } {
+	const connectionId = connectionIdOf(candidate, path);
 	if (connectionId !== null && "error" in connectionId) return connectionId;
 	if (connectionId !== null) {
 		const merged = mergeConnection(
-			saved.connections.find((connection) => connection.id === connectionId.id),
+			candidate.connections.find((connection) => connection.id === connectionId.id),
 			connectionId.id,
 			value,
 		);
 		if ("error" in merged) return merged;
-		const change: ConfigurePancodeChange = { kind: "connection", id: connectionId.id, connection: merged.connection };
-		const candidate = structuredClone(saved);
+		const change: ConfigurePancodeChange = {
+			kind: "connection",
+			id: connectionId.id,
+			connection: merged.connection,
+			patchedKeys: merged.patchedKeys,
+		};
 		applyChange(candidate, change);
-		return { change, candidate };
+		return { change };
 	}
 	if (!eligiblePath(path)) {
 		return {
 			error:
-				"this setting cannot be changed through configure_pancode; safety, permissions, autonomy, trust, credentials and integrations are changed only by the operator through /settings or pancode configure",
+				"this setting cannot be changed through configure_pancode; autonomy, confinement, sandbox, permissions, trust, credentials and integrations are changed only by the operator through /settings or pancode configure",
 		};
 	}
 	const change: ConfigurePancodeChange = { kind: "control", path, value };
-	const candidate = structuredClone(saved);
 	applyChange(candidate, change);
-	return { change, candidate };
+	return { change };
 }
 
 /**
@@ -279,7 +505,7 @@ function mergeConnection(
 	existing: ConnectionDescriptor | undefined,
 	id: string,
 	value: string,
-): { connection: ConnectionDescriptor } | { error: string } {
+): { connection: ConnectionDescriptor; patchedKeys: string[] } | { error: string } {
 	let patch: unknown;
 	try {
 		patch = JSON.parse(value);
@@ -288,153 +514,253 @@ function mergeConnection(
 			error: 'a connections.<id> value is a JSON object, for example {"runtime":"litellm","url":"http://host:4000"}',
 		};
 	}
-	if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+	if (!isRecord(patch)) {
 		return { error: "a connections.<id> value is a JSON object" };
 	}
-	const fields = patch as Record<string, unknown>;
-	const refused = Object.keys(fields).filter((key) => !CONNECTION_FIELDS.has(key));
-	if (refused.length > 0) {
-		return {
-			error: `configure_pancode cannot set ${refused.map((key) => `connections.${id}.${key}`).join(", ")}; it may set runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar and auth.oauthProfile. Pricing, lifecycle, concurrency, trust and runtime sub-settings are the operator's.`,
-		};
-	}
+	const invalid = validateConnectionPatchFields(
+		id,
+		patch,
+		(runtime) => findBuiltinRuntimeBootMetadata(runtime) !== null,
+	);
+	if (invalid !== null) return { error: invalid };
 	const connection: ConnectionDescriptor = existing ? structuredClone(existing) : { id, runtime: "" };
-	if ("runtime" in fields) {
-		if (typeof fields.runtime !== "string" || findBuiltinRuntimeBootMetadata(fields.runtime) === null) {
-			return {
-				error: `unknown runtime ${JSON.stringify(fields.runtime)}; pancode configure --list names the runtimes`,
-			};
-		}
-		connection.runtime = fields.runtime;
-	}
+	if ("runtime" in patch) connection.runtime = patch.runtime as string;
 	if (connection.runtime === "") return { error: `a new connection needs a runtime, for example {"runtime":"litellm"}` };
-	if ("url" in fields) {
-		const url = fields.url;
-		if (typeof url !== "string") return { error: "url is a string" };
-		let parsed: URL;
-		try {
-			parsed = new URL(url);
-		} catch {
-			return { error: `url ${JSON.stringify(url)} is not a URL` };
-		}
-		if (parsed.username !== "" || parsed.password !== "") {
-			return { error: "the url must not carry credentials; name the key's environment variable in auth.apiKeyEnvVar" };
-		}
-		if ([...parsed.searchParams.keys()].some((key) => SECRET_QUERY.test(key))) {
-			return { error: "the url must not carry a key or token in its query" };
-		}
-		connection.url = url;
-	}
-	for (const key of ["defaultModel"] as const) {
-		if (key in fields) {
-			if (typeof fields[key] !== "string" || fields[key] === "") return { error: `${key} is a non-empty string` };
-			connection[key] = fields[key] as string;
-		}
-	}
-	if ("wireModels" in fields) {
-		const models = fields.wireModels;
-		if (!Array.isArray(models) || !models.every((model) => typeof model === "string")) {
-			return { error: "wireModels is an array of model id strings" };
-		}
-		connection.wireModels = [...(models as string[])];
-	}
-	if ("modelRouter" in fields) {
-		if (typeof fields.modelRouter !== "boolean") return { error: "modelRouter is true or false" };
-		connection.modelRouter = fields.modelRouter;
-	}
-	if ("capabilities" in fields) {
-		const capabilities = fields.capabilities;
-		if (capabilities === null || typeof capabilities !== "object" || Array.isArray(capabilities)) {
-			return { error: "capabilities is a JSON object" };
-		}
+	if ("url" in patch) connection.url = patch.url as string;
+	if ("defaultModel" in patch) connection.defaultModel = patch.defaultModel as string;
+	if ("wireModels" in patch) connection.wireModels = [...(patch.wireModels as string[])];
+	if ("modelRouter" in patch) connection.modelRouter = patch.modelRouter as boolean;
+	if ("capabilities" in patch) {
 		connection.capabilities = {
 			...(connection.capabilities ?? {}),
-			...(capabilities as ConnectionDescriptor["capabilities"]),
+			...(patch.capabilities as ConnectionDescriptor["capabilities"]),
 		};
 	}
-	if ("auth" in fields) {
-		const auth = fields.auth;
-		if (auth === null || typeof auth !== "object" || Array.isArray(auth)) return { error: "auth is a JSON object" };
-		const entries = auth as Record<string, unknown>;
-		const extra = Object.keys(entries).filter((key) => key !== "apiKeyEnvVar" && key !== "oauthProfile");
-		if (extra.length > 0) {
-			return {
-				error: `configure_pancode never stores credentials; auth may name only apiKeyEnvVar (an environment variable NAME) or oauthProfile. The operator stores a key with pancode auth login ${id}.`,
-			};
-		}
-		const next = { ...(connection.auth ?? {}) };
-		if ("apiKeyEnvVar" in entries) {
-			if (typeof entries.apiKeyEnvVar !== "string" || !ENV_NAME.test(entries.apiKeyEnvVar)) {
-				return {
-					error: "auth.apiKeyEnvVar is the NAME of an environment variable, such as LITELLM_API_KEY, never the key",
-				};
-			}
-			next.apiKeyEnvVar = entries.apiKeyEnvVar;
-		}
-		if ("oauthProfile" in entries) {
-			if (typeof entries.oauthProfile !== "string" || !/^[\w.@-]{1,128}$/u.test(entries.oauthProfile)) {
-				return { error: "auth.oauthProfile is a profile name" };
-			}
-			next.oauthProfile = entries.oauthProfile;
-		}
-		connection.auth = next;
+	if ("auth" in patch) {
+		connection.auth = {
+			...(connection.auth ?? {}),
+			...(patch.auth as NonNullable<ConnectionDescriptor["auth"]>),
+		};
 	}
-	return { connection };
+	return { connection, patchedKeys: Object.keys(patch) };
+}
+
+function captureBeforeSnapshot(
+	saved: Readonly<PancodeSettings>,
+	candidate: Readonly<PancodeSettings>,
+	changes: ReadonlyArray<ConfigurePancodeChange>,
+): { beforeSnapshot: Record<string, unknown>; absentBefore: string[] } {
+	const beforeSnapshot: Record<string, unknown> = {};
+	const absentBefore: string[] = [];
+	for (const change of changes) {
+		if (change.kind === "control") {
+			const before = getAtPath(saved, change.path);
+			const after = getAtPath(candidate, change.path);
+			if (!settingsValuesEqual(before, after)) {
+				if (before === undefined) absentBefore.push(change.path);
+				else beforeSnapshot[change.path] = structuredClone(before);
+			}
+			continue;
+		}
+		const connKey = `connections.${change.id}`;
+		const existing = saved.connections.find((connection) => connection.id === change.id);
+		if (existing === undefined) {
+			absentBefore.push(connKey);
+			continue;
+		}
+		const savedFields: Record<string, unknown> = {};
+		for (const key of change.patchedKeys) {
+			if (!CONNECTION_FIELDS.has(key)) continue;
+			if (key === "auth") {
+				if (existing.auth === undefined) {
+					if (change.connection.auth !== undefined) absentBefore.push(`${connKey}.auth`);
+				} else {
+					const authBefore: Record<string, unknown> = {};
+					for (const authKey of CONNECTION_AUTH_FIELDS) {
+						const prevAuthVal = (existing.auth as Record<string, unknown>)[authKey];
+						const nextAuthVal = (change.connection.auth as Record<string, unknown> | undefined)?.[authKey];
+						if (settingsValuesEqual(prevAuthVal, nextAuthVal)) continue;
+						if (prevAuthVal === undefined) absentBefore.push(`${connKey}.auth.${authKey}`);
+						else authBefore[authKey] = structuredClone(prevAuthVal);
+					}
+					if (Object.keys(authBefore).length > 0) savedFields.auth = authBefore;
+				}
+				continue;
+			}
+			const prevVal = (existing as unknown as Record<string, unknown>)[key];
+			const nextVal = (change.connection as unknown as Record<string, unknown>)[key];
+			if (settingsValuesEqual(prevVal, nextVal)) continue;
+			if (prevVal === undefined) absentBefore.push(`${connKey}.${key}`);
+			else savedFields[key] = structuredClone(prevVal);
+		}
+		if (Object.keys(savedFields).length > 0) beforeSnapshot[connKey] = savedFields;
+	}
+	for (const modelPath of coupledModelPaths(changes)) {
+		const before = getAtPath(saved, modelPath);
+		const after = getAtPath(candidate, modelPath);
+		if (!settingsValuesEqual(before, after)) beforeSnapshot[modelPath] = structuredClone(before);
+	}
+	return { beforeSnapshot, absentBefore };
 }
 
 /** What the operator runs when PanCode may only propose. */
-function operatorSteps(change: ConfigurePancodeChange): string {
-	if (change.kind === "connection") {
-		const connection = change.connection;
-		const flags = [
-			`--id ${connection.id}`,
-			`--runtime ${connection.runtime}`,
-			...(connection.url ? [`--url ${connection.url}`] : []),
-			...(connection.defaultModel ? [`--model ${connection.defaultModel}`] : []),
-			...(connection.auth?.apiKeyEnvVar ? [`--api-key-env ${connection.auth.apiKeyEnvVar}`] : []),
-			...(connection.modelRouter ? ["--model-router"] : []),
-		];
-		return `Operator steps: run \`pancode configure ${flags.join(" ")}\`, or open /settings in an interactive PanCode session at autonomy default and ask Panos to apply this proposal there. A key is stored by the operator with \`pancode auth login ${connection.id}\`.`;
+function operatorSteps(changes: ReadonlyArray<ConfigurePancodeChange>): string {
+	const steps: string[] = [];
+	for (const change of changes) {
+		if (change.kind === "connection") {
+			const connection = change.connection;
+			const flags = [
+				`--id ${connection.id}`,
+				`--runtime ${connection.runtime}`,
+				...(connection.url ? [`--url ${connection.url}`] : []),
+				...(connection.defaultModel ? [`--model ${connection.defaultModel}`] : []),
+				...(connection.auth?.apiKeyEnvVar ? [`--api-key-env ${connection.auth.apiKeyEnvVar}`] : []),
+				...(connection.modelRouter ? ["--model-router"] : []),
+			];
+			steps.push(
+				`run \`pancode configure ${flags.join(" ")}\`, or open /settings in an interactive PanCode session at autonomy default and ask Panos to apply this proposal there. A key is stored by the operator with \`pancode auth login ${connection.id}\`.`,
+			);
+		} else {
+			steps.push(
+				`open /settings in an interactive PanCode session and set ${change.path}, or ask Panos there at autonomy default to apply this proposal, or edit it with \`pancode configure --edit\`.`,
+			);
+		}
 	}
-	return `Operator steps: open /settings in an interactive PanCode session and set ${change.path}, or ask Panos there at autonomy default to apply this proposal, or edit it with \`pancode configure --edit\`.`;
+	return `Operator steps: ${steps.join(" ")}`;
 }
 
-async function recordSettingsChange(proposal: ConfigurePancodeProposal, sessionId: string | undefined): Promise<void> {
+async function appendSettingsChangeLog(id: string, fields: Record<string, unknown>): Promise<void> {
 	try {
-		const line = {
-			at: new Date().toISOString(),
-			source: "configure_pancode",
-			...(sessionId !== undefined ? { sessionId } : {}),
-			path: proposal.path,
-			changes: proposal.preview.split("\n"),
-		};
+		const line = { id, at: new Date().toISOString(), source: "configure_pancode", ...fields };
 		await appendFile(join(pancodeStateDir(), "settings-changes.jsonl"), `${JSON.stringify(line)}\n`, { mode: 0o600 });
 	} catch {
-		// The save already landed and the approval is journaled; the log is a convenience.
+		// The save/rollback already landed and the approval is journaled; the log is a convenience.
 	}
 }
 
-function savedSettingEffect(path: string): string {
-	if (path.startsWith("connections."))
-		return "New sessions and dispatches see the connection; switch a running chat with /model or /settings models.";
-	if (isRoutingPath(path))
-		return "This session keeps its current routing. Exit and start a new PanCode session to use the saved routing.";
-	switch (settingsChangeKind(path)) {
-		case "hotReload":
-			return "The running session picks this up automatically after the settings watcher reads the save.";
-		case "nextTurn":
-			return "After the settings watcher reads the save, this applies to the next request or dispatch; running workers keep their current settings.";
-		case "restartRequired":
-			return "Exit and start a new PanCode session to apply this setting.";
+function settingEffectMessage(paths: ReadonlyArray<string>): string {
+	const single = paths.length === 1;
+	if (
+		paths.some((p) => !p.startsWith("connections.") && !isRoutingPath(p) && settingsChangeKind(p) === "restartRequired")
+	) {
+		return single
+			? "Exit and start a new PanCode session to apply this setting."
+			: "Exit and start a new PanCode session to apply all saved settings.";
 	}
+	if (paths.some(isRoutingPath)) {
+		return "This session keeps its current routing. Exit and start a new PanCode session to use the saved routing.";
+	}
+	if (paths.some((p) => p.startsWith("connections."))) {
+		return single
+			? "New sessions and dispatches see the connection; switch a running chat with /model or /settings models."
+			: "New sessions and dispatches see the updated connections; switch a running chat with /model or /settings models.";
+	}
+	if (paths.some((p) => settingsChangeKind(p) === "nextTurn")) {
+		return single
+			? "After the settings watcher reads the save, this applies to the next request or dispatch; running workers keep their current settings."
+			: "After the settings watcher reads the save, these changes apply to the next request or dispatch; running workers keep their current settings.";
+	}
+	return single
+		? "The running session picks this up automatically after the settings watcher reads the save."
+		: "The running session picks these changes up automatically after the settings watcher reads the save.";
+}
+
+function setNestedValue(target: Record<string, unknown>, path: string, value: unknown): void {
+	const parts = path.split(".");
+	let cursor = target;
+	for (const key of parts.slice(0, -1)) {
+		if (!isRecord(cursor[key])) cursor[key] = {};
+		cursor = cursor[key] as Record<string, unknown>;
+	}
+	cursor[parts.at(-1) as string] = structuredClone(value);
+}
+
+function sanitizedConnectionDiffView(
+	primary: ConnectionDescriptor,
+	other: ConnectionDescriptor | undefined,
+): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const key of CONNECTION_FIELDS) {
+		const a = (primary as unknown as Record<string, unknown>)[key];
+		const b = other ? (other as unknown as Record<string, unknown>)[key] : undefined;
+		if (settingsValuesEqual(a, b) || a === undefined) continue;
+		if (key === "auth" && isRecord(a)) {
+			const authOut = Object.fromEntries(Object.entries(a).filter(([k]) => CONNECTION_AUTH_FIELDS.has(k)));
+			if (Object.keys(authOut).length > 0) out.auth = authOut;
+		} else {
+			out[key] = a;
+		}
+	}
+	return out;
+}
+
+function addChangedLeavesToDiffDocs(
+	path: string,
+	before: unknown,
+	after: unknown,
+	beforeDoc: Record<string, unknown>,
+	afterDoc: Record<string, unknown>,
+): void {
+	if (settingsValuesEqual(before, after)) return;
+	if (isRecord(before) || isRecord(after)) {
+		const oldMap = isRecord(before) ? before : {};
+		const newMap = isRecord(after) ? after : {};
+		for (const key of new Set([...Object.keys(oldMap), ...Object.keys(newMap)])) {
+			addChangedLeavesToDiffDocs(`${path}.${key}`, oldMap[key], newMap[key], beforeDoc, afterDoc);
+		}
+		return;
+	}
+	if (before !== undefined) setNestedValue(beforeDoc, path, before);
+	if (after !== undefined) setNestedValue(afterDoc, path, after);
+}
+
+function diffSettingsChanges(
+	before: Readonly<PancodeSettings>,
+	after: Readonly<PancodeSettings>,
+	entries: ReadonlyArray<{ kind: "control"; path: string } | { kind: "connection"; id: string }>,
+	oldHeader: string,
+	newHeader: string,
+): { lines: string[]; unifiedDiff: string } {
+	const lines: string[] = [];
+	const beforeDoc: Record<string, unknown> = {};
+	const afterDoc: Record<string, unknown> = {};
+	for (const entry of entries) {
+		if (entry.kind === "connection") {
+			const prev = before.connections.find((c) => c.id === entry.id);
+			const next = after.connections.find((c) => c.id === entry.id);
+			if (settingsValuesEqual(prev, next)) continue;
+			lines.push(...changedSettingLines(`connections.${entry.id}`, prev, next));
+			if (prev !== undefined)
+				setNestedValue(beforeDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(prev, next));
+			if (next !== undefined) setNestedValue(afterDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(next, prev));
+		} else {
+			const prev = getAtPath(before, entry.path);
+			const next = getAtPath(after, entry.path);
+			if (settingsValuesEqual(prev, next)) continue;
+			lines.push(...changedSettingLines(entry.path, prev, next));
+			addChangedLeavesToDiffDocs(entry.path, prev, next, beforeDoc, afterDoc);
+		}
+	}
+	const render = (doc: Record<string, unknown>) =>
+		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
+	const patch = createTwoFilesPatch(
+		"settings.yaml",
+		"settings.yaml",
+		render(beforeDoc),
+		render(afterDoc),
+		oldHeader,
+		newHeader,
+		{
+			context: 3,
+		},
+	);
+	return { lines, unifiedDiff: boundPreviewLines(patch.trimEnd().split("\n"), 40, "more diff lines", true) };
 }
 
 function changedSettingLines(path: string, before: unknown, after: unknown): string[] {
 	if (JSON.stringify(before) === JSON.stringify(after)) return [];
-	const objectMap = (value: unknown): Record<string, unknown> | null =>
-		value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-	const oldMap = objectMap(before);
-	const newMap = objectMap(after);
+	const oldMap = isRecord(before) ? before : null;
+	const newMap = isRecord(after) ? after : null;
 	if (oldMap || newMap) {
 		const keys = new Set([...Object.keys(oldMap ?? {}), ...Object.keys(newMap ?? {})]);
 		return [...keys].flatMap((key) => changedSettingLines(`${path}.${key}`, oldMap?.[key], newMap?.[key]));
@@ -446,13 +772,4 @@ function changedSettingLines(path: string, before: unknown, after: unknown): str
 				? `${path}: ${formatControlValue(after, path)}`
 				: `${path}: ${formatControlValue(before, path)} → ${formatControlValue(after, path)}`,
 	];
-}
-
-function boundedSettingPreview(lines: string[]): string {
-	const visible = lines.slice(0, 20).map((line) => {
-		const clean = sanitizeCallTargetText(line);
-		return clean.length > 160 ? `${clean.slice(0, 159)}…` : clean;
-	});
-	if (lines.length > visible.length) visible.push(`… ${lines.length - visible.length} more changed values`);
-	return visible.join("\n");
 }
