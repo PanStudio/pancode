@@ -513,7 +513,11 @@ Check \${pluginRoot}/assets/nonexistent-file.txt
 			skills: Array<{ name: string; path: string }>;
 		};
 
-		equal(skillsRegistry.skills.length, 34, "skills registry must contain exactly 34 skills");
+		equal(skillsRegistry.skills.length, 35, "skills registry must contain exactly 35 skills");
+		ok(
+			skillsRegistry.skills.some((skill) => skill.name === "pancode-tour"),
+			"skills registry must include bundled pancode-tour",
+		);
 
 		for (const skill of skillsRegistry.skills) {
 			ok(
