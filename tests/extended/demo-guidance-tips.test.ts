@@ -190,12 +190,30 @@ describe("demo guidance tips", () => {
 		strictEqual(tipOf(guidance().turn("what is the cost of this algorithm?")), undefined);
 	});
 
-	it("offers YOLO only after the operator approved stops at default autonomy, naming the bound key", () => {
+	it("keeps settings-change truthful in yolo: preview only, never claiming Apply", () => {
+		const tip = tipOf(guidance({ autonomy: () => "yolo" }).turn("How do I switch the model in pancode?")) ?? "";
+		match(tip, /in yolo I can preview a PanCode settings diff/u);
+		doesNotMatch(tip, /for you to Apply/u);
+	});
+
+	it("delivers slash-command tips without TUI keybindings for ACP and GUI sessions", () => {
+		const { turn } = guidance({ keyFor: () => null });
+		match(tipOf(turn("can you install a skill for writing changelogs")) ?? "", /^\[tip\] \/hub opens the hub/u);
+	});
+
+	it("offers contained YOLO by default and unconfined only when configured, naming the bound key", () => {
 		const approved = { toolName: "bash", toolArgs: { command: "make" }, metadata: { operatorApproved: true } };
 		const keyFor = (id: string) => (id === "pancode.autonomy.toggle" ? "Ctrl+G Y" : null);
+		const contained = tipOf(guidance({ keyFor }).turn("build it", { tools: [approved, approved] })) ?? "";
 		match(
-			tipOf(guidance({ keyFor }).turn("build it", { tools: [approved, approved] })) ?? "",
-			/Ctrl\+G Y switches this session to YOLO: nothing stops for approval and commands run unsandboxed/,
+			contained,
+			/Ctrl\+G Y switches this session to contained YOLO: nothing stops for approval, the OS sandbox stays on/,
+		);
+		doesNotMatch(contained, /commands run unsandboxed/u);
+		match(
+			tipOf(guidance({ keyFor, yoloConfinement: () => "unconfined" }).turn("build it", { tools: [approved, approved] })) ??
+				"",
+			/Ctrl\+G Y switches this session to unconfined YOLO: nothing stops for approval and commands run unsandboxed/,
 		);
 		strictEqual(tipOf(guidance({ keyFor }).turn("build it", { tools: [approved] })), undefined);
 		strictEqual(

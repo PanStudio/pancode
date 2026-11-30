@@ -7,6 +7,7 @@ import {
 	recordHarnessTopic,
 	recordLessonShown,
 } from "../../core/harness-profile.js";
+import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { MiddlewareHookEvaluationContext, MiddlewareHookRegistration } from "./runtime.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "./types.js";
 
@@ -60,6 +61,8 @@ export interface GuidanceTurn {
 
 export interface GuidanceContext {
 	autonomy: string;
+	/** Effective yolo confinement; absent reads as contained. */
+	yoloConfinement?: YoloConfinement;
 	/** The display label bound to a keybinding id, or null when unbound. */
 	keyFor(actionId: string): string | null;
 	/** Whether the project has a PANCODE.md. */
@@ -146,9 +149,11 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 				? DIRECT_SCORE
 				: 0,
 		text: (context) =>
-			context.autonomy === "default" || context.autonomy === "yolo"
+			context.autonomy === "default"
 				? "Next time just ask: I can preview a PanCode settings change for you to Apply. /model and /settings open the same controls."
-				: "/model switches the chat model, and /settings holds every other PanCode option.",
+				: context.autonomy === "yolo"
+					? "Next time just ask: in yolo I can preview a PanCode settings diff for you, and you apply it with /model or /settings."
+					: "/model switches the chat model, and /settings holds every other PanCode option.",
 	},
 	{
 		id: "ask-pancode",
@@ -247,11 +252,10 @@ export const GUIDANCE_LESSONS: ReadonlyArray<GuidanceLesson> = [
 		feature: "key:pancode.autonomy.toggle",
 		score: (turn, context) => (context.autonomy === "default" && turn.approvals >= 2 ? 2 : 0),
 		text: (context) =>
-			withKey(
-				context,
-				"pancode.autonomy.toggle",
-				(key) =>
-					`You approved those stops yourself. For a job you trust, ${key} switches this session to YOLO: nothing stops for approval and commands run unsandboxed. The same key switches back.`,
+			withKey(context, "pancode.autonomy.toggle", (key) =>
+				context.yoloConfinement === "unconfined"
+					? `You approved those stops yourself. For a job you trust, ${key} switches this session to unconfined YOLO: nothing stops for approval and commands run unsandboxed. The same key switches back.`
+					: `You approved those stops yourself. For a job you trust, ${key} switches this session to contained YOLO: nothing stops for approval, the OS sandbox stays on, and anything the safety judge will not allow is refused. The same key switches back.`,
 			),
 	},
 	{
@@ -328,6 +332,7 @@ export interface GuidanceDeps {
 	/** interface.demo, read live so the settings toggle takes effect at once. */
 	enabled(): boolean;
 	autonomy(): string;
+	yoloConfinement?(): YoloConfinement;
 	keyFor(actionId: string): string | null;
 	hasProjectContext(): boolean;
 	contextPressure?(): number | null;
@@ -405,6 +410,7 @@ export function createGuidanceRegistration(deps: GuidanceDeps): MiddlewareHookRe
 			promptPathMatch?.[1] && !current.prompt.includes(`@${promptPathMatch[1]}`) ? promptPathMatch[1] : null;
 		const context: GuidanceContext = {
 			autonomy: deps.autonomy(),
+			...(deps.yoloConfinement !== undefined ? { yoloConfinement: deps.yoloConfinement() } : {}),
 			keyFor: deps.keyFor,
 			hasProjectContext: deps.hasProjectContext(),
 			contextPressure: deps.contextPressure?.() ?? null,
