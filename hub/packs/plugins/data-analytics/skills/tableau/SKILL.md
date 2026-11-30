@@ -25,7 +25,7 @@ and **Compute Using direction**. Write outputs under `out/`; keep `data/` read-o
 
 ## 1. Pin down the view before writing code
 
-- **Data source:** inspect each file with PanCode's built-in `data` tool (`op="inspect"`: rows, column types, nulls, sample) before writing pandas. Confirm whether a multi-table workbook uses a Tableau **relationship** ("noodle", preserves each table's grain) or a physical **join** (repeats rows per match).
+- **Data source:** profile each file with PanCode's built-in `data` tool (`op="stats"`); for a simple view, `group_by` the view's dimensions with `sum:`, `count` or `count_distinct:` aggregates under the same `where` reproduces its marks and grand total without Python. Confirm whether a multi-table workbook uses a Tableau **relationship** ("noodle", preserves each table's grain) or a physical **join** (repeats rows per match).
 - **Shelves, filters and dates:** every dimension on Rows, Columns, Marks and Filters is part of the view's grain. Mirror every filter (date range, Top N, context, exclude) in order, plus aggregations (`SUM`, `AVG`, `COUNT`, `COUNTD`, `MIN`, `MAX`), discrete (`YEAR`, `QUARTER`, `MONTH`) vs continuous (`DATETRUNC`) dates, sort key and Compute Using direction.
 
 ## 2. Translate each expression

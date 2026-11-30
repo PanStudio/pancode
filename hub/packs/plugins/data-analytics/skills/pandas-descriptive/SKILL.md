@@ -23,8 +23,8 @@ Use for tabular summaries, group breakdowns, totals, ratios or margins, shares o
 
 ## 1. Use the `data` tool first, then pandas
 
-- For CSV, TSV, Parquet, SQLite and JSON files, inspect columns, row counts, null/sentinel counts, numeric ranges and sample rows with PanCode's built-in read-only `data` tool (`inspect` with `max_rows=null` on files over 100,000 rows, `select`, `validate`) without starting Python.
-- Move to pandas (`uv run python ...`) for grouped aggregations, pivots, validated joins, ratios of sums, distributions and exports. Never run `pip install`; keep `data/` read-only and write outputs under `out/`.
+- PanCode's `data` tool gives most summaries exactly without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet: `op="stats"` profiles columns; `where` filters; `group_by` with `aggregates` (`count`, `count_distinct:Order ID`, `sum:Sales`, `sum:Quantity*UnitPrice`) returns one row per group plus the grand `total` they must reconcile to. Margins and shares are ratios of those sums. Pass `date_format` when a date column is ambiguous.
+- Move to pandas (`uv run python ...`) for joins, running totals, derived columns, distributions, notebooks and exports. Never run `pip install`; keep `data/` read-only and write outputs under `out/`.
 - Establish grain and messy-row rules first (`grain-check`).
 
 ## 2. Working rhythm

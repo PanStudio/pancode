@@ -13,7 +13,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
   - `modelling`: supervised regression and classification against honest baselines with leakage checks, customer-level k-means clustering with silhouette and seed-stability checks, and monthly ETS forecasts on a chronological holdout with prediction intervals (`scripts/ets_holdout.py`).
   - `customer-analytics`: New vs Returning counts and acquisition cohort retention matrices, Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/cohort_table.py`, `scripts/pareto_rfm.py`).
-  - `excel`: choose between PanCode's `data` tool, DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
+  - `excel`: choose between PanCode's `data` tool (xlsx sheets included), DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
 - **4 PanCode agents** (`native/agents/`):
   - `data-analyst`: plans and executes reproducible analyses under `prompt -> code -> result -> check -> interpret`.
   - `dashboard-builder`: builds interactive Plotly charts and Streamlit dashboards, verifying every KPI headlessly through `AppTest` before shipping.

@@ -64,8 +64,8 @@ exact diff. Describe safety rules (such as read-only `data/`) and leave them to 
 
 ## 6. Next steps
 
-Point to `PANCODE.md`: raw data in `data/`, outputs in `out/`, Python via `uv run python ...`, inspect new files with
-PanCode's built-in `data` tool (`op="inspect"`: rows, column types, nulls) before writing pandas, and confirm grain
+Point to `PANCODE.md`: raw data in `data/`, outputs in `out/`, Python via `uv run python ...`, profile new files with
+PanCode's built-in `data` tool (`op="stats"`: rows, column types, nulls) before writing pandas, and confirm grain
 with `grain-check` before aggregating.
 
 ## 7. Structure the analysis notebook

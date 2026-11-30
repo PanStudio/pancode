@@ -38,7 +38,7 @@ supervised prediction, section 2 customer clustering and section 3 time-series f
 
 ## Rules for every model
 
-- Profile inputs with PanCode's built-in `data` tool first (`op="inspect"` for rows, types, nulls; `op="stats"` for column ranges); use pandas, scikit-learn and statsmodels for modelling.
+- Profile inputs with PanCode's built-in `data` tool first (`op="stats"`: types, nulls, ranges, date span); use pandas, scikit-learn and statsmodels for modelling.
 - Quote only printed outputs from code executed in this session. Treat suspiciously high scores (near-zero MAE, R^2 near 1, near-100% accuracy) as leakage until every feature is cleared.
 - Fix `random_state` on every split and estimator, and re-run notebooks top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`) before quoting final numbers.
 - Describe coefficients, clusters and trends as associations, never causes. Identify customers by ID, never by name.

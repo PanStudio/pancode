@@ -25,7 +25,7 @@ before saving any chart. Dashboard charts belong to `streamlit-app`.
 ## 1. Question, grain and backing table
 
 1. State the analytical question in one sentence, plus the grain (what one bar, point or bin represents) and measure (`SUM`, distinct count, per-entity total).
-2. Inspect raw columns, ranges or nulls with PanCode's built-in `data` tool (`op="inspect"`, `op="stats"`), then build and print the pandas table (all rows up to ~20; otherwise head, tail and total).
+2. Profile raw columns with PanCode's built-in `data` tool (`op="stats"`); its `group_by` totals are an independent check on the chart's backing table, which you build and print in pandas (all rows up to ~20; otherwise head, tail and total).
 
 ## 2. Pick the chart
 

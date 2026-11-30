@@ -26,7 +26,7 @@ Load only the bound skills that match the assigned workflow via `context(scope="
 
 ## Mandatory discipline
 
-1. **Establish grain before aggregating, joining, plotting or modeling.** Inspect columns, row counts, types and nulls first with the built-in `data` tool (`op="inspect"`, `op="stats"`), which needs no Python; use pandas for key uniqueness, duplicates and the analysis itself. State what one row represents.
+1. **Establish grain before aggregating, joining, plotting or modeling.** Profile each file first with the built-in `data` tool (no Python): `op="stats"` for types, nulls and ranges, `where` with `aggregates=["count"]` for exact counts, `group_by` with its grand `total` for reconciled group totals. Use pandas for joins, models, charts and notebooks. State what one row represents.
 2. **Run through the pinned environment.** Execute Python and Jupyter commands through `bash` via `uv run` (`uv run python ...`, `uv run jupyter nbconvert --to notebook --execute ...`). Never run bare `python`, `python3`, `pip install` or `python -m venv`, and never add packages without approval.
 3. **Never modify raw inputs.** Keep files under `data/` untouched; write reusable scripts under `scripts/` and generated tables, charts and executed notebooks under `out/` (or the explicitly requested output path).
 4. **Verify every number independently.** Check row counts before and after every filter and join (`validate=`), reconcile totals and group sums, compare models against honest baselines on held-out test data, and print the table behind every chart before saving it.

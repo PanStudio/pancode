@@ -23,9 +23,9 @@ Use before counting, summing, averaging, joining, plotting or modeling any table
 
 ## 1. Use the `data` tool first, then measure grain
 
-For CSV, TSV, Parquet, SQLite and JSON files, start with PanCode's built-in read-only `data` tool (`op="inspect"` for row count, columns, inferred types, numeric ranges and null/sentinel counts; `op="select"` to preview rows) without starting Python. Pass `max_rows=null` on files over 100,000 rows, or `inspect` samples them and its counts are lower bounds. It does not read `.xlsx`.
+PanCode's read-only `data` tool answers exactly without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet: `op="stats"` profiles every column; `where` with `aggregates=["count"]` counts each messy class (`{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"CustomerID": {"is_null": true}}`); `group_by=["Order ID"]` with `count_distinct:Order ID` gives lines per order and, in its `total`, lines versus orders. Pass `date_format` when a date column is ambiguous.
 
-When you need key uniqueness, multiplicity, fixed-within-key level mapping, messy-line counts, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
+When you need fixed-within-key level mapping, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
 
 ```bash
 uv run python <base_dir>/scripts/grain_report.py data/transactions.csv
