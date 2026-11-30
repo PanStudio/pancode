@@ -81,24 +81,21 @@ export interface BootstrapRoute {
 }
 
 /**
- * The bootstrap agent's route: an explicit profile binding first, then the main
- * orchestrator's model, then `fleet.default`. The orchestrator is the model the
- * operator already chose for this work, so an unbound install writes its handbook
- * with it instead of a worker default nobody picked for the job. A dangling binding
- * still throws, because naming a profile that does not resolve is an operator error.
- *
- * A `scout` binding is honored as the second choice. Operators bound Scout
- * back when bootstrap ran through it, and an upgrade must not silently move
- * their handbook generation onto a different model.
+ * The bootstrap agent's route: an explicit `context-bootstrap` profile binding
+ * first, then the main orchestrator's model, then `fleet.default`. The
+ * orchestrator is the model the operator already chose for this work, so an
+ * unbound install writes its handbook with it instead of a worker default
+ * nobody picked for the job. A dangling binding still throws, because naming a
+ * profile that does not resolve is an operator error.
  */
 export function resolveBootstrapRoute(settings: Readonly<PancodeSettings>): BootstrapRoute {
-	for (const agentId of [CONTEXT_BOOTSTRAP_AGENT_ID, "scout"]) {
-		const profileName = settings.fleet.agentProfiles[agentId];
-		if (!profileName) continue;
+	const profileName = settings.fleet.agentProfiles[CONTEXT_BOOTSTRAP_AGENT_ID];
+	if (profileName) {
 		const profile = settings.fleet.profiles[profileName];
-		if (!profile) throw new Error(`bootstrap profile '${profileName}' is not configured (bound to '${agentId}')`);
+		if (!profile)
+			throw new Error(`bootstrap profile '${profileName}' is not configured (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
 		if (!profile.connection)
-			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${agentId}')`);
+			throw new Error(`bootstrap profile '${profileName}' has no connection (bound to '${CONTEXT_BOOTSTRAP_AGENT_ID}')`);
 		return {
 			connection: profile.connection,
 			...(profile.model ? { model: profile.model } : {}),
