@@ -75,6 +75,7 @@ function deferDispatchEngine(
 			return bundle.contract;
 		})().catch((error: unknown) => {
 			failure = { error };
+			waiters.length = 0;
 			throw error;
 		});
 		return loading;
@@ -86,13 +87,12 @@ function deferDispatchEngine(
 		failure: () => failure,
 		whenLoaded: (then) => {
 			if (loaded !== undefined) then(loaded);
-			else waiters.push(then);
+			else if (!closed && failure === undefined) waiters.push(then);
 		},
 		drain: async () => {
-			if (loading === undefined) {
-				closed = true;
-				return;
-			}
+			closed = true;
+			waiters.length = 0;
+			if (loading === undefined) return;
 			const engine = await loading.catch(() => undefined);
 			await engine?.drain();
 		},

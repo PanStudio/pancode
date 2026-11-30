@@ -11,11 +11,13 @@ import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import type { DomainContext } from "../../src/core/domain-loader.js";
 import { createWorktreeBootRecovery, type WorktreeBootRecovery } from "../../src/domains/dispatch/boot-recovery.js";
+import { ROUTE_HISTORY_WARM_DELAY_MS } from "../../src/domains/dispatch/bundle-support.js";
 import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle-types.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
 import { DispatchEngineUnavailableError } from "../../src/domains/dispatch/deferred-contract.js";
 import { dispatchDrainAllowanceMs } from "../../src/domains/dispatch/drain-allowance.js";
 import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js";
+import { createRouteObserver } from "../../src/domains/dispatch/route-observer.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
 import {
@@ -434,6 +436,41 @@ describe("deferred dispatch engine", () => {
 		await after.bundle.extension.start();
 		await after.module.loadEngine();
 		await after.bundle.extension.stop?.();
+	});
+
+	it("drops queued warmRouteHistory when drain races an in-flight load", async (t) => {
+		const recovery = heldRecovery();
+		recovery.release();
+		const parts = fleetParts(recovery);
+		let warmCalls = 0;
+		const baseObserver = createRouteObserver({});
+		const module = createDispatchDomainModule(
+			{
+				collectReproducibility: fastReproducibility,
+				...parts.options,
+				routeObserver: {
+					...baseObserver,
+					warmHistory: async () => {
+						warmCalls += 1;
+					},
+				},
+			},
+			{ deferEngine: true },
+		);
+		const bundle = await module.createExtension(dispatchTestContext(parts.context));
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		try {
+			await bundle.extension.start();
+			bundle.contract.warmRouteHistory?.();
+			const loading = module.loadEngine();
+			const draining = bundle.contract.drain();
+			await Promise.all([loading, draining]);
+			t.mock.timers.tick(ROUTE_HISTORY_WARM_DELAY_MS + 1);
+			strictEqual(warmCalls, 0);
+		} finally {
+			t.mock.timers.reset();
+			await bundle.extension.stop?.();
+		}
 	});
 
 	it("fails closed when the engine does not load", async () => {
