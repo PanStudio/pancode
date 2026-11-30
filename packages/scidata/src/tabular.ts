@@ -109,11 +109,22 @@ type AggregateFunction = (typeof FUNCTIONS)[number];
 // Cells
 
 const PLAIN_INTEGER = /^-?(?:0|[1-9]\d{0,14})$/u;
+const PLAIN_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)$/u;
 const NUMBER_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u;
 const LEADING_ZERO = /^[+-]?0\d/u;
 const BOOLEAN_TEXT = /^(?:true|false)$/iu;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/u;
 const MAX_EXPONENT = 400;
+const TEXT_CHECK_ROWS = 10_000;
+
+/** Numeric key for sum/mean/product: numeric cells, or plain (non-exponent, non-leading-zero) text. */
+function numericKey(cell: Cell): string | null {
+	if (cell.kind === "number") return cell.key;
+	if (cell.kind !== "text") return null;
+	const text = cell.key.trim();
+	if (text.length === 0 || text.length > MAX_NUMBER_LITERAL_CHARS || LEADING_ZERO.test(text)) return null;
+	return PLAIN_DECIMAL.test(text) ? numberKey(text) : null;
+}
 
 /** A number literal as an exact plain decimal: sign, digits, at most one point, no trailing fraction zeros. */
 function exactDecimalText(text: string): string | null {
@@ -319,7 +330,7 @@ function orderLabel(order: FieldOrder, sample: string): string {
 	return `${day} H:mm${match[7] !== undefined ? ":ss" : ""}`;
 }
 
-/** What one column's text says about its dates, from the cells seen so far. */
+/** What one column's text says about its dates and whether it is entirely numeric, from the cells seen so far. */
 class DateDetector {
 	settled = false;
 	sample: string | null = null;
@@ -327,6 +338,9 @@ class DateDetector {
 	twoDigitSample: string | null = null;
 	sawDate = false;
 	sawPresent = false;
+	hasNonNumeric = false;
+	hasTextNumber = false;
+	hasExponent = false;
 	matched = 0;
 	unmatched = 0;
 	private dmy = false;
@@ -334,9 +348,18 @@ class DateDetector {
 	private ymd = false;
 
 	feed(cell: Cell | null): void {
-		if (this.settled || cell === null || cell.kind === "sentinel") return;
+		if (cell === null || cell.kind === "sentinel") return;
 		this.sawPresent = true;
 		this.firstSample ??= cell.raw ?? cell.key;
+		if (cell.kind === "number") {
+			if (cell.raw !== undefined) {
+				this.hasTextNumber = true;
+				if (/[eE]/u.test(cell.raw)) this.hasExponent = true;
+			}
+		} else {
+			this.hasNonNumeric = true;
+		}
+		if (this.settled) return;
 		if (cell.kind === "date") {
 			this.sawDate = true;
 			this.settled = true;
@@ -372,6 +395,11 @@ class DateDetector {
 		if (first > 12) this.dmy = true;
 		else if (second > 12) this.mdy = true;
 		if (this.order !== null && this.matched > this.unmatched) this.settled = true;
+	}
+
+	needsMore(rows: number): boolean {
+		if (!this.settled && (this.sample !== null || rows < DETECT_ROWS)) return true;
+		return !this.hasNonNumeric && this.hasTextNumber && rows < (this.hasExponent ? DETECT_ROWS : TEXT_CHECK_ROWS);
 	}
 
 	get conflicting(): boolean {
@@ -691,6 +719,7 @@ class Plan {
 	readonly names: string[];
 	readonly clauses: Clause[] = [];
 	readonly dates = new Map<number, ColumnDates>();
+	readonly textColumns = new Set<number>();
 	readonly detectors = new Map<number, DateDetector>();
 	readonly formatsUsed = new Map<string, Set<string>>();
 	readonly unparsedDates = new Map<string, number>();
@@ -758,9 +787,10 @@ class Plan {
 		return this.needed.filter((index) => !this.dates.has(index));
 	}
 
-	/** Turn a text cell into a date when its column reads dates in a declared or detected format. */
+	/** Turn a text cell into a date when its column reads dates, or keep text-sourced numbers as text in non-numeric columns. */
 	cell(slot: number, cell: Cell | null): Cell | null {
-		const dates = this.dates.get(this.needed[slot] as number);
+		const index = this.needed[slot] as number;
+		const dates = this.dates.get(index);
 		if (cell !== null && dates !== undefined && cell.kind !== "date" && cell.kind !== "sentinel") {
 			const key = cell.kind === "text" ? dates.parse(cell.key) : null;
 			if (key !== null) cell = { kind: "date", key, raw: cell.raw ?? cell.key, format: dates.label };
@@ -768,6 +798,8 @@ class Plan {
 				const name = this.slotNames[slot] as string;
 				this.unparsedDates.set(name, (this.unparsedDates.get(name) ?? 0) + 1);
 			}
+		} else if (cell !== null && cell.kind === "number" && cell.raw !== undefined && this.textColumns.has(index)) {
+			cell = { kind: "text", key: cell.raw, raw: cell.raw };
 		}
 		if (cell !== null && cell.kind === "date") this.noteFormat(slot, cell.format ?? ISO_FORMAT);
 		return cell;
@@ -799,6 +831,8 @@ class Plan {
 					parse: orderedDateParser(detector.order),
 					label: orderLabel(detector.order, detector.sample),
 				});
+			} else if (detector.hasNonNumeric) {
+				this.textColumns.add(index);
 			}
 		}
 	}
@@ -819,6 +853,9 @@ class Plan {
 					if (typeof given === "boolean") return { kind: "boolean", key: String(given) };
 					if (typeof given !== "string") return null;
 					const cell = textCell(given);
+					if (cell !== null && cell.kind === "number" && this.textColumns.has(index)) {
+						return { kind: "text", key: given, raw: given };
+					}
 					const dates = this.dates.get(index);
 					if (cell?.kind === "text" && dates !== undefined) {
 						const key = dates.parse(given);
@@ -960,7 +997,7 @@ async function detectDates(source: TabularSource, plan: Plan, limits: TabularLim
 				cells.forEach((cell, slot) => {
 					const detector = plan.detectors.get(columns[slot] as number) as DateDetector;
 					detector.feed(cell);
-					if (!detector.settled && (detector.sample !== null || rows < DETECT_ROWS)) open = true;
+					if (detector.needsMore(rows)) open = true;
 				});
 				return open;
 			},
@@ -1238,8 +1275,10 @@ function operand(
 		const first = present(cells[slot]);
 		const second = present(cells[timesSlot]);
 		if (first === null || second === null) return null;
-		if (first.kind !== "number" || second.kind !== "number") return undefined;
-		return { kind: "number", key: renderDecimal(multiplyDecimal(keyDecimal(first.key), keyDecimal(second.key))) };
+		const a = numericKey(first);
+		const b = numericKey(second);
+		if (a === null || b === null) return undefined;
+		return { kind: "number", key: renderDecimal(multiplyDecimal(keyDecimal(a), keyDecimal(b))) };
 	};
 }
 
@@ -1279,11 +1318,12 @@ function accumulator(aggregate: Aggregate, budget: Budget): Accumulator {
 		acc.add = (cells) => {
 			const cell = read(cells);
 			if (cell === null) return;
-			if (cell === undefined || cell.kind !== "number") {
+			const key = cell === undefined ? null : numericKey(cell);
+			if (key === null) {
 				acc.skipped += 1;
 				return;
 			}
-			sum = addDecimal(sum, keyDecimal(cell.key));
+			sum = addDecimal(sum, keyDecimal(key));
 			n += 1n;
 		};
 		acc.value = () => {

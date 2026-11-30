@@ -269,6 +269,24 @@ it("treats common missing-value markers as missing in counts, distinct, top and 
 	const [col] = prof.columns as Array<Record<string, unknown>>;
 	strictEqual(col?.count, 3);
 	strictEqual(col?.distinct, 3);
-	strictEqual(col?.sum, 3);
+	strictEqual(col?.type, "text");
 	ok((prof.notes as string[]).some((note) => note.includes("10 missing-value marker(s)")));
+});
+
+it("keeps columns with any non-numeric value as text so exponent IDs are never coerced while numeric columns equate 17850 and 17850.0", async () => {
+	const codes = table(
+		["code", "cust", "qty"],
+		[
+			["84029E", "17850", "1"],
+			["15E02", "17850.0", "1"],
+			["1500", "17850", "1"],
+			["2E10", "", "1"],
+			["20000000000", "17850.0", "1"],
+			["A1", "17850", "1"],
+		],
+	);
+	const agg = await tabularStats(codes, { aggregates: ["count_distinct:code", "count_distinct:cust"] });
+	deepStrictEqual(agg.total, { "count_distinct:code": 6, "count_distinct:cust": 1 });
+	const sel = await tabularSelect(codes, { where: { code: "1500" }, columns: ["code", "qty"] });
+	deepStrictEqual(sel.rows, [["1500", "1"]]);
 });
