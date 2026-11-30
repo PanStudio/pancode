@@ -697,6 +697,29 @@ describe("memory guardian gate", () => {
 				{ admit: true, kind: "unpriced", timeoutMs: 60_000 },
 			],
 			[
+				"declared local funding pool classifies as local and ignores cost ceiling and sideShare",
+				{
+					route: {
+						...metered,
+						funding: {
+							status: "declared",
+							poolId: "rig",
+							pool: { scheme: "declared", local: { activeWatts: 300 } },
+						},
+					},
+					session: { spendUsd: 500, ceilingUsd: 5 },
+					sideShare: {
+						share: 0.15,
+						automatic: true,
+						automaticCalls: 5,
+						sideOutputTokens: 5000,
+						mainOutputTokens: 1000,
+						premium: null,
+					},
+				},
+				{ admit: true, kind: "local", timeoutMs: 60_000 },
+			],
+			[
 				"subscription quota route ignores sideShare governor",
 				{
 					route: quota,

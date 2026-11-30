@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { RouteFundingFacts } from "../../core/funding-config.js";
-import { isSubscriptionFundedRoute } from "../../core/funding-config.js";
+import { isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import { SESSION_COST_CEILING_REASON } from "../../core/session-cost-ceiling.js";
 import type { PricedBy } from "../../core/telemetry/pricing.js";
 import {
@@ -31,20 +31,8 @@ export interface RouteCostFunding extends RouteFundingFacts {
  * pay-per-token routes do.
  */
 export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
-	if (isSubscriptionFundedRoute(route)) return false;
+	if (isSubscriptionFundedRoute(route) || isLocalFundedRoute(route)) return false;
 	if (typeof route.runtime === "object" && route.runtime?.tier === "local-native") return false;
-	if (
-		route.funding !== undefined &&
-		route.funding !== null &&
-		route.funding.status !== "unknown" &&
-		route.funding.pool.local !== undefined
-	) {
-		return false;
-	}
-	if (route.definitions !== undefined && route.binding !== undefined) {
-		const pool = Object.hasOwn(route.definitions, route.binding.pool) ? route.definitions[route.binding.pool] : undefined;
-		if (pool !== undefined && pool.scheme !== "unknown" && pool.local !== undefined) return false;
-	}
 	if (route.pricedBy === "free") return false;
 	if (route.pricedBy === "none") return route.reportsCallCost === true;
 	return true;

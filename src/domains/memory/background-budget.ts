@@ -17,7 +17,7 @@
  */
 
 import type { FundingResolution } from "../../core/funding-config.js";
-import { isSubscriptionFundedRoute } from "../../core/funding-config.js";
+import { isLocalFundedRoute, isSubscriptionFundedRoute } from "../../core/funding-config.js";
 import type { MemorySurfaceId } from "../../core/side-surfaces.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { Fact } from "../../core/telemetry/fact.js";
@@ -72,17 +72,17 @@ export interface BackgroundRouteFacts {
 }
 
 function backgroundRouteKind(route: BackgroundRouteFacts): BackgroundRouteKind {
-	const subscription = isSubscriptionFundedRoute({
+	const funding = {
 		runtime: route.runtime,
 		...(route.funding !== undefined ? { funding: route.funding } : {}),
-	});
-	if (subscription) {
+	};
+	if (isSubscriptionFundedRoute(funding)) {
 		// Copilot quota readings can be advisory or carry only unlimited buckets (windows: []); keep
 		// background memory admission on the endpoint-capacity path rather than gating on quota windows.
 		// Subscription-funded routes never enter the metered USD spend path even when catalog rates exist.
 		return route.quotaProviderId !== null && route.quotaProviderId !== "copilot" ? "quota" : "unpriced";
 	}
-	if (route.pricedBy === "free" || route.runtime.tier === "local-native") return "local";
+	if (route.pricedBy === "free" || route.runtime.tier === "local-native" || isLocalFundedRoute(funding)) return "local";
 	// Chat and System One admission treat a Pi catalog estimate as paid, so an
 	// api-key cloud connection without declared pricing is metered here too.
 	const priced = route.pricedBy === "connection-rates" || route.pricedBy === "catalog";

@@ -184,6 +184,27 @@ it("subscription-funded routes carry no USD spend ceiling while pay-per-token ro
 		}),
 		false,
 	);
+	// Unverified detected pools and explicit unknown resolutions must not bypass the spend ceiling.
+	strictEqual(
+		routeCarriesSpendCeiling({
+			runtime: { id: "openai-compat", tier: "protocol", auth: "api-key" },
+			definitions: { oauth: { scheme: "detected" } },
+			binding: {
+				pool: "oauth",
+				detection: { signal: "oauth-login", loginStamp: "a".repeat(64), verifiedAt: "2026-11-30T00:00:00.000Z" },
+			},
+		}),
+		true,
+	);
+	strictEqual(
+		routeCarriesSpendCeiling({
+			runtime: { id: "openai-compat", tier: "protocol", auth: "api-key" },
+			funding: { status: "unknown", reason: "login-changed" },
+			definitions: { pro: monthlyPool.pool },
+			binding: { pool: "pro" },
+		}),
+		true,
+	);
 	strictEqual(
 		routeCarriesSpendCeiling({
 			runtime: { id: "anthropic", tier: "cloud", auth: "api-key" },
