@@ -767,10 +767,8 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 			converted = true;
 			return excelSerialCell(cell.text, book.date1904);
 		}
-		if (cell.cls === "integer" || cell.cls === "float") {
-			const num = valueCell(Number(cell.text));
-			return num === null ? null : { ...num, raw: cell.text };
-		}
+		// A typed number is a number in any column; only text carries `raw` into the text-column rule.
+		if (cell.cls === "integer" || cell.cls === "float") return valueCell(Number(cell.text));
 		if (cell.cls === "boolean") return { kind: "boolean", key: cell.text === "TRUE" ? "true" : "false", raw: cell.text };
 		return textCell(cell.text);
 	};
