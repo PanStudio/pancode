@@ -11,12 +11,12 @@ import type { DelegationAgentConfig } from "../core/defaults.js";
 import { interopAgentKind } from "../core/interop-agents.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { isRecord } from "../core/type-guards.js";
-import { explicitAgentHome, interopDisabled, interopUserHome } from "../core/xdg.js";
+import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
 import type { RuntimeComponentId } from "../domains/install/components.js";
 import type { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { detectClaudeLogin } from "../domains/providers/claude-setup.js";
+import { detectClaudeLogin, resolveForeignHome } from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -311,21 +311,11 @@ function readSmallJsonFile(filePath: string): unknown {
 	}
 }
 
-function foreignHome(env: NodeJS.ProcessEnv): string | null {
-	if (interopDisabled(env)) return null;
-	if (env.PANCODE_INTEROP_HOME?.trim()) return interopUserHome(env);
-	if (env !== process.env) {
-		const home = env.HOME?.trim() || env.USERPROFILE?.trim();
-		if (home) return home;
-	}
-	return interopUserHome(env);
-}
-
 async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: string; label?: string } | null> {
 	if (interopDisabled(env)) return null;
 	const binary = findExecutableOnPath("codex", { env });
 	if (!binary) return null;
-	const home = foreignHome(env);
+	const home = resolveForeignHome(env);
 	const codexHome = explicitAgentHome("CODEX_HOME", env) ?? (home ? join(home, ".codex") : null);
 	if (codexHome) {
 		const raw = readSmallJsonFile(join(codexHome, "auth.json"));
@@ -372,7 +362,7 @@ function detectAntigravityCliLogin(env: NodeJS.ProcessEnv): { binary: string; ac
 	if (interopDisabled(env)) return null;
 	const binary = findExecutableOnPath("agy", { env });
 	if (!binary) return null;
-	const home = foreignHome(env);
+	const home = resolveForeignHome(env);
 	const agyHome = explicitAgentHome("ANTIGRAVITY_HOME", env) ?? (home ? join(home, ".gemini", "antigravity-cli") : null);
 	if (!agyHome) return null;
 	const geminiDir = dirname(agyHome);

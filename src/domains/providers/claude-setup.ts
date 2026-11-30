@@ -77,7 +77,11 @@ function readClaudeOauthAccountFile(filePath: string): { label?: string } | null
 	return email ? { label: email } : {};
 }
 
-function foreignHome(env: NodeJS.ProcessEnv): string | null {
+/**
+ * Resolve the foreign home directory for passive vendor CLI detection, honoring `PANCODE_INTEROP_HOME`
+ * and an explicit `HOME`/`USERPROFILE` passed on a custom `env` object without reading the host home.
+ */
+export function resolveForeignHome(env: NodeJS.ProcessEnv): string | null {
 	if (interopDisabled(env)) return null;
 	if (env.PANCODE_INTEROP_HOME?.trim()) return interopUserHome(env);
 	if (env !== process.env) {
@@ -99,7 +103,7 @@ export function detectClaudeLogin(
 	const binary = resolveClaudeBinary(env);
 	if (!binary) return null;
 	const componentInstalled = inspectComponent("claude-sdk").state === "installed";
-	const home = foreignHome(env);
+	const home = resolveForeignHome(env);
 	const claudeHome = explicitAgentHome("CLAUDE_CONFIG_DIR", env) ?? (home ? join(home, ".claude") : null);
 	if (claudeHome) {
 		const credentials = readClaudeCredentialsFile(join(claudeHome, ".credentials.json"));

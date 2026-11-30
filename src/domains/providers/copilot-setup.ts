@@ -4,7 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { allowCopilotKeychain } from "../../core/copilot-keychain.js";
 import { isRecord } from "../../core/type-guards.js";
-import { explicitAgentHome, interopDisabled, interopUserHome } from "../../core/xdg.js";
+import { explicitAgentHome, interopDisabled } from "../../core/xdg.js";
 import {
 	type CopilotAccount,
 	copilotSdkAccount,
@@ -15,6 +15,7 @@ import {
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { ensureCopilotSdk } from "../install/copilot-sdk-install.js";
 import { inspectRuntimeComponent } from "../install/index.js";
+import { resolveForeignHome } from "./claude-setup.js";
 import { COPILOT_SDK_DEFAULT_MODEL } from "./runtimes/copilot/copilot-sdk.js";
 
 export interface CopilotSetupIo {
@@ -117,16 +118,6 @@ function readCopilotConfigAccount(filePath: string): CopilotAccount | null {
 	}
 }
 
-function foreignHome(env: NodeJS.ProcessEnv): string | null {
-	if (interopDisabled(env)) return null;
-	if (env.PANCODE_INTEROP_HOME?.trim()) return interopUserHome(env);
-	if (env !== process.env) {
-		const home = env.HOME?.trim() || env.USERPROFILE?.trim();
-		if (home) return home;
-	}
-	return interopUserHome(env);
-}
-
 /**
  * Passive pre-component detection for fresh installs: finds an installed `copilot` CLI binary and
  * non-secret local login signals without downloading the SDK, starting a login flow, or reading tokens.
@@ -135,7 +126,7 @@ function detectCopilotCliLogin(env: NodeJS.ProcessEnv = process.env): DetectedCo
 	if (interopDisabled(env)) return null;
 	const binary = findExecutableOnPath("copilot", { env });
 	if (!binary) return null;
-	const home = foreignHome(env);
+	const home = resolveForeignHome(env);
 	const copilotHome = explicitAgentHome("COPILOT_HOME", env) ?? (home ? join(home, ".copilot") : null);
 	const xdgConfig = env.XDG_CONFIG_HOME?.trim() || (home ? join(home, ".config") : null);
 	const ghConfigDir = env.GH_CONFIG_DIR?.trim() || (xdgConfig ? join(xdgConfig, "gh") : null);
