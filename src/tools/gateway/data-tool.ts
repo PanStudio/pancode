@@ -6,11 +6,12 @@ import {
 	type InspectDataOptions,
 	type InspectDataResult,
 	isDataRefusal,
-	type ScientificResult,
 	type SelectDataOptions,
 	type SelectDataResult,
 	type StatsDataOptions,
+	type StatsDataResult,
 	statDataPath,
+	type TabularQueryOptions,
 	type ValidateDataOptions,
 	type ValidateDataResult,
 } from "@pancode/scidata";
@@ -44,7 +45,7 @@ export { DATA_TOOL_NAME, dataToolSurface, prepareDataArguments } from "./data-su
 
 /**
  * The `data` capability: structured-data inspection, selection, and
- * validation over CSV/TSV, JSON, JSON Lines, and SQLite through the streaming readers
+ * validation over CSV/TSV, xlsx, JSON, JSON Lines, Parquet and SQLite through the streaming readers
  * in src/tools/data. This module owns only the tool contract: argument
  * normalization, path resolution against the workspace, the observation
  * envelope for large results, and the mapping of a typed refusal to a tool
@@ -65,7 +66,7 @@ interface CountedResult {
 	next?: string;
 }
 
-type DataResult = InspectDataResult | SelectDataResult | ValidateDataResult | ScientificResult;
+type DataResult = InspectDataResult | SelectDataResult | ValidateDataResult | StatsDataResult;
 
 function isDataOp(value: string): value is DataOp {
 	return (DATA_OPS as ReadonlyArray<string>).includes(value);
@@ -73,14 +74,15 @@ function isDataOp(value: string): value is DataOp {
 
 /** Honest envelope counts read off the reader's own result; the readers never guess. */
 function countResult(op: DataOp, payload: DataResult): CountedResult {
-	if (op === "select") {
-		const result = payload as unknown as Record<string, unknown>;
+	const result = payload as unknown as Record<string, unknown>;
+	const grouped = op === "stats" && Array.isArray(result.rows);
+	if (op === "select" || grouped) {
 		const rows = result.rows ?? result.records ?? result.elements;
 		const returned = typeof result.returned === "number" ? result.returned : Array.isArray(rows) ? rows.length : 1;
 		const offset = typeof result.offset === "number" ? result.offset : 0;
-		const limit = typeof result.limit === "number" ? result.limit : returned;
 		const hasMore = result.hasMore === true;
-		const total = typeof result.total === "number" ? result.total : hasMore ? null : offset + returned;
+		const known = grouped ? result.groupCount : result.total;
+		const total = typeof known === "number" ? known : hasMore ? null : offset + returned;
 		// A hyperslab has no single continuation offset; its result carries its own advice.
 		const hyperslab = Array.isArray(result.count);
 		return {
@@ -88,17 +90,32 @@ function countResult(op: DataOp, payload: DataResult): CountedResult {
 			shownCount: returned,
 			totalCount: total,
 			truncated: hasMore,
+			// A window cut to the byte budget continues after the rows actually returned, never at offset + limit.
 			...(hasMore
-				? {
-						next: hyperslab
-							? "pass start and an explicit count for the next window"
-							: // A Parquet window cut to the byte cap continues after the rows actually returned.
-								`offset=${offset + (result.format === "parquet" ? returned : limit)}`,
-					}
+				? { next: hyperslab ? "pass start and an explicit count for the next window" : `offset=${offset + returned}` }
 				: {}),
 		};
 	}
 	return { unit: "results", shownCount: 1, totalCount: 1, truncated: false };
+}
+
+/** The table query, read once from the arguments for select and stats alike. */
+function tableQuery(args: Record<string, unknown>): TabularQueryOptions {
+	const strings = (value: unknown): string[] | undefined => (Array.isArray(value) ? (value as string[]) : undefined);
+	const groupBy = strings(args.group_by);
+	const aggregates = strings(args.aggregates);
+	const dateFormat = args.date_format;
+	return {
+		// A where that is not an object still reaches the reader, which refuses it rather than counting every row.
+		...(args.where !== undefined ? { where: args.where as Record<string, unknown> } : {}),
+		...(groupBy !== undefined ? { groupBy } : {}),
+		...(aggregates !== undefined ? { aggregates } : {}),
+		...(typeof args.order_by === "string" ? { orderBy: args.order_by } : {}),
+		...(typeof dateFormat === "string" || (typeof dateFormat === "object" && dateFormat !== null)
+			? { dateFormat: dateFormat as string | Record<string, string> }
+			: {}),
+		...(typeof args.max_bytes === "number" ? { maxBytes: args.max_bytes } : {}),
+	};
 }
 
 /**
@@ -163,6 +180,8 @@ export function createDataTool(deps: DataToolDeps = {}): ToolSpec {
 				const start = integers(args.start);
 				const count = integers(args.count);
 				const stride = integers(args.stride);
+				const query = tableQuery(args);
+				const table = typeof args.table === "string" ? { table: args.table } : {};
 				const slab = {
 					...(variable !== undefined ? { variable } : {}),
 					...(start !== undefined ? { start } : {}),
@@ -182,7 +201,7 @@ export function createDataTool(deps: DataToolDeps = {}): ToolSpec {
 						...(format !== undefined ? { format } : {}),
 						...(delimiter !== undefined ? { delimiter } : {}),
 						...(header !== undefined ? { header } : {}),
-						...(typeof args.table === "string" ? { table: args.table } : {}),
+						...table,
 						...(variable !== undefined ? { variable } : {}),
 						...(typeof args.sample_rows === "number" ? { sampleRows: args.sample_rows } : {}),
 						...(args.max_rows === null || typeof args.max_rows === "number" ? { maxRows: args.max_rows } : {}),
@@ -199,18 +218,23 @@ export function createDataTool(deps: DataToolDeps = {}): ToolSpec {
 						...(Array.isArray(args.columns) ? { columns: args.columns as Array<string | number> } : {}),
 						...(typeof args.pointer === "string" ? { pointer: args.pointer } : {}),
 						...(typeof args.sql === "string" ? { sql: args.sql } : {}),
-						...(typeof args.table === "string" ? { table: args.table } : {}),
+						...table,
 						...slab,
+						...query,
 						signal,
 					};
 					result = await readerRun(() => selectData(target, selectOptions));
 				} else if (op === "stats") {
 					const statsOptions: StatsDataOptions = {
 						...(format !== undefined ? { format } : {}),
+						...(delimiter !== undefined ? { delimiter } : {}),
+						...(header !== undefined ? { header } : {}),
 						...slab,
 						...(typeof args.offset === "number" ? { offset: args.offset } : {}),
 						...(typeof args.limit === "number" ? { limit: args.limit } : {}),
-						...(typeof args.max_bytes === "number" ? { maxBytes: args.max_bytes } : {}),
+						...(Array.isArray(args.columns) ? { columns: args.columns as Array<string | number> } : {}),
+						...table,
+						...query,
 						signal,
 					};
 					result = await statsData(target, statsOptions);
