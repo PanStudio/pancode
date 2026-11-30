@@ -7,7 +7,7 @@ triggers:
   - change PanCode context or session lifecycle
   - edit PanCode skills tools or prompts
   - work a PanCode lane brief or spec
-version: 0.7.6
+version: 0.7.7
 license: LicenseRef-PanCode-1.0
 pancode:
   registry-id: PanStudio/pancode
@@ -113,6 +113,11 @@ attribution may set the author or append trailers
 (`integrations.git.commitAttribution`, `integrations.git.commitAuthor`). If
 the result differs from what the brief requires, stop and report it; do not
 rewrite history to hide it.
+
+## Simplifying
+
+For a cleanup or simplification task, read
+[references/simplify.md](references/simplify.md) before the first edit.
 
 ## Delegating
 

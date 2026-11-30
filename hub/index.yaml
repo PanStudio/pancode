@@ -746,9 +746,9 @@ entries:
       - change PanCode context or session lifecycle
       - edit PanCode skills tools or prompts
       - work a PanCode lane brief or spec
-    version: 0.7.6
+    version: 0.7.7
     sourceUrl: packs/skills/meta/pancode-dev
-    sha256: 6d9d67b1f2d1f147d76fe88f1118e2d0b58e77701959d3c0ba91fc1e68297f08
+    sha256: 2a4a371181b22ac2e8630964f2f951f242e8837db84c2b02b26a075bbd1c974a
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -1151,6 +1151,32 @@ entries:
           contracts plus execution flows, implementation-ready for another
           engineer. User-invoked only. Not for weighing approaches or deciding
           the design; use architecture first."
+  - kind: plugin
+    publisher: pancode
+    name: ts-simplify
+    description: "Behavior-preserving TypeScript simplification: a ts-simplify skill
+      (doctrine, equivalence traps, anti-patterns, per-step checklist) and a
+      ts-simplifier agent that binds it, removing dead code, single-use
+      abstractions, duplicate helpers and needless indirection in small checked
+      steps without changing features, exact types or speed."
+    version: 0.1.0
+    sourceUrl: packs/plugins/ts-simplify
+    sha256: 354ca854aa885f9d0123f91f9b0c5a1f71a5a09feea89a3f071e3332dcb73a44
+    license: LicenseRef-PanCode-1.0
+    tier: core
+    provides:
+      - kind: agent
+        name: ts-simplifier
+        description: Behavior-preserving TypeScript and JavaScript simplifier. Removes
+          dead code, single-use abstractions, duplicate helpers and needless
+          indirection in small checked steps, keeping features, exact types and
+          speed unchanged, and reports each step with its…
+      - kind: skill
+        name: ts-simplify
+        description: "Behavior-preserving simplification of TypeScript and JavaScript:
+          deletes dead code, single-use abstractions, duplicate helpers,
+          needless indirection and impossible-state branches while features,
+          public behavior, exact types and speed stay unchanged, one…"
   - kind: skill
     publisher: pancode
     name: web-debug
