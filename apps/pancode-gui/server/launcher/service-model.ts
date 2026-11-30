@@ -259,10 +259,11 @@ export function taskScript(action: ServiceAction) {
 			].join("; ");
 		case "reload":
 			// A registered task keeps its own copy of the definition: re-register it in place, leaving a running app alone.
+			// Set-ScheduledTask takes a new action only by name; its -InputObject form accepts none and fails to bind.
 			return [
 				strict,
 				taskLookup,
-				"if ($null -ne $t) { $action = New-ScheduledTaskAction -Execute $env:PANCODE_TASK_EXECUTE -Argument $env:PANCODE_TASK_ARGUMENTS; Set-ScheduledTask -InputObject $t -Action $action | Out-Null }",
+				`if ($null -ne $t) { $action = New-ScheduledTaskAction -Execute $env:PANCODE_TASK_EXECUTE -Argument $env:PANCODE_TASK_ARGUMENTS; Set-ScheduledTask -TaskPath '${TASK_PATH}' -TaskName $env:PANCODE_TASK_NAME -Action $action | Out-Null }`,
 			].join("; ");
 	}
 }

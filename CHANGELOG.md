@@ -70,6 +70,7 @@
 - On macOS, `pancode gui` and `pancode gui background open` open a window without browser chrome in Google Chrome, Microsoft Edge or Chromium from `/Applications` or `~/Applications`, and fall back to the default browser.
 - On native Windows, `pancode gui background install` adds a Start Menu `PanCode.lnk` with its icon under `%LOCALAPPDATA%\pancode\gui\`.
 - `pancode gui background install` checks for a clashing launcher before it changes the service. `restart` waits until the Windows logon task or the macOS LaunchAgent has stopped before it starts again.
+- On native Windows, `pancode upgrade` now moves the background logon task to the new version. Before, the task kept its old command line and `pancode gui background status` refused it as another program's service.
 - `pancode uninstall` and `pancode reset --state` or `--all` remove the background service and its launcher on Linux, macOS and Windows. On macOS, `reset --state` removes an owned `~/Applications/PanCode.app` and stops if the app is foreign or modified.
 - Version pruning, `pancode uninstall --inactive` and a new `GUI orphan` warning in `pancode doctor` check desktop files on all three platforms: `<state>/gui/background/*.{json,service,plist}`, Linux systemd units and `.desktop` entries, macOS `~/Library/LaunchAgents/dev.pancode.gui.*.plist` and `~/Applications/PanCode.app/Contents/MacOS/PanCode`, and Windows `PanCode.lnk` and `%LOCALAPPDATA%\pancode\gui`.
 
