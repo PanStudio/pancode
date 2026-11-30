@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionContentDigest } from "../../src/domains/extensions/integrity.js";
+import { validateHubPack } from "../../src/domains/hub/hub-validation.js";
 import { createResourcesLoader } from "../../src/domains/hub/loader.js";
 import {
 	clearPluginSnapshots,
@@ -31,7 +32,9 @@ import {
 	pluginBaseDir,
 	pluginContentDigest,
 	pluginStatePath,
+	readPluginInstallRecord,
 	readPluginManifest,
+	recordPluginEgressPresetsAdded,
 	reloadPluginResources,
 	removePlugin,
 	updatePlugin,
@@ -373,5 +376,53 @@ describe("agent plugin engine", () => {
 		deepStrictEqual(enabledPluginResourceRoots("skills", project), []);
 		reloadPluginResources(project);
 		ok(enabledPluginResourceRoots("skills", project)[0]?.path.startsWith(second));
+	});
+
+	it("accepts built-in egressPresets and rejects unknown names, arbitrary hosts and duplicates", () => {
+		const validRoot = fixture();
+		rewriteManifest(validRoot, (manifest) => {
+			manifest.extensions = { "dev.pancode": { manifestVersion: 1, egressPresets: ["pypi", "github"] } };
+		});
+		const parsed = readPluginManifest(validRoot);
+		strictEqual(parsed.valid, true);
+		deepStrictEqual(parsed.manifest?.pancode.egressPresets, ["pypi", "github"]);
+		const validated = validateHubPack(validRoot);
+		strictEqual(validated.valid, true);
+		deepStrictEqual(validated.manifest?.pancode.egressPresets, ["pypi", "github"]);
+
+		for (const bad of [
+			{ egressPresets: ["unknown-preset"] },
+			{ egressPresets: ["pypi.org:443"] },
+			{ egressPresets: ["pypi", "pypi"] },
+			{ egressPresets: "pypi" },
+			{ egressPresets: [42] },
+			{ egress: { allow: ["pypi.org:443"] } },
+		]) {
+			const root = fixture();
+			rewriteManifest(root, (manifest) => {
+				manifest.extensions = { "dev.pancode": { manifestVersion: 1, ...bad } };
+			});
+			const candidate = readPluginManifest(root);
+			strictEqual(candidate.valid, false, JSON.stringify(bad));
+			strictEqual(validateHubPack(root).valid, false, JSON.stringify(bad));
+			strictEqual(installPlugin(root, { cwd: project }).plugin, undefined, JSON.stringify(bad));
+		}
+
+		const installed = installPlugin(validRoot, { cwd: project }).plugin;
+		ok(installed);
+		strictEqual(readPluginInstallRecord("research-kit", { cwd: project, scope: "user" })?.egressPresetsAdded, undefined);
+		recordPluginEgressPresetsAdded("research-kit", "user", ["pypi"], project);
+		deepStrictEqual(readPluginInstallRecord("research-kit", { cwd: project, scope: "user" })?.egressPresetsAdded, [
+			"pypi",
+		]);
+		rewriteManifest(validRoot, (manifest) => {
+			manifest.version = "1.1.0";
+		});
+		strictEqual(updatePlugin("research-kit", { cwd: project }).plugin?.version, "1.1.0");
+		deepStrictEqual(readPluginInstallRecord("research-kit", { cwd: project, scope: "user" })?.egressPresetsAdded, [
+			"pypi",
+		]);
+		recordPluginEgressPresetsAdded("research-kit", "user", [], project);
+		strictEqual(readPluginInstallRecord("research-kit", { cwd: project, scope: "user" })?.egressPresetsAdded, undefined);
 	});
 });

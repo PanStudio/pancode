@@ -20,6 +20,8 @@ import { derivedPublisher, publisherCollision, readPublisher } from "../../core/
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
+import type { EgressPresetName } from "../../core/sandbox/types.js";
+import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
 import { projectPackageTrust } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -99,6 +101,16 @@ function readInstallRecord(id: string, entry: unknown): PluginInstallRecord {
 		(!Array.isArray(entry.requiredBy) || !entry.requiredBy.every(isPackRequirementRef))
 	)
 		throw new Error("requiredBy must list plugin:<name> or skill:<name> references");
+	if (
+		entry.egressPresetsAdded !== undefined &&
+		(!Array.isArray(entry.egressPresetsAdded) ||
+			!entry.egressPresetsAdded.every(
+				(preset): preset is EgressPresetName =>
+					typeof preset === "string" && (EGRESS_PRESET_NAMES as readonly string[]).includes(preset),
+			) ||
+			new Set(entry.egressPresetsAdded).size !== entry.egressPresetsAdded.length)
+	)
+		throw new Error("egressPresetsAdded must list distinct known egress preset names");
 	readPublisher(entry.publisher);
 	return entry as unknown as PluginInstallRecord;
 }
@@ -697,6 +709,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 						: (options.trust ?? state.installed[manifest.name]?.trust ?? "trusted");
 			const kind = manifest.pancode.kind ?? "plugin";
 			const requiredBy = options.requiredBy ?? state.installed[manifest.name]?.requiredBy;
+			const egressPresetsAdded = state.installed[manifest.name]?.egressPresetsAdded;
 			state.installed[manifest.name] = {
 				kind,
 				installedAt: new Date().toISOString(),
@@ -706,6 +719,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				trust,
 				publisher,
 				...(requiredBy?.length ? { requiredBy } : {}),
+				...(egressPresetsAdded?.length ? { egressPresetsAdded } : {}),
 			};
 			if (!previouslyInstalled) state.disabled = state.disabled.filter((id) => id !== manifest.name);
 			writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
@@ -828,6 +842,31 @@ export function enablePlugin(id: string, options: PluginMutationOptions = {}): P
 }
 export function disablePlugin(id: string, options: PluginMutationOptions = {}): PluginMutationResult {
 	return setEnabled(id, false, options);
+}
+
+/**
+ * Record which egress presets PanCode added to user settings for an installed
+ * pack so disable and remove know which presets belong to the pack rather than
+ * the operator. An empty list removes the field from the install record.
+ */
+export function recordPluginEgressPresetsAdded(
+	id: string,
+	scope: PluginScope,
+	presets: ReadonlyArray<EgressPresetName>,
+	cwd = process.cwd(),
+): void {
+	if (!isPluginId(id)) return;
+	const unique = [...new Set(presets)];
+	withPluginScopeLock(scope, cwd, () => {
+		const { state, bytes, invalid } = readState(scope, cwd);
+		const record = state.installed[id];
+		if (!record) return;
+		const next = { ...record };
+		if (unique.length > 0) next.egressPresetsAdded = unique;
+		else delete next.egressPresetsAdded;
+		state.installed[id] = next;
+		writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
+	});
 }
 
 export function removePlugin(id: string, options: PluginMutationOptions = {}): PluginMutationResult {
