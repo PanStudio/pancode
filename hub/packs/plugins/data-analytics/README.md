@@ -11,8 +11,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `chart-check`: print the table behind a figure first, choose an honest chart type, label units, save under `out/` and verify totals and plotted values.
   - `plotly-charts`: build and verify interactive Plotly charts under the same table-first discipline, saving standalone HTML under `out/` and exporting static PNG via Kaleido only when Chrome is detected (`scripts/plotly_chart.py`).
   - `streamlit-app`: build single- and multi-page (`pages/`) Streamlit dashboards with mtime-keyed `@st.cache_data`, sidebar filters, KPI metrics, Plotly charts, theming in `.streamlit/config.toml`, and mandatory headless KPI checks via `streamlit.testing.v1.AppTest` (`scripts/verify_app.py`).
-  - `tableau-reconcile`: reproduce a Tableau view in pandas and clean Tableau CSV/Excel exports (`scripts/read_tableau_export.py`).
-  - `tableau-calcs`: translate Tableau LOD expressions and table calculations into pandas and diagnose Table Across vs Table Down (`scripts/check_direction.py`, `references/patterns.md`).
+  - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
   - `ml-baseline`: supervised regression and classification with train/test split, honest baselines, pipelines and leakage checks.
   - `customer-clustering`: customer-level k-means segmentation with scaling, elbow and silhouette checks, seed stability and plain profiles.
   - `project-notebook`: structure a decision-oriented, top-to-bottom re-runnable analysis notebook with a prompt appendix.
