@@ -56,13 +56,17 @@ export function readZipEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 		const commentLength = buffer.readUInt16LE(cursor + 32);
 		const externalAttributes = buffer.readUInt32LE(cursor + 38);
 		const localOffset = buffer.readUInt32LE(cursor + 42);
+		const recordEnd = cursor + 46 + nameLength + extraLength + commentLength;
+		if (recordEnd > buffer.length) {
+			throw new Error(`zip central directory is malformed at entry ${i}`);
+		}
 		const name = buffer.toString("utf8", cursor + 46, cursor + 46 + nameLength);
-		cursor += 46 + nameLength + extraLength + commentLength;
+		cursor = recordEnd;
 
 		if (name.endsWith("/")) continue;
 		assertSafeMember(name);
-		total += uncompressedSize;
-		if (total > MAX_TOTAL_UNCOMPRESSED_BYTES) throw new Error("zip archive expands beyond the size cap");
+		const remaining = MAX_TOTAL_UNCOMPRESSED_BYTES - total;
+		if (uncompressedSize > remaining) throw new Error("zip archive expands beyond the size cap");
 
 		if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== ZIP_LOCAL_SIGNATURE) {
 			throw new Error(`zip local header is malformed for ${name}`);
@@ -70,15 +74,28 @@ export function readZipEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 		const localNameLength = buffer.readUInt16LE(localOffset + 26);
 		const localExtraLength = buffer.readUInt16LE(localOffset + 28);
 		const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+		if (dataStart + compressedSize > buffer.length) {
+			throw new Error(`zip entry data is truncated for ${name}`);
+		}
 		const raw = buffer.subarray(dataStart, dataStart + compressedSize);
-		const data =
-			method === ZIP_STORED
-				? Buffer.from(raw)
-				: method === ZIP_DEFLATED
-					? inflateRawSync(raw)
-					: (() => {
-							throw new Error(`unsupported zip compression method ${method} for ${name}`);
-						})();
+		let data: Buffer;
+		if (method === ZIP_STORED) {
+			if (raw.byteLength > remaining) throw new Error("zip archive expands beyond the size cap");
+			data = Buffer.from(raw);
+		} else if (method === ZIP_DEFLATED) {
+			try {
+				data = inflateRawSync(raw, { maxOutputLength: remaining });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+					throw new Error("zip archive expands beyond the size cap");
+				}
+				throw error;
+			}
+		} else {
+			throw new Error(`unsupported zip compression method ${method} for ${name}`);
+		}
+		total += data.byteLength;
+		if (total > MAX_TOTAL_UNCOMPRESSED_BYTES) throw new Error("zip archive expands beyond the size cap");
 		// The high 16 bits of the external attributes carry the unix mode when the
 		// archive was produced on a unix host, which is where the executable bit
 		// on a release binary lives.
@@ -90,7 +107,15 @@ export function readZipEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 
 /** Every regular file in a gzipped tar, keyed by its path inside the archive. */
 export function readTarGzEntries(buffer: Buffer): Map<string, ArchiveEntry> {
-	const tar = gunzipSync(buffer);
+	let tar: Buffer;
+	try {
+		tar = gunzipSync(buffer, { maxOutputLength: MAX_TOTAL_UNCOMPRESSED_BYTES });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+			throw new Error("tar archive expands beyond the size cap");
+		}
+		throw error;
+	}
 	const entries = new Map<string, ArchiveEntry>();
 	let offset = 0;
 	let total = 0;
@@ -103,6 +128,7 @@ export function readTarGzEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 		const rawName = readTarString(header, 0, 100);
 		const prefix = readTarString(header, 345, 155);
 		const size = readTarOctal(header, 124, 12);
+		if (size < 0) throw new Error("tar archive entry has a negative size");
 		const mode = readTarOctal(header, 100, 8);
 		const typeFlag = String.fromCharCode(header[156] ?? 0);
 		const dataStart = offset + 512;
@@ -111,6 +137,7 @@ export function readTarGzEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 
 		// GNU long-name extension: this block's payload is the next block's name.
 		if (typeFlag === "L") {
+			if (dataStart + size > tar.length) throw new Error("tar long-name entry is truncated");
 			pendingLongName = tar.toString("utf8", dataStart, dataStart + size).replace(/\0+$/, "");
 			continue;
 		}
@@ -128,6 +155,7 @@ export function readTarGzEntries(buffer: Buffer): Map<string, ArchiveEntry> {
 		pendingLongName = null;
 		if (name.length === 0 || name.endsWith("/")) continue;
 		assertSafeMember(name);
+		if (dataStart + size > tar.length) throw new Error(`tar entry is truncated: ${name}`);
 		total += size;
 		if (total > MAX_TOTAL_UNCOMPRESSED_BYTES) throw new Error("tar archive expands beyond the size cap");
 		entries.set(name, {

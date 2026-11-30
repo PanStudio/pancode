@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { FileHandle } from "node:fs/promises";
 import { formatSize } from "../truncate.js";
-import { truncateUtf8 } from "../truncate-utf8.js";
+import { byteLength, truncateUtf8 } from "../truncate-utf8.js";
 import type { Rendered } from "./shared.js";
 
 /**
@@ -27,11 +27,12 @@ export function joinSource(value: unknown): string {
 
 function capOutput(text: string): string {
 	const clean = text.replace(ANSI_CSI, "").replace(/\n+$/u, "");
-	if (Buffer.byteLength(clean) <= NOTEBOOK_OUTPUT_CAP_BYTES) return clean;
+	const bytes = byteLength(clean);
+	if (bytes <= NOTEBOOK_OUTPUT_CAP_BYTES) return clean;
 	return truncateUtf8(
 		clean,
 		NOTEBOOK_OUTPUT_CAP_BYTES,
-		`\n[output cut at ${formatSize(NOTEBOOK_OUTPUT_CAP_BYTES)} of ${formatSize(Buffer.byteLength(clean))}]`,
+		`\n[output cut at ${formatSize(NOTEBOOK_OUTPUT_CAP_BYTES)} of ${formatSize(bytes)}]`,
 	);
 }
 

@@ -5,6 +5,7 @@ import { createReadStream } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { basename } from "node:path";
 import { createGunzip, createInflateRaw } from "node:zlib";
+import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { formatSize } from "../truncate.js";
 import { type DocumentRequest, RENDER_CAP_BYTES, type Rendered } from "./shared.js";
 
@@ -28,14 +29,26 @@ interface ArchiveEntry {
 	note?: string;
 }
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching C0/C1 control characters to neutralize archive metadata.
+const ARCHIVE_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\p{Cf}]/u;
+
+/** Neutralize terminal escapes, control bytes, newlines and bidi controls in archive metadata. */
+function displayArchiveText(value: string): string {
+	if (!ARCHIVE_CONTROL_RE.test(value)) return value;
+	const singleLine = value.replaceAll("\r", "\\u{d}").replaceAll("\n", "\\u{a}").replaceAll("\t", "\\u{9}");
+	return sanitizeMultilineDisplayText(singleLine, true).text;
+}
+
 function renderListing(label: string, entries: ArchiveEntry[], total: number, unpacked: number): string {
 	const lines = [
-		`# ${label}: ${total} members, ${formatSize(unpacked)} unpacked; read one text member with member=<name>`,
+		`# ${displayArchiveText(label)}: ${total} members, ${formatSize(unpacked)} unpacked; read one text member with member=<name>`,
 	];
 	for (const entry of entries) {
 		const when = entry.mtime === null ? "                " : entry.mtime.toISOString().slice(0, 16).replace("T", " ");
 		const size = entry.directory ? "-" : formatSize(entry.size);
-		lines.push(`${size.padStart(10)}  ${when}  ${entry.name}${entry.note !== undefined ? `  (${entry.note})` : ""}`);
+		const name = displayArchiveText(entry.name);
+		const note = entry.note !== undefined ? `  (${displayArchiveText(entry.note)})` : "";
+		lines.push(`${size.padStart(10)}  ${when}  ${name}${note}`);
 	}
 	if (total > entries.length) lines.push(`[listing capped at ${entries.length} of ${total} members]`);
 	return lines.join("\n");
@@ -43,9 +56,10 @@ function renderListing(label: string, entries: ArchiveEntry[], total: number, un
 
 /** Decode a member's bytes as UTF-8 text, refusing binary content. */
 function memberText(name: string, bytes: Buffer, fullSize: number): Rendered {
+	const safeName = displayArchiveText(name);
 	const nul = bytes.subarray(0, BINARY_SNIFF_BYTES).indexOf(0);
 	if (nul >= 0) {
-		return { error: `member ${name} looks binary (NUL at byte ${nul}); use run_script to inspect it in memory` };
+		return { error: `member ${safeName} looks binary (NUL at byte ${nul}); use run_script to inspect it in memory` };
 	}
 	let body = bytes;
 	if (bytes.length < fullSize) {
@@ -60,7 +74,7 @@ function memberText(name: string, bytes: Buffer, fullSize: number): Rendered {
 		}
 		body = body.subarray(0, end);
 	}
-	if (!isUtf8(body)) return { error: `member ${name} is not UTF-8 text; use run_script to inspect it in memory` };
+	if (!isUtf8(body)) return { error: `member ${safeName} is not UTF-8 text; use run_script to inspect it in memory` };
 	const text = body.toString("utf8");
 	return {
 		text:
@@ -220,20 +234,21 @@ export async function renderZip(
 	const entry = directory.entries.find((candidate) => sameMember(candidate.name, wanted));
 	if (entry === undefined || entry.directory)
 		return { error: `no file member named ${JSON.stringify(wanted)} in the zip` };
-	if ((entry.flags & 1) !== 0) return { error: `member ${entry.name} is encrypted; encrypted members are not read` };
+	const safeName = displayArchiveText(entry.name);
+	if ((entry.flags & 1) !== 0) return { error: `member ${safeName} is encrypted; encrypted members are not read` };
 	if (entry.method !== 0 && entry.method !== 8) {
-		return { error: `member ${entry.name} uses compression method ${entry.method}; use run_script with zipfile` };
+		return { error: `member ${safeName} uses compression method ${entry.method}; use run_script with zipfile` };
 	}
 	if (!Number.isSafeInteger(entry.localOffset) || entry.localOffset < 0 || entry.localOffset + 30 > size) {
-		return { error: `member ${entry.name}: local header offset is out of range` };
+		return { error: `member ${safeName}: local header offset is out of range` };
 	}
 	const local = await readAt(handle, entry.localOffset, 30);
 	if (local.length < 30 || local.readUInt32LE(0) !== 0x04034b50)
-		return { error: `member ${entry.name}: bad local header` };
+		return { error: `member ${safeName}: bad local header` };
 	const start = entry.localOffset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
 	if (entry.compressedSize === 0) return memberText(entry.name, Buffer.alloc(0), 0);
 	if (start + entry.compressedSize > size) {
-		return { error: `member ${entry.name}: compressed data extends past end of archive` };
+		return { error: `member ${safeName}: compressed data extends past end of archive` };
 	}
 	const raw = createReadStream(filePath, { start, end: start + entry.compressedSize - 1 });
 	const source = entry.method === 8 ? raw.pipe(createInflateRaw()) : raw;
@@ -241,7 +256,7 @@ export async function renderZip(
 		const bytes = await collect(source, RENDER_CAP_BYTES, request.signal, () => raw.destroy());
 		return memberText(entry.name, bytes, entry.size);
 	} catch (err) {
-		return { error: `member ${entry.name}: ${err instanceof Error ? err.message : String(err)}` };
+		return { error: `member ${safeName}: ${err instanceof Error ? err.message : String(err)}` };
 	}
 }
 
@@ -384,10 +399,11 @@ export async function renderTar(filePath: string, gzipped: boolean, request: Doc
 								: type === "1"
 									? `hard link to ${tarString(header.subarray(157, 257))}`
 									: undefined;
+						const mtimeDate = new Date(tarNumber(header.subarray(136, 148)) * 1000);
 						entries.push({
 							name,
 							size,
-							mtime: new Date(tarNumber(header.subarray(136, 148)) * 1000),
+							mtime: Number.isFinite(mtimeDate.getTime()) ? mtimeDate : null,
 							directory,
 							...(note !== undefined ? { note } : {}),
 						});

@@ -12,6 +12,7 @@ function readOrientationFromTiff(bytes: Uint8Array, tiffStart: number): number {
 	if (tiffStart + 8 > bytes.length) return 1;
 
 	const byteOrder = (byte(bytes, tiffStart) << 8) | byte(bytes, tiffStart + 1);
+	if (byteOrder !== 0x4949 && byteOrder !== 0x4d4d) return 1;
 	const le = byteOrder === 0x4949;
 
 	const read16 = (pos: number): number => {
@@ -21,7 +22,9 @@ function readOrientationFromTiff(bytes: Uint8Array, tiffStart: number): number {
 
 	const read32 = (pos: number): number => {
 		if (le) {
-			return byte(bytes, pos) | (byte(bytes, pos + 1) << 8) | (byte(bytes, pos + 2) << 16) | (byte(bytes, pos + 3) << 24);
+			return (
+				(byte(bytes, pos) | (byte(bytes, pos + 1) << 8) | (byte(bytes, pos + 2) << 16) | (byte(bytes, pos + 3) << 24)) >>> 0
+			);
 		}
 		return (
 			((byte(bytes, pos) << 24) | (byte(bytes, pos + 1) << 16) | (byte(bytes, pos + 2) << 8) | byte(bytes, pos + 3)) >>> 0
@@ -30,7 +33,7 @@ function readOrientationFromTiff(bytes: Uint8Array, tiffStart: number): number {
 
 	const ifdOffset = read32(tiffStart + 4);
 	const ifdStart = tiffStart + ifdOffset;
-	if (ifdStart + 2 > bytes.length) return 1;
+	if (ifdStart < tiffStart || ifdStart + 2 > bytes.length) return 1;
 
 	const entryCount = read16(ifdStart);
 	for (let i = 0; i < entryCount; i++) {
@@ -66,17 +69,20 @@ function findJpegTiffOffset(bytes: Uint8Array): number {
 			offset++;
 			continue;
 		}
-
-		if (marker === 0xe1) {
-			if (offset + 4 >= bytes.length) return -1;
-			const segmentStart = offset + 4;
-			if (segmentStart + 6 > bytes.length) return -1;
-			if (!hasExifHeader(bytes, segmentStart)) return -1;
-			return segmentStart + 6;
-		}
+		if (marker === 0xd9 || marker === 0xda) return -1;
 
 		if (offset + 4 > bytes.length) return -1;
 		const length = (byte(bytes, offset + 2) << 8) | byte(bytes, offset + 3);
+		if (length < 2) return -1;
+
+		if (marker === 0xe1) {
+			const segmentStart = offset + 4;
+			const segmentEnd = Math.min(offset + 2 + length, bytes.length);
+			if (segmentStart + 6 <= segmentEnd && hasExifHeader(bytes, segmentStart)) {
+				return segmentStart + 6;
+			}
+		}
+
 		offset += 2 + length;
 	}
 
@@ -93,10 +99,11 @@ function findWebpTiffOffset(bytes: Uint8Array): number {
 			byte(bytes, offset + 3),
 		);
 		const chunkSize =
-			byte(bytes, offset + 4) |
-			(byte(bytes, offset + 5) << 8) |
-			(byte(bytes, offset + 6) << 16) |
-			(byte(bytes, offset + 7) << 24);
+			(byte(bytes, offset + 4) |
+				(byte(bytes, offset + 5) << 8) |
+				(byte(bytes, offset + 6) << 16) |
+				(byte(bytes, offset + 7) << 24)) >>>
+			0;
 		const dataStart = offset + 8;
 
 		if (chunkId === "EXIF") {
@@ -104,7 +111,9 @@ function findWebpTiffOffset(bytes: Uint8Array): number {
 			return chunkSize >= 6 && hasExifHeader(bytes, dataStart) ? dataStart + 6 : dataStart;
 		}
 
-		offset = dataStart + chunkSize + (chunkSize % 2);
+		const nextOffset = dataStart + chunkSize + (chunkSize & 1);
+		if (nextOffset <= offset || nextOffset > bytes.length) return -1;
+		offset = nextOffset;
 	}
 
 	return -1;

@@ -39,7 +39,6 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/dispatch/contract.js";
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
@@ -58,7 +57,7 @@ import {
 } from "./worktree-branch-diff.js";
 import type { WorktreeCommit } from "./worktree-commit.js";
 import { commitWorktreePath } from "./worktree-commit.js";
-import { isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, isCanonicalWorktreePathInside } from "./worktree-git.js";
 import { mergeWorktreeBranch } from "./worktree-merge.js";
 
 export interface CandidateWorktree {
@@ -145,17 +144,6 @@ const COMPETE_COMMIT_IDENTITY = "pancode-compete";
 const SAFE_GROUP = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PROCESS_EXIT_GRACE_MS = 750;
 const PROCESS_POLL_MS = 25;
-
-function git(root: string, args: string[]): string {
-	return gitExecFileSync(["-C", root, ...args], {
-		encoding: "utf8",
-		stdio: ["ignore", "pipe", "pipe"],
-		timeout: 30_000,
-		// A checkout or commit still runs the repository's filters and signing program: away from the TUI's terminal and its pane host (M-12).
-		...TOOL_SESSION_SPAWN,
-		env: dropHostTerminalEnv(withoutRepositoryEnv()),
-	}).trim();
-}
 
 function errorMessage(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import { makeDirectorySync } from "../../core/make-directory.js";
+import { makeDirectory } from "../../core/make-directory.js";
 import { resolveSafeCwd, runCommandVector, type SafeCommandResult } from "../../core/safe-exec.js";
 import {
 	type MainSandboxPolicy,
@@ -1053,7 +1054,7 @@ async function runProofCheck(
 	let scratch: string | undefined;
 	try {
 		const snapshot = captureProofSnapshot(process.cwd(), proof.inputs, check.proofCatalogDigest);
-		scratch = mkdtempSync(path.join(tmpdir(), "pancode-proof-"));
+		scratch = await mkdtemp(path.join(tmpdir(), "pancode-proof-"));
 		const sandbox = readOnlyMainSandboxPolicy({
 			workspace: process.cwd(),
 			scratchRoots: [],
@@ -1091,7 +1092,7 @@ async function runProofCheck(
 			message: `verify: proof '${check.id}' unavailable: ${error instanceof Error ? error.message : String(error)}`,
 		};
 	} finally {
-		if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
+		if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });
 	}
 }
 
@@ -1147,8 +1148,8 @@ export async function recordPerfBaseline(
 	const recordedAt = (options?.now?.() ?? new Date()).toISOString();
 	const environment = options?.environment ?? capturePerfEnvironment();
 	try {
-		makeDirectorySync(path.dirname(target));
-		writeFileSync(
+		await makeDirectory(path.dirname(target));
+		await writeFile(
 			target,
 			renderPerfBaseline({ wallTimeMs: result.durationMs, check: check.id, recordedAt, environment }),
 			"utf8",
@@ -1174,7 +1175,11 @@ export async function runScriptCheck(
 		return { kind: "error", message: `verify: ${error instanceof Error ? error.message : String(error)}` };
 	}
 	const packagePath = path.join(cwd, "package.json");
-	if (!existsSync(packagePath)) return { kind: "error", message: `verify: package.json not found in ${cwd}` };
+	try {
+		await access(packagePath);
+	} catch {
+		return { kind: "error", message: `verify: package.json not found in ${cwd}` };
+	}
 	const pkg = parsePackageJson(packagePath, process.cwd());
 	if (!pkg.ok) return { kind: "error", message: `verify: ${packagePath}: ${pkg.reason}` };
 	if (!Object.hasOwn(pkg.scripts, check)) {
