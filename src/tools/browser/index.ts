@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -14,7 +13,7 @@ import {
 } from "../../domains/install/browser-component.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { ImageContent } from "../../engine/types.js";
-import { prepareBoundedImage } from "../file-references.js";
+import { prepareBoundedImage, readBoundedRegularFile } from "../file-references.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
@@ -191,17 +190,24 @@ function formatBrowserReply(
  * result's images, so a route that takes no image input sends the model none, and they cost the observation pool
  * nothing.
  */
+const MAX_SCREENSHOT_BYTES = 20_000_000;
+
+async function readScreenshotBytes(file: string): Promise<Buffer | null> {
+	try {
+		const read = await readBoundedRegularFile(file, MAX_SCREENSHOT_BYTES, { noFollow: true });
+		return read.ok ? read.bytes : null;
+	} catch {
+		return null;
+	}
+}
+
 async function displayCopies(paths: ReadonlyArray<string>): Promise<ToolResultImage[]> {
 	const files = paths.slice(0, MAX_DISPLAY_IMAGES);
 	let budget = DISPLAY_IMAGES_MAX_CHARS;
 	const copies: ToolResultImage[] = [];
 	for (const [index, file] of files.entries()) {
-		let bytes: Buffer;
-		try {
-			bytes = await readFile(file);
-		} catch {
-			continue;
-		}
+		const bytes = await readScreenshotBytes(file);
+		if (bytes === null) continue;
 		const encoded = await prepareBoundedImage(bytes, Math.floor(budget / (files.length - index)));
 		if (encoded === null) continue;
 		copies.push({ mimeType: encoded.mimeType, data: encoded.data });
@@ -232,12 +238,8 @@ export async function browserResultWithShots(
 			Math.min(reservation.callCapBytes, options?.toolResultMaxBytes ?? readMaxBytes()) - byteLength(output) - 512;
 		const images: ImageContent[] = [];
 		for (const file of paths) {
-			let bytes: Buffer;
-			try {
-				bytes = await readFile(file);
-			} catch {
-				continue;
-			}
+			const bytes = await readScreenshotBytes(file);
+			if (bytes === null) continue;
 			const encoded = budget > 0 ? await prepareBoundedImage(bytes, budget) : null;
 			if (encoded === null) continue;
 			images.push(encoded);

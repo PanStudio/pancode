@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFile, realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import type { ImageContent } from "../engine/types.js";
-import { prepareBoundedImage } from "./file-references.js";
+import { prepareBoundedImage, readBoundedRegularFile } from "./file-references.js";
 import { resolveReadPath } from "./path-utils.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 import { VISION_LIMITS, type VisionSidecar } from "./vision-sidecar.js";
@@ -49,14 +49,15 @@ export function createVisionTool(
 				if (options?.allowsObservationPath && !options.allowsObservationPath(canonicalPath)) {
 					return { kind: "error", message: `vision: observation path is not allowed: ${path}` };
 				}
-				const metadata = await stat(canonicalPath);
-				if (!metadata.isFile()) return { kind: "error", message: `vision: not a file: ${path}` };
-				if (metadata.size > MAX_SOURCE_IMAGE_BYTES) {
+				const read = await readBoundedRegularFile(canonicalPath, MAX_SOURCE_IMAGE_BYTES, {
+					...(options?.signal ? { signal: options.signal } : {}),
+				});
+				if (!read.ok) {
+					if (read.reason === "aborted") return { kind: "error", message: "vision: cancelled" };
+					if (read.reason === "not-file") return { kind: "error", message: `vision: not a file: ${path}` };
 					return { kind: "error", message: `vision: image exceeds the ${MAX_SOURCE_IMAGE_BYTES} byte source limit` };
 				}
-				if (options?.signal?.aborted) return { kind: "error", message: "vision: cancelled" };
-				const bytes = await readFile(canonicalPath, options?.signal ? { signal: options.signal } : undefined);
-				const image = await prepareBoundedImage(bytes, VISION_LIMITS.base64BytesPerImage);
+				const image = await prepareBoundedImage(read.bytes, VISION_LIMITS.base64BytesPerImage);
 				if (!image) return { kind: "error", message: "vision: file is not a supported or bounded image" };
 				const analysis = await sidecar.analyze([image], question, options?.signal);
 				return {
