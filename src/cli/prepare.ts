@@ -15,8 +15,8 @@ Steps:
   3. Pre-fetch each declared stdio MCP server launched through uvx or uv tool run.
   4. Verify project Python and each pre-fetched MCP server with network denied
      (UV_OFFLINE=1, and the OS network sandbox where available).
-  5. Record offline readiness in .pancode/offline-ready.json for pancode doctor
-     and offline MCP server startup.
+  5. Record offline readiness for this folder on this machine (in PanCode's
+     state directory) for pancode doctor and offline MCP server startup.
 
 Missing uv is reported with the install command for this platform and is never
 installed silently.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -103,7 +103,7 @@ describe("parseUvToolCommand", () => {
 });
 
 describe("offline readiness record, staleness and doctor assessment", () => {
-	it("round-trips offline-ready.json and detects uv.lock, .python-version, .venv and cache staleness", () => {
+	it("round-trips the readiness record and detects uv.lock, .python-version, .venv and cache staleness", () => {
 		withTempProject((root) => {
 			writeFileSync(path.join(root, "pyproject.toml"), '[project]\nname = "demo"\n');
 			writeFileSync(path.join(root, "uv.lock"), "version = 1\n");
@@ -112,7 +112,7 @@ describe("offline readiness record, staleness and doctor assessment", () => {
 			const cacheDir = path.join(root, "uv cache");
 			mkdirSync(cacheDir, { recursive: true });
 
-			// Never prepared before offline-ready.json exists.
+			// Never prepared before the readiness record exists.
 			strictEqual(assessProjectOfflineReadiness(root).status, "never-prepared");
 
 			const lockHash = hashFileSha256(path.join(root, "uv.lock"));
@@ -262,6 +262,17 @@ describe("offlineMcpLaunchEnv and projectPythonLine", () => {
 				{ UV_CACHE_DIR: cacheDir },
 			);
 			strictEqual(bumped.UV_OFFLINE, undefined);
+
+			// Readiness is this machine's state for this path: the same project copied elsewhere was never prepared.
+			const copy = `${root} copy`;
+			cpSync(root, copy, { recursive: true });
+			try {
+				const copied = offlineMcpLaunchEnv(copy, { id: "duckdb", command: "uvx", args }, { UV_CACHE_DIR: cacheDir });
+				strictEqual(copied.UV_OFFLINE, undefined);
+				strictEqual(readOfflineReadiness(copy).status, "missing");
+			} finally {
+				rmSync(copy, { recursive: true, force: true });
+			}
 		});
 	});
 

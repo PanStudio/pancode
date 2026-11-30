@@ -3,10 +3,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canonicalJson } from "./canonical-json.js";
+import { cwdHash } from "./cwd-hash.js";
 import { sha256Hex } from "./hash.js";
-import { ensureProjectIgnore, pancodeWorkspaceRoot } from "./project-root.js";
+import { pancodeWorkspaceRoot } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { isRecord } from "./type-guards.js";
+import { pancodeStatePath } from "./xdg.js";
 
 export const OFFLINE_READINESS_VERSION = 1 as const;
 const OFFLINE_READINESS_MAX_BYTES = 256 * 1024;
@@ -245,8 +247,13 @@ export function parseUvToolCommand(command: string, args: ReadonlyArray<string>)
 	return { kind, spec, commandToken, uvFlags, prefetchArgs, specDigest };
 }
 
+/**
+ * Where this machine's readiness record for `projectRoot` lives: PanCode's state dir, keyed by the workspace root as
+ * session state is. Readiness describes this machine's uv cache, never the folder, so a copied or shipped project
+ * reads as never prepared until prepare runs on it.
+ */
 function offlineReadinessPath(projectRoot: string): string {
-	return join(resolve(projectRoot), ".pancode", "offline-ready.json");
+	return join(pancodeStatePath(), "offline-readiness", `${cwdHash(projectRoot)}.json`);
 }
 
 export function hashFileSha256(filePath: string): string | null {
@@ -330,9 +337,9 @@ export function readOfflineReadiness(projectRoot: string): OfflineReadinessRead 
 	let text: string;
 	try {
 		const stat = statSync(filePath);
-		if (!stat.isFile()) return { status: "invalid", reason: "offline-ready.json is not a regular file" };
+		if (!stat.isFile()) return { status: "invalid", reason: "the readiness record is not a regular file" };
 		if (stat.size > OFFLINE_READINESS_MAX_BYTES)
-			return { status: "invalid", reason: `offline-ready.json exceeds ${OFFLINE_READINESS_MAX_BYTES} bytes` };
+			return { status: "invalid", reason: `the readiness record exceeds ${OFFLINE_READINESS_MAX_BYTES} bytes` };
 		text = readFileSync(filePath, "utf8");
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing" };
@@ -346,6 +353,8 @@ export function readOfflineReadiness(projectRoot: string): OfflineReadinessRead 
 	}
 	if (!isRecord(parsed) || parsed.version !== OFFLINE_READINESS_VERSION)
 		return { status: "invalid", reason: `expected version ${OFFLINE_READINESS_VERSION}` };
+	// The hash is a short key; a record names the workspace it describes.
+	if (parsed.workspaceRoot !== resolve(projectRoot)) return { status: "missing" };
 	if (typeof parsed.preparedAt !== "string" || parsed.preparedAt.length === 0)
 		return { status: "invalid", reason: "preparedAt must be a non-empty string" };
 	if (typeof parsed.platform !== "string" || parsed.platform.length === 0)
@@ -378,10 +387,9 @@ export function readOfflineReadiness(projectRoot: string): OfflineReadinessRead 
 }
 
 export function writeOfflineReadiness(projectRoot: string, record: OfflineReadyRecord): string {
-	const root = resolve(projectRoot);
-	ensureProjectIgnore(root);
-	const filePath = offlineReadinessPath(root);
-	safeResourceWrite(filePath, `${JSON.stringify(record, null, 2)}\n`, { encoding: "utf8" });
+	const workspaceRoot = resolve(projectRoot);
+	const filePath = offlineReadinessPath(workspaceRoot);
+	safeResourceWrite(filePath, `${JSON.stringify({ ...record, workspaceRoot }, null, 2)}\n`, { encoding: "utf8" });
 	return filePath;
 }
 

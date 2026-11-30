@@ -240,7 +240,7 @@ function isolationDescription(isolation: OfflineNetworkIsolation): string {
 /**
  * Prepare a project while online so Python, every wheel in `uv.lock`, and each declared `uvx` / `uv tool run`
  * MCP server start and work with no network. Reports each step as it runs (no durations), proves every item
- * with the network denied, and writes `.pancode/offline-ready.json` under the project root.
+ * with the network denied, and records the result for this workspace in PanCode's state directory.
  */
 export async function prepareProject(options: PrepareProjectOptions): Promise<PrepareProjectResult> {
 	const platform = options.platform ?? process.platform;
