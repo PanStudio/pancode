@@ -23,7 +23,7 @@ Every reported number must come from observed tool output or executed code in th
 
 ## 2. Working rhythm
 
-One question, one concise step: compute the result with units (currency, orders, %, rows), verify row counts before/after every filter and join plus subtotal reconciliation, separate observed numbers from interpretation, and name one caveat. When editing a notebook, preserve user notes and re-run top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`).
+One question, one concise step: compute the result with units (currency, orders, %, rows), verify row counts before/after every filter and join, that subtotals sum to the grand total (except non-additive distinct counts) and any reference figure within a stated tolerance, separate observed numbers from interpretation, and name one caveat. When editing a notebook, preserve user notes and re-run top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`).
 
 ## 3. Common recipes
 
@@ -47,4 +47,4 @@ df = pd.read_csv(ROOT / "data" / "orders.csv", parse_dates=["Order Date", "Ship 
 | Validated join | `df.merge(other, on="Order ID", how="left", validate="many_to_one")` | Relationship on key | Check `len()` before/after and inspect unmatched keys |
 | Entity distribution | aggregate per entity first, then `pd.cut(values, bins=..., right=False)` | `{FIXED [Order ID] : SUM([Sales])}` + bins | Left-closed bins match Tableau; binning raw lines answers a different question |
 
-Never quote an unprinted number, tweak outputs to force agreement, or make causal claims absent from the data.
+Never quote an unprinted number. When a check disagrees, trace the cause (grain, filter, date part, join multiplicity, rounding) instead of tweaking outputs to force agreement. Make no causal claims the data cannot support; say what data would be needed.
