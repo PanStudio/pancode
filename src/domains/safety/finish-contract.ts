@@ -483,7 +483,7 @@ function assessMutationFinishContract(input: FinishContractInput, scope: Assessm
 	if (evidence.length > 0) {
 		return { kind: "ok", reason: "validation_evidence", evidence: [...evidence, ...limitations], mutatedPaths };
 	}
-	// A student's notebook or script has no test suite: running every file the turn changed, after its last edit and
+	// A notebook or script often has no test suite: running every file the turn changed, after its last edit and
 	// with exit 0, is the check for those files (an executed notebook, `python clean.py`). Prose needs no run.
 	const ran = changedFilesRunAfterEdit(window, mutatedPaths, input.workspaceRoot);
 	const ranPaths = new Set(ran.map((run) => run.path));

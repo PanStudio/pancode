@@ -140,8 +140,7 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   session, `pancode prepare` readies the project to run offline, and in VS
   Code's terminal PanCode draws charts inline when the terminal's image setting
   is on and opens files in the editor.
-  `plugin:analytics-classroom` builds a course kit with Greek labs on top of
-  it. [Data analytics](docs/guide/analytics.md)
+  [Data analytics](docs/guide/analytics.md)
 - **ACP beside other agents.** `pancode acp` serves PanCode to ACP editors, and
   Panos can delegate a task to an installed coding agent, and
   `pancode interop adopt` brings that agent's skills, agents and prompts in

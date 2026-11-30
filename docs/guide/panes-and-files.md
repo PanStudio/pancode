@@ -326,7 +326,7 @@ The board and the workers dock share the right-hand column. Showing one parks th
 | `1` to `9` | Jump to that view |
 | `Up`, `Down` (`k`, `j`) | Move between rows that open; scroll when the view has none |
 | `PgUp`, `PgDn` (`Ctrl+U`, `Ctrl+D`), `Home`, `End` (`g`, `G`) | Scroll |
-| `Enter`, `Right` (`l`) | Open the status or table row under the cursor one level down, such as one lab of a course overview or one dataset |
+| `Enter`, `Right` (`l`) | Open the status or table row under the cursor one level down, such as one dataset |
 | `Left`, `Backspace` (`h`) | Back up one level |
 | `r` | Run the view again |
 | `q` | Park the board and return the keyboard to PanCode |

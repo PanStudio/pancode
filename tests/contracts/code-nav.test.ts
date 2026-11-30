@@ -233,7 +233,7 @@ describe("code_nav tool", () => {
 			[{ mode: "deps" }, /mode=deps requires query path/],
 			[{ mode: "dependents" }, /mode=dependents requires query path/],
 			[{ mode: "outline", query: "src/missing.ts" }, /path 'src\/missing\.ts' is not an indexed file path/],
-			[{ mode: "outline", query: "labs/lab.ipynb" }, /'labs\/lab\.ipynb' is a Jupyter notebook, .*read it/],
+			[{ mode: "outline", query: "notebooks/eda.ipynb" }, /'notebooks\/eda\.ipynb' is a Jupyter notebook, .*read it/],
 		];
 		for (const [args, expected] of cases) {
 			const result = await call(args);

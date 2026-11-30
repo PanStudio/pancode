@@ -682,7 +682,7 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 		strictEqual(ranAfter("build.mk", "make -f build.mk"), true);
 		strictEqual(ranAfter("package.json", "npm run clean"), true);
 		strictEqual(ranAfter("web/package.json", "cd web && pnpm run clean"), true);
-		const notebook = "labs/d08/lab.ipynb";
+		const notebook = "notebooks/d08/eda.ipynb";
 		strictEqual(
 			ranAfter(notebook, `uv run jupyter nbconvert --to notebook --execute ${notebook} --output-dir out/d08`),
 			true,

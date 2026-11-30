@@ -24,14 +24,12 @@ import { isToolLimitEntry } from "../../../core/tool-limit-flags.js";
 import { isHarnessExtensionToolName, isMcpToolName, type ToolName, ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import { cachedFrontmatterParser, resolvePackReferences, withFrontmatterCache } from "../../agents/index.js";
-import type { HubAuditState, HubRequirementRef } from "../../plugins/hub-types.js";
+import type { HubAuditState } from "../../plugins/hub-types.js";
 import {
 	committedPluginResourceRoots,
 	enabledPluginResourceRoots,
 	passDerived,
 	pluginBaseDir,
-	type SkillTriggerGrant,
-	skillTriggerGrants,
 	withPluginDiscoveryPass,
 } from "../../plugins/index.js";
 import type { ResourceDiagnostic, ResourceScope, ResourceSourceInfo } from "../collision.js";
@@ -167,16 +165,6 @@ export interface Skill {
 	provenance?: SkillProvenance;
 	/** Set for a skill an MCP server serves; see {@link SkillMcpOrigin}. */
 	mcp?: SkillMcpOrigin;
-	/** Trigger phrases a loaded pack that requires this skill's pack adds; the skill's own text is unchanged. */
-	addedTriggers?: ReadonlyArray<{ phrase: string; from: HubRequirementRef }>;
-}
-
-/** The phrases a skill is matched on: its own frontmatter triggers, then those packs that require it add. */
-export function skillTriggerPhrases(skill: Pick<Skill, "metadata" | "addedTriggers">): string[] {
-	const own = Array.isArray(skill.metadata.triggers)
-		? skill.metadata.triggers.filter((value): value is string => typeof value === "string")
-		: [];
-	return [...own, ...(skill.addedTriggers ?? []).map((item) => item.phrase)];
 }
 
 export interface SkillRoot {
@@ -1224,38 +1212,6 @@ function requiresDiagnostics(winners: ReadonlyArray<Skill>): ResourceDiagnostic[
 	return out;
 }
 
-/** Attach each grant to the loaded skill its pack owns; a grant naming a skill that pack did not load is reported once. */
-function withAddedTriggers(
-	skills: ReadonlyArray<Skill>,
-	grants: ReadonlyArray<SkillTriggerGrant>,
-	diagnostics: ResourceDiagnostic[],
-): Skill[] {
-	if (grants.length === 0) return [...skills];
-	const added = new Map<Skill, Array<{ phrase: string; from: HubRequirementRef }>>();
-	for (const grant of grants) {
-		const skill = skills.find(
-			(item) =>
-				item.name === grant.skill &&
-				item.sourceInfo.owner !== undefined &&
-				`${item.sourceInfo.owner.kind}:${item.sourceInfo.owner.id}` === grant.pack,
-		);
-		if (!skill) {
-			diagnostics.push({
-				type: "warning",
-				message: `${grant.from} adds triggers to ${grant.pack}/${grant.skill}, which is not loaded`,
-			});
-			continue;
-		}
-		const list = added.get(skill) ?? [];
-		for (const phrase of grant.phrases) list.push({ phrase, from: grant.from });
-		added.set(skill, list);
-	}
-	return skills.map((skill) => {
-		const list = added.get(skill);
-		return list ? { ...skill, addedTriggers: list } : skill;
-	});
-}
-
 /** One catalog load verifies each installed plugin tree once, however many roots consult it. */
 export function loadSkills(input: LoadSkillsInput = {}): SkillList {
 	return withPluginDiscoveryPass(() => withFrontmatterCache(() => loadSkillsInPass(input)));
@@ -1275,15 +1231,7 @@ function loadSkillsInPass(input: LoadSkillsInput): SkillList {
 		input.mcp !== undefined && input.disableDiscovery !== true && input.roots === undefined
 			? mcpSkills(input, input.mcp, resolved.winners, diagnostics)
 			: [];
-	const discovered =
-		input.roots === undefined && input.disableDiscovery !== true
-			? withAddedTriggers(
-					resolved.winners,
-					skillTriggerGrants(input.cwd ?? process.cwd(), input.verifyPluginTrees !== false),
-					diagnostics,
-				)
-			: resolved.winners;
-	const winners = [...discovered, ...served].sort((a, b) => a.name.localeCompare(b.name));
+	const winners = [...resolved.winners, ...served].sort((a, b) => a.name.localeCompare(b.name));
 	return {
 		items: winners,
 		diagnostics: [...diagnostics, ...resolved.diagnostics, ...requiresDiagnostics(winners)],

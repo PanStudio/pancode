@@ -83,7 +83,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const workspace = join(root, "project");
 	mkdirSync(join(workspace, "scripts"), { recursive: true });
 	mkdirSync(join(workspace, "data"));
-	// The script builds its data path from the project root, as analysis notebooks often do.
+	// The script builds its data path from the project root, as analysis notebooks do.
 	writeFileSync(
 		join(workspace, "scripts", "plot.py"),
 		'ROOT = Path(__file__).parents[1]\npd.read_csv(ROOT / "data" / "orders.csv").plot().figure.savefig("figure.png")\n',
