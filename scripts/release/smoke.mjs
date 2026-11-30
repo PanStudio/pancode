@@ -283,8 +283,10 @@ function verifyGuiArtifacts(unit) {
 	} else if (linux) {
 		for (const file of linuxDesktopFiles)
 			if (!existsSync(file)) throw new Error(`missing desktop launcher artifact ${file}`);
+		// systemd 255 reports a linked unit by its symlink in the manager's unit directory, not by the link target.
 		const shown = systemdFragment(unit);
-		if (shown.status !== 0 || !shown.stdout.includes(`FragmentPath=${join(bgDir, unit)}`))
+		const fragment = shown.stdout.trim().replace(/^FragmentPath=/u, "");
+		if (shown.status !== 0 || !existsSync(fragment) || realpathSync(fragment) !== realpathSync(join(bgDir, unit)))
 			throw new Error(`systemd unit ${unit} does not reference ${join(bgDir, unit)}: ${shown.stdout}`);
 	}
 }
