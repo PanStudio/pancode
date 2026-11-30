@@ -117,7 +117,6 @@ const LEADING_ZERO = /^[+-]?0\d/u;
 const BOOLEAN_TEXT = /^(?:true|false)$/iu;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?$/u;
 const MAX_EXPONENT = 400;
-const TEXT_CHECK_ROWS = 10_000;
 
 /** Numeric key for sum/mean/product: numeric cells, or plain (non-exponent, non-leading-zero) text. */
 function numericKey(cell: Cell): string | null {
@@ -345,7 +344,6 @@ class DateDetector {
 	sawPresent = false;
 	hasNonNumeric = false;
 	hasTextNumber = false;
-	hasExponent = false;
 	matched = 0;
 	unmatched = 0;
 	private dmy = false;
@@ -357,10 +355,7 @@ class DateDetector {
 		this.sawPresent = true;
 		this.firstSample ??= cell.raw ?? cell.key;
 		if (cell.kind === "number") {
-			if (cell.raw !== undefined) {
-				this.hasTextNumber = true;
-				if (/[eE]/u.test(cell.raw)) this.hasExponent = true;
-			}
+			if (cell.raw !== undefined) this.hasTextNumber = true;
 		} else {
 			this.hasNonNumeric = true;
 		}
@@ -404,7 +399,8 @@ class DateDetector {
 
 	needsMore(rows: number): boolean {
 		if (!this.settled && (this.sample !== null || rows < DETECT_ROWS)) return true;
-		return !this.hasNonNumeric && this.hasTextNumber && rows < (this.hasExponent ? DETECT_ROWS : TEXT_CHECK_ROWS);
+		// Whether the column is text is settled only by a non-number or its end, so a late text value still counts.
+		return !this.hasNonNumeric && this.hasTextNumber;
 	}
 
 	get conflicting(): boolean {
@@ -992,7 +988,8 @@ function limitsFor(options: TabularQueryOptions): TabularLimits {
  * Settle the day/month columns: when a needed column holds text that could be dates and no format was declared,
  * read those columns until a value settles which field is the day. A column with no day/month text in its first
  * DETECT_ROWS rows is not a date column; one that holds such text is read to its end if no value settles it, so a
- * deciding value late in the file still counts.
+ * deciding value late in the file still counts. A column of numbers read from text is read until a value that is not
+ * a number makes it a text column, or to its end.
  */
 async function detectDates(source: TabularSource, plan: Plan, limits: TabularLimits): Promise<void> {
 	const columns = plan.undetected();
