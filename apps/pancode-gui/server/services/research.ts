@@ -149,8 +149,13 @@ export class ResearchService {
 					if (this.active.get(workspaceId)?.operationId === operationId) this.active.delete(workspaceId);
 				}),
 		});
-		// A replayed key can return a settled operation whose run never comes back to clear the entry.
-		const { status } = this.operations.get(operationId);
+		// A replayed key can return a settled or evicted operation whose run never comes back to clear the entry.
+		let status: string | undefined;
+		try {
+			status = this.operations.get(operationId).status;
+		} catch (error) {
+			if (!(error instanceof AppProblem) || error.problem.code !== "not_found") throw error;
+		}
 		if (!running && (status === "queued" || status === "running")) this.active.set(workspaceId, { operationId, key });
 		return operationId;
 	}
