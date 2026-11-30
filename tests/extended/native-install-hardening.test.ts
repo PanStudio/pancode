@@ -394,6 +394,49 @@ test("malformed liveness receipts withdraw the proof", { skip: process.platform 
 	assert.equal(existsSync(unused), true);
 });
 
+test("prune keeps versions named by macOS LaunchAgent, PanCode.app and Windows Start Menu entries", (t) => {
+	const f = fixture(t);
+	const macPlistVer = f.prefix("0.5.9");
+	const macAppVer = f.prefix("0.5.8");
+	const winLnkVer = f.prefix("0.5.6");
+	const unused = f.prefix("0.5.5");
+	const fakeHome = join(f.root, "fake-home");
+	const state = join(f.root, "home", "state");
+	const agents = join(fakeHome, "Library/LaunchAgents");
+	const appExec = join(fakeHome, "Applications/PanCode.app/Contents/MacOS");
+	const programs = join(fakeHome, "AppData/Roaming/Microsoft/Windows/Start Menu/Programs");
+	mkdirSync(agents, { recursive: true });
+	mkdirSync(appExec, { recursive: true });
+	mkdirSync(programs, { recursive: true });
+	writeFileSync(
+		join(agents, "dev.pancode.gui.0123456789ab.plist"),
+		`<plist><string>${macPlistVer}/bin/node</string></plist>`,
+	);
+	writeFileSync(join(appExec, "PanCode"), `#!/bin/sh\nexec '${macAppVer}/bin/node'\n`);
+	writeFileSync(join(programs, "PanCode.lnk"), Buffer.from(`lnk ${winLnkVer}/node.exe`, "utf16le"));
+	for (const [name, value] of [
+		["HOME", fakeHome],
+		["APPDATA", join(fakeHome, "AppData/Roaming")],
+		["PANCODE_STATE_DIR", state],
+		["XDG_CONFIG_HOME", join(fakeHome, ".config")],
+		["XDG_DATA_HOME", join(fakeHome, ".local/share")],
+	] as const) {
+		const saved = process.env[name];
+		process.env[name] = value;
+		t.after(() => {
+			if (saved === undefined) delete process.env[name];
+			else process.env[name] = saved;
+		});
+	}
+	const result = lifecycle.prune(f.root, { inventory: () => ({ complete: true, texts: [] }) });
+	assert.equal(existsSync(macPlistVer), true, "LaunchAgent plist version stays");
+	assert.equal(existsSync(macAppVer), true, "PanCode.app version stays");
+	assert.equal(existsSync(winLnkVer), true, "Windows Start Menu shortcut version stays");
+	assert.equal(existsSync(unused), false, "unreferenced version is pruned");
+	for (const keptName of ["0.5.9", "0.5.8", "0.5.6"])
+		assert.equal(result.kept.find((entry) => entry.name === keptName)?.why, "GUI service");
+});
+
 test("macOS and Windows process listings feed the same keep set", () => {
 	assert.deepEqual(
 		lifecycle.parseProcessList(

@@ -152,8 +152,9 @@ export function installRootHolders(root: string, state = resolvePancodeDirs().st
 
 /**
  * Graphical-app files that start a server from inside `root`: the background
- * service config, its systemd unit and the desktop entry. A stopped service still
- * names its Node and package, so removing the root would strand it.
+ * service config, systemd unit, XDG desktop entry, macOS LaunchAgent plist,
+ * macOS PanCode.app executable, and Windows Start Menu shortcut. A stopped
+ * service still names its Node and package, so removing the root would strand it.
  */
 export function installRootServiceFiles(
 	root: string,
@@ -161,9 +162,12 @@ export function installRootServiceFiles(
 	env: NodeJS.ProcessEnv = process.env,
 ): string[] {
 	const spellings = [...new Set([root, realPathOf(root)])];
-	const home = homedir();
-	const sources: Array<[string, (name: string) => boolean]> = [
-		[join(state, "gui", "background"), (name) => name.endsWith(".json") || name.endsWith(".service")],
+	const home = env.HOME || env.USERPROFILE || homedir();
+	const sources: Array<[string, (name: string) => boolean, boolean?]> = [
+		[
+			join(state, "gui", "background"),
+			(name) => name.endsWith(".json") || name.endsWith(".service") || name.endsWith(".plist"),
+		],
 		[
 			join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user"),
 			(name) => /^pancode-gui-.*\.service$/.test(name),
@@ -172,9 +176,28 @@ export function installRootServiceFiles(
 			join(env.XDG_DATA_HOME || join(home, ".local", "share"), "applications"),
 			(name) => /^dev\.pancode\..*\.desktop$/.test(name),
 		],
+		[join(home, "Library", "LaunchAgents"), (name) => /^dev\.pancode\.gui\..*\.plist$/.test(name)],
+		[join(home, "Applications", "PanCode.app", "Contents", "MacOS"), (name) => name === "PanCode"],
+		[
+			join(env.APPDATA || join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs"),
+			(name) => name.toLowerCase() === "pancode.lnk",
+			true,
+		],
 	];
+	const matchesRoot = (text: string): boolean => {
+		// JSON escapes Windows separators, so its text is compared decoded too.
+		const decoded = text.replaceAll("\\\\", "\\");
+		const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+		const haystacks = [fold(text), fold(decoded)];
+		return spellings.some((spelling) => {
+			const folded = fold(spelling);
+			return haystacks.some(
+				(hay) => hay.includes(`${folded}${sep}`) || hay.includes(`${folded}/`) || hay.includes(`${folded}\\`),
+			);
+		});
+	};
 	const found: string[] = [];
-	for (const [dir, wanted] of sources) {
+	for (const [dir, wanted, binary] of sources) {
 		let names: string[] = [];
 		try {
 			names = readdirSync(dir).filter(wanted);
@@ -184,11 +207,12 @@ export function installRootServiceFiles(
 		for (const name of names) {
 			const file = join(dir, name);
 			try {
-				const text = readFileSync(file, "utf8");
-				// JSON escapes Windows separators, so its text is compared decoded too.
-				const decoded = text.replaceAll("\\\\", "\\");
-				if (spellings.some((spelling) => text.includes(`${spelling}${sep}`) || decoded.includes(`${spelling}${sep}`)))
+				if (binary) {
+					const raw = readFileSync(file);
+					if (matchesRoot(raw.toString("utf8")) || matchesRoot(raw.toString("utf16le"))) found.push(file);
+				} else if (matchesRoot(readFileSync(file, "utf8"))) {
 					found.push(file);
+				}
 			} catch {
 				/* Unreadable files are not ours to judge. */
 			}

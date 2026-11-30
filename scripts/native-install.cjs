@@ -501,8 +501,19 @@ function prune(root, options = {}) {
 			return [];
 		}
 	};
-	for (const file of listed(path.join(state, "gui/background"), (name) => name.endsWith(".json")))
+	for (const file of listed(
+		path.join(state, "gui/background"),
+		(name) => name.endsWith(".json") || name.endsWith(".service") || name.endsWith(".plist"),
+	)) {
 		readText(file, "GUI service");
+		if (windows && file.endsWith(".json")) {
+			try {
+				protect(fs.readFileSync(file, "utf8").replaceAll("\\\\", "\\"), "GUI service");
+			} catch {
+				/* Already accounted for by readText above. */
+			}
+		}
+	}
 	for (const file of listed(
 		path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "systemd/user"),
 		(name) => /^pancode-gui-.*\.service$/.test(name),
@@ -513,6 +524,24 @@ function prune(root, options = {}) {
 		(name) => /^dev\.pancode\..*\.desktop$/.test(name),
 	))
 		readText(file, "GUI service");
+	for (const file of listed(path.join(home, "Library/LaunchAgents"), (name) =>
+		/^dev\.pancode\.gui\..*\.plist$/.test(name),
+	))
+		readText(file, "GUI service");
+	for (const file of listed(path.join(home, "Applications/PanCode.app/Contents/MacOS"), (name) => name === "PanCode"))
+		readText(file, "GUI service");
+	for (const file of listed(
+		path.join(process.env.APPDATA || path.join(home, "AppData/Roaming"), "Microsoft/Windows/Start Menu/Programs"),
+		(name) => name.toLowerCase() === "pancode.lnk",
+	)) {
+		try {
+			const raw = fs.readFileSync(file);
+			protect(raw.toString("utf8"), "GUI service");
+			protect(raw.toString("utf16le"), "GUI service");
+		} catch (error) {
+			if (error.code !== "ENOENT") unproven(`cannot read ${file}: ${error.code}`);
+		}
+	}
 	const alive = (pid) => {
 		try {
 			process.kill(pid, 0);

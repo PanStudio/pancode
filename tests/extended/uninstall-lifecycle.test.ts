@@ -17,13 +17,14 @@ import {
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { guiOrphanFindings } from "../../src/cli/doctor-installation.js";
 import { installRootFinding } from "../../src/cli/doctor-state-size.js";
 import { runGuiCommand } from "../../src/cli/gui.js";
 import { runResetCommand } from "../../src/cli/reset.js";
 import { runUninstallCommand } from "../../src/cli/uninstall.js";
 import { resolvePackageRoot } from "../../src/core/package-root.js";
 import { inactiveInstallerRecord, inspectInstallation } from "../../src/domains/install/install-method.js";
-import { installRootHolders } from "../../src/domains/install/install-plan.js";
+import { installRootHolders, installRootServiceFiles } from "../../src/domains/install/install-plan.js";
 import { createLifecycleHome, type LifecycleHome, runInHome, writeLiveSession } from "../harness/lifecycle-home.js";
 
 const home = () => createLifecycleHome("pancode-test-uninstall-");
@@ -711,6 +712,100 @@ describe("contracts/uninstall-lifecycle", () => {
 				JSON.stringify({ pid: 4242, host: "other-host", surface: "gui", root: join(real, "versions", "0.6.2") }),
 			);
 			ok(installRootHolders(link, temp.stateDir).some((holder) => holder.startsWith("pid 4242@other-host")));
+		} finally {
+			temp.cleanup();
+		}
+	});
+
+	it("scans macOS LaunchAgents, PanCode.app and Windows Start Menu entries for inactive installs", () => {
+		const temp = home();
+		try {
+			const root = join(temp.root, "install");
+			const version = join(root, "versions", "0.9.5");
+			mkdirSync(version, { recursive: true });
+			const fakeHome = join(temp.root, "fake-home");
+			const agents = join(fakeHome, "Library", "LaunchAgents");
+			const appExec = join(fakeHome, "Applications", "PanCode.app", "Contents", "MacOS");
+			const startMenu = join(fakeHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
+			mkdirSync(agents, { recursive: true });
+			mkdirSync(appExec, { recursive: true });
+			mkdirSync(startMenu, { recursive: true });
+			const plist = join(agents, "dev.pancode.gui.0123456789ab.plist");
+			const macExec = join(appExec, "PanCode");
+			const lnk = join(startMenu, "PanCode.lnk");
+			writeFileSync(plist, `<plist><string>${version}/bin/node</string></plist>`);
+			writeFileSync(macExec, `#!/bin/sh\nexec '${version}/bin/node'\n`);
+			writeFileSync(lnk, Buffer.from(`lnk-header ${version}\\node.exe`, "utf16le"));
+			const env = {
+				HOME: fakeHome,
+				APPDATA: join(fakeHome, "AppData", "Roaming"),
+				XDG_CONFIG_HOME: join(fakeHome, ".config"),
+				XDG_DATA_HOME: join(fakeHome, ".local", "share"),
+			};
+			const found = installRootServiceFiles(root, temp.stateDir, env);
+			ok(found.includes(plist), `LaunchAgent plist missing from ${found.join(", ")}`);
+			ok(found.includes(macExec), `PanCode.app executable missing from ${found.join(", ")}`);
+			ok(found.includes(lnk), `Windows Start Menu shortcut missing from ${found.join(", ")}`);
+		} finally {
+			temp.cleanup();
+		}
+	});
+
+	it("doctor reports orphaned GUI artifacts across Linux, macOS and Windows", () => {
+		const temp = home();
+		try {
+			const fakeHome = join(temp.root, "orphan-home");
+			const env = {
+				HOME: fakeHome,
+				APPDATA: join(fakeHome, "AppData", "Roaming"),
+				LOCALAPPDATA: join(fakeHome, "AppData", "Local"),
+				XDG_CONFIG_HOME: join(fakeHome, ".config"),
+				XDG_DATA_HOME: join(fakeHome, ".local", "share"),
+			};
+			// Clean home reports zero orphans on all three platforms.
+			for (const platform of ["linux", "darwin", "win32"] as const)
+				deepStrictEqual(guiOrphanFindings(temp.stateDir, env, platform), []);
+
+			// Linux: orphaned systemd unit and orphaned desktop entry.
+			const systemdDir = join(fakeHome, ".config", "systemd", "user");
+			const appsDir = join(fakeHome, ".local", "share", "applications");
+			mkdirSync(systemdDir, { recursive: true });
+			mkdirSync(appsDir, { recursive: true });
+			writeFileSync(
+				join(systemdDir, "pancode-gui-0123456789ab.service"),
+				'ExecStart="/missing" "--persistent" "/missing/server.json"\n',
+			);
+			writeFileSync(join(appsDir, "dev.pancode.PanCode.desktop"), "[Desktop Entry]\n");
+			const linuxOrphans = guiOrphanFindings(temp.stateDir, env, "linux");
+			strictEqual(linuxOrphans.length, 2);
+			ok(linuxOrphans.some((row) => row.detail.includes("pancode-gui-0123456789ab.service")));
+			ok(linuxOrphans.some((row) => row.detail.includes("desktop launcher")));
+
+			// macOS: orphaned LaunchAgent plist and orphaned PanCode.app.
+			const agentsDir = join(fakeHome, "Library", "LaunchAgents");
+			const macApp = join(fakeHome, "Applications", "PanCode.app", "Contents");
+			mkdirSync(agentsDir, { recursive: true });
+			mkdirSync(macApp, { recursive: true });
+			writeFileSync(
+				join(agentsDir, "dev.pancode.gui.0123456789ab.plist"),
+				"<plist><string>/missing/server.json</string></plist>",
+			);
+			writeFileSync(join(macApp, "Info.plist"), "<plist><string>dev.pancode.PanCode</string></plist>");
+			const macOrphans = guiOrphanFindings(temp.stateDir, env, "darwin");
+			strictEqual(macOrphans.length, 2);
+			ok(macOrphans.some((row) => row.detail.includes("dev.pancode.gui.0123456789ab.plist")));
+			ok(macOrphans.some((row) => row.detail.includes("PanCode.app")));
+
+			// Windows: orphaned Start Menu shortcut and LocalAppData helper folder.
+			const programsDir = join(fakeHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
+			const localGui = join(fakeHome, "AppData", "Local", "pancode", "gui", "0123456789abcdef");
+			mkdirSync(programsDir, { recursive: true });
+			mkdirSync(localGui, { recursive: true });
+			writeFileSync(join(programsDir, "PanCode.lnk"), "shortcut");
+			const winOrphans = guiOrphanFindings(temp.stateDir, env, "win32");
+			strictEqual(winOrphans.length, 2);
+			ok(winOrphans.some((row) => row.detail.includes("PanCode.lnk")));
+			ok(winOrphans.some((row) => row.detail.includes("Windows launcher files")));
 		} finally {
 			temp.cleanup();
 		}
