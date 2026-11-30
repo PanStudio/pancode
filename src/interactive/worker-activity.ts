@@ -3,6 +3,7 @@
 
 import { formatCountdown, formatWaitClock } from "../core/format-time.js";
 import { UNICODE_GLYPH } from "../core/glyphs.js";
+import type { RunCell, RunIntegrity } from "../core/run-row.js";
 import type { CompletedRunCaveat } from "../domains/dispatch/failure-headline.js";
 import { DEFAULT_HEARTBEAT_SPEC } from "../domains/dispatch/heartbeat.js";
 import type {
@@ -13,7 +14,29 @@ import type {
 import { type RouteFirstOutput, usualFirstOutput } from "./footer/silence-note.js";
 import { TIER_THRESHOLDS_MS } from "./status/watchdog.js";
 import type { PancodeToken } from "./theme/index.js";
-import { GLYPH } from "./theme/index.js";
+import { GLYPH, pancodeTheme } from "./theme/index.js";
+
+/** Map a trust integrity axis state to the run row's integrity vocabulary. */
+export function runIntegrityOf(state: string | undefined): RunIntegrity {
+	return state === "verified" ? "verified" : state === "failed" ? "compromised" : "unverified";
+}
+
+/** Paint a run row's cells: each cell's lead, then its glyph and text in its theme role. */
+export function paintRunCells(cells: readonly RunCell[], agentPaint?: (text: string) => string): string {
+	const theme = pancodeTheme();
+	let out = "";
+	for (const cell of cells) {
+		const glyph = cell.glyph === undefined ? "" : GLYPH[cell.glyph];
+		const body =
+			cell.slot === "agent" && agentPaint !== undefined
+				? agentPaint(cell.text)
+				: `${glyph}${cell.text}`.length === 0
+					? ""
+					: theme.fg(cell.role, `${glyph}${cell.text}`);
+		out += `${cell.lead}${body}`;
+	}
+	return out;
+}
 
 /**
  * What a running worker is doing when no call is in flight, by the phase its

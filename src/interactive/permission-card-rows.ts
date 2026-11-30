@@ -22,6 +22,7 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.j
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { CARD_GUTTER } from "./card.js";
 import {
+	type PlanScope,
 	type PlanSummary,
 	planLimits,
 	planRoute,
@@ -198,15 +199,45 @@ function readingParts(theme: PancodeTheme, reading: ReadonlyArray<ReadingKey>): 
 	return reading.map((entry) => holdSpaces(`${keyCap(theme, entry.key)} ${theme.fg("muted", entry.verb)}`));
 }
 
+/** Cached parsed dispatch plan and write-boundary scope per card view so countdown ticks skip repeated realpathSync walks. */
+const dispatchPlanCache = new WeakMap<
+	ApprovalRequestView,
+	{ text: string; cwd: string; plan: PlanSummary | null; scope: PlanScope | null }
+>();
+
+function cachedDispatchPlan(
+	view: ApprovalRequestView,
+	cwd: string,
+): { plan: PlanSummary | null; scope: PlanScope | null } {
+	if (view.artifact?.kind !== "dispatch-plan") return { plan: null, scope: null };
+	const text = view.artifact.text;
+	const hit = dispatchPlanCache.get(view);
+	if (hit !== undefined && hit.text === text && hit.cwd === cwd) return { plan: hit.plan, scope: hit.scope };
+	const plan = readDispatchPlan(text);
+	const scope = plan === null ? null : planScope(plan, cwd);
+	dispatchPlanCache.set(view, { text, cwd, plan, scope });
+	return { plan, scope };
+}
+
 /**
  * What the call acts on, in its gutter: the command or path, or for a plan
  * what the plan does. Every view of the card shows it, so no answer key is
  * ever on screen without the thing it answers.
  */
-export function cardTargetRows(theme: PancodeTheme, view: ApprovalRequestView, width: number): string[] {
+export function cardTargetRows(
+	theme: PancodeTheme,
+	view: ApprovalRequestView,
+	width: number,
+	parsedPlan?: PlanSummary | null,
+): string[] {
 	const risk = permissionRiskTone(view.actionClass, view.exposure);
 	// A plan card names the call by what the plan does; its raw arguments (`roster=<string 7 bytes>`) are in the inspector.
-	const plan = view.artifact?.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
+	const plan =
+		parsedPlan !== undefined
+			? parsedPlan
+			: view.artifact?.kind === "dispatch-plan"
+				? readDispatchPlan(view.artifact.text)
+				: null;
 	const targetText = plan !== null ? dispatchPlanHeadline(plan) : targetWithoutPayloadSize(view.target, view.mutation);
 	if (targetText === undefined || targetText.length === 0) return [];
 	return plan !== null
@@ -435,7 +466,7 @@ export function permissionCardParts(
 	const presentation = permissionDecisionPresentation(view);
 	const policy = tierPolicy();
 	const identity = identityRow(theme, view, presentation, content);
-	const plan = view.artifact?.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
+	const { plan, scope } = cachedDispatchPlan(view, process.cwd());
 	const effectFacts: Fact[] = [];
 	if (view.consequence !== undefined && view.consequence.length > 0) {
 		effectFacts.push({ label: "effect", value: view.consequence.join("\n") });
@@ -447,9 +478,6 @@ export function permissionCardParts(
 			tone: "warning",
 		});
 	}
-	// What the approval grants, from every task: never from the first alone. Write roots resolve against the session's
-	// working directory, the workspace the TUI runs in.
-	const scope = plan === null ? null : planScope(plan, process.cwd());
 	const limits = plan === null ? null : planLimits(plan);
 	const routeSources = plan === null ? null : planRouteSources(plan);
 	const scopeFacts: Fact[] = [];
@@ -567,7 +595,7 @@ export function permissionCardParts(
 	const reading = readingFolded ? allReading : [];
 	return {
 		identity: identity.rows,
-		effect: [...cardTargetRows(theme, view, content), ...rows(effectFacts)],
+		effect: [...cardTargetRows(theme, view, content, plan), ...rows(effectFacts)],
 		scope: rows(scopeFacts, column(scopeFacts)),
 		window: [...rows(lead), ...planSection, ...rows(tail), ...artifactRows],
 		choices: [

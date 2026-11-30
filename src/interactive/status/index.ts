@@ -5,6 +5,7 @@ export type {
 	TurnStopReason,
 	TurnSummary,
 } from "../../session-control/status-types.js";
+export { spinnerFrame } from "../theme/index.js";
 export type { StatusController } from "./controller.js";
 export { createStatusController } from "./controller.js";
 export {
@@ -23,6 +24,5 @@ export {
 export {
 	resolveFooterVerb,
 	retryCountLabel,
-	spinnerFrame,
 } from "./verbs.js";
 export { computeWatchdogTier } from "./watchdog.js";

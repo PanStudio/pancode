@@ -15,10 +15,8 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import {
 	compareRuns,
 	type RunApprovalFacts,
-	type RunCell,
 	type RunCountBuckets,
 	type RunFacts,
-	type RunIntegrity,
 	type RunOrigin,
 	type RunValidation,
 	runCountBuckets,
@@ -39,6 +37,8 @@ import {
 	approvalWaitWords,
 	compactQuantity,
 	dockedWorkerApprovalRun,
+	paintRunCells,
+	runIntegrityOf,
 	workerActivityWords,
 } from "../worker-activity.js";
 
@@ -76,11 +76,6 @@ function isTerminal(row: DispatchBoardRow): boolean {
 	return row.status === "completed" || row.status === "failed" || row.status === "aborted" || row.status === "dead";
 }
 
-function integrityOf(row: DispatchBoardRow): RunIntegrity {
-	const state = row.trust?.axes.artifactIntegrity;
-	return state === "verified" ? "verified" : state === "failed" ? "compromised" : "unverified";
-}
-
 function validationOf(row: DispatchBoardRow): RunValidation {
 	// A review's failing verdict is what it found; it checked the work and did not fail as a run.
 	if (row.reviewFindings !== undefined && row.hostVerification !== "rejected") return "none";
@@ -101,7 +96,10 @@ function validationOf(row: DispatchBoardRow): RunValidation {
 
 function settledFailure(row: DispatchBoardRow): boolean {
 	if (row.status === "failed" || row.status === "dead") return true;
-	return row.status === "completed" && (validationOf(row) === "failed" || integrityOf(row) === "compromised");
+	return (
+		row.status === "completed" &&
+		(validationOf(row) === "failed" || runIntegrityOf(row.trust?.axes.artifactIntegrity) === "compromised")
+	);
 }
 
 function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
@@ -203,7 +201,7 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 				...base,
 				outcome: "succeeded",
 				validation: validationOf(row),
-				integrity: integrityOf(row),
+				integrity: runIntegrityOf(row.trust?.axes.artifactIntegrity),
 				...(row.reviewFindings === undefined
 					? {}
 					: {
@@ -224,16 +222,6 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 			};
 		}
 	}
-}
-
-function paintCells(cells: readonly RunCell[]): string {
-	const theme = pancodeTheme();
-	let out = "";
-	for (const cell of cells) {
-		const body = `${cell.glyph === undefined ? "" : GLYPH[cell.glyph]}${cell.text}`;
-		out += `${cell.lead}${body.length === 0 ? "" : theme.fg(cell.role, body)}`;
-	}
-	return out;
 }
 
 function fleetKeyLabel(): string {
@@ -337,7 +325,7 @@ function renderHeaderRule(
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
 		const counts = roomForCounts > 0 ? runCountRow(runCountBuckets(facts), roomForCounts) : [];
-		const meta = counts.length > 0 ? `${paintCells(counts)}${sep}${rightText}` : rightText;
+		const meta = counts.length > 0 ? `${paintRunCells(counts)}${sep}${rightText}` : rightText;
 		const fill = width - visibleWidth(title) - 1 - visibleWidth(meta) - visibleWidth(tail);
 		if (fill < RULE_MIN_FILL) return null;
 		return `${title}${theme.fg("divider", GLYPH.rule.repeat(fill))} ${meta}${tail}`;
@@ -348,7 +336,7 @@ function renderHeaderRule(
 		tryBuild(actionFull, false) ??
 		tryBuild(actionShort, false) ??
 		truncateToWidth(
-			`${title}${paintCells(runCountRow(runCountBuckets(facts), width))} ${actionShort}`,
+			`${title}${paintRunCells(runCountRow(runCountBuckets(facts), width))} ${actionShort}`,
 			width,
 			GLYPH.ellipsis,
 			false,

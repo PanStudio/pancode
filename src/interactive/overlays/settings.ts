@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { settingsPath } from "../../core/config.js";
-import { tierPolicy } from "../../core/presentation-tier.js";
+import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import type { SettingsAreaId as SettingsSectionId } from "../../core/settings-areas.js";
 import { resolveSettingsArea, SETTINGS_AREAS as SETTINGS_SECTIONS } from "../../core/settings-areas.js";
@@ -35,6 +35,7 @@ import {
 } from "../overlay-frame.js";
 import { editSettingsFile } from "../settings-file-edit.js";
 import { barSep, collapseHomePath, emptyState, GLYPH, padAnsi, pancodeTheme, titleRow } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import {
 	type BuildSettingItemsOptions,
 	REMOVE_PROFILE_CHOICE,
@@ -192,6 +193,8 @@ export class SettingsCenter implements Component {
 	}
 	/** Local cycle preview for the selected row; committed on Enter. */
 	private pendingValue: string | null = null;
+	private stateEpoch = 0;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	private shortcuts: SettingsShortcuts;
 
@@ -205,6 +208,7 @@ export class SettingsCenter implements Component {
 	/** Adopt shortcuts changed outside the screen, such as a setting that was just saved. */
 	setShortcuts(shortcuts: SettingsShortcuts): void {
 		this.shortcuts = shortcuts;
+		this.stateEpoch += 1;
 		this.normalizeSelection();
 	}
 
@@ -249,15 +253,23 @@ export class SettingsCenter implements Component {
 		this.rowsFromSections = false;
 		this.submenuComponent = null;
 		this.pendingValue = null;
+		this.stateEpoch += 1;
 	}
 
 	refreshItems(): void {
+		this.stateEpoch += 1;
 		this.normalizeSelection();
 	}
 
 	render(width: number): string[] {
 		// Category, filter, and submenu changes share one viewport. Only terminal size changes its height.
 		const bodyHeight = Math.max(1, this.options.getBodyHeight());
+		const cacheable = this.filterDraft === null && this.submenuComponent === null;
+		const memoKey = cacheable ? `${width}|${bodyHeight}|${skinEpoch()}|${tierRevision()}|${this.stateEpoch}` : null;
+		if (memoKey !== null && this.renderMemo?.key === memoKey) {
+			this.renderedWidth = width;
+			return this.renderMemo.lines;
+		}
 		this.normalizeSelection();
 		this.renderedWidth = width;
 		const lines =
@@ -266,7 +278,9 @@ export class SettingsCenter implements Component {
 				: width >= ULTRAWIDE_LAYOUT_MIN_WIDTH
 					? this.renderUltraWide(width, bodyHeight)
 					: this.renderWide(width, bodyHeight);
-		return fitRows(lines, width, bodyHeight);
+		const fitted = fitRows(lines, width, bodyHeight);
+		this.renderMemo = memoKey !== null ? { key: memoKey, lines: fitted } : null;
+		return fitted;
 	}
 
 	/**
@@ -280,6 +294,7 @@ export class SettingsCenter implements Component {
 	handleInput(data: string): void {
 		data = localKey(data);
 		if (isKeyRelease(data)) return;
+		this.stateEpoch += 1;
 		if (matchesKey(data, "escape")) {
 			this.back();
 			return;
@@ -352,6 +367,7 @@ export class SettingsCenter implements Component {
 	}
 
 	invalidate(): void {
+		this.renderMemo = null;
 		this.submenuComponent?.invalidate?.();
 	}
 

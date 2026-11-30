@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { formatElapsed } from "../core/format-time.js";
-import { tierPolicy, type UsageSections } from "../core/presentation-tier.js";
+import { tierPolicy, tierRevision, type UsageSections } from "../core/presentation-tier.js";
 import type { RunTelemetryV1 } from "../core/telemetry/dto.js";
 import type { Quantity } from "../core/telemetry/dto-quantities.js";
 import { type FactMetric, factRef } from "../core/telemetry/dto-refs.js";
@@ -68,6 +68,7 @@ import {
 	sectionRule,
 	sparkline,
 } from "./theme/index.js";
+import { skinEpoch } from "./theme/tokens.js";
 import { contributed, sessionTokenQuantity } from "./turn-spend.js";
 import {
 	creditCost,
@@ -741,6 +742,16 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 	private lineCount = 0;
 	private readonly recordedRuns = recordedRunReader();
 	private readonly runCredits = runCreditReader();
+	private renderMemo: {
+		key: string;
+		view: TelemetryView | null;
+		recall: RecallTelemetry | null;
+		verified: VerifiedOutcomeCount | null;
+		economy: SessionEconomy | null;
+		quota: QuotaProviders;
+		changes: GitChanges | null;
+		lines: string[];
+	} | null = null;
 
 	constructor(
 		private readonly getData: () => UsageData,
@@ -810,6 +821,41 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 		const sections = tierPolicy().usageSections;
 		const data = this.getData();
 		const quota = this.getQuotaSnapshots();
+		const changes = this.tab === 0 ? this.activity.getChanges() : null;
+		const dispatchRows = this.tab === 4 ? this.getDispatchRows() : null;
+		const terminalRows = this.terminalRows();
+		const now = this.activity.now();
+		const cacheable = this.tab !== 5;
+		const cacheKey = (offset: number): string =>
+			[
+				contentWidth,
+				this.height,
+				terminalRows,
+				this.tab,
+				offset,
+				this.evidence === null ? "" : this.evidence ? "1" : "0",
+				skinEpoch(),
+				tierRevision(),
+				data.missing,
+				this.tab === 0 || this.tab === 2 ? Math.floor(now / 1000) : 0,
+				dispatchRows === null
+					? ""
+					: dispatchRows.map((row) => `${row.runId}:${row.status}:${row.elapsedMs}:${row.outcomeDetail ?? ""}`).join(","),
+			].join("\0");
+		const memo = this.renderMemo;
+		if (
+			cacheable &&
+			memo !== null &&
+			memo.view === data.view &&
+			memo.recall === data.recall &&
+			memo.verified === data.verified &&
+			memo.economy === data.economy &&
+			(memo.quota === quota || (memo.quota.length === 0 && quota.length === 0)) &&
+			memo.changes === changes &&
+			memo.key === cacheKey(this.offsets[this.tab] ?? 0)
+		) {
+			return memo.lines;
+		}
 		const theme = pancodeTheme();
 		// The active tab carries the cursor in a two-cell gutter every tab reserves, so tabs hold their columns; a held space keeps a tab's number with its name when the row wraps.
 		const tabs = wrapTextWithAnsi(
@@ -827,12 +873,12 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 				this.activity.sessions,
 				data,
 				quota,
-				this.activity.getChanges(),
+				changes,
 				this.activity.startedAt,
-				this.activity.now(),
+				now,
 				contentWidth,
 				sections,
-				this.terminalRows(),
+				terminalRows,
 			);
 		else if (this.tab === 1)
 			body = [
@@ -867,7 +913,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 								data.recall,
 								data.verified,
 								sections,
-								data.economy ? sessionReceipt(data.economy, quota, this.activity.now()) : [],
+								data.economy ? sessionReceipt(data.economy, quota, now) : [],
 								data.economy ? creditCost(data.economy.projection.total) : null,
 							),
 							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection) : [],
@@ -906,7 +952,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 		} else if (this.tab === 5) body = this.getHealthLines(contentWidth, sections);
 		else
 			body = renderWorkerUsage(
-				this.getDispatchRows(),
+				dispatchRows ?? [],
 				this.recordedRuns(data.view),
 				quota,
 				contentWidth,
@@ -928,10 +974,24 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 					contentWidth,
 				),
 			);
+		this.renderMemo = cacheable
+			? {
+					key: cacheKey(offset),
+					view: data.view,
+					recall: data.recall,
+					verified: data.verified,
+					economy: data.economy,
+					quota,
+					changes,
+					lines: visible,
+				}
+			: null;
 		return visible;
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 }
 
 /**

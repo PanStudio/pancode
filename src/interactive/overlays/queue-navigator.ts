@@ -9,7 +9,7 @@
  * message the engine takes mid-view simply leaves the list.
  */
 
-import { type PickerDetail, tierPolicy } from "../../core/presentation-tier.js";
+import { type PickerDetail, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { QueuedChatMessage } from "../../session-control/chat-loop.js";
@@ -35,6 +35,7 @@ import {
 	sectionRule,
 	selectionRow,
 } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import { confirmOnceRail, listJump } from "./confirm-once.js";
 
 const QUEUE_NAVIGATOR_OVERLAY_WIDTH = 88;
@@ -119,6 +120,7 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 	private readonly removed = new Set<string>();
 	private rows = 0;
 	private railRoom = 0;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(private readonly deps: QueueNavigatorDeps) {}
 
@@ -158,19 +160,50 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 		const safeWidth = Math.max(20, Math.floor(width));
 		const entries = this.deps.entries();
 		this.sync(entries);
+		const now = (this.deps.now ?? Date.now)();
+		const memoKey = [
+			safeWidth,
+			this.rows,
+			this.railRoom,
+			skinEpoch(),
+			tierRevision(),
+			this.selected,
+			this.selectedId ?? "",
+			this.taken?.position ?? -1,
+			this.armed ?? "",
+			this.removed.size,
+			this.deps.isHeld?.() === true ? 1 : 0,
+			this.deps.isRunning?.() === true ? 1 : 0,
+			this.deps.interruptRefusal?.() ?? "",
+			entries.length > 0 ? Math.floor(now / 1000) : 0,
+			entries.length === 0
+				? this.lastSeen.join(",")
+				: entries
+						.map(
+							(entry) =>
+								`${entry.id}:${entry.kind}:${entry.enqueuedAt}:${entry.pinned === true ? 1 : 0}:${entry.origin ?? ""}:${entry.labels?.urgency ?? ""}:${entry.labels?.producer ?? ""}:${entry.text}`,
+						)
+						.join("\x1f"),
+		].join("\0");
+		if (this.renderMemo?.key === memoKey) return this.renderMemo.lines;
+		const remember = (lines: string[]): string[] => {
+			this.renderMemo = { key: memoKey, lines };
+			return lines;
+		};
 		if (entries.length === 0) {
 			// The view stays open when the run drains the queue under it, so a key
 			// meant for a message lands here, where it does nothing, rather than in
 			// the composer behind a view that vanished.
 			const removedLast = this.lastSeen.length > 0 && this.lastSeen.every((id) => this.removed.has(id));
-			return emptyState(
-				theme,
-				removedLast ? "You removed the last queued message." : "PanCode took the rest of the queue at its slot.",
-				safeWidth,
-				{ remedy: "Nothing is queued now. Esc closes this view; Enter during a run queues another message." },
+			return remember(
+				emptyState(
+					theme,
+					removedLast ? "You removed the last queued message." : "PanCode took the rest of the queue at its slot.",
+					safeWidth,
+					{ remedy: "Nothing is queued now. Esc closes this view; Enter during a run queues another message." },
+				),
 			);
 		}
-		const now = (this.deps.now ?? Date.now)();
 		const detail = tierPolicy().pickerDetail;
 		const detailRows = QUEUE_DETAIL_ROWS[detail];
 		const slotChip = (entry: QueuedChatMessage): string => {
@@ -235,7 +268,7 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 				const status = [label, waiting, slotSentence].join(` ${GLYPH.sep} `);
 				rows.push(truncateToWidth(theme.fg("annotation", status), safeWidth, GLYPH.ellipsis, false), ...notice);
 				rows.push(...keyRows);
-				return rows;
+				return remember(rows);
 			}
 			// A narrow rule cut the sentence mid-clause with no mark; it then takes its own wrapped row under the rule.
 			const inline = visibleWidth(label) + visibleWidth(slotSentence) + visibleWidth(waiting) + 12 <= safeWidth;
@@ -255,7 +288,7 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 			);
 		}
 		rows.push(...keyRows);
-		return rows;
+		return remember(rows);
 	}
 
 	/** What Enter does to this entry, as the rail says it: only held entries send without a cost. */
@@ -380,7 +413,9 @@ class QueueNavigatorBody implements Component, RowBudgetedBody, RailAwareBody {
 		this.deps.requestRender();
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 }
 
 export function openQueueNavigatorOverlay(tui: TUI, deps: QueueNavigatorDeps): OverlayHandle {

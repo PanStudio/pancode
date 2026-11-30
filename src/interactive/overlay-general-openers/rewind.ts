@@ -44,43 +44,64 @@ export function createRewindOpener(
 		const record = snapshots.list().find((candidate) => candidate.n === n);
 		if (record === undefined) return;
 		rewindPreviewing = true;
-		void snapshots.preview(n).then((preview) => {
-			rewindPreviewing = false;
-			if (deps.transitions.handle !== list) return;
-			if (preview.kind === "unavailable") {
-				deps.notify("error", `/rewind: ${preview.reason}`, "rewind:preview");
-				return;
-			}
-			list.hide();
-			deps.transitions.handle = openRewindConfirmOverlay(deps.tui, {
-				record,
-				plan: preview.plan,
-				columns: deps.terminal.columns,
-				// The preview is a layer over the snapshot list, so Esc goes back to the list with nothing changed.
-				onCancel: () => {
-					deps.closeOverlay();
-					openRewind();
-				},
-				onConfirm: () => {
-					deps.closeOverlay();
-					if (turnBlocksRewind()) return;
-					deps.notify("info", `restoring files from snapshot #${n}${GLYPH.ellipsis}`, "rewind:outcome");
-					void snapshots.restore(n).then((outcome) => {
-						// A restore changes the work tree, so the record goes in the transcript;
-						// a footer notice can sit behind another one and then scroll away for good.
-						deps.dismissNotification?.("rewind:outcome");
-						const notice = formatRewindOutcome(outcome);
-						const transcript = deps.getSlashNotice?.();
-						if (transcript)
-							transcript(notice.level === "warning" ? "warn" : notice.level === "error" ? "error" : "info", notice.text);
-						else deps.notify(notice.level, notice.text, "rewind:outcome");
-						deps.refreshFooter();
-						deps.requestRender();
+		void snapshots
+			.preview(n)
+			.then(
+				(preview) => {
+					if (deps.transitions.handle !== list) return;
+					if (preview.kind === "unavailable") {
+						deps.notify("error", `/rewind: ${preview.reason}`, "rewind:preview");
+						return;
+					}
+					list.hide();
+					deps.transitions.handle = openRewindConfirmOverlay(deps.tui, {
+						record,
+						plan: preview.plan,
+						columns: deps.terminal.columns,
+						// The preview is a layer over the snapshot list, so Esc goes back to the list with nothing changed.
+						onCancel: () => {
+							deps.closeOverlay();
+							openRewind();
+						},
+						onConfirm: () => {
+							deps.closeOverlay();
+							if (turnBlocksRewind()) return;
+							deps.notify("info", `restoring files from snapshot #${n}${GLYPH.ellipsis}`, "rewind:outcome");
+							void snapshots.restore(n).then(
+								(outcome) => {
+									// A restore changes the work tree, so the record goes in the transcript;
+									// a footer notice can sit behind another one and then scroll away for good.
+									deps.dismissNotification?.("rewind:outcome");
+									const notice = formatRewindOutcome(outcome);
+									const transcript = deps.getSlashNotice?.();
+									if (transcript)
+										transcript(notice.level === "warning" ? "warn" : notice.level === "error" ? "error" : "info", notice.text);
+									else deps.notify(notice.level, notice.text, "rewind:outcome");
+									deps.refreshFooter();
+									deps.requestRender();
+								},
+								(error: unknown) => {
+									deps.dismissNotification?.("rewind:outcome");
+									const message = `/rewind: ${error instanceof Error ? error.message : String(error)}`;
+									const transcript = deps.getSlashNotice?.();
+									if (transcript) transcript("error", message);
+									else deps.notify("error", message, "rewind:outcome");
+									deps.refreshFooter();
+									deps.requestRender();
+								},
+							);
+						},
 					});
+					deps.requestRender();
 				},
+				(error: unknown) => {
+					deps.notify("error", `/rewind: ${error instanceof Error ? error.message : String(error)}`, "rewind:preview");
+					deps.requestRender();
+				},
+			)
+			.finally(() => {
+				rewindPreviewing = false;
 			});
-			deps.requestRender();
-		});
 	};
 
 	const openRewind = (): void => {
@@ -108,9 +129,19 @@ export function createRewindOpener(
 		});
 		deps.transitions.handle = list;
 		if (records.length > 0) {
-			void snapshots.differences().then((counts) => {
-				if (deps.transitions.handle === list) list.setCounts(counts);
-			});
+			void snapshots.differences().then(
+				(counts) => {
+					if (deps.transitions.handle === list) list.setCounts(counts);
+				},
+				(error: unknown) => {
+					if (deps.transitions.handle === list) {
+						list.setCounts({
+							kind: "unavailable",
+							reason: error instanceof Error ? error.message : String(error),
+						});
+					}
+				},
+			);
 		}
 		deps.requestRender();
 	};

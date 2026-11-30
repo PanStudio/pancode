@@ -6,7 +6,7 @@ import type { ModelAdmissionWait } from "../../core/model-admission.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { ordinal } from "../../session-control/retry-status-text.js";
 import type { AgentStatus, RetryOverlay } from "../../session-control/status-types.js";
-import { GLYPH, spinnerFrame as themeSpinnerFrame } from "../theme/index.js";
+import { GLYPH } from "../theme/index.js";
 
 export interface VerbRender {
 	text: string;
@@ -23,10 +23,6 @@ export function retryCountLabel(retry: RetryOverlay | undefined): string | null 
 		return waits > 1 ? `${ordinal(waits)} wait` : null;
 	}
 	return `${(retry?.attempt ?? 0) - (retry?.providerWaits ?? 0)}/${retry?.maxAttempts ?? 0}`;
-}
-
-export function spinnerFrame(frameIndex: number): string {
-	return themeSpinnerFrame(frameIndex);
 }
 
 /**
