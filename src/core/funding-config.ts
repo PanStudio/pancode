@@ -55,11 +55,6 @@ export function isInstitutionalPool(pool: FundingPool): boolean {
 	return pool.payer === "sponsor" || pool.payer === "employer";
 }
 
-/**
- * Built-in runtimes backed by a subscription seat or OAuth plan rather than
- * per-token billing: Claude Pro/Max and Claude Code, ChatGPT/Codex, and GitHub
- * Copilot seats.
- */
 const SUBSCRIPTION_RUNTIME_IDS: ReadonlySet<string> = new Set([
 	"anthropic-max",
 	"claude-code",
@@ -75,11 +70,7 @@ export type SubscriptionRuntimeHint =
 	| null
 	| undefined;
 
-/**
- * True when a runtime is subscription or OAuth seat funded rather than billed
- * per token. Subscription runtimes carry no USD spend ceiling and handle rate
- * limits and quota windows by backing off and pausing cleanly.
- */
+/** True when a runtime is backed by a subscription seat or OAuth plan rather than per-token billing. */
 export function isSubscriptionRuntime(runtime: SubscriptionRuntimeHint): boolean {
 	if (!runtime) return false;
 	if (typeof runtime === "string") return SUBSCRIPTION_RUNTIME_IDS.has(runtime);
@@ -103,17 +94,13 @@ function resolvedRouteFunding(route: RouteFundingFacts): FundingResolution | nul
 	return route.definitions !== undefined ? resolveFundingBinding(route.definitions, route.binding, undefined) : null;
 }
 
-/** True when a route carries a verified local funding pool (declared, or detected with a matching observation). */
+/** True when a route carries a verified local funding pool. */
 export function isLocalFundedRoute(route: RouteFundingFacts): boolean {
 	const resolved = resolvedRouteFunding(route);
 	return resolved !== null && resolved.status !== "unknown" && resolved.pool.local !== undefined;
 }
 
-/**
- * True when a route is funded by a subscription seat rather than pay-per-token
- * billing, either from its runtime (Claude, Codex, Copilot, OAuth/subscription
- * tier) or from a verified OAuth-login or declared recurring-fee funding pool.
- */
+/** True when a route is subscription-funded by runtime or by a verified OAuth or recurring-fee funding pool. */
 export function isSubscriptionFundedRoute(route: RouteFundingFacts): boolean {
 	if (isSubscriptionRuntime(route.runtime)) return true;
 	const resolved = resolvedRouteFunding(route);
