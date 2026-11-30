@@ -3,7 +3,6 @@
 import { Type } from "typebox";
 import {
 	combineSafeOutput,
-	createRetainedStreamWindow,
 	resolveSafeCwd,
 	runCommandVector,
 	SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
@@ -42,7 +41,7 @@ import {
 import { checkGitFields, GIT_OPS, gitInspectArgv, isGitInspectOp } from "./git-inspect.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
-import { truncateUtf8 } from "./truncate-utf8.js";
+import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "./truncate-utf8.js";
 import { COMMIT_IDENTITY } from "./worktree-commit.js";
 
 const TRUNCATION_MARKER = "\n[output truncated]\n";
@@ -56,16 +55,19 @@ function cwdArg(args: Record<string, unknown>): string | undefined {
 }
 
 export function trimOutputHeadTail(text: string, maxBytes: number): string {
-	const buf = Buffer.from(text, "utf8");
-	if (buf.byteLength <= maxBytes) return text;
 	if (maxBytes <= 0) return "";
-	const markerAllowance = Buffer.byteLength(`\n[... ${buf.byteLength} bytes omitted ...]\n`, "utf8");
+	if (text.length * 3 <= maxBytes) return text;
+	const total = byteLength(text);
+	if (total <= maxBytes) return text;
+	const markerAllowance = byteLength(`\n[... ${total} bytes omitted ...]\n`);
 	const bodyBudget = Math.max(0, maxBytes - markerAllowance);
 	const headCap = Math.floor(bodyBudget / 3);
 	const tailCap = bodyBudget - headCap;
-	const window = createRetainedStreamWindow(headCap, tailCap);
-	window.append(buf);
-	return window.render().text;
+	const headText = utf8Prefix(text, headCap);
+	const tailText = utf8Suffix(text, tailCap);
+	const omitted = total - byteLength(headText) - byteLength(tailText);
+	const marker = `[... ${omitted} bytes omitted ...]`;
+	return headText.length > 0 ? `${headText}\n${marker}\n${tailText}` : `${marker}\n${tailText}`;
 }
 
 function formatTimeoutSeconds(timeoutMs: number): string {
