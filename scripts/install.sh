@@ -283,8 +283,6 @@ detect_platform() {
 	[ -n "$glibc" ] || fail "could not determine the glibc version (getconf GNU_LIBC_VERSION and ldd --version both failed); set PANCODE_TARGET to pick a bundle"
 }
 
-# Sets node_build (the tarball's platform part), node_index_key (its name in
-
 # Sets target, the bundle built for this OS, CPU and C library.
 select_target() {
 	if [ -n "${PANCODE_TARGET:-}" ]; then
@@ -441,25 +439,19 @@ is_interactive() {
 		[ -t 1 ] && { : </dev/tty; } 2>/dev/null
 }
 
-is_ssh() {
-	[ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ] || [ -n "${SSH_CLIENT:-}" ]
-}
-
 is_desktop_session() {
-	is_interactive || return 1
-	! is_ssh || return 1
+	is_interactive && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] || return 1
 	case "$(uname -s 2>/dev/null || echo unknown)" in
 		Darwin) return 0 ;;
-		Linux) [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] ;;
+		Linux) [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ] ;;
 		*) return 1 ;;
 	esac
 }
 
 graphical_app_location() {
-	gui_os="$(uname -s 2>/dev/null || echo unknown)"
 	if [ "$gui_windows" = 1 ]; then
 		printf '%s\n' "the Windows Start Menu (PanCode) or your app launcher"
-	elif [ "$gui_os" = Darwin ]; then
+	elif [ "$(uname -s 2>/dev/null || echo unknown)" = Darwin ]; then
 		printf '%s\n' "Finder > Applications > PanCode (~/Applications/PanCode.app)"
 	else
 		printf '%s\n' "your app launcher (PanCode)"
@@ -567,15 +559,10 @@ offer_gui() {
 	# passes --handover: an app another installation runs stays with it, and moving it is the person's choice.
 	if "$node_bin" "$entry" gui background install --json </dev/null >"$work/gui.out" 2>"$work/gui.err"; then
 		gui_ready=1
-		if "$node_bin" -e 'try { process.exit(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).windows?.status === "installed" ? 0 : 1); } catch { process.exit(1); }' "$work/gui.out"; then
-			gui_windows=1
-			ok "background service ready; open PanCode from the Windows Start Menu or your app launcher, or run: pancode gui"
-		elif [ "$gui_os" = Darwin ]; then
-			ok "background service ready; open PanCode from Finder > Applications > PanCode (~/Applications/PanCode.app), or run: pancode gui"
-		else
-			ok "background service ready; open PanCode from your app launcher (PanCode), or run: pancode gui"
-		fi
-		gui_warning="$("$node_bin" -e 'try { const w=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).windows; if(w?.status === "failed") process.stdout.write("Windows desktop setup failed: " + String(w.reason || "unknown error") + "; run pancode doctor --fix"); } catch { process.stdout.write("Could not read the desktop setup report; run pancode doctor"); }' "$work/gui.out")"
+		gui_report="$("$node_bin" -e 'try{const w=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).windows;if(w?.status==="installed")process.stdout.write("1");else if(w?.status==="failed")process.stdout.write("0Windows desktop setup failed: "+String(w.reason||"unknown error")+"; run pancode doctor --fix");else process.stdout.write("0")}catch{process.stdout.write("0Could not read the desktop setup report; run pancode doctor")}' "$work/gui.out")"
+		gui_windows="${gui_report%"${gui_report#?}"}"
+		gui_warning="${gui_report#?}"
+		ok "background service ready; open PanCode from $(graphical_app_location), or run: pancode gui"
 		[ -z "$gui_warning" ] || warn "$gui_warning"
 		log "the graphical app uses PanCode's saved credentials; save a key that lives only in your shell with: pancode auth login <connection>"
 	elif grep -q "belongs to another installation" "$work/gui.err" 2>/dev/null; then
@@ -593,31 +580,19 @@ finish_install() {
 		return 0
 	fi
 	report_path
-	printf '\nHow would you like to start PanCode?\n'
-	printf '  1) Graphical app (default)\n'
-	printf '  2) Terminal\n'
-	printf '  3) Later\n'
-	printf 'Choice [1]: '
+	printf '\nHow would you like to start PanCode?\n  1) Graphical app (default)\n  2) Terminal\n  3) Later\nChoice [1]: '
 	choice=""
-	if ! read -r choice </dev/tty; then
-		choice=3
-	fi
+	read -r choice </dev/tty || choice=3
 	case "$choice" in
 		"" | 1 | [Gg]*)
-			log "open PanCode any time from $(graphical_app_location)."
-			if ! "$node_bin" "$entry" gui background open </dev/null; then
-				warn "could not open the graphical app right now; open it from $(graphical_app_location) or run: pancode gui"
-			fi
+			loc="$(graphical_app_location)"
+			log "open PanCode any time from $loc."
+			"$node_bin" "$entry" gui background open </dev/null ||
+				warn "could not open the graphical app right now; open it from $loc or run: pancode gui"
 			;;
-		2 | [Tt]*)
-			PATH="$bin_dir:$PATH" "$launcher" </dev/tty
-			;;
+		2 | [Tt]*) PATH="$bin_dir:$PATH" "$launcher" </dev/tty ;;
 		*)
-			if path_contains_dir "$bin_dir" || should_modify_path; then
-				printf 'Run: pancode\n'
-			else
-				printf 'Run: %s\n' "$launcher"
-			fi
+			if path_contains_dir "$bin_dir" || should_modify_path; then printf 'Run: pancode\n'; else printf 'Run: %s\n' "$launcher"; fi
 			;;
 	esac
 }
@@ -774,14 +749,8 @@ do_rollback() {
 # Release the lock and temp workspace once installation finishes so launching
 # PanCode interactively at the end never holds the install lock open.
 release_install_lock() {
-	if [ -n "${work:-}" ]; then
-		rm -rf "$work"
-		work=""
-	fi
-	if [ "${lock_owned:-0}" = 1 ]; then
-		rm -rf "$install_root/.install-lock"
-		lock_owned=0
-	fi
+	[ -z "${work:-}" ] || { rm -rf "$work"; work=""; }
+	[ "${lock_owned:-0}" != 1 ] || { rm -rf "$install_root/.install-lock"; lock_owned=0; }
 }
 
 cleanup() {
