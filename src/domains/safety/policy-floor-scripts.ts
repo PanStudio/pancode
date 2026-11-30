@@ -13,6 +13,7 @@ import { downloadedFiles, unpackedTargets } from "./command-readings.js";
 import type { DamageControlMatch } from "./damage-control.js";
 import { commandArg } from "./policy-call-args.js";
 import type { SafetyPolicyDecision, SafetyPolicySource } from "./policy-engine.js";
+import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 import type { ScriptLine, ScriptNames, ScriptReader, ScriptShell } from "./script-shell.js";
 import {
 	advanceScriptShell,
@@ -76,9 +77,10 @@ export const YOLO_SANDBOX_REQUIRED_RULE_ID = "yolo-sandbox-required";
 export const YOLO_ADMITTED_REASON_PREFIX = "yolo-admitted:";
 
 /**
- * Net blocks that hold at yolo besides the floor and operator rules: the
- * run's write-root ceiling, a call that cannot run as given, and an approved
- * project policy that no longer parses, whose operator rules cannot be read.
+ * Net blocks and operator-only settings confirmations that hold at yolo
+ * besides the floor and operator rules: the run's write-root ceiling, a call
+ * that cannot run as given, an approved project policy that no longer parses,
+ * operator-owned skill/plugin/extension roots, and project/hub settings asks.
  */
 const YOLO_HELD_RULE_IDS: ReadonlySet<string> = new Set([
 	"write-root",
@@ -87,13 +89,19 @@ const YOLO_HELD_RULE_IDS: ReadonlySet<string> = new Set([
 	"verify-cwd-invalid",
 	"project-policy-invalid",
 	YOLO_SANDBOX_REQUIRED_RULE_ID,
+	PROJECT_SETTINGS_CONFIRM_RULE_ID,
+	HUB_CONFIRM_RULE_ID,
+	"skill-authority",
+	"dev-root-owned",
 ]);
 
-/** True for a block the true-yolo evaluation keeps (#407). */
+/** True for a block or settings confirmation the true-yolo evaluation keeps (#407). */
 export function holdsAtYolo(decision: SafetyPolicyDecision): boolean {
-	if (decision.kind !== "block") return false;
-	if (decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId)) return true;
-	return decision.reasonCode.startsWith(YOLO_FLOOR_REASON_PREFIX) || decision.reasonCode.startsWith("operator-rule:");
+	if (decision.kind === "block") {
+		if (decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId)) return true;
+		return decision.reasonCode.startsWith(YOLO_FLOOR_REASON_PREFIX) || decision.reasonCode.startsWith("operator-rule:");
+	}
+	return decision.kind === "ask" && decision.ruleId !== undefined && YOLO_HELD_RULE_IDS.has(decision.ruleId);
 }
 
 /** A script operand as the shell resolves it; a name it expands at run time stays unplaceable. */

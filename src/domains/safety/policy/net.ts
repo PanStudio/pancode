@@ -3,6 +3,7 @@
 import path from "node:path";
 import { createPathWalkMemo } from "../../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { pancodeProjectRoot } from "../../../core/project-root.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { bashDeleteReasons, classify, normalizeCallPaths, resolveScratchDeleteOperands } from "../action-classifier.js";
@@ -47,7 +48,7 @@ import {
 } from "../policy-write-landing.js";
 import type { LoadedProjectSafetyPolicy } from "../project-policy.js";
 import { isReadScopeTool, type ReadScopeExemptRoot, readScopeEscape } from "../read-scope.js";
-import { ROUTING_PIN_HINT } from "../routing-settings.js";
+import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID, ROUTING_PIN_HINT } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import type { MutationCandidate } from "../skill-authority.js";
@@ -96,6 +97,21 @@ export function createEngineNet(deps: EngineNetDeps) {
 		workerContainedUnrecognized,
 		settleDefault,
 	} = deps;
+	// Resolve project settings and config roots once at engine construction so
+	// per-call admission keeps zero extra filesystem walks (admission-fs-ops).
+	const projectSettingsRoots = [
+		...new Set([cwd, pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml")]),
+	].flatMap((root) => [
+		path.join(root, ".pancode", "settings.yaml"),
+		path.join(root, ".pancode", "settings.local.yaml"),
+	]);
+	const projectConfigRoots = [
+		...new Set([cwd, pancodeProjectRoot(cwd, "mcp.yaml", "hooks.yaml", "hooks.local.yaml")]),
+	].flatMap((root) => [
+		path.join(root, ".pancode", "mcp.yaml"),
+		path.join(root, ".pancode", "hooks.yaml"),
+		path.join(root, ".pancode", "hooks.local.yaml"),
+	]);
 
 	/**
 	 * The net for one call. `resort` is the operator's own default (Phase 2c):
@@ -348,19 +364,22 @@ export function createEngineNet(deps: EngineNetDeps) {
 			};
 			return settle(posture === "confirmed" ? allowDecision(base, input) : gateDecision("ask", base, input));
 		}
-		// Project settings carry persistent fleet routing. A model edit is file
-		// level, so it cannot be told apart from a routing change: every mutation
-		// asks at every autonomy level, and a headless denial repeats reasons[0].
-		if (mutatesProjectSettings(cwd, candidates)) {
+		// Project settings and project PanCode configuration (mcp.yaml, hooks.yaml)
+		// are operator-owned. Every mutation asks at every autonomy level, and a
+		// headless denial repeats reasons[0].
+		const projectMutation = mutatesProjectRoots(projectSettingsRoots, projectConfigRoots, candidates);
+		if (projectMutation !== null) {
 			const input = {
-				ruleId: "project-settings-confirm",
-				reasonCode: "project-settings-confirm",
+				ruleId: PROJECT_SETTINGS_CONFIRM_RULE_ID,
+				reasonCode: PROJECT_SETTINGS_CONFIRM_RULE_ID,
 				reasons: [
-					`Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`,
+					projectMutation === "settings"
+						? `Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`
+						: "Project PanCode configuration under .pancode/ (mcp.yaml, hooks.yaml) is operator-owned; changing it requires operator approval.",
 				],
 				policySource: "builtin-classifier" as const,
 			};
-			return settle(posture === "confirmed" ? allowDecision(base, input) : gateDecision("ask", base, input));
+			return settle(posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input));
 		}
 
 		// A contained call runs in the main-session sandbox, which bounds what
@@ -382,28 +401,21 @@ export function createEngineNet(deps: EngineNetDeps) {
 			);
 		}
 
-		// Managed hub changes can be authorized by the operator. Direct
-		// mutations and all hard path/trust blocks above remain non-overridable.
-		if (
-			mutationCommand !== null &&
-			invokesPancodeSkillMutation(mutationCommand) &&
-			!(posture === "yolo" && askHit !== null)
-		) {
+		// Managed hub changes can be authorized only by the operator, at both
+		// default and yolo. Direct mutations and hard path/trust blocks above
+		// remain non-overridable.
+		if (mutationCommand !== null && invokesPancodeSkillMutation(mutationCommand)) {
 			const input = {
-				ruleId: "hub-confirm",
-				reasonCode: "hub-confirm",
+				ruleId: HUB_CONFIRM_RULE_ID,
+				reasonCode: HUB_CONFIRM_RULE_ID,
 				reasons: [
-					posture === "confirmed"
+					posture === CONFIRMED_POSTURE
 						? "Hub change confirmed by operator"
-						: posture === "yolo"
-							? "Hub change admitted by yolo"
-							: "Hub changes require one-shot operator confirmation in default",
+						: "Hub changes require one-shot operator confirmation",
 				],
 				policySource: "builtin-classifier" as const,
 			};
-			return settle(
-				posture === "confirmed" || posture === "yolo" ? allowDecision(base, input) : gateDecision("ask", base, input),
-			);
+			return settle(posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input));
 		}
 
 		// The authored ask rail (sd-01 M3) decides only among calls that
@@ -581,14 +593,7 @@ function mcpExecutePolicy<T extends Pick<SafetyPolicyDecision, "kind">>(bash: T)
 	};
 }
 
-/**
- * The roots stay lexical: `cwd` is already canonical and the settings loader
- * refuses a symlinked `.pancode`, so resolving them would only add the two
- * realpath calls the admission fs budget forbids. A candidate's resolved path
- * still catches an alias that lands on either file.
- */
-function mutatesProjectSettings(cwd: string, candidates: ReadonlyArray<MutationCandidate>): boolean {
-	const roots = [path.join(cwd, ".pancode", "settings.yaml"), path.join(cwd, ".pancode", "settings.local.yaml")];
+function candidatesReachAny(roots: ReadonlyArray<string>, candidates: ReadonlyArray<MutationCandidate>): boolean {
 	return candidates.some((candidate) =>
 		roots.some((root) =>
 			[candidate.lexical, candidate.resolved].some(
@@ -597,6 +602,22 @@ function mutatesProjectSettings(cwd: string, candidates: ReadonlyArray<MutationC
 			),
 		),
 	);
+}
+
+/**
+ * The roots stay lexical: `cwd` is already canonical and the settings loader
+ * refuses a symlinked `.pancode`, so resolving them would only add realpath
+ * calls the admission fs budget forbids. A candidate's resolved path still
+ * catches an alias that lands on any protected file.
+ */
+function mutatesProjectRoots(
+	settingsRoots: ReadonlyArray<string>,
+	configRoots: ReadonlyArray<string>,
+	candidates: ReadonlyArray<MutationCandidate>,
+): "settings" | "config" | null {
+	if (candidatesReachAny(settingsRoots, candidates)) return "settings";
+	if (candidatesReachAny(configRoots, candidates)) return "config";
+	return null;
 }
 
 const DELETE_TARGET_RULE_ID = "delete-outside-workspace";

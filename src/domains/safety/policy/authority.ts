@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { createPathWalkMemo } from "../../../core/path-canonical.js";
+import { canonicalizeExistingPath, createPathWalkMemo } from "../../../core/path-canonical.js";
+import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -36,6 +37,13 @@ export function createEngineAuthority(
 	projectPolicy: LoadedProjectSafetyPolicy,
 	paths: EnginePathPolicies,
 ) {
+	// User mcp.yaml and hooks.yaml share the config root with settings.yaml;
+	// pre-computing their lexical and canonical paths once keeps per-call fs ops flat.
+	const configDir = pancodeConfigDir();
+	const userConfigFiles = [...new Set([configDir, canonicalizeExistingPath(configDir)])].flatMap((dir) => [
+		path.join(dir, "mcp.yaml"),
+		path.join(dir, "hooks.yaml"),
+	]);
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
@@ -68,11 +76,21 @@ export function createEngineAuthority(
 				[path.join(pancodeConfigDir(), "settings.yaml"), workspaceTrustDirectory()],
 				candidates,
 				walkMemo,
-			) !== null
+			) !== null ||
+			candidates.some((candidate) =>
+				userConfigFiles.some((root) =>
+					[candidate.lexical, candidate.resolved].some(
+						(location) =>
+							isSameOrDescendant(location, root) || (candidate.operation === "delete" && isSameOrDescendant(root, location)),
+					),
+				),
+			)
 		) {
 			return {
 				reasonCode: "path-policy:readOnlyPaths",
-				reasons: ["PanCode settings and workspace trust records are operator-owned and cannot be mutated by tools"],
+				reasons: [
+					"PanCode settings, MCP, hooks and workspace trust records are operator-owned and cannot be mutated by tools",
+				],
 				policySource: "builtin-classifier",
 			};
 		}

@@ -27,7 +27,12 @@ import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
 import { GIT_HOOKS_CHANGED_RULE_ID } from "./hook-drift.js";
 import { TOOL_CALL_RUNGS } from "./reach-ladder.js";
-import { PANCODE_SETTINGS_RULE_ID } from "./routing-settings.js";
+import {
+	FLEET_ROUTING_SETTINGS_RULE_ID,
+	HUB_CONFIRM_RULE_ID,
+	PANCODE_SETTINGS_RULE_ID,
+	PROJECT_SETTINGS_CONFIRM_RULE_ID,
+} from "./routing-settings.js";
 import {
 	type AskedApproval,
 	askApproves,
@@ -93,10 +98,10 @@ const REASON_MAX_CHARS = 300;
  */
 const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	SESSION_CODE_CONSENT_RULE_ID,
-	"project-settings-confirm",
-	"fleet-routing-settings",
+	PROJECT_SETTINGS_CONFIRM_RULE_ID,
+	FLEET_ROUTING_SETTINGS_RULE_ID,
 	PANCODE_SETTINGS_RULE_ID,
-	"hub-confirm",
+	HUB_CONFIRM_RULE_ID,
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
 	MCP_SKILL_APPROVAL_RULE_ID,

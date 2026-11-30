@@ -30,6 +30,7 @@ import {
 	runsGitHooksOutsideSandbox,
 } from "./hook-drift.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "./policy-engine.js";
+import { isSettingsConfirmationRule } from "./routing-settings.js";
 import type { WorkerGitAllowance } from "./worker-permit.js";
 
 /**
@@ -533,10 +534,37 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		}
 	}
 
+	const netSettingsAsk =
+		netAsk !== undefined &&
+		isSettingsConfirmationRule(netAsk.confirmationRuleId ?? netAsk.policy?.ruleId ?? netAsk.match?.ruleId);
+	const toolSettingsConfirmation = isSettingsConfirmationRule(input.confirmationRuleId);
+	const settingsConfirmation = netSettingsAsk || toolSettingsConfirmation;
+	// Dispatched workers and fleet sessions can never change PanCode settings or
+	// configuration, even under escalate or yolo permits.
+	if (principal === "worker" && settingsConfirmation) {
+		const reason =
+			netSettingsAsk && netAsk?.kind === "ask"
+				? netAsk.rejection.short
+				: `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
+		const blocked: SafetyDecision =
+			netSettingsAsk && netAsk?.kind === "ask"
+				? { ...netAsk, kind: "block" }
+				: {
+						kind: "block",
+						classification: decision.classification,
+						rejection: { short: reason, detail: reason, hints: [] },
+						...(decision.policy !== undefined ? { policy: { ...decision.policy, kind: "block" } } : {}),
+					};
+		return deny("safety_net", reason, blocked);
+	}
+
 	// Under true yolo the net already held only the floor, operator-authored
 	// rules and the run's ceilings, and the hard limits above held the rest, so
-	// no confirmation rail, Git allowance or autonomy mapping asks (#407).
-	if (operatorYolo !== undefined) return { kind: "allow", decision: primary, authorized: false };
+	// no ordinary confirmation rail, Git allowance or autonomy mapping asks (#407).
+	// Operator-only settings confirmations still reach Step 3 and ask the operator.
+	if (operatorYolo !== undefined && !settingsConfirmation) {
+		return { kind: "allow", decision: primary, authorized: false };
+	}
 
 	// A git hook added or changed since the operator's baseline runs outside
 	// the sandbox on this call, however it was planted, so only the operator
