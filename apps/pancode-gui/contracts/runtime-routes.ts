@@ -152,7 +152,7 @@ export const routes = {
 	loadSessionBoardView: { name: "loadSessionBoardView", method: "POST", path: "/api/sessions/:id/board/views/load" },
 	sessionBoardImage: { name: "sessionBoardImage", method: "GET", path: "/api/sessions/:id/board/image" },
 	sessionBoardFigures: { name: "sessionBoardFigures", method: "GET", path: "/api/sessions/:id/board/figures" },
-	sessionBoardDataset: { name: "sessionBoardDataset", method: "GET", path: "/api/sessions/:id/board/datasets/:n" },
+	sessionBoardDataset: { name: "sessionBoardDataset", method: "GET", path: "/api/sessions/:id/board/datasets/:word" },
 	supersedeDecision: { name: "supersedeDecision", method: "POST", path: "/api/sessions/:id/decisions/supersede" },
 	proposeMemory: { name: "proposeMemory", method: "POST", path: "/api/sessions/:id/memory/propose" },
 	sessionTree: { name: "sessionTree", method: "GET", path: "/api/sessions/:id/tree" },

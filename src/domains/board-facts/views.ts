@@ -113,7 +113,8 @@ function itemWord(prefix: "f" | "d" | "e", identity: string): string {
 
 const figureWord = (figure: BoardFigure): string =>
 	itemWord("f", `${figure.path}\u0000${figure.cell?.number ?? ""}\u0000${figure.cell?.output ?? ""}`);
-const datasetWord = (dataset: BoardDataset): string => itemWord("d", dataset.path);
+/** The Data view word that opens one dataset; the desktop asks for that dataset's preview by it. */
+export const datasetWord = (dataset: BoardDataset): string => itemWord("d", dataset.path);
 const runWord = (fact: BoardFact): string => itemWord("e", fact.id);
 
 /** Every figure the session produced, newest first, the newest drawn; a figure's word opens it. */

@@ -192,7 +192,8 @@ export type BoardFigureList = Static<typeof BoardFigureList>;
 /** Rows and columns a dataset preview sends at most, and the characters of one cell. */
 export const DATASET_PREVIEW_LIMITS = Object.freeze({ rows: 50, columns: 40, cellChars: 200 });
 
-export const DatasetPreviewParams = Type.Object({ id: Id, n: Type.String({ pattern: "^\\d{1,4}$" }) }, closed);
+/** A Data view row's word: `d` and ten hex digits naming the dataset by its path, as the board view does. */
+export const DatasetPreviewParams = Type.Object({ id: Id, word: Type.String({ pattern: "^d[0-9a-f]{10}$" }) }, closed);
 
 export const DatasetPreview = Type.Union([
 	Type.Object(

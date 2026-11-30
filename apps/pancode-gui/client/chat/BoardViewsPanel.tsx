@@ -14,7 +14,7 @@ import {
 	BOARD_STATE_TONES,
 	BOARD_STATE_WORDS,
 	type BoardTrail,
-	boardDatasetIndex,
+	boardDatasetWord,
 	boardOpenWord,
 	boardTableView,
 	boardUpdatedWords,
@@ -143,7 +143,7 @@ function BoardViewBody({
 		retry: false,
 	});
 	const document = loaded.data ? drawableBoardDocument(view.title, loaded.data.document) : null;
-	const dataset = boardDatasetIndex(view.id, open);
+	const dataset = boardDatasetWord(view.id, open);
 	return (
 		<section className="board-views__view" aria-label={view.title}>
 			<div className="board-views__bar">
@@ -182,7 +182,7 @@ function BoardViewBody({
 				/>
 			) : null}
 			{dataset !== null && document ? (
-				<DatasetPreviewTable client={client} sessionId={sessionId} index={dataset} version={loaded.dataUpdatedAt} />
+				<DatasetPreviewTable client={client} sessionId={sessionId} word={dataset} version={loaded.dataUpdatedAt} />
 			) : null}
 		</section>
 	);
@@ -341,19 +341,18 @@ function BoardSectionBody({
 function DatasetPreviewTable({
 	client,
 	sessionId,
-	index,
+	word,
 	version,
 }: {
 	client: Client;
 	sessionId: string;
-	index: number;
+	word: string;
 	version: number;
 }) {
 	const preview = useQuery({
 		meta: { errorSurface: "inline" },
-		queryKey: ["session-board-dataset", sessionId, index, version],
-		queryFn: () =>
-			client.call(routes.sessionBoardDataset, { params: { id: sessionId, n: String(index) }, query: {}, body: {} }),
+		queryKey: ["session-board-dataset", sessionId, word, version],
+		queryFn: () => client.call(routes.sessionBoardDataset, { params: { id: sessionId, word }, query: {}, body: {} }),
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});

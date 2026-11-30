@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-	boardDatasetIndex,
+	boardDatasetWord,
 	boardImageSource,
 	boardTableView,
 	drawableBoardDocument,
@@ -92,9 +92,10 @@ test("the panel model draws only valid documents, drills into datasets and pins 
 		],
 	);
 	assert.equal(table.columns[1]?.numeric, true);
-	assert.equal(boardDatasetIndex("data", "d3"), 3);
-	assert.equal(boardDatasetIndex("data", "f3"), null);
-	assert.equal(boardDatasetIndex("plugin:analytics-classroom/lab", "d3"), null);
+	assert.equal(boardDatasetWord("data", "d3d9bcd2da0"), "d3d9bcd2da0");
+	assert.equal(boardDatasetWord("data", "f3d9bcd2da0"), null);
+	assert.equal(boardDatasetWord("data", "d3"), null);
+	assert.equal(boardDatasetWord("plugin:analytics-classroom/lab", "d3d9bcd2da0"), null);
 	assert.equal(
 		boardImageSource({ status: "image", path: "a.svg", mimeType: "image/svg+xml", data: "PHN2Zz4=", bytes: 5 }),
 		"data:image/svg+xml;base64,PHN2Zz4=",

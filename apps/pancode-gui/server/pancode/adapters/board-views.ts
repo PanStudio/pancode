@@ -13,6 +13,7 @@ import { type BoardViewDocument, validateBoardView } from "../../../../../src/co
 import { resolvePancodeDirs } from "../../../../../src/core/xdg.js";
 import {
 	boardFactsFile,
+	datasetWord,
 	notebookOutputImage,
 	readBoardFactsStore,
 } from "../../../../../src/domains/board-facts/index.js";
@@ -185,15 +186,16 @@ function clipCell(value: string): string {
 }
 
 /**
- * The first rows of dataset `index` in the session's board facts (the Data view's `d<index>` row), with the column
+ * The first rows of the dataset a Data view row's word names in the session's board facts, with the column
  * types and null counts the session's profile recorded. CSV and TSV through the data tool's reader, the first sheet
  * of an .xlsx workbook through scidata's workbook reader; at most DATASET_PREVIEW_LIMITS rows, never the file.
  */
-export async function previewBoardDataset(session: BoardSession, index: number): Promise<DatasetPreview> {
+export async function previewBoardDataset(session: BoardSession, word: string): Promise<DatasetPreview> {
 	const file = boardFactsFile(session.sessionId);
-	const dataset = file === null ? undefined : readBoardFactsStore(file).datasets[index];
+	const dataset =
+		file === null ? undefined : readBoardFactsStore(file).datasets.find((entry) => datasetWord(entry) === word);
 	if (dataset === undefined)
-		return { status: "missing", path: `d${index}`, reason: "This session's board lists no such dataset now." };
+		return { status: "missing", path: word, reason: "This session's board lists no such dataset now." };
 	const found = await resolveWorkspaceFile(session.cwd, dataset.path);
 	if ("status" in found) return found;
 	const extension = extname(found.path).toLowerCase();
