@@ -173,6 +173,32 @@ describe("agent plugin engine", () => {
 		deepStrictEqual(ran, [`${project}: uv run tools/check.py`]);
 	});
 
+	it("lists a project pack's board views while its approval is stale, each loading as one 'not run' row", async () => {
+		const root = fixture("course-kit");
+		rewriteManifest(root, (manifest) => {
+			manifest.extensions = {
+				"dev.pancode": {
+					manifestVersion: 1,
+					board: { views: [{ id: "lab", title: "Lab", command: ["uv", "run", "tools/check.py"] }] },
+				},
+			};
+		});
+		installPlugin(root, { cwd: project, scope: "project" });
+		let ran = 0;
+		const lab = pluginBoardViewSources({
+			cwd: project,
+			run: async () => {
+				ran += 1;
+				throw new Error("a blocked copy never runs");
+			},
+		}).find((source) => source.id === "plugin:course-kit/lab");
+		const document = await lab?.load();
+		const row = document?.sections[0]?.kind === "status" ? document.sections[0].rows[0] : undefined;
+		strictEqual(row?.label, "not run");
+		ok(row?.detail?.includes("/trust"));
+		strictEqual(ran, 0);
+	});
+
 	it("loads native resources into the namespaced project installation", () => {
 		const root = fixture();
 		mkdirSync(join(root, "dev.pancode", "prompts"), { recursive: true });
