@@ -133,7 +133,14 @@ export interface BootOptions {
 	acp?: {
 		transport?: AcpJsonRpcPeerTransport;
 		handshake?: AcpHandshake;
-		onReady?: () => void;
+		/** Called once every handler is installed; with deferDispatchEngine it receives the engine load. */
+		onReady?: (loadDispatchEngine?: () => Promise<void>) => void;
+		/**
+		 * Bind sessions before the dispatch engine loads (src/domains/dispatch/module.ts). The caller starts the load
+		 * that onReady hands it once the binding request is answered, and holds every later request on it
+		 * (src/acp/deferred-boot.ts).
+		 */
+		deferDispatchEngine?: boolean;
 		transportOptions?: StdioServerTransportOptions;
 		permissionTimeoutMs?: number;
 		/** `pancode acp --autonomy`: the most autonomy any hosted session runs at; it lowers settings, never raises them. */

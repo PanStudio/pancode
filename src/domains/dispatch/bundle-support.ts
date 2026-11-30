@@ -11,6 +11,7 @@ import type { CapabilityFlags } from "../providers/index.js";
 import { ceilChars } from "../session/context-accounting.js";
 import type { DispatchLifecycleStage } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
+import { DISPATCH_DRAIN_GRACE_MS } from "./drain-allowance.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
@@ -135,15 +136,6 @@ export function routeMoveFields(
 	if (move === undefined || (move.fromConnectionId === connectionId && move.fromModelId === wireModelId)) return {};
 	return { routeMove: move };
 }
-
-/**
- * Grace window finalization grants the domain event pump after the worker
- * ends. Token meters, tool stats, finish-contract text, and output capture
- * fold inside the pump, so the receipt waits for it to drain the source
- * stream; the bound exists so a source channel that misbehaves after process
- * exit cannot stall finalization forever.
- */
-export const DISPATCH_DRAIN_GRACE_MS = 2000;
 
 /**
  * How many finalized runs keep their observed write targets in memory. The

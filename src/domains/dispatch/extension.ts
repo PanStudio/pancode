@@ -3,6 +3,7 @@
 import type { DomainBundle, DomainContext } from "../../core/domain-loader.js";
 import { createAcpDelegation } from "./bundle-acp.js";
 import { createNativeAttempt } from "./bundle-attempt.js";
+import { createDispatchBoot, type DispatchBoot } from "./bundle-boot.js";
 import { createBudgetGate } from "./bundle-budget.js";
 import { createCapacityMachine } from "./bundle-capacity.js";
 import { createDispatchContractSurface } from "./bundle-contract.js";
@@ -14,7 +15,6 @@ import { createDispatchHost } from "./bundle-host.js";
 import { createLifecycleResolver } from "./bundle-lifecycle.js";
 import { createRoutePreview } from "./bundle-preview.js";
 import { createQuotaPolling } from "./bundle-quota.js";
-import { createStartupRecovery } from "./bundle-recovery.js";
 import { createDispatchRequests } from "./bundle-request.js";
 import { createRetryMachine } from "./bundle-retry.js";
 import { createRetryRunner } from "./bundle-retry-run.js";
@@ -31,14 +31,16 @@ export type { DispatchBundleOptions } from "./bundle-types.js";
  * The dispatch domain, composed of one machine per piece of state (bundle-*.ts), each built over one DispatchRuntime.
  * Machines read each other through `rt` at call time, so the order here matters only where a machine uses another
  * while it is built: the write-root park in the retry machine answers through the grant broker, so the grant desk
- * comes first.
+ * comes first. A bundle built over a boot state the domain already started (module.ts, when the engine loads after
+ * boot) shares its ledger and recovery; without one it owns a fresh boot state.
  */
 export function createDispatchBundle(
 	context: DomainContext,
 	options?: DispatchBundleOptions,
-): DomainBundle<DispatchContract> {
+	boot: DispatchBoot = createDispatchBoot(context, options),
+): DomainBundle<Required<DispatchContract>> {
 	// Every handle is bound below before the bundle returns, and no machine reads a handle it was built before.
-	const rt = { context, options } as DispatchRuntime;
+	const rt = { context, options, boot } as DispatchRuntime;
 	rt.core = createDispatchCore(context, options);
 	rt.runs = createRunTable(rt);
 	rt.grants = createGrantDesk(rt);
@@ -50,7 +52,7 @@ export function createDispatchBundle(
 	rt.control = createControlRoots(rt);
 	rt.heartbeat = createHeartbeatWatch(rt);
 	rt.drain = createDrainMachine(rt);
-	rt.recovery = createStartupRecovery(rt);
+	rt.recovery = boot.recovery;
 	rt.preview = createRoutePreview(rt);
 	rt.route = createRouteSelection(rt);
 	rt.lifecycle = createLifecycleResolver(rt);

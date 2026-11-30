@@ -206,6 +206,7 @@ export async function runAcpCommand(
 				handshake,
 				launchCwd,
 				...(flags.cwd !== undefined ? { pinned: true } : {}),
+				diagnostic: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
 				boot: async (_cwd, ready) =>
 					await runPancodeCommand({
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
@@ -220,6 +221,7 @@ export async function runAcpCommand(
 							transport,
 							handshake,
 							onReady: ready,
+							deferDispatchEngine: true,
 							...(flags.permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs: flags.permissionTimeoutMs }),
 							...(flags.autonomyCeiling === undefined ? {} : { autonomyCeiling: flags.autonomyCeiling }),
 						},

@@ -34,6 +34,7 @@ import type { AcpJsonRpcFailure, AcpJsonRpcMessage, AcpJsonRpcSuccess } from "./
  */
 export const ACP_MAX_INPUT_LINE_BYTES = 1024 * 1024;
 
+export const DEFAULT_CANCEL_GRACE_MS = 1_000;
 export const DEFAULT_TERMINATION_GRACE_MS = 500;
 export const DEFAULT_TERMINATION_WAIT_MS = 2_000;
 
@@ -109,9 +110,15 @@ export interface AcpJsonRpcPeerTransport {
 	close(): void;
 }
 
+/**
+ * Holds a request until it settles. Settling with `{ result }` answers the request with that result and its handler
+ * never runs; throwing answers the error.
+ */
+export type AcpRequestGate = (method: string, params: unknown) => Promise<{ readonly result: unknown } | undefined>;
+
 /** The server side can hold requests while an ACP workspace graph boots. */
 export interface AcpBootablePeerTransport extends AcpJsonRpcPeerTransport {
-	setRequestGate(gate: (() => Promise<void>) | null): void;
+	setRequestGate(gate: AcpRequestGate | null): void;
 	setRequestGuard(guard: ((method: string, params: unknown) => void) | null): void;
 	setFallbackRequestHandler(handler: ((method: string, params: unknown) => Promise<unknown>) | null): void;
 	invokeRegistered(method: string, params: unknown): Promise<unknown>;
@@ -888,7 +895,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 	private readonly requestHandlers = new Map<string, RequestHandler>();
 	private readonly cancelHooks = new Map<string, RequestCancelHook>();
 	private readonly incoming = new Map<string | number, IncomingRequest>();
-	private requestGate: (() => Promise<void>) | null = null;
+	private requestGate: AcpRequestGate | null = null;
 	private requestGuard: ((method: string, params: unknown) => void) | null = null;
 	private fallbackRequestHandler: ((method: string, params: unknown) => Promise<unknown>) | null = null;
 	private readonly closeHandlers = new Set<CloseHandler>();
@@ -970,7 +977,7 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 		};
 	}
 
-	setRequestGate(gate: (() => Promise<void>) | null): void {
+	setRequestGate(gate: AcpRequestGate | null): void {
 		this.requestGate = gate;
 	}
 
@@ -1202,16 +1209,21 @@ class StreamJsonRpcPeerTransport implements AcpBootablePeerTransport {
 			if (this.incoming.get(id) === request) this.incoming.delete(id);
 			if (message !== null && !request.cancelled) this.write(message);
 		};
+		let gated: { readonly result: unknown } | undefined;
 		try {
-			if (this.requestGate !== null) await this.requestGate();
+			if (this.requestGate !== null) gated = await this.requestGate(method, params);
 			this.requestGuard?.(method, params);
 		} catch (err) {
 			answer(handlerErrorFrame(id, err, this.diagnostics));
 			return;
 		}
-		// Cancelled while it waited at the gate: it was answered -32800 and never starts.
-		if (request.cancelled) {
+		// Cancelled or closed while it waited at the gate: never starts.
+		if (request.cancelled || this.closed) {
 			answer(null);
+			return;
+		}
+		if (gated !== undefined) {
+			answer({ jsonrpc: "2.0", id, result: gated.result });
 			return;
 		}
 		const handler = this.requestHandlers.get(method);

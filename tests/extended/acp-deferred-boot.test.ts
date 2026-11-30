@@ -337,3 +337,334 @@ test("ACP failed deferred boot answers the first and subsequent workspace reques
 		}
 	}
 });
+
+/**
+ * A deferred boot whose dispatch engine loads by hand. Its session/prompt and session/set_model handlers record each
+ * run; `events` interleaves those runs with each answer the client reads and the moment the engine load starts.
+ */
+function deferredEngine(
+	load: () => Promise<void>,
+	options: {
+		beforeReady?: Promise<void>;
+		onAnswer?: (id: number, closeNow: () => void) => void;
+		onSessionNew?: () => void;
+	} = {},
+) {
+	const input = new PassThrough();
+	const output = new PassThrough();
+	const rows = new Map<number, { result?: unknown; error?: { code: number; message: string; data?: unknown } }>();
+	const events: string[] = [];
+	const diagnostics: string[] = [];
+	const transport = createStdioServerTransport({ input, output });
+	output.setEncoding("utf8");
+	output.on("data", (chunk: string) => {
+		for (const line of chunk.trim().split("\n")) {
+			const row = JSON.parse(line) as { id: number; result?: unknown; error?: { code: number; message: string } };
+			rows.set(row.id, row);
+			events.push(`answer:${row.id}`);
+			options.onAnswer?.(row.id, () => transport.close());
+		}
+	});
+	const done = serveDeferredAcp({
+		transport,
+		handshake: createAcpHandshake({
+			session: true,
+			loadSession: true,
+			settings: false,
+			providers: false,
+			steer: false,
+			dispatch: true,
+			toolRegistry: false,
+			bus: false,
+		}),
+		launchCwd: process.cwd(),
+		diagnostic: (line) => diagnostics.push(line),
+		boot: async (_cwd, ready) => {
+			await options.beforeReady;
+			transport.onRequest("session/new", () => {
+				options.onSessionNew?.();
+				return { sessionId: "s1" };
+			});
+			transport.onRequest("session/load", () => ({ sessionId: "s1" }));
+			transport.onRequest("session/prompt", (params) => {
+				events.push(`prompt:${(params as { sessionId: string }).sessionId}`);
+				return { stopReason: "end_turn" };
+			});
+			transport.onRequest("session/set_model", () => {
+				events.push("set_model");
+				return {};
+			});
+			ready(() => {
+				events.push("load");
+				return load();
+			});
+			return 0;
+		},
+	});
+	const send = (id: number | null, method: string, params: unknown) =>
+		input.write(`${JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params })}\n`);
+	const response = async (id: number) => {
+		for (let tries = 0; tries < 300; tries += 1) {
+			const row = rows.get(id);
+			if (row) return row;
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		throw new Error(`missing ACP response ${id}`);
+	};
+	const bind = async () => {
+		send(1, "initialize", { protocolVersion: 1 });
+		await response(1);
+		send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		await response(2);
+		for (let tries = 0; tries < 300 && !events.includes("load"); tries += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+	};
+	const close = async () => {
+		transport.close();
+		await done;
+	};
+	return { rows, events, diagnostics, send, response, bind, close, done };
+}
+
+function heldLoad() {
+	let release!: () => void;
+	let fail!: (error: unknown) => void;
+	const loaded = new Promise<void>((resolve, reject) => {
+		release = resolve;
+		fail = reject;
+	});
+	return { load: () => loaded, release, fail };
+}
+
+test("ACP binds before the deferred dispatch engine loads and holds later requests for it in order", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		deepStrictEqual(acp.events, ["answer:1", "answer:2", "load"]);
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		acp.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		ok(!acp.rows.has(3) && !acp.rows.has(4));
+		engine.release();
+		deepStrictEqual((await acp.response(3)).result, { stopReason: "end_turn" });
+		await acp.response(4);
+		deepStrictEqual(acp.events.slice(3), ["prompt:s1", "set_model", "answer:3", "answer:4"]);
+		acp.send(5, "session/prompt", { sessionId: "s1", prompt: [] });
+		deepStrictEqual((await acp.response(5)).result, { stopReason: "end_turn" });
+	} finally {
+		engine.release();
+		await acp.close();
+	}
+});
+
+test("ACP session/cancel ends a prompt held for the dispatch engine before it ever runs", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		acp.send(4, "session/prompt", { sessionId: "s2", prompt: [] });
+		acp.send(5, "session/prompt", { sessionId: "s3", prompt: [] });
+		// Another session's cancel, and a context operation's cancel, leave these prompts held.
+		acp.send(null, "session/cancel", { sessionId: "s2", _meta: { "pancode/context": { operationId: "op" } } });
+		acp.send(null, "session/cancel", { sessionId: "s1" });
+		acp.send(6, "_pancode/session/cancel", { sessionId: "s3" });
+		deepStrictEqual((await acp.response(3)).result, { stopReason: "cancelled" });
+		deepStrictEqual((await acp.response(5)).result, { stopReason: "cancelled" });
+		ok(!acp.rows.has(4));
+		engine.release();
+		deepStrictEqual((await acp.response(4)).result, { stopReason: "end_turn" });
+		deepStrictEqual(
+			acp.events.filter((event) => event.startsWith("prompt:")),
+			["prompt:s2"],
+		);
+	} finally {
+		engine.release();
+		await acp.close();
+	}
+});
+
+test("ACP fails closed when the deferred dispatch engine does not load", async () => {
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load);
+	try {
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		engine.fail(new Error("engine fixture failure at /private/path"));
+		acp.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		for (const id of [3, 4]) {
+			const { error } = await acp.response(id);
+			strictEqual(error?.code, -32603);
+			ok(error?.message.includes("dispatch engine failed to load"), error?.message);
+			ok(!JSON.stringify(error).includes("/private/path"));
+			ok(JSON.stringify(error).includes("dispatch_engine_failed"));
+		}
+		ok(!acp.events.some((event) => event.startsWith("prompt:") || event === "set_model"));
+		deepStrictEqual(acp.diagnostics, ["dispatch engine failed to load: engine fixture failure at /private/path"]);
+	} finally {
+		await acp.close();
+	}
+});
+
+test("ACP skips the deferred dispatch engine load when the transport closes during or right after binding", async () => {
+	// Closing right as session/new answers cancels the pending setImmediate before loadDispatchEngine runs.
+	const afterBind = deferredEngine(
+		async () => {
+			throw new Error("dispatch stopped before its engine loaded");
+		},
+		{
+			onAnswer: (id, closeNow) => {
+				if (id === 2) closeNow();
+			},
+		},
+	);
+	try {
+		afterBind.send(1, "initialize", { protocolVersion: 1 });
+		await afterBind.response(1);
+		afterBind.send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		await afterBind.response(2);
+		await afterBind.done;
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		ok(!afterBind.events.includes("load"));
+		deepStrictEqual(afterBind.diagnostics, []);
+	} finally {
+		await afterBind.close();
+	}
+
+	// Closing while boot is still running leaves the deferred engine unscheduled once ready settles.
+	let finishBoot!: () => void;
+	const bootGate = new Promise<void>((resolve) => {
+		finishBoot = resolve;
+	});
+	const duringBoot = deferredEngine(
+		async () => {
+			throw new Error("dispatch stopped before its engine loaded");
+		},
+		{ beforeReady: bootGate },
+	);
+	try {
+		duringBoot.send(1, "initialize", { protocolVersion: 1 });
+		await duringBoot.response(1);
+		duringBoot.send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		await new Promise((resolve) => setImmediate(resolve));
+		const closing = duringBoot.close();
+		finishBoot();
+		await closing;
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		ok(!duringBoot.events.includes("load"));
+		deepStrictEqual(duringBoot.diagnostics, []);
+	} finally {
+		finishBoot();
+		await duringBoot.close();
+	}
+});
+
+test("ACP session/cancel ends a pipelined prompt held behind session/load before boot finishes", async () => {
+	let finishBoot!: () => void;
+	const bootGate = new Promise<void>((resolve) => {
+		finishBoot = resolve;
+	});
+	const engine = heldLoad();
+	const acp = deferredEngine(engine.load, { beforeReady: bootGate });
+	try {
+		acp.send(1, "initialize", { protocolVersion: 1 });
+		await acp.response(1);
+		acp.send(2, "session/load", { sessionId: "s1", cwd: process.cwd(), mcpServers: [] });
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		acp.send(4, "session/prompt", { sessionId: "s2", prompt: [] });
+		acp.send(5, "session/set_model", { sessionId: "s2", modelId: "m" });
+		acp.send(null, "session/cancel", { sessionId: "s1" });
+		deepStrictEqual((await acp.response(3)).result, { stopReason: "cancelled" });
+		ok(!acp.rows.has(2) && !acp.rows.has(4) && !acp.rows.has(5));
+		finishBoot();
+		await acp.response(2);
+		for (let tries = 0; tries < 300 && !acp.events.includes("load"); tries += 1) {
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		}
+		ok(!acp.rows.has(4) && !acp.rows.has(5));
+		engine.release();
+		deepStrictEqual((await acp.response(4)).result, { stopReason: "end_turn" });
+		await acp.response(5);
+		deepStrictEqual(
+			acp.events.filter((event) => event.startsWith("prompt:") || event === "set_model"),
+			["prompt:s2", "set_model"],
+		);
+	} finally {
+		finishBoot();
+		engine.release();
+		await acp.close();
+	}
+});
+
+test("ACP never invokes booting or held requests after transport close", async () => {
+	// Case 1: transport closes while boot is still running, with pipelined requests held at bootGate.
+	let finishBoot!: () => void;
+	const bootGate = new Promise<void>((resolve) => {
+		finishBoot = resolve;
+	});
+	let sessionNewCalls = 0;
+	const duringBoot = deferredEngine(async () => {}, {
+		beforeReady: bootGate,
+		onSessionNew: () => {
+			sessionNewCalls += 1;
+		},
+	});
+	try {
+		duringBoot.send(1, "initialize", { protocolVersion: 1 });
+		await duringBoot.response(1);
+		duringBoot.send(2, "session/new", { cwd: process.cwd(), mcpServers: [] });
+		duringBoot.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		duringBoot.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		await new Promise((resolve) => setImmediate(resolve));
+		const closing = duringBoot.close();
+		finishBoot();
+		await closing;
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		strictEqual(sessionNewCalls, 0);
+		deepStrictEqual(duringBoot.events, ["answer:1"]);
+		deepStrictEqual(duringBoot.diagnostics, []);
+	} finally {
+		finishBoot();
+		await duringBoot.close();
+	}
+
+	// Case 2: transport closes while loadDispatchEngine is in flight with held requests, and load then resolves.
+	const engine = heldLoad();
+	const duringLoad = deferredEngine(engine.load);
+	try {
+		await duringLoad.bind();
+		duringLoad.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		duringLoad.send(4, "session/set_model", { sessionId: "s1", modelId: "m" });
+		await new Promise((resolve) => setImmediate(resolve));
+		await duringLoad.close();
+		engine.release();
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+		ok(!duringLoad.events.some((event) => event.startsWith("prompt:") || event === "set_model"));
+		deepStrictEqual(duringLoad.diagnostics, []);
+	} finally {
+		engine.release();
+		await duringLoad.close();
+	}
+});
+
+test("ACP fails closed when loadDispatchEngine throws synchronously", async () => {
+	const acp = deferredEngine(() => {
+		throw new Error("sync engine failure");
+	});
+	try {
+		await acp.bind();
+		acp.send(3, "session/prompt", { sessionId: "s1", prompt: [] });
+		const failed = await acp.response(3);
+		strictEqual(failed.error?.code, -32603);
+		ok(JSON.stringify(failed.error).includes("dispatch_engine_failed"));
+		deepStrictEqual(acp.diagnostics, ["dispatch engine failed to load: sync engine failure"]);
+	} finally {
+		await acp.close();
+	}
+});

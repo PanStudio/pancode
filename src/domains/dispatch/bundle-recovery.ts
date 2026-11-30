@@ -4,15 +4,20 @@
 import { existsSync } from "node:fs";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
-import type { DispatchRuntime } from "./bundle-runtime.js";
+import type { DispatchBundleOptions } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
 import { isOpenRunRow, recoverAbandonedRuns } from "./orphan-recovery.js";
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 
-export function createStartupRecovery(rt: DispatchRuntime) {
-	const { options } = rt;
+export interface StartupRecoveryDeps {
+	readonly options: DispatchBundleOptions | undefined;
+	trackDurableWrite<T>(operation: Promise<T>): Promise<T>;
+}
+
+export function createStartupRecovery(deps: StartupRecoveryDeps) {
+	const { options, trackDurableWrite } = deps;
 	// The ledger scan, after restart worktree recovery (start()).
 	let startupRecovery: Promise<void> = Promise.resolve();
 	let startupRecovered = false;
@@ -50,20 +55,20 @@ export function createStartupRecovery(rt: DispatchRuntime) {
 			// Each abandoned run's record lands before its terminal row does, as a live run's does.
 			await Promise.all(
 				recovery.unsettled.map(({ runId, settlement }) =>
-					rt.runs
-						.trackDurableWrite(settleOrphanedRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement))
-						.catch((error) => reportDispatchDiagnostic(`settle the journal of run ${runId}`, error)),
+					trackDurableWrite(settleOrphanedRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement)).catch(
+						(error) => reportDispatchDiagnostic(`settle the journal of run ${runId}`, error),
+					),
 				),
 			);
 			// A terminal row persisted before its journal's seal landed gets that seal now, and one whose run.settled never
 			// landed gets the correcting record the row states before it (#434).
 			const sealing = recovery.unsealed.map(({ runId, settlement }) =>
-				rt.runs
-					.trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement))
-					.catch((error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error)),
+				trackDurableWrite(sealTerminalRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement)).catch(
+					(error) => reportDispatchDiagnostic(`seal the journal of run ${runId}`, error),
+				),
 			);
 			// Their ledger attempts end once each run's record has landed, citing it.
-			void rt.runs.trackDurableWrite(
+			void trackDurableWrite(
 				Promise.all(sealing)
 					.then(() =>
 						endRecoveredAttempts(runLedger, [...seated, ...recovery.unsealed.map(({ runId }) => runId)], pancodeStateDir()),

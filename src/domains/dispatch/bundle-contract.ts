@@ -2,10 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { isAbsolute } from "node:path";
-import { DEFAULT_CANCEL_GRACE_MS } from "../../acp/adapter.js";
-import { DEFAULT_TERMINATION_GRACE_MS, DEFAULT_TERMINATION_WAIT_MS } from "../../acp/transport.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { DISPATCH_DRAIN_GRACE_MS } from "./bundle-support.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
 import {
@@ -16,6 +13,7 @@ import {
 	registerDetachedBatch,
 } from "./detached-batches.js";
 import { dispatchBatch } from "./dispatch-batch.js";
+import { dispatchDrainAllowanceMs } from "./drain-allowance.js";
 import { decideGrantAsMain } from "./grant-decision.js";
 import { ledgerAssignment } from "./ledger-assignment.js";
 import { createLiveCollectiveRegistry } from "./live-collectives.js";
@@ -27,7 +25,6 @@ import {
 } from "./reservation-store.js";
 import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
-import { WORKER_PROCESS_CLEANUP_BOUND_MS } from "./worker-spawn.js";
 
 export function createDispatchContractSurface(rt: DispatchRuntime) {
 	const { context, options } = rt;
@@ -42,15 +39,12 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		scheduling,
 		connectionBreaker,
 	} = rt.core;
-	const contract: DispatchContract = {
+	// Every member is built, so the deferred contract (deferred-contract.ts) can answer each one from this surface.
+	const contract: Required<DispatchContract> = {
 		awaitStartupRecovery: rt.recovery.awaitStartupRecovery,
 		agentTraits: (agentId) => agents.getSpec(agentId)?.traits ?? [],
 		warmRouteHistory: rt.host.warmRouteHistory,
-		drainAllowanceMs: () =>
-			Math.max(
-				WORKER_PROCESS_CLEANUP_BOUND_MS,
-				DEFAULT_CANCEL_GRACE_MS + DEFAULT_TERMINATION_GRACE_MS + DEFAULT_TERMINATION_WAIT_MS,
-			) + DISPATCH_DRAIN_GRACE_MS,
+		drainAllowanceMs: dispatchDrainAllowanceMs,
 		publishesProgress: true,
 		ownsProgressBus: (bus) => bus === context.bus,
 		preview: rt.route.previewAdmission,

@@ -359,7 +359,12 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 	};
 	const outcome = await runBootPipeline(options, pipelineSeams);
 	if (outcome.kind === "exit") return outcome.result;
-	if (options.acp) return runAcpSurface(outcome.surface, seams, options.acp);
+	if (options.acp) {
+		const { onReady, deferDispatchEngine } = options.acp;
+		// A deferred dispatch engine reaches the ACP front with ready, which starts its load after the binding answer.
+		const ready = onReady && deferDispatchEngine === true ? () => onReady(outcome.surface.loadDispatchEngine) : onReady;
+		return runAcpSurface(outcome.surface, seams, { ...options.acp, ...(ready ? { onReady: ready } : {}) });
+	}
 	if (options.headless) return runHeadlessSurface(outcome.surface, seams, options.headless);
 	return runInteractiveSurface(outcome.surface, seams);
 }

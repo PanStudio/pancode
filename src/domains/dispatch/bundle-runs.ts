@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { resolveGuardrail } from "../../core/guardrails.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import { sumFactSums, sumRunSpend } from "../../core/telemetry/pricing.js";
 import { rawDurationMs } from "../../core/timers.js";
@@ -10,9 +9,7 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { RUN_WRITE_TARGET_HISTORY } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { DispatchRequest, DispatchSnapshot } from "./contract.js";
-import { flushDeferredWrites } from "./deferred-writes.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
-import { agentRoleFactsResolver, agentRunRoles } from "./execution-role.js";
 import { classifyHeartbeat, heartbeatMonotonicAt } from "./heartbeat.js";
 import { settledRowPatch } from "./orphan-recovery.js";
 import { type ResolvedTerminalReason, runStatusForOutcome } from "./outcome.js";
@@ -24,24 +21,14 @@ import { flushRunFeed } from "./run-feed.js";
 import { emitSettledDispatchEvent, type FinalizingRun, publishedLineage } from "./run-finish.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
 import { type RunTelemetryJournal, runTelemetryJournal } from "./run-telemetry.js";
-import { openRunRegistry, type RunRegistry } from "./state.js";
+import type { RunRegistry } from "./state.js";
 import type { RunEnvelope, RunOutcome, RunPhaseMarks, RunResult } from "./types.js";
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 import type { WriteBoundaryAttribution } from "./write-boundary.js";
 
 export function createRunTable(rt: DispatchRuntime) {
 	const { context, options } = rt;
-	const {
-		agents,
-		assignments,
-		getEffectiveSettings,
-		heartbeatSpec,
-		monotonicNow,
-		now,
-		recordConnectionOutcome,
-		recordingJournal,
-	} = rt.core;
-	let ledger: RunRegistry | null = null;
+	const { assignments, heartbeatSpec, monotonicNow, now, recordConnectionOutcome, recordingJournal } = rt.core;
 	const active = new Map<string, ActiveRun>();
 	/**
 	 * Attribution from each finalized run's successful tool calls, newest last.
@@ -63,7 +50,7 @@ export function createRunTable(rt: DispatchRuntime) {
 			runWriteAttributions.delete(oldest.value);
 		}
 	};
-	const durableWrites = new Set<Promise<unknown>>();
+	const { trackDurableWrite, flushDurableWrites } = rt.boot;
 
 	/** Session-scope totals for the operator snapshot; finalized runs only. */
 	let finalizedRuntimeSeconds = 0;
@@ -78,22 +65,10 @@ export function createRunTable(rt: DispatchRuntime) {
 		}
 	}
 
-	function trackDurableWrite<T>(operation: Promise<T>): Promise<T> {
-		durableWrites.add(operation);
-		operation.finally(() => durableWrites.delete(operation)).catch(() => {});
-		return operation;
-	}
-
 	function persistLedgerInBackground(target: RunRegistry, runId: string): Promise<void> {
 		return trackDurableWrite(target.persist()).catch((error) =>
 			reportDispatchDiagnostic(`persist running row for run ${runId}`, error),
 		);
-	}
-
-	/** A settlement can queue a reservation release as it lands, so loop until none is pending (#428). */
-	async function flushDurableWrites(): Promise<void> {
-		while (durableWrites.size > 0) await Promise.allSettled([...durableWrites]);
-		await flushDeferredWrites();
 	}
 
 	/** Release a member's capacity lease durably without settling the assignment. */
@@ -131,6 +106,7 @@ export function createRunTable(rt: DispatchRuntime) {
 	}
 
 	function requireLedger(): RunRegistry {
+		const ledger = rt.boot.ledger;
 		if (!ledger) throw new Error("dispatch: ledger not initialized");
 		return ledger;
 	}
@@ -302,21 +278,6 @@ export function createRunTable(rt: DispatchRuntime) {
 		journalBridge = null;
 	}
 
-	function openRunLedger(): RunRegistry {
-		const runLedger = openRunRegistry({
-			get maxRuns() {
-				return getEffectiveSettings()?.fleet?.history?.maxRuns ?? resolveGuardrail("maxDispatchRuns");
-			},
-			agentRoles: (agentId) =>
-				agentRunRoles(
-					agentId,
-					agentRoleFactsResolver((id) => agents.getSpec(id)),
-				),
-		});
-		ledger = runLedger;
-		return runLedger;
-	}
-
 	function emitRunAborted(run: ActiveRun, source: "dispatch_abort" | "dispatch_drain"): void {
 		const startedMs = Date.parse(run.startedAt);
 		const at = Date.now();
@@ -438,10 +399,9 @@ export function createRunTable(rt: DispatchRuntime) {
 			return journalBridge;
 		},
 		get ledger() {
-			return ledger;
+			return rt.boot.ledger;
 		},
 		ledgerAssignmentsFor,
-		openRunLedger,
 		persistLedgerInBackground,
 		recordRunWriteAttribution,
 		releaseMemberCapacityDurably,

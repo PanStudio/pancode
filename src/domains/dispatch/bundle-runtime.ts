@@ -4,7 +4,6 @@
 import { performance } from "node:perf_hooks";
 import { startAcpDelegationRun } from "../../acp/adapter.js";
 import type { DomainContext } from "../../core/domain-loader.js";
-import { useMainCacheLaneStore } from "../../engine/ai.js";
 import type { AgentsContract } from "../agents/contract.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
 import type { PromptsContract } from "../prompts/contract.js";
@@ -15,6 +14,7 @@ import type { SchedulingContract } from "../scheduling/contract.js";
 import { AssignmentRegistry } from "./assignment.js";
 import type { createAcpDelegation } from "./bundle-acp.js";
 import type { createNativeAttempt } from "./bundle-attempt.js";
+import type { DispatchBoot } from "./bundle-boot.js";
 import type { createBudgetGate } from "./bundle-budget.js";
 import type { createCapacityMachine } from "./bundle-capacity.js";
 import type { createDispatchContractSurface } from "./bundle-contract.js";
@@ -26,7 +26,6 @@ import type { createDispatchHost } from "./bundle-host.js";
 import type { createLifecycleResolver } from "./bundle-lifecycle.js";
 import type { createRoutePreview } from "./bundle-preview.js";
 import type { createQuotaPolling } from "./bundle-quota.js";
-import type { createStartupRecovery } from "./bundle-recovery.js";
 import type { createDispatchRequests } from "./bundle-request.js";
 import type { createRetryMachine } from "./bundle-retry.js";
 import type { createRetryRunner } from "./bundle-retry-run.js";
@@ -34,7 +33,6 @@ import type { createRouteSelection } from "./bundle-route.js";
 import type { createRunTable } from "./bundle-runs.js";
 import { DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_RESILIENCE_COOLDOWN_MS } from "./bundle-support.js";
 import type { DispatchBundleOptions, ProbeClaim } from "./bundle-types.js";
-import { mainCacheLaneStore } from "./capacity-lease.js";
 import { type ConnectionBreakerBlock, createConnectionBreaker } from "./connection-breaker.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -68,8 +66,6 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	const middleware: MiddlewareContract = maybeMiddleware;
 	const scheduling: SchedulingContract = maybeScheduling;
 	const prompts: PromptsContract = maybePrompts;
-	// Main sessions claim their cache lanes in the admission store beside the workers' leases (M-11).
-	useMainCacheLaneStore(mainCacheLaneStore);
 	const config = context.getContract("config");
 	const getEffectiveSettings = (): EffectiveSettings => options?.getSettings?.() ?? config?.get();
 	/**
@@ -242,6 +238,8 @@ export type DispatchCore = ReturnType<typeof createDispatchCore>;
 export interface DispatchRuntime {
 	readonly context: DomainContext;
 	readonly options: DispatchBundleOptions | undefined;
+	/** The ledger, the durable-write tracker and restart recovery, owned from boot (bundle-boot.ts). */
+	readonly boot: DispatchBoot;
 	core: DispatchCore;
 	runs: ReturnType<typeof createRunTable>;
 	grants: ReturnType<typeof createGrantDesk>;
@@ -253,7 +251,7 @@ export interface DispatchRuntime {
 	control: ReturnType<typeof createControlRoots>;
 	heartbeat: ReturnType<typeof createHeartbeatWatch>;
 	drain: ReturnType<typeof createDrainMachine>;
-	recovery: ReturnType<typeof createStartupRecovery>;
+	recovery: DispatchBoot["recovery"];
 	preview: ReturnType<typeof createRoutePreview>;
 	route: ReturnType<typeof createRouteSelection>;
 	lifecycle: ReturnType<typeof createLifecycleResolver>;

@@ -1061,6 +1061,7 @@ async function runBootRuntime(
 		initialNotices: sessionStart.initialNotices,
 		interop: sessionStart.interop,
 		jobHost: tools.jobHost,
+		loadDispatchEngine: domains.loadDispatchEngine,
 		mcpSubmit: chatBoot.mcpSubmit,
 		memoryIntervention: memory.memoryIntervention,
 		memoryOwner: domains.memoryOwner,

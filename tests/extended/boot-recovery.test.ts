@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -9,8 +9,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
+import type { DomainContext } from "../../src/core/domain-loader.js";
 import { createWorktreeBootRecovery, type WorktreeBootRecovery } from "../../src/domains/dispatch/boot-recovery.js";
+import { ROUTE_HISTORY_WARM_DELAY_MS } from "../../src/domains/dispatch/bundle-support.js";
+import type { DispatchBundleOptions } from "../../src/domains/dispatch/bundle-types.js";
 import type { DispatchContract, DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { DispatchEngineUnavailableError } from "../../src/domains/dispatch/deferred-contract.js";
+import { dispatchDrainAllowanceMs } from "../../src/domains/dispatch/drain-allowance.js";
+import { createDispatchDomainModule } from "../../src/domains/dispatch/module.js";
+import { createRouteObserver } from "../../src/domains/dispatch/route-observer.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import type { SpawnedWorker } from "../../src/domains/dispatch/worker-spawn.js";
 import {
@@ -19,7 +26,7 @@ import {
 	registerCompeteGroupRun,
 } from "../../src/tools/compete-worktrees.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
-import { makeDispatchBundle } from "../harness/dispatch.js";
+import { dispatchTestContext, fastReproducibility, makeDispatchBundle } from "../harness/dispatch.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -133,6 +140,59 @@ function heldRecovery(): WorktreeBootRecovery & { starts: number; begun: Promise
 	return handle;
 }
 
+/** A one-target fleet whose stub explorer reports at once, recovering through `recovery`. */
+function fleetParts(recovery: WorktreeBootRecovery) {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.connections = [{ id: "default", runtime: "openai", defaultModel: "gpt-4o" }];
+	settings.fleet.default.connection = "default";
+	settings.fleet.default.model = "gpt-4o";
+	let spawned = 0;
+	const options: DispatchBundleOptions = {
+		heartbeatIntervalMs: 3_600_000,
+		bootRecovery: recovery,
+		spawnWorker: () => {
+			spawned += 1;
+			const worker: SpawnedWorker = {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort: () => {},
+				send: () => true,
+				events: (async function* () {
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
+						},
+					};
+				})(),
+			};
+			return worker;
+		},
+	};
+	return { context: dispatchStubContext({ settings }), options, spawned: () => spawned };
+}
+
+/** An interrupted run the ledger still shows running under a dead pid. */
+function abandonedRow(cwd: string) {
+	const ledger = openRunRegistry({ maxRuns: 10 });
+	const row = ledger.create({
+		agentId: "coder",
+		executionRole: "builder",
+		task: "interrupted work",
+		connectionId: "default",
+		wireModelId: "gpt-4o",
+		runtimeId: "openai",
+		runtimeKind: "http",
+		sessionId: null,
+		cwd,
+	});
+	ledger.update(row.id, { status: "running", pid: 999_999, heartbeatAt: row.startedAt });
+	return { ledger, row };
+}
+
 describe("dispatch admission during boot recovery", () => {
 	let scratch: IsolatedPancodeEnv;
 	beforeEach(async () => {
@@ -141,54 +201,13 @@ describe("dispatch admission during boot recovery", () => {
 	afterEach(() => scratch.restore());
 
 	function fleet(recovery: WorktreeBootRecovery) {
-		const settings = structuredClone(DEFAULT_SETTINGS);
-		settings.connections = [{ id: "default", runtime: "openai", defaultModel: "gpt-4o" }];
-		settings.fleet.default.connection = "default";
-		settings.fleet.default.model = "gpt-4o";
-		let spawned = 0;
-		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
-			heartbeatIntervalMs: 3_600_000,
-			bootRecovery: recovery,
-			spawnWorker: () => {
-				spawned += 1;
-				const worker: SpawnedWorker = {
-					pid: null,
-					promise: Promise.resolve({ exitCode: 0, signal: null }),
-					heartbeatAt: { current: Date.now(), monotonic: performance.now() },
-					abort: () => {},
-					send: () => true,
-					events: (async function* () {
-						yield {
-							type: "message_end",
-							message: {
-								role: "assistant",
-								stopReason: "stop",
-								content: JSON.stringify({ confirmedFacts: [], missingEvidence: [], nextInspections: [] }),
-							},
-						};
-					})(),
-				};
-				return worker;
-			},
-		});
-		return { bundle, spawned: () => spawned };
+		const { context, options, spawned } = fleetParts(recovery);
+		return { bundle: makeDispatchBundle(context, options), spawned };
 	}
 
 	it("starts recovery on the first dispatch and admits it only once recovery settles", async () => {
-		const abandoned = openRunRegistry({ maxRuns: 10 });
-		const row = abandoned.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "interrupted work",
-			connectionId: "default",
-			wireModelId: "gpt-4o",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd: scratch.dir,
-		});
-		abandoned.update(row.id, { status: "running", pid: 999_999, heartbeatAt: row.startedAt });
-		await abandoned.persist();
+		const { ledger, row } = abandonedRow(scratch.dir);
+		await ledger.persist();
 
 		const recovery = heldRecovery();
 		const { bundle, spawned } = fleet(recovery);
@@ -211,23 +230,6 @@ describe("dispatch admission during boot recovery", () => {
 			await bundle.extension.stop?.();
 		}
 	});
-
-	function abandonedRow(cwd: string) {
-		const ledger = openRunRegistry({ maxRuns: 10 });
-		const row = ledger.create({
-			agentId: "coder",
-			executionRole: "builder",
-			task: "interrupted work",
-			connectionId: "default",
-			wireModelId: "gpt-4o",
-			runtimeId: "openai",
-			runtimeKind: "http",
-			sessionId: null,
-			cwd,
-		});
-		ledger.update(row.id, { status: "running", pid: 999_999, heartbeatAt: row.startedAt });
-		return { ledger, row };
-	}
 
 	it("keeps a run a sibling settled while recovery was held", async () => {
 		const { ledger, row } = abandonedRow(scratch.dir);
@@ -317,5 +319,170 @@ describe("dispatch admission during boot recovery", () => {
 		await bundle.extension.start();
 		await bundle.extension.stop?.();
 		strictEqual(recovery.starts, 0);
+	});
+});
+
+/** Every key of `value`, with the keys of each plain-object member under its own name. */
+function memberKeys(value: object, prefix = ""): string[] {
+	return Object.entries(value)
+		.flatMap(([key, member]) =>
+			member !== null && typeof member === "object" && !Array.isArray(member)
+				? [`${prefix}${key}`, ...memberKeys(member, `${prefix}${key}.`)]
+				: [`${prefix}${key}`],
+		)
+		.sort();
+}
+
+describe("deferred dispatch engine", () => {
+	let scratch: IsolatedPancodeEnv;
+	beforeEach(async () => {
+		scratch = await isolatePancodeEnv("pancode-deferred-dispatch-");
+	});
+	afterEach(() => scratch.restore());
+
+	async function domain(
+		recovery: WorktreeBootRecovery,
+		deferEngine: boolean,
+		context?: DomainContext,
+		extraOptions?: Partial<DispatchBundleOptions>,
+	) {
+		const parts = fleetParts(recovery);
+		const module = createDispatchDomainModule(
+			{ collectReproducibility: fastReproducibility, ...parts.options, ...extraOptions },
+			{ deferEngine },
+		);
+		const bundle = await module.createExtension(dispatchTestContext(context ?? parts.context));
+		return { module, bundle, spawned: parts.spawned };
+	}
+
+	it("writes out every member the loaded engine publishes", async () => {
+		const deferred = await domain(heldRecovery(), true);
+		const engine = makeDispatchBundle(fleetParts(heldRecovery()).context);
+		deepStrictEqual(memberKeys(deferred.bundle.contract), memberKeys(engine.contract));
+		ok(memberKeys(engine.contract).includes("grants.decideAsMain"));
+	});
+
+	it("answers only the members a binding session reads before the engine loads", async () => {
+		const recovery = heldRecovery();
+		recovery.release();
+		const { module, bundle } = await domain(recovery, true);
+		const contract = bundle.contract;
+		try {
+			await bundle.extension.start();
+			strictEqual(contract.publishesProgress, true);
+			strictEqual(contract.drainAllowanceMs?.(), dispatchDrainAllowanceMs());
+			await contract.awaitStartupRecovery?.();
+			contract.warmRouteHistory?.();
+			const economics = contract.budgetEconomics?.();
+			throws(
+				() => contract.ownsProgressBus?.(undefined),
+				(error: unknown) => error instanceof DispatchEngineUnavailableError && error.code === "dispatch_engine_loading",
+			);
+			// The refused read starts the load; the asynchronous member waits for it.
+			await module.loadEngine();
+			ok((await economics) !== undefined);
+			strictEqual(typeof contract.ownsProgressBus?.(undefined), "boolean");
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	for (const deferEngine of [false, true]) {
+		it(`recovers once with ${deferEngine ? "a deferred" : "an eager"} engine`, async () => {
+			const { ledger, row } = abandonedRow(scratch.dir);
+			await ledger.persist();
+			const recovery = heldRecovery();
+			const { module, bundle, spawned } = await domain(recovery, deferEngine);
+			try {
+				await bundle.extension.start();
+				const recovered = bundle.contract.awaitStartupRecovery?.();
+				strictEqual(recovery.starts, 1);
+				recovery.release();
+				await recovered;
+				await module.loadEngine();
+				const handle = await bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir });
+				await handle.finalPromise;
+				strictEqual(spawned(), 1);
+				strictEqual(recovery.starts, 1);
+				strictEqual(openRunRegistry({ maxRuns: 10 }).get(row.id)?.status, "dead");
+			} finally {
+				await bundle.extension.stop?.();
+			}
+		});
+	}
+
+	it("stops before, during and after the load", async () => {
+		const before = await domain(heldRecovery(), true);
+		await before.bundle.extension.start();
+		await before.bundle.extension.stop?.();
+		await rejects(before.module.loadEngine(), /stopped before its engine loaded/);
+
+		const recovery = heldRecovery();
+		recovery.release();
+		const during = await domain(recovery, true);
+		await during.bundle.extension.start();
+		const loading = during.module.loadEngine();
+		await during.bundle.extension.stop?.();
+		await loading;
+
+		const after = await domain(heldRecovery(), true);
+		await after.bundle.extension.start();
+		await after.module.loadEngine();
+		await after.bundle.extension.stop?.();
+	});
+
+	it("drops queued warmRouteHistory when drain races an in-flight load", async (t) => {
+		const recovery = heldRecovery();
+		recovery.release();
+		let warmCalls = 0;
+		const { module, bundle } = await domain(recovery, true, undefined, {
+			routeObserver: {
+				...createRouteObserver({}),
+				warmHistory: async () => {
+					warmCalls += 1;
+				},
+			},
+		});
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		try {
+			await bundle.extension.start();
+			bundle.contract.warmRouteHistory?.();
+			const loading = module.loadEngine();
+			const draining = bundle.contract.drain();
+			await Promise.all([loading, draining]);
+			t.mock.timers.tick(ROUTE_HISTORY_WARM_DELAY_MS + 1);
+			strictEqual(warmCalls, 0);
+		} finally {
+			t.mock.timers.reset();
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("fails closed when the engine does not load", async () => {
+		const base = fleetParts(heldRecovery()).context;
+		let broken = false;
+		const context: DomainContext = {
+			bus: base.bus,
+			getContract(name) {
+				if (broken) throw new Error("engine fixture failure");
+				return base.getContract(name);
+			},
+		};
+		const { module, bundle } = await domain(heldRecovery(), true, context);
+		await bundle.extension.start();
+		broken = true;
+		try {
+			await rejects(module.loadEngine(), /engine fixture failure/);
+			throws(
+				() => bundle.contract.agentTraits?.("coder"),
+				(error: unknown) =>
+					error instanceof DispatchEngineUnavailableError &&
+					error.code === "dispatch_engine_failed" &&
+					error.message.includes("engine fixture failure"),
+			);
+			await rejects(bundle.contract.dispatch({ ...REQUEST, cwd: scratch.dir }), /engine fixture failure/);
+		} finally {
+			await bundle.extension.stop?.();
+		}
 	});
 });

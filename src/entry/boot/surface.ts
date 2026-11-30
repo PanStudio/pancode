@@ -142,6 +142,8 @@ export interface BootSurfaceInput {
 	initialNotices: string[];
 	interop: InteropContract | undefined;
 	jobHost: ReturnType<typeof createJobHost>;
+	/** Loads a deferred dispatch engine (BootOptions.acp.deferDispatchEngine); settles at once otherwise. */
+	loadDispatchEngine: () => Promise<void>;
 	mcpSubmit: McpSubmitReader | undefined;
 	memoryIntervention: MemoryInterventionRegistration;
 	memoryOwner: MemoryRuntime;

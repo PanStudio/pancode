@@ -20,7 +20,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import type { DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
+import type { DomainContext, DomainContractMap, DomainName } from "../../src/core/domain-loader.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { createDispatchBundle } from "../../src/domains/dispatch/extension.js";
 import { renderFleetInventory } from "../../src/domains/dispatch/fleet-inventory.js";
@@ -55,6 +55,11 @@ export function makeDispatchBundle(
 	ctx: Parameters<typeof createDispatchBundle>[0],
 	options: Parameters<typeof createDispatchBundle>[1] = {},
 ): ReturnType<typeof createDispatchBundle> {
+	return createDispatchBundle(dispatchTestContext(ctx), { collectReproducibility: fastReproducibility, ...options });
+}
+
+/** `ctx` with the production prompts contract, compiling worker customization against the isolated project root. */
+export function dispatchTestContext(ctx: DomainContext): DomainContext {
 	const bundle = createPromptsBundle(ctx, { fleetInventory: renderFleetInventory });
 	// start() loads the fragment table before it returns; it has no await.
 	void bundle.extension.start();
@@ -64,14 +69,13 @@ export function makeDispatchBundle(
 		// Preserve test isolation while using production compilation and provenance.
 		compileWorkerPrompt: (input) => production.compileWorkerPrompt({ ...input, cwd: customizationCwd(input.cwd) }),
 	};
-	const context = {
+	return {
 		bus: ctx.bus,
 		getContract<N extends DomainName>(name: N): DomainContractMap[N] | undefined {
 			if (name === "prompts") return prompts as DomainContractMap[N];
 			return ctx.getContract(name);
 		},
 	};
-	return createDispatchBundle(context, { collectReproducibility: fastReproducibility, ...options });
 }
 
 let isolated: IsolatedPancodeEnv | null = null;
