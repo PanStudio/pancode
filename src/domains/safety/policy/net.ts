@@ -99,61 +99,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 	} = deps;
 	// Resolve project lookup directories once at engine construction so per-call
 	// admission keeps zero extra filesystem walks (admission-fs-ops).
-	const projectDirs = projectLookupDirs(cwd);
-	const projectSettingsRoots = projectDirs.flatMap((root) => [
-		path.join(root, ".pancode", "settings.yaml"),
-		path.join(root, ".pancode", "settings.local.yaml"),
-	]);
-	const projectConfigRoots = projectDirs.flatMap((root) => [
-		path.join(root, ".pancode", "mcp.yaml"),
-		path.join(root, ".pancode", "hooks.yaml"),
-		path.join(root, ".pancode", "hooks.local.yaml"),
-	]);
-	const projectCatalogRoots = projectDirs.flatMap((root) => [
-		path.join(root, ".pancode", "verifiers.yaml"),
-		path.join(root, ".pancode", "playbooks", "commands.yaml"),
-	]);
-
-	const invalidProjectPolicyInput = (): DeferredAsk => {
-		const blockInput: DeferredAsk = {
-			ruleId: "project-policy-invalid",
-			reasonCode: "project-policy-invalid",
-			reasons: [`project safety policy is invalid and execution fails closed: ${projectPolicy.errors.join("; ")}`],
-			policySource: "project-policy-invalid",
-		};
-		if (projectPolicy.hash !== null) blockInput.policyHash = projectPolicy.hash;
-		if (projectPolicy.path !== null) blockInput.projectPolicyPath = projectPolicy.path;
-		return blockInput;
-	};
-
-	const confirmDecision = (base: DecisionBase, input: DeferredAsk, posture: string | undefined) =>
-		posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input);
-
-	const projectSettingsConfirmInput = (candidates: ReadonlyArray<MutationCandidate>): DeferredAsk | null => {
-		const settings = candidatesReachAny(projectSettingsRoots, candidates);
-		if (!settings && !candidatesReachAny(projectConfigRoots, candidates)) return null;
-		return {
-			ruleId: PROJECT_SETTINGS_CONFIRM_RULE_ID,
-			reasonCode: PROJECT_SETTINGS_CONFIRM_RULE_ID,
-			reasons: [
-				settings
-					? `Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`
-					: "Project PanCode configuration under .pancode/ (mcp.yaml, hooks.yaml) is operator-owned; changing it requires operator approval.",
-			],
-			policySource: "builtin-classifier",
-		};
-	};
-
-	const hubConfirmInput = (posture: string | undefined): DeferredAsk => ({
-		ruleId: HUB_CONFIRM_RULE_ID,
-		reasonCode: HUB_CONFIRM_RULE_ID,
-		reasons: [
-			posture === CONFIRMED_POSTURE
-				? "Hub change confirmed by operator"
-				: "Hub changes require one-shot operator confirmation",
-		],
-		policySource: "builtin-classifier",
-	});
+	const projectRoots = projectLookupRoots(cwd);
 
 	/**
 	 * The net for one call. `resort` is the operator's own default (Phase 2c):
@@ -329,7 +275,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 					);
 
 		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {
-			return gateDecision("block", base, invalidProjectPolicyInput());
+			return gateDecision("block", base, invalidProjectPolicyInput(projectPolicy));
 		}
 
 		// Editing active instructions is an operator privilege at every autonomy
@@ -390,7 +336,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// are operator-owned. Checked ahead of outside-file-replacement so edits
 		// from a subdirectory targeting the repository root's `.pancode/` always
 		// ask under project-settings-confirm across every autonomy mode.
-		const projectMutation = projectSettingsConfirmInput(candidates);
+		const projectMutation = projectSettingsConfirmInput(projectRoots, candidates);
 		if (projectMutation !== null) return settle(confirmDecision(base, projectMutation, posture));
 		const outsideReplacement = outsideExistingTypedMutationTarget(call, cwd, classification, posture);
 		if (outsideReplacement !== null) {
@@ -579,13 +525,96 @@ export function createEngineNet(deps: EngineNetDeps) {
 		return settle(allowDecision(base, allowInput));
 	};
 
-	/**
-	 * Yolo-held rails rechecked when `evaluateCall` returned a non-held block or
-	 * ask (such as damage-control, `dist/` read-only, or `startup-path-confirm`),
-	 * so chaining a non-held hit ahead of a settings, hub, resource, or catalog
-	 * mutation cannot slip through unconfined yolo.
-	 */
-	const yoloHeldDecision = (
+	return {
+		evaluateCall,
+		yoloHeldDecision: createYoloHeldDecision(projectPolicy, projectRoots, ownedResourceBlock),
+	};
+}
+
+interface ProjectLookupRoots {
+	settings: string[];
+	config: string[];
+	catalog: string[];
+}
+
+function projectLookupRoots(cwd: string): ProjectLookupRoots {
+	const dirs = projectLookupDirs(cwd);
+	return {
+		settings: dirs.flatMap((root) => [
+			path.join(root, ".pancode", "settings.yaml"),
+			path.join(root, ".pancode", "settings.local.yaml"),
+		]),
+		config: dirs.flatMap((root) => [
+			path.join(root, ".pancode", "mcp.yaml"),
+			path.join(root, ".pancode", "hooks.yaml"),
+			path.join(root, ".pancode", "hooks.local.yaml"),
+		]),
+		catalog: dirs.flatMap((root) => [
+			path.join(root, ".pancode", "verifiers.yaml"),
+			path.join(root, ".pancode", "playbooks", "commands.yaml"),
+		]),
+	};
+}
+
+function invalidProjectPolicyInput(projectPolicy: LoadedProjectSafetyPolicy): DeferredAsk {
+	const blockInput: DeferredAsk = {
+		ruleId: "project-policy-invalid",
+		reasonCode: "project-policy-invalid",
+		reasons: [`project safety policy is invalid and execution fails closed: ${projectPolicy.errors.join("; ")}`],
+		policySource: "project-policy-invalid",
+	};
+	if (projectPolicy.hash !== null) blockInput.policyHash = projectPolicy.hash;
+	if (projectPolicy.path !== null) blockInput.projectPolicyPath = projectPolicy.path;
+	return blockInput;
+}
+
+function confirmDecision(base: DecisionBase, input: DeferredAsk, posture: string | undefined): SafetyPolicyDecision {
+	return posture === CONFIRMED_POSTURE ? allowDecision(base, input) : gateDecision("ask", base, input);
+}
+
+function projectSettingsConfirmInput(
+	roots: ProjectLookupRoots,
+	candidates: ReadonlyArray<MutationCandidate>,
+): DeferredAsk | null {
+	const settings = candidatesReachAny(roots.settings, candidates);
+	if (!settings && !candidatesReachAny(roots.config, candidates)) return null;
+	return {
+		ruleId: PROJECT_SETTINGS_CONFIRM_RULE_ID,
+		reasonCode: PROJECT_SETTINGS_CONFIRM_RULE_ID,
+		reasons: [
+			settings
+				? `Project settings under .pancode/ hold persistent fleet routing and are operator-owned; changing them requires operator approval. ${ROUTING_PIN_HINT}`
+				: "Project PanCode configuration under .pancode/ (mcp.yaml, hooks.yaml) is operator-owned; changing it requires operator approval.",
+		],
+		policySource: "builtin-classifier",
+	};
+}
+
+function hubConfirmInput(posture: string | undefined): DeferredAsk {
+	return {
+		ruleId: HUB_CONFIRM_RULE_ID,
+		reasonCode: HUB_CONFIRM_RULE_ID,
+		reasons: [
+			posture === CONFIRMED_POSTURE
+				? "Hub change confirmed by operator"
+				: "Hub changes require one-shot operator confirmation",
+		],
+		policySource: "builtin-classifier",
+	};
+}
+
+/**
+ * Yolo-held rails rechecked when `evaluateCall` returned a non-held block or
+ * ask (such as damage-control, `dist/` read-only, or `startup-path-confirm`),
+ * so chaining a non-held hit ahead of a settings, hub, resource, or catalog
+ * mutation cannot slip through unconfined yolo.
+ */
+function createYoloHeldDecision(
+	projectPolicy: LoadedProjectSafetyPolicy,
+	projectRoots: ProjectLookupRoots,
+	ownedResourceBlock: ReturnType<typeof createEngineAuthority>["ownedResourceBlock"],
+) {
+	return (
 		call: ClassifierCall,
 		callCwd: string,
 		command: string | null,
@@ -595,14 +624,14 @@ export function createEngineNet(deps: EngineNetDeps) {
 		operatorBlock: () => DeferredAsk | null,
 	): SafetyPolicyDecision | null => {
 		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {
-			return gateDecision("block", base, invalidProjectPolicyInput());
+			return gateDecision("block", base, invalidProjectPolicyInput(projectPolicy));
 		}
 		const walkMemo = createPathWalkMemo();
 		const targets = pathPolicyTargets(command === null ? call : { tool: ToolNames.Bash, args: { command } }, callCwd);
 		const candidates = mutationCandidates(targets, callCwd, command, walkMemo);
 		const owned = ownedResourceBlock(command, candidates, walkMemo);
 		if (owned !== null) return gateDecision("block", base, { ruleId: owned.reasonCode, ...owned });
-		if (candidatesReachAny(projectCatalogRoots, candidates)) {
+		if (candidatesReachAny(projectRoots.catalog, candidates)) {
 			if (normal.kind === "block" && normal.reasonCode === "path-policy:readOnlyPaths") return normal;
 			return gateDecision("block", base, {
 				ruleId: "path-policy:readOnlyPaths",
@@ -613,15 +642,13 @@ export function createEngineNet(deps: EngineNetDeps) {
 		}
 		const operator = operatorBlock();
 		if (operator !== null) return gateDecision("block", base, operator);
-		const projectMutation = projectSettingsConfirmInput(candidates);
+		const projectMutation = projectSettingsConfirmInput(projectRoots, candidates);
 		if (projectMutation !== null) return confirmDecision(base, projectMutation, posture);
 		if (command !== null && invokesPancodeSkillMutation(command)) {
 			return confirmDecision(base, hubConfirmInput(posture), posture);
 		}
 		return null;
 	};
-
-	return { evaluateCall, yoloHeldDecision };
 }
 
 /** Rule id of an execute-class MCP tool call, whose admission the autonomy level decides. */
