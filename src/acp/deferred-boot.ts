@@ -6,7 +6,7 @@ import { incompleteInstallationAcpAdvice } from "../core/incomplete-installation
 import { isRecord } from "../core/type-guards.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import type { AcpHandshake } from "./server-options.js";
-import type { AcpBootablePeerTransport, AcpRequestGate } from "./transport.js";
+import type { AcpBootablePeerTransport } from "./transport.js";
 import { ACP_CONTEXT_META_KEY, ACP_SESSION_CANCEL_METHOD } from "./types.js";
 
 interface DeferredAcpOptions {
@@ -110,20 +110,23 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 	transport.onClose(cancelEngineStart);
 	// Every held request races each pending stage against the same kind of promise, so they resume in arrival order.
 	// A prompt registers in heldPrompts before awaiting ready so a pipelined session/cancel is never dropped during boot.
-	const holdRequest = async (
-		waitReady: boolean,
-		method: string,
-		params: unknown,
-	): Promise<{ result: unknown } | undefined> => {
+	const waitStage = async (
+		pending: Promise<void>,
+		cancelled?: Promise<"cancelled">,
+	): Promise<"cancelled" | undefined> => {
+		const stage = await Promise.race(cancelled ? [pending, cancelled, closed] : [pending, closed]);
+		if (stage === "cancelled") return "cancelled";
+		if (stage === "closed" || transport.closed) throw closedTransportError();
+		return undefined;
+	};
+	const holdRequest = async (method: string, params: unknown): Promise<{ result: unknown } | undefined> => {
 		if (transport.closed) throw closedTransportError();
 		if (method === ACP_SESSION_CANCEL_METHOD) cancelHeldPrompts(params);
 		const sessionId =
 			method === "session/prompt" && isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
 		if (sessionId === null) {
-			if (waitReady && (await Promise.race([ready, closed])) === "closed") throw closedTransportError();
-			if (transport.closed) throw closedTransportError();
-			if (engine !== null && (await Promise.race([engine, closed])) === "closed") throw closedTransportError();
-			if (transport.closed) throw closedTransportError();
+			if (!bootReady) await waitStage(ready);
+			if (engine !== null) await waitStage(engine);
 			return undefined;
 		}
 		let cancel = (): void => {};
@@ -134,23 +137,18 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		held.add(cancel);
 		heldPrompts.set(sessionId, held);
 		try {
-			if (waitReady) {
-				const stage = await Promise.race([ready, cancelled, closed]);
-				if (stage === "cancelled") return { result: { stopReason: "cancelled" } };
-				if (stage === "closed" || transport.closed) throw closedTransportError();
+			if (!bootReady && (await waitStage(ready, cancelled)) === "cancelled") {
+				return { result: { stopReason: "cancelled" } };
 			}
-			if (engine === null) return undefined;
-			const stage = await Promise.race([engine, cancelled, closed]);
-			if (stage === "cancelled") return { result: { stopReason: "cancelled" } };
-			if (stage === "closed" || transport.closed) throw closedTransportError();
+			if (engine !== null && (await waitStage(engine, cancelled)) === "cancelled") {
+				return { result: { stopReason: "cancelled" } };
+			}
 			return undefined;
 		} finally {
 			held.delete(cancel);
 			if (held.size === 0 && heldPrompts.get(sessionId) === held) heldPrompts.delete(sessionId);
 		}
 	};
-	const bootGate: AcpRequestGate = (method, params) => holdRequest(true, method, params);
-	const loadedGate: AcpRequestGate = (method, params) => holdRequest(false, method, params);
 	transport.setRequestGuard((method, params) => {
 		if (boundRoot === null) return;
 		if (!["session/new", "session/load", "session/resume", "session/list"].includes(method)) return;
@@ -169,7 +167,7 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 		if (bootStarted) return;
 		bootStarted = true;
 		boundRoot = root;
-		transport.setRequestGate(bootGate);
+		transport.setRequestGate(holdRequest);
 		try {
 			process.chdir(root);
 		} catch {
@@ -218,7 +216,6 @@ export async function serveDeferredAcp(options: DeferredAcpOptions): Promise<num
 							settleEngine = null;
 						}, failEngine);
 					};
-					transport.setRequestGate(loadedGate);
 				}
 				readyResolve?.();
 			})
