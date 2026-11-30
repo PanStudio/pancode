@@ -34,6 +34,12 @@ import { setupLink, useSetupStatus } from "./connection-onboarding.js";
 
 const TASK_STARTERS = [
 	{
+		icon: "play",
+		title: "Take a 2-minute tour with Panos",
+		detail: "Try inspection, workers, /view, /rewind and settings live",
+		prompt: "Take a 2-minute tour with Panos in this workspace.",
+	},
+	{
 		icon: "compose",
 		title: "Build something",
 		detail: "Make a tool, workflow or experiment",

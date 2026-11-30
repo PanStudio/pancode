@@ -1222,6 +1222,9 @@ test("first boot stacks PAN over CODE beside the facts at every tier, with no se
 			);
 			ok(!lines.join("\n").includes(">_C"));
 			ok(!lines.some((line) => line.includes("…") && line.indexOf("…") < 40));
+			if (width >= 100) {
+				ok(lines.join("\n").includes("Take a 2-minute tour with Panos"), lines.join("\n"));
+			}
 		}
 	}
 });

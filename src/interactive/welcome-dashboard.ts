@@ -41,7 +41,10 @@ function richWelcomeEnabled(demo: boolean | undefined): boolean {
 
 const PRODUCT_TAGLINE = "Systems software for coding agents";
 
+const TOUR_STARTER_TAGLINE = 'Try: "Take a 2-minute tour with Panos"';
+
 const WELCOME_TAGLINES = [
+	TOUR_STARTER_TAGLINE,
 	"Ask Panos how to use or extend PanCode.",
 	"Ask Panos to explain code before you change it.",
 	"/view shows every tool call and its full output.",
@@ -684,7 +687,7 @@ export function buildWelcomeDashboardLines(
 	width: number,
 	mode: WelcomeDashboardMode,
 	_getKeyLabel?: WelcomeDashboardDeps["getKeyLabel"],
-	tagline = SESSION_TAGLINE,
+	tagline?: string,
 	terminalRows?: number,
 ): string[] {
 	const version = versionLabel.replace(/ \(unreleased(?: · ([^)]+))?\)$/u, (_match, commit: string | undefined) =>
@@ -725,14 +728,17 @@ export function buildWelcomeDashboardLines(
 		Math.floor((terminalRows ?? 24) / 2),
 	);
 	const block = facts.map((row) => truncateToWidth(row, factWidth, GLYPH.ellipsis, false));
+	const effectiveTagline = tagline ?? (firstBoot ? TOUR_STARTER_TAGLINE : SESSION_TAGLINE);
 	const taglineIndent = policy.evidence && factWidth >= 26 ? " ".repeat(FACT_INDENT) : "";
 	const taglineRoom = Math.max(1, factWidth - taglineIndent.length);
 	const taglineRows =
-		!tagline || factWidth < 24
+		!effectiveTagline || factWidth < 24
 			? []
 			: factWidth < STACKED_FACT_WIDTH
-				? [`${taglineIndent}${truncateToWidth(theme.fg("annotation", tagline), taglineRoom, GLYPH.ellipsis, false)}`]
-				: wrapTextWithAnsi(theme.fg("annotation", tagline), taglineRoom).map((row) => `${taglineIndent}${row}`);
+				? [
+						`${taglineIndent}${truncateToWidth(theme.fg("annotation", effectiveTagline), taglineRoom, GLYPH.ellipsis, false)}`,
+					]
+				: wrapTextWithAnsi(theme.fg("annotation", effectiveTagline), taglineRoom).map((row) => `${taglineIndent}${row}`);
 	const besideArt = (lines: readonly string[], offset: number): string[] =>
 		Array.from({ length: Math.max(art.length, lines.length + offset) }, (_, index) => {
 			const fact = lines[index - offset] ?? "";
@@ -883,7 +889,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 			width,
 			mode,
 			this.deps.getKeyLabel,
-			SESSION_TAGLINE,
+			undefined,
 			terminalRows,
 		);
 		this.cachedRender = { width, signature, lines };
@@ -1123,7 +1129,7 @@ export function createBootWelcome(
 		render: (width) => {
 			const rows = process.stdout.rows;
 			if (cached?.width === width && cached.rows === rows && cached.epoch === skinEpoch()) return cached.lines;
-			const lines = buildWelcomeDashboardLines(stats, version, width, mode, getKeyLabel, SESSION_TAGLINE, rows);
+			const lines = buildWelcomeDashboardLines(stats, version, width, mode, getKeyLabel, undefined, rows);
 			cached = { width, rows, epoch: skinEpoch(), lines };
 			if (mode === "launchpad") noteLaunchpadPainted();
 			return lines;
