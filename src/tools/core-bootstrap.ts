@@ -84,6 +84,12 @@ export interface CoreToolBootstrapDeps {
 	 */
 	readRecall?: ReadRecallPort;
 	askUser?: AskUserHandler;
+	/**
+	 * Whether an operator is attached who can answer approval cards. Defaults to
+	 * `deps.askUser !== undefined`, and is explicitly `false` for headless runs
+	 * even when `--answers` provides scripted `askUser` responses.
+	 */
+	interactive?: boolean;
 	getAutonomy?: () => AutonomyLevel;
 	taskBoard?: TaskBoardStore;
 	/** The session decision board the `decide` tool appends to; absent in worker registries, where the tool refuses. */
@@ -275,11 +281,12 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		},
 	};
 	const getCwd = () => deps.session?.current()?.cwd ?? process.cwd();
+	const interactive = deps.interactive ?? deps.askUser !== undefined;
 	const mcpSkills = deps.mcpCapabilities
 		? {
 				source: deps.mcpCapabilities,
-				// The approval card needs an operator who answers, as ask_user does.
-				interactive: deps.askUser !== undefined,
+				// The approval card needs an operator who answers, never a headless answers file.
+				interactive,
 				...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
 				...(deps.getSkillLoaderOptions ? { attested: () => deps.getSkillLoaderOptions?.().mcp?.attested } : {}),
 			}
@@ -317,16 +324,16 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		});
 		registry.register({
 			...builtin(
-				createConfigurePancodeTool({ interactive: true, ...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}) }),
+				createConfigurePancodeTool({ interactive, ...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}) }),
 				{
 					path: "src/tools/configure-pancode.ts",
 					scope: "core",
 				},
 			),
 		});
-		// Offered only in PanCode's own source tree when this session runs from its build.
+		// Offered only in PanCode's own source tree when an operator is attached and this session runs from its build.
 		const cwd = deps.session?.current()?.cwd ?? process.cwd();
-		if (restartSessionWorkspaceRefusal(cwd) === null) {
+		if (interactive && restartSessionWorkspaceRefusal(cwd) === null) {
 			registry.register({
 				...builtin(
 					createRestartSessionTool({

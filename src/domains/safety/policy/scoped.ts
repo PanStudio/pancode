@@ -47,10 +47,11 @@ export interface EngineScopedDeps {
 	floorBlock: ReturnType<typeof createEngineFloor>["floorBlock"];
 	operatorRuleBlock: ReturnType<typeof createEngineAuthority>["operatorRuleBlock"];
 	evaluateCall: ReturnType<typeof createEngineNet>["evaluateCall"];
+	yoloHeldDecision: ReturnType<typeof createEngineNet>["yoloHeldDecision"];
 }
 
 export function createEngineScoped(deps: EngineScopedDeps) {
-	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall } = deps;
+	const { cwd, startupPathHit, settingsHomes, floorBlock, operatorRuleBlock, evaluateCall, yoloHeldDecision } = deps;
 
 	/** The command a call runs and the directory it runs from, as the floor and the net judge them. */
 	const commandUnderJudgment = (call: ClassifierCall): { callCwd: string; judgedCommand: string | null } => {
@@ -126,13 +127,16 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		}
 		const normal = evaluateCall(rawCall, posture, undefined, homes);
 		if (normal.kind === "allow" || holdsAtYolo(normal)) return normal;
-		const operator = operatorRuleBlock(call, callCwd, judgedCommand);
-		if (operator !== null)
-			return gateDecision(
-				"block",
-				{ ...base, classification: normal.classification, actionClass: normal.actionClass },
-				operator,
-			);
+		const heldDecision = yoloHeldDecision(
+			call,
+			callCwd,
+			judgedCommand,
+			{ ...base, classification: normal.classification, actionClass: normal.actionClass },
+			normal,
+			posture,
+			() => operatorRuleBlock(call, callCwd, judgedCommand),
+		);
+		if (heldDecision !== null) return heldDecision;
 		const { rejection: _rejection, match: _match, ...rest } = normal;
 		return {
 			...rest,

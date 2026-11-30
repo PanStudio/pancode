@@ -22,6 +22,7 @@ import { commandArg, hasShellOperators, isUnderOrSame } from "./policy-call-args
 import type { DeferredAsk, OperatorYoloScope, SafetyPolicySource, SourcedRule } from "./policy-engine.js";
 import { runsScriptFile } from "./policy-floor-scripts.js";
 import type { LoadedProjectSafetyPolicy, ProjectCommandPolicy } from "./project-policy.js";
+import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID } from "./routing-settings.js";
 
 /** Commands that print names and metadata, never contents. */
 export const NAME_LISTERS: ReadonlySet<string> = new Set(["ls", "stat", "du", "test", "["]);
@@ -59,8 +60,8 @@ export const SCRATCH_DISPOSABLE_REASON =
 
 /** Asks only the operator answers; a deferred former block joins their reasons instead of replacing them. */
 export const OPERATOR_ONLY_ASKS: ReadonlySet<string> = new Set([
-	"project-settings-confirm",
-	"hub-confirm",
+	PROJECT_SETTINGS_CONFIRM_RULE_ID,
+	HUB_CONFIRM_RULE_ID,
 	STARTUP_PATH_RULE_ID,
 ]);
 

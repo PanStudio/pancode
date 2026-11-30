@@ -46,6 +46,20 @@ export function askUserWindowMs(
 }
 
 /**
+ * How long a permission card waits for the operator before PanCode denies the
+ * call. Settings-change cards and any card at yolo never wait forever: a 0
+ * window reads as the shipped default floor so an absent operator is always
+ * auto-denied in both default and yolo. Once a window lapsed with no operator
+ * presence since, later cards wait at most {@link AWAY_ASK_WINDOW_MS}.
+ */
+export function permissionCardWindowMs(
+	timeoutMs: number | undefined,
+	context: { yolo: boolean; away: boolean; settingsChange?: boolean },
+): number {
+	return askUserWindowMs(timeoutMs, { yolo: context.yolo || context.settingsChange === true, away: context.away });
+}
+
+/**
  * What the model reads for a parked call the operator did not answer. It goes
  * back to the model as an ordinary denial, so the turn continues: unlike the
  * operator's Stop it ends nothing, and unlike an operator's Deny there is nobody

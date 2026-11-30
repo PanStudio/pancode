@@ -101,9 +101,12 @@ export function createEnginePathPolicies(
 	const operatorPolicy = (): CompiledPathPolicy => {
 		if (operatorPathPolicy !== null) return operatorPathPolicy;
 		const own = projectPolicy.pathPolicy;
-		const authored = [own.zeroAccessPaths, own.readOnlyPaths, own.noWritePaths, own.noDeletePaths].some(
-			(entries) => (entries?.length ?? 0) > 0,
-		);
+		const authored =
+			[own.zeroAccessPaths, own.readOnlyPaths, own.noWritePaths, own.noDeletePaths].some(
+				(entries) => (entries?.length ?? 0) > 0,
+			) ||
+			projectPolicy.commands.length > 0 ||
+			projectPolicy.informationFlow.sources.length > 0;
 		operatorPathPolicy = compilePathPolicy(
 			authored && projectPolicy.path !== null ? mergePathPolicyInputs(own, { readOnlyPaths: [projectPolicy.path] }) : own,
 			projectPolicyRoot,

@@ -40,6 +40,26 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode reset --settings --force",
 		"pancode config set nope.key 1",
 		"pancode config --scope project unset safety.scratchRoots",
+		"pancode interop adopt claude-code -y",
+		"pancode interop adopt claude-code --yes",
+		"pancode interop adopt claude-code --kind mcp -y",
+		"pancode --skill ./draft interop adopt claude-code -y",
+		"pancode --skill ./draft configure --id gw --runtime openai",
+		"pancode fleet nodes add gpu --host gpu.local",
+		"pancode fleet nodes remove gpu",
+		"pancode fleet nodes setup gpu --host gpu.local --yes",
+		"pancode fleet nodes test gpu --record",
+		"pancode verifiers add --id x --description y --command '[\"sh\"]' --yes",
+		"pancode verifiers --id x --description y --command '[\"sh\"]' add --yes",
+		"pancode systemone --scope project use jev",
+		"pancode systemone --scope project off",
+		"pancode doctor --fix",
+		"pancode doctor --fix -y",
+		"pancode semantic qualify",
+		"pancode semantic inbox add ./docs --id docs",
+		"pancode semantic inbox remove docs",
+		"pancode programs install browser",
+		"pancode upgrade",
 		// FX-9: a body a shell reads, here or on a remote host, is still a launch.
 		"ssh node <<'EOF'\npancode configure --id x\nEOF",
 	];
@@ -55,6 +75,19 @@ test("PanCode's settings, credential and trust CLI is recognized however it is l
 		"pancode auth status litellm",
 		"pancode config inspect --json",
 		"pancode config get nope.key",
+		"pancode interop inspect claude-code",
+		"pancode interop adopt claude-code",
+		"pancode interop adopt claude-code -y --dry-run",
+		"pancode interop adopt claude-code --yes --dry-run",
+		"pancode fleet nodes list --json",
+		"pancode fleet nodes test gpu",
+		"pancode verifiers discover --json",
+		"pancode verifiers add --id x --description y --command '[\"sh\"]'",
+		"pancode doctor --json",
+		"pancode semantic status",
+		"pancode semantic inbox list",
+		"pancode programs list --json",
+		"pancode upgrade --dry-run",
 		"pancode reset --all --dry-run",
 		"./configure --prefix=/usr && make",
 		"git config user.name x",
@@ -73,16 +106,20 @@ test("a settings CLI call is blocked at default, unsandboxed or not, and on the 
 	t.after(() => home.restore());
 	const cwd = realpathSync(mkdtempSync(join(tmpdir(), "pancode-settings-authority-ws-")));
 	const engine = createSafetyPolicyEngine({ cwd, projectPolicy: loadProjectSafetyPolicy(cwd) });
-	const command =
-		"pancode configure --id litellm --runtime litellm --url http://192.0.2.1:4000 --model m --api-key-env LITELLM_API_KEY --set-fleet-default 2>&1";
-	for (const unsandboxed of [false, true]) {
-		const call = { tool: ToolNames.Bash, args: { command, ...(unsandboxed ? { unsandboxed: true } : {}) } };
-		const atDefault = engine.evaluate(call, "default", OPERATOR_DEFAULT);
-		strictEqual(atDefault.kind, "block", `default unsandboxed=${unsandboxed}`);
-		strictEqual(atDefault.reasonCode, "yolo-floor:settings-authority");
-		const atYolo = engine.evaluate(call, "yolo", OPERATOR_YOLO);
-		strictEqual(atYolo.kind, "block", `yolo unsandboxed=${unsandboxed}`);
-		strictEqual(atYolo.reasonCode, "yolo-floor:settings-authority");
+	for (const command of [
+		"pancode configure --id litellm --runtime litellm --url http://192.0.2.1:4000 --model m --api-key-env LITELLM_API_KEY --set-fleet-default 2>&1",
+		"pancode interop adopt claude-code -y",
+		"pancode interop adopt claude-code --yes",
+	]) {
+		for (const unsandboxed of [false, true]) {
+			const call = { tool: ToolNames.Bash, args: { command, ...(unsandboxed ? { unsandboxed: true } : {}) } };
+			const atDefault = engine.evaluate(call, "default", OPERATOR_DEFAULT);
+			strictEqual(atDefault.kind, "block", `default unsandboxed=${unsandboxed} ${command}`);
+			strictEqual(atDefault.reasonCode, "yolo-floor:settings-authority", command);
+			const atYolo = engine.evaluate(call, "yolo", OPERATOR_YOLO);
+			strictEqual(atYolo.kind, "block", `yolo unsandboxed=${unsandboxed} ${command}`);
+			strictEqual(atYolo.reasonCode, "yolo-floor:settings-authority", command);
+		}
 	}
 	const read = engine.evaluate(
 		{ tool: ToolNames.Bash, args: { command: "pancode connections --json" } },
@@ -177,6 +214,14 @@ test("a settings CLI call relocated to a literal scratch home is path-policy wor
 		// Nothing else on the line may run first: a link made there would move the home after it was judged.
 		`ln -s ${home.dir}/config ${cwd}/scratch-home/config && ${dirs(`${cwd}/scratch-home`)} ${configure}`,
 		`true; ${dirs(`${cwd}/scratch-home`)} ${configure}`,
+		// Relocating the user home does not isolate project-scoped writes into the workspace's .pancode/.
+		`${dirs(`${cwd}/scratch-home`)} pancode config --scope project set chat.model m`,
+		`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --project -y`,
+		`${dirs(`${cwd}/scratch-home`)} pancode interop adopt claude-code --user -y`,
+		`${dirs(`${cwd}/scratch-home`)} pancode mcp remove proj-srv`,
+		`${dirs(`${cwd}/scratch-home`)} pancode systemone --scope project use jev`,
+		`${dirs(`${cwd}/scratch-home`)} pancode verifiers add --id x --description y --command '["sh"]' --yes`,
+		`${dirs(`${cwd}/scratch-home`)} pancode doctor --fix`,
 	];
 	for (const command of refused)
 		for (const decision of judge(command)) strictEqual(decision.reasonCode, "yolo-floor:settings-authority", command);

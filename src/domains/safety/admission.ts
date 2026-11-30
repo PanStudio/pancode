@@ -30,6 +30,7 @@ import {
 	runsGitHooksOutsideSandbox,
 } from "./hook-drift.js";
 import type { OperatorDefaultScope, OperatorYoloScope } from "./policy-engine.js";
+import { isSettingsConfirmationRule } from "./routing-settings.js";
 import type { WorkerGitAllowance } from "./worker-permit.js";
 
 /**
@@ -476,7 +477,13 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 		const reason = "call has no policy-evaluable effects";
 		return deny("no_effects", reason, syntheticBlock(reason));
 	}
-	const netAsk = capabilityDecision?.kind === "ask" ? capabilityDecision : effectDecisions.find((d) => d.kind === "ask");
+	const allDecisions = [capabilityDecision, ...effectDecisions];
+	const settingsAsk = allDecisions.find(
+		(candidate): candidate is Extract<SafetyDecision, { kind: "ask" }> =>
+			candidate?.kind === "ask" &&
+			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
+	);
+	const netAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
 	const decision = netAsk ?? primary;
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
 	const actionClass = decision.classification.actionClass;
@@ -513,13 +520,12 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			skillViolation: surfaceViolation,
 		});
 	}
-	// Dispatched workers never modify protected editor, agent, git or shell
-	// startup paths, even under escalate or yolo permits; the main session asks
+	const settingsConfirmation = settingsAsk !== undefined || isSettingsConfirmationRule(input.confirmationRuleId);
+	// Dispatched workers never modify protected startup paths or PanCode settings
+	// and configuration, even under escalate or yolo permits; the main session asks
 	// the operator directly on an approval card.
 	if (principal === "worker") {
-		const startupDecision = [capabilityDecision, ...effectDecisions].find(
-			(candidate) => candidate?.policy?.ruleId === STARTUP_PATH_RULE_ID,
-		);
+		const startupDecision = allDecisions.find((candidate) => candidate?.policy?.ruleId === STARTUP_PATH_RULE_ID);
 		if (startupDecision !== undefined) {
 			const reason =
 				startupDecision.kind === "ask"
@@ -531,12 +537,29 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 					: { ...startupDecision, kind: "block", rejection: { short: reason, detail: reason, hints: [] } };
 			return deny("safety_net", reason, blocked);
 		}
+		if (settingsConfirmation) {
+			const reason =
+				settingsAsk?.rejection.short ?? `${call.tool} blocked: workers cannot change PanCode settings or configuration`;
+			const blocked: SafetyDecision =
+				settingsAsk !== undefined
+					? { ...settingsAsk, kind: "block" }
+					: {
+							kind: "block",
+							classification: decision.classification,
+							rejection: { short: reason, detail: reason, hints: [] },
+							...(decision.policy !== undefined ? { policy: { ...decision.policy, kind: "block" } } : {}),
+						};
+			return deny("safety_net", reason, blocked);
+		}
 	}
 
 	// Under true yolo the net already held only the floor, operator-authored
 	// rules and the run's ceilings, and the hard limits above held the rest, so
-	// no confirmation rail, Git allowance or autonomy mapping asks (#407).
-	if (operatorYolo !== undefined) return { kind: "allow", decision: primary, authorized: false };
+	// no ordinary confirmation rail, Git allowance or autonomy mapping asks (#407).
+	// Operator-only settings confirmations still reach Step 3 and ask the operator.
+	if (operatorYolo !== undefined && !settingsConfirmation) {
+		return { kind: "allow", decision: primary, authorized: false };
+	}
 
 	// A git hook added or changed since the operator's baseline runs outside
 	// the sandbox on this call, however it was planted, so only the operator

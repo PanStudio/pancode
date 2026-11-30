@@ -8,7 +8,7 @@ import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { MCP_SKILL_APPROVAL_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { redactSecretString, redactToolArgs } from "../../lib/secrets/redaction.js";
 import type { ClassifierCall } from "./action-classifier.js";
@@ -27,7 +27,7 @@ import type { SafetyDecision } from "./contract.js";
 import type { SafetyJudgementInput } from "./decision-events.js";
 import { GIT_HOOKS_CHANGED_RULE_ID } from "./hook-drift.js";
 import { TOOL_CALL_RUNGS } from "./reach-ladder.js";
-import { PANCODE_SETTINGS_RULE_ID } from "./routing-settings.js";
+import { SETTINGS_CONFIRMATION_RULE_IDS } from "./routing-settings.js";
 import {
 	type AskedApproval,
 	askApproves,
@@ -93,13 +93,9 @@ const REASON_MAX_CHARS = 300;
  */
 const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	SESSION_CODE_CONSENT_RULE_ID,
-	"project-settings-confirm",
-	"fleet-routing-settings",
-	PANCODE_SETTINGS_RULE_ID,
-	"hub-confirm",
+	...SETTINGS_CONFIRMATION_RULE_IDS,
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
-	MCP_SKILL_APPROVAL_RULE_ID,
 	STARTUP_PATH_RULE_ID,
 ]);
 

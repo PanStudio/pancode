@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import path from "node:path";
-import { createPathWalkMemo } from "../../../core/path-canonical.js";
+import { canonicalizeExistingPath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -19,7 +19,7 @@ import {
 	SETTINGS_AUTHORITY_RULE_ID,
 } from "../settings-authority.js";
 import type { activePancodeSkillRoots, mutationCandidates } from "../skill-authority.js";
-import { foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
+import { candidatesReachAny, foreignDevRootReason, skillMutationReason } from "../skill-authority.js";
 import { invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
 import { workspaceTrustDirectory } from "../workspace-trust.js";
 import type { EnginePathPolicies } from "./paths.js";
@@ -36,6 +36,32 @@ export function createEngineAuthority(
 	projectPolicy: LoadedProjectSafetyPolicy,
 	paths: EnginePathPolicies,
 ) {
+	// User mcp.yaml, hooks.yaml and PANCODE.md share the config root with settings.yaml;
+	// pre-computing their lexical and canonical paths once keeps per-call fs ops flat.
+	const configDir = pancodeConfigDir();
+	const userConfigFiles = [...new Set([configDir, canonicalizeExistingPath(configDir)])].flatMap((dir) => [
+		path.join(dir, "mcp.yaml"),
+		path.join(dir, "hooks.yaml"),
+		path.join(dir, "PANCODE.md"),
+	]);
+	const ownedResourceBlock = (
+		command: string | null,
+		candidates: ReturnType<typeof mutationCandidates>,
+		walkMemo: ReturnType<typeof createPathWalkMemo>,
+	): AuthorityBlock | null => {
+		const skillReason =
+			command !== null && invokesPancodeSkillMutation(command, true)
+				? "resource installation and lifecycle changes require the operator CLI or an explicit operator install choice; draft outside installed resource roots"
+				: skillMutationReason(skillRoots, candidates, walkMemo);
+		if (skillReason !== null) {
+			return { reasonCode: "skill-authority", reasons: [skillReason], policySource: "builtin-classifier" };
+		}
+		const devRootReason = foreignDevRootReason(candidates, walkMemo);
+		if (devRootReason !== null) {
+			return { reasonCode: "dev-root-owned", reasons: [devRootReason], policySource: "builtin-classifier" };
+		}
+		return null;
+	};
 	/**
 	 * The trust, settings, skill, dev-root, protected-path and zero-access rails,
 	 * in the order a top-level call meets them.
@@ -68,25 +94,19 @@ export function createEngineAuthority(
 				[path.join(pancodeConfigDir(), "settings.yaml"), workspaceTrustDirectory()],
 				candidates,
 				walkMemo,
-			) !== null
+			) !== null ||
+			candidatesReachAny(userConfigFiles, candidates)
 		) {
 			return {
 				reasonCode: "path-policy:readOnlyPaths",
-				reasons: ["PanCode settings and workspace trust records are operator-owned and cannot be mutated by tools"],
+				reasons: [
+					"PanCode settings, MCP, hooks and workspace trust records are operator-owned and cannot be mutated by tools",
+				],
 				policySource: "builtin-classifier",
 			};
 		}
-		const skillReason =
-			command !== null && invokesPancodeSkillMutation(command, true)
-				? "resource installation and lifecycle changes require the operator CLI or an explicit operator install choice; draft outside installed resource roots"
-				: skillMutationReason(skillRoots, candidates, walkMemo);
-		if (skillReason !== null) {
-			return { reasonCode: "skill-authority", reasons: [skillReason], policySource: "builtin-classifier" };
-		}
-		const devRootReason = foreignDevRootReason(candidates, walkMemo);
-		if (devRootReason !== null) {
-			return { reasonCode: "dev-root-owned", reasons: [devRootReason], policySource: "builtin-classifier" };
-		}
+		const ownedResource = ownedResourceBlock(command, candidates, walkMemo);
+		if (ownedResource !== null) return ownedResource;
 		// The path policy runs regardless of project policy validity. When
 		// `.pancode/safety.yaml` is invalid, the loader has already dropped every
 		// project-authored path entry and forced `disableDefaultPathPolicy`
@@ -176,5 +196,5 @@ export function createEngineAuthority(
 			...provenance,
 		};
 	};
-	return { authorityBlock, operatorRuleBlock };
+	return { authorityBlock, ownedResourceBlock, operatorRuleBlock };
 }

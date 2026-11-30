@@ -5,6 +5,7 @@ import type { ToolName } from "../../core/tool-names.js";
 import type { MiddlewareEffect } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { mainCallExposure } from "../../domains/safety/call-consequence.js";
+import { isSettingsConfirmationRule } from "../../domains/safety/routing-settings.js";
 import { OPERATOR_NAMED_RULE, SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { approvalConsequencesOf, disposeAdmissionArgs } from "./call-prep.js";
 import type { PermissionRequiredMeta, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
@@ -67,7 +68,17 @@ export function createRegistryAsk(reg: RegistryScope) {
 		const pendingJudgement = reg.judgeParkedCall(factCall, outcome, options);
 		const judged = pendingJudgement instanceof Promise ? await pendingJudgement : pendingJudgement;
 		const judgedSpec = tools.get(admissionCall.tool as ToolName);
-		const unattended = deps.principal !== "worker" && deps.unattendedAsks?.() === true;
+		// Operator-only settings confirmations always reach an attended operator as
+		// a card in contained yolo too; when no operator attends, they auto-deny.
+		const settingsConfirmation =
+			outcome.decision.kind === "ask" &&
+			isSettingsConfirmationRule(
+				outcome.decision.confirmationRuleId ?? outcome.decision.policy?.ruleId ?? outcome.decision.match?.ruleId,
+			);
+		const unattended =
+			deps.principal !== "worker" &&
+			deps.unattendedAsks?.() === true &&
+			!(settingsConfirmation && deps.operatorAttends?.() === true);
 		// Contained yolo cannot raise the card, so the scope goes to the next ask_user question about the escape.
 		if (unattended && offeredScope !== null) deps.escapeScopes?.offer(offeredScope);
 		const scopeHint = unattended && offeredScope !== null ? escapeScopeAskHint(offeredScope) : null;

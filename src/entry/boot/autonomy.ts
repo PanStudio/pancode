@@ -153,8 +153,10 @@ export function buildBootAutonomy(input: BootAutonomyInput) {
 	};
 	// Contained yolo (ob-yolo D1) admits, judges and permits workers exactly as
 	// default does; only where a call would wait for a person does it differ,
-	// which `unattendedAsks` tells the registry. Prompts, auto-continuation and
-	// the footer keep the operator's level.
+	// which `unattendedAsks` tells the registry. Operator-only settings
+	// confirmations still reach an attended operator card and auto-deny when
+	// nobody answers. Prompts, auto-continuation and the footer keep the
+	// operator's level.
 	const resolveSafetySettings = () => (cells.effectiveSettingsForDispatch?.() ?? config?.get() ?? readSettings()).safety;
 	const resolveAdmissionAutonomy = (): AutonomyLevel =>
 		admissionAutonomy(resolveEffectiveAutonomy(), effectiveYoloConfinement(resolveSafetySettings()));

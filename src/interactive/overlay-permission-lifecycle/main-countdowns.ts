@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { UNATTENDED_DECIDED_BY, unattendedPermissionReason } from "../../domains/safety/unattended.js";
+import { ToolNames } from "../../core/tool-names.js";
+import { isSettingsConfirmationRule } from "../../domains/safety/routing-settings.js";
+import {
+	permissionCardWindowMs,
+	UNATTENDED_DECIDED_BY,
+	unattendedPermissionReason,
+} from "../../domains/safety/unattended.js";
 import { resolvePermission } from "../../session-control/index.js";
 import type { PermissionRequiredMeta } from "../../tools/registry/contract.js";
 import type { PermissionCountdownReader } from "../permission-overlay.js";
@@ -23,11 +29,21 @@ export function createMainCountdowns(
 	const { deps, state, onScreenRequestId } = scope;
 	/** Unattended countdowns of parked main-agent calls, by approval request id. */
 	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown }>();
+	/** Set after a card lapses with no operator answer; cleared on operator presence or card answer. */
+	let away = false;
+	/** Request id whose on-screen timeout is closing the overlay, so drop() keeps the away latch set. */
+	let timedOutId: string | null = null;
+
+	const cancelEntry = (requestId: string): void => {
+		countdowns.get(requestId)?.countdown.cancel();
+		countdowns.delete(requestId);
+	};
 
 	const drop = (requestId: string | undefined): void => {
 		if (requestId === undefined) return;
-		countdowns.get(requestId)?.countdown.cancel();
-		countdowns.delete(requestId);
+		if (requestId === timedOutId) timedOutId = null;
+		else away = false;
+		cancelEntry(requestId);
 	};
 
 	const dropAll = (): void => {
@@ -73,9 +89,11 @@ export function createMainCountdowns(
 		const entry = countdowns.get(requestId);
 		countdowns.delete(requestId);
 		if (entry === undefined) return;
+		away = true;
 		if (onScreenRequestId() === requestId) {
 			// The close answers through onPermissionOverlayClosed, the same path
 			// an operator's key takes, so the next parked call is presented after.
+			timedOutId = requestId;
 			state.timedOut = entry;
 			deps.closeOverlay();
 			return;
@@ -88,10 +106,16 @@ export function createMainCountdowns(
 		// Requests settled without this lifecycle (an abort, a cancelled turn)
 		// leave their countdowns behind; the next park is the moment to drop them.
 		for (const known of [...countdowns.keys()]) {
-			if (deps.toolRegistry?.isParked(known) !== true) drop(known);
+			if (deps.toolRegistry?.isParked(known) !== true) cancelEntry(known);
 		}
 		if (countdowns.has(requestId)) return;
-		const windowMs = deps.getUnattendedWindowMs?.() ?? 0;
+		const axisRule = meta.axis.startsWith("net:") ? meta.axis.slice("net:".length) : undefined;
+		const settingsChange = isSettingsConfirmationRule(axisRule) || tool === ToolNames.ConfigurePancode;
+		const windowMs = permissionCardWindowMs(deps.getUnattendedWindowMs?.(), {
+			yolo: deps.getAutonomy() === "yolo",
+			away,
+			settingsChange,
+		});
 		if (!(windowMs > 0)) return;
 		const countdown = startUnattendedCountdown({
 			windowMs,
@@ -120,6 +144,7 @@ export function createMainCountdowns(
 		};
 
 	const notePresence = (): boolean => {
+		away = false;
 		const onScreen = onScreenRequestId();
 		let changed = false;
 		for (const [requestId, entry] of countdowns) {

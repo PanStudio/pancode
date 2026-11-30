@@ -52,43 +52,152 @@ function isLauncher(token: ShellToken): boolean {
 	return (token.substitutions ?? []).some((script) => /\bpancode\b/u.test(script));
 }
 
-function positional(args: ReadonlyArray<string>): string[] {
-	return args.filter((arg) => !arg.startsWith("-"));
+/** Root CLI options whose next argv token is their value, before subcommand dispatch (`src/cli/argv.ts`). */
+export const PANCODE_ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
+	"--api-key",
+	"--skill",
+	"--autonomy",
+	"--allow-tools",
+	"--delegate-tools",
+	"--deny-tools",
+	"--session-file",
+	"--max-context-tokens",
+	"--connection",
+	"--model",
+]);
+
+function stripLeadingGlobalFlags(args: ReadonlyArray<string>): ReadonlyArray<string> {
+	let index = 0;
+	while (index < args.length) {
+		const arg = args[index];
+		if (arg === undefined || !arg.startsWith("-")) break;
+		if (arg === "--") return args.slice(index + 1);
+		index += PANCODE_ROOT_VALUE_FLAGS.has(arg) ? 2 : 1;
+	}
+	return args.slice(index);
 }
 
-/** True when the words after the launcher change settings, credentials, trust or PanCode's own state. */
-function mutatesSettings(args: ReadonlyArray<string>): boolean {
-	if (args.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return true;
-	if (args.some((arg) => HELP.has(arg))) return false;
-	const words = positional(args);
-	const [command, sub, third] = words;
+function positional(args: ReadonlyArray<string>, valueFlags: ReadonlySet<string> = new Set()): string[] {
+	const words: string[] = [];
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueFlags.has(arg)) {
+			index += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) words.push(arg);
+	}
+	return words;
+}
+
+function targetsScope(args: ReadonlyArray<string>, scope: "project" | "user"): boolean {
+	const flag = `--${scope}`;
+	const inline = `--scope=${scope}`;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === flag || arg === inline) return true;
+		if (arg === "--scope" && args[index + 1] === scope) return true;
+	}
+	return false;
+}
+
+function hasConfirmFlag(args: ReadonlyArray<string>): boolean {
+	return args.includes("--yes") || args.includes("-y");
+}
+
+const CONFIG_VALUE_FLAGS = new Set(["--scope", "--hash"]);
+const SCOPE_VALUE_FLAGS = new Set(["--scope"]);
+const VERIFIERS_BOOLEAN_FLAGS = new Set(["--yes", "-y", "--json"]);
+
+/** First positional verb of `pancode verifiers`, skipping every `--flag value` option `verifiers.ts` accepts before it. */
+function verifiersVerb(args: ReadonlyArray<string>): string | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (VERIFIERS_BOOLEAN_FLAGS.has(arg)) continue;
+		if (arg.startsWith("--")) {
+			if (!arg.includes("=")) index += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) return arg;
+	}
+	return undefined;
+}
+
+/**
+ * Whether the words after the launcher change settings, credentials, trust or
+ * PanCode's own state, and whether that write targets the user home or the
+ * workspace `.pancode/` tree (which relocating `PANCODE_*` does not isolate).
+ */
+function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "project" {
+	if (args.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return "home";
+	if (args.some((arg) => HELP.has(arg))) return "none";
+	const subArgs = stripLeadingGlobalFlags(args);
+	const [command, sub, third] = positional(subArgs);
+	const scope = (): "home" | "project" => (targetsScope(subArgs, "project") ? "project" : "home");
+	const home = (mutates: boolean): "none" | "home" => (mutates ? "home" : "none");
 	switch (command) {
 		case "configure": {
 			// Bare `configure` is the setup wizard; only the listing forms read.
-			const rest = args.slice(args.indexOf(command) + 1);
-			return rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg));
+			const rest = subArgs.slice(subArgs.indexOf(command) + 1);
+			return home(rest.length === 0 || !rest.every((arg) => ["--json", "--list", "--all"].includes(arg)));
 		}
 		case "connections":
-			if (sub === "profile") return third !== undefined && third !== "list" && third !== "bindings";
-			return sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub);
+			return home(
+				sub === "profile"
+					? third !== undefined && third !== "list" && third !== "bindings"
+					: sub !== undefined && ["add", "use", "convert", "remove", "rename"].includes(sub),
+			);
 		case "auth":
-			return sub === "login" || sub === "logout";
-		case "config":
-			// `config set` and `config unset` save settings.yaml as `configure` does; a `--scope` value may come first.
-			return sub === "trust" || words.slice(1).some((word) => word === "set" || word === "unset");
+			return home(sub === "login" || sub === "logout");
+		case "config": {
+			// `config set`, `config unset` and `config trust` accept `--scope` or `--hash` before the verb.
+			const verb = positional(subArgs.slice(1), CONFIG_VALUE_FLAGS)[0];
+			return verb === "trust" || verb === "set" || verb === "unset" ? scope() : "none";
+		}
 		case "mcp":
-			return sub !== undefined && ["trust", "untrust", "add", "remove", "login", "logout"].includes(sub);
-		case "systemone":
-			return sub === "use" || sub === "off";
+			if (sub === undefined || !["trust", "untrust", "add", "remove", "login", "logout"].includes(sub)) return "none";
+			// `mcp remove` without `--scope user` edits `.pancode/mcp.yaml` when the id is declared there.
+			return sub === "remove" && !targetsScope(subArgs, "user") ? "project" : scope();
+		case "systemone": {
+			// `systemone` accepts `--scope <scope>` before the verb.
+			const verb = positional(subArgs.slice(1), SCOPE_VALUE_FLAGS)[0];
+			return verb === "use" || verb === "off" ? scope() : "none";
+		}
 		case "semantic":
-			return sub === "configure";
+			return sub === "configure" || sub === "qualify" || (sub === "inbox" && (third === "add" || third === "remove"))
+				? scope()
+				: "none";
 		case "telemetry":
-			return sub === "consent" && !(args.includes("--list") && !args.includes("--revoke"));
+			return home(sub === "consent" && !(subArgs.includes("--list") && !subArgs.includes("--revoke")));
+		case "interop":
+			// `adopt` without `--yes`/`-y` only prints the plan on non-TTY; `--dry-run` writes nothing.
+			// Project-scoped hooks and MCP servers still land in `.pancode/` even when `--user` is passed.
+			return sub === "adopt" && !subArgs.includes("--dry-run") && hasConfirmFlag(subArgs) ? "project" : "none";
+		case "fleet":
+			return home(
+				sub === "nodes" &&
+					(third === "test"
+						? subArgs.includes("--record")
+						: third !== undefined && ["add", "remove", "setup", "install", "programs"].includes(third)),
+			);
+		case "verifiers": {
+			const verb = verifiersVerb(subArgs.slice(1));
+			return verb !== undefined && ["author", "add", "edit", "rename", "remove"].includes(verb) && hasConfirmFlag(subArgs)
+				? "project"
+				: "none";
+		}
+		case "doctor":
+			return subArgs.includes("--fix") ? "project" : "none";
+		case "programs":
+			return home(sub === "install" || sub === "remove" || sub === "reset-profile");
 		case "reset":
 		case "uninstall":
-			return !args.includes("--dry-run");
+		case "upgrade":
+			return home(!subArgs.includes("--dry-run"));
 		default:
-			return false;
+			return "none";
 	}
 }
 
@@ -177,10 +286,14 @@ export function invokesSettingsMutation(command: string, homes: SettingsHomeScop
 		let segment: ShellToken[] = [];
 		const check = (): boolean => {
 			const index = segment.findIndex(isLauncher);
+			const mutationScope =
+				index >= 0
+					? settingsMutationScope(segment.slice(index + 1).map((token) => token.value.replace(/^['"]|['"]$/gu, "")))
+					: "none";
 			const hit =
-				index >= 0 &&
-				mutatesSettings(segment.slice(index + 1).map((token) => token.value.replace(/^['"]|['"]$/gu, ""))) &&
+				mutationScope !== "none" &&
 				!(
+					mutationScope === "home" &&
 					homes !== null &&
 					script === command &&
 					singleCommand(command) &&

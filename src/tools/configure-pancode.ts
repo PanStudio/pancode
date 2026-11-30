@@ -35,9 +35,9 @@ export interface ConfigurePancodeState {
 
 /**
  * Why this call may only propose, or null when the operator can approve an
- * apply here. The one place that decides it, so a later autonomy design can
- * change it without touching the tool. At yolo nobody answers the card (#407),
- * headless has no operator, and a read-only run writes nothing.
+ * apply here. Both default and yolo show the operator the approval card and
+ * auto-deny when nobody answers; headless has no operator, and a read-only run
+ * writes nothing.
  */
 export function configurePancodeApplyRefusal(context: {
 	autonomy: AutonomyLevel | undefined;
@@ -46,8 +46,7 @@ export function configurePancodeApplyRefusal(context: {
 }): string | null {
 	if (context.readOnly) return "this run is read-only";
 	if (!context.interactive) return "no operator is attached to approve it (headless run)";
-	if (context.autonomy === "yolo") return "at autonomy yolo nobody reviews the approval card";
-	if (context.autonomy !== "default") return "the session autonomy is unknown";
+	if (context.autonomy !== "default" && context.autonomy !== "yolo") return "the session autonomy is unknown";
 	return null;
 }
 

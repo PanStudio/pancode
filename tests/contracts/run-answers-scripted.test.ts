@@ -12,11 +12,16 @@ import {
 	UNSCRIPTED_EXIT_CODE,
 	unscriptedRunMessage,
 } from "../../src/cli/run-answers.js";
+import { readSettings } from "../../src/core/config.js";
+import { ToolNames } from "../../src/core/tool-names.js";
 import { createDecisionBoardStore } from "../../src/domains/session/decision-board.js";
 import { isDecisionRecord } from "../../src/domains/session/entries.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createAskUserTool } from "../../src/tools/ask-user.js";
+import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { runParkedInterview } from "../../src/tools/extension-interview.js";
 import type { AskUserToolPolicy } from "../../src/tools/registry/contract.js";
+import { createRegistry } from "../../src/tools/registry.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const ANSWERS = `answers:
@@ -276,4 +281,43 @@ test("a bad answers file names the file and the offending entry", async (t) => {
 	ok(!("error" in loadScriptedAnswers(file)), "an empty list is an explicitly empty script");
 	const missing = loadScriptedAnswers(path.join(env.dir, "absent.yaml"));
 	ok("error" in missing && /cannot read the file/u.test(missing.error));
+});
+
+test("headless --answers keeps configure_pancode strictly preview-only without parking", async (t) => {
+	const env = await isolatePancodeEnv("pancode-run-answers-configure-");
+	t.after(() => env.restore());
+	const answers = scripted(env.dir);
+	for (const level of ["default", "yolo"] as const) {
+		const registry = createRegistry({
+			safety: createWorkerSafety({ cwd: env.dir }),
+			autonomy: () => level,
+			scratchRoots: () => [],
+			operatorAttends: () => false,
+		});
+		registerAllTools(registry, {
+			askUser: answers.askUser,
+			interactive: false,
+			mcpCapabilities: false,
+			getAutonomy: () => level,
+		});
+		let parks = 0;
+		registry.onPermissionRequired(() => {
+			parks += 1;
+		});
+		ok(registry.get(ToolNames.AskUser) !== undefined, "ask_user stays available for scripted operator_only questions");
+		strictEqual(registry.get(ToolNames.RestartSession), undefined, "headless --answers never offers restart_session");
+		const preview = await registry.invoke({
+			tool: ToolNames.ConfigurePancode,
+			args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
+		});
+		const previewText = preview.kind === "ok" && preview.result.kind === "ok" ? preview.result.output : "";
+		match(previewText, /not applied: no operator is attached to approve it \(headless run\)/u);
+		ok(!previewText.includes("proposalId="), previewText);
+		const apply = await registry.invoke({
+			tool: ToolNames.ConfigurePancode,
+			args: { action: "apply", proposalId: "any" },
+		});
+		match(apply.kind === "ok" && apply.result.kind === "error" ? apply.result.message : "", /headless run/u);
+		deepStrictEqual([parks, readSettings().chat.thinkingLevel], [0, "low"], level);
+	}
 });

@@ -16,7 +16,12 @@ import {
 	decisionFactsForPermission,
 } from "../../src/domains/safety/decision-presentation.js";
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../../src/domains/safety/sandbox-escape.js";
-import { UNATTENDED_ALLOWED_BY } from "../../src/domains/safety/unattended.js";
+import {
+	AWAY_ASK_WINDOW_MS,
+	permissionCardWindowMs,
+	UNATTENDED_ALLOWED_BY,
+	YOLO_ASK_WINDOW_FLOOR_SECONDS,
+} from "../../src/domains/safety/unattended.js";
 import { getKeybindings, setKeybindings, stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../../src/interactive/card.js";
@@ -520,14 +525,18 @@ const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
 const OUTSIDE_WRITE = { tool: ToolNames.Write, args: { path: "../outside.txt", content: "x" } };
 
 /** The real registry parks an outside-workspace write; the lifecycle stands in for the TUI's card. */
-function unattendedFixture(windowMs: number) {
+function unattendedFixture(windowMs: number, autonomy: "default" | "yolo" = "default") {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "pancode-unattended-")));
 	const root = join(base, "root");
 	mkdirSync(root, { recursive: true });
 	const originalCwd = process.cwd();
 	process.chdir(root);
 	const clock = manualTimers();
-	const registry = createRegistry({ safety: createWorkerSafety({ cwd: root }), autonomy: () => "default" });
+	const registry = createRegistry({
+		safety: createWorkerSafety({ cwd: root }),
+		autonomy: () => autonomy,
+		...(autonomy === "yolo" ? { scratchRoots: () => [], operatorAttends: () => true } : {}),
+	});
 	registry.register(writeTool);
 	const bus = createTelemetryHub();
 	const resolved: PermissionResolvedPayload[] = [];
@@ -542,7 +551,7 @@ function unattendedFixture(windowMs: number) {
 		toolRegistry: registry,
 		bus,
 		dispatch: {},
-		getAutonomy: () => "default",
+		getAutonomy: () => autonomy,
 		getOverlayState: () => state,
 		openPermissionOverlay: (_view, _inspect, _invocation, _advisory, countdown) => {
 			if (state === "permission-confirm") return false;
@@ -643,6 +652,77 @@ test("a key on the card holds its countdown, and a 0 window waits forever (#421)
 			f.lifecycle.cancel();
 			strictEqual((await verdict).kind, "blocked");
 			strictEqual(f.resolved[0]?.decidedBy, "operator");
+		} finally {
+			f.cleanup();
+		}
+	}
+});
+
+test("settings change cards enforce the unattended floor when unattendedAfterMs is 0 and latch away in default and yolo", async () => {
+	const floorMs = YOLO_ASK_WINDOW_FLOOR_SECONDS * 1000;
+	for (const [timeoutMs, ctx, expected] of [
+		[0, { yolo: false, away: false, settingsChange: false }, 0],
+		[0, { yolo: false, away: false, settingsChange: true }, floorMs],
+		[0, { yolo: true, away: false, settingsChange: true }, floorMs],
+		[0, { yolo: true, away: false, settingsChange: false }, floorMs],
+		[0, { yolo: false, away: true, settingsChange: true }, AWAY_ASK_WINDOW_MS],
+		[0, { yolo: true, away: true, settingsChange: true }, AWAY_ASK_WINDOW_MS],
+		[10_000, { yolo: false, away: true, settingsChange: true }, 10_000],
+	] as const) {
+		strictEqual(permissionCardWindowMs(timeoutMs, ctx), expected);
+	}
+
+	for (const autonomy of ["default", "yolo"] as const) {
+		const f = unattendedFixture(0, autonomy);
+		const writeSettings = (path: string) =>
+			f.registry.invoke({ tool: ToolNames.Write, args: { path, content: "version: 1\n" } }, { turnId: "turn-1" });
+		try {
+			// Card 1: 0 window still arms the floor for settings cards and auto-denies.
+			const first = writeSettings(".pancode/settings.yaml");
+			await tick();
+			strictEqual(f.countdowns[0]?.(), floorMs, `${autonomy}: floor window`);
+			f.clock.advance(floorMs);
+			strictEqual((await first).kind, "blocked", autonomy);
+			strictEqual(f.resolved[0]?.decidedBy, "unattended", autonomy);
+
+			// Card 2: away latch clamps the next settings card to AWAY_ASK_WINDOW_MS.
+			const second = writeSettings(".pancode/settings.local.yaml");
+			await tick();
+			strictEqual(f.countdowns[1]?.(), AWAY_ASK_WINDOW_MS, `${autonomy}: away clamp`);
+			f.clock.advance(AWAY_ASK_WINDOW_MS);
+			strictEqual((await second).kind, "blocked", autonomy);
+			strictEqual(f.resolved[1]?.decidedBy, "unattended", autonomy);
+
+			// Card 3: operator presence holds the card and clears the away latch for later cards.
+			const third = writeSettings(".pancode/mcp.yaml");
+			await tick();
+			strictEqual(f.countdowns[2]?.(), AWAY_ASK_WINDOW_MS);
+			f.lifecycle.notePresence();
+			strictEqual(f.countdowns[2]?.(), "held");
+			f.lifecycle.cancel();
+			strictEqual((await third).kind, "blocked");
+
+			const fourth = writeSettings(".pancode/hooks.yaml");
+			await tick();
+			strictEqual(f.countdowns[3]?.(), floorMs, `${autonomy}: presence clears away latch`);
+			if (autonomy === "default") {
+				// Lapse again, then answer an untimed non-settings card: that answer must also clear the away latch.
+				f.clock.advance(floorMs);
+				strictEqual((await fourth).kind, "blocked");
+				const untimed = f.registry.invoke(OUTSIDE_WRITE, { turnId: "turn-1" });
+				await tick();
+				strictEqual(f.countdowns[4]?.(), null, "default non-settings card with 0 window stays untimed");
+				f.lifecycle.cancel();
+				strictEqual((await untimed).kind, "blocked");
+				const fifth = writeSettings(".pancode/hooks.local.yaml");
+				await tick();
+				strictEqual(f.countdowns[5]?.(), floorMs, "answering an untimed card clears the away latch");
+				f.lifecycle.cancel();
+				strictEqual((await fifth).kind, "blocked");
+			} else {
+				f.lifecycle.cancel();
+				strictEqual((await fourth).kind, "blocked");
+			}
 		} finally {
 			f.cleanup();
 		}

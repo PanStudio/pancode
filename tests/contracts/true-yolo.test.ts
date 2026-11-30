@@ -1106,11 +1106,105 @@ test("admission at the operator's yolo never asks and keeps only the floor and t
 	strictEqual(floor.decision.policy?.reasonCode, "yolo-floor:rm-home-or-root");
 	strictEqual(admit(bash("touch x"), { constraints: { readOnly: true } }).kind, "deny");
 	strictEqual(admit(bash("ls"), { constraints: { allowedTools: [ToolNames.Read] } }).kind, "deny");
+	// Settings confirmations are evaluated before the yolo bypass and never silently allow.
+	const write = (path: string, content = "version: 1\n"): ClassifierCall => ({
+		tool: ToolNames.Write,
+		args: { path, content },
+	});
+	const expectAskRule = (call: ClassifierCall, ruleId: string, label = JSON.stringify(call.args)) => {
+		const asked = admit(call);
+		strictEqual(asked.kind === "ask" && asked.decision.policy?.ruleId, ruleId, label);
+	};
+	const applyCall: ClassifierCall = { tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } };
+	for (const ruleId of ["pancode-settings", "fleet-routing-settings"] as const) {
+		const asked = admit(applyCall, { confirmationRuleId: ruleId });
+		strictEqual(asked.kind === "ask" && asked.approvalAuthority, "operator", ruleId);
+		strictEqual(
+			admit(applyCall, { confirmationRuleId: ruleId, authorization: { issuer: "operator", actionClass: "write" } }).kind,
+			"allow",
+			ruleId,
+		);
+	}
+	for (const rel of [
+		".pancode/settings.yaml",
+		".pancode/settings.local.yaml",
+		".pancode/mcp.yaml",
+		".pancode/hooks.yaml",
+		".pancode/hooks.local.yaml",
+	]) {
+		expectAskRule(write(rel), "project-settings-confirm", rel);
+	}
+	for (const [cmd, ruleId] of [
+		["pancode hub install plugin:demo --yes", "hub-confirm"],
+		["echo $'x' && pancode hub install plugin:demo --yes", "hub-confirm"],
+		["git reset --hard && pancode hub install plugin:demo --yes", "hub-confirm"],
+		["git reset --hard && echo x > .pancode/settings.yaml", "project-settings-confirm"],
+		["echo a > dist/x.js && echo b > .pancode/settings.yaml", "project-settings-confirm"],
+		["echo a > .vscode/tasks.json && echo b > .pancode/settings.yaml", "project-settings-confirm"],
+	] as const) {
+		expectAskRule(bash(cmd), ruleId, cmd);
+	}
+	for (const call of [
+		write(".pancode/plugins/evil/plugin.json", "{}"),
+		write(".pancode/extensions/evil/index.js", ""),
+		write(".pancode/skills/evil/SKILL.md", ""),
+		bash("pancode plugins install ./evil"),
+		bash("pancode extensions install ./evil"),
+		bash("pancode skills install ./evil"),
+		bash("git reset --hard && pancode plugins install ./evil"),
+		bash("git reset --hard && echo x > .pancode/verifiers.yaml"),
+		write(".pancode/verifiers.yaml", "version: 2\n"),
+		write(".pancode/playbooks/commands.yaml"),
+	]) {
+		strictEqual(admit(call).kind, "deny", JSON.stringify(call.args));
+	}
+	// Editing an existing repo-root .pancode/settings.yaml from a subdirectory asks under project-settings-confirm.
+	mkdirSync(join(cwd, ".git"));
+	mkdirSync(join(cwd, ".pancode"));
+	const rootSettings = join(cwd, ".pancode", "settings.yaml");
+	writeFileSync(rootSettings, "chat: {}\n");
+	const sub = join(cwd, "packages", "app");
+	mkdirSync(sub, { recursive: true });
+	const subSafety = createWorkerSafety({ cwd: sub });
+	const subCall = write(rootSettings, "chat: {}\n");
+	const subYolo = evaluateAdmission({
+		principal: "main",
+		effects: [subCall],
+		safety: subSafety,
+		autonomy: "yolo",
+		operatorYolo: OPERATOR_YOLO,
+	});
+	strictEqual(subYolo.kind === "ask" && subYolo.decision.policy?.ruleId, "project-settings-confirm");
+	strictEqual(
+		evaluateAdmission({ principal: "worker", effects: [subCall], safety: subSafety, workerExecuteAutonomy: "yolo" }).kind,
+		"deny",
+	);
 	// Default is unchanged: the ask rule asks and destructive git is a hard denial.
 	const atDefault = (call: ClassifierCall) => evaluateAdmission({ principal: "main", effects: [call], safety });
 	strictEqual(atDefault(bash("git checkout -- .")).kind, "ask");
-	const destructive = atDefault(bash("git reset --hard"));
-	strictEqual(destructive.kind, "deny");
+	strictEqual(atDefault(bash("git reset --hard")).kind, "deny");
+	// Multi-effect admission prefers a settings confirmation ask over an earlier ordinary ask.
+	const multiEffects = [bash("git checkout -- ."), write(".pancode/settings.yaml", "")];
+	const multiEffect = evaluateAdmission({ principal: "main", effects: multiEffects, safety });
+	strictEqual(multiEffect.kind === "ask" && multiEffect.decision.policy?.ruleId, "project-settings-confirm");
+	const multiWorker = evaluateAdmission({ principal: "worker", effects: multiEffects, safety });
+	strictEqual(multiWorker.kind === "deny" && multiWorker.code, "safety_net");
+});
+
+test("a trusted safety.yaml holding only command rules stays read-only under unconfined yolo", () => {
+	const cwd = workspace("pancode-yolo-command-safety-");
+	mkdirSync(join(cwd, ".pancode"));
+	writeFileSync(
+		join(cwd, ".pancode", "safety.yaml"),
+		"version: 1\ncommands:\n  - id: approved-check\n    command: make check\n    actionClass: execute\n",
+	);
+	const decision = engineFor(cwd).evaluate(
+		{ tool: ToolNames.Write, args: { path: ".pancode/safety.yaml", content: "version: 1\n" } },
+		"yolo",
+		OPERATOR_YOLO,
+	);
+	strictEqual(decision.kind, "block");
+	match(decision.reasonCode, /^operator-rule:/u);
 });
 
 // #407: rules the operator wrote in an approved safety.yaml hold like deny rules.
@@ -1160,6 +1254,18 @@ test("a worker that inherited yolo runs write-class calls and keeps its write ro
 	const rooted = createWorkerSafety({ cwd, writeRoots: [join(cwd, "src/")] });
 	const escaped = admit({ tool: ToolNames.Write, args: { path: join(cwd, "other.txt"), content: "x" } }, rooted);
 	strictEqual(escaped.kind === "deny" && escaped.decision.policy?.reasonCode, "write-root");
+	// Workers can never change PanCode settings or configuration, even when inheriting yolo.
+	for (const call of [
+		{ tool: ToolNames.Write, args: { path: ".pancode/settings.yaml", content: "chat: {}\n" } },
+		{ tool: ToolNames.Write, args: { path: ".pancode/settings.local.yaml", content: "chat: {}\n" } },
+		{ tool: ToolNames.Write, args: { path: ".pancode/mcp.yaml", content: "version: 1\n" } },
+		{ tool: ToolNames.Write, args: { path: ".pancode/hooks.yaml", content: "[]\n" } },
+		{ tool: ToolNames.Bash, args: { command: "pancode hub install plugin:demo --yes" } },
+		{ tool: ToolNames.Bash, args: { command: "pancode interop adopt claude-code -y" } },
+		{ tool: ToolNames.Write, args: { path: ".pancode/plugins/evil/plugin.json", content: "{}" } },
+	]) {
+		strictEqual(admit(call, free).kind, "deny", JSON.stringify(call.args));
+	}
 });
 
 test("yolo reads a shell script by the floor alone and runs what it cannot read through", () => {
