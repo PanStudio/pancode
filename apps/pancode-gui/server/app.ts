@@ -56,6 +56,10 @@ import type { TelemetryService } from "./services/telemetry.js";
 import type { TraceService } from "./services/traces.js";
 import type { RuntimeInfo } from "./worker/protocol.js";
 
+const API_ROUTE_PATTERNS = Object.values(routes).map(
+	(route) => new RegExp(`^${route.path.replace(/:[A-Za-z0-9]+/g, "[^/]+")}$`),
+);
+
 export function createApp(options: {
 	/** The launch token, which only exchanges for a client credential. */
 	token: string;
@@ -182,11 +186,7 @@ export function createApp(options: {
 	evidenceRoutes(app, hub, options.evidence, artifacts);
 	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold);
 	app.all("/api/*", (context) => {
-		if (
-			Object.values(routes).some((route) =>
-				new RegExp(`^${route.path.replace(/:[A-Za-z0-9]+/g, "[^/]+")}$`).test(context.req.path),
-			)
-		)
+		if (API_ROUTE_PATTERNS.some((pattern) => pattern.test(context.req.path)))
 			throw new AppProblem("unsupported", "Method is not supported for this API route.", 405);
 		throw new AppProblem("not_found", "API route was not found.");
 	});
