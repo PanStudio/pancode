@@ -29,11 +29,22 @@ import {
 import { desktopEntry, type LaunchPaths } from "./desktop-entry.js";
 import { sha256Hex } from "./fs-util.js";
 import { contents, installLauncher, launcherClash, launcherStatus, uninstallLauncher } from "./install.js";
+import {
+	assertMacosAppRemovable,
+	defaultMacosApplicationsDir,
+	installMacosApp,
+	MACOS_APP_NAME,
+	macosAppStatus,
+	uninstallMacosApp,
+} from "./macos-app.js";
 import { DEFAULT_GUI_PORT } from "./ports.js";
 import {
+	assertWindowsLauncherInstallable,
 	assertWindowsLauncherRemovable,
 	installWindowsLauncher,
+	type RunWindowsPowerShell,
 	uninstallWindowsLauncher,
+	type WindowsFolders,
 	windowsLauncherStatus,
 } from "./windows.js";
 
@@ -57,8 +68,16 @@ const serverReport = (meta: unknown) => ({
 });
 const sameLaunch = (left: BackgroundConfig["launch"], right: BackgroundConfig["launch"]) =>
 	left.node === right.node && left.loader === right.loader && left.entry === right.entry && left.icon === right.icon;
-/** The XDG desktop entry is a Linux launcher; macOS and Windows open the app with pancode gui. */
-const desktopLaunchers = () => process.platform === "linux";
+
+function defaultDesktopPrefix(platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+	if (platform === "darwin") return defaultMacosApplicationsDir(env);
+	if (platform === "win32")
+		return join(
+			env.APPDATA || join(env.USERPROFILE || env.HOME || homedir(), "AppData/Roaming"),
+			"Microsoft/Windows/Start Menu/Programs",
+		);
+	return xdgBaseDir(env.XDG_DATA_HOME, join(homedir(), ".local/share"));
+}
 const NATIVE_PACKAGE_SUFFIX = join("lib", "node_modules", "pancode");
 /**
  * The install root of a package that scripts/install.sh or install.ps1 put at
@@ -100,64 +119,59 @@ async function withPublishLock<T>(directory: string, publish: () => Promise<T>):
 		throw error;
 	}
 }
-/** `keptUnit` is the verified unit text left in place; without it the unit is rendered and written anew. */
 async function publishOwned(
 	directory: string,
 	config: BackgroundConfig,
 	files: Files,
 	replace: boolean,
-	keptUnit?: string,
+	rewriteUnit = true,
+	platform: NodeJS.Platform = process.platform,
 ) {
-	return withPublishLock(directory, () => publishOwnedUnlocked(directory, config, files, replace, keptUnit));
-}
-async function publishOwnedUnlocked(
-	directory: string,
-	config: BackgroundConfig,
-	files: Files,
-	replace: boolean,
-	keptUnit?: string,
-) {
-	const unitChanged = keptUnit === undefined;
-	const configText = `${JSON.stringify(config, null, 2)}\n`,
-		unit = keptUnit ?? backgroundUnit(config, directory);
-	const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
-	try {
-		await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
-		await readBackgroundConfig(join(staging, "server.json"));
-		if (unitChanged) await writeFile(join(staging, files.unit), unit, { flag: "wx", mode: 0o600 });
-		await writeFile(
-			join(staging, "owner.json"),
-			`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
-			{ flag: "wx", mode: 0o600 },
-		);
-		if (replace) {
-			// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
-			await rename(join(staging, "server.json"), files.config);
-			if (unitChanged) await rename(join(staging, files.unit), files.unitFile);
-			await rename(join(staging, "owner.json"), files.manifest);
-		} else {
-			// Rename publishes all three files together and refuses a nonempty competing directory.
-			await rename(staging, directory);
+	return withPublishLock(directory, async () => {
+		const configText = `${JSON.stringify(config, null, 2)}\n`;
+		const unit = backgroundUnit(config, directory, platform);
+		const unitName = basename(files.unitFile);
+		const staging = await mkdtemp(join(dirname(directory), ".pancode-background-"));
+		try {
+			await writeFile(join(staging, "server.json"), configText, { flag: "wx", mode: 0o600 });
+			await readBackgroundConfig(join(staging, "server.json"));
+			if (rewriteUnit) await writeFile(join(staging, unitName), unit, { flag: "wx", mode: 0o600 });
+			await writeFile(
+				join(staging, "owner.json"),
+				`${JSON.stringify({ v: OWNER_VERSION, owner: "pancode-gui-background", config: sha256Hex(configText), unit: sha256Hex(unit) })}\n`,
+				{ flag: "wx", mode: 0o600 },
+			);
+			if (replace) {
+				// The manifest moves last: ownership never blesses a mixture of the old and new launch files.
+				await rename(join(staging, "server.json"), files.config);
+				if (rewriteUnit) await rename(join(staging, unitName), files.unitFile);
+				await rename(join(staging, "owner.json"), files.manifest);
+			} else {
+				// Windows rename refuses an existing directory even when empty; rmdir still refuses a non-empty one.
+				if (process.platform === "win32") await rmdir(directory);
+				// Rename publishes all three files together and refuses a nonempty competing directory.
+				await rename(staging, directory);
+			}
+		} finally {
+			await rm(staging, { recursive: true, force: true });
 		}
-	} finally {
-		await rm(staging, { recursive: true, force: true });
-	}
+	});
 }
 
 const OWNER_VERSION = 2;
-async function owned(directory: string, retry = true): Promise<Owned> {
+async function owned(directory: string, retry = true, platform: NodeJS.Platform = process.platform): Promise<Owned> {
 	try {
-		return await ownedOnce(directory);
+		return await ownedOnce(directory, platform);
 	} catch (error) {
 		// A starting app renames its new launch token in just before the manifest that blesses it.
 		if (!retry) throw error;
 		await setTimeout(50);
-		return owned(directory, false);
+		return owned(directory, false, platform);
 	}
 }
 type Owned = Awaited<ReturnType<typeof ownedOnce>>;
-async function ownedOnce(directory: string) {
-	const files = backgroundPaths(directory);
+async function ownedOnce(directory: string, platform: NodeJS.Platform) {
+	const files = backgroundPaths(directory, platform);
 	const manifest = await contents(files.manifest),
 		configText = await contents(files.config),
 		unit = await contents(files.unitFile);
@@ -174,10 +188,8 @@ async function ownedOnce(directory: string) {
 		)
 			throw new Error("Ownership mismatch");
 		const config = await readBackgroundConfig(files.config);
-		// A unit another PanCode version rendered differs from this one's rendering. The manifest still proves it
-		// ours, so it is outdated rather than foreign, and every path that publishes rewrites it.
-		const outdated = unit !== backgroundUnit(config, directory);
-		return { status: "installed" as const, files, config, unit, outdated };
+		if (unit !== backgroundUnit(config, directory, platform)) throw new Error("Ownership mismatch");
+		return { status: "installed" as const, files, config };
 	} catch {
 		throw new Error(
 			`Background files in ${directory} are incomplete, modified or not private; ownership could not be verified. No files were changed. Stop the PanCode background app if running, inspect or delete ${directory}, then run pancode gui background install.`,
@@ -189,17 +201,19 @@ async function ownedOnce(directory: string) {
  * blesses it, before it listens, so a copy of an earlier token (and so every credential bought with
  * one) opens nothing after a restart. Launchers read the token from the file after they start the app.
  */
-export async function rotateBackgroundToken(configFile: string): Promise<BackgroundConfig> {
+export async function rotateBackgroundToken(
+	configFile: string,
+	platform: NodeJS.Platform = process.platform,
+): Promise<BackgroundConfig> {
 	const directory = dirname(resolve(configFile));
-	const state = await owned(directory);
+	const state = await owned(directory, true, platform);
 	if (state.status !== "installed" || state.files.config !== resolve(configFile))
 		throw new Error(
 			`Persistent mode starts only from a verified background setup (${resolve(configFile)}). No files were changed.`,
 		);
 	const config = { ...state.config, token: randomBytes(32).toString("base64url") };
-	// The token is not in the unit; leaving its file alone keeps the service manager from seeing a change, and the
-	// manifest blesses the verified text on disk, which an outdated unit keeps until a repair rewrites it.
-	await publishOwned(directory, config, state.files, true, state.unit);
+	// The token is not in the unit; leaving its file alone keeps the service manager from seeing a change.
+	await publishOwned(directory, config, state.files, true, false, platform);
 	return config;
 }
 /** The launch token the app published last: one it starts rotates it, so a launcher waits on the file's. */
@@ -219,9 +233,9 @@ async function serviceState(files: Files, control: Control) {
 		throw new Error("A different service uses this name; it will not be changed.");
 	return values;
 }
-async function desktopOwned(config: BackgroundConfig, directory: string) {
-	if (!desktopLaunchers()) return false;
-	const state = await launcherStatus(config.desktopPrefix);
+async function desktopOwned(config: BackgroundConfig, directory: string, platform: NodeJS.Platform) {
+	if (platform !== "linux") return false;
+	const state = await launcherStatus(config.desktopPrefix, "linux");
 	if (state.status === "absent") return false;
 	if (
 		state.status === "conflict" ||
@@ -230,14 +244,23 @@ async function desktopOwned(config: BackgroundConfig, directory: string) {
 		throw new Error(await launcherClash(state, config.desktopPrefix));
 	return true;
 }
+export interface InstallBackgroundOptions {
+	handover?: boolean;
+	probe?: typeof findLocalServer;
+	platform?: NodeJS.Platform;
+	windowsLauncher?: boolean;
+	windowsFolders?: WindowsFolders;
+	runWindowsPowerShell?: RunWindowsPowerShell;
+}
 export async function installBackground(
 	directory: string,
 	proposed: BackgroundConfig,
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
-	options: { handover?: boolean; probe?: typeof findLocalServer } = {},
+	options: InstallBackgroundOptions = {},
 ) {
-	const capability = backgroundCapability(process.platform);
+	const platform = options.platform ?? process.platform;
+	const capability = backgroundCapability(platform);
 	if (!capability.available) throw new Error(capability.reason);
 	await makeDirectory(directory, 0o700);
 	const info = await lstat(directory);
@@ -249,7 +272,7 @@ export async function installBackground(
 		(process.getuid && info.uid !== process.getuid())
 	)
 		throw new Error("Background directory must be a private, canonical directory owned by this user.");
-	const state = await owned(directory),
+	const state = await owned(directory, true, platform),
 		files = state.files;
 	const service = await serviceState(files, control);
 	let config = proposed;
@@ -282,39 +305,79 @@ export async function installBackground(
 		config = launchMoved ? { ...state.config, packageRoot: proposed.packageRoot, launch: proposed.launch } : state.config;
 	}
 	const desktopConfig = state.status === "installed" ? state.config : config;
-	const desktop = desktopLaunchers() ? await launcherStatus(config.desktopPrefix) : { status: "absent" as const };
-	const hasDesktop = desktop.status === "absent" ? false : await desktopOwned(desktopConfig, directory);
-	if (launchMoved && hasDesktop) await uninstallLauncher(config.desktopPrefix);
-	if (state.status === "absent") await publishOwned(directory, config, files, false);
-	else if (launchMoved || state.outdated) {
-		await publishOwned(directory, config, files, true);
+	let hasLinuxDesktop = false;
+	const winFolders: WindowsFolders | undefined =
+		platform === "win32" ? (options.windowsFolders ?? [config.desktopPrefix, "", ""]) : options.windowsFolders;
+	if (platform === "linux") {
+		const desktop = await launcherStatus(config.desktopPrefix, "linux");
+		hasLinuxDesktop = desktop.status === "absent" ? false : await desktopOwned(desktopConfig, directory, platform);
+	} else if (platform === "darwin") {
+		const app = await macosAppStatus(directory, config.desktopPrefix, "darwin");
+		if (app.status === "conflict")
+			throw new Error(
+				`The PanCode application at ${app.appPath} cannot be verified as PanCode's, so it was left in place. Move it aside, then run this command again.`,
+			);
+		const targetApp = join(config.desktopPrefix, MACOS_APP_NAME);
+		if (app.status === "installed" && app.appPath !== targetApp)
+			throw new Error(
+				`PanCode.app is already installed at ${app.appPath}. Uninstall it before moving it to ${targetApp}.`,
+			);
+	} else if (platform === "win32" && options.windowsLauncher !== false) {
+		await assertWindowsLauncherInstallable(directory, winFolders);
+	}
+	if (launchMoved && hasLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
+	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
+	else if (launchMoved) {
+		await publishOwned(directory, config, files, true, true, platform);
 		await control("reload", files.unit, files.unitFile);
 	}
 	await control("enable", files.unit, files.unitFile);
 	if (launchMoved) await control("restart", files.unit, files.unitFile);
 	// The app falls back to its second port while another program holds the first; report where it listens.
 	const port = serverReport(await ready(config.port, config.token, currentToken(files))).port ?? config.port;
-	if (desktopLaunchers()) await installLauncher(config.desktopPrefix, { ...config.launch, background: directory });
+	if (platform === "linux")
+		await installLauncher(config.desktopPrefix, { ...config.launch, background: directory }, "linux");
+	else if (platform === "darwin")
+		await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
+	else if (platform === "win32" && options.windowsLauncher !== false)
+		await installWindowsLauncher(
+			directory,
+			{ ...config.launch, background: directory },
+			winFolders,
+			"win32",
+			options.runWindowsPowerShell,
+		);
 	return { status: "installed", unit: files.unit, origin: `http://127.0.0.1:${port}`, directory };
 }
 export async function backgroundStatus(
 	directory: string,
 	control: Control = controlService,
 	ready: (port: number, token: string) => Promise<LocalServerMeta | boolean | null> = findLocalServer,
+	platform: NodeJS.Platform = process.platform,
 ) {
-	const state = await owned(directory);
+	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return { status: "absent", directory };
 	const service = await serviceState(state.files, control);
 	const found = await ready(state.config.port, state.config.token);
 	// The app may be listening on its documented fallback port; the address a person should use is the live one.
 	const port = serverReport(found).port ?? state.config.port;
+	const windows = await windowsLauncherStatus(directory, platform);
+	const desktop =
+		platform === "linux"
+			? (await desktopOwned(state.config, directory, platform))
+				? "installed"
+				: "absent"
+			: platform === "darwin"
+				? (await macosAppStatus(directory, state.config.desktopPrefix, "darwin")).status
+				: windows === "installed"
+					? "installed"
+					: "absent";
 	return {
 		status: "installed",
 		directory,
 		unit: state.files.unit,
 		port,
 		configuredPort: state.config.port,
-		definition: state.outdated ? ("outdated" as const) : ("current" as const),
 		origin: `http://127.0.0.1:${port}`,
 		active: service.ActiveState ?? "unknown",
 		enabled: service.UnitFileState ?? "unknown",
@@ -322,30 +385,30 @@ export async function backgroundStatus(
 		ready: !!found,
 		running: serverReport(found).running,
 		idle: serverReport(found).idle,
-		desktop: (await desktopOwned(state.config, directory)) ? "installed" : "absent",
-		windows: await windowsLauncherStatus(directory),
+		desktop,
+		windows,
 	};
 }
 
 /** Doctor may transfer only hash-verified files and an idle service belonging to these data roots. */
-export async function inspectBackground(directory: string, launch: LaunchPaths, fix: boolean) {
-	const state = await owned(directory);
+export async function inspectBackground(
+	directory: string,
+	launch: LaunchPaths,
+	fix: boolean,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return [];
 	const config = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	const foreign = !(await sameInstallation(state.config.packageRoot, config.packageRoot));
 	const moved = !sameLaunch(state.config.launch, config.launch);
-	let status = await backgroundStatus(directory);
-	const needsRepair =
-		foreign ||
-		moved ||
-		state.outdated ||
-		(desktopLaunchers() && status.desktop === "absent") ||
-		status.windows === "absent" ||
-		!status.ready;
+	let status = await backgroundStatus(directory, undefined, undefined, platform);
+	const needsRepair = foreign || moved || status.desktop !== "installed" || status.windows === "absent" || !status.ready;
 	if (fix && needsRepair) {
-		await installBackground(directory, config, undefined, undefined, { handover: true });
-		await installWindowsLauncher(directory, { ...config.launch, background: directory });
-		status = await backgroundStatus(directory);
+		await installBackground(directory, config, undefined, undefined, { handover: true, platform });
+		if (platform === "linux")
+			await installWindowsLauncher(directory, { ...config.launch, background: directory }, undefined, platform);
+		status = await backgroundStatus(directory, undefined, undefined, platform);
 	}
 	const latest = getVersionInfo().pancode;
 	const pending = status.running && status.running !== latest;
@@ -366,7 +429,7 @@ export async function inspectBackground(directory: string, launch: LaunchPaths, 
 			name: "GUI background",
 			detail:
 				!fix && needsRepair
-					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : state.outdated ? "service definition is from an earlier version" : "service or launchers need repair"}; run \`pancode doctor --fix\``
+					? `${foreign ? `owned by ${state.config.packageRoot}; handover available` : "service or launchers need repair"}; run \`pancode doctor --fix\``
 					: `${fix && needsRepair ? "repaired; " : ""}${status.origin}; launchers resolve the current address; run \`pancode gui\` to renew the browser connection`,
 			...(fix && needsRepair ? { repaired: true } : {}),
 		},
@@ -378,23 +441,31 @@ async function pinCurrentLaunch(
 	directory: string,
 	launch: LaunchPaths,
 	control: Control,
+	platform: NodeJS.Platform = process.platform,
+	runPs?: RunWindowsPowerShell,
+	windowsFolders?: WindowsFolders,
 ): Promise<Installed> {
 	const proposed = await newBackgroundConfig(state.config.port, launch, state.config.desktopPrefix);
 	if (!(await sameInstallation(state.config.packageRoot, proposed.packageRoot)))
 		throw new Error(
 			"Background setup belongs to another installation and its launch paths were left unchanged. Finish active work, then run: pancode gui background install --handover",
 		);
-	if (sameLaunch(state.config.launch, proposed.launch) && !state.outdated) return state;
+	if (sameLaunch(state.config.launch, proposed.launch)) return state;
 	await serviceState(state.files, control);
-	const hasDesktop = await desktopOwned(state.config, directory);
-	if (hasDesktop) await uninstallLauncher(state.config.desktopPrefix);
+	const hasLinuxDesktop = await desktopOwned(state.config, directory, platform);
+	if (hasLinuxDesktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
 	const config = { ...state.config, packageRoot: proposed.packageRoot, launch: proposed.launch };
-	await publishOwned(directory, config, state.files, true);
+	await publishOwned(directory, config, state.files, true, true, platform);
 	await control("reload", state.files.unit, state.files.unitFile);
-	if (desktopLaunchers()) await installLauncher(config.desktopPrefix, { ...config.launch, background: directory });
-	if ((await windowsLauncherStatus(directory)) === "installed")
-		await installWindowsLauncher(directory, { ...config.launch, background: directory });
-	return { ...state, config, unit: backgroundUnit(config, directory), outdated: false };
+	if (platform === "linux")
+		await installLauncher(config.desktopPrefix, { ...config.launch, background: directory }, "linux");
+	else if (platform === "darwin") {
+		if ((await macosAppStatus(directory, config.desktopPrefix, "darwin")).status === "installed")
+			await installMacosApp(directory, config.desktopPrefix, { ...config.launch, background: directory }, "darwin");
+	}
+	if ((await windowsLauncherStatus(directory, platform)) === "installed")
+		await installWindowsLauncher(directory, { ...config.launch, background: directory }, windowsFolders, platform, runPs);
+	return { ...state, config };
 }
 async function startOwned(state: Installed, control: Control, ready: Ready, action: "start" | "restart" = "start") {
 	await serviceState(state.files, control);
@@ -409,16 +480,26 @@ async function startOwned(state: Installed, control: Control, ready: Ready, acti
  * The app's address with a fresh single-use launch ticket for the browser to open. The launch token
  * never goes into a URL: an opener's argv is readable by every local user, and the page would keep it.
  */
-export async function ticketUrl(directory: string, url: string, mint = launchTicket) {
-	const state = await owned(directory);
+export async function ticketUrl(
+	directory: string,
+	url: string,
+	mint = launchTicket,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const state = await owned(directory, true, platform);
 	const next = new URL(url);
 	const ticket = state.status === "installed" ? await mint(Number(next.port), state.config.token) : null;
 	if (ticket) next.hash = `ticket=${ticket}`;
 	return next.href;
 }
 /** Ask the background app whether a window is live and, with `path`, to show that page in it. */
-export async function showBackgroundPage(directory: string, port: number, path?: string): Promise<WindowAnswer> {
-	const state = await owned(directory);
+export async function showBackgroundPage(
+	directory: string,
+	port: number,
+	path?: string,
+	platform: NodeJS.Platform = process.platform,
+): Promise<WindowAnswer> {
+	const state = await owned(directory, true, platform);
 	return state.status === "installed" ? showPage(port, state.config.token, path) : "unknown";
 }
 const publicStart = ({ url, running }: Awaited<ReturnType<typeof startOwned>>) => ({ url, running });
@@ -426,8 +507,9 @@ export async function startBackground(
 	directory: string,
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
+	platform: NodeJS.Platform = process.platform,
 ) {
-	const state = await owned(directory);
+	const state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
 	return (await startOwned(state, control, ready)).url;
@@ -437,11 +519,12 @@ export async function restartBackground(
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
 	launch?: LaunchPaths,
+	platform: NodeJS.Platform = process.platform,
 ) {
-	let state = await owned(directory);
+	let state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
-	if (launch) state = await pinCurrentLaunch(state, directory, launch, control);
+	if (launch) state = await pinCurrentLaunch(state, directory, launch, control, platform);
 	return publicStart(await startOwned(state, control, ready, "restart"));
 }
 
@@ -467,7 +550,7 @@ export async function preferBackground(
 	if (!backgroundCapability(platform).available) return { kind: "absent" };
 	let state: Awaited<ReturnType<typeof owned>>;
 	try {
-		state = await owned(directory);
+		state = await owned(directory, true, platform);
 	} catch {
 		return {
 			kind: "unavailable",
@@ -482,7 +565,11 @@ export async function preferBackground(
 			reason: "The background app belongs to another PanCode installation, so this one will not take it over.",
 		};
 	try {
-		if (launch) return { kind: "open", ...publicStart(await startCurrentBackground(directory, launch, control, ready)) };
+		if (launch)
+			return {
+				kind: "open",
+				...publicStart(await startCurrentBackground(directory, launch, control, ready, platform)),
+			};
 		const started = await startOwned(state, control, ready);
 		if (version && started.running && started.running !== version && started.idle === true) {
 			const restarted = await startOwned(state, control, ready, "restart");
@@ -499,8 +586,11 @@ export async function restartBackgroundIfIdle(
 	ready: Ready = waitForLocalServer,
 	probe: (port: number, token: string) => Promise<LocalServerMeta | null> = findLocalServer,
 	launch?: LaunchPaths,
+	platform: NodeJS.Platform = process.platform,
+	runPs?: RunWindowsPowerShell,
+	windowsFolders?: WindowsFolders,
 ) {
-	let state = await owned(directory);
+	let state = await owned(directory, true, platform);
 	if (state.status === "absent") return { status: "absent" as const };
 	const report = serverReport(await probe(state.config.port, state.config.token));
 	if (report.running === null) {
@@ -514,7 +604,7 @@ export async function restartBackgroundIfIdle(
 			reason: report.idle === false ? ("busy" as const) : ("unknown" as const),
 			running: report.running,
 		};
-	if (launch) state = await pinCurrentLaunch(state, directory, launch, control);
+	if (launch) state = await pinCurrentLaunch(state, directory, launch, control, platform, runPs, windowsFolders);
 	const restarted = await startOwned(state, control, ready, "restart");
 	return { status: "restarted" as const, running: restarted.running };
 }
@@ -534,21 +624,32 @@ export async function tryStartBackground(
 		);
 	return startBackground(directory, control, ready);
 }
-export async function stopBackground(directory: string, control: Control = controlService) {
-	const state = await owned(directory);
+export async function stopBackground(
+	directory: string,
+	control: Control = controlService,
+	platform: NodeJS.Platform = process.platform,
+) {
+	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return;
 	await serviceState(state.files, control);
 	await control("stop", state.files.unit, state.files.unitFile);
 }
-export async function uninstallBackground(directory: string, control: Control = controlService) {
-	const state = await owned(directory);
+export async function uninstallBackground(
+	directory: string,
+	control: Control = controlService,
+	platform: NodeJS.Platform = process.platform,
+	runPs?: RunWindowsPowerShell,
+) {
+	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return { status: "absent", directory };
 	await serviceState(state.files, control);
-	const desktop = await desktopOwned(state.config, directory);
+	const desktop = await desktopOwned(state.config, directory, platform);
+	if (platform === "darwin") await assertMacosAppRemovable(directory);
 	await assertWindowsLauncherRemovable(directory);
 	await control("disable", state.files.unit, state.files.unitFile);
-	if (desktop) await uninstallLauncher(state.config.desktopPrefix);
-	await uninstallWindowsLauncher(directory);
+	if (desktop) await uninstallLauncher(state.config.desktopPrefix, "linux");
+	if (platform === "darwin") await uninstallMacosApp(directory);
+	await uninstallWindowsLauncher(directory, runPs);
 	for (const file of [state.files.manifest, state.files.unitFile, state.files.config]) await unlink(file);
 	await control("reload", state.files.unit, state.files.unitFile);
 	await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
@@ -558,16 +659,24 @@ export async function uninstallBackground(directory: string, control: Control = 
 }
 
 /** Verify before root uninstall removes the state needed to stop this service. */
-export async function backgroundRemoval(directory: string, packageRoot: string, control: Control = controlService) {
-	const state = await owned(directory);
+export async function backgroundRemoval(
+	directory: string,
+	packageRoot: string,
+	control: Control = controlService,
+	platform: NodeJS.Platform = process.platform,
+	runPs?: RunWindowsPowerShell,
+) {
+	const state = await owned(directory, true, platform);
 	if (state.status === "absent") return null;
 	// Reset and uninstall both call this before they delete anything, so the refusal names neither.
 	if (!(await sameInstallation(state.config.packageRoot, packageRoot)))
 		throw new Error("Background service belongs to another installation; PanCode state was left unchanged.");
 	await serviceState(state.files, control);
-	await desktopOwned(state.config, directory);
-	await assertWindowsLauncherRemovable(directory);
-	return { path: directory, remove: () => uninstallBackground(directory, control) };
+	await desktopOwned(state.config, directory, platform);
+	const macosPath = platform === "darwin" ? await assertMacosAppRemovable(directory) : null;
+	const windowsPath = await assertWindowsLauncherRemovable(directory);
+	const desktopPath = platform === "darwin" ? macosPath : platform === "win32" ? windowsPath : null;
+	return { path: directory, desktopPath, remove: () => uninstallBackground(directory, control, platform, runPs) };
 }
 
 /** Opening after activation updates the service target, preserving work until it is idle. */
@@ -576,15 +685,16 @@ export async function startCurrentBackground(
 	launch: LaunchPaths,
 	control: Control = controlService,
 	ready: Ready = waitForLocalServer,
+	platform: NodeJS.Platform = process.platform,
 ) {
-	let state = await owned(directory);
+	let state = await owned(directory, true, platform);
 	if (state.status !== "installed")
 		throw new Error("Background service is not installed. Run pancode gui background install first.");
 	const moved = !sameLaunch(state.config.launch, launch);
 	let started = await startOwned(state, control, ready);
 	// Keep the old target while busy, so a later open still notices same-version rebuilds.
 	if (started.idle !== true) return started;
-	state = await pinCurrentLaunch(state, directory, launch, control);
+	state = await pinCurrentLaunch(state, directory, launch, control, platform);
 	if (moved || (started.running && started.running !== getVersionInfo().pancode))
 		started = await startOwned(state, control, ready, "restart");
 	return started;
@@ -632,24 +742,25 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		if (!["status", "stop", "uninstall"].includes(command ?? "")) process.exitCode = 2;
 		return;
 	}
+	const hostPlatform = platform as NodeJS.Platform;
 	const directory = values.directory ?? join(resolvePancodeDirs().state, "gui/background");
 	if (!isAbsolute(directory) || resolve(directory) !== directory)
 		throw new Error("--directory must be an absolute normalized path.");
 	if (command === "status") {
-		console.log(JSON.stringify(await backgroundStatus(directory), null, 2));
+		console.log(JSON.stringify(await backgroundStatus(directory, undefined, undefined, hostPlatform), null, 2));
 		return;
 	}
 	if (command === "uninstall") {
-		console.log(JSON.stringify(await uninstallBackground(directory), null, 2));
+		console.log(JSON.stringify(await uninstallBackground(directory, undefined, hostPlatform), null, 2));
 		return;
 	}
 	if (command === "stop") {
-		await stopBackground(directory);
+		await stopBackground(directory, undefined, hostPlatform);
 		console.log("PanCode background app stopped. It starts again at your next login, or with pancode gui.");
 		return;
 	}
 	if (command === "install") {
-		const installed = await owned(directory);
+		const installed = await owned(directory, true, hostPlatform);
 		const requested = values.port;
 		if (requested !== undefined && (!/^\d+$/.test(requested) || Number(requested) < 1 || Number(requested) > 65535))
 			throw new Error("--port must be an integer from 1 to 65535.");
@@ -662,18 +773,24 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 					: DEFAULT_GUI_PORT;
 		const prefix =
 			values.prefix ??
-			(installed.status === "installed"
-				? installed.config.desktopPrefix
-				: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
+			(installed.status === "installed" ? installed.config.desktopPrefix : defaultDesktopPrefix(hostPlatform));
 		const config = await newBackgroundConfig(port, launch, prefix);
 		const result = await installBackground(directory, config, undefined, undefined, {
 			handover: values.handover === true,
+			platform: hostPlatform,
 		});
-		// Windows entries are a convenience around a service that already works, so their failure is reported, not fatal.
-		const windows = await installWindowsLauncher(directory, { ...config.launch, background: directory }).catch(
-			(error: unknown) => ({ status: "failed" as const, reason: error instanceof Error ? error.message : String(error) }),
-		);
-		console.log(JSON.stringify({ ...result, windows }, null, 2));
+		// Under WSL, Windows entries are a convenience around a Linux service that already works, so their failure is reported, not fatal.
+		const windows =
+			hostPlatform === "linux"
+				? await installWindowsLauncher(directory, { ...config.launch, background: directory }).catch((error: unknown) => ({
+						status: "failed" as const,
+						reason: error instanceof Error ? error.message : String(error),
+					}))
+				: hostPlatform === "win32"
+					? { status: await windowsLauncherStatus(directory, "win32") }
+					: { status: "unsupported" as const };
+		const macos = hostPlatform === "darwin" ? await macosAppStatus(directory, config.desktopPrefix, "darwin") : undefined;
+		console.log(JSON.stringify({ ...result, windows, ...(macos ? { macos } : {}) }, null, 2));
 		if (values.json && !values.open) return;
 		console.log(
 			"Background sessions use PanCode's saved credentials. If a connection key exists only in your terminal environment, save it with pancode auth login <connection> before starting a conversation.",
@@ -682,14 +799,16 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			console.log(
 				windows.status === "installed"
 					? "Open it any time from the Windows Start Menu (PanCode) or with: pancode gui"
-					: "Open it any time with: pancode gui",
+					: macos?.status === "installed"
+						? `Open it any time from ${macos.appPath} or with: pancode gui`
+						: "Open it any time with: pancode gui",
 			);
 			return;
 		}
 	}
 	if (command === "restart") {
 		if (values["if-idle"]) {
-			const result = await restartBackgroundIfIdle(directory, undefined, undefined, undefined, launch);
+			const result = await restartBackgroundIfIdle(directory, undefined, undefined, undefined, launch, hostPlatform);
 			const line =
 				result.status === "absent"
 					? "PanCode background app is not installed."
@@ -705,23 +824,25 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 			console.log(line);
 			return;
 		}
-		const restarted = await restartBackground(directory, undefined, undefined, launch);
+		const restarted = await restartBackground(directory, undefined, undefined, launch, hostPlatform);
 		console.log(`PanCode background app restarted and ready at ${new URL(restarted.url).origin}.`);
 		return;
 	}
-	const { url: origin } = await startCurrentBackground(directory, launch);
-	const url = command === "open" ? await ticketUrl(directory, origin) : origin;
+	const { url: origin } = await startCurrentBackground(directory, launch, undefined, undefined, hostPlatform);
 	if (command === "start") {
-		console.log(`PanCode background app is ready at ${new URL(url).origin}.`);
+		console.log(`PanCode background app is ready at ${new URL(origin).origin}.`);
 		return;
 	}
+	const url = await ticketUrl(directory, origin, undefined, hostPlatform);
 	if (isSshSession(process.env)) {
 		console.log(`[pancode:gui] ${url}`);
 		return;
 	}
 	// Print a manual fallback, and fail so the Windows host can display the captured error.
 	// The launcher that owns its window focuses it only while the app says a window can hear it.
-	const live = await showBackgroundPage(directory, Number(new URL(url).port)).catch(() => "unknown");
+	const live = await showBackgroundPage(directory, Number(new URL(url).port), undefined, hostPlatform).catch(
+		() => "unknown",
+	);
 	await openApp(url, process.env, directory, live === "shown").catch((error: unknown) => {
 		console.log(`[pancode:gui] ${url}`);
 		console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");

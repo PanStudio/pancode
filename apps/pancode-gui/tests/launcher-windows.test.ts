@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
@@ -9,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	installWindowsLauncher,
-	refreshWindowsAppScripts,
+	nativeWindowsLaunchArguments,
 	uninstallWindowsLauncher,
 	visibleWslArguments,
 	visibleWslScript,
@@ -18,7 +17,7 @@ import {
 	windowsToWsl,
 	wslLaunchArguments,
 } from "../server/launcher/windows.js";
-import { windowsAppScript, windowsIdentitySource } from "../server/launcher/windows-app.js";
+import { windowsAppScript } from "../server/launcher/windows-app.js";
 import { isWsl, runWindowsPowerShell } from "../server/process-policy.js";
 
 test("Windows launch wrapper retains literal WSL arguments and reports exit failures with a timeout", () => {
@@ -65,12 +64,6 @@ test("real Windows temporary shortcuts update an owned pin the user renamed, pre
 		icon: fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url)),
 	};
 	await writeFile(launch.entry, "");
-	const raw = wslLaunchArguments(process.env.WSL_DISTRO_NAME ?? "", userInfo().username, launch, directory, "open");
-	await runWindowsPowerShell(
-		"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $a=$s.CreateShortcut($env:PANCODE_WIN_TEST_PIN + '\\Renamed PanCode.lnk'); $a.TargetPath='C:\\Windows\\System32\\wsl.exe'; $a.Arguments=$env:PANCODE_WIN_TEST_ARGS; $a.Save(); $b=$s.CreateShortcut($env:PANCODE_WIN_TEST_PIN + '\\Foreign.lnk'); $b.TargetPath=$a.TargetPath; $b.Arguments=$env:PANCODE_WIN_TEST_ARGS.Replace('-d ', '-d Other'); $b.Save()",
-		{ PANCODE_WIN_TEST_PIN: folders[3], PANCODE_WIN_TEST_ARGS: raw },
-	);
-	const foreign = await readFile(join(windowsToWsl(folders[3]), "Foreign.lnk"));
 	await installWindowsLauncher(directory, launch, folders);
 	assert.equal(await windowsLauncherStatus(directory), "installed");
 	const readShortcut = async (shortcutPath: string) =>
@@ -81,16 +74,20 @@ test("real Windows temporary shortcuts update an owned pin the user renamed, pre
 			),
 		) as { Arguments: string; IconLocation: string };
 	const manifest = JSON.parse(await readFile(join(directory, "windows.json"), "utf8"));
+	await runWindowsPowerShell(
+		"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $a=$s.CreateShortcut($env:PANCODE_WIN_TEST_PIN + '\\Renamed PanCode.lnk'); $a.TargetPath=$env:PANCODE_WIN_TEST_TARGET; $a.Arguments=$env:PANCODE_WIN_TEST_ARGS; $a.Save(); $b=$s.CreateShortcut($env:PANCODE_WIN_TEST_PIN + '\\Foreign.lnk'); $b.TargetPath=$env:PANCODE_WIN_TEST_TARGET; $b.Arguments='-NoProfile -File C:\\other.ps1'; $b.Save()",
+		{
+			PANCODE_WIN_TEST_PIN: folders[3],
+			PANCODE_WIN_TEST_TARGET: manifest.target,
+			PANCODE_WIN_TEST_ARGS: manifest.menuArgs,
+		},
+	);
+	const foreign = await readFile(join(windowsToWsl(folders[3]), "Foreign.lnk"));
 	const firstIcon = (manifest.files as Array<{ path: string }>).find((file) => basename(file.path).endsWith(".ico"));
 	assert.ok(firstIcon, "first install must record its icon file");
 	const firstIconName = basename(firstIcon.path);
 	assert.match(firstIconName, /^pancode-[0-9a-f]{8}\.ico$/);
 	const firstIconLoc = `${manifest.appDirectory}\\${firstIconName},0`;
-	const pin = await readShortcut(`${folders[3]}\\Renamed PanCode.lnk`);
-	assert.equal(pin.Arguments, manifest.menuArgs);
-	assert.ok(pin.Arguments.length < 1024);
-	assert.match(pin.Arguments, /-File /);
-	assert.equal(pin.IconLocation, firstIconLoc);
 	assert.equal((await readShortcut(`${folders[0]}\\PanCode.lnk`)).IconLocation, firstIconLoc);
 	assert.equal((await readShortcut(`${folders[1]}\\PanCode (background).lnk`)).IconLocation, firstIconLoc);
 	assert.deepEqual(await readFile(join(windowsToWsl(folders[3]), "Foreign.lnk")), foreign);
@@ -108,6 +105,11 @@ test("real Windows temporary shortcuts update an owned pin the user renamed, pre
 	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
 	assert.ok((await readFile(secondIcon.path)).length > 0);
 	const secondIconLoc = `${manifest2.appDirectory}\\${secondIconName},0`;
+	const pin = await readShortcut(`${folders[3]}\\Renamed PanCode.lnk`);
+	assert.equal(pin.Arguments, manifest2.menuArgs);
+	assert.ok(pin.Arguments.length < 1024);
+	assert.match(pin.Arguments, /-File /);
+	assert.equal(pin.IconLocation, secondIconLoc);
 	assert.equal((await readShortcut(`${folders[0]}\\PanCode.lnk`)).IconLocation, secondIconLoc);
 	assert.equal((await readShortcut(`${folders[1]}\\PanCode (background).lnk`)).IconLocation, secondIconLoc);
 	assert.equal((await readShortcut(`${folders[3]}\\Renamed PanCode.lnk`)).IconLocation, secondIconLoc);
@@ -129,44 +131,66 @@ test("real Windows temporary shortcuts update an owned pin the user renamed, pre
 	assert.throws(() => visibleWslArguments("x".repeat(1024)), /limit/);
 });
 
-test("a launch rewrites the app scripts an older version installed, never one someone changed", async (t) => {
-	const directory = await mkdtemp(join(tmpdir(), "pancode-win-refresh-"));
-	t.after(() => rm(directory, { recursive: true, force: true }));
-	const app = join(directory, "app");
-	await mkdir(app);
-	const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-	const files: Record<string, string> = {
-		"open.ps1": "open, as installed",
-		"identity.cs": "an older identity source",
-		"app.ps1": "\uFEFFan older app script",
+test("native Windows launcher creates hash-verified Start Menu entry, rotates icons on refresh and refuses tampering", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-win-native-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, "background");
+	const programs = join(root, "Programs");
+	const local = join(root, "Local");
+	await mkdir(directory, { recursive: true });
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.5");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "node.exe");
+	const stableLauncher = join(root, "bin/pancode.exe");
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await writeFile(serverEntry, "");
+	await writeFile(versionNode, "");
+	await writeFile(stableLauncher, "");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableLauncher,
+		}),
+	);
+	const icon1 = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const icon2 = fileURLToPath(new URL("../client/public/favicon.png", import.meta.url));
+	const seen: Array<Record<string, string>> = [];
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		seen.push(values);
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, JSON.stringify(values));
+		return "";
 	};
-	for (const [name, text] of Object.entries(files)) await writeFile(join(app, name), text);
-	const record = (current: Record<string, string>) => ({
-		v: 1,
-		owner: "pancode-gui-windows",
-		distro: "Test",
-		launch: "key",
-		files: Object.entries(current).map(([name, text]) => ({ path: join(app, name), sha256: sha(text) })),
-		appDirectory: "C:\\pancode",
-		appId: "dev.pancode.PanCode.test",
-	});
-	await writeFile(join(directory, "windows.json"), JSON.stringify(record(files)));
-	// An upgrade rewrites the launcher only when its launch paths change, so the launch brings the scripts current.
-	assert.equal(await refreshWindowsAppScripts(directory), true);
-	const current = { ...files, "identity.cs": windowsIdentitySource, "app.ps1": `\uFEFF${windowsAppScript}` };
-	for (const [name, text] of Object.entries(current)) assert.equal(await readFile(join(app, name), "utf8"), text, name);
-	assert.deepEqual(JSON.parse(await readFile(join(directory, "windows.json"), "utf8")), record(current));
-	assert.equal(await windowsLauncherStatus(directory), "installed");
-	assert.equal(await refreshWindowsAppScripts(directory), false);
-	// A launch stopped after it wrote the scripts and before it recorded them: this version's own bytes are intact.
-	await writeFile(join(directory, "windows.json"), JSON.stringify(record(files)));
-	assert.equal(await windowsLauncherStatus(directory), "installed");
-	assert.equal(await refreshWindowsAppScripts(directory), true);
-	assert.deepEqual(JSON.parse(await readFile(join(directory, "windows.json"), "utf8")), record(current));
-	// A script someone changed is left alone; the launch then refuses it as before.
-	await writeFile(join(app, "app.ps1"), "edited by hand");
-	assert.equal(await refreshWindowsAppScripts(directory), false);
-	assert.equal(await readFile(join(app, "app.ps1"), "utf8"), "edited by hand");
+	const launch = { node: versionNode, entry: serverEntry, icon: icon1 };
+	assert.equal(await windowsLauncherStatus(directory, "win32"), "absent");
+	const first = await installWindowsLauncher(directory, launch, [programs, "", local], "win32", runPs);
+	assert.equal(first.status, "installed");
+	assert.equal(await windowsLauncherStatus(directory, "win32"), "installed");
+	assert.equal(seen[0]?.PANCODE_WIN_MENU_ARGS, nativeWindowsLaunchArguments(launch, directory, stableLauncher));
+	assert.ok(!seen[0]?.PANCODE_WIN_MENU_ARGS?.includes(versionDir));
+	const manifest1 = JSON.parse(await readFile(join(directory, "windows.json"), "utf8"));
+	assert.equal(manifest1.mode, "win32");
+	const firstIcon = (manifest1.files as Array<{ path: string }>).find((file) => basename(file.path).endsWith(".ico"));
+	assert.ok(firstIcon);
+	// Refresh with a different icon rotates the hashed .ico and removes the superseded one.
+	await installWindowsLauncher(directory, { ...launch, icon: icon2 }, [programs, "", local], "win32", runPs);
+	await assert.rejects(readFile(firstIcon.path), { code: "ENOENT" });
+	// Modifying any owned file is detected strictly and blocks both refresh and uninstall.
+	const menuPath = join(programs, "PanCode.lnk");
+	const menuBytes = await readFile(menuPath);
+	await writeFile(menuPath, "edited by hand");
+	assert.equal(await windowsLauncherStatus(directory, "win32"), "modified");
+	await assert.rejects(uninstallWindowsLauncher(directory, runPs), /changed/);
+	await assert.rejects(installWindowsLauncher(directory, launch, [programs, "", local], "win32", runPs), /changed/);
+	await writeFile(menuPath, menuBytes);
+	assert.equal(await uninstallWindowsLauncher(directory, runPs), "absent");
+	await assert.rejects(readFile(menuPath), { code: "ENOENT" });
+	await assert.rejects(readFile(join(directory, "windows.json")), { code: "ENOENT" });
 });
 
 test("managed Windows app uses its owned profile and shell identity and uninstall removes that profile", {

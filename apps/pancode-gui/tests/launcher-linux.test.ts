@@ -52,9 +52,70 @@ test("Linux launcher installs absolute checkout paths, verifies ownership, and l
 	assert.equal((await uninstallLauncher(prefix)).status, "absent");
 	await symlink(join(installed.directory, "unrelated.desktop"), installed.entry);
 	await assert.rejects(installLauncher(prefix, paths));
-	for (const platform of ["darwin", "win32"] as const)
-		await assert.rejects(launcherStatus(prefix, platform), /Linux only/);
+	for (const platform of ["win32", "freebsd"] as const)
+		await assert.rejects(launcherStatus(prefix, platform), /Linux and macOS/);
 	await assert.rejects(launcherStatus("relative"), /absolute/);
+});
+
+test("macOS launcher creates a hash-verified PanCode.app bundle and execs the installer's stable launcher", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-macos-launcher-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const appsDir = join(root, "Applications");
+	const stateDir = join(root, "background");
+	const installRoot = join(root, "install");
+	const versionDir = join(installRoot, "versions/0.9.5");
+	const serverEntry = join(versionDir, "lib/node_modules/pancode/dist/gui/server.js");
+	const versionNode = join(versionDir, "bin/node");
+	const stableBin = join(root, "bin/pancode");
+	await mkdir(join(versionDir, "lib/node_modules/pancode/dist/gui"), { recursive: true });
+	await mkdir(join(versionDir, "bin"), { recursive: true });
+	await mkdir(join(root, "bin"), { recursive: true });
+	await mkdir(stateDir, { recursive: true, mode: 0o700 });
+	await writeFile(serverEntry, "export {};\n");
+	await writeFile(versionNode, "#!/bin/sh\n");
+	await writeFile(stableBin, "#!/bin/sh\n# pancode-installer launcher\n");
+	await writeFile(
+		join(installRoot, "install.json"),
+		JSON.stringify({
+			schema: 3,
+			kind: "pancode-installer",
+			current: versionDir,
+			node: versionNode,
+			launcher: stableBin,
+		}),
+	);
+	const paths = { node: versionNode, entry: serverEntry, background: stateDir };
+	assert.equal((await launcherStatus(appsDir, "darwin", stateDir)).status, "absent");
+	const installed = await installLauncher(appsDir, paths, "darwin", stateDir);
+	assert.equal(installed.status, "installed");
+	assert.equal(installed.entry, join(appsDir, "PanCode.app"));
+	assert.equal(installed.manifest, join(stateDir, "macos-app.json"));
+	const plist = await readFile(join(installed.entry, "Contents/Info.plist"), "utf8");
+	assert.match(plist, /<key>CFBundleIdentifier<\/key>\s*<string>dev\.pancode\.PanCode<\/string>/);
+	assert.match(plist, /<key>CFBundleName<\/key>\s*<string>PanCode<\/string>/);
+	assert.match(plist, /<key>CFBundleExecutable<\/key>\s*<string>PanCode<\/string>/);
+	assert.match(plist, /<key>CFBundleIconFile<\/key>\s*<string>PanCode\.icns<\/string>/);
+	assert.match(plist, /<key>LSUIElement<\/key>\s*<false\/>/);
+	const icns = await readFile(join(installed.entry, "Contents/Resources/PanCode.icns"));
+	assert.equal(icns.subarray(0, 4).toString("ascii"), "icns");
+	assert.equal(icns.readUInt32BE(4), icns.length);
+	const executable = await readFile(join(installed.entry, "Contents/MacOS/PanCode"), "utf8");
+	assert.ok(executable.includes(`exec '${stableBin}' 'gui' 'background' 'open' '--directory' '${stateDir}'`));
+	assert.ok(!executable.includes(versionDir), "installer-managed app execs stable launcher, never a versioned path");
+	// Tampering is detected and stops both reinstall and uninstall without deleting anything.
+	await writeFile(join(installed.entry, "Contents/MacOS/PanCode"), `${executable}# user edit\n`);
+	assert.equal((await launcherStatus(appsDir, "darwin", stateDir)).status, "conflict");
+	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
+	await assert.rejects(installLauncher(appsDir, paths, "darwin", stateDir), /modified|verified/);
+	await writeFile(join(installed.entry, "Contents/MacOS/PanCode"), executable);
+	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
+	await assert.rejects(readFile(join(installed.entry, "Contents/Info.plist")), { code: "ENOENT" });
+	await assert.rejects(readFile(installed.manifest), { code: "ENOENT" });
+	// Reinstall after uninstall succeeds cleanly; a foreign PanCode.app without manifest is refused.
+	assert.equal((await installLauncher(appsDir, paths, "darwin", stateDir)).status, "installed");
+	assert.equal((await uninstallLauncher(appsDir, "darwin", stateDir)).status, "absent");
+	await mkdir(installed.entry, { recursive: true });
+	await assert.rejects(uninstallLauncher(appsDir, "darwin", stateDir), /ownership/);
 });
 
 test("a symlink at the desktop entry is named with its next step and neither followed nor removed", async (t) => {

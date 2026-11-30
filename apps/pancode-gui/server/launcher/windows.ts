@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
-import { userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, join, win32 } from "node:path";
 import { makeDirectory } from "../pancode/http-shims.js";
 import { isWsl, runWindowsPowerShell } from "../process-policy.js";
 import type { LaunchPaths } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
+import { resolveStableLauncher } from "./macos-app.js";
 import { windowsAppScript, windowsIdentitySource } from "./windows-app.js";
 
 /**
- * Windows entry points for a background app that lives in WSL. A Start Menu shortcut wakes WSL, starts
- * the service and opens the app window; a Startup shortcut wakes WSL at sign-in so a Windows restart
- * never leaves the installed app without its server. Ownership is recorded beside the background files
+ * Windows entry points for a background app on native Windows and under WSL.
+ * Native Windows gets a Start Menu shortcut (Task Scheduler already starts the service at sign-in).
+ * WSL gets a Start Menu shortcut that wakes WSL, starts the service and opens the managed app window,
+ * plus a Startup shortcut that wakes WSL at sign-in. Ownership is recorded beside the background files
  * and only files whose recorded hash still matches are ever removed.
  */
 const owner = "pancode-gui-windows";
@@ -21,9 +23,11 @@ const menuName = "PanCode.lnk";
 const startupName = "PanCode (background).lnk";
 const manifestName = "windows.json";
 
+export type RunWindowsPowerShell = typeof runWindowsPowerShell;
+
 const foldersScript =
 	"$ErrorActionPreference='Stop'; [Environment]::GetFolderPath('Programs'); [Environment]::GetFolderPath('Startup'); [Environment]::GetFolderPath('LocalApplicationData'); Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'";
-const shortcutScript = [
+const menuShortcutLines = [
 	"$ErrorActionPreference='Stop'",
 	"$s=New-Object -ComObject WScript.Shell",
 	"$a=$s.CreateShortcut($env:PANCODE_WIN_MENU_PATH)",
@@ -33,6 +37,10 @@ const shortcutScript = [
 	"$a.Description='Build and explore with PanCode'",
 	"$a.WindowStyle=7",
 	"$a.Save()",
+];
+const nativeShortcutScript = menuShortcutLines.join("; ");
+const shortcutScript = [
+	...menuShortcutLines,
 	"Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE",
 	"[PancodeIdentity]::SetShortcut($env:PANCODE_WIN_MENU_PATH,$env:PANCODE_WIN_APP_ID)",
 	"$b=$s.CreateShortcut($env:PANCODE_WIN_STARTUP_PATH)",
@@ -42,24 +50,30 @@ const shortcutScript = [
 	"$b.Description='Starts the PanCode background app when you sign in'",
 	"$b.WindowStyle=7",
 	"$b.Save()",
-	"if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if (($c.TargetPath -match 'wslg?\\.exe$' -and $c.Arguments.StartsWith($env:PANCODE_WIN_PIN_PREFIX) -and $c.Arguments.EndsWith($env:PANCODE_WIN_PIN_SUFFIX)) -or ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_OLD_ARGS)) { $c.TargetPath=$env:PANCODE_WIN_TARGET; $c.Arguments=$env:PANCODE_WIN_MENU_ARGS; $c.IconLocation=$env:PANCODE_WIN_ICON; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }",
+	"if ($env:PANCODE_WIN_PIN_FOLDER -and (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER)) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_MENU_ARGS) { $c.IconLocation=$env:PANCODE_WIN_ICON; $c.Save(); [PancodeIdentity]::SetShortcut($_.FullName,$env:PANCODE_WIN_APP_ID) } } }",
 ].join("; ");
 
 type Owned = { path: string; sha256: string };
-type WindowsFolders = readonly [string, string, string, string?];
-type Manifest = {
+export type WindowsFolders = readonly [string, string, string, string?];
+type BaseManifest = {
 	v: 1;
 	owner: typeof owner;
-	distro: string;
 	launch: string;
 	files: Owned[];
-	pinFolder?: string;
-	target?: string;
-	menuArgs?: string;
-	appDirectory?: string;
-	appId?: string;
-	folders?: WindowsFolders;
+	menuPath: string;
+	target: string;
+	menuArgs: string;
+	appDirectory: string;
 };
+type NativeManifest = BaseManifest & { mode: "win32" };
+type WslManifest = BaseManifest & {
+	mode: "wsl";
+	distro: string;
+	pinFolder: string;
+	appId: string;
+	folders: WindowsFolders;
+};
+type Manifest = NativeManifest | WslManifest;
 export type WindowsLauncherState = "unsupported" | "absent" | "installed" | "modified";
 
 async function publish(path: string, value: string | Buffer) {
@@ -98,25 +112,19 @@ export function windowsArgument(value: string) {
 	if (/^[\w@%+=:,./~-]+$/.test(value)) return value;
 	return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
-/**
- * The launcher an installer-managed install keeps on PATH. It resolves the current version on every
- * launch, where the server entry names one version and goes stale in a pinned copy at the next upgrade.
- */
-async function stableLauncher(entry: string): Promise<string | null> {
-	const root = /^(.+)\/versions\/[^/]+\/lib\/node_modules\/pancode\/dist\/gui\/server\.js$/.exec(entry)?.[1];
-	if (!root) return null;
-	try {
-		const record = JSON.parse(await readFile(join(root, "install.json"), "utf8")) as {
-			kind?: unknown;
-			launcher?: unknown;
-		};
-		if (record.kind !== "pancode-installer" || typeof record.launcher !== "string" || !isAbsolute(record.launcher))
-			return null;
-		return (await stat(record.launcher)).isFile() ? record.launcher : null;
-	} catch {
-		// No readable install record: the versioned entry is the only launcher there is.
-		return null;
-	}
+export function nativeWindowsLaunchArguments(launch: LaunchPaths, directory: string, launcher: string | null = null) {
+	return [
+		"--headless",
+		...(launcher
+			? [launcher, "gui"]
+			: [launch.node, ...(launch.loader ? ["--import", launch.loader] : []), launch.entry]),
+		"background",
+		"open",
+		"--directory",
+		directory,
+	]
+		.map(windowsArgument)
+		.join(" ");
 }
 export function wslLaunchArguments(
 	distro: string,
@@ -188,21 +196,48 @@ function icoFromPng(png: Buffer) {
 	return Buffer.concat([header, png]);
 }
 
+function isOwnedList(value: unknown): value is Owned[] {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every(
+			(file) =>
+				file !== null &&
+				typeof file === "object" &&
+				typeof (file as Owned).path === "string" &&
+				typeof (file as Owned).sha256 === "string" &&
+				/^[0-9a-f]{64}$/.test((file as Owned).sha256),
+		)
+	);
+}
+
 async function readManifest(directory: string): Promise<Manifest | null> {
 	const file = join(directory, manifestName);
 	const text = await bytes(file);
 	if (text === null) return null;
 	try {
-		const value = JSON.parse(text.toString("utf8"));
+		const value = JSON.parse(text.toString("utf8")) as Record<string, unknown>;
 		if (
 			value?.v === 1 &&
 			value.owner === owner &&
-			typeof value.distro === "string" &&
 			typeof value.launch === "string" &&
-			Array.isArray(value.files) &&
-			value.files.every((file: Owned) => typeof file?.path === "string" && typeof file.sha256 === "string")
-		)
-			return value;
+			typeof value.menuPath === "string" &&
+			typeof value.target === "string" &&
+			typeof value.menuArgs === "string" &&
+			typeof value.appDirectory === "string" &&
+			isOwnedList(value.files)
+		) {
+			if (value.mode === "win32") return value as unknown as NativeManifest;
+			if (
+				value.mode === "wsl" &&
+				typeof value.distro === "string" &&
+				typeof value.pinFolder === "string" &&
+				typeof value.appId === "string" &&
+				Array.isArray(value.folders) &&
+				value.folders.length >= 3
+			)
+				return value as unknown as WslManifest;
+		}
 	} catch {
 		/* A malformed record never grants ownership. */
 	}
@@ -210,77 +245,149 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 		`Windows launcher record at ${file} is invalid; no Windows files were changed. Delete ${file} or run pancode gui background install.`,
 	);
 }
-/** The scripts a launch runs, as this version writes them. */
-const appScripts: Readonly<Record<string, string>> = {
-	"identity.cs": windowsIdentitySource,
-	"app.ps1": `\uFEFF${windowsAppScript}`,
-};
 
-/**
- * Brings the scripts a launch runs up to this version. An upgrade rewrites the launcher only when its launch
- * paths change, so an install keeps the scripts the version that installed it wrote. A script is rewritten only
- * while its bytes still match the record, so a file someone changed is never overwritten. True when one was.
- */
-export async function refreshWindowsAppScripts(directory: string) {
-	const manifest = await readManifest(directory);
-	if (manifest === null || (await inspect(manifest.files)).changed) return false;
-	let rewritten = false;
-	const files: Owned[] = [];
-	for (const file of manifest.files) {
-		const text = appScripts[basename(file.path)];
-		if (text === undefined || sha256Hex(text) === file.sha256 || (await bytes(file.path)) === null) {
-			files.push(file);
-			continue;
-		}
-		await publish(file.path, text);
-		files.push({ path: file.path, sha256: sha256Hex(text) });
-		rewritten = true;
-	}
-	if (rewritten) await publish(join(directory, manifestName), `${JSON.stringify({ ...manifest, files }, null, 2)}\n`);
-	return rewritten;
-}
-
-/**
- * Each recorded file is missing, its recorded bytes, or changed. A launch writes the scripts and then the record, so a
- * script holding this version's own bytes is intact even when the record names the bytes it replaced.
- */
 async function inspect(files: Owned[]) {
 	let changed = false,
 		missingAny = false;
 	for (const file of files) {
 		const current = await bytes(file.path);
-		const ours = appScripts[basename(file.path)];
 		if (current === null) missingAny = true;
-		else if (sha256Hex(current) !== file.sha256 && (ours === undefined || sha256Hex(current) !== sha256Hex(ours)))
-			changed = true;
+		else if (sha256Hex(current) !== file.sha256) changed = true;
 	}
 	return { changed, missing: missingAny };
 }
 
-export async function windowsLauncherStatus(directory: string): Promise<WindowsLauncherState> {
+export async function windowsLauncherStatus(
+	directory: string,
+	platform: NodeJS.Platform = process.platform,
+): Promise<WindowsLauncherState> {
 	const manifest = await readManifest(directory);
-	if (manifest === null) return isWsl() ? "absent" : "unsupported";
+	if (manifest === null) return platform === "win32" || (platform === "linux" && isWsl()) ? "absent" : "unsupported";
 	const { changed, missing: gone } = await inspect(manifest.files);
 	return changed || gone ? "modified" : "installed";
 }
 
-export async function installWindowsLauncher(directory: string, launch: LaunchPaths, folders?: WindowsFolders) {
-	if (!isWsl()) return { status: "unsupported" as const };
-	const distro = process.env.WSL_DISTRO_NAME ?? "",
+function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Manifest | null, env: NodeJS.ProcessEnv) {
+	const home = env.USERPROFILE || env.HOME || homedir();
+	const programs =
+		folders?.[0] ||
+		(existing?.mode === "win32" ? dirname(existing.menuPath) : undefined) ||
+		join(env.APPDATA || join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs");
+	const local = folders?.[2] || env.LOCALAPPDATA || join(home, "AppData", "Local");
+	return { programs, local };
+}
+
+async function requireUnchangedManifest(directory: string): Promise<Manifest | null> {
+	const existing = await readManifest(directory);
+	if (existing && (await inspect(existing.files)).changed)
+		throw new Error("Windows launcher files were changed; they will not be replaced. Remove them or restore them first.");
+	return existing;
+}
+
+async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
+	if (!iconPath) throw new Error("The app icon path is required for the Windows launcher.");
+	const icoBytes = icoFromPng(await readFile(iconPath));
+	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
+	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
+	const icon = join(iconDir, iconName);
+	await makeDirectory(iconDir);
+	await publish(icon, icoBytes);
+	return { icon, iconName };
+}
+
+async function recordOwnedFiles(paths: readonly string[], existing: Manifest | null): Promise<Owned[]> {
+	const files: Owned[] = [];
+	for (const path of paths) {
+		const written = await bytes(path);
+		if (written === null) throw new Error("Windows did not create the launcher shortcut.");
+		files.push({ path, sha256: sha256Hex(written) });
+	}
+	for (const old of existing?.files ?? []) {
+		if (!files.some((file) => file.path === old.path))
+			await unlink(old.path).catch((error) => {
+				if (!missing(error)) throw error;
+			});
+	}
+	return files;
+}
+
+/** Checked before native Windows background install mutates the service or task. */
+export async function assertWindowsLauncherInstallable(
+	directory: string,
+	folders?: WindowsFolders,
+	env: NodeJS.ProcessEnv = process.env,
+) {
+	const existing = await requireUnchangedManifest(directory);
+	if (existing) return;
+	const { programs } = nativeWindowsFolders(folders, null, env);
+	if ((await bytes(join(programs, menuName))) !== null)
+		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+}
+
+async function installNativeWindowsLauncher(
+	directory: string,
+	launch: LaunchPaths,
+	folders: WindowsFolders | undefined,
+	runPs: RunWindowsPowerShell,
+	env: NodeJS.ProcessEnv,
+) {
+	const existing = await requireUnchangedManifest(directory);
+	const { programs, local } = nativeWindowsFolders(folders, existing, env);
+	const menu = join(programs, menuName);
+	await makeDirectory(dirname(menu));
+	if (!existing && (await bytes(menu)) !== null)
+		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+	const appDirectory =
+		existing?.mode === "win32" && !folders?.[2]
+			? existing.appDirectory
+			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
+	const { icon } = await writeWindowsIcon(appDirectory, launch.icon);
+	const launcher = await resolveStableLauncher(launch.entry);
+	const target = win32.join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "conhost.exe");
+	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
+	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
+	await runPs(nativeShortcutScript, {
+		PANCODE_WIN_MENU_PATH: menu,
+		PANCODE_WIN_TARGET: target,
+		PANCODE_WIN_MENU_ARGS: menuArgs,
+		PANCODE_WIN_ICON: `${icon},0`,
+	});
+	const files = await recordOwnedFiles([menu, icon], existing);
+	const record: NativeManifest = {
+		v: 1,
+		owner,
+		mode: "win32",
+		launch: sha256Hex(`${target}\n${menuArgs}`),
+		files,
+		menuPath: menu,
+		target,
+		menuArgs,
+		appDirectory,
+	};
+	await publish(join(directory, manifestName), `${JSON.stringify(record, null, 2)}\n`);
+	return { status: "installed" as const, files: files.map((file) => file.path) };
+}
+
+export async function installWindowsLauncher(
+	directory: string,
+	launch: LaunchPaths,
+	folders?: WindowsFolders,
+	platform: NodeJS.Platform = process.platform,
+	runPs: RunWindowsPowerShell = runWindowsPowerShell,
+	env: NodeJS.ProcessEnv = process.env,
+) {
+	if (platform === "win32") return installNativeWindowsLauncher(directory, launch, folders, runPs, env);
+	if (platform !== "linux" || !isWsl()) return { status: "unsupported" as const };
+	const distro = env.WSL_DISTRO_NAME ?? "",
 		user = userInfo().username;
-	const launcher = await stableLauncher(launch.entry);
+	const launcher = await resolveStableLauncher(launch.entry);
 	const rawMenuArgs = wslLaunchArguments(distro, user, launch, directory, "open", launcher),
 		rawStartupArgs = wslLaunchArguments(distro, user, launch, directory, "start", launcher);
-	const existing = await readManifest(directory);
-	if (existing) {
-		const { changed } = await inspect(existing.files);
-		if (changed)
-			throw new Error(
-				"Windows launcher files were changed; they will not be replaced. Remove them or restore them first.",
-			);
-	}
+	const existing = await requireUnchangedManifest(directory);
 	const [programs, startup, local, pinFolder] =
-		folders ?? existing?.folders ?? (await runWindowsPowerShell(foldersScript)).trim().split("\n");
+		folders ??
+		(existing?.mode === "wsl" ? existing.folders : undefined) ??
+		(await runPs(foldersScript)).trim().split("\n");
 	if (!programs || !startup || !local) throw new Error("Windows did not report its shortcut folders.");
 	const windowsDirectory = `${local}\\pancode\\gui\\${sha256Hex(`${distro}\n${user}\n${directory}`).slice(0, 16)}`;
 	const relaunch = `C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoP -W Hidden -EP Bypass -File "${windowsDirectory}\\open.ps1"`;
@@ -302,13 +409,7 @@ export async function installWindowsLauncher(directory: string, launch: LaunchPa
 				throw new Error(
 					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
 				);
-	if (!launch.icon) throw new Error("The app icon path is required for the Windows launcher.");
-	const icoBytes = icoFromPng(await readFile(launch.icon));
-	// Content-hashed icon name busts Windows Start Menu and Explorer icon caches on icon updates.
-	const iconName = `pancode-${sha256Hex(icoBytes).slice(0, 8)}.ico`;
-	const icon = join(windowsToWsl(windowsDirectory), iconName);
-	await makeDirectory(dirname(icon));
-	await publish(icon, icoBytes);
+	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
 	const openScript = join(dirname(icon), "open.ps1"),
 		startScript = join(dirname(icon), "start.ps1");
 	await publish(openScript, visibleWslScript(rawMenuArgs));
@@ -317,41 +418,32 @@ export async function installWindowsLauncher(directory: string, launch: LaunchPa
 		appScript = join(dirname(icon), "app.ps1"),
 		identityFile = join(dirname(icon), "app-id");
 	const appId = `dev.pancode.PanCode.${sha256Hex(`${distro}\n${user}\n${directory}`).slice(0, 16)}`;
-	await publish(identitySource, appScripts["identity.cs"] as string);
-	await publish(appScript, appScripts["app.ps1"] as string);
+	await publish(identitySource, windowsIdentitySource);
+	await publish(appScript, `\uFEFF${windowsAppScript}`);
 	await publish(identityFile, appId);
-	await runWindowsPowerShell(shortcutScript, {
+	await runPs(shortcutScript, {
 		PANCODE_WIN_MENU_PATH: `${programs}\\${menuName}`,
 		PANCODE_WIN_STARTUP_PATH: `${startup}\\${startupName}`,
 		PANCODE_WIN_TARGET: target,
 		PANCODE_WIN_IDENTITY_SOURCE: `${windowsDirectory}\\identity.cs`,
 		PANCODE_WIN_APP_ID: appId,
 		PANCODE_WIN_PIN_FOLDER: pinFolder ?? "",
-		PANCODE_WIN_OLD_ARGS: existing?.menuArgs ?? "",
-		PANCODE_WIN_PIN_PREFIX: `-d ${windowsArgument(distro)} -u ${windowsArgument(user)} --cd ~ -- `,
 		PANCODE_WIN_MENU_ARGS: menuArgs,
 		PANCODE_WIN_STARTUP_ARGS: startupArgs,
-		PANCODE_WIN_PIN_SUFFIX: `background open --directory ${windowsArgument(directory)}`,
 		PANCODE_WIN_ICON: `${windowsDirectory}\\${iconName},0`,
 	});
-	const files: Owned[] = [];
-	for (const path of [menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile]) {
-		const written = await bytes(path);
-		if (written === null) throw new Error("Windows did not create the launcher shortcut.");
-		files.push({ path, sha256: sha256Hex(written) });
-	}
-	for (const old of existing?.files ?? []) {
-		if (!files.some((file) => file.path === old.path))
-			await unlink(old.path).catch((error) => {
-				if (!missing(error)) throw error;
-			});
-	}
-	const record: Manifest = {
+	const files = await recordOwnedFiles(
+		[menu, boot, icon, openScript, startScript, identitySource, appScript, identityFile],
+		existing,
+	);
+	const record: WslManifest = {
 		v: 1,
 		owner,
+		mode: "wsl",
 		distro,
 		launch: launchKey,
 		files,
+		menuPath: menu,
 		pinFolder: pinFolder ?? "",
 		target,
 		menuArgs,
@@ -372,16 +464,16 @@ export async function openManagedWindowsApp(
 	url: string,
 	directory: string,
 	live = false,
+	runPs: RunWindowsPowerShell = runWindowsPowerShell,
 ): Promise<false | "focused" | "opened"> {
 	if (!isWsl()) return false;
 	const manifest = await readManifest(directory);
-	if (!manifest?.appDirectory || !manifest.appId) return false;
+	if (manifest?.mode !== "wsl") return false;
 	if ((await inspect(manifest.files)).changed)
 		throw new Error("Windows launcher files were changed; run pancode doctor --fix.");
-	await refreshWindowsAppScripts(directory);
 	const iconFile = manifest.files.find((file) => basename(file.path).endsWith(".ico"));
 	if (!iconFile) throw new Error("Windows launcher record is missing its icon file; run pancode doctor --fix.");
-	const output = await runWindowsPowerShell("$ErrorActionPreference='Stop'; & $env:PANCODE_WIN_APP_SCRIPT", {
+	const output = await runPs("$ErrorActionPreference='Stop'; & $env:PANCODE_WIN_APP_SCRIPT", {
 		PANCODE_WIN_APP_SCRIPT: `${manifest.appDirectory}\\app.ps1`,
 		PANCODE_WIN_URL: url,
 		PANCODE_WIN_LIVE: live ? "1" : "0",
@@ -392,22 +484,22 @@ export async function openManagedWindowsApp(
 }
 
 /** Removes only what this installation recorded, and only while the recorded bytes are still there. */
-export async function uninstallWindowsLauncher(directory: string) {
+export async function uninstallWindowsLauncher(directory: string, runPs: RunWindowsPowerShell = runWindowsPowerShell) {
 	const manifest = await readManifest(directory);
 	if (manifest === null) return "absent" as const;
 	if ((await inspect(manifest.files)).changed)
 		throw new Error("Windows launcher files were changed; they will not be removed.");
-	if (manifest.pinFolder && manifest.target && manifest.menuArgs) {
-		await runWindowsPowerShell(
-			"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; if (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_MENU_ARGS) { Remove-Item -LiteralPath $_.FullName -Force } } }",
-			{
-				PANCODE_WIN_PIN_FOLDER: manifest.pinFolder,
-				PANCODE_WIN_TARGET: manifest.target,
-				PANCODE_WIN_MENU_ARGS: manifest.menuArgs,
-			},
-		);
-	}
-	if (manifest.appDirectory && manifest.appId) {
+	if (manifest.mode === "wsl") {
+		if (manifest.pinFolder) {
+			await runPs(
+				"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; if (Test-Path -LiteralPath $env:PANCODE_WIN_PIN_FOLDER) { Get-ChildItem -LiteralPath $env:PANCODE_WIN_PIN_FOLDER -Filter '*.lnk' | ForEach-Object { $c=$s.CreateShortcut($_.FullName); if ($c.TargetPath -eq $env:PANCODE_WIN_TARGET -and $c.Arguments -eq $env:PANCODE_WIN_MENU_ARGS) { Remove-Item -LiteralPath $_.FullName -Force } } }",
+				{
+					PANCODE_WIN_PIN_FOLDER: manifest.pinFolder,
+					PANCODE_WIN_TARGET: manifest.target,
+					PANCODE_WIN_MENU_ARGS: manifest.menuArgs,
+				},
+			);
+		}
 		const base = windowsToWsl(manifest.appDirectory);
 		const identity = join(base, "app-id");
 		if (
@@ -416,7 +508,7 @@ export async function uninstallWindowsLauncher(directory: string) {
 		)
 			throw new Error("Windows desktop profile ownership could not be verified.");
 		// Close only browser processes using the profile this launcher created; personal profiles are untouched.
-		await runWindowsPowerShell(
+		await runPs(
 			"$ErrorActionPreference='Stop'; Add-Type -Path $env:PANCODE_WIN_IDENTITY_SOURCE; Get-CimInstance Win32_Process | Where-Object { $_.Name -in @('chrome.exe','msedge.exe') -and [PancodeIdentity]::UsesProfile($_.CommandLine,$env:PANCODE_WIN_PROFILE) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
 			{
 				PANCODE_WIN_PROFILE: `${manifest.appDirectory}\\browser`,
@@ -432,20 +524,20 @@ export async function uninstallWindowsLauncher(directory: string) {
 			if (!missing(error)) throw error;
 		});
 	await unlink(join(directory, manifestName));
-	if (manifest.appDirectory) {
-		const base = windowsToWsl(manifest.appDirectory);
-		for (const folder of [base, dirname(base), dirname(dirname(base))]) {
-			await rmdir(folder).catch((error: NodeJS.ErrnoException) => {
-				if (!missing(error) && error.code !== "ENOTEMPTY") throw error;
-			});
-		}
+	const base = manifest.mode === "wsl" ? windowsToWsl(manifest.appDirectory) : manifest.appDirectory;
+	for (const folder of [base, dirname(base), dirname(dirname(base))]) {
+		await rmdir(folder).catch((error: NodeJS.ErrnoException) => {
+			if (!missing(error) && error.code !== "ENOTEMPTY") throw error;
+		});
 	}
 	return "absent" as const;
 }
 
 /** Checked before an uninstall changes anything, so a modified shortcut stops the whole removal. */
-export async function assertWindowsLauncherRemovable(directory: string) {
+export async function assertWindowsLauncherRemovable(directory: string): Promise<string | null> {
 	const manifest = await readManifest(directory);
-	if (manifest && (await inspect(manifest.files)).changed)
-		throw new Error("Windows launcher files were changed; they will not be removed.");
+	if (manifest === null) return null;
+	const { changed } = await inspect(manifest.files);
+	if (changed) throw new Error("Windows launcher files were changed; they will not be removed.");
+	return (await bytes(manifest.menuPath)) !== null ? manifest.menuPath : null;
 }

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { missingBuildFiles, staleRunningBuilds } from "../core/running-build.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { packageManagerLaunch } from "../core/self-update.js";
@@ -11,10 +13,152 @@ import type { DoctorFinding } from "../domains/install/doctor.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { inspectGuiBackground } from "./gui.js";
 
+function pathPresent(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function readText(path: string): string | null {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return null;
+	}
+}
+
+function listMatching(dir: string, match: (name: string) => boolean): string[] {
+	try {
+		return readdirSync(dir).filter(match).sort();
+	} catch {
+		return [];
+	}
+}
+
+const unescapeXml = (value: string) =>
+	value.replaceAll("&quot;", '"').replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&amp;", "&");
+
+function macosManifestLive(manifestPath: string): boolean {
+	const text = readText(manifestPath);
+	if (text === null) return false;
+	try {
+		const parsed = JSON.parse(text) as { entry?: unknown };
+		return typeof parsed?.entry === "string" && existsSync(parsed.entry);
+	} catch {
+		return false;
+	}
+}
+
+function serviceOwnerLive(file: string, pattern: RegExp, decode?: (value: string) => string): boolean {
+	const match = pattern.exec(readText(file) ?? "")?.[1];
+	return match !== undefined && existsSync(join(dirname(decode ? decode(match) : match), "owner.json"));
+}
+
+/**
+ * Orphaned GUI background services or desktop launchers left on disk without a matching
+ * verified background directory, checked across Linux, macOS and Windows without invoking
+ * any host service manager.
+ */
+export function guiOrphanFindings(
+	stateDir: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): DoctorFinding[] {
+	const rows: DoctorFinding[] = [];
+	const warn = (detail: string) => rows.push({ ok: true, level: "warn", name: "GUI orphan", detail });
+	const bgDir = join(stateDir, "gui/background");
+	const hasBackground = existsSync(join(bgDir, "owner.json"));
+	const expectedHash = createHash("sha256").update(bgDir).digest("hex").slice(0, 12);
+	const home = env.HOME || env.USERPROFILE || homedir();
+
+	if (platform === "linux") {
+		const expectedUnit = `pancode-gui-${expectedHash}.service`;
+		const systemdDir = join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user");
+		const seenUnits = new Set<string>();
+		for (const dir of [systemdDir, join(systemdDir, "default.target.wants")]) {
+			for (const name of listMatching(dir, (entry) => /^pancode-gui-[a-f0-9]{12}\.service$/.test(entry))) {
+				if (seenUnits.has(name) || (hasBackground && name === expectedUnit)) continue;
+				seenUnits.add(name);
+				const file = join(dir, name);
+				if (!serviceOwnerLive(file, /"--persistent"\s+"([^"]+)"/))
+					warn(
+						`orphaned systemd unit ${file} has no matching background setup; disable and remove it with \`systemctl --user disable --now ${name}\``,
+					);
+			}
+		}
+		const appsDir = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "applications");
+		const hasDesktop = pathPresent(join(appsDir, "dev.pancode.PanCode.desktop"));
+		const manifestPath = join(appsDir, "dev.pancode.PanCode.desktop.owner.json");
+		const hasManifest = pathPresent(manifestPath);
+		if (hasDesktop || hasManifest) {
+			let live = false;
+			if (hasDesktop && hasManifest) {
+				try {
+					const parsed = JSON.parse(readText(manifestPath) ?? "") as {
+						launch?: { background?: unknown; entry?: unknown };
+					};
+					const bg = typeof parsed?.launch?.background === "string" ? parsed.launch.background : null;
+					const entry = typeof parsed?.launch?.entry === "string" ? parsed.launch.entry : null;
+					live = (bg === null || existsSync(join(bg, "owner.json"))) && (entry === null || existsSync(entry));
+				} catch {
+					live = false;
+				}
+			}
+			if (!live)
+				warn(
+					`orphaned desktop launcher in ${appsDir} has no matching installation or background setup; remove it with \`pancode gui launcher uninstall\``,
+				);
+		}
+	} else if (platform === "darwin") {
+		const expectedPlist = `dev.pancode.gui.${expectedHash}.plist`;
+		const agentsDir = join(home, "Library", "LaunchAgents");
+		for (const name of listMatching(agentsDir, (entry) => /^dev\.pancode\.gui\.[a-f0-9]{12}\.plist$/.test(entry))) {
+			if (hasBackground && name === expectedPlist) continue;
+			const file = join(agentsDir, name);
+			if (!serviceOwnerLive(file, /<string>([^<]+\/server\.json)<\/string>/, unescapeXml))
+				warn(
+					`orphaned LaunchAgent plist ${file} has no matching background setup; unload and remove it with \`launchctl bootout gui/$(id -u)/${name.slice(0, -".plist".length)} && rm ${shellQuote(file)}\``,
+				);
+		}
+		const appPath = join(home, "Applications", "PanCode.app");
+		if (pathPresent(appPath)) {
+			const customDir = /'--directory'\s+'((?:[^']|'\\'')+)'/
+				.exec(readText(join(appPath, "Contents", "MacOS", "PanCode")) ?? "")?.[1]
+				?.replaceAll("'\\''", "'");
+			const live =
+				macosManifestLive(join(bgDir, "macos-app.json")) ||
+				(customDir !== undefined && macosManifestLive(join(customDir, "macos-app.json")));
+			if (!live)
+				warn(
+					`orphaned macOS application ${appPath} has no matching ownership manifest; remove it or reinstall with \`pancode gui background install\``,
+				);
+		}
+	} else if (platform === "win32" && !(hasBackground && existsSync(join(bgDir, "windows.json")))) {
+		const shortcut = join(
+			env.APPDATA || join(home, "AppData/Roaming"),
+			"Microsoft/Windows/Start Menu/Programs/PanCode.lnk",
+		);
+		if (pathPresent(shortcut))
+			warn(
+				`orphaned Start Menu shortcut ${shortcut} has no matching background setup; remove it or reinstall with \`pancode gui background install\``,
+			);
+		const localGuiDir = join(env.LOCALAPPDATA || join(home, "AppData/Local"), "pancode/gui");
+		if (listMatching(localGuiDir, () => true).length > 0)
+			warn(
+				`orphaned Windows launcher files in ${localGuiDir} have no matching background setup; remove them or reinstall with \`pancode gui background install\``,
+			);
+	}
+	return rows;
+}
+
 export async function installationFindings(fix: boolean): Promise<DoctorFinding[]> {
 	const installation = inspectInstallation();
+	const stateDir = resolvePancodeDirs().state;
 	const rows: DoctorFinding[] = [];
-	if (existsSync(join(resolvePancodeDirs().state, "gui/background"))) {
+	if (existsSync(join(stateDir, "gui/background"))) {
 		try {
 			rows.push(...(await inspectGuiBackground(fix)));
 		} catch (error) {
@@ -25,6 +169,7 @@ export async function installationFindings(fix: boolean): Promise<DoctorFinding[
 			});
 		}
 	}
+	rows.push(...guiOrphanFindings(stateDir));
 	// Old release packages have no completion record; source checkouts can always rebuild one.
 	if (installation.kind === "source" || existsSync(join(installation.root, "dist/build.json"))) {
 		let missing = missingBuildFiles(installation.root);

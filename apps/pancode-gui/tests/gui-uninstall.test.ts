@@ -108,3 +108,103 @@ test("state reset preserves an independent desktop launcher", async (t) => {
 	assert.equal((await launcherStatus(desktopPrefix)).status, "installed");
 	assert.equal(await readFile(before.entry, "utf8"), content);
 });
+
+function fakeService(unitFile: string) {
+	let active = false;
+	const control = async (action: string) => {
+		if (action === "enable") active = true;
+		if (action === "disable") active = false;
+		return `FragmentPath=${active ? unitFile : ""}\nActiveState=${active ? "active" : "inactive"}\n`;
+	};
+	return { control, isActive: () => active };
+}
+
+test("macOS uninstall and reset remove LaunchAgent and hash-verified PanCode.app so reinstall succeeds", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-gui-uninstall-macos-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const stateDir = join(root, "state"),
+		appsDir = join(root, "Applications"),
+		directory = join(stateDir, "gui/background"),
+		appPath = join(appsDir, "PanCode.app");
+	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry }, appsDir);
+	const files = backgroundPaths(directory, "darwin");
+	const svc = fakeService(files.unitFile);
+	await installBackground(directory, config, svc.control, async () => {}, { platform: "darwin" });
+	const options = { stateDir, desktopPrefix: appsDir, packageRoot: config.packageRoot };
+	const expected = [
+		{ label: "Background service", path: directory },
+		{ label: "Desktop launcher", path: appPath },
+	];
+	const plan = await prepareGuiUninstall(options, svc.control, "darwin");
+	assert.deepEqual(plan.items, expected);
+	const scriptPath = join(appPath, "Contents/MacOS/PanCode");
+	const originalScript = await readFile(scriptPath, "utf8");
+	await writeFile(scriptPath, `${originalScript}# edited\n`);
+	await assert.rejects(plan.remove(), /ownership/);
+	assert.equal(svc.isActive(), true);
+	await writeFile(scriptPath, originalScript);
+	await plan.remove();
+	assert.equal(svc.isActive(), false);
+	await assert.rejects(readFile(scriptPath), { code: "ENOENT" });
+	await assert.rejects(readFile(files.manifest), { code: "ENOENT" });
+	assert.deepEqual((await prepareGuiUninstall(options, svc.control, "darwin")).items, []);
+	await installBackground(directory, config, svc.control, async () => {}, { platform: "darwin" });
+	const resetPlan = await prepareGuiUninstall({ ...options, backgroundOnly: true }, svc.control, "darwin");
+	assert.deepEqual(resetPlan.items, expected);
+	await resetPlan.remove();
+	assert.equal(svc.isActive(), false);
+	await assert.rejects(readFile(scriptPath), { code: "ENOENT" });
+	await installLauncher(appsDir, { node: process.execPath, entry: launch.entry }, "darwin", directory);
+	await assert.rejects(
+		prepareGuiUninstall(
+			{ stateDir, desktopPrefix: root, packageRoot: root, backgroundOnly: true },
+			svc.control,
+			"darwin",
+		),
+		/another installation/,
+	);
+	const standaloneReset = await prepareGuiUninstall({ ...options, backgroundOnly: true }, svc.control, "darwin");
+	assert.deepEqual(standaloneReset.items, [{ label: "Desktop launcher", path: appPath }]);
+	await standaloneReset.remove();
+	await assert.rejects(readFile(scriptPath), { code: "ENOENT" });
+});
+
+test("Windows uninstall removes Task Scheduler task and hash-verified Start Menu shortcut", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "pancode-gui-uninstall-win-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const stateDir = join(root, "state"),
+		programs = join(root, "Programs"),
+		directory = join(stateDir, "gui/background"),
+		shortcut = join(programs, "PanCode.lnk");
+	const icon = fileURLToPath(new URL("../client/public/icon-192.png", import.meta.url));
+	const config = await newBackgroundConfig(4317, { node: process.execPath, entry: launch.entry, icon }, programs);
+	const files = backgroundPaths(directory, "win32");
+	const svc = fakeService(files.unitFile);
+	const runPs = async (_script: string, values: Record<string, string> = {}) => {
+		if (values.PANCODE_WIN_MENU_PATH) await writeFile(values.PANCODE_WIN_MENU_PATH, "shortcut-bytes");
+		return "";
+	};
+	await installBackground(directory, config, svc.control, async () => {}, {
+		platform: "win32",
+		windowsFolders: [programs, "", join(root, "Local")],
+		runWindowsPowerShell: runPs,
+	});
+	const plan = await prepareGuiUninstall(
+		{ stateDir, desktopPrefix: programs, packageRoot: config.packageRoot },
+		svc.control,
+		"win32",
+		runPs,
+	);
+	assert.deepEqual(plan.items, [
+		{ label: "Background service", path: directory },
+		{ label: "Desktop launcher", path: shortcut },
+	]);
+	await writeFile(shortcut, "tampered");
+	await assert.rejects(plan.remove(), /changed/);
+	assert.equal(svc.isActive(), true);
+	await writeFile(shortcut, "shortcut-bytes");
+	await plan.remove();
+	assert.equal(svc.isActive(), false);
+	await assert.rejects(readFile(shortcut), { code: "ENOENT" });
+	await assert.rejects(readFile(files.manifest), { code: "ENOENT" });
+});

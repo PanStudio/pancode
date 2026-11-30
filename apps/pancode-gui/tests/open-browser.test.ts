@@ -15,6 +15,7 @@ import {
 	chromiumPwaId,
 	focusAppWindow,
 	isWsl,
+	macosAppCommand,
 	openBrowser,
 	windowsAppCommand,
 } from "../server/process-policy.js";
@@ -153,6 +154,28 @@ test("openApp tries the installed app, then an app window, and only then a tab, 
 	]);
 	assert.deepEqual(appOpenSteps(url, { DISPLAY: ":0", BROWSER: "true" }, "linux", has()), [
 		{ kind: "tab", command: { file: "true", argv: [url], detached: true } },
+	]);
+	// macOS prefers a chromeless Chrome, Edge or Chromium app window and falls back to the default browser.
+	const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+	const macUserEdge = "/Users/me/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge";
+	const macChromium = "/Applications/Chromium.app/Contents/MacOS/Chromium";
+	for (const [present, expected] of [
+		[[macChrome, macUserEdge, macChromium], macChrome],
+		[[macUserEdge, macChromium], macUserEdge],
+		[[macChromium], macChromium],
+	] as const)
+		assert.deepEqual(macosAppCommand(url, { HOME: "/Users/me" }, "darwin", has(...present)), {
+			file: expected,
+			argv: [`--app=${url}`],
+		});
+	assert.equal(macosAppCommand(url, { HOME: "/Users/me" }, "darwin", has()), null);
+	assert.equal(macosAppCommand(url, {}, "linux", has(macChrome)), null);
+	assert.throws(() => macosAppCommand("https://example.com/", {}, "darwin", has(macChrome)));
+	assert.deepEqual(appOpenSteps(url, { HOME: "/Users/me" }, "darwin", has(macChrome)), [
+		{ kind: "app", file: macChrome, argv: [`--app=${url}`] },
+	]);
+	assert.deepEqual(appOpenSteps(url, { HOME: "/Users/me" }, "darwin", has()), [
+		{ kind: "tab", command: { file: "open", argv: [url] } },
 	]);
 });
 

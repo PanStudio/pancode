@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 
 export const launcherId = "dev.pancode.PanCode";
 export const launcherUnsupported =
-	"Desktop installation is currently supported on Linux only. Start the server with --open, or open its printed URL, on this platform.";
+	"Desktop launcher installation is supported on Linux and macOS. On Windows, run pancode gui background install.";
 
 /** Exec has freedesktop quoting, not shell quoting; percent signs are field codes even inside quotes. */
 export function desktopArgument(value: string) {

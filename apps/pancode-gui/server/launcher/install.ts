@@ -5,11 +5,13 @@ import { access, lstat, realpath, stat, unlink, writeFile } from "node:fs/promis
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
-import { makeDirectory, xdgBaseDir } from "../pancode/http-shims.js";
+import { makeDirectory, resolvePancodeDirs, xdgBaseDir } from "../pancode/http-shims.js";
 import { desktopEntry, type LaunchPaths, launcherId, launcherUnsupported } from "./desktop-entry.js";
 import { missing, readBoundedFile, sha256Hex } from "./fs-util.js";
+import { defaultMacosApplicationsDir, installMacosApp, macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 
 const names = { entry: `${launcherId}.desktop`, manifest: `${launcherId}.desktop.owner.json` };
+const defaultMacosManifestDir = () => join(resolvePancodeDirs().state, "gui/background");
 
 /** A file at a launcher path that is there but is not one PanCode may read: a symlink, a directory, a hard link, too large, or another user's. */
 class UnsafeLauncherFile extends Error {}
@@ -41,7 +43,20 @@ async function launcherFiles(prefix: string, platform: NodeJS.Platform = process
 	}
 	return { directory, entry: join(directory, names.entry), manifest: join(directory, names.manifest) };
 }
-export async function launcherStatus(prefix: string, platform: NodeJS.Platform = process.platform) {
+export async function launcherStatus(
+	prefix: string,
+	platform: NodeJS.Platform = process.platform,
+	manifestDir?: string,
+) {
+	if (platform === "darwin") {
+		const state = await macosAppStatus(manifestDir ?? defaultMacosManifestDir(), prefix, platform);
+		return {
+			status: state.status === "unsupported" ? ("absent" as const) : state.status,
+			directory: prefix,
+			entry: state.appPath,
+			manifest: state.manifest,
+		};
+	}
 	const files = await launcherFiles(prefix, platform);
 	// A symlink or other odd file there is never followed or removed; the person who put it there moves it.
 	const read = (path: string) =>
@@ -110,7 +125,17 @@ export async function launcherClash(state: Awaited<ReturnType<typeof launcherSta
 			: "opens PanCode another way, from another installation or without the background app";
 	return `The PanCode desktop entry at ${state.entry} ${reason}. Remove it with ${uninstall}, then run this command again.`;
 }
-export async function installLauncher(prefix: string, paths: LaunchPaths) {
+export async function installLauncher(
+	prefix: string,
+	paths: LaunchPaths,
+	platform: NodeJS.Platform = process.platform,
+	manifestDir?: string,
+) {
+	if (platform === "darwin") {
+		const dir = manifestDir ?? paths.background ?? defaultMacosManifestDir();
+		await installMacosApp(dir, prefix, paths, platform);
+		return launcherStatus(prefix, platform, dir);
+	}
 	const launch = {
 		node: await realpath(paths.node),
 		...(paths.loader ? { loader: await realpath(paths.loader) } : {}),
@@ -119,11 +144,11 @@ export async function installLauncher(prefix: string, paths: LaunchPaths) {
 		...(paths.background ? { background: await realpath(paths.background) } : {}),
 	};
 	const entry = desktopEntry(launch);
-	const state = await launcherStatus(prefix);
+	const state = await launcherStatus(prefix, platform);
 	if (state.status === "installed" && (await contents(state.entry)) === entry) return state;
 	if (state.status !== "absent") throw new Error(await launcherClash(state, prefix));
 	await makeDirectory(state.directory);
-	await launcherFiles(prefix);
+	await launcherFiles(prefix, platform);
 	try {
 		await writeFile(state.entry, entry, { flag: "wx", mode: 0o644 });
 	} catch (error) {
@@ -146,30 +171,47 @@ export async function installLauncher(prefix: string, paths: LaunchPaths) {
 		if ((await contents(state.entry)) === entry) await unlink(state.entry);
 		throw error;
 	}
-	return launcherStatus(prefix);
+	return launcherStatus(prefix, platform);
 }
-export async function uninstallLauncher(prefix: string) {
-	const state = await launcherStatus(prefix);
+export async function uninstallLauncher(
+	prefix: string,
+	platform: NodeJS.Platform = process.platform,
+	manifestDir?: string,
+) {
+	if (platform === "darwin") {
+		const dir = manifestDir ?? defaultMacosManifestDir();
+		const state = await launcherStatus(prefix, platform, dir);
+		if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
+		await uninstallMacosApp(dir);
+		return launcherStatus(prefix, platform, dir);
+	}
+	const state = await launcherStatus(prefix, platform);
 	if (state.status === "conflict") throw new Error("Launcher ownership could not be verified; no files were removed.");
 	if (state.status === "installed" || state.status === "unavailable") {
 		await unlink(state.entry);
 		await unlink(state.manifest);
 	}
-	return launcherStatus(prefix);
+	return launcherStatus(prefix, platform);
 }
 
-export async function launcher(args: string[], paths: LaunchPaths) {
+export async function launcher(args: string[], paths: LaunchPaths, platform: NodeJS.Platform = process.platform) {
 	const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { prefix: { type: "string" } } });
 	const command = positionals[0];
 	if (positionals.length !== 1 || !["install", "status", "uninstall"].includes(command ?? ""))
-		throw new Error("Usage: pancode gui launcher install|status|uninstall [--prefix <absolute XDG data directory>]");
-	const prefix = values.prefix ?? xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share"));
+		throw new Error(
+			"Usage: pancode gui launcher install|status|uninstall [--prefix <absolute desktop applications directory>]",
+		);
+	const prefix =
+		values.prefix ??
+		(platform === "darwin"
+			? defaultMacosApplicationsDir()
+			: xdgBaseDir(process.env.XDG_DATA_HOME, join(homedir(), ".local/share")));
 	const result =
 		command === "install"
-			? await installLauncher(prefix, paths)
+			? await installLauncher(prefix, paths, platform)
 			: command === "uninstall"
-				? await uninstallLauncher(prefix)
-				: await launcherStatus(prefix);
+				? await uninstallLauncher(prefix, platform)
+				: await launcherStatus(prefix, platform);
 	console.log(JSON.stringify(result, null, 2));
 	if (result.status === "conflict" || result.status === "unavailable") process.exitCode = 1;
 }
