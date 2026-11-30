@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, lstatSync, openSync, realpathSync, statSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, lstatSync, openSync, realpathSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Type } from "typebox";
 import { bashSecretValues } from "../core/bash-exec.js";
@@ -335,6 +335,42 @@ function validateEnv(value: unknown): Record<string, string> | string {
 	return env;
 }
 
+/**
+ * Workspace `.venv` Python, matching `src/tools/verify/toolchain.ts` so `run_script`
+ * runs against a uv/venv project's dependencies instead of a bare system interpreter.
+ * Keeps the `.venv` path unresolved so Python finds `pyvenv.cfg` beside `argv[0]`.
+ */
+export function resolveWorkspaceVenvPython(
+	workspaceRoot: string,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	const venvDir = path.join(workspaceRoot, ".venv");
+	try {
+		if (!lstatSync(venvDir).isDirectory()) return null;
+	} catch {
+		return null;
+	}
+	const candidates =
+		platform === "win32"
+			? [path.join(venvDir, "Scripts", "python.exe")]
+			: [path.join(venvDir, "bin", "python"), path.join(venvDir, "bin", "python3")];
+	for (const candidate of candidates) {
+		try {
+			const stat = statSync(candidate);
+			if (!stat.isFile()) continue;
+			if (platform === "win32") {
+				if (stat.size > 0) return candidate;
+			} else {
+				accessSync(candidate, constants.X_OK);
+				return candidate;
+			}
+		} catch {
+			// Missing or non-executable candidate falls through to the next entry or PATH.
+		}
+	}
+	return null;
+}
+
 function validateRequest(args: Record<string, unknown>, workspaceRoot: string, outsideAllowed: boolean): Validation {
 	const interpreterArg = typeof args.interpreter === "string" ? args.interpreter.trim() : "";
 	if (interpreterArg.length === 0) return invalid("missing interpreter argument");
@@ -344,9 +380,24 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 		);
 	}
 	const interpreter = interpreterArg;
+	// One root for everything that follows. The configured root may reach the
+	// workspace through a symbolic link; confinement checks and the runner's
+	// own cwd check compare canonical paths, so the root must be canonical too.
+	let realRoot: string;
+	try {
+		realRoot = realpathSync(workspaceRoot);
+	} catch (error) {
+		return invalid(`workspace root cannot be resolved (${error instanceof Error ? error.message : String(error)})`);
+	}
 	const resolvedInterpreter =
-		interpreter === "python3"
-			? resolvePython3Command()
+		interpreter === "python" || interpreter === "python3"
+			? (() => {
+					const venvPython = resolveWorkspaceVenvPython(realRoot);
+					if (venvPython !== null) return { file: venvPython, prefixArgs: [] };
+					if (interpreter === "python3") return resolvePython3Command();
+					const found = findExecutableOnPath(interpreter);
+					return found === null ? null : { file: found, prefixArgs: [] };
+				})()
 			: (() => {
 					const found = findExecutableOnPath(interpreter);
 					return found === null ? null : { file: found, prefixArgs: [] };
@@ -357,15 +408,6 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 	const scriptArg = typeof args.script === "string" ? args.script.trim() : "";
 	if (scriptArg.length === 0) return invalid("missing script argument");
 	if (scriptArg.includes("\0")) return invalid("script must not contain a NUL byte");
-	// One root for everything that follows. The configured root may reach the
-	// workspace through a symbolic link; confinement checks and the runner's
-	// own cwd check compare canonical paths, so the root must be canonical too.
-	let realRoot: string;
-	try {
-		realRoot = realpathSync(workspaceRoot);
-	} catch (error) {
-		return invalid(`workspace root cannot be resolved (${error instanceof Error ? error.message : String(error)})`);
-	}
 	const scriptAbsolute = path.isAbsolute(scriptArg) ? path.resolve(scriptArg) : path.resolve(realRoot, scriptArg);
 	let scriptRealPath: string;
 	let scriptBytes: number;
