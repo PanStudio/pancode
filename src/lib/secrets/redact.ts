@@ -329,23 +329,28 @@ export function redactSecretsText(
 }
 
 const EXISTING_MARKER_RE = /\[redacted:[a-z-]+\]/gu;
+const RESTORE_MARKER_RE = /\uE000([\uE100-\uF8FF])/gu;
 
 /**
  * {@link redactSecretsText} for text that may already hold `[redacted:…]` markers, which it keeps byte for byte instead of
- * re-redacting `TOKEN=[redacted:sk-key]` as `[redacted:assignment]` and counting it twice. Each marker is masked as
+ * re-redacting `TOKEN=[redacted:sk-key]` as `[redacted:assignment]` and counting it twice. Each distinct marker is masked as
  * `\uE000` plus one private-use codepoint from `\uE100`, the shape `REDACTED_USERINFO_RE` in `lib/secrets/redaction.ts` accepts.
  */
 export function redactSecretsPreservingMarkers(text: string, tally: RedactionTally): string {
 	const markers: string[] = [];
+	const placeholderByMarker = new Map<string, string>();
 	const masked = text.replace(EXISTING_MARKER_RE, (marker) => {
-		markers.push(marker);
-		return `\uE000${String.fromCharCode(0xe100 + markers.length - 1)}`;
+		let placeholder = placeholderByMarker.get(marker);
+		if (placeholder === undefined) {
+			placeholder = `\uE000${String.fromCharCode(0xe100 + markers.length)}`;
+			markers.push(marker);
+			placeholderByMarker.set(marker, placeholder);
+		}
+		return placeholder;
 	});
-	let redacted = redactSecretsText(masked, tally);
-	for (let index = 0; index < markers.length; index += 1) {
-		redacted = redacted.replaceAll(`\uE000${String.fromCharCode(0xe100 + index)}`, markers[index] ?? "");
-	}
-	return redacted;
+	const redacted = redactSecretsText(masked, tally);
+	if (markers.length === 0) return redacted;
+	return redacted.replace(RESTORE_MARKER_RE, (whole, ch: string) => markers[ch.charCodeAt(0) - 0xe100] ?? whole);
 }
 
 /**
@@ -395,7 +400,11 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 			const userinfo = pattern.kind === "url-userinfo";
 			if (userinfo && !urlUserinfoHoldsSecret(match[2] ?? "")) continue;
 			const keepsHead =
-				userinfo || pattern.kind === "assignment" || pattern.kind === "jwt" || HEAD_KEEPING_KINDS.has(pattern.kind);
+				userinfo ||
+				pattern.kind === "assignment" ||
+				pattern.kind === "authorization" ||
+				pattern.kind === "jwt" ||
+				HEAD_KEEPING_KINDS.has(pattern.kind);
 			const start = match.index + (keepsHead ? (match[1]?.length ?? 0) : 0);
 			ranges.push({ start, end: match.index + match[0].length, kind: pattern.kind });
 			tally.count += 1;
@@ -408,13 +417,17 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 	}
 	ranges.sort((a, b) => a.start - b.start || b.end - a.end);
 	let offset = 0;
+	let rangeStart = 0;
 	return segments.map((segment) => {
 		const start = offset;
 		offset += segment.length;
+		while (rangeStart < ranges.length && (ranges[rangeStart]?.end ?? 0) <= start) rangeStart += 1;
 		let cursor = start;
 		let result = "";
-		for (const range of ranges) {
-			if (range.end <= cursor || range.start >= offset) continue;
+		for (let i = rangeStart; i < ranges.length; i += 1) {
+			const range = ranges[i];
+			if (range === undefined || range.start >= offset) break;
+			if (range.end <= cursor) continue;
 			result += joined.slice(cursor, Math.max(cursor, range.start));
 			result += `[redacted:${range.kind}]`;
 			cursor = Math.min(offset, range.end);
