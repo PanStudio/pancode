@@ -53,25 +53,23 @@ def describe(frame, key):
 
 def messy_lines(frame):
     lines = []
-    missing = [(c, int(n)) for c, n in frame.isna().sum().items() if n > 0]
+    missing = [f"{c}={n} ({n / len(frame) * 100:.1f}%)" for c, n in frame.isna().sum().items() if n > 0]
     if missing:
-        parts = [f"{c}={n} ({n / len(frame) * 100:.1f}%)" for c, n in missing]
-        lines.append(f"  missing values: {', '.join(parts)}")
+        lines.append(f"  missing values: {', '.join(missing)}")
     markers = []
-    for col in frame.columns:
-        if not STATUS_COL.search(col):
-            continue
+    for col in filter(STATUS_COL.search, frame.columns):
         series = frame[col]
+        # bool is also a numeric dtype, so test it first.
         if pd.api.types.is_bool_dtype(series):
             count = int(series.fillna(False).sum()) if FLAG_COL.search(col) else 0
-        elif not pd.api.types.is_numeric_dtype(series):
+        elif pd.api.types.is_numeric_dtype(series):
+            continue
+        else:
             text = series.dropna().astype(str).str.strip()
             mask = text.str.match(r"^[Cc]\d") | text.str.contains(CANCEL_TEXT)
             if FLAG_COL.search(col):
                 mask = mask | text.str.fullmatch(r"(?i)y|yes|true|1")
             count = int(mask.sum())
-        else:
-            count = 0
         if count:
             markers.append(f"{col}={count}")
     if markers:
@@ -83,7 +81,7 @@ def messy_lines(frame):
             continue
         neg = int((series < 0).sum())
         zero = int((series == 0).sum()) if ZERO_COL.search(col) else 0
-        bits = [*(["%d negative" % neg] if neg else []), *(["%d zero" % zero] if zero else [])]
+        bits = [f"{n} {word}" for n, word in ((neg, "negative"), (zero, "zero")) if n]
         if bits:
             sign_notes.append(f"{col}={' and '.join(bits)}")
     if sign_notes:
