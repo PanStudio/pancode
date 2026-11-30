@@ -56,8 +56,12 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 	try {
 		const inputBytes = new Uint8Array(inputBuffer);
 		const rawImage = photon.PhotonImage.new_from_byteslice(inputBytes);
-		image = applyExifOrientation(photon, rawImage, inputBytes);
-		if (image !== rawImage) rawImage.free();
+		image = rawImage;
+		const oriented = applyExifOrientation(photon, rawImage, inputBytes);
+		if (oriented !== rawImage) {
+			image = oriented;
+			rawImage.free();
+		}
 
 		const originalWidth = image.get_width();
 		const originalHeight = image.get_height();
@@ -79,16 +83,16 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 		let targetHeight = originalHeight;
 
 		if (targetWidth > opts.maxWidth) {
-			targetHeight = Math.round((targetHeight * opts.maxWidth) / targetWidth);
+			targetHeight = Math.max(1, Math.round((targetHeight * opts.maxWidth) / targetWidth));
 			targetWidth = opts.maxWidth;
 		}
 		if (targetHeight > opts.maxHeight) {
-			targetWidth = Math.round((targetWidth * opts.maxHeight) / targetHeight);
+			targetWidth = Math.max(1, Math.round((targetWidth * opts.maxHeight) / targetHeight));
 			targetHeight = opts.maxHeight;
 		}
 
 		const loadedImage = image;
-		function tryEncodings(width: number, height: number, jpegQualities: number[]): EncodedCandidate[] {
+		function findFittingEncoding(width: number, height: number, jpegQualities: number[]): EncodedCandidate | null {
 			const resized = loadedPhoton.resize(loadedImage, width, height, loadedPhoton.SamplingFilter.Lanczos3);
 
 			try {
@@ -96,14 +100,18 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 				const [firstQuality, ...lowerQualities] = jpegQualities;
 				const primaryJpeg =
 					firstQuality === undefined ? undefined : encodeCandidate(resized.get_bytes_jpeg(firstQuality), "image/jpeg");
-				const candidates: EncodedCandidate[] =
+				const primary =
 					primaryJpeg !== undefined && primaryJpeg.encodedSize < png.encodedSize
 						? [primaryJpeg, png]
 						: [png, ...(primaryJpeg === undefined ? [] : [primaryJpeg])];
-				for (const quality of lowerQualities) {
-					candidates.push(encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg"));
+				for (const candidate of primary) {
+					if (candidate.encodedSize < opts.maxBytes) return candidate;
 				}
-				return candidates;
+				for (const quality of lowerQualities) {
+					const candidate = encodeCandidate(resized.get_bytes_jpeg(quality), "image/jpeg");
+					if (candidate.encodedSize < opts.maxBytes) return candidate;
+				}
+				return null;
 			} finally {
 				resized.free();
 			}
@@ -114,19 +122,17 @@ export async function resizeImage(img: ImageContent, options?: ImageResizeOption
 		let currentHeight = targetHeight;
 
 		while (true) {
-			const candidates = tryEncodings(currentWidth, currentHeight, qualitySteps);
-			for (const candidate of candidates) {
-				if (candidate.encodedSize < opts.maxBytes) {
-					return {
-						data: candidate.data,
-						mimeType: candidate.mimeType,
-						originalWidth,
-						originalHeight,
-						width: currentWidth,
-						height: currentHeight,
-						wasResized: true,
-					};
-				}
+			const candidate = findFittingEncoding(currentWidth, currentHeight, qualitySteps);
+			if (candidate !== null) {
+				return {
+					data: candidate.data,
+					mimeType: candidate.mimeType,
+					originalWidth,
+					originalHeight,
+					width: currentWidth,
+					height: currentHeight,
+					wasResized: true,
+				};
 			}
 
 			if (currentWidth === 1 && currentHeight === 1) break;
