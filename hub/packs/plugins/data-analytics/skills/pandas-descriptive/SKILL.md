@@ -17,7 +17,7 @@ Every reported number must come from observed tool output or executed code in th
 
 ## 1. Use the `data` tool first, then pandas
 
-- For CSV, TSV, Parquet, SQLite and JSON files, inspect columns, row counts, null/sentinel counts, sample rows and quick numeric stats with PanCode's built-in read-only `data` tool (`inspect`, `select`, `validate`, `stats`) without starting Python.
+- For CSV, TSV, Parquet, SQLite and JSON files, inspect columns, row counts, null/sentinel counts, numeric ranges and sample rows with PanCode's built-in read-only `data` tool (`inspect` with `max_rows=null` on files over 100,000 rows, `select`, `validate`) without starting Python.
 - Move to pandas (`uv run python ...`) for grouped aggregations, pivots, validated joins, ratios of sums, distributions and exports. Never run `pip install`; keep `data/` read-only and write outputs under `out/`.
 - Establish grain and messy-row rules first (`grain-check`).
 

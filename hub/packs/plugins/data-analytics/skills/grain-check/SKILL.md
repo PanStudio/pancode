@@ -20,7 +20,7 @@ Most analytical discrepancies start with a grain mistake or an unstated cleanup 
 
 ## 1. Use the `data` tool first, then measure grain
 
-For CSV, TSV, Parquet, SQLite and JSON files, start with PanCode's built-in read-only `data` tool (`op="inspect"` for exact row count, columns, inferred types and null/sentinel counts; `op="select"` to preview rows; `op="stats"` for numeric ranges) without starting Python. It does not read `.xlsx`.
+For CSV, TSV, Parquet, SQLite and JSON files, start with PanCode's built-in read-only `data` tool (`op="inspect"` for row count, columns, inferred types, numeric ranges and null/sentinel counts; `op="select"` to preview rows) without starting Python. Pass `max_rows=null` on files over 100,000 rows, or `inspect` samples them and its counts are lower bounds. It does not read `.xlsx`.
 
 When you need key uniqueness, multiplicity, fixed-within-key level mapping, messy-line counts, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
 

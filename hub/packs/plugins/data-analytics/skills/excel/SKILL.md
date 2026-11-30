@@ -25,7 +25,7 @@ Pick the lightest tool that fits the file and deliverable, keep `data/` read-onl
 
 | Task | Best tool | Why |
 |---|---|---|
-| Inspect columns, row count, nulls, sentinels, sample rows or quick stats on CSV, TSV, Parquet, SQLite or JSON | **PanCode `data` tool** (`inspect`, `select`, `validate`, `stats`) | Built-in, read-only, needs no Python and no approval. Does not read `.xlsx`. |
+| Inspect columns, row count, nulls, sentinels, numeric ranges or sample rows on CSV, TSV, Parquet, SQLite or JSON | **PanCode `data` tool** (`inspect`, `select`, `validate`) | Built-in, read-only, needs no Python and no approval. Pass `max_rows=null` to `inspect` on files over 100,000 rows for exact counts. Does not read `.xlsx`. |
 | Ad-hoc SQL join, filter, `GROUP BY` or window function over local CSV or Parquet | **`duckdb` MCP** (`execute_query`) | One query over `read_csv_auto('data/file.csv')` or `read_parquet(...)` without writing a script; double-quote column names with spaces. |
 | Inspect `.xlsx` structure/formulas (`describe_workbook`, `read_range`, `trace_formula`) or deliver a formatted `.xlsx` with live formulas, charts or PivotTables | **`excel` MCP** (`create_workbook`, `import_csv`, `write_range`, `create_pivot_table`) | Preserves Excel formulas, merged cells, formatting and PivotTables; `pd.read_excel` reads cached values only and drops formatting. |
 | Reproducible cleaning, transformations, charts, statistical models, ML, or bulk `.xlsx` processing | **pandas (`uv run python`)** with `openpyxl` | Versioned and re-runnable offline via `uv run`; also the fallback if `uvx` cannot reach PyPI on first MCP launch. |

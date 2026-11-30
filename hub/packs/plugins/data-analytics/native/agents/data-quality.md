@@ -27,7 +27,7 @@ Load the bound `grain-check` skill with `context(scope="skills", name="grain-che
 
 Use PanCode's built-in `data` tool first for CSV, TSV, Parquet, SQLite and JSON files; fall back to `read`, `grep`, `find`, `ls`, and `count` only for what `data` cannot cover (such as `.xlsx` or exact text-pattern counts). Never modify files or run shell commands:
 
-- Start with `data(op="inspect")` once per file for exact row counts, inferred column types, null/sentinel counts, and mixed-type anomalies, plus `data(op="select")` for sample rows and `data(op="stats")` for numeric ranges where supported.
+- Start with `data(op="inspect", max_rows=null)` once per file for exact row counts, inferred column types, numeric ranges, null/sentinel counts, and mixed-type anomalies (without `max_rows=null`, files over 100,000 rows are sampled and counts are lower bounds), plus `data(op="select")` for sample rows.
 - Read small lookup tables directly with `read`; use targeted `grep(mode="count", ...)` for cancellation prefixes (such as `^C\d`), negative numbers, or join key multiplicity without repeatedly widening full-file reads.
 
 Check each dimension and cite exact observed row counts, column names and file paths:
