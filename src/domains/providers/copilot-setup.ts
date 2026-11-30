@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { allowCopilotKeychain } from "../../core/copilot-keychain.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -15,7 +14,7 @@ import {
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { ensureCopilotSdk } from "../install/copilot-sdk-install.js";
 import { inspectRuntimeComponent } from "../install/index.js";
-import { resolveForeignHome } from "./claude-setup.js";
+import { isNonEmptyFile, readSmallJsonFile, resolveForeignHome } from "./claude-setup.js";
 import { COPILOT_SDK_DEFAULT_MODEL } from "./runtimes/copilot/copilot-sdk.js";
 
 export interface CopilotSetupIo {
@@ -79,43 +78,26 @@ export interface DetectedCopilotLogin {
 	binary?: string;
 }
 
-const MAX_COPILOT_CONFIG_BYTES = 1024 * 1024;
-
-function nonEmptyFile(filePath: string): boolean {
-	try {
-		const info = statSync(filePath);
-		return info.isFile() && info.size > 0;
-	} catch {
-		return false;
-	}
-}
-
 /** Read only non-secret account identifiers from `config.json`; never reads token stores. */
 function readCopilotConfigAccount(filePath: string): CopilotAccount | null {
-	try {
-		const info = statSync(filePath);
-		if (!info.isFile() || info.size === 0 || info.size > MAX_COPILOT_CONFIG_BYTES) return null;
-		const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-		if (!isRecord(parsed)) return null;
-		const readEntry = (entry: unknown): CopilotAccount | null => {
-			if (!isRecord(entry)) return null;
-			const login = typeof entry.login === "string" ? entry.login.trim() : "";
-			if (!login) return null;
-			const host = typeof entry.host === "string" && entry.host.trim() ? entry.host.trim() : "https://github.com";
-			return { login, host };
-		};
-		const last = readEntry(parsed.last_logged_in_user);
-		if (last) return last;
-		if (Array.isArray(parsed.logged_in_users)) {
-			for (const entry of parsed.logged_in_users) {
-				const found = readEntry(entry);
-				if (found) return found;
-			}
+	const parsed = readSmallJsonFile(filePath);
+	if (!isRecord(parsed)) return null;
+	const readEntry = (entry: unknown): CopilotAccount | null => {
+		if (!isRecord(entry)) return null;
+		const login = typeof entry.login === "string" ? entry.login.trim() : "";
+		if (!login) return null;
+		const host = typeof entry.host === "string" && entry.host.trim() ? entry.host.trim() : "https://github.com";
+		return { login, host };
+	};
+	const last = readEntry(parsed.last_logged_in_user);
+	if (last) return last;
+	if (Array.isArray(parsed.logged_in_users)) {
+		for (const entry of parsed.logged_in_users) {
+			const found = readEntry(entry);
+			if (found) return found;
 		}
-		return null;
-	} catch {
-		return null;
 	}
+	return null;
 }
 
 /**
@@ -138,8 +120,7 @@ function detectCopilotCliLogin(env: NodeJS.ProcessEnv = process.env): DetectedCo
 			: []),
 		...(ghConfigDir ? [join(ghConfigDir, "hosts.yml")] : []),
 	];
-	const hasMarker = markerFiles.some(nonEmptyFile);
-	if (!configAccount && !hasMarker) return null;
+	if (!configAccount && !markerFiles.some(isNonEmptyFile)) return null;
 	return {
 		account: configAccount ?? { login: "", host: "https://github.com" },
 		model: COPILOT_SDK_DEFAULT_MODEL,

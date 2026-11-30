@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { get } from "node:http";
 import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +16,12 @@ import type { RuntimeComponentId } from "../domains/install/components.js";
 import type { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { detectClaudeLogin, resolveForeignHome } from "../domains/providers/claude-setup.js";
+import {
+	detectClaudeLogin,
+	isNonEmptyFile,
+	readSmallJsonFile,
+	resolveForeignHome,
+} from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -290,27 +295,6 @@ function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 	return "stored-login";
 }
 
-const MAX_VENDOR_METADATA_BYTES = 1024 * 1024;
-
-function nonEmptyRegularFile(filePath: string): boolean {
-	try {
-		const info = statSync(filePath);
-		return info.isFile() && info.size > 0;
-	} catch {
-		return false;
-	}
-}
-
-function readSmallJsonFile(filePath: string): unknown {
-	try {
-		const info = statSync(filePath);
-		if (!info.isFile() || info.size === 0 || info.size > MAX_VENDOR_METADATA_BYTES) return null;
-		return JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-	} catch {
-		return null;
-	}
-}
-
 async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: string; label?: string } | null> {
 	if (interopDisabled(env)) return null;
 	const binary = findExecutableOnPath("codex", { env });
@@ -383,7 +367,7 @@ function detectAntigravityCliLogin(env: NodeJS.ProcessEnv): { binary: string; ac
 		join(agyHome, "state.vscdb"),
 		join(agyHome, "user_settings.pb"),
 	];
-	if (!account && !markers.some(nonEmptyRegularFile)) return null;
+	if (!account && !markers.some(isNonEmptyFile)) return null;
 	return { binary, ...(account ? { accountLabel: account } : {}) };
 }
 

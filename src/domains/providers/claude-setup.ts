@@ -18,7 +18,16 @@ export interface DetectedClaudeLogin {
 	tier?: string;
 }
 
-function readSmallJson(filePath: string): unknown {
+export function isNonEmptyFile(filePath: string): boolean {
+	try {
+		const info = statSync(filePath);
+		return info.isFile() && info.size > 0;
+	} catch {
+		return false;
+	}
+}
+
+export function readSmallJsonFile(filePath: string): unknown {
 	try {
 		const info = statSync(filePath);
 		if (!info.isFile() || info.size === 0 || info.size > MAX_METADATA_BYTES) return null;
@@ -28,21 +37,17 @@ function readSmallJson(filePath: string): unknown {
 	}
 }
 
-function asFiniteNumber(value: unknown): number | null {
-	return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function mapClaudeSubscriptionTier(raw: string | undefined): string | undefined {
-	if (!raw) return undefined;
-	const key = raw.trim().toLowerCase().replaceAll("_", "-");
-	if (key === "pro") return "pro";
-	if (key === "max" || key === "max-5x") return "max-5x";
-	if (key === "max-20x" || key === "ultra") return "max-20x";
-	if (key === "team" || key === "team-standard") return "team-standard";
-	if (key === "team-premium") return "team-premium";
-	if (key === "enterprise") return "enterprise";
-	return undefined;
-}
+const CLAUDE_SUBSCRIPTION_TIERS: Readonly<Record<string, string>> = {
+	pro: "pro",
+	max: "max-5x",
+	"max-5x": "max-5x",
+	"max-20x": "max-20x",
+	ultra: "max-20x",
+	team: "team-standard",
+	"team-standard": "team-standard",
+	"team-premium": "team-premium",
+	enterprise: "enterprise",
+};
 
 function resolveClaudeBinary(env: NodeJS.ProcessEnv): string | null {
 	const explicit = env.CLAUDE_CODE_EXECUTABLE?.trim();
@@ -51,16 +56,18 @@ function resolveClaudeBinary(env: NodeJS.ProcessEnv): string | null {
 }
 
 function readClaudeCredentialsFile(filePath: string): { label?: string; tier?: string } | null {
-	const raw = readSmallJson(filePath);
+	const raw = readSmallJsonFile(filePath);
 	if (!isRecord(raw) || !isRecord(raw.claudeAiOauth)) return null;
 	const oauth = raw.claudeAiOauth;
 	const token = typeof oauth.accessToken === "string" ? oauth.accessToken.trim() : "";
 	if (!token) return null;
-	const expiresAt = asFiniteNumber(oauth.expiresAt);
+	const expiresAt = typeof oauth.expiresAt === "number" && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
 	const hasRefresh = typeof oauth.refreshToken === "string" && oauth.refreshToken.trim().length > 0;
 	if (expiresAt !== null && expiresAt <= Date.now() && !hasRefresh) return null;
 	const subscriptionType = typeof oauth.subscriptionType === "string" ? oauth.subscriptionType.trim() : undefined;
-	const tier = mapClaudeSubscriptionTier(subscriptionType);
+	const tier = subscriptionType
+		? CLAUDE_SUBSCRIPTION_TIERS[subscriptionType.toLowerCase().replaceAll("_", "-")]
+		: undefined;
 	return {
 		...(subscriptionType ? { label: subscriptionType } : {}),
 		...(tier ? { tier } : {}),
@@ -68,7 +75,7 @@ function readClaudeCredentialsFile(filePath: string): { label?: string; tier?: s
 }
 
 function readClaudeOauthAccountFile(filePath: string): { label?: string } | null {
-	const raw = readSmallJson(filePath);
+	const raw = readSmallJsonFile(filePath);
 	if (!isRecord(raw) || !isRecord(raw.oauthAccount)) return null;
 	const account = raw.oauthAccount;
 	const email = typeof account.emailAddress === "string" ? account.emailAddress.trim() : "";
