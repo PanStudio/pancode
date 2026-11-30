@@ -8,7 +8,7 @@
  * Images come from the result's own image blocks (what an image route sent the model) and, when it carries none,
  * from the screenshot files it names in `details.shots`, so a text-only route still shows the person its screenshots.
  */
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { detectEditorTerminal } from "../../core/editor-terminal.js";
 import {
@@ -39,14 +39,39 @@ function vscodeImagesOff(env: Readonly<Record<string, string | undefined>> = pro
 	return override !== "none" && override !== "0";
 }
 
+const SHOT_OPEN_FLAGS =
+	process.platform === "win32"
+		? fsConstants.O_RDONLY
+		: fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
+function readBoundedFd(fd: number, expectedSize: number): Buffer | null {
+	const limit = MAX_SHOT_FILE_BYTES;
+	const chunks: Buffer[] = [];
+	let total = 0;
+	const step = Math.min(Math.max(4096, expectedSize + 1), 65_536);
+	const scratch = Buffer.allocUnsafe(step);
+	for (;;) {
+		const n = readSync(fd, scratch, 0, scratch.length, null);
+		if (n === 0) break;
+		total += n;
+		if (total > limit) return null;
+		chunks.push(Buffer.from(scratch.subarray(0, n)));
+	}
+	return total > 0 ? Buffer.concat(chunks, total) : null;
+}
+
 function hasCardImages(result: unknown): boolean {
 	if (toolResultImages(result).length > 0) return true;
 	for (const path of toolResultShotPaths(result)) {
+		let fd = -1;
 		try {
-			const stat = statSync(path);
+			fd = openSync(path, SHOT_OPEN_FLAGS);
+			const stat = fstatSync(fd);
 			if (stat.isFile() && stat.size > 0 && stat.size <= MAX_SHOT_FILE_BYTES) return true;
 		} catch {
-			// Missing or unreadable screenshot file is skipped.
+			// Missing, symlinked, non-regular, or unreadable screenshot file is skipped.
+		} finally {
+			if (fd >= 0) closeSync(fd);
 		}
 	}
 	return false;
@@ -94,15 +119,21 @@ function cached(image: CardImage): Image {
 function shotImage(path: string): CardImage | null {
 	const mimeType = displayImageMimeType(path);
 	if (mimeType === null) return null;
+	let fd = -1;
 	try {
-		const stat = statSync(path);
+		fd = openSync(path, SHOT_OPEN_FLAGS);
+		const stat = fstatSync(fd);
 		if (!stat.isFile() || stat.size === 0 || stat.size > MAX_SHOT_FILE_BYTES) return null;
 		const key = `file:${path}:${stat.mtimeMs}:${stat.size}`;
 		if (components.has(`${getCapabilities().images}:${key}`))
 			return { key, mimeType, data: "", filename: basename(path) };
-		return { key, mimeType, data: readFileSync(path).toString("base64"), filename: basename(path) };
+		const bytes = readBoundedFd(fd, stat.size);
+		if (bytes === null) return null;
+		return { key, mimeType, data: bytes.toString("base64"), filename: basename(path) };
 	} catch {
 		return null;
+	} finally {
+		if (fd >= 0) closeSync(fd);
 	}
 }
 
