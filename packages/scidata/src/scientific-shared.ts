@@ -9,6 +9,7 @@ import {
 	refusal,
 	sampledView,
 } from "./shared.js";
+import type { TabularQueryOptions } from "./tabular.js";
 
 /**
  * Shared substrate for the HDF5, NetCDF and Parquet readers: the request and
@@ -38,6 +39,8 @@ export interface ScientificRequest {
 	columns?: string[];
 	/** stats: raw bytes read before the pass stops. */
 	maxBytes?: number;
+	/** Parquet stats, and select with where: the table query, run by tabular.ts inside the worker. */
+	tabular?: TabularQueryOptions;
 }
 
 export type ScientificResult = Record<string, unknown> & { format: ScientificFormat; view: DataViewFlags };

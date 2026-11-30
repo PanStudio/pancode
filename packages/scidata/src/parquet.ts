@@ -2,22 +2,17 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib";
 import {
-	DEFAULT_STATS_BYTES,
 	type EncodedValue,
 	encodeValue,
 	INSPECT_RESULT_BYTES,
 	jsonBytes,
-	MAX_STATS_BYTES,
-	type NumericBlock,
 	refuse,
 	type ScientificRequest,
 	type ScientificResult,
 	SELECT_VALUE_BYTES,
-	SLAB_BYTES,
-	STATS_DEADLINE_MS,
-	StatsAccumulator,
 	viewFor,
 } from "./scientific-shared.js";
+import { type TabularScanEnd, type TabularSource, tabularSelect, tabularStats, valueCell } from "./tabular.js";
 
 /**
  * Parquet through hyparquet. The footer is read first and alone, so inspect
@@ -350,6 +345,15 @@ function windowArgs(
 }
 
 export async function selectParquet(lib: ParquetLibrary, request: ScientificRequest): Promise<ScientificResult> {
+	if (request.tabular?.where !== undefined) {
+		const result = await tabularSelect(parquetTable(lib, request.path), {
+			...request.tabular,
+			...(request.columns !== undefined ? { columns: request.columns } : {}),
+			...(request.offset !== undefined ? { offset: request.offset } : {}),
+			...(request.limit !== undefined ? { limit: request.limit } : {}),
+		});
+		return { format: "parquet", path: request.path, ...result, view: result.view as ScientificResult["view"] };
+	}
 	const { file, metadata } = await open(lib, request.path);
 	const rows = n(metadata.num_rows);
 	const fields = topLevelFields(metadata.schema);
@@ -422,114 +426,93 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 	};
 }
 
-const NUMERIC_PHYSICAL = new Set(["INT32", "INT64", "FLOAT", "DOUBLE"]);
+/** Rows read first when the sink is likely to stop early (date detection), before whole row groups. */
+const PROBE_ROWS = 1024;
 
-export async function statsParquet(lib: ParquetLibrary, request: ScientificRequest): Promise<ScientificResult> {
-	if (request.variable === undefined)
-		refuse("invalid-argument", "stats on Parquet needs variable: the column to summarize");
-	const { file, metadata } = await open(lib, request.path);
-	const rows = n(metadata.num_rows);
-	const column = request.variable;
-	const leaf = leafColumns(metadata.schema).find((candidate) => candidate.path === column);
-	if (leaf === undefined) {
-		refuse(
-			"unknown-column",
-			`no column ${JSON.stringify(column)} in ${request.path}; columns are ${topLevelFields(metadata.schema).slice(0, 50).join(", ")}`,
-		);
-	}
-	if (column.includes("."))
-		refuse("invalid-argument", `${column} is nested; op=stats summarizes top-level numeric columns`);
-	const logical = logicalType(leaf.element);
-	if (
-		!NUMERIC_PHYSICAL.has(leaf.element.type ?? "") ||
-		(logical !== undefined && /DATE|TIME|STRING|DECIMAL/u.test(logical))
-	) {
-		refuse(
-			"invalid-argument",
-			`${column} is ${leaf.element.type}${logical !== undefined ? ` (${logical})` : ""}; op=stats summarizes integer and float columns. op=inspect reports the footer's min, max and null count for every column`,
-		);
-	}
-	refuseUnsupportedCodecs(metadata, [leaf], request.path);
-	const { offset, limit } = windowArgs(request, rows, rows, Number.MAX_SAFE_INTEGER);
-	const end = Math.min(rows, offset + limit);
-	const maxBytes = Math.min(MAX_STATS_BYTES, Math.max(1, request.maxBytes ?? DEFAULT_STATS_BYTES));
-	const accumulator = new StatsAccumulator(null, []);
-	const deadline = performance.now() + STATS_DEADLINE_MS;
-	let scanned = 0;
-	let bytesDecoded = 0;
-	let stoppedBy: "byte-cap" | "deadline" | null = null;
-	let groupStart = 0;
-	outer: for (const group of metadata.row_groups) {
-		const groupRows = n(group.num_rows);
-		const groupEnd = groupStart + groupRows;
-		const from = Math.max(offset, groupStart);
-		const to = Math.min(end, groupEnd);
-		if (from < to) {
-			// Bytes are the column chunk's decoded size, charged per row in proportion; a step holds about one slab.
-			const chunkBytes = n(group.columns[leaf.index]?.meta_data?.total_uncompressed_size);
-			const bytesPerRow = groupRows > 0 ? chunkBytes / groupRows : 0;
-			const stepRows = Math.max(1, bytesPerRow > 0 ? Math.floor(SLAB_BYTES / bytesPerRow) : to - from);
-			for (let first = from; first < to; first += stepRows) {
-				const last = Math.min(to, first + stepRows);
-				const stepBytes = Math.ceil((last - first) * bytesPerRow);
-				if (bytesDecoded + stepBytes > maxBytes) {
-					stoppedBy = "byte-cap";
-					break outer;
-				}
-				if (performance.now() > deadline) {
-					stoppedBy = "deadline";
-					break outer;
-				}
-				let objects: Array<Record<string, unknown>>;
-				try {
-					objects = await lib.parquetReadObjects({
-						file,
-						metadata,
-						columns: [column],
-						rowStart: first,
-						rowEnd: last,
-						compressors: COMPRESSORS,
-					});
-				} catch (error) {
-					refuse("read-error", `cannot read ${column} rows ${first} to ${last}: ${errorText(error)}`);
-				}
-				accumulator.add(objects.map((row) => row[column] as number | bigint | null) as NumericBlock, {
-					start: [first],
-					count: [last - first],
-					stride: [1],
-				});
-				scanned += last - first;
-				bytesDecoded += stepBytes;
-			}
-		}
-		groupStart = groupEnd;
-		if (groupStart >= end) break;
-	}
-	const selected = end - offset;
-	const complete = stoppedBy === null;
+/**
+ * The file as a table for tabular.ts. Only the columns the query names are read, one row group per call so no
+ * page is decompressed twice, and each row group is charged the decoded size of those columns against max_bytes
+ * before it is read. INT64 values stay bigint, FLOAT values print at float32 precision, NaN is a sentinel and an
+ * empty string is null, as an empty CSV cell is.
+ */
+function parquetTable(lib: ParquetLibrary, path: string): TabularSource {
+	let opened: Promise<{ file: AsyncBuffer; metadata: FileMetaData }> | null = null;
 	return {
-		format: "parquet",
-		view: viewFor(complete, false),
-		path: request.path,
-		variable: column,
-		physicalType: leaf.element.type,
-		...(logical !== undefined ? { logicalType: logical } : {}),
-		offset,
-		rowsSelected: selected,
-		rowsScanned: scanned,
-		bytesDecoded,
-		maxBytes,
-		complete,
-		...(stoppedBy !== null
-			? {
-					stoppedBy,
-					note:
-						stoppedBy === "byte-cap"
-							? `the pass stopped at the ${maxBytes}-byte cap after ${scanned} of ${selected} rows; every figure covers only rows ${offset} to ${offset + scanned}. Raise max_bytes (up to ${MAX_STATS_BYTES}) or narrow offset and limit`
-							: `the pass stopped after ${STATS_DEADLINE_MS / 1000} s at ${scanned} of ${selected} rows; every figure covers only those rows`,
+		async scan(sink, limits) {
+			opened ??= open(lib, path);
+			const { file, metadata } = await opened;
+			const fields = topLevelFields(metadata.schema);
+			const indexes = sink.header(fields);
+			const leaves = leafColumns(metadata.schema);
+			const columns = indexes.map((index) => fields[index] as string);
+			const projected = columns.map((column) => {
+				const leaf = leaves.find((candidate) => candidate.path === column);
+				if (leaf === undefined) {
+					refuse("invalid-argument", `${column} is a nested column; stats and where read top-level columns`);
 				}
-			: {}),
-		...accumulator.summary(leaf.element.type === "FLOAT"),
-		stdDefinition: "population (ddof=0) over valid values",
+				return leaf;
+			});
+			refuseUnsupportedCodecs(metadata, projected, path);
+			const float32 = projected.map((leaf) => leaf.element.type === "FLOAT");
+			const maxRows = limits.maxRows ?? Number.POSITIVE_INFINITY;
+			let bytes = 0;
+			let rows = 0;
+			let stoppedBy: TabularScanEnd["stoppedBy"] = null;
+			let groupStart = 0;
+			let first = true;
+			outer: for (const group of metadata.row_groups) {
+				const groupRows = n(group.num_rows);
+				const groupBytes = projected.reduce(
+					(total, leaf) => total + n(group.columns[leaf.index]?.meta_data?.total_uncompressed_size),
+					0,
+				);
+				for (let from = groupStart; from < groupStart + groupRows; ) {
+					if (rows >= maxRows) break outer;
+					const to = limits.probe && first ? Math.min(groupStart + groupRows, from + PROBE_ROWS) : groupStart + groupRows;
+					first = false;
+					const stepBytes = Math.ceil(((to - from) / Math.max(1, groupRows)) * groupBytes);
+					if (bytes + stepBytes > limits.maxBytes) stoppedBy = "byte-cap";
+					else if (performance.now() > limits.deadline) stoppedBy = "deadline";
+					if (stoppedBy !== null) break outer;
+					let objects: Array<Record<string, unknown>>;
+					if (columns.length === 0) objects = Array.from({ length: to - from }, () => ({}));
+					else {
+						try {
+							objects = await lib.parquetReadObjects({
+								file,
+								metadata,
+								columns,
+								rowStart: from,
+								rowEnd: to,
+								compressors: COMPRESSORS,
+							});
+						} catch (error) {
+							refuse("read-error", `cannot read rows ${from} to ${to} of ${path}: ${errorText(error)}`);
+						}
+					}
+					bytes += stepBytes;
+					for (const object of objects) {
+						if (rows >= maxRows) break outer;
+						rows += 1;
+						const cells = columns.map((column, slot) => valueCell(object[column], float32[slot]));
+						if (!sink.row(cells, () => columns.map((column, slot) => encodeValue(object[column], float32[slot]))))
+							break outer;
+					}
+					from = to;
+				}
+				groupStart += groupRows;
+			}
+			return { bytes, stoppedBy, notes: [] };
+		},
 	};
+}
+
+/** Profile or aggregate the file through tabular.ts; `variable` names one column to profile. */
+export async function statsParquet(lib: ParquetLibrary, request: ScientificRequest): Promise<ScientificResult> {
+	const query = request.tabular ?? {};
+	const result = await tabularStats(parquetTable(lib, request.path), {
+		...query,
+		...(query.columns === undefined && request.variable !== undefined ? { columns: [request.variable] } : {}),
+	});
+	return { format: "parquet", path: request.path, ...result, view: result.view as ScientificResult["view"] };
 }

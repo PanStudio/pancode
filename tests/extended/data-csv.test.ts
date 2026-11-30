@@ -21,7 +21,7 @@ import {
 	detectCsvDelimiter,
 	headerLooksLikeNames,
 } from "../../packages/scidata/src/csv.js";
-import { inspectData, selectData, validateData } from "../../src/tools/data/runtime.js";
+import { inspectData, selectData, statsData, validateData } from "../../src/tools/data/runtime.js";
 
 // Garbage collection on demand makes retained-memory assertions deterministic
 // instead of depending on when a scavenge happens to run.
@@ -80,7 +80,7 @@ describe("contracts/data-csv", () => {
 		const result = await selectData(path, options);
 		ok(!isDataRefusal(result), `select refused: ${JSON.stringify(result)}`);
 		ok(result.format === "csv" || result.format === "tsv");
-		return result;
+		return result as CsvSelectResult;
 	}
 
 	async function validate(path: string, options: Parameters<typeof validateData>[1] = {}): Promise<CsvValidateResult> {
@@ -533,6 +533,55 @@ describe("contracts/data-csv", () => {
 		});
 	});
 
+	describe("stats", () => {
+		it("profiles columns, counts filtered rows exactly and groups with a reconciling total, partial at max_bytes", async () => {
+			const path = file(
+				"sales.csv",
+				'region,product,qty,price,day\nNorth,"Pens, blue",2,1.50,2024-01-02\nSouth,"Pad\nlined",-1,3,2024-01-03\nNorth,Pens,4,1.5,\n,"Say ""hi""",1,2.25,2024-02-01\n',
+			);
+			const stats = async (options: Parameters<typeof statsData>[1]): Promise<Record<string, unknown>> => {
+				const result = await statsData(path, options);
+				ok(!isDataRefusal(result), JSON.stringify(result));
+				return result;
+			};
+			const profile = await stats({});
+			const columns = profile.columns as Array<Record<string, unknown>>;
+			deepStrictEqual(
+				columns.map((column) => [column.name, column.count, column.nulls, column.distinct]),
+				[
+					["region", 3, 1, 2],
+					["product", 4, 0, 4],
+					["qty", 4, 0, 4],
+					["price", 4, 0, 3],
+					["day", 3, 1, 3],
+				],
+			);
+			deepStrictEqual([columns[2]?.min, columns[2]?.max, columns[2]?.sum], [-1, 4, 6]);
+			deepStrictEqual([columns[4]?.earliest, columns[4]?.latest], ["2024-01-02", "2024-02-01"]);
+			deepStrictEqual(profile.view, { exact: true, sampled: false, converted: false });
+
+			const count = async (where: Record<string, unknown>): Promise<unknown> =>
+				((await stats({ where, aggregates: ["count"] })).total as Record<string, unknown>).count;
+			strictEqual(await count({ qty: { lt: 0 } }), 1);
+			strictEqual(await count({ product: { starts_with: "Pens" } }), 2);
+			strictEqual(await count({ region: { is_null: true } }), 1);
+			strictEqual(await count({ price: 1.5, region: "North" }), 2);
+
+			const grouped = await stats({ groupBy: ["region"], aggregates: ["count", "sum:qty*price"] });
+			deepStrictEqual(grouped.rows, [
+				["North", 2, 9],
+				["South", 1, -3],
+				[null, 1, 2.25],
+			]);
+			deepStrictEqual(grouped.total, { count: 4, "sum:qty*price": 8.25 });
+
+			const cut = await stats({ aggregates: ["count"], maxBytes: 1 });
+			strictEqual(cut.complete, false);
+			strictEqual(cut.stoppedBy, "byte-cap");
+			deepStrictEqual(cut.view, { exact: false, sampled: true, converted: false });
+		});
+	});
+
 	describe("refusals", () => {
 		it("refuses invalid UTF-8 at its byte offset instead of decoding replacement characters", async () => {
 			const path = file("latin1.csv", Buffer.concat([Buffer.from("a,b\n1,caf"), Buffer.from([0xe9]), Buffer.from("\n")]));
@@ -571,6 +620,7 @@ describe("contracts/data-csv", () => {
 				"parquet",
 				"zarr",
 				"adios2",
+				"xlsx",
 			]);
 			match(unsupported.message, /run_script/u);
 			const explicitBad = await inspectData(join(dir, "notes.txt"), { format: "parquet" });

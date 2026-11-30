@@ -8,6 +8,7 @@ import {
 	type CsvInspectResult,
 	type CsvSelectResult,
 	type CsvValidateResult,
+	csvTable,
 	detectCsvDelimiter,
 	inspectCsv,
 	selectCsv,
@@ -35,12 +36,21 @@ import {
 	DATA_FORMATS,
 	type DataFormat,
 	type DataRefusal,
+	type DataViewFlags,
 	isDataFormat,
 	refusal,
 	refusalFromError,
 	statDataFile,
 } from "./shared.js";
 import type { SqliteInspectResult, SqliteReader, SqliteSelectResult } from "./sqlite-reader.js";
+import {
+	type TabularQueryOptions,
+	type TabularSource,
+	tabularOnlyOptions,
+	tabularSelect,
+	tabularStats,
+} from "./tabular.js";
+import { inspectXlsx, withXlsxRefusals, type XlsxInspectResult, xlsxTable } from "./xlsx.js";
 
 /**
  * Public entry points for structured-data inspection, selection, and
@@ -118,6 +128,7 @@ export type {
 	SqliteSelectOptions,
 	SqliteSelectResult,
 } from "./sqlite-reader.js";
+export type { TabularQueryOptions } from "./tabular.js";
 export {
 	inspectXlsx,
 	XLSX_MAX_BYTES,
@@ -157,6 +168,7 @@ const EXTENSION_FORMATS: Readonly<Record<string, DataFormat>> = {
 	".pq": "parquet",
 	".zarr": "zarr",
 	".bp": "adios2",
+	".xlsx": "xlsx",
 };
 
 // The SQLite header string, kept here so detection never loads the reader.
@@ -379,7 +391,7 @@ export interface InspectDataOptions extends Pick<ScientificOptions, "variable"> 
 	delimiter?: string;
 	/** CSV/TSV header handling: "auto" (default), true, or false. */
 	header?: CsvHeaderOption;
-	/** SQLite: the table to count and sample. */
+	/** SQLite: the table to count and sample; xlsx: the sheet. */
 	table?: string;
 	/** Rows (CSV, JSONL, SQLite table) or top-level elements/members (JSON) kept as the sample; default 10, max 1000. */
 	sampleRows?: number;
@@ -390,6 +402,7 @@ export interface InspectDataOptions extends Pick<ScientificOptions, "variable"> 
 
 export type InspectDataResult =
 	| CsvInspectResult
+	| XlsxInspectResult
 	| JsonInspectResult
 	| JsonlInspectResult
 	| SqliteInspectResult
@@ -437,6 +450,12 @@ async function inspectData(
 				return await inspectJson(path, shared);
 			case "jsonl":
 				return await inspectJsonl(path, shared);
+			case "xlsx":
+				return await inspectXlsx(path, {
+					...shared,
+					...(options.table !== undefined ? { sheet: options.table } : {}),
+					...(options.header !== undefined ? { header: options.header } : {}),
+				});
 			case "sqlite":
 				if (runtime.sqlite === undefined) return sqliteUnavailable(path);
 				return await runtime.sqlite.inspect(path, stat.size, {
@@ -449,7 +468,9 @@ async function inspectData(
 	}
 }
 
-export interface SelectDataOptions extends Pick<ScientificOptions, "variable" | "start" | "count" | "stride"> {
+export interface SelectDataOptions
+	extends Pick<ScientificOptions, "variable" | "start" | "count" | "stride" | "maxBytes">,
+		Pick<TabularQueryOptions, "where" | "dateFormat"> {
 	format?: string | null;
 	delimiter?: string;
 	header?: CsvHeaderOption;
@@ -463,13 +484,24 @@ export interface SelectDataOptions extends Pick<ScientificOptions, "variable" | 
 	pointer?: string;
 	/** SQLite: one read-only SELECT, WITH, VALUES or EXPLAIN statement. */
 	sql?: string;
-	/** SQLite: a table to select from instead of sql. */
+	/** SQLite: a table to select from instead of sql; xlsx: the sheet. */
 	table?: string;
 	signal?: AbortSignal | undefined;
 }
 
+/** A tabular.ts result over a text table or a workbook; Parquet's travels as a ScientificResult. */
+export type TabularResult = Record<string, unknown> & {
+	ok: true;
+	format: "csv" | "tsv" | "xlsx";
+	path: string;
+	/** File size. */
+	bytes: number;
+	view: DataViewFlags;
+};
+
 export type SelectDataResult =
 	| CsvSelectResult
+	| TabularResult
 	| JsonSelectResult
 	| JsonlSelectResult
 	| SqliteSelectResult
@@ -484,6 +516,27 @@ async function selectData(
 	if ("ok" in stat) return stat;
 	const format = await detectDataFormat(path, options.format);
 	if (format === null) return unsupported(path, options.format);
+	const query = tabularQuery(options);
+	const tableOnly = tabularOnlyOptions(options);
+	const statsOnly = tableOnly.filter((name) => name === "group_by" || name === "aggregates" || name === "order_by");
+	if (statsOnly.length > 0) {
+		return refusal(
+			"invalid-argument",
+			`${statsOnly.join(", ")} ${statsOnly.length === 1 ? "belongs" : "belong"} to op=stats; op=select takes where`,
+			{ path },
+		);
+	}
+	if (format === "parquet" && options.where !== undefined) {
+		return runScientificOp(
+			runtime,
+			"select",
+			path,
+			format,
+			{ ...scientificFields(options), tabular: query },
+			options.signal,
+		);
+	}
+	if (tableOnly.length > 0 && !isTableFormat(format)) return notATable(path, tableOnly);
 	if (isScientificFormat(format)) {
 		return runScientificOp(runtime, "select", path, format, scientificFields(options), options.signal);
 	}
@@ -496,6 +549,10 @@ async function selectData(
 		switch (format) {
 			case "csv":
 			case "tsv":
+				if (options.where !== undefined) {
+					const table = csvTable(path, textTableOptions(format, options));
+					return "ok" in table ? table : tableResult(format, path, stat.size, await tabularSelect(table, query));
+				}
 				return await selectCsv(path, {
 					...window,
 					format,
@@ -503,6 +560,8 @@ async function selectData(
 					...(options.header !== undefined ? { header: options.header } : {}),
 					...(options.columns !== undefined ? { columns: options.columns } : {}),
 				});
+			case "xlsx":
+				return await workbookPass(path, stat.size, options, (table) => tabularSelect(table, query));
 			case "json":
 				if (options.columns !== undefined) {
 					return refusal("invalid-argument", "columns applies to CSV/TSV; use pointer for a JSON document", { path });
@@ -584,6 +643,7 @@ async function validateData(
 			case "parquet":
 			case "zarr":
 			case "adios2":
+			case "xlsx":
 				return refusal(
 					"invalid-argument",
 					`validate covers text formats; use op=inspect on a ${format === "sqlite" ? "SQLite database" : `${format} file`} instead`,
@@ -595,35 +655,62 @@ async function validateData(
 	}
 }
 
-export interface StatsDataOptions extends ScientificOptions {
+export interface StatsDataOptions extends ScientificOptions, TabularQueryOptions {
 	format?: string | null;
+	/** CSV/TSV delimiter and header handling, as for inspect; header applies to xlsx too. */
+	delimiter?: string;
+	header?: CsvHeaderOption;
+	/** xlsx: the sheet. */
+	table?: string;
 	signal?: AbortSignal | undefined;
 	/** Called with the count of values the pass has taken in so far, as each block is read. */
 	onProgress?: ((values: number) => void) | undefined;
 }
 
+export type StatsDataResult = ScientificResult | TabularResult;
+
 /**
- * Summary statistics over a declared selection of an HDF5, NetCDF or Zarr variable
- * (a hyperslab) or a Parquet column (a row window), streamed under a byte cap
- * that the result reports when it cut the pass short.
+ * op=stats. On a table (CSV, TSV, xlsx, Parquet) a column profile, or with group_by or aggregates the grouped rows
+ * and their grand total, through tabular.ts. On an HDF5, NetCDF or Zarr variable, summary statistics over a
+ * hyperslab. Either way the pass streams under a byte cap and a deadline and says when one cut it short.
  */
 async function statsData(
 	runtime: ScidataOptions,
 	path: string,
 	options: StatsDataOptions = {},
-): Promise<ScientificResult | DataRefusal> {
+): Promise<StatsDataResult | DataRefusal> {
 	const stat = statDataPath(path);
 	if ("ok" in stat) return stat;
 	const format = await detectDataFormat(path, options.format);
 	if (format === null) return unsupported(path, options.format);
-	if (!isScientificFormat(format)) {
-		return refusal(
-			"invalid-argument",
-			`stats covers HDF5, NetCDF, Zarr and Parquet; for ${format} use op=inspect, or op=select with sql on SQLite`,
-			{ path },
-		);
-	}
+	const query: TabularQueryOptions = {
+		...tabularQuery(options),
+		...(options.columns === undefined && options.variable !== undefined && isTableFormat(format)
+			? { columns: [options.variable] }
+			: {}),
+	};
 	try {
+		switch (format) {
+			case "csv":
+			case "tsv": {
+				const table = csvTable(path, textTableOptions(format, options));
+				return "ok" in table ? table : tableResult(format, path, stat.size, await tabularStats(table, query));
+			}
+			case "xlsx":
+				return await workbookPass(path, stat.size, options, (table) => tabularStats(table, query));
+			case "parquet":
+				return await runScientificOp(runtime, "stats", path, format, { tabular: query }, options.signal);
+			case "json":
+			case "jsonl":
+			case "sqlite":
+				return refusal(
+					"invalid-argument",
+					`stats covers CSV, TSV, xlsx and Parquet tables and HDF5, NetCDF, Zarr and ADIOS2 variables; for ${format === "sqlite" ? "SQLite use op=select with sql (COUNT, GROUP BY)" : `${format} use op=inspect`}`,
+					{ path },
+				);
+		}
+		const tableOnly = tabularOnlyOptions(options);
+		if (tableOnly.length > 0) return notATable(path, tableOnly);
 		return await runScientificOp(
 			runtime,
 			"stats",
@@ -638,12 +725,78 @@ async function statsData(
 	}
 }
 
+function isTableFormat(format: DataFormat): boolean {
+	return format === "csv" || format === "tsv" || format === "xlsx" || format === "parquet";
+}
+
+function notATable(path: string, names: string[]): DataRefusal {
+	return refusal(
+		"invalid-argument",
+		`${names.join(", ")} ${names.length === 1 ? "applies" : "apply"} to CSV, TSV, xlsx and Parquet tables`,
+		{ path },
+	);
+}
+
+/** The table query an options object carries, without undefined members. */
+function tabularQuery(options: TabularQueryOptions): TabularQueryOptions {
+	return {
+		...(options.columns !== undefined ? { columns: options.columns } : {}),
+		...(options.where !== undefined ? { where: options.where } : {}),
+		...(options.groupBy !== undefined ? { groupBy: options.groupBy } : {}),
+		...(options.aggregates !== undefined ? { aggregates: options.aggregates } : {}),
+		...(options.orderBy !== undefined ? { orderBy: options.orderBy } : {}),
+		...(options.offset !== undefined ? { offset: options.offset } : {}),
+		...(options.limit !== undefined ? { limit: options.limit } : {}),
+		...(options.dateFormat !== undefined ? { dateFormat: options.dateFormat } : {}),
+		...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+	};
+}
+
+function textTableOptions(
+	format: "csv" | "tsv",
+	options: { delimiter?: string; header?: CsvHeaderOption; signal?: AbortSignal | undefined },
+): Parameters<typeof csvTable>[1] {
+	return {
+		format,
+		...(options.delimiter !== undefined ? { delimiter: options.delimiter } : {}),
+		...(options.header !== undefined ? { header: options.header } : {}),
+		signal: options.signal,
+	};
+}
+
+function tableResult(
+	format: TabularResult["format"],
+	path: string,
+	bytes: number,
+	result: Record<string, unknown>,
+): TabularResult {
+	return { ok: true, format, path, bytes, ...result, view: result.view as DataViewFlags };
+}
+
+/** A pass over one sheet; the view says when Excel serials were turned into dates. */
+async function workbookPass(
+	path: string,
+	size: number,
+	options: { table?: string; header?: CsvHeaderOption; signal?: AbortSignal | undefined },
+	run: (table: TabularSource) => Promise<Record<string, unknown>>,
+): Promise<TabularResult | DataRefusal> {
+	const table = xlsxTable(path, size, {
+		...(options.table !== undefined ? { sheet: options.table } : {}),
+		...(options.header !== undefined ? { header: options.header } : {}),
+		signal: options.signal,
+	});
+	return withXlsxRefusals(path, options.signal, async () => {
+		const result = tableResult("xlsx", path, size, await run(table));
+		return { ...result, sheet: table.sheet, view: { ...result.view, converted: table.converted } };
+	});
+}
+
 /** The four data operations, bound to one host's cache, asset resolver, SQLite reader and worker. */
 export interface Scidata {
 	inspectData(path: string, options?: InspectDataOptions): Promise<InspectDataResult | DataRefusal>;
 	selectData(path: string, options?: SelectDataOptions): Promise<SelectDataResult | DataRefusal>;
 	validateData(path: string, options?: ValidateDataOptions): Promise<ValidateDataResult | DataRefusal>;
-	statsData(path: string, options?: StatsDataOptions): Promise<ScientificResult | DataRefusal>;
+	statsData(path: string, options?: StatsDataOptions): Promise<StatsDataResult | DataRefusal>;
 }
 
 /**

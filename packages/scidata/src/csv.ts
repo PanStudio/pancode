@@ -24,6 +24,7 @@ import {
 	type TextStreamStats,
 	throwIfAborted,
 } from "./shared.js";
+import { type TabularScanEnd, type TabularSource, textCell } from "./tabular.js";
 
 /**
  * Streaming CSV/TSV reader. An RFC 4180 state machine consumes decoded text
@@ -1194,5 +1195,73 @@ export async function validateCsv(
 		quotingIssues: { count: state.issueCount, first: state.issueFirst },
 		blankLines: scan.parser.blankLines,
 		notes,
+	};
+}
+
+interface CsvTableOptions {
+	format?: "csv" | "tsv";
+	delimiter?: string;
+	header?: CsvHeaderOption;
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * The file as a table for tabular.ts: each pass streams the file through the same parser and header rules as
+ * inspect and select, hands the sink each data row's cells as text cells, and stops at the byte cap or deadline.
+ */
+export function csvTable(path: string, options: CsvTableOptions = {}): TabularSource | DataRefusal {
+	const format = options.format ?? "csv";
+	const explicitDelimiter = resolveDelimiter(options.delimiter, format);
+	if (explicitDelimiter instanceof Error) return refusal("invalid-argument", explicitDelimiter.message, { path });
+	return {
+		async scan(sink, limits) {
+			const stats: TextStreamStats = { bytesRead: 0, bom: false };
+			const headers = new HeaderResolver(options.header ?? "auto");
+			let needed: number[] | null = null;
+			let stoppedBy: TabularScanEnd["stoppedBy"] = null;
+			let stopped = false;
+			let rows = 0;
+			let ragged = 0;
+			const settle = (): number[] => {
+				needed ??= sink.header(
+					headers.header ?? Array.from({ length: headers.fieldCount }, (_, index) => defaultColumnName(index)),
+				);
+				return needed;
+			};
+			const consume = (fields: string[]): boolean => {
+				const indexes = settle();
+				if (limits.maxRows !== undefined && rows >= limits.maxRows) return false;
+				if (stats.bytesRead > limits.maxBytes) stoppedBy = "byte-cap";
+				else if ((rows & 1023) === 0 && performance.now() > limits.deadline) stoppedBy = "deadline";
+				if (stoppedBy !== null) return false;
+				rows += 1;
+				if (fields.length !== headers.fieldCount) ragged += 1;
+				return sink.row(
+					indexes.map((index) => textCell(fields[index] ?? "")),
+					() => indexes.map((index) => fields[index] ?? null),
+				);
+			};
+			const scan = await scanCsv(path, explicitDelimiter, options.signal, stats, {
+				onRecord(fields, _record, line) {
+					for (const row of headers.feed(fields, line)) {
+						if (!consume(row.fields)) {
+							stopped = true;
+							return false;
+						}
+					}
+					return true;
+				},
+				onIssue() {},
+			});
+			if (!stopped) for (const row of headers.finish()) if (!consume(row.fields)) break;
+			settle();
+			const notes: string[] = [];
+			if (stats.bom) notes.push("a UTF-8 byte-order mark was stripped");
+			if (scan.delimiterSource === "default")
+				notes.push("no delimiter split the sample consistently; read as one column with the comma");
+			if (ragged > 0)
+				notes.push(`${ragged} row(s) have a field count other than ${headers.fieldCount}; a missing field reads as null`);
+			return { bytes: stats.bytesRead, stoppedBy, notes };
+		},
 	};
 }

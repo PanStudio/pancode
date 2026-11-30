@@ -24,6 +24,7 @@ export const DATA_FORMATS = [
 	"parquet",
 	"zarr",
 	"adios2",
+	"xlsx",
 ] as const;
 export type DataFormat = (typeof DATA_FORMATS)[number];
 
