@@ -89,6 +89,17 @@ test("the routes PanCode found and the test-request failure are steps of their o
 		"PanCode opens your browser and waits for the sign-in.",
 	);
 
+	// Hosted Copilot sign-in carries Check again / Choose a different provider, so it must render generically rather
+	// than falling into OAuth SignInStep (which drops non-Connect-now choices).
+	const copilot = stepFor(
+		select(
+			["GitHub Copilot sign-in", "Run `copilot login` in a terminal, then choose Check again."],
+			["Check again", "Choose a different provider"],
+		),
+	);
+	assert.equal(copilot.kind, "generic");
+	assert.equal(copilot.stage, "connect");
+
 	// The key step names the protection the backend's platform applies, as its hint reports it.
 	const key = (hint: string) => {
 		const view = stepFor({ id: 8, kind: "text", heading: ["Paste the API key"], initial: "", hint, mask: true });

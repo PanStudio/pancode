@@ -466,14 +466,17 @@ export async function runCopilotStep(
 		return result.value;
 	};
 	const print = (text: string) => wizard.output.write(`${text}\n`);
+	let retryMessage: string | null = null;
 	const hostedSignIn = async (): Promise<boolean> => {
 		const copilot = findExecutableOnPath("copilot");
 		const gh = copilot ? null : findExecutableOnPath("gh");
 		const command = copilot ? "copilot login" : gh ? "gh auth login" : "copilot login (or gh auth login)";
+		// Avoid the "Sign in to " prefix, which the GUI wizard routes to its OAuth Connect-now/Later step.
 		const result = await wizard.select<"check" | "back">({
 			heading: [
 				"",
-				chalk.bold("Sign in to GitHub Copilot"),
+				chalk.bold("GitHub Copilot sign-in"),
+				...(retryMessage ? [retryMessage] : []),
 				`Run \`${command}\` in a terminal, then choose Check again.`,
 				"PanCode uses your official Copilot or GitHub CLI login and stores no Copilot token.",
 			],
@@ -521,6 +524,7 @@ export async function runCopilotStep(
 		if (ready.ok) return "next";
 		if (aborted !== null) return aborted;
 		if (wizard.host && hostedRetried) {
+			retryMessage = ready.message;
 			wizard.presenter.warn(ready.message);
 			continue;
 		}

@@ -328,7 +328,8 @@ test("hosted Copilot step offers sign-in retry and provider back navigation inst
 	});
 	assert.equal(retryOutcome, "next");
 	assert.equal(checks, 2);
-	assert.ok(retryWizard.prompts[0]?.heading.some((line) => line.includes("Sign in to GitHub Copilot")));
+	assert.ok(retryWizard.prompts[0]?.heading.some((line) => line.includes("GitHub Copilot sign-in")));
+	assert.ok(retryWizard.prompts[1]?.heading.some((line) => line.includes("GitHub Copilot is not signed in.")));
 
 	// Choosing "Choose a different provider" (index 1) returns "back" cleanly instead of cancelling setup.
 	const backWizard = fakeWizard([{ kind: "selected", index: 1 }], true);
