@@ -19,6 +19,7 @@ import {
 	pancodeTheme,
 	sectionRule,
 } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import { type ChoiceItem, ChoiceList } from "./settings-submenus.js";
 
 const MESSAGE_PICKER_OVERLAY_WIDTH = 88;
@@ -160,6 +161,7 @@ class ForkPickerBody implements Component, RowBudgetedBody {
 	private list: ChoiceList;
 	private builtRevision: number;
 	private bodyRows = 0;
+	private renderMemo: { key: string; lines: string[] } | null = null;
 
 	constructor(
 		private readonly rows: ReadonlyArray<MessagePickerRow>,
@@ -197,21 +199,31 @@ class ForkPickerBody implements Component, RowBudgetedBody {
 	}
 
 	render(width: number): string[] {
-		if (this.builtRevision !== tierRevision()) {
-			this.builtRevision = tierRevision();
+		const tier = tierRevision();
+		if (this.builtRevision !== tier) {
+			this.builtRevision = tier;
 			this.list = this.buildList(this.selectedIndex());
+			this.renderMemo = null;
 		}
-		const row = this.rows[this.selectedIndex()];
+		const selected = this.selectedIndex();
+		const key = `${width}|${this.bodyRows}|${skinEpoch()}|${tier}|${selected}`;
+		if (this.renderMemo?.key === key) return this.renderMemo.lines;
+		const row = this.rows[selected];
 		const detail = row ? forkDetail(pancodeTheme(), row, Math.max(1, width)) : [];
 		this.list.setBodyRows(this.bodyRows > 0 ? Math.max(1, this.bodyRows - detail.length) : 0);
-		return [...this.list.render(width), ...detail];
+		const lines = [...this.list.render(width), ...detail];
+		this.renderMemo = { key, lines };
+		return lines;
 	}
 
 	handleInput(data: string): void {
 		this.list.handleInput(data);
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+		this.list.invalidate();
+	}
 }
 
 function createMessagePickerContent(
