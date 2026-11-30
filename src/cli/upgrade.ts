@@ -262,7 +262,6 @@ function unwritableDir(dir: string): string | null {
 	}
 }
 
-/** The Node that runs `installation`: its managed runtime for install.sh, else this process's. */
 /**
  * The package manager runs from the directory it installs into, never the
  * operator's, so a project .npmrc there cannot choose the registry or version.
@@ -271,6 +270,7 @@ function packageManagerCwd(dir: string | null): string {
 	return dir !== null && existsSync(dir) ? dir : homedir();
 }
 
+/** The Node that runs `installation`: its managed runtime for install.sh, else this process's. */
 function nodeFor(installation: Installation): string {
 	const node = installation.installer?.node;
 	return node !== undefined && existsSync(node) ? node : process.execPath;
@@ -745,10 +745,8 @@ export async function runUpgradeCommand(
 	// An installer upgrade moves the entry to a new prefix; the relaunch and the
 	// background restart must use the new one.
 	let activeInstallation = installation;
-	if (installation.installer && !argv.some((arg) => arg === "--channel" || arg.startsWith("--channel="))) {
-		const recordedChannel = installation.installer.channel;
-		if (CHANNELS.includes(recordedChannel as Channel)) opts.channel = recordedChannel as Channel;
-	}
+	if (!opts.channelExplicit && installation.installer && CHANNELS.includes(installation.installer.channel as Channel))
+		opts.channel = installation.installer.channel as Channel;
 	const method = installation.kind;
 	const backgroundOwner = join(stateDir, "gui/background/owner.json");
 	if (opts.rollback) return runUpgradeRollback(installation, opts, deps, presenter, before, stateDir);
@@ -760,8 +758,6 @@ export async function runUpgradeCommand(
 				: method === "installer"
 					? "installer"
 					: method;
-	if (!opts.channelExplicit && installation.installer && CHANNELS.includes(installation.installer.channel as Channel))
-		opts.channel = installation.installer.channel as Channel;
 
 	const updateCommand = installationCommand(installation, "upgrade", opts.channel);
 	// A hand-run registry command on the beta channel names the exact version that channel resolves to, the newer
