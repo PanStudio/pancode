@@ -69,6 +69,80 @@ export function capabilityWorthNaming(match: CapabilityMatch, task: string): boo
 	return !PANCODE_SCOPED_CAPABILITIES.has(match.id) || PANCODE_SCOPE.test(task);
 }
 
+interface FoldedToken {
+	readonly raw: string;
+	readonly stem: string;
+}
+
+const LETTERS_ONLY = /^[\p{L}]+$/u;
+
+/**
+ * Damerau edit distance at most 1 (insert, delete, substitute, or adjacent transposition)
+ * on alphabetic tokens of at least 5 letters; 5-letter equal-length pairs allow only
+ * adjacent transpositions (tabel/table, chekc/check) so short common words (chat/chart,
+ * model/modal, order/older, table/cable, watch/match) stay distinct.
+ */
+function withinOneEdit(a: string, b: string): boolean {
+	if (a === b) return true;
+	if (!LETTERS_ONLY.test(a) || !LETTERS_ONLY.test(b)) return false;
+	const u = [...a];
+	const v = [...b];
+	if (u.length < 5 || v.length < 5 || Math.abs(u.length - v.length) > 1) return false;
+	if (u.length === v.length) {
+		let i = 0;
+		while (i < u.length && u[i] === v[i]) i += 1;
+		if (i === u.length) return true;
+		if (i + 1 < u.length && u[i] === v[i + 1] && u[i + 1] === v[i]) {
+			for (let j = i + 2; j < u.length; j += 1) if (u[j] !== v[j]) return false;
+			return true;
+		}
+		if (u.length < 6) return false;
+		for (let j = i + 1; j < u.length; j += 1) if (u[j] !== v[j]) return false;
+		return true;
+	}
+	const short = u.length < v.length ? u : v;
+	const long = u.length < v.length ? v : u;
+	let i = 0;
+	while (i < short.length && short[i] === long[i]) i += 1;
+	for (let j = i; j < short.length; j += 1) if (short[j] !== long[j + 1]) return false;
+	return true;
+}
+
+function uniqueByStem(tokens: ReadonlyArray<FoldedToken>): FoldedToken[] {
+	const seen = new Set<string>();
+	const unique: FoldedToken[] = [];
+	for (const token of tokens) {
+		if (seen.has(token.stem)) continue;
+		seen.add(token.stem);
+		unique.push(token);
+	}
+	return unique;
+}
+
+function createSkillGateMatcher(task: string): (candidate: Pick<CapabilityCandidate, "id" | "triggers">) => boolean {
+	const seenRaw = new Set<string>();
+	const said: FoldedToken[] = [];
+	for (const raw of foldedWords(task.slice(0, 8000))) {
+		if (seenRaw.has(raw)) continue;
+		seenRaw.add(raw);
+		said.push({ raw, stem: skillStem(raw) });
+	}
+	const saidStems = new Set(said.map((token) => token.stem));
+	const reaches = (target: FoldedToken): boolean =>
+		saidStems.has(target.stem) ||
+		said.some((token) => withinOneEdit(token.stem, target.stem) || withinOneEdit(token.raw, target.raw));
+	return (candidate) => {
+		const named = skillTokens(candidate.id);
+		if (named.length > 0 && named.every(reaches)) return true;
+		const triggers = candidate.triggers ?? [];
+		return triggers.some((trigger) => {
+			const words = uniqueByStem(skillTokens(trigger));
+			const reached = words.filter(reaches).length;
+			return words.length > 0 && reached >= Math.ceil((words.length * 2) / 3);
+		});
+	};
+}
+
 /**
  * A ready skill is offered on its own declared purpose, not on a shared word: candidate-relative coverage is 1.0 for a
  * lone installed skill, so `tdd` was offered for any edit that mentioned a test, the model loaded it, and its tool list
@@ -77,17 +151,9 @@ export function capabilityWorthNaming(match: CapabilityMatch, task: string): boo
  * PanCode's field, so a skill in the plain Agent Skills format would otherwise be offered only when the operator already
  * spelled its id, and every hub skill declares triggers.
  */
-export function skillWorthOffering(match: CapabilityMatch, task: string): boolean {
-	const said = new Set(terms(task));
-	const named = terms(match.id);
-	if (named.length > 0 && named.every((term) => said.has(term))) return true;
-	const triggers = match.triggers ?? [];
-	if (triggers.length === 0) return true;
-	return triggers.some((trigger) => {
-		const words = [...new Set(terms(trigger))];
-		const reached = words.filter((term) => said.has(term)).length;
-		return words.length > 0 && reached >= Math.ceil((words.length * 2) / 3);
-	});
+export function skillWorthOffering(match: CapabilityCandidate, task: string): boolean {
+	if (createSkillGateMatcher(task)(match)) return true;
+	return (match.triggers ?? []).length === 0;
 }
 
 const STOP = new Set(
@@ -96,16 +162,42 @@ const STOP = new Set(
 	),
 );
 
+function dedupeConsonant(word: string): string {
+	return word.length >= 5 && /([bcdfghjkmnpqrtvwxy])\1$/u.test(word) ? word.slice(0, -1) : word;
+}
+
+/** Modest English suffix folding for the skill gate; leaves Greek and other non-Latin scripts untouched. */
+function skillStem(word: string): string {
+	if (word.length >= 5 && /(?:ies|ied)$/u.test(word)) return `${word.slice(0, -3)}y`;
+	if (word.length >= 6 && /ing$/u.test(word)) return dedupeConsonant(word.slice(0, -3));
+	if (word.length >= 6 && /ed$/u.test(word)) return dedupeConsonant(word.slice(0, -2));
+	let base = word;
+	if (base.length >= 5 && /(?:ss|sh|ch|x|z)es$/u.test(base)) base = base.slice(0, -2);
+	else if (base.length >= 4 && /(?<![sui])s$/u.test(base)) base = base.slice(0, -1);
+	if (base.length >= 10 && /ation$/u.test(base)) return dedupeConsonant(base.slice(0, -5));
+	if (base.length >= 10 && /age$/u.test(base)) return base.slice(0, -3);
+	if (base.length >= 6 && /(?:ate|ize|ise)$/u.test(base)) return base.slice(0, -1);
+	return base;
+}
+
 /**
  * Accents, case and the Greek final sigma fold away, so a Greek request typed
  * without tonos or in capitals reaches an accented trigger; NFC recomposes the
  * rest, so a Hangul syllable stays one letter.
  */
-function terms(text: string): string[] {
+function foldedWords(text: string): string[] {
 	const folded = text.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC").toLowerCase().replace(/ς/gu, "σ");
-	return (folded.match(/[\p{L}\p{N}]+/gu) ?? [])
-		.filter((word) => word.length > 1 && !STOP.has(word))
-		.map((word) => (word.length > 5 ? word.replace(/(?:ing|ed|es|s)$/u, "") : word));
+	return (folded.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length > 1 && !STOP.has(word));
+}
+
+function skillTokens(text: string): FoldedToken[] {
+	return foldedWords(text).map((raw) => ({ raw, stem: skillStem(raw) }));
+}
+
+function terms(text: string, forSkills = false): string[] {
+	const words = foldedWords(text);
+	if (forSkills) return words.map(skillStem);
+	return words.map((word) => (word.length > 5 ? word.replace(/(?:ing|ed|es|s)$/u, "") : word));
 }
 
 /** BM25 with weighted name/trigger fields and a bounded usage prior. No task-specific routing rules. */
@@ -113,18 +205,20 @@ function rankCapabilitiesLexically(
 	request: CapabilityRequest,
 	history: ReadonlyMap<string, number> = new Map(),
 ): CapabilityMatch[] {
-	const query = [...new Set(terms(request.task.slice(0, 8000)))];
+	const forSkills = request.kind === "skills";
+	const tokenize = (text: string): string[] => terms(text, forSkills);
+	const query = [...new Set(tokenize(request.task.slice(0, 8000)))];
 	if (query.length === 0) return [];
-	const facts = new Set(terms(request.workspace?.slice(0, 2000) ?? ""));
+	const facts = new Set(tokenize(request.workspace?.slice(0, 2000) ?? ""));
 	const docs = [...request.candidates, ...(request.background ?? [])].map((candidate) => {
-		const words = terms(`${candidate.id} ${candidate.description} ${(candidate.triggers ?? []).join(" ")}`);
+		const words = tokenize(`${candidate.id} ${candidate.description} ${(candidate.triggers ?? []).join(" ")}`);
 		const weights = new Map<string, number>();
 		for (const [text, weight] of [
 			[candidate.description, 1],
 			[(candidate.triggers ?? []).join(" "), 2],
 			[candidate.id, 3],
 		] as const) {
-			for (const term of terms(text)) weights.set(term, (weights.get(term) ?? 0) + weight);
+			for (const term of tokenize(text)) weights.set(term, (weights.get(term) ?? 0) + weight);
 		}
 		return { candidate, words, weights };
 	});
@@ -175,11 +269,31 @@ export function createCapabilityGate(options: CapabilityGateOptions = {}): Capab
 		rank(request) {
 			const lexical = rankCapabilitiesLexically(request, history.get(request.kind));
 			const limit = Math.max(0, Math.min(10, request.limit ?? 5));
-			const best = lexical[0]?.score ?? 0;
-			const ranked = lexical
-				.filter((hit) => hit.score >= best * 0.22)
-				.map((hit) => ({ ...hit, score: hit.score / Math.max(1, best) }))
-				.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+			const lexicalBest = lexical[0]?.score ?? 0;
+			let ranked: CapabilityMatch[];
+			if (request.kind === "skills") {
+				const explicit = createSkillGateMatcher(request.task);
+				const evaluated = lexical
+					.map((hit) => ({ hit, matched: explicit(hit) }))
+					.filter(({ hit, matched }) => matched || (hit.triggers ?? []).length === 0);
+				const seen = new Set(evaluated.map(({ hit }) => hit.id));
+				// A typo-only match on a skill's name or trigger can miss exact BM25 scoring; keep it behind lexical hits.
+				const matchedByGate = request.candidates
+					.filter((candidate) => !seen.has(candidate.id) && explicit(candidate))
+					.map((candidate): CapabilityMatch => ({ ...candidate, score: 0, coverage: 0 }));
+				const best = evaluated[0]?.hit.score ?? 0;
+				ranked = [
+					...evaluated
+						.filter(({ hit, matched }) => matched || hit.score >= lexicalBest * 0.22)
+						.map(({ hit }) => ({ ...hit, score: hit.score / Math.max(1, best) })),
+					...matchedByGate,
+				].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+			} else {
+				ranked = lexical
+					.filter((hit) => hit.score >= lexicalBest * 0.22)
+					.map((hit) => ({ ...hit, score: hit.score / Math.max(1, lexicalBest) }))
+					.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+			}
 			const signalled = new Set(
 				request.signalled ?? (request.kind === "capabilities" ? workspaceCapabilitySignals(cwd()) : []),
 			);

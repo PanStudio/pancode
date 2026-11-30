@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { join } from "node:path";
 import { allowCopilotKeychain } from "../../core/copilot-keychain.js";
+import { isRecord } from "../../core/type-guards.js";
+import { explicitAgentHome, interopDisabled } from "../../core/xdg.js";
 import {
 	type CopilotAccount,
 	copilotSdkAccount,
@@ -8,8 +11,10 @@ import {
 	copilotSdkSignInProbe,
 	listCopilotSdkModels,
 } from "../../engine/ai.js";
+import { findExecutableOnPath } from "../../lib/programs/resolve.js";
 import { ensureCopilotSdk } from "../install/copilot-sdk-install.js";
 import { inspectRuntimeComponent } from "../install/index.js";
+import { isNonEmptyFile, readSmallJsonFile, resolveForeignHome } from "./claude-setup.js";
 import { COPILOT_SDK_DEFAULT_MODEL } from "./runtimes/copilot/copilot-sdk.js";
 
 export interface CopilotSetupIo {
@@ -65,14 +70,78 @@ export async function prepareCopilotSdk(io: CopilotSetupIo): Promise<CopilotSetu
 export interface DetectedCopilotLogin {
 	account: CopilotAccount;
 	model: string;
+	/** Model ids returned by the SDK when already installed; absent before component install. */
+	models?: string[];
+	/** False when detected from the installed `copilot` CLI before `copilot-sdk` is installed. */
+	componentInstalled: boolean;
+	/** Resolved `copilot` executable on PATH when detected before component install. */
+	binary?: string;
+}
+
+/** Read only non-secret account identifiers from `config.json`; never reads token stores. */
+function readCopilotConfigAccount(filePath: string): CopilotAccount | null {
+	const parsed = readSmallJsonFile(filePath);
+	if (!isRecord(parsed)) return null;
+	const readEntry = (entry: unknown): CopilotAccount | null => {
+		if (!isRecord(entry)) return null;
+		const login = typeof entry.login === "string" ? entry.login.trim() : "";
+		if (!login) return null;
+		const host = typeof entry.host === "string" && entry.host.trim() ? entry.host.trim() : "https://github.com";
+		return { login, host };
+	};
+	const last = readEntry(parsed.last_logged_in_user);
+	if (last) return last;
+	if (Array.isArray(parsed.logged_in_users)) {
+		for (const entry of parsed.logged_in_users) {
+			const found = readEntry(entry);
+			if (found) return found;
+		}
+	}
+	return null;
 }
 
 /**
- * A `copilot login` session, for detected-route onboarding. It runs only when the SDK component is already
- * installed (detection never offers a download) and gives up after `timeoutMs`; nothing is billed.
+ * Passive pre-component detection for fresh installs: finds an installed `copilot` CLI binary and
+ * non-secret local login signals without downloading the SDK, starting a login flow, or reading tokens.
  */
-export async function detectCopilotLogin(timeoutMs: number): Promise<DetectedCopilotLogin | null> {
-	if (inspectRuntimeComponent("copilot-sdk").state !== "installed") return null;
+function detectCopilotCliLogin(env: NodeJS.ProcessEnv = process.env): DetectedCopilotLogin | null {
+	if (interopDisabled(env)) return null;
+	const binary = findExecutableOnPath("copilot", { env });
+	if (!binary) return null;
+	const home = resolveForeignHome(env);
+	const copilotHome = explicitAgentHome("COPILOT_HOME", env) ?? (home ? join(home, ".copilot") : null);
+	const xdgConfig = env.XDG_CONFIG_HOME?.trim() || (home ? join(home, ".config") : null);
+	const ghConfigDir = env.GH_CONFIG_DIR?.trim() || (xdgConfig ? join(xdgConfig, "gh") : null);
+	const configAccount = copilotHome ? readCopilotConfigAccount(join(copilotHome, "config.json")) : null;
+	const markerFiles = [
+		...(copilotHome ? [join(copilotHome, "hosts.json"), join(copilotHome, "apps.json")] : []),
+		...(xdgConfig
+			? [join(xdgConfig, "github-copilot", "hosts.json"), join(xdgConfig, "github-copilot", "apps.json")]
+			: []),
+		...(ghConfigDir ? [join(ghConfigDir, "hosts.yml")] : []),
+	];
+	if (!configAccount && !markerFiles.some(isNonEmptyFile)) return null;
+	return {
+		account: configAccount ?? { login: "", host: "https://github.com" },
+		model: COPILOT_SDK_DEFAULT_MODEL,
+		componentInstalled: false,
+		binary,
+	};
+}
+
+/**
+ * A `copilot login` session, for detected-route onboarding. Uses the installed SDK when present, or
+ * detects an installed `copilot` CLI and existing login before the `copilot-sdk` component is installed
+ * without starting any download or login flow; nothing is billed.
+ */
+export async function detectCopilotLogin(
+	timeoutMs: number,
+	options: { env?: NodeJS.ProcessEnv; inspectComponent?: typeof inspectRuntimeComponent } = {},
+): Promise<DetectedCopilotLogin | null> {
+	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
+	if (inspect("copilot-sdk").state !== "installed") {
+		return detectCopilotCliLogin(options.env ?? process.env);
+	}
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<null>((resolve) => {
 		timer = setTimeout(() => resolve(null), timeoutMs);
@@ -83,7 +152,12 @@ export async function detectCopilotLogin(timeoutMs: number): Promise<DetectedCop
 			const models = await listCopilotSdkModels();
 			const model = (models.find((row) => row.id === COPILOT_SDK_DEFAULT_MODEL) ?? models[0])?.id;
 			if (!model) return null;
-			return { account, model };
+			return {
+				account,
+				model,
+				models: models.map((row) => row.id),
+				componentInstalled: true,
+			};
 		} catch {
 			// No login, no runtime or no enabled model: there is no Copilot route to offer.
 			return null;

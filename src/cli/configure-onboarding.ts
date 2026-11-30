@@ -29,7 +29,11 @@ import { initializePancodeHome } from "../core/init.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, recordConnectionCheck } from "../domains/providers/index.js";
+import {
+	isOrchestratorEligibleRuntime,
+	recordConnectionCheck,
+	runtimeEnforcement,
+} from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
@@ -62,6 +66,7 @@ import { CREDENTIAL_STEP, CREDENTIAL_VALUE_STEP } from "./configure-onboarding-c
 import { offerFirstRunInteropImport } from "./configure-onboarding-interop.js";
 import { CONTEXT_STEP, MODEL_STEP, THINKING_STEP } from "./configure-onboarding-model.js";
 import { REVIEW_STEP } from "./configure-onboarding-review.js";
+import { offerRoleMapAssignment } from "./configure-onboarding-roles.js";
 import {
 	type Answers,
 	draftDescriptor,
@@ -228,20 +233,8 @@ export async function runOnboardingWizard(
 		const settings = readSettings();
 		const { classifyDefaultConnection } = await import("./default-connection.js");
 		if (classifyDefaultConnection(settings).kind !== "usable") {
-			const { collectSetupCandidates } = await import("./detect-chat-routes.js");
-			const registry = getRuntimeRegistry();
-			for (const candidate of await collectSetupCandidates(settings)) {
-				const runtime = registry.get(candidate.connection.runtime);
-				if (!runtime) continue;
-				offered.push({
-					kind: candidate.source,
-					source: candidate.label,
-					runtime,
-					connection: candidate.connection,
-					...(candidate.model !== undefined ? { model: candidate.model } : {}),
-					...(candidate.owner !== undefined ? { owner: candidate.owner } : {}),
-				});
-			}
+			const { collectOnboardingRoutes } = await import("./detect-chat-routes.js");
+			offered.push(...(await collectOnboardingRoutes(settings)));
 		}
 	}
 	const answers: Answers = {
@@ -475,6 +468,14 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		presenter.completedStep(`chat runs on ${connectionId}${answers.model ? `, model ${answers.model}` : ""}`);
 	else if (!chatEligible)
 		presenter.completedStep(`${runtime.id} cannot answer chat; ${connectionId} is registered for dispatch only`);
+	if (!runtimeEnforcement(runtime).perCallMediation) {
+		const defaultTrusted = runtime.id === "claude-code" || runtime.id === "codex-cli";
+		presenter.note(
+			defaultTrusted
+				? `PanCode does not gate ${runtime.displayName}'s tool calls; write workers are trusted by default (set trustedUnmediated: false on ${connectionId} in settings.yaml to opt out).`
+				: `PanCode does not gate ${runtime.displayName}'s tool calls; write workers require trustedUnmediated: true on ${connectionId} in settings.yaml.`,
+		);
+	}
 	if (answers.mode === "first") presenter.completedStep(`fleet default is ${connectionId}`);
 	else presenter.note("Use Settings → Chat, Fleet, or Context & Memory to change model defaults.");
 	if (answers.mode === "first" && answers.thinking !== undefined)
@@ -494,6 +495,10 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 				? `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one in Settings → Connections: select ${connectionId} and choose Edit.`
 				: `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one with \`pancode configure --id ${connectionId} --runtime ${runtime.id} --context-window <N>\`.`,
 		);
+	}
+
+	if ((answers.mode === "first" || answers.mode === "add") && !wizard.host?.cancelled()) {
+		await offerRoleMapAssignment(wizard, answers, descriptor, runtime);
 	}
 
 	if (answers.mode === "first" && !wizard.host?.cancelled()) {

@@ -10,6 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
 	captureProjectInstallBaseline,
@@ -60,6 +61,16 @@ import {
 	resolveHubPack,
 	resolveInstalledHubEntry,
 } from "./hub.js";
+import {
+	applyHubEgress,
+	capturePreRemovalEgressAdded,
+	type HubEgressApproval,
+	type HubEgressOutcome,
+	type HubEgressPlan,
+	type HubEgressPresetEntry,
+	planHubEgress,
+	reviewStepEgressPresets,
+} from "./hub-egress.js";
 import { type HubCopyState, hubCopyState, readHubInventory } from "./hub-inventory.js";
 import {
 	hubNamespace,
@@ -148,6 +159,8 @@ export interface HubStepReview {
 	growth?: string[];
 	/** The other half of a plugin and extension pair, so the review can say what installing one leaves out. */
 	pairs: HubPair[];
+	/** Built-in egress presets this pack declares, with the exact origins each grants. */
+	egressPresets?: HubEgressPresetEntry[];
 }
 
 export interface HubActionPlan {
@@ -157,8 +170,10 @@ export interface HubActionPlan {
 	cwd: string;
 	request: HubActionRequest;
 	steps: HubPlanStep[];
-	/** One entry per step that has an envelope or a pair to report; absent on a plan built before this field. */
+	/** One entry per step that has an envelope, egress presets or a pair to report; absent on a plan built before this field. */
 	reviews?: HubStepReview[];
+	/** Planned user-settings egress preset change for this plan; absent when no step declares or owns egress presets. */
+	egress?: HubEgressPlan;
 	applicable: boolean;
 	diagnostics: string[];
 }
@@ -229,6 +244,8 @@ export interface HubApplyResult {
 	failed: number;
 	unattempted: number;
 	refresh: HubRefreshResult;
+	/** Result of the user-settings egress preset change, when the plan carried one. */
+	egress?: HubEgressOutcome;
 }
 
 // ---------------------------------------------------------------------------
@@ -647,6 +664,8 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 		releaseHubAction({ id });
 		throw error;
 	}
+	const reviews = reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics);
+	const egress = planHubEgress({ cwd, steps, reviews, installed: entries, diagnostics });
 	return {
 		version: 1,
 		id,
@@ -654,7 +673,8 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 		cwd,
 		request,
 		steps,
-		reviews: reviewSteps(id, cwd, steps, entries, request.catalog, diagnostics),
+		reviews,
+		...(egress ? { egress } : {}),
 		applicable: steps.every((step) => !step.refusal),
 		diagnostics,
 	};
@@ -688,8 +708,8 @@ function reviewSteps(
 		const { identity } = step;
 		let envelope: ReturnType<typeof reviewExtensionEnvelope> = null;
 		const writes = !step.refusal && (step.operation === "install" || step.operation === "update");
+		const sourceRoot = staged.get(planId)?.get(stepKey(identity))?.sourceRoot;
 		if (writes && identity.kind === "extension") {
-			const sourceRoot = staged.get(planId)?.get(stepKey(identity))?.sourceRoot;
 			const installedRoot = step.operation === "update" ? copyOf(installed, identity)?.rootPath : undefined;
 			try {
 				if (sourceRoot) envelope = reviewExtensionEnvelope(sourceRoot, installedRoot);
@@ -699,8 +719,9 @@ function reviewSteps(
 				);
 			}
 		}
+		const egressPresets = reviewStepEgressPresets(step, sourceRoot, installed);
 		const own = pairs?.get(identity.ref) ?? [];
-		if (!envelope && own.length === 0) continue;
+		if (!envelope && !egressPresets && own.length === 0) continue;
 		reviews.push({
 			ref: identity.ref,
 			scope: identity.scope,
@@ -711,6 +732,7 @@ function reviewSteps(
 						...(envelope.growth ? { growth: envelope.growth } : {}),
 					}
 				: {}),
+			...(egressPresets ? { egressPresets } : {}),
 			pairs: own,
 		});
 	}
@@ -948,9 +970,10 @@ function unattempted(step: HubPlanStep): HubStepOutcome {
 
 export function applyHubAction(
 	plan: HubActionPlan,
-	options: { dryRun?: boolean; refresh?: HubRefreshHost } = {},
+	options: { dryRun?: boolean; refresh?: HubRefreshHost; egress?: HubEgressApproval } = {},
 ): HubApplyResult {
 	const outcomes: HubStepOutcome[] = [];
+	let preRemovalAdded = new Map<HubRequirementRef, EgressPresetName[]>();
 	try {
 		if (options.dryRun) {
 			for (const step of plan.steps) outcomes.push(unattempted(step));
@@ -961,6 +984,7 @@ export function applyHubAction(
 				outcomes.push(step.refusal ? failed(step, "refused", step.refusal) : { ...unattempted(step) });
 			return summarize(plan, false, outcomes, { status: "not-applicable", reason: "plan refused; nothing committed" });
 		}
+		preRemovalAdded = capturePreRemovalEgressAdded(plan);
 		// Captured before any step runs: an operator install may approve only a
 		// surface that had no state or was trusted (workspace trust).
 		const baselines: InstallBaselines = {};
@@ -984,6 +1008,7 @@ export function applyHubAction(
 	} finally {
 		releaseHubAction(plan);
 	}
+	const egress = applyHubEgress(plan, outcomes, preRemovalAdded, options.egress ?? "unattended");
 	const committed = outcomes.filter((item) => item.status === "committed");
 	const refresh = committed.length
 		? retryHubRefresh(plan.cwd, options.refresh, hubRefreshTouch(outcomes))
@@ -991,7 +1016,7 @@ export function applyHubAction(
 	if (refresh.status === "refreshed")
 		for (const outcome of committed)
 			annotateVerification(outcome, plan.cwd, "post-refresh", outcome.operation === "remove");
-	return summarize(plan, false, outcomes, refresh);
+	return summarize(plan, false, outcomes, refresh, egress);
 }
 
 /**
@@ -1019,6 +1044,7 @@ function summarize(
 	dryRun: boolean,
 	outcomes: HubStepOutcome[],
 	refresh: HubRefreshResult,
+	egress?: HubEgressOutcome,
 ): HubApplyResult {
 	return {
 		planId: plan.id,
@@ -1028,6 +1054,7 @@ function summarize(
 		failed: outcomes.filter((item) => item.status === "failed").length,
 		unattempted: outcomes.filter((item) => item.status === "unattempted").length,
 		refresh,
+		...(egress ? { egress } : {}),
 	};
 }
 

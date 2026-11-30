@@ -5,7 +5,8 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import type net from "node:net";
 import { recordedEgressHost } from "../launch-record.js";
 import type { EgressReason } from "../types.js";
-import type { EgressGrants } from "./policy.js";
+import type { EgressGrants, EgressPresetPacks } from "./policy.js";
+import { egressRefusalHint } from "./policy.js";
 import type { EgressAsk, EgressProxy, EgressReceipt } from "./proxy.js";
 import { EGRESS_PROXY_PORT, EGRESS_SETUP_FAILED_EXIT, EGRESS_UNGRANTED as UNGRANTED } from "./setup.js";
 
@@ -16,6 +17,8 @@ export interface EgressBridgePlan {
 	ask?: EgressAsk;
 	/** The setting a denied origin would need, named in the denial. */
 	denyHint: string;
+	/** Installed packs that declare each preset, named in ungranted package index refusals. */
+	presetPacks?: EgressPresetPacks;
 	/** `safety.egress.upstreamProxy`, credentials included; never shown. */
 	upstreamProxy?: string;
 }
@@ -34,6 +37,8 @@ export interface EgressReport {
 	setupFailed: boolean;
 	/** What would grant a refused origin. */
 	denyHint: string;
+	/** Installed packs that declare each preset, named in ungranted package index refusals. */
+	presetPacks?: EgressPresetPacks;
 	/** Connection attempts no receipt lists, past the proxy's receipt bound. */
 	dropped?: number;
 	/** Connections the proxy closed unread at its connection limit. */
@@ -67,6 +72,7 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 		proxy = createEgressProxy({
 			grants: plan.grants,
 			denyHint: plan.denyHint,
+			...(plan.presetPacks !== undefined ? { presetPacks: plan.presetPacks } : {}),
 			...(plan.ask !== undefined ? { ask: plan.ask } : {}),
 			...(plan.upstreamProxy !== undefined ? { upstreamProxy: plan.upstreamProxy } : {}),
 		});
@@ -127,6 +133,7 @@ export function bridgeEgress(child: ChildProcess, plan: EgressBridgePlan): Egres
 			listeningPorts: [...sampled],
 			setupFailed: !received && exitCode === EGRESS_SETUP_FAILED_EXIT,
 			denyHint: plan.denyHint,
+			...(plan.presetPacks !== undefined ? { presetPacks: plan.presetPacks } : {}),
 			...(proxy?.overflow() ?? { dropped: 0, shed: 0 }),
 		}),
 		close,
@@ -176,10 +183,17 @@ export function egressResultNote(report: EgressReport | undefined): string | nul
 	const allowed = report.receipts.filter((receipt) => receipt.decision === "allowed");
 	if (allowed.length > 0) parts.push(`reached ${listOrigins(allowed)}`);
 	for (const reason of new Set(denied.map((receipt) => receipt.reason ?? "denied"))) {
-		const hint = reason === UNGRANTED ? `; ${report.denyHint}` : "";
-		parts.push(
-			`refused ${listOrigins(denied.filter((receipt) => (receipt.reason ?? "denied") === reason))} (${reason}${hint})`,
-		);
+		const matching = denied.filter((receipt) => (receipt.reason ?? "denied") === reason);
+		const hintText =
+			reason === UNGRANTED
+				? egressRefusalHint(
+						matching.map((receipt) => ({ host: receipt.host, port: receipt.port })),
+						report.denyHint,
+						report.presetPacks,
+					)
+				: "";
+		const hint = hintText !== "" ? `; ${hintText}` : "";
+		parts.push(`refused ${listOrigins(matching)} (${reason}${hint})`);
 	}
 	for (const code of new Set(failed.map((receipt) => receipt.code ?? "dial-error"))) {
 		const matching = failed.filter((receipt) => (receipt.code ?? "dial-error") === code);

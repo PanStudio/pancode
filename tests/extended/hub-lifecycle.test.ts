@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, equal, match, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, match, ok, throws } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,8 +8,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { parse, stringify } from "yaml";
 import { installRecordFindings } from "../../src/cli/doctor-install-records.js";
+import { readSettings, updateSettings } from "../../src/core/config.js";
 import { readLifecycleReceipts } from "../../src/core/hub-receipts.js";
 import { INTERNAL_GIT_BASE_OPTIONS } from "../../src/core/internal-git.js";
+import { egressResultNote } from "../../src/core/sandbox/egress/bridge.js";
+import { installedEgressPresetPacks } from "../../src/core/sandbox/egress/policy.js";
+import { EGRESS_UNGRANTED } from "../../src/core/sandbox/egress/setup.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { extensionBaseDir, listInstalledExtensions } from "../../src/domains/extensions/index.js";
 import {
@@ -24,6 +28,7 @@ import { readHubInventory } from "../../src/domains/hub/hub-inventory.js";
 import { installSkill } from "../../src/domains/hub/skills/marketplace.js";
 import { applyHubImport, planHubImport } from "../../src/domains/interop/import.js";
 import {
+	clearPluginSnapshots,
 	disablePlugin,
 	listInstalledPlugins,
 	pluginBaseDir,
@@ -31,6 +36,7 @@ import {
 	pluginStatePath,
 	readPluginInstallRecord,
 	readServedPlugins,
+	reloadPluginResources,
 	removePlugin,
 	withPluginScopeLock,
 } from "../../src/domains/plugins/index.js";
@@ -47,6 +53,7 @@ interface PackageSpec {
 	version?: string;
 	kind?: "plugin" | "skill";
 	requires?: string[];
+	egressPresets?: string[];
 	skill?: string;
 }
 
@@ -59,11 +66,18 @@ function source(spec: PackageSpec): string {
 					manifestVersion: 1,
 					kind: "skill",
 					...(spec.requires ? { requires: spec.requires } : {}),
+					...(spec.egressPresets ? { egressPresets: spec.egressPresets } : {}),
 					resources: { skills: "." },
 					components: [{ kind: "skill", id: spec.skill ?? spec.name, path: "SKILL.md" }],
 				}
-			: spec.requires
-				? { manifestVersion: 1, requires: spec.requires, resources: {}, components: [] }
+			: spec.requires || spec.egressPresets
+				? {
+						manifestVersion: 1,
+						...(spec.requires ? { requires: spec.requires } : {}),
+						...(spec.egressPresets ? { egressPresets: spec.egressPresets } : {}),
+						resources: {},
+						components: [],
+					}
 				: undefined;
 	writeFileSync(
 		path.join(location, "plugin.json"),
@@ -874,5 +888,201 @@ describe("The hub lifecycle plans", () => {
 		};
 		for (const file of forbidden.flatMap(walk).filter((file) => file.endsWith(".ts")))
 			ok(!readFileSync(path.join(repo, file), "utf8").includes("hub-actions"), `${file} imports lifecycle code`);
+	});
+
+	it("grants pack egress presets on user-scope approval, leaves workers untouched, and refuses silent or project writes", () => {
+		const analytics = source({ name: "analytics-egress", egressPresets: ["pypi"] });
+		const bad = source({ name: "bad-egress", egressPresets: ["pypi.org:443"] });
+		catalog([analytics]);
+
+		throws(
+			() => planHubAction({ operation: "install", ref: bad, scope: "user", cwd: root }),
+			/not a known egress preset/u,
+		);
+
+		// Unattended apply installs the pack, never silently writes user settings, and reports the ungranted preset.
+		const unattendedPlan = planHubAction({
+			operation: "install",
+			ref: "plugin:analytics-egress",
+			scope: "user",
+			cwd: root,
+		});
+		equal(unattendedPlan.egress?.action, "add");
+		deepStrictEqual(unattendedPlan.egress?.presets, [
+			{ preset: "pypi", origins: ["pypi.org:443", "files.pythonhosted.org:443"] },
+		]);
+		const unattended = applyHubAction(unattendedPlan);
+		equal(unattended.committed, 1);
+		equal(unattended.egress?.status, "unattended");
+		deepStrictEqual(unattended.egress?.notApplied, [
+			{ preset: "pypi", origins: ["pypi.org:443", "files.pythonhosted.org:443"] },
+		]);
+		match(unattended.egress?.message ?? "", /pypi\.org:443.*pancode hub enable plugin:analytics-egress/u);
+		deepStrictEqual(readSettings().safety.egress.main.presets, []);
+		equal(readPluginInstallRecord("analytics-egress", { cwd: root, scope: "user" })?.egressPresetsAdded, undefined);
+
+		// Reloaded snapshot feeds the pack name into main-session refusal notes without leaking to callers without presetPacks (such as workers).
+		reloadPluginResources(root);
+		try {
+			const presetPacks = installedEgressPresetPacks(root);
+			const receipts = [
+				{
+					host: "pypi.org",
+					port: 443,
+					decision: "denied" as const,
+					reason: EGRESS_UNGRANTED,
+					code: "ungranted" as const,
+					count: 1,
+				},
+			];
+			const refusalNote = egressResultNote({
+				receipts,
+				listeningPorts: [],
+				setupFailed: false,
+				denyHint: "grant it in safety.egress.main.presets",
+				...(presetPacks !== undefined ? { presetPacks } : {}),
+			});
+			match(refusalNote ?? "", /preset "pypi" \(declared by plugin:analytics-egress\) grants it/u);
+			const workerNote = egressResultNote({
+				receipts,
+				listeningPorts: [],
+				setupFailed: false,
+				denyHint: "the operator grants it in safety.egress.workers.allow or presets",
+			});
+			ok(!(workerNote ?? "").includes("analytics-egress"));
+			equal(installedEgressPresetPacks(path.join(root, "other-workspace")), undefined);
+		} finally {
+			clearPluginSnapshots();
+		}
+
+		// Enabling an already-enabled unattended/GUI-installed pack with approval grants its missing preset without touching workers.
+		const enablePlan = planHubAction({
+			operation: "enable",
+			ref: "plugin:analytics-egress",
+			scope: "user",
+			cwd: root,
+		});
+		equal(enablePlan.egress?.action, "add");
+		const enabled = applyHubAction(enablePlan, { egress: "approve" });
+		equal(enabled.committed, 1);
+		equal(enabled.egress?.status, "granted");
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["pypi"]);
+		deepStrictEqual(readSettings().safety.egress.workers.presets, []);
+		deepStrictEqual(readSettings().safety.egress.workers.mode, "off");
+		deepStrictEqual(readPluginInstallRecord("analytics-egress", { cwd: root, scope: "user" })?.egressPresetsAdded, [
+			"pypi",
+		]);
+
+		// Project scope never modifies user settings even when approval is passed.
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = [];
+		});
+		const projectPlan = planHubAction({
+			operation: "install",
+			ref: "plugin:analytics-egress",
+			scope: "project",
+			cwd: root,
+		});
+		equal(projectPlan.egress?.action, "project-ignored");
+		const projectResult = applyHubAction(projectPlan, { egress: "approve" });
+		equal(projectResult.committed, 1);
+		equal(projectResult.egress?.status, "project-ignored");
+		deepStrictEqual(readSettings().safety.egress.main.presets, []);
+
+		// CLI unattended (--json / non-TTY) installs the pack and reports the ungranted preset without writing settings.
+		const cliPack = source({ name: "cli-egress", egressPresets: ["crates"] });
+		catalog([analytics, cliPack]);
+		const cliResult = cli(["install", "plugin:cli-egress"]);
+		equal(cliResult.code, 0, JSON.stringify(cliResult.json));
+		equal((cliResult.json.apply as { egress?: { status?: string } }).egress?.status, "unattended");
+		deepStrictEqual(readSettings().safety.egress.main.presets, []);
+	});
+
+	it("offers to remove pack-added presets on disable or remove while keeping operator and peer-pack presets", () => {
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = ["github"];
+		});
+		const first = source({ name: "pack-first", egressPresets: ["pypi", "github"] });
+		const second = source({ name: "pack-second", egressPresets: ["pypi"] });
+		catalog([first, second]);
+
+		// Installing first adds only pypi because the operator already had github set before.
+		const firstInstall = planHubAction({ operation: "install", ref: "plugin:pack-first", scope: "user", cwd: root });
+		equal(firstInstall.egress?.action, "add");
+		deepStrictEqual(
+			firstInstall.egress?.presets.map((entry) => entry.preset),
+			["pypi"],
+		);
+		deepStrictEqual(
+			firstInstall.egress?.kept.map((entry) => [entry.preset, entry.reason]),
+			[["github", "already-granted"]],
+		);
+		const firstApplied = applyHubAction(firstInstall, { egress: "approve" });
+		equal(firstApplied.egress?.status, "granted");
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
+		deepStrictEqual(readPluginInstallRecord("pack-first", { cwd: root, scope: "user" })?.egressPresetsAdded, ["pypi"]);
+
+		// Installing second sees pypi already granted.
+		const secondInstall = planHubAction({ operation: "install", ref: "plugin:pack-second", scope: "user", cwd: root });
+		equal(secondInstall.egress?.action, "none");
+		applyHubAction(secondInstall, { egress: "approve" });
+		equal(readPluginInstallRecord("pack-second", { cwd: root, scope: "user" })?.egressPresetsAdded, undefined);
+
+		// Removing first keeps pypi because second still declares it, and keeps github because the operator set it.
+		const removeFirstPlan = planHubAction({ operation: "remove", ref: "plugin:pack-first", scope: "user", cwd: root });
+		equal(removeFirstPlan.egress?.action, "none");
+		deepStrictEqual(removeFirstPlan.egress?.presets, []);
+		deepStrictEqual(
+			removeFirstPlan.egress?.kept.map((entry) => [entry.preset, entry.reason, entry.by ?? null]),
+			[
+				["pypi", "declared-by-pack", ["plugin:pack-second"]],
+				["github", "operator-set", null],
+			],
+		);
+		const removeFirst = applyHubAction(removeFirstPlan, { egress: "approve" });
+		equal(removeFirst.egress?.status, "unchanged");
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
+
+		// Now removing second offers to remove pypi (provenance transferred), and declining keeps it.
+		const disableSecondPlan = planHubAction({
+			operation: "disable",
+			ref: "plugin:pack-second",
+			scope: "user",
+			cwd: root,
+		});
+		equal(disableSecondPlan.egress?.action, "remove");
+		deepStrictEqual(
+			disableSecondPlan.egress?.presets.map((entry) => entry.preset),
+			["pypi"],
+		);
+		const disableSecond = applyHubAction(disableSecondPlan, { egress: "approve" });
+		equal(disableSecond.egress?.status, "removed");
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github"]);
+
+		// Re-enabling second offers to add pypi again, and declining on disable keeps it for good.
+		applyHubAction(planHubAction({ operation: "enable", ref: "plugin:pack-second", scope: "user", cwd: root }), {
+			egress: "approve",
+		});
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
+		const declinedDisable = applyHubAction(
+			planHubAction({ operation: "disable", ref: "plugin:pack-second", scope: "user", cwd: root }),
+			{ egress: "decline" },
+		);
+		equal(declinedDisable.egress?.status, "declined");
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
+		// Updating a disabled pack never plans an egress grant until it is enabled.
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = ["github"];
+		});
+		const disabledUpdate = planHubAction({ operation: "update", ref: "plugin:pack-second", scope: "user", cwd: root });
+		equal(disabledUpdate.egress, undefined);
+		releaseHubAction(disabledUpdate);
+		updateSettings((settings) => {
+			settings.safety.egress.main.presets = ["github", "pypi"];
+		});
+		const removeAfterKeep = planHubAction({ operation: "remove", ref: "plugin:pack-second", scope: "user", cwd: root });
+		equal(removeAfterKeep.egress?.action, "none");
+		applyHubAction(removeAfterKeep, { egress: "approve" });
+		deepStrictEqual(readSettings().safety.egress.main.presets, ["github", "pypi"]);
 	});
 });

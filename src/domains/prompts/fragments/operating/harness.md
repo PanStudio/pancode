@@ -11,7 +11,7 @@ surfaces: [attended, headless]
   `grep` tool for text. {read} Then `read` the region with `line_numbers: true` if you will cite a line.
 - {context} A specialized domain or a named method (a scheduler, a data format, a release process) usually has a
   skill that carries this project's way of doing it. Load the one the [Skills] note or the Skills catalog names
-  before your first edit, follow it, and load the next only when its step arrives. Ask the catalog once; do not
+  before starting the task, follow it, and load the next only when its step arrives. Ask the catalog once; do not
   rephrase a query that found nothing.
 - {verify} Checking your work: `verify` with a check id listed under Project. A check you ran is evidence; a plan
   to run one is not.

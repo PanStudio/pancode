@@ -3,11 +3,25 @@
 import { readFileSync } from "node:fs";
 import { get } from "node:http";
 import { userInfo } from "node:os";
+import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
+import type { DelegationAgentConfig } from "../core/defaults.js";
+import { interopAgentKind } from "../core/interop-agents.js";
+import { runCommandVector } from "../core/safe-exec.js";
+import { isRecord } from "../core/type-guards.js";
+import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
+import type { RuntimeComponentId } from "../domains/install/components.js";
+import type { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
+import {
+	detectClaudeLogin,
+	isNonEmptyFile,
+	readSmallJsonFile,
+	resolveForeignHome,
+} from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -16,6 +30,7 @@ import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
+import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import {
 	applyConnection,
 	buildDescriptor,
@@ -31,7 +46,31 @@ export interface DetectedChatRoute {
 	runtime: RuntimeDescriptor;
 	connection: ConnectionDescriptor;
 	model?: string;
+	/** Separate runtime component that needs one-confirm install before this route can connect. */
+	needsComponent?: RuntimeComponentId;
+	/** Vendor CLI binary resolved on PATH for CLI-detected routes. */
+	detectedBinary?: string;
+	/** Enabled model ids already read from the provider or SDK during detection. */
+	detectedModels?: ReadonlyArray<string>;
+	/** Subscription tier inferred from non-secret vendor CLI metadata, when present. */
+	detectedTier?: string;
 }
+
+export interface DetectedAcpPeer {
+	kind: "acp-peer";
+	peerId: "antigravity";
+	source: string;
+	binary: string;
+	accountLabel?: string;
+	acpEntry: DelegationAgentConfig;
+}
+
+export type OnboardingOfferedRoute =
+	| (DetectedChatRoute & {
+			kind: Candidate<ConnectionDescriptor>["source"];
+			owner?: string;
+	  })
+	| DetectedAcpPeer;
 
 /** A model list is a few kilobytes; a larger answer is not a model server's. */
 const LOOPBACK_BODY_LIMIT = 1024 * 1024;
@@ -131,7 +170,15 @@ async function localModels(readJson: typeof readLoopbackJson): Promise<Map<strin
 export async function detectChatRoutes(
 	settings: Readonly<PancodeSettings>,
 	readJson: typeof readLoopbackJson = readLoopbackJson,
-	{ headless = false }: { headless?: boolean } = {},
+	{
+		headless = false,
+		env,
+		inspectComponent,
+	}: {
+		headless?: boolean;
+		env?: NodeJS.ProcessEnv;
+		inspectComponent?: typeof inspectRuntimeComponent;
+	} = {},
 ): Promise<DetectedChatRoute[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
@@ -188,16 +235,27 @@ export async function detectChatRoutes(
 	if (headless) return routes;
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
 	if (copilot && !settings.connections.some((connection) => connection.runtime === copilot.id)) {
-		const login = await detectCopilotLogin(3_000);
+		const login = await detectCopilotLogin(3_000, {
+			...(env !== undefined ? { env } : {}),
+			...(inspectComponent !== undefined ? { inspectComponent } : {}),
+		});
 		if (login) {
 			const connection = buildDescriptor(copilot, deriveConnectionId(copilot.id, settings.connections), {
 				model: login.model,
 			});
+			const source = login.componentInstalled
+				? `copilot login (${login.account.login})`
+				: login.account.login
+					? `copilot CLI login (${login.account.login})`
+					: "copilot CLI login";
 			routes.push({
-				source: `copilot login (${login.account.login})`,
+				source,
 				runtime: copilot,
 				connection,
 				model: login.model,
+				...(!login.componentInstalled ? { needsComponent: "copilot-sdk" as const } : {}),
+				...(login.binary !== undefined ? { detectedBinary: login.binary } : {}),
+				...(login.models !== undefined ? { detectedModels: login.models } : {}),
 			});
 		}
 	}
@@ -237,6 +295,189 @@ function candidateSource(route: DetectedChatRoute): Candidate["source"] {
 	return "stored-login";
 }
 
+async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: string; label?: string } | null> {
+	if (interopDisabled(env)) return null;
+	const binary = findExecutableOnPath("codex", { env });
+	if (!binary) return null;
+	const home = resolveForeignHome(env);
+	const codexHome = explicitAgentHome("CODEX_HOME", env) ?? (home ? join(home, ".codex") : null);
+	if (codexHome) {
+		const raw = readSmallJsonFile(join(codexHome, "auth.json"));
+		if (isRecord(raw)) {
+			const tokens = raw.tokens;
+			if (isRecord(tokens) && typeof tokens.access_token === "string" && tokens.access_token.trim().length > 0) {
+				return { binary, label: "ChatGPT" };
+			}
+			if (typeof raw.OPENAI_API_KEY === "string" && raw.OPENAI_API_KEY.trim().length > 0) {
+				return { binary, label: "API key" };
+			}
+		}
+	}
+	// When auth.json is absent, Codex may keep credentials in the OS keyring; check status without starting login.
+	if (!explicitAgentHome("CODEX_HOME", env)) {
+		try {
+			const cwd = process.cwd();
+			const statusEnv: Record<string, string> = {};
+			if (home) statusEnv.HOME = home;
+			if (env.USERPROFILE?.trim()) statusEnv.USERPROFILE = env.USERPROFILE;
+			if (env.XDG_CONFIG_HOME?.trim()) statusEnv.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
+			if (env.PATH) statusEnv.PATH = env.PATH;
+			const status = await runCommandVector(binary, ["login", "status"], {
+				cwd,
+				workspaceRoot: cwd,
+				timeoutMs: 1_500,
+				maxOutputBytes: 4096,
+				...(env !== process.env ? { baseEnv: statusEnv } : { env: statusEnv }),
+			});
+			if (!status.timedOut && status.exitCode === 0 && /\blogged in\b/iu.test(`${status.stdout}\n${status.stderr}`)) {
+				return { binary };
+			}
+		} catch {
+			// Status check unavailable: treat as not signed in.
+		}
+	}
+	return null;
+}
+
+function readGoogleAccountsActive(filePath: string): string | undefined {
+	const raw = readSmallJsonFile(filePath);
+	if (!isRecord(raw)) return undefined;
+	return typeof raw.active === "string" && raw.active.trim().length > 0 ? raw.active.trim() : undefined;
+}
+
+/**
+ * Passive Antigravity (`agy`) login check. Never executes `agy`, because each launch unpacks ~1 GB.
+ */
+function detectAntigravityCliLogin(env: NodeJS.ProcessEnv): { binary: string; accountLabel?: string } | null {
+	if (interopDisabled(env)) return null;
+	const binary = findExecutableOnPath("agy", { env });
+	if (!binary) return null;
+	const home = resolveForeignHome(env);
+	const agyHome = explicitAgentHome("ANTIGRAVITY_HOME", env) ?? (home ? join(home, ".gemini", "antigravity-cli") : null);
+	if (!agyHome) return null;
+	const geminiDir = dirname(agyHome);
+	const account =
+		readGoogleAccountsActive(join(agyHome, "google_accounts.json")) ??
+		readGoogleAccountsActive(join(geminiDir, "google_accounts.json"));
+	const markers = [
+		join(agyHome, "oauth_creds.json"),
+		join(geminiDir, "oauth_creds.json"),
+		join(agyHome, "auth.json"),
+		join(agyHome, "credentials.json"),
+		join(agyHome, "state.vscdb"),
+		join(agyHome, "user_settings.pb"),
+	];
+	if (!account && !markers.some(isNonEmptyFile)) return null;
+	return { binary, ...(account ? { accountLabel: account } : {}) };
+}
+
+/**
+ * Vendor CLI worker runtimes (`claude`, `codex`) and ACP peers (`agy`) detected from installed
+ * binaries and existing logins. Never starts any login or OAuth flow.
+ */
+async function detectInstalledCliRuntimes(
+	settings: Readonly<PancodeSettings>,
+	env: NodeJS.ProcessEnv = process.env,
+	inspectComponent?: typeof inspectRuntimeComponent,
+): Promise<OnboardingOfferedRoute[]> {
+	if (interopDisabled(env)) return [];
+	const registry = getRuntimeRegistry();
+	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
+	const offered: OnboardingOfferedRoute[] = [];
+
+	const claudeSdk = registry.get("claude-sdk");
+	if (claudeSdk && !settings.connections.some((connection) => connection.runtime === claudeSdk.id)) {
+		const login = detectClaudeLogin(env, inspectComponent);
+		if (login) {
+			const support = buildProviderSupportEntry(claudeSdk);
+			const model = support.modelHints.includes("claude-sonnet-5-5") ? "claude-sonnet-5-5" : "sonnet";
+			const connection = buildDescriptor(claudeSdk, deriveConnectionId(claudeSdk.id, settings.connections), { model });
+			offered.push({
+				kind: "stored-login",
+				source: login.label ? `claude CLI login (${login.label})` : "claude CLI login",
+				runtime: claudeSdk,
+				connection,
+				model,
+				...(!login.componentInstalled ? { needsComponent: "claude-sdk" as const } : {}),
+				detectedBinary: login.binary,
+				...(login.tier !== undefined ? { detectedTier: login.tier } : {}),
+			});
+		}
+	}
+
+	const codexCli = registry.get("codex-cli");
+	if (codexCli && !settings.connections.some((connection) => connection.runtime === codexCli.id)) {
+		const login = await detectCodexCliLogin(env);
+		if (login) {
+			const model = codexCli.knownModels?.[0] ?? "codex-cli-default";
+			const connection = buildDescriptor(codexCli, deriveConnectionId(codexCli.id, settings.connections), { model });
+			offered.push({
+				kind: "stored-login",
+				source: login.label ? `codex CLI login (${login.label})` : "codex CLI login",
+				runtime: codexCli,
+				connection,
+				model,
+				detectedBinary: login.binary,
+			});
+		}
+	}
+
+	const agyKind = interopAgentKind("antigravity");
+	if (agyKind?.acp && !settings.integrations.externalAgents.entries.some((entry) => entry.id === "antigravity")) {
+		const login = detectAntigravityCliLogin(env);
+		if (login) {
+			offered.push({
+				kind: "acp-peer",
+				peerId: "antigravity",
+				source: login.accountLabel ? `agy CLI login (${login.accountLabel})` : "agy CLI login",
+				binary: login.binary,
+				...(login.accountLabel !== undefined ? { accountLabel: login.accountLabel } : {}),
+				acpEntry: {
+					id: "antigravity",
+					command: agyKind.acp.command,
+					args: [...agyKind.acp.args],
+				},
+			});
+		}
+	}
+
+	return offered;
+}
+
+async function rankChatRoutes(
+	settings: Readonly<PancodeSettings>,
+	options: {
+		headless?: boolean;
+		readJson?: typeof readLoopbackJson;
+		env?: NodeJS.ProcessEnv;
+		inspectComponent?: typeof inspectRuntimeComponent;
+	} = {},
+): Promise<Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }>> {
+	const routes = await detectChatRoutes(settings, options.readJson, {
+		headless: options.headless ?? false,
+		...(options.env !== undefined ? { env: options.env } : {}),
+		...(options.inspectComponent !== undefined ? { inspectComponent: options.inspectComponent } : {}),
+	});
+	const ranked = routes
+		.map((route, order) => ({ route, order, source: candidateSource(route) }))
+		.sort((a, b) => CANDIDATE_RANK[a.source] - CANDIDATE_RANK[b.source] || a.order - b.order);
+	const seen = new Set<string>();
+	const out: Array<DetectedChatRoute & { kind: Candidate<ConnectionDescriptor>["source"]; owner?: string }> = [];
+	for (const { route, source } of ranked) {
+		const endpoint = `${route.runtime.id}|${route.connection.url ?? ""}`;
+		if (seen.has(endpoint)) continue;
+		seen.add(endpoint);
+		const owner =
+			source === "local-server" && process.platform === "linux" ? loopbackListenerOwner(route.source) : undefined;
+		out.push({
+			...route,
+			kind: source,
+			...(owner ? { owner } : {}),
+		});
+	}
+	return out;
+}
+
 /**
  * The routes a home could chat on, best first (a configured connection, then a stored login, an environment key,
  * a local server) with one entry per endpoint, so a provider reachable through both a stored login and an
@@ -246,27 +487,34 @@ export async function collectSetupCandidates(
 	settings: Readonly<PancodeSettings>,
 	options: { headless?: boolean; readJson?: typeof readLoopbackJson } = {},
 ): Promise<Candidate<ConnectionDescriptor>[]> {
-	const routes = await detectChatRoutes(settings, options.readJson, { headless: options.headless ?? false });
-	const ranked = routes
-		.map((route, order) => ({ route, order, source: candidateSource(route) }))
-		.sort((a, b) => CANDIDATE_RANK[a.source] - CANDIDATE_RANK[b.source] || a.order - b.order);
-	const seen = new Set<string>();
-	const candidates: Candidate<ConnectionDescriptor>[] = [];
-	for (const { route, source } of ranked) {
-		const endpoint = `${route.runtime.id}|${route.connection.url ?? ""}`;
-		if (seen.has(endpoint)) continue;
-		seen.add(endpoint);
-		const owner =
-			source === "local-server" && process.platform === "linux" ? loopbackListenerOwner(route.source) : undefined;
-		candidates.push({
-			source,
-			label: route.source,
-			connection: route.connection,
-			...(route.model ? { model: route.model } : {}),
-			...(owner ? { owner } : {}),
-		});
-	}
-	return candidates;
+	const ranked = await rankChatRoutes(settings, options);
+	return ranked.map((route) => ({
+		source: route.kind,
+		label: route.source,
+		connection: route.connection,
+		...(route.model ? { model: route.model } : {}),
+		...(route.owner ? { owner: route.owner } : {}),
+	}));
+}
+
+/**
+ * Everything screen one of first-run onboarding offers: ranked chat routes (including `copilot-sdk`
+ * before component install), installed `claude` and `codex` worker CLIs with existing logins, and
+ * Antigravity (`agy`) as an ACP peer for delegation only.
+ */
+export async function collectOnboardingRoutes(
+	settings: Readonly<PancodeSettings>,
+	options: {
+		headless?: boolean;
+		readJson?: typeof readLoopbackJson;
+		env?: NodeJS.ProcessEnv;
+		inspectComponent?: typeof inspectRuntimeComponent;
+	} = {},
+): Promise<OnboardingOfferedRoute[]> {
+	const chatRoutes = await rankChatRoutes(settings, options);
+	if (options.headless) return chatRoutes;
+	const cliRoutes = await detectInstalledCliRuntimes(settings, options.env, options.inspectComponent);
+	return [...chatRoutes, ...cliRoutes];
 }
 
 export function useDetectedChatRoute(
@@ -380,6 +628,7 @@ export async function adoptDetectedChatRoute(
 	const candidates = (await detectChatRoutes(settings)).filter(
 		(candidate) =>
 			candidate.model &&
+			candidate.needsComponent === undefined &&
 			(memoryConnection === undefined ||
 				(candidate.connection.id !== memoryConnection.id &&
 					(memoryConnection.url === undefined || candidate.connection.url !== memoryConnection.url))),

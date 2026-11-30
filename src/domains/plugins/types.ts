@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { LifecycleContext } from "../../core/hub-receipts.js";
 import type { PackIdentity } from "../../core/pack-identity.js";
+import type { EgressPresetName } from "../../core/sandbox/types.js";
 
 export type PluginScope = "user" | "project";
 export type PluginResourceKind = "skills" | "prompts" | "agents" | "playbooks";
@@ -59,6 +60,8 @@ export interface PancodePluginConfiguration {
 	/** Absent in portable bundles means plugin. All kinds share the package lifecycle. */
 	kind?: HubEntryKind;
 	requires?: HubRequirementRef[];
+	/** Built-in egress preset names this pack requests for `safety.egress.main.presets`. */
+	egressPresets?: EgressPresetName[];
 	compatibility?: { pancode?: string };
 	resources: PluginResources;
 	components: PluginComponent[];
@@ -215,6 +218,8 @@ interface PluginInstallFacts {
 	publisher: string;
 	/** The packs whose `requires` brought this copy in; descriptive, outside the workspace-trust identity. */
 	requiredBy?: HubRequirementRef[];
+	/** Egress presets added to user settings when this pack was approved; absent when none were added. */
+	egressPresetsAdded?: EgressPresetName[];
 }
 
 export type PluginInstallRecord = PluginInstallFacts & { kind?: HubEntryKind };

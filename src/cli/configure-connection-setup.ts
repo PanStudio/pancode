@@ -28,6 +28,7 @@ import {
 	recordProbedModelSnapshot,
 	resolveAuthConnection,
 	resolveRuntimeAuthConnection,
+	runtimeEnforcement,
 	supportGroupLabel,
 } from "../domains/providers/index.js";
 import { fingerprintNativeRuntime } from "../domains/providers/probe/fingerprint.js";
@@ -98,6 +99,20 @@ function printSummary(settings: PancodeSettings, descriptor: ConnectionDescripto
 	if (descriptor.modelRouter) process.stdout.write("  modelRouter true\n");
 	if (descriptor.lifecycle) process.stdout.write(`  lifecycle  ${descriptor.lifecycle}\n`);
 	if (descriptor.contextTier) process.stdout.write(`  contextTier ${descriptor.contextTier}\n`);
+	const runtime = getRuntimeRegistry().get(descriptor.runtime);
+	if (runtime && !runtimeEnforcement(runtime).perCallMediation) {
+		const defaultTrusted = runtime.id === "claude-code" || runtime.id === "codex-cli";
+		const policy = defaultTrusted
+			? descriptor.trustedUnmediated === false
+				? "write workers disabled by trustedUnmediated: false"
+				: "write workers trusted by default; set trustedUnmediated: false to opt out"
+			: descriptor.trustedUnmediated === true
+				? "trustedUnmediated: true"
+				: "write workers require trustedUnmediated: true";
+		process.stdout.write(
+			`  mediation  unmediated CLI; PanCode does not gate ${runtime.displayName}'s tool calls (${policy})\n`,
+		);
+	}
 	if (probe) {
 		for (const line of probeLines(descriptor, probe)) process.stdout.write(`  ${line}\n`);
 	}

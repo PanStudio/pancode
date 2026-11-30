@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { changelogSections } from "../core/changelog.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { GLYPH } from "../core/glyphs.js";
@@ -33,8 +34,10 @@ import {
 	type HubApplyResult,
 	type HubOperation,
 	planHubAction,
+	releaseHubAction,
 	syncHubPackBinaries,
 } from "../domains/hub/hub-actions.js";
+import { formatEgressPresetList, type HubEgressApproval } from "../domains/hub/hub-egress.js";
 import {
 	type HubComponentSourceClass,
 	type HubCopyInspection,
@@ -323,6 +326,30 @@ function printStepReviews(plan: HubActionPlan): void {
 				`${review.ref} (${review.scope}): ${describeHubPair({ kind: step.identity.kind, name: step.identity.name }, pair)}\n`,
 			);
 	}
+	if (plan.egress) {
+		if (plan.egress.action === "add") {
+			process.stdout.write(
+				`network egress: requests adding to safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
+			);
+			if (plan.egress.kept.length > 0)
+				process.stdout.write(`  already granted: ${formatEgressPresetList(plan.egress.kept)}\n`);
+		} else if (plan.egress.action === "remove") {
+			process.stdout.write(
+				`network egress: presets added by this pack that can be removed from safety.egress.main.presets: ${formatEgressPresetList(plan.egress.presets)}\n`,
+			);
+			for (const item of plan.egress.kept) {
+				const reason =
+					item.reason === "declared-by-pack" && item.by?.length
+						? `still declared by ${item.by.join(", ")}`
+						: "set by operator";
+				process.stdout.write(`  keeping ${item.preset} (${item.origins.join(", ")}): ${reason}\n`);
+			}
+		} else if (plan.egress.action === "project-ignored") {
+			process.stdout.write(
+				`network egress: requests ${formatEgressPresetList(plan.egress.presets)} (project scope never modifies user settings)\n`,
+			);
+		}
+	}
 }
 
 /** One drift line per package; a changed copy also names both digests. */
@@ -397,6 +424,7 @@ function localInspectView(candidate: PluginCandidate): InspectView {
 			["licence", manifest?.license],
 			["resources", manifest ? Object.keys(manifest.pancode.resources).join(", ") : undefined],
 			["requires", manifest?.pancode.requires?.join(", ")],
+			["egress presets", manifest?.pancode.egressPresets?.join(", ")],
 			["sha256", candidate.contentDigest],
 		],
 		membersHeading: "components",
@@ -405,7 +433,10 @@ function localInspectView(candidate: PluginCandidate): InspectView {
 	};
 }
 
-function installedInspectView(installed: { description: string }, inspection: HubCopyInspection): InspectView {
+function installedInspectView(
+	installed: { description: string; manifest?: { pancode: { egressPresets?: readonly string[] } } },
+	inspection: HubCopyInspection,
+): InspectView {
 	const copy = inspection.copy;
 	const state = [
 		`${copy.state} in ${copy.scope} scope`,
@@ -425,6 +456,7 @@ function installedInspectView(installed: { description: string }, inspection: Hu
 			["path", copy.root],
 			["sha256", copy.observedDigest ?? copy.recordedDigest],
 			["installed", copy.installedAt],
+			["egress presets", installed.manifest?.pancode.egressPresets?.join(", ")],
 			[
 				"needs on this host",
 				inspection.prerequisites.map((item) => `${item.type} ${item.identifier}`).join(", ") || undefined,
@@ -466,6 +498,7 @@ function catalogInspectView(
 			["trust", trustLabel({ ...entry, publisher: hubEntryPublisher(entry) })],
 			["format", record?.format],
 			["requires", entry.requires?.join(", ")],
+			["egress presets", candidate.manifest?.pancode.egressPresets?.join(", ")],
 			["sha256", candidate.contentDigest ?? entry.sha256],
 		],
 		membersHeading: "provides",
@@ -484,17 +517,34 @@ interface HubCommandOptions {
 	catalog?: string;
 }
 
+async function promptEgressApproval(plan: HubActionPlan): Promise<HubEgressApproval> {
+	if (!plan.egress || (plan.egress.action !== "add" && plan.egress.action !== "remove")) return "unattended";
+	const list = formatEgressPresetList(plan.egress.presets);
+	const question =
+		plan.egress.action === "add"
+			? `Add ${list} to safety.egress.main.presets in user settings? [y/N] `
+			: `Remove ${list} from safety.egress.main.presets in user settings? [y/N] `;
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	try {
+		const answer = (await rl.question(question)).trim().toLowerCase();
+		return answer === "y" || answer === "yes" ? "approve" : "decline";
+	} finally {
+		rl.close();
+	}
+}
+
 /**
  * One reviewed plan and its outcome lines; the caller decides what follows them. A committed update also
  * returns its pack's CHANGELOG.md sections newer than the version it replaced, up to the one it wrote.
  */
-function runLifecycleStep(
+async function runLifecycleStep(
 	operation: HubOperation,
 	ref: string,
 	scope: PluginScope | undefined,
 	parsed: Parsed,
 	options: HubCommandOptions,
-): { plan: HubActionPlan; apply: HubApplyResult; ok: boolean; changelog: string | null } {
+	allowPrompt = true,
+): Promise<{ plan: HubActionPlan; apply: HubApplyResult; ok: boolean; changelog: string | null }> {
 	const plan = planHubAction({
 		operation,
 		ref,
@@ -504,7 +554,24 @@ function runLifecycleStep(
 		force: parsed.force,
 	});
 	if (!parsed.json) printStepReviews(plan);
-	const apply = applyHubAction(plan, { dryRun: parsed.dryRun });
+	let egress: HubEgressApproval = "unattended";
+	if (
+		allowPrompt &&
+		!parsed.dryRun &&
+		!parsed.json &&
+		plan.applicable &&
+		(plan.egress?.action === "add" || plan.egress?.action === "remove") &&
+		process.stdin.isTTY &&
+		process.stdout.isTTY
+	) {
+		try {
+			egress = await promptEgressApproval(plan);
+		} catch (error) {
+			releaseHubAction(plan);
+			throw error;
+		}
+	}
+	const apply = applyHubAction(plan, { dryRun: parsed.dryRun, egress });
 	const ok = apply.failed === 0 && (apply.dryRun || plan.applicable);
 	const target = plan.steps.at(-1);
 	const written = apply.outcomes.find(
@@ -547,6 +614,7 @@ function runLifecycleStep(
 				printError(`${operation} ${where} failed: ${outcome.error?.message ?? "unknown"}${next ? `; ${next}` : ""}`);
 			}
 		}
+		if (apply.egress) process.stdout.write(`${apply.egress.message}\n`);
 		if (changelog !== null && target)
 			process.stdout.write(
 				`what changed in ${target.identity.ref} (${target.identity.scope}) since ${from}:\n${changelog}\n`,
@@ -575,7 +643,11 @@ function printRefreshNote(apply: HubApplyResult): void {
  * extension stays out: each of its updates shows what the code would newly be
  * allowed to reach, which is a review a bulk command would skip.
  */
-function updateEveryCopy(parsed: Parsed, options: HubCommandOptions, emit: (value: unknown) => void): number {
+async function updateEveryCopy(
+	parsed: Parsed,
+	options: HubCommandOptions,
+	emit: (value: unknown) => void,
+): Promise<number> {
 	const copies = readHubInventory({
 		cwd: options.cwd,
 		...(options.catalog ? { catalog: options.catalog } : {}),
@@ -594,7 +666,7 @@ function updateEveryCopy(parsed: Parsed, options: HubCommandOptions, emit: (valu
 	let last: HubApplyResult | undefined;
 	for (const copy of outdated) {
 		try {
-			const { apply, ok, changelog } = runLifecycleStep("update", copy.ref, copy.scope, parsed, options);
+			const { apply, ok, changelog } = await runLifecycleStep("update", copy.ref, copy.scope, parsed, options, false);
 			if (apply.committed) last = apply;
 			results.push({ ref: copy.ref, scope: copy.scope, ok, apply, changelog });
 		} catch (error) {
@@ -924,7 +996,7 @@ async function executeHubCommand(
 		const ref = parsed.positional[0];
 		if (parsed.command === "update" && parsed.all) {
 			if (ref) throw new Error("hub update takes a pack reference or --all, not both");
-			return updateEveryCopy(parsed, options, emit);
+			return await updateEveryCopy(parsed, options, emit);
 		}
 		if (parsed.command === "drift" && !ref) {
 			const results = listInstalledPlugins(options.cwd, { ...options, all: true }).map((item) => ({
@@ -1062,7 +1134,7 @@ async function executeHubCommand(
 		}
 		if (HUB_OPERATIONS.includes(parsed.command as HubOperation)) {
 			const operation = parsed.command as HubOperation;
-			const { plan, apply, ok, changelog } = runLifecycleStep(operation, ref, parsed.scope, parsed, options);
+			const { plan, apply, ok, changelog } = await runLifecycleStep(operation, ref, parsed.scope, parsed, options);
 			const binaries = apply.dryRun
 				? []
 				: await syncHubPackBinaries(apply, options.cwd, (message) => {

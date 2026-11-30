@@ -187,6 +187,24 @@ export type StepView =
 			next: Choice | null;
 			previous: Choice | null;
 	  })
+	| (Base & {
+			kind: "component-install";
+			prompt: SelectPrompt;
+			title: string;
+			details: readonly string[];
+			install: Choice | null;
+			decline: Choice | null;
+	  })
+	| (Base & {
+			kind: "role-map";
+			prompt: SelectPrompt;
+			roles: readonly string[];
+			diff: readonly string[];
+			proposalNote: string | null;
+			apply: Choice | null;
+			applyWithProposals: Choice | null;
+			skip: Choice | null;
+	  })
 	| (Base & { kind: "generic"; prompt: Prompt });
 
 export type WizardView =
@@ -445,6 +463,36 @@ export function stepFor(prompt: Prompt): StepView {
 				back: byLabel(prompt, /^Back$/u),
 			};
 		}
+		if (/^Install .+ SDK component and connect$/u.test(title))
+			return {
+				kind: "component-install",
+				stage: "connect",
+				scene: "helpers",
+				prompt,
+				title,
+				details: rest(prompt),
+				install: byLabel(prompt, /^Install and connect$/u),
+				decline: byLabel(prompt, /^Not now$/u),
+			};
+		if (title === "Apply model role assignments") {
+			const lines = rest(prompt);
+			const diffIndex = lines.indexOf("Settings diff:");
+			const proposalLine = lines.find((line) => /^Cross-subscription suggestions /u.test(line)) ?? null;
+			const roles = (diffIndex >= 0 ? lines.slice(0, diffIndex) : lines).filter((line) => line !== proposalLine);
+			const diff = (diffIndex >= 0 ? lines.slice(diffIndex + 1) : []).filter((line) => line !== proposalLine);
+			return {
+				kind: "role-map",
+				stage: "test",
+				scene: "inspect",
+				prompt,
+				roles,
+				diff,
+				proposalNote: proposalLine,
+				apply: byLabel(prompt, /^Apply role assignments$/u),
+				applyWithProposals: byLabel(prompt, /^Apply (?:with )?cross-subscription suggestions$/u),
+				skip: byLabel(prompt, /^Skip for now$/u),
+			};
+		}
 		if (/^(Connection details|Connection address|Credential handling|Machine observations)$/u.test(title))
 			return {
 				kind: "details",
@@ -513,7 +561,8 @@ interface ReadMessages {
 	readonly other: readonly string[];
 }
 
-const RECAP_LABELS = /^(Source|Provider|URL|Credential|Model|Thinking|Context|Colleague|Detected)\s{2,}(.*\S)\s*$/u;
+const RECAP_LABELS =
+	/^(Source|Provider|URL|Credential|Model|Thinking|Context|Colleague|Detected|Using|Roles|ACP peer|Imported)\s{2,}(.*\S)\s*$/u;
 const SIGN_IN_URL = /^\s*Open:\s*(https?:\/\/\S+)\s*$/u;
 const CHAT_ROUTE = /^Chat: \S+ \/ .+ from .+\.$/u;
 const TESTING = /^Testing .+ \.\.\.$/u;
@@ -581,7 +630,7 @@ export function readMessages(messages: readonly string[]): ReadMessages {
 		}
 		if (probe?.text === line) continue;
 		if (
-			/stored unencrypted|reported no context window|did not complete|not stored|saved without a passed test request/iu.test(
+			/stored unencrypted|reported no context window|did not complete|not stored|saved without a passed test request|does not gate/iu.test(
 				line,
 			)
 		)
@@ -603,10 +652,13 @@ export function readMessages(messages: readonly string[]): ReadMessages {
 }
 
 const SUMMARY_LABELS: Readonly<Record<string, string>> = {
+	Using: "Using",
 	Provider: "Provider",
 	URL: "Address",
 	Model: "Model",
 	Credential: "Credential",
+	Roles: "Model roles",
+	"ACP peer": "ACP peer",
 };
 
 /** The rows of the saved screen, from what was chosen. */
@@ -631,6 +683,10 @@ export function workingLabel(read: ReadMessages, after: WizardView | null = null
 	if (read.testing) return "Sending the model a test message";
 	// The answer just sent says what the CLI is doing with it better than its messages do.
 	switch (after && "kind" in after ? after.kind : null) {
+		case "component-install":
+			return "Installing the SDK component and connecting";
+		case "role-map":
+			return "Applying model role assignments";
 		case "server":
 			return "Checking the address and reading the model list";
 		case "model-missing":
@@ -650,6 +706,7 @@ export function workingLabel(read: ReadMessages, after: WizardView | null = null
 			break;
 	}
 	const last = read.other.at(-1) ?? "";
+	if (/installing .*sdk component/iu.test(last)) return "Installing the SDK component and connecting";
 	if (/checking the endpoint|probe|read(ing)? .*model/iu.test(last)) return "Reading the model list";
 	if (read.probe?.state === "reachable") return "Server answered. Reading what it offers";
 	return "Setting this up";

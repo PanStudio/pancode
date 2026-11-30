@@ -16,6 +16,7 @@ import type {
 	HubActionPlan,
 	HubActionRequest,
 	HubApplyResult,
+	HubEgressApproval,
 	HubExtensionRefresh,
 	HubRefreshHost,
 	HubRefreshResult,
@@ -33,7 +34,7 @@ import {
 /** What the browser needs from the lifecycle domain, and nothing more. */
 export interface HubActionPort {
 	plan(request: HubActionRequest): HubActionPlan;
-	apply(plan: HubActionPlan): HubApplyResult;
+	apply(plan: HubActionPlan, options?: { egress?: HubEgressApproval }): HubApplyResult;
 	/** Cancel: release staged sources, write nothing. */
 	release(plan: HubActionPlan): void;
 	/**
@@ -62,8 +63,8 @@ export function createHubActions(
 	let touched: HubRefreshTouch = { extensions: false };
 	return {
 		plan: (request) => planHubAction(request),
-		apply: (plan) => {
-			const result = applyHubAction(plan, { refresh });
+		apply: (plan, options) => {
+			const result = applyHubAction(plan, { refresh, ...(options?.egress ? { egress: options.egress } : {}) });
 			touched = hubRefreshTouch(result.outcomes);
 			void syncHubPackBinaries(result, plan.cwd).then((failures) => {
 				for (const failure of failures) onBinaryFailure?.(failure);

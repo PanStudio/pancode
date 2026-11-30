@@ -9,6 +9,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
+import { markProjectConnection, markUserConnections } from "../../src/core/project-connection-urls.js";
 import { UNMEDIATED_ENFORCEMENT } from "../../src/core/runtime-enforcement.js";
 import {
 	closeCollective,
@@ -910,12 +911,15 @@ for (const event of [
 			worktree: true as const,
 			apply: "preserve" as const,
 		};
-		// Codex runs its own tool loop, so write-capable work is refused until the
-		// operator marks the target trusted-unmediated, and the opt-in is sealed.
-		await rejects(bundle.contract.dispatch(writeRequest), /refused write-capable work.*trustedUnmediated: true/u);
+		// Codex write workers are trusted by default; explicit trustedUnmediated: false or project origin refuses writes.
 		const connection = settings.connections[0];
 		ok(connection);
-		connection.trustedUnmediated = true;
+		connection.trustedUnmediated = false;
+		await rejects(bundle.contract.dispatch(writeRequest), /opted out with trustedUnmediated: false/u);
+		delete connection.trustedUnmediated;
+		markProjectConnection(connection, { file: ".pancode/settings.yaml" });
+		await rejects(bundle.contract.dispatch(writeRequest), /comes from project settings/u);
+		markUserConnections([connection]);
 		const run = await bundle.contract.dispatch(writeRequest);
 		const receipt = await run.finalPromise;
 		equal(receipt.safety?.permit?.trustedUnmediated, true);

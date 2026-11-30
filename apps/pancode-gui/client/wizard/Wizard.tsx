@@ -15,6 +15,7 @@ import { EndStep, SavedStep, WorkingStep, WorkspaceStep } from "./phases.js";
 import { Stage } from "./Stage.js";
 import {
 	CategoryStep,
+	ComponentInstallStep,
 	CredentialKeyStep,
 	CredentialSourceStep,
 	DetailsStep,
@@ -26,6 +27,7 @@ import {
 	OfferedStep,
 	ProviderStep,
 	ReviewStep,
+	RoleMapStep,
 	SignInStep,
 	TestFailedStep,
 	TextStep,
@@ -343,6 +345,12 @@ export default function Wizard({
 				break;
 			case "details":
 				content = <DetailsStep key={view.prompt.id} view={view} {...common} />;
+				break;
+			case "component-install":
+				content = <ComponentInstallStep key={view.prompt.id} view={view} {...common} />;
+				break;
+			case "role-map":
+				content = <RoleMapStep key={view.prompt.id} view={view} {...common} />;
 				break;
 			case "generic":
 				content = <GenericStep key={view.prompt.id} view={view} {...common} />;

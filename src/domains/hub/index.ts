@@ -32,6 +32,14 @@ export {
 	syncHubPackBinaries,
 } from "./hub-actions.js";
 export {
+	formatEgressPresetList,
+	type HubEgressApproval,
+	type HubEgressOutcome,
+	type HubEgressPlan,
+	type HubEgressPresetEntry,
+	type HubKeptEgressPreset,
+} from "./hub-egress.js";
+export {
 	type HubComponent,
 	type HubCopy,
 	type HubCopyInspection,
