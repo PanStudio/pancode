@@ -77,8 +77,12 @@ uv run python <base_dir>/scripts/plotly_chart.py data/transactions.csv \
 
 Flags: `--chart bar|line|hist|scatter`, `--y-product Quantity UnitPrice`, `--group-by "Order ID"` (per-entity grain
 before hist/scatter), `--time-freq MS` (line resample), `--keep-order` (natural order), `--include-plotlyjs cdn` (only
-when online and size matters; default embeds plotly.js offline). Write Plotly code yourself only when the helper cannot
-express the chart (computed notebook table, multi-trace, facets, annotations), then export via the helper:
+when online and size matters; default embeds plotly.js offline). A histogram plots `--x`, or a measure without `--x`:
+`--chart hist --y-product Quantity UnitPrice --group-by InvoiceNo` gives one value per order. Quote the report's
+`reconciliation`: `source_total`, `plotted_total` and `difference`; with `--top` also `table_total` and
+`top.plotted_share_pct`; for hist and scatter `bad_source_rows` and `rows_without_group_key`. Write Plotly code yourself
+only when the helper cannot express the chart (computed notebook table, multi-trace, facets, annotations), then export
+via the helper:
 
 ```python
 fig = px.bar(table.sort_values("Amount"), x="Amount", y="Category", orientation="h",
