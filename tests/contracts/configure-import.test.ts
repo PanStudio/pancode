@@ -395,6 +395,38 @@ test("SDK components use one-confirm install and connect in CLI and GUI wizard, 
 	assert.equal(claudeAccept.prompts.length, 1);
 	assert.ok(claudeAccept.prompts[0]?.heading.some((line) => line.includes("Install Claude SDK component and connect")));
 
+	// Already installed: neither step prompts or auto-approves an unconfirmed install.
+	const installed = (id: "copilot-sdk" | "claude-sdk") => ({
+		id,
+		state: "installed" as const,
+		path: "/fake",
+		command: `pancode programs install ${id}`,
+	});
+	const noConfirmCopilot = fakeWizard([]);
+	assert.equal(
+		await runCopilotStep(
+			noConfirmCopilot.wizard,
+			async (io) => {
+				assert.equal(await io.confirm?.("must not auto-confirm"), false);
+				return { ok: true, account: { login: "octo", host: "https://github.com" } };
+			},
+			{ inspectComponent: installed },
+		),
+		"next",
+	);
+	assert.equal(noConfirmCopilot.prompts.length, 0);
+	const noConfirmClaude = fakeWizard([]);
+	assert.equal(
+		await runClaudeSdkStep(noConfirmClaude.wizard, undefined, {
+			inspectComponent: installed,
+			ensureSdk: async (opts) => {
+				assert.equal(opts?.confirm, undefined);
+			},
+		}),
+		"next",
+	);
+	assert.equal(noConfirmClaude.prompts.length, 0);
+
 	// Antigravity on screen one registers ACP peer only, never Panos chat or fleet.
 	const agyWizard = fakeWizard([0, 0]);
 	const answers: Answers = {

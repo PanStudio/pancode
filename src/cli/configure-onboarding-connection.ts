@@ -173,7 +173,9 @@ export const OFFERED_STEP: Step = {
 					continue;
 				}
 				if (ready !== "next") return ready;
-				if (route.needsComponent === "copilot-sdk" || !route.detectedModels?.length) {
+				const installedNow = route.needsComponent === "copilot-sdk";
+				delete route.needsComponent;
+				if (installedNow || !route.detectedModels?.length) {
 					const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
 					if (live.models.length > 0) {
 						answers.inventory = live;
@@ -187,6 +189,7 @@ export const OFFERED_STEP: Step = {
 					continue;
 				}
 				if (ready !== "next") return ready;
+				delete route.needsComponent;
 				const live = await resolveSupportedWireModels(route.runtime, draftDescriptor(answers, route.runtime, false));
 				if (live.models.length > 0) {
 					answers.inventory = live;
@@ -512,6 +515,7 @@ export async function runClaudeSdkStep(
 	} = {},
 ): Promise<StepOutcome> {
 	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
+	let confirmedInstall = false;
 	if (inspect("claude-sdk").state !== "installed") {
 		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("claude"));
 		const confirm = await wizard.select<boolean>({
@@ -536,12 +540,13 @@ export async function runClaudeSdkStep(
 		});
 		if (confirm.kind === "quit") return "quit";
 		if (confirm.kind === "back" || !confirm.value) return "back";
+		confirmedInstall = true;
 		wizard.presenter.step("Installing the Claude SDK component and connecting...");
 		wizard.host?.waiting?.("Installing the Claude SDK component and connecting…");
 	}
 	const print = (text: string) => wizard.output.write(`${text}\n`);
 	const ready = await prepare({
-		confirm: async () => true,
+		...(confirmedInstall ? { confirm: async () => true } : {}),
 		ensureSdk: options.ensureSdk ?? ensureClaudeAgentSdk,
 		print,
 	});
@@ -567,6 +572,7 @@ export async function runCopilotStep(
 	} = {},
 ): Promise<StepOutcome> {
 	const inspect = options.inspectComponent ?? inspectRuntimeComponent;
+	let confirmedInstall = false;
 	if (inspect("copilot-sdk").state !== "installed") {
 		const cliFound = Boolean(options.answers?.detectedBinary || findExecutableOnPath("copilot"));
 		const confirm = await wizard.select<boolean>({
@@ -595,6 +601,7 @@ export async function runCopilotStep(
 		});
 		if (confirm.kind === "quit") return "quit";
 		if (confirm.kind === "back" || !confirm.value) return "back";
+		confirmedInstall = true;
 		wizard.presenter.step("Installing the Copilot SDK component and connecting...");
 		wizard.host?.waiting?.("Installing the Copilot SDK component and connecting…");
 	}
@@ -659,7 +666,7 @@ export async function runCopilotStep(
 		aborted = null;
 		let hostedRetried = false;
 		const ready = await prepare({
-			confirm: async () => true,
+			confirm: async () => confirmedInstall,
 			// Screen-one detected routes never start a login or OAuth flow; a hosted wizard only asks the operator
 			// to run the official CLI login in their own terminal and re-check.
 			...(wizard.host
