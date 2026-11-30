@@ -23,9 +23,9 @@ Use before counting, summing, averaging, joining, plotting or modeling any table
 
 ## 1. Use the `data` tool first, then measure grain
 
-PanCode's read-only `data` tool answers without Python on CSV, TSV, xlsx (list sheets with `op="inspect"`, then pass `table`) and Parquet: `op="stats"` profiles every column (all-empty xlsx rows are skipped; Excel error cells and NA markers count as missing with a note; leading-zero and exponent-looking IDs stay text; Parquet decimals are exact; unparsed dates appear in `notes`); `where` (`starts_with`/`contains` test original cell text; date filters refuse ambiguous or undetected dates until `date_format` is passed) with `aggregates=["count"]` counts each messy class (`{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"CustomerID": {"is_null": true}}`, `{"Description": {"contains": "damaged"}}`); `group_by=["Order ID"]` (nulls sort last) with `count_distinct:Order ID` gives lines per order and, in `total`, lines versus orders. Check `complete: true` and `distinctEstimated` past 100,000; use `op="select"` with `where` only to inspect sample messy rows (it stops early at `limit` with `rowsMatched: null`, so never take counts from `select`).
+PanCode's read-only `data` tool answers without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet. `op="stats"` profiles every column; `where` with `aggregates=["count"]` counts each messy class (`{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"UnitPrice": {"lte": 0}}`, `{"CustomerID": {"is_null": true}}`; `is_null` matches empty cells only, and NA markers show as the column's `sentinels`). `aggregates=["count", "count_distinct:Order ID"]` gives lines versus orders, and adding `group_by=["Order ID"]` lists the orders with the most lines first. A figure is exact only with `complete: true`; `op="select"` with `where` shows sample rows, never counts.
 
-When you need fixed-within-key level mapping, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
+When you need exact duplicate rows, fixed-within-key level mapping, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
 
 ```bash
 uv run python <base_dir>/scripts/grain_report.py data/transactions.csv
