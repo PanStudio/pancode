@@ -36,12 +36,13 @@ export function createEngineAuthority(
 	projectPolicy: LoadedProjectSafetyPolicy,
 	paths: EnginePathPolicies,
 ) {
-	// User mcp.yaml and hooks.yaml share the config root with settings.yaml;
+	// User mcp.yaml, hooks.yaml and PANCODE.md share the config root with settings.yaml;
 	// pre-computing their lexical and canonical paths once keeps per-call fs ops flat.
 	const configDir = pancodeConfigDir();
 	const userConfigFiles = [...new Set([configDir, canonicalizeExistingPath(configDir)])].flatMap((dir) => [
 		path.join(dir, "mcp.yaml"),
 		path.join(dir, "hooks.yaml"),
+		path.join(dir, "PANCODE.md"),
 	]);
 	const ownedResourceBlock = (
 		command: string | null,

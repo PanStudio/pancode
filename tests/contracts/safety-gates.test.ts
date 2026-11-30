@@ -1095,7 +1095,7 @@ describe("safety gate boundary", () => {
 					strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command: `rm -rf '${root}'` } }).kind, "block");
 				}
 			}
-			for (const file of ["settings.yaml", "mcp.yaml", "hooks.yaml"]) {
+			for (const file of ["settings.yaml", "mcp.yaml", "hooks.yaml", "PANCODE.md"]) {
 				const target = join(pancodeConfigDir(), file);
 				strictEqual(
 					policy.evaluate({ tool: ToolNames.Write, args: { path: target, content: "mutated\n" } }).kind,
