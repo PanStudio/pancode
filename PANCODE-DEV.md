@@ -58,6 +58,8 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - Formatting is tabs, double quotes, trailing commas, 120 columns and organized imports (`biome.json`); a formatting-only diff fails `pnpm run lint`. Biome skips the GUI app, which `pnpm run check:gui` covers.
 - `tsconfig.json` is strict with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noUnusedLocals` and `noImplicitOverride`: pass an optional as `...(x !== undefined ? { x } : {})`, never `x: undefined`. Relative imports end in `.js`, in the GUI client too.
 - Supported Node is 22.19 and later; landing gates run on Node 22 and Node 24, so code that depends on timer, stream or child-process lifetime is checked on both.
+- PanCode writes only to the XDG directories and the project's `.pancode/`, never another top-level path in a project. The main sandbox binds `.pancode` read-only, so data a sandboxed script produces goes to the state dir through a path the harness hands it, as `PANCODE_BOARD_FACTS` does.
+- A new manifest field, CLI verb, settings key or file convention needs a second consumer that exists today; one consumer earns a skill, a script or a project-local plugin, not an API.
 
 ## Change recipes
 
