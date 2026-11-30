@@ -106,8 +106,9 @@ fact. A fact whose source or data file changed later reads as stale.
 The Data view lists each dataset the session touched with its shape and grain
 and opens to its columns; the Chart view shows the newest figure and lists the
 others; the Experiment view lists every model run in the project, marks the
-best per target and metric with `★`, and shows a run that does not beat its
-baseline, or has leakage flags, as failed. See
+best per target and metric with `★` (a run with leakage flags is never the
+best), and shows a run that does not beat its baseline, or has leakage flags,
+as failed. See
 [The core views](../architecture/board-views.md#the-core-views).
 
 ## In VS Code and other editor terminals
@@ -147,7 +148,8 @@ pancode prepare
 Run it once while online, for example before a class or a flight. It installs
 the pinned Python, syncs `uv.lock` into `.venv`, fetches every `uvx` MCP server
 a session would start, then starts Python and each server with the network
-denied to prove they work, and writes `.pancode/offline-ready.json`. From then
+denied to prove they work, and records the result in PanCode's state directory
+for this folder. From then
 on PanCode starts those servers with `UV_OFFLINE=1` and tells the model to run
 `uv run --offline`, until the lock file, the Python version or a server's spec
 changes. `pancode doctor` shows an `offline readiness` row: ready, stale with
