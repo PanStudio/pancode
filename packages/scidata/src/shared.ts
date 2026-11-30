@@ -24,6 +24,7 @@ export const DATA_FORMATS = [
 	"parquet",
 	"zarr",
 	"adios2",
+	"xlsx",
 ] as const;
 export type DataFormat = (typeof DATA_FORMATS)[number];
 
@@ -114,6 +115,31 @@ export function refusal(
 	extra: Omit<DataRefusal, "ok" | "reason" | "message"> = {},
 ): DataRefusal {
 	return { ok: false, reason, message, ...extra };
+}
+
+export function refuse(reason: DataRefusalReason, message: string): never {
+	throw new DataRefusalError(refusal(reason, message));
+}
+
+export const SELECT_VALUE_BYTES = 24 * 1024;
+export const INSPECT_RESULT_BYTES = 28 * 1024;
+export const DEFAULT_STATS_BYTES = 256 * 1024 * 1024;
+export const MAX_STATS_BYTES = 8 * 1024 * 1024 * 1024;
+export const STATS_DEADLINE_MS = 60_000;
+export const CELL_TEXT_CHARS = 256;
+
+export function jsonBytes(value: unknown): number {
+	return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+/** The shortest decimal that reads back as the same float32, so 285.44345 never prints as 285.4434509277344. */
+export function float32Text(value: number): number {
+	if (!Number.isFinite(value) || value === 0) return value;
+	for (let digits = 1; digits <= 9; digits += 1) {
+		const candidate = Number(value.toPrecision(digits));
+		if (Math.fround(candidate) === value) return candidate;
+	}
+	return value;
 }
 
 export function isDataRefusal(value: unknown): value is DataRefusal {
@@ -336,7 +362,19 @@ export type CellClass = "empty" | "sentinel" | "integer" | "float" | "boolean" |
 export type ColumnType = "integer" | "float" | "boolean" | "date" | "string" | "empty" | "mixed";
 
 /** Tokens counted as missing-value sentinels. Counted, never converted. */
-export const SENTINEL_TOKENS: ReadonlySet<string> = new Set(["NA", "N/A", "NaN", "null", "NULL", "None", "-"]);
+export const SENTINEL_TOKENS: ReadonlySet<string> = new Set([
+	"NA",
+	"N/A",
+	"n/a",
+	"#N/A",
+	"NaN",
+	"nan",
+	"null",
+	"NULL",
+	"None",
+	"<NA>",
+	"-",
+]);
 
 const INTEGER_PATTERN = /^[+-]?\d+$/u;
 const FLOAT_PATTERN = /^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/u;
@@ -374,8 +412,11 @@ function isValidIsoDate(text: string): boolean {
 export function classifyCell(text: string): CellClass {
 	if (text.length === 0) return "empty";
 	if (SENTINEL_TOKENS.has(text)) return "sentinel";
-	if (INTEGER_PATTERN.test(text)) return "integer";
-	if (FLOAT_PATTERN.test(text)) return "float";
+	const trimmed = text.trim();
+	if (trimmed.length > 0) {
+		if (INTEGER_PATTERN.test(trimmed)) return "integer";
+		if (FLOAT_PATTERN.test(trimmed)) return "float";
+	}
 	if (BOOLEAN_PATTERN.test(text)) return "boolean";
 	if (isValidIsoDate(text)) return "date";
 	return "string";
@@ -428,8 +469,8 @@ export const MAX_NUMBER_LITERAL_CHARS = 512;
  * makes the form comparable across the source text and what JavaScript prints
  * for the double it parsed to. Null when the text is not a plain decimal.
  */
-function canonicalDecimal(literal: string): string | null {
-	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(literal);
+export function canonicalDecimal(literal: string): string | null {
+	const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(literal.trim());
 	if (match === null) return null;
 	const intDigits = match[2] ?? "";
 	const fracDigits = match[3] ?? "";
@@ -454,10 +495,11 @@ function canonicalDecimal(literal: string): string | null {
  * double represents exactly returns null.
  */
 export function numberLiteralPrecision(literal: string): PrecisionKind | null {
-	if (literal.length > MAX_NUMBER_LITERAL_CHARS) return "oversized-literal";
-	const canonical = canonicalDecimal(literal);
+	const trimmed = literal.trim();
+	if (trimmed.length > MAX_NUMBER_LITERAL_CHARS) return "oversized-literal";
+	const canonical = canonicalDecimal(trimmed);
 	if (canonical === null) return null;
-	const value = Number(literal);
+	const value = Number(trimmed);
 	if (!Number.isFinite(value)) return "overflow";
 	if (value === 0) return canonical === "0" ? null : "underflow";
 	if (canonical === canonicalDecimal(String(value))) return null;

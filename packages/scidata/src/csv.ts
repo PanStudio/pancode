@@ -24,6 +24,7 @@ import {
 	type TextStreamStats,
 	throwIfAborted,
 } from "./shared.js";
+import { type TabularScanEnd, type TabularSource, textCell } from "./tabular.js";
 
 /**
  * Streaming CSV/TSV reader. An RFC 4180 state machine consumes decoded text
@@ -399,6 +400,18 @@ export function headerLooksLikeNames(record: ReadonlyArray<string>): boolean {
 	return record.length > 0 && record.every((cell) => cell.trim().length > 0 && classifyCell(cell.trim()) === "string");
 }
 
+/** Disclosure when `header: "auto"` reads an all-numeric first row as data instead of a header. */
+export function numericHeaderNote(record: ReadonlyArray<string>): string | null {
+	if (record.length === 0) return null;
+	const allNumeric = record.every((cell) => {
+		const cls = classifyCell(cell.trim());
+		return cls === "integer" || cls === "float";
+	});
+	if (!allNumeric) return null;
+	const preview = record.slice(0, 5).join(", ") + (record.length > 5 ? ", ..." : "");
+	return `first row (${preview}) is all numeric and was read as data under header="auto"; pass header: true if it is a header row`;
+}
+
 function defaultColumnName(index: number): string {
 	return `column_${index + 1}`;
 }
@@ -710,6 +723,7 @@ class HeaderResolver {
 	fieldCount = 0;
 	settled = false;
 	pending: FirstRecord | null = null;
+	note: string | null = null;
 
 	constructor(private readonly option: CsvHeaderOption) {}
 
@@ -734,6 +748,7 @@ class HeaderResolver {
 			this.settle(first.fields, "detected", first.fields.length);
 			return [{ fields, line }];
 		}
+		this.note = numericHeaderNote(first.fields);
 		this.settle(null, "none", first.fields.length);
 		return [first, { fields, line }];
 	}
@@ -759,19 +774,87 @@ class HeaderResolver {
 	}
 }
 
-export async function inspectCsv(
+const BOM_NOTE = "a UTF-8 byte-order mark was stripped";
+const DEFAULT_DELIMITER_NOTE = "no delimiter split the sample consistently; read as one column with the comma";
+
+interface CsvFileOptions {
+	format?: "csv" | "tsv";
+	delimiter?: string;
+	header?: CsvHeaderOption;
+	signal?: AbortSignal | undefined;
+	highWaterMark?: number;
+}
+
+interface CsvRowHooks {
+	onRow(fields: string[], line: number, headers: HeaderResolver, stats: TextStreamStats): boolean;
+	onSettled?(headers: HeaderResolver): boolean;
+	onIssue?(issue: CsvIssue): void;
+}
+
+interface CsvRowRun {
+	stats: TextStreamStats;
+	headers: HeaderResolver;
+	scan: CsvScan;
+}
+
+async function runCsvRows(
 	path: string,
-	options: CsvInspectOptions = {},
-): Promise<CsvInspectResult | DataRefusal> {
+	explicitDelimiter: string | null,
+	options: Pick<CsvFileOptions, "header" | "signal" | "highWaterMark">,
+	hooks: CsvRowHooks,
+): Promise<CsvRowRun> {
+	const stats: TextStreamStats = { bytesRead: 0, bom: false };
+	const headers = new HeaderResolver(options.header ?? "auto");
+	const scan = await scanCsv(
+		path,
+		explicitDelimiter,
+		options.signal,
+		stats,
+		{
+			onRecord(fields, _record, line) {
+				for (const row of headers.feed(fields, line)) {
+					if (!hooks.onRow(row.fields, row.line, headers, stats)) return false;
+				}
+				if (headers.settled && hooks.onSettled !== undefined && !hooks.onSettled(headers)) return false;
+				return true;
+			},
+			onIssue(issue) {
+				hooks.onIssue?.(issue);
+			},
+		},
+		options.highWaterMark,
+	);
+	if (!scan.parser.isStopped) {
+		for (const row of headers.finish()) {
+			if (!hooks.onRow(row.fields, row.line, headers, stats)) break;
+		}
+	}
+	return { stats, headers, scan };
+}
+
+async function scanCsvFile(
+	path: string,
+	options: CsvFileOptions,
+	hooks: CsvRowHooks,
+): Promise<(CsvRowRun & { format: "csv" | "tsv"; bytes: number }) | DataRefusal> {
 	const stat = statDataFile(path);
 	if ("ok" in stat) return stat;
 	const format = options.format ?? "csv";
 	const explicitDelimiter = resolveDelimiter(options.delimiter, format);
 	if (explicitDelimiter instanceof Error) return refusal("invalid-argument", explicitDelimiter.message, { path });
+	try {
+		return { ...(await runCsvRows(path, explicitDelimiter, options, hooks)), format, bytes: stat.size };
+	} catch (error) {
+		return refusalFromError(error, path, options.signal);
+	}
+}
+
+export async function inspectCsv(
+	path: string,
+	options: CsvInspectOptions = {},
+): Promise<CsvInspectResult | DataRefusal> {
 	const sampleRows = Math.max(0, Math.min(1000, Math.floor(options.sampleRows ?? CSV_DEFAULT_SAMPLE_ROWS)));
 	const maxRows = resolveMaxRows(options.maxRows, CSV_DEFAULT_MAX_ROWS);
-	const stats: TextStreamStats = { bytesRead: 0, bom: false };
-	const headers = new HeaderResolver(options.header ?? "auto");
 
 	const state = {
 		columns: [] as ColumnAccumulator[],
@@ -789,7 +872,7 @@ export async function inspectCsv(
 		sampleTruncatedCells: 0,
 	};
 
-	const establishColumns = (): void => {
+	const establishColumns = (headers: HeaderResolver): void => {
 		if (state.columnsEstablished) return;
 		state.columnsEstablished = true;
 		const names = headers.header ?? Array.from({ length: headers.fieldCount }, (_, index) => defaultColumnName(index));
@@ -802,53 +885,46 @@ export async function inspectCsv(
 		}
 	};
 
-	const consumeDataRow = (fields: string[], line: number): boolean => {
-		establishColumns();
-		if (state.dataRows >= maxRows) {
-			state.stoppedAtRows = true;
-			return false;
-		}
-		state.dataRows += 1;
-		if (fields.length !== headers.fieldCount) {
-			state.raggedCount += 1;
-			if (state.raggedFirst.length < FIRST_ISSUES_CAP) {
-				state.raggedFirst.push({ row: state.dataRows, line, fields: fields.length });
+	const run = await scanCsvFile(path, options, {
+		onRow(fields, line, headers) {
+			establishColumns(headers);
+			if (state.dataRows >= maxRows) {
+				state.stoppedAtRows = true;
+				return false;
 			}
-		}
-		for (const [index, cell] of fields.entries()) {
-			let column = state.columns[index];
-			if (column === undefined) {
-				if (state.columns.length >= COLUMN_TRACK_CAP) {
-					state.columnsTruncated = true;
-					break;
-				}
-				column = newColumn(index, defaultColumnName(index));
-				state.columns.push(column);
-			}
-			const precision = accumulateCell(column, cell);
-			if (precision !== null) {
-				state.precisionCount += 1;
-				if (state.precisionFirst.length < FIRST_ISSUES_CAP) {
-					state.precisionFirst.push({ kind: precision, literal: cell, row: state.dataRows, column: index });
+			state.dataRows += 1;
+			if (fields.length !== headers.fieldCount) {
+				state.raggedCount += 1;
+				if (state.raggedFirst.length < FIRST_ISSUES_CAP) {
+					state.raggedFirst.push({ row: state.dataRows, line, fields: fields.length });
 				}
 			}
-		}
-		if (state.sample.length < sampleRows) {
-			state.sample.push(
-				fields.map((cell) => {
-					const capped = capText(cell);
-					if (capped.truncated) state.sampleTruncatedCells += 1;
-					return capped.text;
-				}),
-			);
-		}
-		return true;
-	};
-
-	const callbacks: CsvParserCallbacks = {
-		onRecord(fields, _record, line) {
-			for (const row of headers.feed(fields, line)) {
-				if (!consumeDataRow(row.fields, row.line)) return false;
+			for (const [index, cell] of fields.entries()) {
+				let column = state.columns[index];
+				if (column === undefined) {
+					if (state.columns.length >= COLUMN_TRACK_CAP) {
+						state.columnsTruncated = true;
+						break;
+					}
+					column = newColumn(index, defaultColumnName(index));
+					state.columns.push(column);
+				}
+				const precision = accumulateCell(column, cell);
+				if (precision !== null) {
+					state.precisionCount += 1;
+					if (state.precisionFirst.length < FIRST_ISSUES_CAP) {
+						state.precisionFirst.push({ kind: precision, literal: cell, row: state.dataRows, column: index });
+					}
+				}
+			}
+			if (state.sample.length < sampleRows) {
+				state.sample.push(
+					fields.map((cell) => {
+						const capped = capText(cell);
+						if (capped.truncated) state.sampleTruncatedCells += 1;
+						return capped.text;
+					}),
+				);
 			}
 			return true;
 		},
@@ -856,25 +932,16 @@ export async function inspectCsv(
 			state.issueCount += 1;
 			if (state.issueFirst.length < FIRST_ISSUES_CAP) state.issueFirst.push(issue);
 		},
-	};
-
-	let scan: CsvScan;
-	try {
-		scan = await scanCsv(path, explicitDelimiter, options.signal, stats, callbacks, options.highWaterMark);
-	} catch (error) {
-		return refusalFromError(error, path, options.signal);
-	}
-	if (!scan.parser.isStopped) {
-		for (const row of headers.finish()) consumeDataRow(row.fields, row.line);
-		establishColumns();
-	}
+	});
+	if ("ok" in run) return run;
+	const { format, bytes, stats, headers, scan } = run;
+	if (!scan.parser.isStopped) establishColumns(headers);
 	const sampled = state.stoppedAtRows;
 	const notes: string[] = [];
-	if (stats.bom) notes.push("a UTF-8 byte-order mark was stripped");
+	if (stats.bom) notes.push(BOM_NOTE);
 	if (sampled) notes.push(sampledNotice(state.dataRows, "rows"));
-	if (scan.delimiterSource === "default") {
-		notes.push("no delimiter split the sample consistently; read as one column with the comma");
-	}
+	if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+	if (headers.note !== null) notes.push(headers.note);
 	if (state.columnsTruncated) notes.push(`column tracking capped at ${COLUMN_TRACK_CAP} columns`);
 	if (state.raggedCount > 0) {
 		notes.push(`${state.raggedCount} row(s) have a field count other than ${headers.fieldCount}`);
@@ -887,7 +954,7 @@ export async function inspectCsv(
 		ok: true,
 		format,
 		path,
-		bytes: stat.size,
+		bytes,
 		bytesScanned: stats.bytesRead,
 		view: sampled ? sampledView() : exactView(),
 		rowsScanned: state.dataRows,
@@ -951,15 +1018,8 @@ export interface CsvSelectResult {
 }
 
 export async function selectCsv(path: string, options: CsvSelectOptions = {}): Promise<CsvSelectResult | DataRefusal> {
-	const stat = statDataFile(path);
-	if ("ok" in stat) return stat;
-	const format = options.format ?? "csv";
-	const explicitDelimiter = resolveDelimiter(options.delimiter, format);
-	if (explicitDelimiter instanceof Error) return refusal("invalid-argument", explicitDelimiter.message, { path });
 	const offset = Math.max(0, Math.floor(options.offset ?? 0));
 	const limit = Math.max(1, Math.min(CSV_SELECT_MAX_LIMIT, Math.floor(options.limit ?? CSV_SELECT_DEFAULT_LIMIT)));
-	const stats: TextStreamStats = { bytesRead: 0, bom: false };
-	const headers = new HeaderResolver(options.header ?? "auto");
 	const state = {
 		projection: null as number[] | null,
 		projectionResolved: false,
@@ -969,7 +1029,7 @@ export async function selectCsv(path: string, options: CsvSelectOptions = {}): P
 		rows: [] as Array<Array<string | null>>,
 	};
 
-	const resolveProjection = (): boolean => {
+	const resolveProjection = (headers: HeaderResolver): boolean => {
 		if (state.projectionResolved) return state.projectionError === null;
 		state.projectionResolved = true;
 		if (options.columns === undefined) return true;
@@ -1003,41 +1063,27 @@ export async function selectCsv(path: string, options: CsvSelectOptions = {}): P
 		return true;
 	};
 
-	const consumeDataRow = (fields: string[]): boolean => {
-		if (!resolveProjection()) return false;
-		const index = state.dataRows;
-		state.dataRows += 1;
-		if (index < offset) return true;
-		if (state.rows.length >= limit) {
-			state.hasMore = true;
-			return false;
-		}
-		const projection = state.projection;
-		state.rows.push(projection === null ? fields : projection.map((column) => fields[column] ?? null));
-		return true;
-	};
-
-	const callbacks: CsvParserCallbacks = {
-		onRecord(fields, _record, line) {
-			for (const row of headers.feed(fields, line)) {
-				if (!consumeDataRow(row.fields)) return false;
+	const run = await scanCsvFile(path, options, {
+		onRow(fields, _line, headers) {
+			if (!resolveProjection(headers)) return false;
+			const index = state.dataRows;
+			state.dataRows += 1;
+			if (index < offset) return true;
+			if (state.rows.length >= limit) {
+				state.hasMore = true;
+				return false;
 			}
-			if (headers.settled && !resolveProjection()) return false;
+			const projection = state.projection;
+			state.rows.push(projection === null ? fields : projection.map((column) => fields[column] ?? null));
 			return true;
 		},
-		onIssue() {},
-	};
-
-	let scan: CsvScan;
-	try {
-		scan = await scanCsv(path, explicitDelimiter, options.signal, stats, callbacks);
-	} catch (error) {
-		return refusalFromError(error, path, options.signal);
-	}
+		onSettled: resolveProjection,
+	});
+	if ("ok" in run) return run;
 	if (state.projectionError !== null) return state.projectionError;
-	if (!scan.parser.isStopped) {
-		for (const row of headers.finish()) consumeDataRow(row.fields);
-		if (!resolveProjection()) return state.projectionError ?? refusal("invalid-argument", "bad projection", { path });
+	const { format, bytes, stats, headers, scan } = run;
+	if (!scan.parser.isStopped && !resolveProjection(headers)) {
+		return state.projectionError ?? refusal("invalid-argument", "bad projection", { path });
 	}
 	const header = headers.header;
 	const projection = state.projection;
@@ -1047,15 +1093,14 @@ export async function selectCsv(path: string, options: CsvSelectOptions = {}): P
 			? header.map((_, index) => index)
 			: Array.from({ length: state.rows.reduce((max, row) => Math.max(max, row.length), 0) }, (_, index) => index));
 	const notes: string[] = [];
-	if (stats.bom) notes.push("a UTF-8 byte-order mark was stripped");
-	if (scan.delimiterSource === "default") {
-		notes.push("no delimiter split the sample consistently; read as one column with the comma");
-	}
+	if (stats.bom) notes.push(BOM_NOTE);
+	if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+	if (headers.note !== null) notes.push(headers.note);
 	return {
 		ok: true,
 		format,
 		path,
-		bytes: stat.size,
+		bytes,
 		bytesScanned: stats.bytesRead,
 		view: exactView(),
 		delimiter: scan.delimiter,
@@ -1109,14 +1154,7 @@ export async function validateCsv(
 	path: string,
 	options: CsvValidateOptions = {},
 ): Promise<CsvValidateResult | DataRefusal> {
-	const stat = statDataFile(path);
-	if ("ok" in stat) return stat;
-	const format = options.format ?? "csv";
-	const explicitDelimiter = resolveDelimiter(options.delimiter, format);
-	if (explicitDelimiter instanceof Error) return refusal("invalid-argument", explicitDelimiter.message, { path });
 	const maxRows = resolveMaxRows(options.maxRows, CSV_DEFAULT_MAX_ROWS);
-	const stats: TextStreamStats = { bytesRead: 0, bom: false };
-	const headers = new HeaderResolver(options.header ?? "auto");
 	const state = {
 		dataRows: 0,
 		stoppedAtRows: false,
@@ -1126,25 +1164,18 @@ export async function validateCsv(
 		issueFirst: [] as CsvIssue[],
 	};
 
-	const consumeDataRow = (fields: string[], line: number): boolean => {
-		if (state.dataRows >= maxRows) {
-			state.stoppedAtRows = true;
-			return false;
-		}
-		state.dataRows += 1;
-		if (fields.length !== headers.fieldCount) {
-			state.raggedCount += 1;
-			if (state.raggedFirst.length < FIRST_ISSUES_CAP) {
-				state.raggedFirst.push({ row: state.dataRows, line, fields: fields.length });
+	const run = await scanCsvFile(path, options, {
+		onRow(fields, line, headers) {
+			if (state.dataRows >= maxRows) {
+				state.stoppedAtRows = true;
+				return false;
 			}
-		}
-		return true;
-	};
-
-	const callbacks: CsvParserCallbacks = {
-		onRecord(fields, _record, line) {
-			for (const row of headers.feed(fields, line)) {
-				if (!consumeDataRow(row.fields, row.line)) return false;
+			state.dataRows += 1;
+			if (fields.length !== headers.fieldCount) {
+				state.raggedCount += 1;
+				if (state.raggedFirst.length < FIRST_ISSUES_CAP) {
+					state.raggedFirst.push({ row: state.dataRows, line, fields: fields.length });
+				}
 			}
 			return true;
 		},
@@ -1152,21 +1183,13 @@ export async function validateCsv(
 			state.issueCount += 1;
 			if (state.issueFirst.length < FIRST_ISSUES_CAP) state.issueFirst.push(issue);
 		},
-	};
-
-	let scan: CsvScan;
-	try {
-		scan = await scanCsv(path, explicitDelimiter, options.signal, stats, callbacks);
-	} catch (error) {
-		return refusalFromError(error, path, options.signal);
-	}
-	if (!scan.parser.isStopped) {
-		for (const row of headers.finish()) consumeDataRow(row.fields, row.line);
-	}
+	});
+	if ("ok" in run) return run;
+	const { format, bytes, stats, headers, scan } = run;
 	const complete = !state.stoppedAtRows;
 	const faults = state.raggedCount + state.issueCount;
 	const notes: string[] = [];
-	if (stats.bom) notes.push("a UTF-8 byte-order mark was stripped");
+	if (stats.bom) notes.push(BOM_NOTE);
 	if (!complete) {
 		notes.push(
 			`validation incomplete: stopped after ${state.dataRows} rows; pass maxRows null to validate the whole file`,
@@ -1180,7 +1203,7 @@ export async function validateCsv(
 		ok: true,
 		format,
 		path,
-		bytes: stat.size,
+		bytes,
 		bytesScanned: stats.bytesRead,
 		view: complete ? exactView() : sampledView(),
 		valid: faults > 0 ? false : complete ? true : null,
@@ -1194,5 +1217,59 @@ export async function validateCsv(
 		quotingIssues: { count: state.issueCount, first: state.issueFirst },
 		blankLines: scan.parser.blankLines,
 		notes,
+	};
+}
+
+interface CsvTableOptions {
+	format?: "csv" | "tsv";
+	delimiter?: string;
+	header?: CsvHeaderOption;
+	signal?: AbortSignal | undefined;
+}
+
+/**
+ * The file as a table for tabular.ts: each pass streams the file through the same parser and header rules as
+ * inspect and select, hands the sink each data row's cells as text cells, and stops at the byte cap or deadline.
+ */
+export function csvTable(path: string, options: CsvTableOptions = {}): TabularSource | DataRefusal {
+	const format = options.format ?? "csv";
+	const explicitDelimiter = resolveDelimiter(options.delimiter, format);
+	if (explicitDelimiter instanceof Error) return refusal("invalid-argument", explicitDelimiter.message, { path });
+	return {
+		async scan(sink, limits) {
+			let needed: number[] | null = null;
+			let stoppedBy: TabularScanEnd["stoppedBy"] = null;
+			let rows = 0;
+			let ragged = 0;
+			const settle = (headers: HeaderResolver): number[] => {
+				needed ??= sink.header(
+					headers.header ?? Array.from({ length: headers.fieldCount }, (_, index) => defaultColumnName(index)),
+				);
+				return needed;
+			};
+			const { stats, headers, scan } = await runCsvRows(path, explicitDelimiter, options, {
+				onRow(fields, _line, currentHeaders, currentStats) {
+					const indexes = settle(currentHeaders);
+					if (limits.maxRows !== undefined && rows >= limits.maxRows) return false;
+					if (currentStats.bytesRead > limits.maxBytes) stoppedBy = "byte-cap";
+					else if ((rows & 1023) === 0 && performance.now() > limits.deadline) stoppedBy = "deadline";
+					if (stoppedBy !== null) return false;
+					rows += 1;
+					if (fields.length !== currentHeaders.fieldCount) ragged += 1;
+					return sink.row(
+						indexes.map((index) => textCell(fields[index] ?? "")),
+						() => indexes.map((index) => fields[index] ?? null),
+					);
+				},
+			});
+			settle(headers);
+			const notes: string[] = [];
+			if (stats.bom) notes.push(BOM_NOTE);
+			if (scan.delimiterSource === "default") notes.push(DEFAULT_DELIMITER_NOTE);
+			if (headers.note !== null) notes.push(headers.note);
+			if (ragged > 0)
+				notes.push(`${ragged} row(s) have a field count other than ${headers.fieldCount}; a missing field reads as null`);
+			return { bytes: stats.bytesRead, stoppedBy, notes };
+		},
 	};
 }

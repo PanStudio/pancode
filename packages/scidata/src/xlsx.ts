@@ -1,40 +1,60 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The first sheet of an Excel workbook (.xlsx), read the way the CSV reader reads a delimited file: a header when
- * the first row looks like names, a few sample rows, and per column a type and its blank count. Shared strings,
- * inline strings, numbers, booleans and error values are read as text; a number whose cell format is a date stays
- * the serial day number Excel stores, and its column says so (`dateSerial`), so nothing invents a calendar.
+ * One sheet of an Excel workbook (.xlsx), read the way the CSV reader reads a delimited file: a header when the
+ * first row looks like names, a few sample rows, and per column a type and its blank count. Shared strings, inline
+ * strings, numbers, booleans and error values are read as text; inspect keeps a number whose cell format is a date
+ * as the serial day number Excel stores, and its column says so (`dateSerial`), so nothing invents a calendar
+ * there. As a table (stats and select) the same serials become ISO dates, honouring date1904 and Excel's
+ * nonexistent 1900-02-29, and the result says it converted them.
  *
- * A workbook is a zip of XML parts, and neither has a reader in Node. This module reads only the members it needs
- * from the central directory, inflates each under a byte ceiling, and refuses what it does not understand
- * (encryption, zip64, other compression) instead of guessing: the file comes from the user's workspace, not a pin.
+ * A workbook is a zip of XML parts, and neither has a reader in Node. This module reads the central directory
+ * (zip64 included), inflates the small parts under a byte ceiling, and streams the shared strings and the sheet
+ * through the inflater element by element, so a sheet of any size is read in bounded memory. It refuses what it does
+ * not understand (encryption, other compression) instead of guessing: the file comes from the user's workspace.
  */
 
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { open } from "node:fs/promises";
+import { StringDecoder } from "node:string_decoder";
 import { createInflateRaw } from "node:zlib";
-import { headerLooksLikeNames } from "./csv.js";
+import { type CsvHeaderOption, headerLooksLikeNames, numericHeaderNote } from "./csv.js";
 import {
 	type CellClass,
 	type ColumnType,
+	capText,
 	classifyCell,
 	type DataRefusal,
+	DataRefusalError,
+	type DataViewFlags,
 	emptyCellHistogram,
+	exactView,
 	inferColumnType,
-	refusal,
 	refusalFromError,
+	refuse,
+	resolveMaxRows,
+	sampledView,
 	statDataFile,
 } from "./shared.js";
+import {
+	excelSerialCell,
+	type Cell as TableCell,
+	type TabularScanEnd,
+	type TabularSource,
+	textCell,
+	valueCell,
+} from "./tabular.js";
 
-/** The largest workbook file this reader opens. */
+/** The largest workbook a caller that reads whole workbooks in its own process (the board profile) should open. */
 export const XLSX_MAX_BYTES = 8 * 1024 * 1024;
-/** The most the sheet or the shared strings inflate to; a sheet past it is read up to there, shared strings are refused. */
+/** The most the shared strings inflate to before the workbook is refused. */
 const MEMBER_MAX_BYTES = 64 * 1024 * 1024;
 /** The most the workbook, its relationships and its styles inflate to, read up to there: they only name parts and formats. */
 const PART_MAX_BYTES = 8 * 1024 * 1024;
+/** The largest zip central directory read. */
+const DIRECTORY_MAX_BYTES = 16 * 1024 * 1024;
 /** Columns tracked per row, as the CSV reader caps its own. */
 const COLUMN_TRACK_CAP = 1_000;
-const SAMPLE_TEXT_CAP = 512;
 const DEFAULT_SAMPLE_ROWS = 10;
 const DEFAULT_MAX_ROWS = 100_000;
 
@@ -55,14 +75,15 @@ export interface XlsxInspectResult {
 	format: "xlsx";
 	path: string;
 	bytes: number;
-	/** The sheet read: the workbook's first. */
+	view: DataViewFlags;
+	/** The sheet read: the one named, else the workbook's first. */
 	sheet: string;
 	sheets: string[];
 	header: string[] | null;
 	columns: XlsxColumnReport[];
 	/** Data rows read, header excluded. */
 	rowsScanned: number;
-	/** Data rows in the sheet; null when the read stopped at maxRows or at the member ceiling. */
+	/** Data rows in the sheet; null when the read stopped at maxRows. */
 	rowCount: number | null;
 	/** First data rows as text, each cell capped; a missing cell is null. */
 	sample: Array<Array<string | null>>;
@@ -70,7 +91,11 @@ export interface XlsxInspectResult {
 }
 
 export interface XlsxInspectOptions {
-	maxRows?: number;
+	/** The sheet to read; the workbook's first when omitted. */
+	sheet?: string;
+	header?: CsvHeaderOption;
+	/** Rows read before the view becomes sampled; null reads the whole sheet. */
+	maxRows?: number | null;
 	sampleRows?: number;
 	signal?: AbortSignal | undefined;
 }
@@ -82,94 +107,163 @@ interface ZipMember {
 	localOffset: number;
 }
 
-class XlsxRefusal extends Error {}
-
 function fail(message: string): never {
-	throw new XlsxRefusal(message);
+	refuse("unsupported-format", message);
 }
 
 const EOCD_SIGNATURE = 0x06054b50;
+const ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
+const ZIP64_EOCD_SIGNATURE = 0x06064b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
+const U32_MAX = 0xffffffff;
 
-/** The central directory's members by name; only stored and deflated, unencrypted, non-zip64 members are kept. */
-function zipMembers(buffer: Buffer): Map<string, ZipMember> {
+async function readRange(path: string, position: number, length: number): Promise<Buffer> {
+	const handle = await open(path, "r");
+	try {
+		const buffer = Buffer.alloc(length);
+		const { bytesRead } = await handle.read(buffer, 0, length, position);
+		return buffer.subarray(0, bytesRead);
+	} finally {
+		await handle.close();
+	}
+}
+
+/** A zip64 extended-information field's values, read in the order the spec lists them for the saturated fields. */
+function zip64Values(extra: Buffer, wanted: number): number[] {
+	for (let at = 0; at + 4 <= extra.length; ) {
+		const id = extra.readUInt16LE(at);
+		const size = extra.readUInt16LE(at + 2);
+		if (id === 0x0001) {
+			const values: number[] = [];
+			for (let field = 0; field < wanted && at + 4 + field * 8 + 8 <= extra.length; field += 1) {
+				values.push(Number(extra.readBigUInt64LE(at + 4 + field * 8)));
+			}
+			return values;
+		}
+		at += 4 + size;
+	}
+	return [];
+}
+
+/** The central directory's members by name, zip64 included. */
+async function zipMembers(path: string, size: number): Promise<Map<string, ZipMember>> {
+	const tailLength = Math.min(size, 22 + 0xffff + 20);
+	const tail = await readRange(path, size - tailLength, tailLength);
 	let eocd = -1;
-	for (let at = buffer.length - 22; at >= Math.max(0, buffer.length - 22 - 0xffff); at -= 1)
-		if (buffer.readUInt32LE(at) === EOCD_SIGNATURE) {
+	for (let at = tail.length - 22; at >= 0; at -= 1)
+		if (tail.readUInt32LE(at) === EOCD_SIGNATURE) {
 			eocd = at;
 			break;
 		}
 	if (eocd < 0) fail("not an xlsx workbook: no zip directory");
-	const count = buffer.readUInt16LE(eocd + 10);
-	let cursor = buffer.readUInt32LE(eocd + 16);
+	let count = tail.readUInt16LE(eocd + 10);
+	let directorySize = tail.readUInt32LE(eocd + 12);
+	let directoryOffset = tail.readUInt32LE(eocd + 16);
+	if (count === 0xffff || directorySize === U32_MAX || directoryOffset === U32_MAX) {
+		const locator = eocd - 20;
+		if (locator < 0 || tail.readUInt32LE(locator) !== ZIP64_LOCATOR_SIGNATURE)
+			fail("the workbook's zip64 directory has no locator");
+		const record = await readRange(path, Number(tail.readBigUInt64LE(locator + 8)), 56);
+		if (record.length < 56 || record.readUInt32LE(0) !== ZIP64_EOCD_SIGNATURE)
+			fail("the workbook's zip64 directory is malformed");
+		count = Number(record.readBigUInt64LE(32));
+		directorySize = Number(record.readBigUInt64LE(40));
+		directoryOffset = Number(record.readBigUInt64LE(48));
+	}
+	if (directorySize > DIRECTORY_MAX_BYTES) fail("the workbook's zip directory is too large");
+	const directory = await readRange(path, directoryOffset, directorySize);
 	const members = new Map<string, ZipMember>();
+	let cursor = 0;
 	for (let index = 0; index < count; index += 1) {
-		if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== CENTRAL_SIGNATURE)
+		if (cursor + 46 > directory.length || directory.readUInt32LE(cursor) !== CENTRAL_SIGNATURE)
 			fail("the workbook's zip directory is malformed");
-		const nameLength = buffer.readUInt16LE(cursor + 28);
-		const name = buffer.toString("utf8", cursor + 46, cursor + 46 + nameLength);
-		const member = {
-			flags: buffer.readUInt16LE(cursor + 8),
-			method: buffer.readUInt16LE(cursor + 10),
-			compressedSize: buffer.readUInt32LE(cursor + 20),
-			localOffset: buffer.readUInt32LE(cursor + 42),
-		};
-		members.set(name, member);
-		cursor += 46 + nameLength + buffer.readUInt16LE(cursor + 30) + buffer.readUInt16LE(cursor + 32);
+		const nameLength = directory.readUInt16LE(cursor + 28);
+		const extraLength = directory.readUInt16LE(cursor + 30);
+		const name = directory.toString("utf8", cursor + 46, cursor + 46 + nameLength);
+		const sizes = [
+			directory.readUInt32LE(cursor + 24),
+			directory.readUInt32LE(cursor + 20),
+			directory.readUInt32LE(cursor + 42),
+		];
+		const saturated = sizes.filter((value) => value === U32_MAX).length;
+		if (saturated > 0) {
+			const wide = zip64Values(
+				directory.subarray(cursor + 46 + nameLength, cursor + 46 + nameLength + extraLength),
+				saturated,
+			);
+			let next = 0;
+			for (let field = 0; field < sizes.length; field += 1) {
+				if (sizes[field] !== U32_MAX) continue;
+				const value = wide[next];
+				next += 1;
+				if (value === undefined) fail(`${name} needs zip64 sizes its directory entry does not carry`);
+				sizes[field] = value;
+			}
+		}
+		members.set(name, {
+			flags: directory.readUInt16LE(cursor + 8),
+			method: directory.readUInt16LE(cursor + 10),
+			compressedSize: sizes[1] as number,
+			localOffset: sizes[2] as number,
+		});
+		cursor += 46 + nameLength + extraLength + directory.readUInt16LE(cursor + 32);
 	}
 	return members;
 }
 
-/** A member's text, inflated up to `ceiling` bytes; `truncated` when it holds more. */
-async function memberText(
-	buffer: Buffer,
+/** Where a member's data starts, after its local header. */
+async function dataStart(path: string, member: ZipMember, name: string): Promise<number> {
+	if (member.flags & 0x1) fail(`${name} is encrypted`);
+	if (member.method !== 0 && member.method !== 8) fail(`${name} uses zip compression method ${member.method}`);
+	const local = await readRange(path, member.localOffset, 30);
+	if (local.length < 30 || local.readUInt32LE(0) !== LOCAL_SIGNATURE) fail(`${name} has a malformed header`);
+	return member.localOffset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
+}
+
+/** A member's text as it inflates, chunk by chunk; `onBytes` is charged each chunk's inflated size. */
+async function* memberChunks(
+	path: string,
 	member: ZipMember,
 	name: string,
-	ceiling: number,
-): Promise<{ text: string; truncated: boolean }> {
-	if (member.flags & 0x1) fail(`${name} is encrypted`);
-	if (member.compressedSize === 0xffffffff || member.localOffset === 0xffffffff) fail(`${name} needs zip64`);
-	const at = member.localOffset;
-	if (at + 30 > buffer.length || buffer.readUInt32LE(at) !== LOCAL_SIGNATURE) fail(`${name} has a malformed header`);
-	const start = at + 30 + buffer.readUInt16LE(at + 26) + buffer.readUInt16LE(at + 28);
-	const data = buffer.subarray(start, start + member.compressedSize);
-	if (data.length !== member.compressedSize) fail(`${name} runs past the end of the file`);
-	if (member.method === 0) {
-		const truncated = data.length > ceiling;
-		return { text: data.subarray(0, ceiling).toString("utf8"), truncated };
+	onBytes?: (bytes: number) => void,
+): AsyncGenerator<string> {
+	const start = await dataStart(path, member, name);
+	if (member.compressedSize === 0) return;
+	const raw = createReadStream(path, { start, end: start + member.compressedSize - 1 });
+	const inflate = member.method === 8 ? createInflateRaw() : null;
+	if (inflate !== null) {
+		raw.on("error", (error) => inflate.destroy(error));
+		raw.pipe(inflate);
 	}
-	if (member.method !== 8) fail(`${name} uses zip compression method ${member.method}`);
-	const { bytes, truncated } = await new Promise<{ bytes: Buffer; truncated: boolean }>((resolve, reject) => {
-		const inflate = createInflateRaw();
-		const chunks: Buffer[] = [];
-		let size = 0;
-		let settled = false;
-		inflate.on("data", (chunk: Buffer) => {
-			if (settled) return;
-			if (size + chunk.length >= ceiling) {
-				chunks.push(chunk.subarray(0, ceiling - size));
-				settled = true;
-				inflate.destroy();
-				resolve({ bytes: Buffer.concat(chunks), truncated: true });
-				return;
-			}
-			chunks.push(chunk);
-			size += chunk.length;
-		});
-		inflate.on("end", () => {
-			if (settled) return;
-			settled = true;
-			resolve({ bytes: Buffer.concat(chunks), truncated: false });
-		});
-		inflate.on("error", (error) => {
-			if (settled) return;
-			settled = true;
-			reject(new XlsxRefusal(`${name} does not inflate: ${error.message}`));
-		});
-		inflate.end(data);
-	});
-	return { text: bytes.toString("utf8"), truncated };
+	const decoder = new StringDecoder("utf8");
+	try {
+		for await (const chunk of inflate ?? raw) {
+			const bytes = chunk as Buffer;
+			onBytes?.(bytes.length);
+			const text = decoder.write(bytes);
+			if (text.length > 0) yield text;
+		}
+		const rest = decoder.end();
+		if (rest.length > 0) yield rest;
+	} catch (error) {
+		if (error instanceof DataRefusalError) throw error;
+		fail(`${name} does not inflate: ${error instanceof Error ? error.message : String(error)}`);
+	} finally {
+		inflate?.destroy();
+		raw.destroy();
+	}
+}
+
+/** A small part's whole text, up to `ceiling` inflated bytes. */
+async function memberText(path: string, member: ZipMember, name: string, ceiling: number): Promise<string> {
+	let text = "";
+	let size = 0;
+	for await (const chunk of memberChunks(path, member, name, (bytes) => (size += bytes))) {
+		text += chunk;
+		if (size >= ceiling) break;
+	}
+	return text;
 }
 
 const ENTITY = /&(?:#x([0-9a-fA-F]{1,6})|#(\d{1,7})|(lt|gt|amp|quot|apos));/gu;
@@ -255,20 +349,22 @@ function itemText(xml: string): string {
 	return unescapeXml(text);
 }
 
-/** Built-in number formats that show a date or a time. */
-const DATE_FORMAT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
+/** Built-in number formats that show a date/time versus an elapsed duration. */
+const DATE_FORMAT_IDS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 50, 57]);
+const DURATION_FORMAT_IDS = new Set([45, 46, 47]);
 
-/** Whether a custom number format shows a date or time: a d, m, y, h or s outside quotes, escapes and colours. */
-function isDateFormat(code: string): boolean {
-	const bare = code
-		.replace(/"[^"]*"/gu, "")
-		.replace(/\\./gu, "")
-		.replace(/\[(?!h\]|m\]|s\])[^[\]]*\]/giu, "");
-	return /[dmyhs]/iu.test(bare) && !/^general$/iu.test(bare.trim());
+type StyleKind = "date" | "duration" | null;
+
+/** Whether a custom number format shows an elapsed duration (`[h]`, `[mm]`, `[ss]`) or a date/time. */
+function formatKind(code: string): StyleKind {
+	const unquoted = code.replace(/"[^"]*"/gu, "").replace(/\\./gu, "");
+	if (/\[(?:h+|m+|s+)\]/iu.test(unquoted)) return "duration";
+	const bare = unquoted.replace(/\[[^[\]]*\]/gu, "");
+	return /[dmyhs]/iu.test(bare) && !/^general$/iu.test(bare.trim()) ? "date" : null;
 }
 
-/** For each cell style index, whether it formats a number as a date. */
-function dateStyles(styles: string | null): boolean[] {
+/** For each cell style index, whether it formats a number as a date or as an elapsed duration. */
+function styleKinds(styles: string | null): StyleKind[] {
 	if (styles === null) return [];
 	const custom = new Map<number, string>();
 	for (const format of elements(styles, "numFmt")) {
@@ -279,8 +375,26 @@ function dateStyles(styles: string | null): boolean[] {
 	return [...elements(firstBody(styles, "cellXfs") ?? "", "xf")].map((xf) => {
 		const id = Number(attribute(xf.attributes, "numFmtId") ?? "0");
 		const code = custom.get(id);
-		return code !== undefined ? isDateFormat(code) : DATE_FORMAT_IDS.has(id);
+		if (code !== undefined) return formatKind(code);
+		if (DURATION_FORMAT_IDS.has(id)) return "duration";
+		return DATE_FORMAT_IDS.has(id) ? "date" : null;
 	});
+}
+
+/** Format an Excel elapsed duration (fractional days) as `H:MM:SS[.fff]`. */
+function formatExcelDuration(text: string): string {
+	const days = Number(text);
+	if (!Number.isFinite(days)) return text;
+	const sign = days < 0 ? "-" : "";
+	const totalMillis = Math.round(Math.abs(days) * 86_400_000);
+	const millis = totalMillis % 1000;
+	const totalSeconds = Math.floor(totalMillis / 1000);
+	const seconds = totalSeconds % 60;
+	const totalMinutes = Math.floor(totalSeconds / 60);
+	const minutes = totalMinutes % 60;
+	const hours = Math.floor(totalMinutes / 60);
+	const base = `${sign}${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+	return millis > 0 ? `${base}.${String(millis).padStart(3, "0").replace(/0+$/u, "")}` : base;
 }
 
 /** 0-based column of a cell reference such as `AB12`; null when it names none. */
@@ -306,9 +420,11 @@ interface Cell {
 	text: string;
 	cls: CellClass;
 	dateSerial: boolean;
+	durationSerial?: boolean;
+	error?: boolean;
 }
 
-function cellOf(attributes: string, body: string, shared: readonly string[], dates: readonly boolean[]): Cell {
+function cellOf(attributes: string, body: string, shared: readonly string[], styles: readonly StyleKind[]): Cell {
 	const type = attribute(attributes, "t") ?? "n";
 	const value = firstBody(body, "v");
 	switch (type) {
@@ -320,10 +436,18 @@ function cellOf(attributes: string, body: string, shared: readonly string[], dat
 			const text = itemText(firstBody(body, "is") ?? "");
 			return { text, cls: classifyText(text), dateSerial: false };
 		}
-		case "str":
+		case "str": {
+			const text = unescapeXml(value ?? "");
+			return { text, cls: text.length > 0 ? classifyText(text) : "empty", dateSerial: false };
+		}
 		case "e": {
 			const text = unescapeXml(value ?? "");
-			return { text, cls: type === "e" || text.length > 0 ? classifyText(text) : "empty", dateSerial: false };
+			return {
+				text,
+				cls: text.length > 0 ? "sentinel" : "empty",
+				dateSerial: false,
+				...(text.length > 0 ? { error: true } : {}),
+			};
 		}
 		case "b":
 			return value === undefined
@@ -334,7 +458,9 @@ function cellOf(attributes: string, body: string, shared: readonly string[], dat
 		default: {
 			if (value === undefined || value.length === 0) return { text: "", cls: "empty", dateSerial: false };
 			const text = value.trim();
-			if (dates[Number(attribute(attributes, "s") ?? "0")] === true) return { text, cls: "date", dateSerial: true };
+			const kind = styles[Number(attribute(attributes, "s") ?? "0")] ?? null;
+			if (kind === "date") return { text, cls: "date", dateSerial: true };
+			if (kind === "duration") return { text, cls: "string", dateSerial: false, durationSerial: true };
 			return { text, cls: /^[+-]?\d+$/u.test(text) ? "integer" : "float", dateSerial: false };
 		}
 	}
@@ -346,79 +472,199 @@ function classifyText(text: string): CellClass {
 	return classifyCell(text) === "sentinel" ? "sentinel" : "string";
 }
 
-/** Cells and shared strings handled between yields, so a large sheet never holds the caller's event loop for long. */
+/** Cells handled between yields, so a large sheet never holds the caller's event loop for long. */
 const STEP_CELLS = 20_000;
-const STEP_STRINGS = 5_000;
 
 async function breathe(signal: AbortSignal | undefined): Promise<void> {
 	await new Promise<void>((resolve) => setImmediate(resolve));
 	signal?.throwIfAborted();
 }
 
-const cap = (text: string): string => (text.length <= SAMPLE_TEXT_CAP ? text : `${text.slice(0, SAMPLE_TEXT_CAP)}…`);
+/** Index just past the last closing tag of `name` (namespace prefix allowed), or -1. */
+function lastClose(buffer: string, name: string): number {
+	const tail = `${name}>`;
+	for (let at = buffer.lastIndexOf(tail); at > 0; at = buffer.lastIndexOf(tail, at - 1)) {
+		const lt = buffer.lastIndexOf("<", at);
+		if (lt >= 0 && buffer[lt + 1] === "/" && /^(?:\w+:)?$/u.test(buffer.slice(lt + 2, at))) return at + tail.length;
+	}
+	return -1;
+}
 
-async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<XlsxInspectResult | DataRefusal> {
-	const stat = statDataFile(path);
-	if ("ok" in stat) return stat;
-	if (stat.size > XLSX_MAX_BYTES)
-		return refusal("selection-too-large", `the workbook is larger than ${XLSX_MAX_BYTES / (1024 * 1024)} MiB`, {
-			path,
-		});
-	const buffer = await readFile(path);
-	const members = zipMembers(buffer);
-	const text = async (name: string, ceiling = PART_MAX_BYTES): Promise<{ text: string; truncated: boolean } | null> => {
+/** Each `name` element of a streamed part, read up to its last whole element per chunk. */
+async function* streamElements(chunks: AsyncIterable<string>, name: string): AsyncGenerator<XmlElement> {
+	let buffer = "";
+	for await (const text of chunks) {
+		buffer += text;
+		const cut = lastClose(buffer, name);
+		if (cut > 0) {
+			const segment = buffer.slice(0, cut);
+			buffer = buffer.slice(cut);
+			yield* elements(segment, name);
+		} else if (buffer.length > MEMBER_MAX_BYTES)
+			fail(`a <${name}> element runs past ${MEMBER_MAX_BYTES / (1024 * 1024)} MiB`);
+	}
+	yield* elements(buffer, name);
+}
+
+interface Workbook {
+	path: string;
+	members: Map<string, ZipMember>;
+	sheets: string[];
+	sheet: string;
+	sheetPath: string;
+	shared: string[];
+	styles: StyleKind[];
+	date1904: boolean;
+}
+
+/** The workbook's parts: sheet names, the chosen sheet's member, shared strings, date styles and date system. */
+async function loadWorkbook(
+	path: string,
+	size: number,
+	sheetName: string | undefined,
+	signal: AbortSignal | undefined,
+): Promise<Workbook> {
+	const members = await zipMembers(path, size);
+	const text = async (name: string): Promise<string | null> => {
 		const member = members.get(name);
-		return member === undefined ? null : memberText(buffer, member, name, ceiling);
+		return member === undefined ? null : memberText(path, member, name, PART_MAX_BYTES);
 	};
 	const workbook = await text("xl/workbook.xml");
 	if (workbook === null) fail("not an xlsx workbook: no xl/workbook.xml");
-	const sheets = [...elements(workbook.text, "sheet")].map((sheet) => ({
+	const sheets = [...elements(workbook, "sheet")].map((sheet) => ({
 		name: attribute(sheet.attributes, "name") ?? "",
 		id: attribute(sheet.attributes, "r:id"),
 	}));
-	const first = sheets[0];
-	if (first === undefined) fail("the workbook holds no sheet");
-	const rels = (await text("xl/_rels/workbook.xml.rels"))?.text ?? "";
+	if (sheets.length === 0) fail("the workbook holds no sheet");
+	const chosen = sheetName === undefined ? sheets[0] : sheets.find((sheet) => sheet.name === sheetName);
+	if (chosen === undefined) {
+		refuse(
+			"unknown-table",
+			`no sheet ${JSON.stringify(sheetName)}; sheets are ${sheets.map((sheet) => JSON.stringify(sheet.name)).join(", ")}`,
+		);
+	}
+	const properties = [...elements(workbook, "workbookPr")][0]?.attributes ?? "";
+	const date1904 = ["1", "true"].includes(attribute(properties, "date1904") ?? "");
+	const rels = (await text("xl/_rels/workbook.xml.rels")) ?? "";
 	const relationships = [...elements(rels, "Relationship")].map((relationship) => ({
 		id: attribute(relationship.attributes, "Id"),
 		type: attribute(relationship.attributes, "Type") ?? "",
 		target: attribute(relationship.attributes, "Target") ?? "",
 	}));
-	const sheetTarget = relationships.find((relationship) => relationship.id === first.id)?.target;
-	const sheetPath = sheetTarget === undefined ? "xl/worksheets/sheet1.xml" : packagePath(sheetTarget);
+	const sheetTarget = relationships.find((relationship) => relationship.id === chosen.id)?.target;
+	const index = sheets.indexOf(chosen);
+	const sheetPath = sheetTarget === undefined ? `xl/worksheets/sheet${index + 1}.xml` : packagePath(sheetTarget);
+	if (!members.has(sheetPath))
+		fail(`the workbook names ${sheetPath} for sheet ${JSON.stringify(chosen.name)}, which it does not hold`);
 	const sharedTarget = relationships.find((relationship) => relationship.type.endsWith("/sharedStrings"))?.target;
 	const stylesTarget = relationships.find((relationship) => relationship.type.endsWith("/styles"))?.target;
-	const sharedXml = await text(
-		sharedTarget === undefined ? "xl/sharedStrings.xml" : packagePath(sharedTarget),
-		MEMBER_MAX_BYTES,
-	);
-	if (sharedXml?.truncated) fail(`the shared strings inflate past ${MEMBER_MAX_BYTES / (1024 * 1024)} MiB`);
+	const sharedPath = sharedTarget === undefined ? "xl/sharedStrings.xml" : packagePath(sharedTarget);
+	const sharedMember = members.get(sharedPath);
 	const shared: string[] = [];
-	for (const item of elements(sharedXml?.text ?? "", "si")) {
-		if (shared.length % STEP_STRINGS === 0) await breathe(options.signal);
-		shared.push(itemText(item.body ?? ""));
+	if (sharedMember !== undefined) {
+		let size = 0;
+		const chunks = memberChunks(path, sharedMember, sharedPath, (bytes) => {
+			size += bytes;
+			if (size > MEMBER_MAX_BYTES) fail(`the shared strings inflate past ${MEMBER_MAX_BYTES / (1024 * 1024)} MiB`);
+		});
+		for await (const item of streamElements(chunks, "si")) {
+			if (shared.length % 5_000 === 0) await breathe(signal);
+			shared.push(itemText(item.body ?? ""));
+		}
 	}
-	const dates = dateStyles(
-		(await text(stylesTarget === undefined ? "xl/styles.xml" : packagePath(stylesTarget)))?.text ?? null,
-	);
-	const sheet = await text(sheetPath, MEMBER_MAX_BYTES);
-	if (sheet === null) fail(`the workbook names ${sheetPath} for its first sheet, which it does not hold`);
-	// A cut sheet is read up to its last whole row; a cut opening tag left at the end matches no row.
-	const data = sheet.truncated ? sheet.text.slice(0, sheet.text.lastIndexOf("row>") + "row>".length) : sheet.text;
+	const styles = styleKinds(await text(stylesTarget === undefined ? "xl/styles.xml" : packagePath(stylesTarget)));
+	return {
+		path,
+		members,
+		sheets: sheets.map((sheet) => sheet.name),
+		sheet: chosen.name,
+		sheetPath,
+		shared,
+		styles,
+		date1904,
+	};
+}
 
-	const maxRows = Math.max(1, Math.floor(options.maxRows ?? DEFAULT_MAX_ROWS));
+/** The sheet's rows as it inflates; `onBytes` is charged the inflated bytes. */
+async function* sheetRows(
+	book: Workbook,
+	signal: AbortSignal | undefined,
+	onBytes?: (bytes: number) => void,
+): AsyncGenerator<Array<Cell | undefined>> {
+	let work = 0;
+	const member = book.members.get(book.sheetPath) as ZipMember;
+	for await (const row of streamElements(memberChunks(book.path, member, book.sheetPath, onBytes), "row")) {
+		const cells: Array<Cell | undefined> = [];
+		let next = 0;
+		for (const cell of elements(row.body ?? "", "c")) {
+			work += 1;
+			if (work >= STEP_CELLS) {
+				work = 0;
+				await breathe(signal);
+			}
+			const column = columnOf(attribute(cell.attributes, "r")) ?? next;
+			next = column + 1;
+			if (column >= COLUMN_TRACK_CAP) continue;
+			cells[column] = cellOf(cell.attributes, cell.body ?? "", book.shared, book.styles);
+		}
+		work += 1;
+		yield cells;
+	}
+}
+
+/**
+ * Header and empty-row filtering shared by inspect and the table: rows whose cells are all empty are skipped
+ * anywhere in the sheet, and the first non-empty row is the header when the option says so (or, under auto, when
+ * it looks like names).
+ */
+class SheetLayout {
+	header: string[] | null = null;
+	note: string | null = null;
+	private started = false;
+
+	constructor(private readonly option: CsvHeaderOption) {}
+
+	/** Null for all-empty rows and the header row; else the row's cells. */
+	take(cells: Array<Cell | undefined>): Array<Cell | undefined> | null {
+		if (!cells.some((cell) => cell !== undefined && cell.cls !== "empty")) return null;
+		if (!this.started) {
+			this.started = true;
+			const names = Array.from(cells, (cell) => cell?.text.trim() ?? "");
+			if (this.option === true || (this.option === "auto" && headerLooksLikeNames(names))) {
+				this.header = names;
+				return null;
+			}
+			if (this.option === "auto") this.note = numericHeaderNote(names);
+		}
+		return cells;
+	}
+}
+
+async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promise<XlsxInspectResult | DataRefusal> {
+	const stat = statDataFile(path);
+	if ("ok" in stat) return stat;
+	const book = await loadWorkbook(path, stat.size, options.sheet, options.signal);
+	const maxRows = resolveMaxRows(options.maxRows, DEFAULT_MAX_ROWS);
 	const sampleRows = Math.max(0, Math.floor(options.sampleRows ?? DEFAULT_SAMPLE_ROWS));
 	const histograms: Array<Record<CellClass, number>> = [];
 	const sentinels: Array<Record<string, number>> = [];
 	const serials: boolean[] = [];
 	const sample: Array<Array<string | null>> = [];
-	let header: string[] | null = null;
+	const layout = new SheetLayout(options.header ?? "auto");
 	let width = 0;
 	let rowsScanned = 0;
+	let errorCells = 0;
 	let stopped = false;
-	let expected = 1;
-	const notes: string[] = [];
-	const record = (cells: Array<Cell | undefined>): void => {
+	for await (const row of sheetRows(book, options.signal)) {
+		const cells = layout.take(row);
+		if (cells === null) {
+			width = Math.max(width, layout.header?.length ?? 0);
+			continue;
+		}
+		if (rowsScanned >= maxRows) {
+			stopped = true;
+			break;
+		}
 		width = Math.min(COLUMN_TRACK_CAP, Math.max(width, cells.length));
 		for (let column = 0; column < width; column += 1) {
 			const cell = cells[column];
@@ -426,6 +672,7 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 			histograms[column] = histogram;
 			const cls = cell?.cls ?? "empty";
 			histogram[cls] += 1;
+			if (cell?.error) errorCells += 1;
 			if (cls === "sentinel" && cell !== undefined) {
 				const held = sentinels[column] ?? {};
 				sentinels[column] = held;
@@ -434,56 +681,14 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 			if (cell?.dateSerial) serials[column] = true;
 		}
 		if (sample.length < sampleRows)
-			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : cap(cell.text))));
+			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : capText(cell.text).text)));
 		rowsScanned += 1;
-	};
-	let work = 0;
-	/** Whether a step of cells has been handled since the last yield, counting `units` more. */
-	const due = (units: number): boolean => {
-		work += units;
-		if (work < STEP_CELLS) return false;
-		work = 0;
-		return true;
-	};
-	let headerRead = false;
-	for (const row of elements(data, "row")) {
-		if (due(width + 1)) await breathe(options.signal);
-		const number = Number(attribute(row.attributes, "r") ?? expected);
-		const cells: Array<Cell | undefined> = [];
-		let next = 0;
-		for (const cell of elements(row.body ?? "", "c")) {
-			if (due(1)) await breathe(options.signal);
-			const column = columnOf(attribute(cell.attributes, "r")) ?? next;
-			next = column + 1;
-			if (column >= COLUMN_TRACK_CAP) continue;
-			cells[column] = cellOf(cell.attributes, cell.body ?? "", shared, dates);
-		}
-		if (!headerRead) {
-			headerRead = true;
-			// The sheet starts where its first row is; rows above it are not blank data.
-			expected = number;
-			const names = Array.from(cells, (cell) => cell?.text.trim() ?? "");
-			if (headerLooksLikeNames(names)) {
-				header = names;
-				width = names.length;
-				expected = number + 1;
-				continue;
-			}
-		}
-		// Rows the sheet leaves out between two it holds are blank rows.
-		for (let gap = expected; gap < number && rowsScanned < maxRows; gap += 1) {
-			record([]);
-			if (due(width)) await breathe(options.signal);
-		}
-		expected = number + 1;
-		if (rowsScanned >= maxRows) {
-			stopped = true;
-			break;
-		}
-		record(cells);
 	}
-	if (sheet.truncated) notes.push(`the sheet inflates past ${MEMBER_MAX_BYTES / (1024 * 1024)} MiB; read up to there`);
+	const header = layout.header;
+	const notes: string[] = [];
 	if (serials.some(Boolean)) notes.push("date columns hold Excel serial day numbers (days since 1899-12-30)");
+	if (errorCells > 0) notes.push(`skipped ${errorCells} xlsx error cell(s) as missing`);
+	if (layout.note !== null) notes.push(layout.note);
 	const columns: XlsxColumnReport[] = Array.from({ length: Math.max(width, header?.length ?? 0) }, (_, index) => {
 		const histogram = histograms[index] ?? emptyCellHistogram();
 		// A column that first appears below the top was blank in every row read before it.
@@ -503,26 +708,126 @@ async function readWorkbook(path: string, options: XlsxInspectOptions): Promise<
 		format: "xlsx",
 		path,
 		bytes: stat.size,
-		sheet: first.name,
-		sheets: sheets.map((entry) => entry.name),
+		view: stopped ? sampledView() : exactView(),
+		sheet: book.sheet,
+		sheets: book.sheets,
 		header,
 		columns,
 		rowsScanned,
-		rowCount: stopped || sheet.truncated ? null : rowsScanned,
+		rowCount: stopped ? null : rowsScanned,
 		sample,
 		notes,
 	};
 }
 
-/** The first sheet of an .xlsx workbook: header, sample rows, and each column's type and blanks, within bounds. */
+/** One sheet of an .xlsx workbook: header, sample rows, and each column's type and blanks, within bounds. */
 export async function inspectXlsx(
 	path: string,
 	options: XlsxInspectOptions = {},
 ): Promise<XlsxInspectResult | DataRefusal> {
 	try {
-		return await readWorkbook(path, options);
+		return await inspectWorkbook(path, options);
 	} catch (error) {
-		if (error instanceof XlsxRefusal) return refusal("unsupported-format", error.message, { path });
 		return refusalFromError(error, path, options.signal);
 	}
+}
+
+interface XlsxTableOptions {
+	sheet?: string;
+	header?: CsvHeaderOption;
+	signal?: AbortSignal | undefined;
+}
+
+interface XlsxTable extends TabularSource {
+	/** The sheet read, once a pass has loaded the workbook. */
+	readonly sheet: string | null;
+	/** Whether a pass turned an Excel serial into an ISO date. */
+	readonly converted: boolean;
+}
+
+/**
+ * One sheet as a table for tabular.ts: numeric cells as numbers, text cells classified as CSV text is, date-styled
+ * serials as ISO dates. The workbook's parts are read once; each pass streams the sheet again.
+ */
+export function xlsxTable(path: string, size: number, options: XlsxTableOptions = {}): XlsxTable {
+	let loaded: Promise<Workbook> | null = null;
+	let sheet: string | null = null;
+	let converted = false;
+	const value = (cell: Cell | undefined, book: Workbook, onError: () => void): TableCell | null => {
+		if (cell === undefined || cell.cls === "empty") return null;
+		if (cell.error) {
+			onError();
+			return null;
+		}
+		if (cell.durationSerial) {
+			converted = true;
+			return { kind: "duration", key: formatExcelDuration(cell.text) };
+		}
+		if (cell.dateSerial) {
+			converted = true;
+			return excelSerialCell(cell.text, book.date1904);
+		}
+		// A typed number is a number in any column; only text carries `raw` into the text-column rule.
+		if (cell.cls === "integer" || cell.cls === "float") return valueCell(Number(cell.text));
+		if (cell.cls === "boolean") return { kind: "boolean", key: cell.text === "TRUE" ? "true" : "false", raw: cell.text };
+		return textCell(cell.text);
+	};
+	const raw = (cell: Cell | undefined, book: Workbook): unknown => {
+		if (cell === undefined || cell.cls === "empty" || cell.error) return null;
+		if (cell.durationSerial) return formatExcelDuration(cell.text);
+		if (cell.dateSerial) return excelSerialCell(cell.text, book.date1904)?.key ?? cell.text;
+		if (cell.cls === "integer" || cell.cls === "float")
+			return valueCell(Number(cell.text)) === null ? cell.text : Number(cell.text);
+		if (cell.cls === "boolean") return cell.text === "TRUE";
+		return cell.text;
+	};
+	return {
+		get sheet() {
+			return sheet;
+		},
+		get converted() {
+			return converted;
+		},
+		async scan(sink, limits) {
+			loaded ??= loadWorkbook(path, size, options.sheet, options.signal);
+			const book = await loaded;
+			sheet = book.sheet;
+			const layout = new SheetLayout(options.header ?? "auto");
+			let needed: number[] | null = null;
+			let bytes = 0;
+			let rows = 0;
+			let errorCells = 0;
+			let stoppedBy: TabularScanEnd["stoppedBy"] = null;
+			const announce = (width: number): number[] => {
+				needed ??= sink.header(layout.header ?? Array.from({ length: width }, (_, index) => `column_${index + 1}`));
+				return needed;
+			};
+			const visit = (cells: Array<Cell | undefined>): boolean => {
+				const indexes = announce(cells.length);
+				if (limits.maxRows !== undefined && rows >= limits.maxRows) return false;
+				if (bytes > limits.maxBytes) stoppedBy = "byte-cap";
+				else if ((rows & 1023) === 0 && performance.now() > limits.deadline) stoppedBy = "deadline";
+				if (stoppedBy !== null) return false;
+				rows += 1;
+				return sink.row(
+					indexes.map((index) =>
+						value(cells[index], book, () => {
+							errorCells += 1;
+						}),
+					),
+					() => indexes.map((index) => raw(cells[index], book)),
+				);
+			};
+			for await (const row of sheetRows(book, options.signal, (inflated) => (bytes += inflated))) {
+				const cells = layout.take(row);
+				if (cells === null) continue;
+				if (!visit(cells)) break;
+			}
+			announce(0);
+			const notes: string[] = [];
+			if (errorCells > 0) notes.push(`skipped ${errorCells} xlsx error cell(s) as missing`);
+			if (layout.note !== null) notes.push(layout.note);
+			return { bytes, stoppedBy, notes };
+		},
+	};
 }

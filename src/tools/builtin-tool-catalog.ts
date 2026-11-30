@@ -183,7 +183,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	},
 	[ToolNames.Data]: {
 		objective:
-			"Inspect, select, validate, or summarize tabular and scientific data (CSV/TSV, JSON Lines, SQLite, HDF5, NetCDF, Parquet, Zarr, ADIOS2 BP) with bounded memory and honest counts.",
+			"Inspect, select, validate, or summarize tabular and scientific data (CSV/TSV, xlsx, JSON Lines, SQLite, HDF5, NetCDF, Parquet, Zarr, ADIOS2 BP) with bounded memory and honest counts: column profiles, exact filtered counts and group-by totals on tables.",
 		uiLabel: "Data",
 		resultSizePolicy: observePolicy(
 			DATA_OBSERVATION_SELF_CAP_BYTES,
@@ -196,6 +196,10 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			},
 			{ goal: "Select one value from JSON by pointer", args: { op: "select", path: "config.json", pointer: "/version" } },
 			{ goal: "Summarize one NetCDF or HDF5 variable", args: { op: "stats", path: "climate.nc", variable: "tas" } },
+			{
+				goal: "Total sales and order count per region, with the grand total",
+				args: { op: "stats", path: "orders.csv", group_by: ["Region"], aggregates: ["count", "sum:Sales"] },
+			},
 		],
 	},
 	[ToolNames.Store]: {
