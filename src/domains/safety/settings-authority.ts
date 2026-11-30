@@ -52,7 +52,8 @@ function isLauncher(token: ShellToken): boolean {
 	return (token.substitutions ?? []).some((script) => /\bpancode\b/u.test(script));
 }
 
-const GLOBAL_VALUE_FLAGS = new Set([
+/** Root CLI options whose next argv token is their value, before subcommand dispatch (`src/cli/argv.ts`). */
+export const PANCODE_ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
 	"--api-key",
 	"--skill",
 	"--autonomy",
@@ -71,7 +72,7 @@ function stripLeadingGlobalFlags(args: ReadonlyArray<string>): ReadonlyArray<str
 		const arg = args[index];
 		if (arg === undefined || !arg.startsWith("-")) break;
 		if (arg === "--") return args.slice(index + 1);
-		index += GLOBAL_VALUE_FLAGS.has(arg) ? 2 : 1;
+		index += PANCODE_ROOT_VALUE_FLAGS.has(arg) ? 2 : 1;
 	}
 	return args.slice(index);
 }

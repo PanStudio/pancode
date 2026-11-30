@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { basenameToken, commandTokenIndex } from "./command-token.js";
+import { PANCODE_ROOT_VALUE_FLAGS } from "./settings-authority.js";
 import { shellCommandArguments } from "./shell-scan.js";
 import { expandedShellSegments } from "./shell-segments.js";
 
@@ -38,7 +39,7 @@ export function invokesPancodeSkillMutation(command: string, excludeHub = false)
 			// when it is the first flag left in the root dispatcher's argv.
 			if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
 			rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
-			args = args.slice(ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
+			args = args.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
 		}
 		if (rootHelp) continue;
 		// `pancode dev archive` dispatches to `pancode archive`.
@@ -109,19 +110,6 @@ function resourceCliMutatesSkills(
 	if (dryRun && HUB_DRY_RUN_VERBS.includes(verb ?? "")) return false;
 	return HUB_MUTATION_VERBS.includes(verb ?? "");
 }
-
-const ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
-	"--skill",
-	"--api-key",
-	"--autonomy",
-	"--allow-tools",
-	"--delegate-tools",
-	"--deny-tools",
-	"--session-file",
-	"--max-context-tokens",
-	"--connection",
-	"--model",
-]);
 
 /** The hub verbs that implement --dry-run (src/cli/hub.ts, src/cli/hub-import.ts). */
 const HUB_DRY_RUN_VERBS = ["install", "import", "update", "enable", "disable", "remove", "package"];
