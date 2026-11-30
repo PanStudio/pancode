@@ -95,7 +95,9 @@ never cell values. The record follows the session through resume and fork.
 
 Analysis code can add what PanCode cannot see from outside, such as a
 dataset's grain or a model's score against its baseline, as small JSON files in
-`.pancode-board/facts/`, a folder that keeps itself out of Git ([Board fact files](../architecture/board-views.md#board-fact-files)).
+the folder PanCode names in `PANCODE_BOARD_FACTS` for the commands its session
+runs, kept per project in PanCode's state directory and never in the project
+([Board fact files](../architecture/board-views.md#board-fact-files)).
 In the data-analytics pack, `grain_report.py` writes a dataset fact (rows,
 columns, the grain it tested and how many keys repeat), and the `ml-baseline`
 skill ends each evaluation by writing an experiment fact (model, target,

@@ -92,6 +92,20 @@ export const TOOL_SESSION_SPAWN: { detached?: boolean } = process.platform === "
 
 let toolEnvAutonomy: (() => string) | null = null;
 let toolEnvContainedYolo: (() => boolean) | null = null;
+let toolEnvBoardFacts: (() => string) | null = null;
+
+/**
+ * Registers where this main session's tool commands write board fact files, read on every command so it follows the
+ * working directory. A worker registers none, so its commands get no `PANCODE_BOARD_FACTS`.
+ */
+export function setToolEnvBoardFacts(read: (() => string) | null): void {
+	toolEnvBoardFacts = read;
+}
+
+/** The board facts directory this process's tool commands get, or undefined when none is registered. */
+export function toolEnvBoardFactsDirectory(): string | undefined {
+	return toolEnvBoardFacts?.();
+}
 
 /**
  * Registers the live autonomy of this process's session, and whether it runs contained yolo, read on every command so
@@ -140,7 +154,7 @@ function stricterRunDepth(live: string | undefined, given: string | undefined): 
 
 /**
  * Drops the keys that steer a shell or PanCode itself from a tool command's environment, then sets the autonomy ceiling,
- * contained-yolo pin and extension run depth from the live state. The environment given may only tighten them: its
+ * contained-yolo pin, extension run depth and board facts directory from the live state. The environment given may only tighten them: its
  * ceiling stays when it is stricter than the live one, its pin stays (any value reads as contained), and its run depth
  * stays only when higher than the process's own. Bash commands, run_script, verify and every other safe-exec child share it.
  */
@@ -158,5 +172,9 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 		env[YOLO_CONFINEMENT_PIN_ENV] = "contained";
 	const depth = stricterRunDepth(process.env[EXTENSION_RUN_DEPTH_ENV], givenDepth);
 	if (depth !== undefined) env[EXTENSION_RUN_DEPTH_ENV] = depth;
+	// An inherited value names another session's project; only this session's registration sets it.
+	Reflect.deleteProperty(env, "PANCODE_BOARD_FACTS");
+	const boardFacts = toolEnvBoardFactsDirectory();
+	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
 	return env;
 }

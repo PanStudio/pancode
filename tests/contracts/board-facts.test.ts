@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The board's facts: `pancode.board.fact/v1` files analysis code writes under `.pancode-board/facts/`, and the collector
+ * The board's facts: `pancode.board.fact/v1` files analysis code writes in the project's facts directory under PanCode's
+ * state directory, and the collector
  * that records the figures and datasets a turn produced.
  */
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -14,6 +15,7 @@ import { FACT_FILE_MAX_BYTES } from "../../src/domains/board-facts/fact-files.js
 import {
 	boardFactViews,
 	createBoardFactsRegistration,
+	factsDirectory,
 	readBoardFacts,
 	readBoardFactsStore,
 } from "../../src/domains/board-facts/index.js";
@@ -30,7 +32,8 @@ const fact = (body: Record<string, unknown>): string =>
 	JSON.stringify({ schema: "pancode.board.fact/v1", at: new Date().toISOString(), ...body });
 
 test("fact files: valid records are kept, invalid ones counted, and a changed source marks a fact stale", async () => {
-	const dir = join(root, ".pancode-board", "facts");
+	const dir = factsDirectory(root);
+	ok(!dir.startsWith(root), "facts live in the state directory, not the project");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(root, "model.py"), "print(1)\n");
 	writeFileSync(
@@ -65,7 +68,7 @@ test("fact files: valid records are kept, invalid ones counted, and a changed so
 		fact({ kind: "dataset", id: "big", dataset: { name: "x".repeat(FACT_FILE_MAX_BYTES) } }),
 	);
 
-	const read = await readBoardFacts(dir);
+	const read = await readBoardFacts(dir, root);
 	strictEqual(read.ignored, 3);
 	deepStrictEqual(read.facts.map((entry) => [entry.kind, entry.id, entry.stale]).sort(), [
 		["dataset", "orders", false],
@@ -86,8 +89,6 @@ test("collector: a turn's figures name the script or notebook cell that made the
 		'ROOT = Path(__file__).parents[1]\npd.read_csv(ROOT / "data" / "orders.csv").plot().figure.savefig("figure.png")\n',
 	);
 	writeFileSync(join(workspace, "data", "orders.csv"), "Order ID,Sales\nA,1.5\nB,NA\n");
-	// A script created the facts folder; the pass gives it its own .gitignore.
-	mkdirSync(join(workspace, ".pancode-board", "facts"), { recursive: true });
 	// A fixed clock and set file times decide which command a write belongs to, never the time a test happens to take.
 	const base = Date.now();
 	let clock = base;
@@ -182,7 +183,6 @@ test("collector: a turn's figures name the script or notebook cell that made the
 	const orders = facts.datasets.find((dataset) => dataset.path === "data/orders.csv");
 	ok(orders?.touches.includes("read"));
 	ok(stored.length > 0 && stored.every((sessionId) => sessionId === "s1"));
-	strictEqual(readFileSync(join(workspace, ".pancode-board", ".gitignore"), "utf8"), "*\n");
 	deepStrictEqual(orders?.profile?.columns, [
 		{ name: "Order ID", type: "string", nulls: 0 },
 		{ name: "Sales", type: "float", nulls: 1 },
@@ -190,7 +190,7 @@ test("collector: a turn's figures name the script or notebook cell that made the
 });
 
 test("views: Data, Chart and Experiment documents validate, with and without facts", async () => {
-	const dir = join(root, ".pancode-board", "facts");
+	const dir = factsDirectory(root);
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(
 		join(dir, "experiment-tree.json"),

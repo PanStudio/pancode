@@ -21,6 +21,7 @@ import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
+import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
 	assertPancodeDirLayout,
 	pancodeCachePath,
@@ -258,8 +259,9 @@ export interface MainSandboxPolicy {
 	sandboxCache?: string;
 	/**
 	 * Writable directories inside PanCode's own roots, bound after the read-only
-	 * paths like the sandbox cache: a confined integration's own state and data
-	 * directories (P8). Each is created at spawn.
+	 * paths like the sandbox cache: the board facts directory a main-session
+	 * command's `PANCODE_BOARD_FACTS` names, and a confined integration's own
+	 * state and data directories (P8). Each is created at spawn.
 	 */
 	lateWritableRoots?: ReadonlyArray<string>;
 	/**
@@ -764,7 +766,7 @@ export function mainSandboxPolicy(roots: {
 }): MainSandboxPolicy {
 	const git = mainSandboxGitLayout(roots.workspace);
 	assertPancodeDirLayout();
-	return resolveMainSandboxPolicy({
+	const policy = resolveMainSandboxPolicy({
 		...roots,
 		// The contained commands' tool cache, kept across sessions so installs stay warm and pruned to its cap
 		// (sandbox-cache.ts). The operator's ~/.cache, ~/.npm and ~/.local stay read-only: npx, corepack, uv,
@@ -773,6 +775,9 @@ export function mainSandboxPolicy(roots: {
 		pancodeDirs: [pancodeConfigPath(), pancodeDataPath(), pancodeStatePath(), pancodeCachePath()],
 		...(git !== undefined ? { git } : {}),
 	});
+	// The board facts directory PANCODE_BOARD_FACTS names lies inside the read-only state root.
+	const boardFacts = toolEnvBoardFactsDirectory();
+	return boardFacts === undefined ? policy : { ...policy, lateWritableRoots: [boardFacts] };
 }
 
 /** How a confined integration reaches the network: not at all, the host's network unmonitored, or only `allow` through PanCode's proxy. */
@@ -806,7 +811,9 @@ export function confinedIntegrationPolicy(input: {
 	const { network } = input;
 	return {
 		...base,
-		...(input.stateDirs.length > 0 ? { lateWritableRoots: [...new Set(input.stateDirs)] } : {}),
+		...(input.stateDirs.length > 0
+			? { lateWritableRoots: [...new Set([...(base.lateWritableRoots ?? []), ...input.stateDirs])] }
+			: {}),
 		...(input.extraReadableRoots !== undefined && input.extraReadableRoots.length > 0
 			? { extraReadableRoots: [...new Set(input.extraReadableRoots)] }
 			: {}),
