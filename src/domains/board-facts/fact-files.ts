@@ -18,7 +18,7 @@ import {
 /** A fact file above this size is not read. */
 export const FACT_FILE_MAX_BYTES = 64 * 1024;
 /** Only the newest fact files by modification time are read. */
-export const FACT_FILES_MAX = 500;
+const FACT_FILES_MAX = 500;
 const STRING_MAX = 200;
 const COLUMNS_MAX = 512;
 const FEATURES_MAX = 256;

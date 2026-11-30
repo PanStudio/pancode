@@ -12,7 +12,7 @@
 export const BOARD_VIEW_SCHEMA = "pancode.board.view/v1";
 
 export type BoardStatusState = "ok" | "fail" | "pending" | "skipped";
-export const BOARD_STATUS_STATES: ReadonlyArray<BoardStatusState> = ["ok", "fail", "pending", "skipped"];
+const BOARD_STATUS_STATES: ReadonlyArray<BoardStatusState> = ["ok", "fail", "pending", "skipped"];
 
 export interface BoardStatusRow {
 	label: string;
