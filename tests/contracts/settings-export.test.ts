@@ -80,7 +80,7 @@ test("config export builds strictly from the allowlist and strips every excluded
 		},
 		fleet: {
 			defaultNode: "gpu1",
-			default: { connection: "gw", model: "corp-private-model", thinkingLevel: "medium", node: "gpu1" },
+			default: { connection: "gw", model: "corp-private-model", thinkingLevel: "medium" },
 			profiles: { fast: { connection: "gw", model: "corp-private-model", thinkingLevel: "low", node: "gpu1" } },
 			rosters: {
 				council: {
