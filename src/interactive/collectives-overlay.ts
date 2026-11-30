@@ -32,6 +32,7 @@ import {
 } from "./collectives-view-model.js";
 import { buildResponsiveHint, centeredWindow, type RowBudgetedBody, showPancodeOverlayFrame } from "./overlay-frame.js";
 import { emptyState, pancodeTheme, positionRow } from "./theme/index.js";
+import { skinEpoch } from "./theme/tokens.js";
 
 /** How often the view reads the ledger when no hub wake came; the hub carries live updates when there is one. */
 export const COLLECTIVES_POLL_MS = 1_000;
@@ -68,6 +69,12 @@ class CollectivesBody implements Component, RowBudgetedBody {
 	private detailTop = 0;
 	private detailPage = 1;
 	private rows = 0;
+	private renderMemo: {
+		key: string;
+		model: CollectivesModel | null;
+		unavailable: Unavailable | null;
+		lines: string[];
+	} | null = null;
 
 	constructor(private readonly deps: CollectivesOverlayDeps) {}
 
@@ -112,21 +119,43 @@ class CollectivesBody implements Component, RowBudgetedBody {
 	render(width: number): string[] {
 		const theme = pancodeTheme();
 		const safeWidth = Math.max(20, Math.floor(width));
+		const cacheKey = (detailTop: number): string =>
+			`${safeWidth}|${this.rows}|${skinEpoch()}|${this.selectedKey ?? ""}|${this.detailOpen ? 1 : 0}|${detailTop}`;
+		const memo = this.renderMemo;
+		if (
+			memo !== null &&
+			memo.model === this.model &&
+			memo.unavailable === this.unavailable &&
+			memo.key === cacheKey(this.detailTop)
+		) {
+			return memo.lines;
+		}
+		const remember = (lines: string[]): string[] => {
+			this.renderMemo = {
+				key: cacheKey(this.detailTop),
+				model: this.model,
+				unavailable: this.unavailable,
+				lines,
+			};
+			return lines;
+		};
 		if (this.unavailable !== null) {
-			return emptyState(theme, this.unavailable.reason, safeWidth, {
-				remedy: "Esc closes this view.",
-			});
+			return remember(
+				emptyState(theme, this.unavailable.reason, safeWidth, {
+					remedy: "Esc closes this view.",
+				}),
+			);
 		}
 		const model = this.model;
-		if (model === null) return emptyState(theme, "Reading the session's collectives.", safeWidth);
+		if (model === null) return remember(emptyState(theme, "Reading the session's collectives.", safeWidth));
 		const header = collectivesHeaderLines(theme, model, { live: this.deps.bus !== undefined, width: safeWidth });
 		if (model.rows.length === 0) {
-			return [
+			return remember([
 				...header,
 				...emptyState(theme, "No collectives in this session yet.", safeWidth, {
 					remedy: "A collective appears here when the session opens one; a fork shows its parent's here too.",
 				}),
-			];
+			]);
 		}
 		const budget = this.rows > 0 ? Math.max(MIN_LIST_ROWS, this.rows - header.length) : Number.POSITIVE_INFINITY;
 		const selected = this.selectedIndex();
@@ -145,7 +174,7 @@ class CollectivesBody implements Component, RowBudgetedBody {
 		}
 		if (windowed)
 			lines.push(positionRow(theme, { start: start + 1, end, total: model.rows.length, unit: "collectives" }, safeWidth));
-		if (detail.length === 0) return lines;
+		if (detail.length === 0) return remember(lines);
 		const room = Number.isFinite(budget) ? Math.max(2, budget - (lines.length - header.length)) : detail.length;
 		this.detailPage = Math.max(1, room - 1);
 		this.detailTop = Math.max(0, Math.min(this.detailTop, detail.length - room));
@@ -163,7 +192,7 @@ class CollectivesBody implements Component, RowBudgetedBody {
 				safeWidth,
 			);
 		}
-		return [...lines, ...shown];
+		return remember([...lines, ...shown]);
 	}
 
 	footerHint(innerWidth: number): string {
@@ -200,7 +229,9 @@ class CollectivesBody implements Component, RowBudgetedBody {
 		this.deps.requestRender();
 	}
 
-	invalidate(): void {}
+	invalidate(): void {
+		this.renderMemo = null;
+	}
 }
 
 function defaultFollow(deps: CollectivesOverlayDeps, sessionId: string, onUpdate: () => void): CollectivesViewFollower {
