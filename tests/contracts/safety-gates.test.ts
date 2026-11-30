@@ -773,7 +773,7 @@ describe("safety gate boundary", () => {
 			["bash -o", "ask"],
 			["bash -c", "ask"],
 			["npm run build && cat ~/.ssh/id_rsa", "block"],
-			["npm run build && pancode hub install skill:example --yes", "allow"],
+			["npm run build && pancode hub install skill:example --yes", "ask"],
 			["gcloud iam policies", "ask"],
 		] as const) {
 			strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command } }, "yolo").kind, kind, command);
@@ -1048,7 +1048,11 @@ describe("safety gate boundary", () => {
 					"hub update example",
 					"hub register ./package",
 					"interop adopt claude-code --yes",
+					"interop adopt claude-code -y",
 					"interop adopt claude-code --kind prompt --yes",
+					"interop adopt claude-code --kind mcp -y",
+					"extensions services scribe --model conn/m",
+					"extensions services scribe --clear",
 				]) {
 					strictEqual(
 						policy.evaluate({ tool: ToolNames.Bash, args: { command: `${wrapper} ${args}` } }).kind,
@@ -1066,6 +1070,8 @@ describe("safety gate boundary", () => {
 					"interop inspect claude-code",
 					"interop adopt claude-code",
 					"interop adopt claude-code --yes --dry-run",
+					"interop adopt claude-code -y --dry-run",
+					"extensions services scribe",
 				]) {
 					strictEqual(
 						policy.evaluate({ tool: ToolNames.Bash, args: { command: `${wrapper} ${args}` } }).kind,
@@ -1088,6 +1094,14 @@ describe("safety gate boundary", () => {
 					);
 					strictEqual(policy.evaluate({ tool: ToolNames.Bash, args: { command: `rm -rf '${root}'` } }).kind, "block");
 				}
+			}
+			for (const file of ["settings.yaml", "mcp.yaml", "hooks.yaml"]) {
+				const target = join(pancodeConfigDir(), file);
+				strictEqual(
+					policy.evaluate({ tool: ToolNames.Write, args: { path: target, content: "mutated\n" } }).kind,
+					"block",
+					target,
+				);
 			}
 		}
 	});

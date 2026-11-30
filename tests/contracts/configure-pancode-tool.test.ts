@@ -9,9 +9,12 @@ import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permi
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import type { ActionClass } from "../../src/domains/safety/action-classifier.js";
+import { evaluateAdmission } from "../../src/domains/safety/admission.js";
+import { createSafetyJudge, type SafetyJudgeConfig } from "../../src/domains/safety/safety-judge.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createPermissionOverlayBody } from "../../src/interactive/permission-overlay.js";
+import { admissionAutonomy } from "../../src/lib/autonomy/autonomy.js";
 import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import { configurePancodeApplyRefusal, createConfigurePancodeTool } from "../../src/tools/configure-pancode.js";
 import type { RegistryVerdict } from "../../src/tools/registry/contract.js";
@@ -276,13 +279,16 @@ test("a headless edit of project routing settings is refused with the dispatch p
 	ok(!existsSync(join(workspace, ".pancode", "settings.yaml")));
 });
 
-test("at yolo, headless and read-only configure_pancode only proposes: the diff and the operator's steps", async (t) => {
+test("headless and read-only configure_pancode only propose, while attended default and yolo can ask to apply", async (t) => {
 	const env = await isolatePancodeEnv("pancode-configure-propose-only-");
 	t.after(() => env.restore());
 	strictEqual(configurePancodeApplyRefusal({ autonomy: "default", interactive: true, readOnly: false }), null);
-	match(configurePancodeApplyRefusal({ autonomy: "yolo", interactive: true, readOnly: false }) ?? "", /yolo/);
+	strictEqual(configurePancodeApplyRefusal({ autonomy: "yolo", interactive: true, readOnly: false }), null);
 	match(configurePancodeApplyRefusal({ autonomy: "default", interactive: false, readOnly: false }) ?? "", /headless/);
+	match(configurePancodeApplyRefusal({ autonomy: "yolo", interactive: false, readOnly: false }) ?? "", /headless/);
 	match(configurePancodeApplyRefusal({ autonomy: "default", interactive: true, readOnly: true }) ?? "", /read-only/);
+	match(configurePancodeApplyRefusal({ autonomy: "yolo", interactive: true, readOnly: true }) ?? "", /read-only/);
+	match(configurePancodeApplyRefusal({ autonomy: undefined, interactive: true, readOnly: false }) ?? "", /unknown/);
 	const proposeOnly = async (verdict: Promise<RegistryVerdict>) => {
 		const text = outputOf(await verdict);
 		match(text, /not applied/);
@@ -290,14 +296,19 @@ test("at yolo, headless and read-only configure_pancode only proposes: the diff 
 		match(text, /Operator steps: .*\/settings/);
 		ok(!/proposalId=/.test(text), text);
 	};
-	const yolo = yoloRegistry(env.dir);
-	yolo.register(createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }));
-	const headless = defaultRegistry(env.dir);
-	headless.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }));
+	const headlessDefault = defaultRegistry(env.dir);
+	headlessDefault.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "default" }));
+	const headlessYolo = createRegistry({
+		safety: createWorkerSafety({ cwd: env.dir }),
+		autonomy: () => "yolo",
+		scratchRoots: () => [],
+		operatorAttends: () => false,
+	});
+	headlessYolo.register(createConfigurePancodeTool({ interactive: false, getAutonomy: () => "yolo" }));
 	const attendedRegistry = defaultRegistry(env.dir);
 	attendedRegistry.register(createConfigurePancodeTool(attended));
 	let asked = 0;
-	for (const registry of [yolo, headless, attendedRegistry]) {
+	for (const registry of [headlessDefault, headlessYolo, attendedRegistry]) {
 		registry.onPermissionRequired(() => {
 			asked += 1;
 			registry.cancelParkedCalls(HEADLESS_PERMISSION_DENIED_REASON);
@@ -308,13 +319,13 @@ test("at yolo, headless and read-only configure_pancode only proposes: the diff 
 		args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
 	};
 	const apply = { tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "any" } };
-	await proposeOnly(yolo.invoke(preview));
-	await proposeOnly(headless.invoke(preview));
+	await proposeOnly(headlessDefault.invoke(preview));
+	await proposeOnly(headlessYolo.invoke(preview));
 	const readOnly = { turnConstraints: { readOnly: true as const } };
 	await proposeOnly(attendedRegistry.invoke(preview, readOnly));
 	for (const [registry, options] of [
-		[yolo, undefined],
-		[headless, undefined],
+		[headlessDefault, undefined],
+		[headlessYolo, undefined],
 		[attendedRegistry, readOnly],
 	] as const) {
 		const verdict = await registry.invoke(apply, options);
@@ -323,6 +334,161 @@ test("at yolo, headless and read-only configure_pancode only proposes: the diff 
 	strictEqual(asked, 0);
 	strictEqual(readSettings().chat.thinkingLevel, "low");
 	ok(!existsSync(join(pancodeStateDir(), "settings-changes.jsonl")));
+});
+
+test("configure_pancode apply parks on the operator card in both contained and unconfined yolo, and denies when unattended", async (t) => {
+	const env = await isolatePancodeEnv("pancode-configure-yolo-card-");
+	t.after(() => env.restore());
+	const judgeConfig: SafetyJudgeConfig = {
+		enabled: true,
+		connection: "local",
+		model: "m",
+		environment: [],
+		allow: [],
+		deny: [],
+	};
+	for (const confinement of ["contained", "unconfined"] as const) {
+		updateSettings((settings) => {
+			settings.chat.thinkingLevel = "low";
+			return settings;
+		});
+		let judgeCalls = 0;
+		const judge = createSafetyJudge({
+			config: () => judgeConfig,
+			complete: async () => {
+				judgeCalls += 1;
+				return { text: JSON.stringify({ verdict: "allow", rule: "operator-named", reason: "asked" }) };
+			},
+			operatorMessages: () => ["set thinking level to high"],
+			session: () => "session-yolo",
+			consequences: () => [],
+		});
+		const registry = createRegistry({
+			safety: createWorkerSafety({ cwd: env.dir }),
+			autonomy: () => admissionAutonomy("yolo", confinement),
+			scratchRoots: () => [],
+			unattendedAsks: () => confinement === "contained",
+			operatorAttends: () => true,
+			safetyJudge: judge,
+		});
+		registry.register(createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }));
+		const asked: Array<{ actionClass: ActionClass; requestId: string }> = [];
+		registry.onPermissionRequired((_call, decision, meta) => {
+			asked.push({ actionClass: decision.classification.actionClass, requestId: meta.requestId });
+		});
+		const preview = await registry.invoke({
+			tool: ToolNames.ConfigurePancode,
+			args: { action: "preview", path: "chat.thinkingLevel", value: "high" },
+		});
+		const proposalId = proposalOf(preview);
+		const pending = registry.invoke({
+			tool: ToolNames.ConfigurePancode,
+			args: { action: "apply", proposalId },
+		});
+		strictEqual(await settledWithin(pending, 50), "pending", `${confinement} yolo must park for approval`);
+		strictEqual(asked.length, 1, `${confinement} yolo must raise one approval card`);
+		strictEqual(judgeCalls, 0, `${confinement} yolo must never send settings to the safety judge`);
+		strictEqual(readSettings().chat.thinkingLevel, "low", `${confinement} yolo must not save before approval`);
+		await registry.resumeParkedCalls({
+			actionClass: asked[0]?.actionClass as ActionClass,
+			requestId: asked[0]?.requestId as string,
+			requestedBy: "contract-operator",
+		});
+		const settled = await pending;
+		strictEqual(settled.kind, "ok", `${confinement}: ${JSON.stringify(settled)}`);
+		strictEqual(readSettings().chat.thinkingLevel, "high", confinement);
+
+		// Unattended contained yolo auto-denies without showing a card.
+		if (confinement === "contained") {
+			const unattendedRegistry = createRegistry({
+				safety: createWorkerSafety({ cwd: env.dir }),
+				autonomy: () => admissionAutonomy("yolo", "contained"),
+				scratchRoots: () => [],
+				unattendedAsks: () => true,
+				operatorAttends: () => false,
+				safetyJudge: judge,
+			});
+			unattendedRegistry.register(createConfigurePancodeTool({ interactive: true, getAutonomy: () => "yolo" }));
+			let unattendedParks = 0;
+			unattendedRegistry.onPermissionRequired(() => {
+				unattendedParks += 1;
+			});
+			const preview2 = await unattendedRegistry.invoke({
+				tool: ToolNames.ConfigurePancode,
+				args: { action: "preview", path: "chat.thinkingLevel", value: "medium" },
+			});
+			const denied = await unattendedRegistry.invoke({
+				tool: ToolNames.ConfigurePancode,
+				args: { action: "apply", proposalId: proposalOf(preview2) },
+			});
+			strictEqual(denied.kind, "blocked");
+			strictEqual(unattendedParks, 0);
+			strictEqual(readSettings().chat.thinkingLevel, "high");
+		}
+	}
+});
+
+test("unconfined yolo asks for project settings, mcp.yaml and hooks.yaml while workers hard-deny them", async (t) => {
+	const env = await isolatePancodeEnv("pancode-project-config-safety-");
+	const previousCwd = process.cwd();
+	const workspace = join(env.dir, "ws");
+	mkdirSync(join(workspace, ".pancode"), { recursive: true });
+	process.chdir(workspace);
+	t.after(() => {
+		process.chdir(previousCwd);
+		env.restore();
+	});
+	const safety = createWorkerSafety({ cwd: workspace });
+	const unconfined = createRegistry({
+		safety,
+		autonomy: () => "yolo",
+		scratchRoots: () => [],
+		operatorAttends: () => true,
+	});
+	unconfined.register(writeTool);
+	let parks = 0;
+	unconfined.onPermissionRequired((_call, _decision, meta) => {
+		parks += 1;
+		unconfined.cancelParkedCall(meta.requestId, "operator denied", { denied: true });
+	});
+	for (const rel of [
+		".pancode/settings.yaml",
+		".pancode/settings.local.yaml",
+		".pancode/mcp.yaml",
+		".pancode/hooks.yaml",
+		".pancode/hooks.local.yaml",
+	]) {
+		const before = parks;
+		const verdict = await unconfined.invoke({
+			tool: ToolNames.Write,
+			args: { path: rel, content: "version: 1\n" },
+		});
+		strictEqual(verdict.kind, "blocked", rel);
+		strictEqual(parks, before + 1, `${rel} must park on unconfined yolo`);
+		ok(!existsSync(join(workspace, rel)), `${rel} must not be written when denied`);
+		for (const workerAutonomy of [undefined, "yolo"] as const) {
+			const disposition = evaluateAdmission({
+				principal: "worker",
+				effects: [{ tool: ToolNames.Write, args: { path: rel, content: "version: 1\n" } }],
+				safety,
+				...(workerAutonomy !== undefined ? { workerExecuteAutonomy: workerAutonomy } : {}),
+			});
+			strictEqual(disposition.kind, "deny", `worker (${workerAutonomy ?? "default"}) must hard-deny ${rel}`);
+			if (disposition.kind === "deny") strictEqual(disposition.code, "safety_net");
+		}
+	}
+	for (const ruleId of ["pancode-settings", "fleet-routing-settings"] as const) {
+		for (const workerAutonomy of [undefined, "yolo"] as const) {
+			const disposition = evaluateAdmission({
+				principal: "worker",
+				effects: [{ tool: ToolNames.ConfigurePancode, args: { action: "apply", proposalId: "p" } }],
+				safety,
+				confirmationRuleId: ruleId,
+				...(workerAutonomy !== undefined ? { workerExecuteAutonomy: workerAutonomy } : {}),
+			});
+			strictEqual(disposition.kind, "deny", `worker (${workerAutonomy ?? "default"}) must hard-deny ${ruleId}`);
+		}
+	}
 });
 
 test("configure_pancode sets a connection's routing fields, keeps the rest, and never takes a credential", async (t) => {
