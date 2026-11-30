@@ -8,7 +8,8 @@ import {
 	copilotSdkSignInProbe,
 	listCopilotSdkModels,
 } from "../../engine/ai.js";
-import { ensureCopilotSdk, resolveCopilotSdkEntry } from "../install/copilot-sdk-install.js";
+import { ensureCopilotSdk } from "../install/copilot-sdk-install.js";
+import { inspectRuntimeComponent } from "../install/index.js";
 import { COPILOT_SDK_DEFAULT_MODEL } from "./runtimes/copilot/copilot-sdk.js";
 
 export interface CopilotSetupIo {
@@ -71,7 +72,7 @@ export interface DetectedCopilotLogin {
  * installed (detection never offers a download) and gives up after `timeoutMs`; nothing is billed.
  */
 export async function detectCopilotLogin(timeoutMs: number): Promise<DetectedCopilotLogin | null> {
-	if (!resolveCopilotSdkEntry()) return null;
+	if (inspectRuntimeComponent("copilot-sdk").state !== "installed") return null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<null>((resolve) => {
 		timer = setTimeout(() => resolve(null), timeoutMs);
@@ -138,7 +139,14 @@ export interface CopilotAuthState {
  * none and the command that fixes it. Starts a runtime only when the SDK component is installed.
  */
 export async function copilotAuthState(operatorPresent: boolean): Promise<CopilotAuthState> {
-	if (!resolveCopilotSdkEntry())
+	const sdk = inspectRuntimeComponent("copilot-sdk");
+	if (sdk.state === "broken")
+		return {
+			present: false,
+			summary: "SDK install broken",
+			detail: `SDK component install is broken (${sdk.error}); run \`${sdk.command}\``,
+		};
+	if (sdk.state === "missing")
 		return {
 			present: false,
 			summary: "SDK not installed",
