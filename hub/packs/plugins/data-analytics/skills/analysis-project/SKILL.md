@@ -1,6 +1,6 @@
 ---
 name: analysis-project
-description: "Data-analysis project setup: checks read-only whether a workspace is ready to work in (uv, pinned Python, .venv vs uv.lock, Jupyter, Chrome for PNG export, uvx, pypi.org) without syncing, starts a new project by copying a pinned uv template into a folder the user names, and structures its decision-oriented notebook with a prompt appendix. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check."
+description: "Data-analysis project setup: checks read-only whether a workspace is ready to work in (uv, pinned Python, .venv vs uv.lock, Jupyter, uvx, pypi.org) without syncing, starts a new project by copying a pinned uv template into a folder the user names, and structures its decision-oriented notebook with a prompt appendix. Syncs only with the user's go. Not for the analysis itself; use pandas-descriptive or grain-check."
 triggers:
   - start an analysis project
   - new analysis project
@@ -51,10 +51,11 @@ uv run --no-project --offline --python 3 python <base_dir>/scripts/check_workspa
 ```
 
 It prints `OK`, `WARN` or `FAIL` with macOS, Windows and Linux fixes for `uv`, pinned Python, `.venv` vs `uv.lock`,
-Jupyter, optional Kaleido+Chrome, `uvx` and pypi.org, exiting 1 on any `FAIL`. If `uv --version` fails, point the user
-to https://docs.astral.sh/uv/. Relay fixes without running them unless approved. pypi.org is needed only for the first
-sync and first MCP launch; inside PanCode the sandbox may ask to allow it, or the user can run `uv sync --frozen` in
-their own terminal.
+Jupyter, `uvx` and pypi.org, exiting 1 on any `FAIL`; the `charts` skill's `plotly_chart.py --check-env` covers
+Kaleido and Chrome for PNG export. If `uv --version` fails, point the user to https://docs.astral.sh/uv/. Relay fixes
+without running them unless approved. pypi.org is needed only for the first sync and first MCP launch: the pack
+declares PanCode's `pypi` egress preset, which a user-scope install asks to add, or the user can run
+`uv sync --frozen` in their own terminal.
 
 ## 5. Propose settings, never write them
 
