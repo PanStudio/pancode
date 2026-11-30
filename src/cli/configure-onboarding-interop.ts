@@ -37,15 +37,13 @@ function entryLabel(entry: InteropAdoptionEntry): string {
 }
 
 interface ImportGroup {
-	readonly key: string;
-	readonly hostId: InteropAgentId;
 	readonly plan: InteropAdoptionPlan;
 	readonly entries: ReadonlyArray<InteropAdoptionEntry>;
 	readonly label: string;
 	readonly hint: string;
 }
 
-type ChecklistAction = { action: "toggle"; key: string } | { action: "import" } | { action: "skip" };
+type ChecklistAction = number | "import" | "skip";
 
 async function collectImportGroups(): Promise<ImportGroup[]> {
 	const report = await detectInteropAgents({ inventory: true });
@@ -75,8 +73,6 @@ async function collectImportGroups(): Promise<ImportGroup[]> {
 			const names = entries.map(entryLabel);
 			const preview = names.length > 3 ? `${names.slice(0, 3).join(", ")}, +${names.length - 3} more` : names.join(", ");
 			groups.push({
-				key: `${host.id}:${kind}`,
-				hostId: host.id,
 				plan,
 				entries,
 				label: `${host.label}: ${entries.length} ${noun} (${preview})`,
@@ -102,28 +98,24 @@ export async function offerFirstRunInteropImport(wizard: Wizard): Promise<void> 
 	}
 	if (groups.length === 0) return;
 
-	const selected = new Set<string>();
+	const selected = new Set<number>();
 	let initialIndex = 0;
 
 	for (;;) {
 		let selectedEntries = 0;
-		const choices: Array<{ value: ChecklistAction; label: string; hint?: string }> = groups.map((group) => {
-			const checked = selected.has(group.key);
+		const choices: Array<{ value: ChecklistAction; label: string; hint?: string }> = groups.map((group, index) => {
+			const checked = selected.has(index);
 			if (checked) selectedEntries += group.entries.length;
-			return {
-				value: { action: "toggle", key: group.key },
-				label: `${checked ? "[x]" : "[ ]"} ${group.label}`,
-				hint: group.hint,
-			};
+			return { value: index, label: `${checked ? "[x]" : "[ ]"} ${group.label}`, hint: group.hint };
 		});
 		if (selectedEntries > 0) {
 			choices.push({
-				value: { action: "import" },
+				value: "import",
 				label: `Import selected (${selectedEntries})`,
 				hint: "keeps source folders untouched",
 			});
 		}
-		choices.push({ value: { action: "skip" }, label: "Skip for now", hint: "run `pancode interop adopt` later" });
+		choices.push({ value: "skip", label: "Skip for now", hint: "run `pancode interop adopt` later" });
 
 		const result = await wizard.select<ChecklistAction>({
 			heading: [
@@ -141,16 +133,11 @@ export async function offerFirstRunInteropImport(wizard: Wizard): Promise<void> 
 			output: wizard.output,
 		});
 
-		if (result.kind !== "selected" || result.value.action === "skip") return;
-		if (result.value.action === "toggle") {
-			const toggledKey = result.value.key;
-			if (selected.delete(toggledKey)) {
-				initialIndex = Math.max(
-					0,
-					groups.findIndex((group) => group.key === toggledKey),
-				);
-			} else {
-				selected.add(toggledKey);
+		if (result.kind !== "selected" || result.value === "skip") return;
+		if (typeof result.value === "number") {
+			if (selected.delete(result.value)) initialIndex = result.value;
+			else {
+				selected.add(result.value);
 				// Move focus to Import selected once at least one item is checked.
 				initialIndex = groups.length;
 			}
@@ -160,11 +147,11 @@ export async function offerFirstRunInteropImport(wizard: Wizard): Promise<void> 
 	}
 
 	const byHost = new Map<InteropAgentId, { plan: InteropAdoptionPlan; entries: InteropAdoptionEntry[] }>();
-	for (const group of groups) {
-		if (!selected.has(group.key)) continue;
-		const bucket = byHost.get(group.hostId);
+	for (const [index, group] of groups.entries()) {
+		if (!selected.has(index)) continue;
+		const bucket = byHost.get(group.plan.host);
 		if (bucket) bucket.entries.push(...group.entries);
-		else byHost.set(group.hostId, { plan: group.plan, entries: [...group.entries] });
+		else byHost.set(group.plan.host, { plan: group.plan, entries: [...group.entries] });
 	}
 
 	let installedTotal = 0;
