@@ -133,16 +133,25 @@ function renderModelOverlayLines(input: {
 	refreshError?: RuntimeResolutionDiagnostic | null;
 	selectionError?: string | null;
 	switchCost?: (ref: ModelSelection) => string | null;
+	preFiltered?: { allMatches: ModelRow[]; filtered: ModelRow[]; hidden: number; selectableFiltered: number };
 }): string[] {
 	const width = Math.max(1, input.width);
 	const theme = pancodeTheme();
 	const query = input.query.trim();
 	const searching = query.length > 0;
-	const allMatches = filterModelRows(input.rows, input.query);
-	const focusedMatches = allMatches.filter((row) => row.visibleByDefault !== false);
-	const filtered = searching || input.showAll ? allMatches : focusedMatches;
-	const hidden = searching || input.showAll ? 0 : allMatches.length - focusedMatches.length;
-	const selectableFiltered = filtered.filter((row) => row.selectable).length;
+	let allMatches: ModelRow[];
+	let filtered: ModelRow[];
+	let hidden: number;
+	let selectableFiltered: number;
+	if (input.preFiltered !== undefined) {
+		({ allMatches, filtered, hidden, selectableFiltered } = input.preFiltered);
+	} else {
+		allMatches = filterModelRows(input.rows, input.query);
+		const focusedMatches = allMatches.filter((row) => row.visibleByDefault !== false);
+		filtered = searching || input.showAll ? allMatches : focusedMatches;
+		hidden = searching || input.showAll ? 0 : allMatches.length - focusedMatches.length;
+		selectableFiltered = filtered.filter((row) => row.selectable).length;
+	}
 	const selectedIndex = Math.max(0, Math.min(input.selectedIndex, Math.max(0, filtered.length - 1)));
 	const selected = filtered[selectedIndex] ?? null;
 	const active = input.summary.activeRef || "not configured";
@@ -249,7 +258,15 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	private selectionError: string | null = null;
 	private bodyRows = 0;
 	private rowsEpoch = 0;
-	private filterMemo: { epoch: number; query: string; showAll: boolean; rows: ModelRow[] } | null = null;
+	private filterMemo: {
+		epoch: number;
+		query: string;
+		showAll: boolean;
+		allMatches: ModelRow[];
+		rows: ModelRow[];
+		hidden: number;
+		selectableFiltered: number;
+	} | null = null;
 	private renderMemo: { key: string; lines: string[] } | null = null;
 	private readonly lifecycle = new AbortController();
 
@@ -313,16 +330,38 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, filtered.length - 1)));
 	}
 
-	private filteredRows(): ModelRow[] {
+	private filteredSet(): {
+		allMatches: ModelRow[];
+		rows: ModelRow[];
+		hidden: number;
+		selectableFiltered: number;
+	} {
 		const cached = this.filterMemo;
 		if (cached && cached.epoch === this.rowsEpoch && cached.query === this.query && cached.showAll === this.showAll) {
-			return cached.rows;
+			return cached;
 		}
-		const matches = filterModelRows(this.rows, this.query);
-		const rows =
-			this.query.trim().length > 0 || this.showAll ? matches : matches.filter((row) => row.visibleByDefault !== false);
-		this.filterMemo = { epoch: this.rowsEpoch, query: this.query, showAll: this.showAll, rows };
-		return rows;
+		const allMatches = filterModelRows(this.rows, this.query);
+		const searching = this.query.trim().length > 0;
+		const focusedMatches =
+			searching || this.showAll ? allMatches : allMatches.filter((row) => row.visibleByDefault !== false);
+		const rows = searching || this.showAll ? allMatches : focusedMatches;
+		const hidden = searching || this.showAll ? 0 : allMatches.length - focusedMatches.length;
+		const selectableFiltered = rows.filter((row) => row.selectable).length;
+		const next = {
+			epoch: this.rowsEpoch,
+			query: this.query,
+			showAll: this.showAll,
+			allMatches,
+			rows,
+			hidden,
+			selectableFiltered,
+		};
+		this.filterMemo = next;
+		return next;
+	}
+
+	private filteredRows(): ModelRow[] {
+		return this.filteredSet().rows;
 	}
 
 	private selectedRow(): ModelRow | null {
@@ -433,6 +472,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 	}
 
 	private renderList(width: number, bodyRows: number): string[] {
+		const { allMatches, rows: filtered, hidden, selectableFiltered } = this.filteredSet();
 		return renderModelOverlayLines({
 			rows: this.rows,
 			summary: this.summary,
@@ -444,6 +484,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			refreshing: this.refreshing,
 			refreshError: this.refreshError,
 			selectionError: this.selectionError,
+			preFiltered: { allMatches, filtered, hidden, selectableFiltered },
 			...(this.extras.switchCost ? { switchCost: this.extras.switchCost } : {}),
 		});
 	}
