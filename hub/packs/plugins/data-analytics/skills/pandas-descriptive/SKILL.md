@@ -1,6 +1,6 @@
 ---
 name: pandas-descriptive
-description: "Descriptive analysis of tabular datasets with pandas: load with explicit dtypes and date parsing, filter with row counts, groupby, pivot tables, validated joins, percent of total, running totals, aggregate margins and per-entity distributions. Not for models, forecasts or segments (use ml-baseline, time-series-forecast, cohort-retention, pareto-rfm or customer-clustering) or diagnosing BI discrepancies (use tableau-reconcile)."
+description: "Descriptive analysis of tabular datasets with PanCode's built-in data tool first (schema, row counts, quick stats on CSV/Parquet/SQLite/JSON) and pandas for grouped aggregations, pivots, validated joins, percent of total, running totals, aggregate margins and per-entity distributions. Not for models, forecasts or segments (use ml-baseline, time-series-forecast, cohort-retention, pareto-rfm or customer-clustering) or BI discrepancies (use tableau-reconcile)."
 triggers:
   - pandas
   - groupby
@@ -13,35 +13,24 @@ triggers:
 
 # Descriptive analysis with pandas
 
-Keep code short, readable and reproducible. Every reported number must come from code executed in the current session, with explicit grain and checks.
+Every reported number must come from observed tool output or executed code in the current session, with explicit grain and checks.
 
-## Before writing code
+## 1. Use the `data` tool first, then pandas
 
-- Run Python through the pinned environment (`uv run python ...`). Never run `pip install`; if a dependency is missing, run `uv sync` or ask before adding packages.
-- Treat raw input files under `data/` as read-only. Write derived tables, charts and executed notebooks under `out/`.
-- State what one row represents before any count, sum, average or join (use `grain-check` when uncertain).
+- For CSV, TSV, Parquet, SQLite and JSON files, inspect columns, row counts, null/sentinel counts, sample rows and quick numeric stats with PanCode's built-in read-only `data` tool (`inspect`, `select`, `validate`, `stats`) without starting Python.
+- Move to pandas (`uv run python ...`) for grouped aggregations, pivots, validated joins, ratios of sums, distributions and exports. Never run `pip install`; keep `data/` read-only and write outputs under `out/`.
+- Establish grain and messy-row rules first (`grain-check`).
 
-## Working rhythm
+## 2. Working rhythm
 
-One question, one concise step or notebook cell, one verified result:
+One question, one concise step: compute the result with units (currency, orders, %, rows), verify row counts before/after every filter and join plus subtotal reconciliation, separate observed numbers from interpretation, and name one caveat. When editing a notebook, preserve user notes and re-run top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`).
 
-1. Show the computed result with units (currency, orders, %, rows).
-2. Explain what the step filtered, grouped or joined, and note the BI/Tableau equivalent where helpful (`nunique` <-> `COUNTD`, `groupby(...).sum()` <-> dimension on Rows with `SUM`).
-3. Verify the result: report row counts before and after every filter and join, check that subtotals sum to the grand total (except non-additive distinct counts), and compare against any external BI or reference table with an explicit tolerance.
-4. Separate observed numbers from interpretation, and name one caveat or data limit.
+## 3. Common recipes
 
-When editing a notebook, preserve existing headings and user notes; re-run top to bottom (`uv run jupyter nbconvert --to notebook --execute <notebook.ipynb> --output-dir out`) before declaring it finished.
-
-## Common recipes (pandas and BI equivalents)
-
-Load CSVs once at the top with explicit dates and string IDs/codes:
+Load CSVs once with explicit dates and string IDs/codes:
 
 ```python
-df = pd.read_csv(
-    ROOT / "data" / "orders.csv",
-    parse_dates=["Order Date", "Ship Date"],
-    dtype={"Postal Code": "string"},
-)
+df = pd.read_csv(ROOT / "data" / "orders.csv", parse_dates=["Order Date", "Ship Date"], dtype={"Postal Code": "string"})
 ```
 
 | Question | pandas | BI / Tableau equivalent | Trap |
@@ -58,8 +47,4 @@ df = pd.read_csv(
 | Validated join | `df.merge(other, on="Order ID", how="left", validate="many_to_one")` | Relationship on key | Check `len()` before/after and inspect unmatched keys |
 | Entity distribution | aggregate per entity first, then `pd.cut(values, bins=..., right=False)` | `{FIXED [Order ID] : SUM([Sales])}` + bins | Left-closed bins match Tableau; binning raw lines answers a different question |
 
-## Discipline
-
-- Never quote a number not printed by executed code. When a check disagrees, trace the cause (grain, filter, date part, join multiplicity, rounding) instead of tweaking outputs to force agreement.
-- Do not answer causal or demographic questions absent from the dataset; state what additional data would be required.
-- Avoid unnecessary abstractions, monolithic scripts or unapproved dependencies.
+Never quote an unprinted number, tweak outputs to force agreement, or make causal claims absent from the data.
