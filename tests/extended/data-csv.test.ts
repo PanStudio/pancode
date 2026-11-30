@@ -271,6 +271,27 @@ describe("contracts/data-csv", () => {
 			strictEqual(result.bytesScanned, result.bytes);
 		});
 
+		it("classifies impossible calendar dates and timestamps as strings rather than dates", async () => {
+			const path = file(
+				"dates.csv",
+				[
+					"d",
+					"2024-02-29",
+					"2024-02-30",
+					"2023-02-29",
+					"2024-13-01",
+					"2024-01-01T25:00",
+					"2024-01-01T12:30:00+02:00",
+					"",
+				].join("\n"),
+			);
+			const result = await inspect(path);
+			const [col] = result.columns;
+			strictEqual(col?.inferredType, "mixed");
+			strictEqual(col?.types.date, 2);
+			strictEqual(col?.types.string, 4);
+		});
+
 		it("keeps large integers and long float literals as text and counts the precision risk", async () => {
 			const path = file(
 				"ids.csv",
