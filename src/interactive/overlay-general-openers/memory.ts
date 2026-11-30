@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { MemoryRecord } from "../../domains/memory/index.js";
+import type { MemoryRecord, MemoryRepositoryIdentity } from "../../domains/memory/index.js";
 import {
 	approveMemoryRecord,
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
+	loadMemoryRecords,
 	loadMemoryRecordsSync,
 	proposeTaskBankPromotion,
 	readRecallUseLedger,
@@ -34,8 +35,10 @@ export function createMemoryOpener(
 	const openMemoryOverlayFactory = deps.openMemoryOverlay ?? openMemoryOverlay;
 	return (): void => {
 		if (deps.transitions.state !== "closed" || !deps.getTaskMemoryStatus) return;
+		let closed = false;
 		let records: MemoryRecord[] = [];
 		let recordsReadAt = performance.now();
+		let recordsRefreshing = false;
 		try {
 			records = loadMemoryRecordsSync(deps.dataDir);
 		} catch (error) {
@@ -47,6 +50,16 @@ export function createMemoryOpener(
 		}
 		let recallUse = readRecallUseLedger(deps.stateDir).records;
 		let recallReadAt = performance.now();
+		// Resolving the repository identity walks ancestor `.git` metadata synchronously;
+		// cache by cwd instead of walking the filesystem on every render and keypress.
+		let cachedRepo: { cwd: string; identity: MemoryRepositoryIdentity | null } | null = null;
+		const resolveRepository = (): MemoryRepositoryIdentity | null => {
+			const cwd = deps.getSessionMeta()?.cwd ?? process.cwd();
+			if (cachedRepo !== null && cachedRepo.cwd === cwd) return cachedRepo.identity;
+			const identity = canonicalMemoryRepositoryIdentity(cwd);
+			cachedRepo = { cwd, identity };
+			return identity;
+		};
 		// The check the session load applies, so a lesson the relevance gate dropped before its check still reads as withheld.
 		let deliveryRefusal: (record: MemoryRecord) => string | null = () => null;
 		try {
@@ -54,28 +67,40 @@ export function createMemoryOpener(
 		} catch {
 			/* Without the checkout's check, the prompt selection's own refusals still show. */
 		}
+		const refreshRecordsAsync = (): void => {
+			if (recordsRefreshing || closed) return;
+			recordsRefreshing = true;
+			void loadMemoryRecords(deps.dataDir)
+				.then(
+					(next) => {
+						if (closed) return;
+						records = next;
+						deps.requestRender();
+					},
+					() => {
+						if (closed) return;
+						records = []; /* A failed read must not present stale records as available. */
+						deps.requestRender();
+					},
+				)
+				.finally(() => {
+					recordsRefreshing = false;
+				});
+		};
 		deps.transitions.state = "memory";
-		deps.transitions.handle = openMemoryOverlayFactory(
+		const handle = openMemoryOverlayFactory(
 			deps.tui,
 			deps.getTaskMemoryStatus,
 			() => {
-				// Background retention updates the store while inspection stays open; do one bounded read per refresh.
-				if (performance.now() - recordsReadAt >= 1000) {
+				// Background retention updates the store while inspection stays open; refresh off the render stack.
+				if (!closed && !recordsRefreshing && performance.now() - recordsReadAt >= 1000) {
 					recordsReadAt = performance.now();
-					try {
-						records = loadMemoryRecordsSync(deps.dataDir);
-					} catch {
-						records = []; /* A failed read must not present stale records as available. */
-					}
+					refreshRecordsAsync();
 				}
 				return records;
 			},
 			{
-				activeRepository: () => {
-					// Before the first turn there is no session record yet, but the folder the
-					// session will open in is already known, and lessons for it already apply.
-					return canonicalMemoryRepositoryIdentity(deps.getSessionMeta()?.cwd ?? process.cwd());
-				},
+				activeRepository: resolveRepository,
 				activeRuntime: () => {
 					const settings = deps.getSettings?.();
 					const connectionId = deps.getSessionMeta()?.connection ?? settings?.chat.connection;
@@ -99,7 +124,8 @@ export function createMemoryOpener(
 					if (deps.sessionFlowRestricted?.(meta.id) === true)
 						throw new Error("this session carries an information-flow restriction, and a record reaches every later route");
 					const result = await proposeTaskBankPromotion(deps.dataDir, { id: meta.id, cwd: meta.cwd }, entry, scope);
-					records = loadMemoryRecordsSync(deps.dataDir);
+					records = await loadMemoryRecords(deps.dataDir);
+					recordsReadAt = performance.now();
 					return result;
 				},
 				onReview: async (record, action) => {
@@ -107,11 +133,19 @@ export function createMemoryOpener(
 						action === "approve"
 							? await approveMemoryRecord(deps.dataDir, record.id)
 							: await rejectMemoryRecord(deps.dataDir, record.id);
-					records = loadMemoryRecordsSync(deps.dataDir);
+					records = await loadMemoryRecords(deps.dataDir);
+					recordsReadAt = performance.now();
 					return updated;
 				},
 			},
 		);
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				closed = true;
+				handle.hide();
+			},
+		};
 		deps.requestRender();
 	};
 }
