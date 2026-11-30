@@ -261,7 +261,7 @@ test("filtered non-chat models do not shift model focus or saved wire id", async
 	const saved = parse(readFileSync(file, "utf8"));
 	assert.equal(saved.chat.model, "chat-a", "picked chat model must save its own wire id, not the filtered embedding id");
 	assert.equal(
-		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "live" }),
+		preferredModelFor({ models: ["text-embedding-3-small", "chat-a"], source: "probe" }, { modelSource: "runtime" }),
 		"chat-a",
 	);
 });
