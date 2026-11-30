@@ -4,6 +4,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { zstdDecompressSync } from "node:zlib";
+import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { PendingTelemetry } from "../../src/core/telemetry/producer.js";
 import { registerTelemetrySink } from "../../src/core/telemetry/producer.js";
 import openaiCodex from "../../src/domains/providers/runtimes/cloud/openai-codex.js";
@@ -268,4 +269,8 @@ test("a journaled refresh carries its call identity so legacy accounting skips i
 	} finally {
 		unregister();
 	}
+});
+
+test("chat.cacheKeepalive ships disabled by default", () => {
+	strictEqual(DEFAULT_SETTINGS.chat.cacheKeepalive, false);
 });
