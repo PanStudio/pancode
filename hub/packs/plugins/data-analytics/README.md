@@ -19,7 +19,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `time-series-forecast`: monthly smoothing, seasonal decomposition and ETS holdout evaluation with prediction intervals (`scripts/ets_holdout.py`).
   - `cohort-retention`: New vs Returning counts and acquisition cohort retention matrices (`scripts/cohort_table.py`).
   - `pareto-rfm`: Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/pareto_rfm.py`).
-  - `sql-excel`: choose between local DuckDB SQL MCP, Excel workbook MCP and pandas notebooks.
+  - `excel`: choose between PanCode's `data` tool, DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
 - **4 PanCode agents** (`native/agents/`):
   - `data-analyst`: plans and executes reproducible analyses under `prompt -> code -> result -> check -> interpret`.
   - `dashboard-builder`: builds interactive Plotly charts and Streamlit dashboards, verifying every KPI headlessly through `AppTest` before shipping.
