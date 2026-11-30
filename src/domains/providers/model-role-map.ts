@@ -474,11 +474,13 @@ export function listTierModels(
 ): ReadonlyArray<SubscriptionModelEntry> {
 	const spec = tierSpecFor(vendor, tier);
 	if (!spec) return [];
-	return spec.models.filter((entry) => {
-		if (entry.access === "included") return true;
-		if (entry.access === "usage-credits") return options.includeUsageCreditModels === true;
-		return options.includeAdminOptInModels === true;
-	});
+	return spec.models.filter(
+		(entry) =>
+			entry.access === "included" ||
+			(entry.access === "usage-credits"
+				? options.includeUsageCreditModels === true
+				: options.includeAdminOptInModels === true),
+	);
 }
 
 const RUNTIME_TO_VENDOR: Readonly<Record<string, SubscriptionVendor>> = {
@@ -643,24 +645,19 @@ interface PreparedConnection {
 	readonly inventorySource: "cli-reported" | "tier-index" | "none";
 }
 
-function isChatEligible(input: SubscriptionConnectionInput): boolean {
-	if (SUBSCRIPTION_MODEL_INDEX[input.vendor].eligibility === "acp-peer-only") return false;
-	if (input.chatEligible !== undefined) return input.chatEligible;
-	if (input.runtimeId === undefined) return true;
-	const meta = findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase());
-	return meta === null || meta.kind === "http";
-}
-
 function prepareConnection(input: SubscriptionConnectionInput): PreparedConnection {
-	const chatEligible = isChatEligible(input);
+	const meta =
+		input.runtimeId !== undefined ? findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase()) : null;
+	const chatEligible =
+		SUBSCRIPTION_MODEL_INDEX[input.vendor].eligibility !== "acp-peer-only" &&
+		(input.chatEligible ?? (meta === null || meta.kind === "http"));
 	if (input.reportedModels !== undefined) {
 		const seen = new Set<string>();
 		const models: ClassifiedModel[] = [];
 		for (const rawId of input.reportedModels) {
 			const classified = classifyModelId(rawId, input.vendor);
-			if (!classified) continue;
-			const key = classified.id.toLowerCase();
-			if (seen.has(key)) continue;
+			const key = classified?.id.toLowerCase();
+			if (!classified || !key || seen.has(key)) continue;
 			seen.add(key);
 			models.push(classified);
 		}
@@ -823,17 +820,17 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 		.map(prepareConnection);
 
 	const roles = {} as Record<PanCodeRoleId, RoleAssignment>;
+	const workerOnlyLabel = `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only`;
 	for (const role of PANCODE_ROLE_DEFINITIONS) {
 		const runtimeBlocked = role.requiresChatRuntime && !primary.chatEligible;
 		const match = runtimeBlocked ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
 		if (match) {
-			const assigned = toRoute(primary, match, preferredFamily);
 			const exact = match.fallbackStep === 0;
 			roles[role.id] = {
 				role: role.id,
 				desiredClass: role.desiredClass,
 				resolution: exact ? "exact" : "same-family-fallback",
-				assigned,
+				assigned: toRoute(primary, match, preferredFamily),
 				reason: exact
 					? `Matched ${preferredFamily} ${role.desiredClass} model ${match.model.id} on ${primary.input.connectionId}.`
 					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} ${role.desiredClass} model; fell back to same-family ${match.assignedClass} model ${match.model.id}.`,
@@ -844,7 +841,7 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 		const proposal = pickCrossSubscriptionProposal(role, preferredFamily, others);
 		if (proposal) {
 			const why = runtimeBlocked
-				? `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only and cannot serve ${role.label.toLowerCase()}.`
+				? `${workerOnlyLabel} and cannot serve ${role.label.toLowerCase()}.`
 				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()}.`;
 			roles[role.id] = {
 				role: role.id,
@@ -859,7 +856,7 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 
 		const sameSeatAlternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
 		const reason = runtimeBlocked
-			? `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only and no chat-eligible connected subscription was supplied.`
+			? `${workerOnlyLabel} and no chat-eligible connected subscription was supplied.`
 			: primary.inventorySource === "none"
 				? `No subscription tier or CLI-reported model list was supplied for ${primary.input.connectionId}.`
 				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()} and no other connected subscription can cover it.`;
@@ -1089,19 +1086,10 @@ export function buildRoleMapSettingsDiff(
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		const assignment = plan.roles[roleDef.id];
 		if (assignment.assigned !== null) {
-			activeRoutes[roleDef.id] = {
-				connectionId: assignment.assigned.connectionId,
-				modelId: assignment.assigned.modelId,
-			};
+			activeRoutes[roleDef.id] = assignment.assigned;
 		} else if (assignment.resolution === "cross-subscription-proposal") {
-			if (accepted.has(assignment.role)) {
-				activeRoutes[roleDef.id] = {
-					connectionId: assignment.proposal.connectionId,
-					modelId: assignment.proposal.modelId,
-				};
-			} else {
-				pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
-			}
+			if (accepted.has(assignment.role)) activeRoutes[roleDef.id] = assignment.proposal;
+			else pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
 		} else if (assignment.resolution === "unassigned") {
 			unassigned.push({ role: roleDef.id, reason: assignment.reason });
 		}
@@ -1112,10 +1100,7 @@ export function buildRoleMapSettingsDiff(
 	const proposals: CrossSubscriptionDiffProposal[] = pendingProposals.map(({ role, proposal }) => ({
 		role,
 		proposal,
-		changes: buildChangesForRoutes(
-			{ [role]: { connectionId: proposal.connectionId, modelId: proposal.modelId } },
-			afterActive,
-		).changes,
+		changes: buildChangesForRoutes({ [role]: proposal }, afterActive).changes,
 	}));
 	return { changes, proposals, unassigned, patch };
 }
