@@ -441,65 +441,61 @@ export async function runCopilotStep(
 	prepare: typeof prepareCopilotSdk = prepareCopilotSdk,
 ): Promise<StepOutcome> {
 	let aborted: "back" | "quit" | null = null;
-	const ask = async (question: string, yes = false): Promise<boolean> => {
-		const result = await wizard.select<boolean>({
-			heading: ["", question],
-			choices: [
-				{ value: true, label: "Yes" },
-				{ value: false, label: "No" },
-			],
-			initialIndex: yes ? 0 : 1,
+	const choose = async <T>(
+		heading: string[],
+		choices: Array<{ value: T; label: string; hint?: string }>,
+		initialIndex: number,
+	): Promise<T | null> => {
+		const result = await wizard.select<T>({
+			heading,
+			choices,
+			initialIndex,
 			railPrefix: wizard.rail,
 			backLabel: "back",
 			clearOnExit: true,
 			input: wizard.input,
 			output: wizard.output,
 		});
-		if (result.kind === "quit") {
-			aborted = "quit";
-			return false;
-		}
-		if (result.kind === "back") {
-			aborted = "back";
-			return false;
+		if (result.kind !== "selected") {
+			aborted = result.kind;
+			return null;
 		}
 		return result.value;
 	};
+	const ask = async (question: string, yes = false): Promise<boolean> =>
+		(await choose(
+			["", question],
+			[
+				{ value: true, label: "Yes" },
+				{ value: false, label: "No" },
+			],
+			yes ? 0 : 1,
+		)) === true;
 	const print = (text: string) => wizard.output.write(`${text}\n`);
 	let retryMessage: string | null = null;
 	const hostedSignIn = async (): Promise<boolean> => {
-		const copilot = findExecutableOnPath("copilot");
-		const gh = copilot ? null : findExecutableOnPath("gh");
-		const command = copilot ? "copilot login" : gh ? "gh auth login" : "copilot login (or gh auth login)";
+		const command = findExecutableOnPath("copilot")
+			? "copilot login"
+			: findExecutableOnPath("gh")
+				? "gh auth login"
+				: "copilot login (or gh auth login)";
 		// Avoid the "Sign in to " prefix, which the GUI wizard routes to its OAuth Connect-now/Later step.
-		const result = await wizard.select<"check" | "back">({
-			heading: [
+		const picked = await choose<"check" | "back">(
+			[
 				"",
 				chalk.bold("GitHub Copilot sign-in"),
 				...(retryMessage ? [retryMessage] : []),
 				`Run \`${command}\` in a terminal, then choose Check again.`,
 				"PanCode uses your official Copilot or GitHub CLI login and stores no Copilot token.",
 			],
-			choices: [
+			[
 				{ value: "check", label: "Check again", hint: `after running \`${command}\` in a terminal` },
 				{ value: "back", label: "Choose a different provider" },
 			],
-			initialIndex: 0,
-			railPrefix: wizard.rail,
-			backLabel: "back",
-			clearOnExit: true,
-			input: wizard.input,
-			output: wizard.output,
-		});
-		if (result.kind === "quit") {
-			aborted = "quit";
-			return false;
-		}
-		if (result.kind === "back" || result.value === "back") {
-			aborted = "back";
-			return false;
-		}
-		return true;
+			0,
+		);
+		if (picked === "back") aborted = "back";
+		return picked === "check";
 	};
 	for (;;) {
 		aborted = null;
@@ -509,13 +505,7 @@ export async function runCopilotStep(
 			// A terminal runs the official sign-in in place; a hosted wizard (the GUI) guides the operator
 			// through signing in from a terminal and re-checks without cancelling setup.
 			...(wizard.host
-				? {
-						signIn: async () => {
-							const retry = await hostedSignIn();
-							hostedRetried = retry;
-							return retry;
-						},
-					}
+				? { signIn: async () => (hostedRetried = await hostedSignIn()) }
 				: wizard.input.isTTY
 					? { signIn: () => offerCopilotSignIn({ confirm: (q) => ask(q, true), print }) }
 					: {}),
