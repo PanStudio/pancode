@@ -503,10 +503,20 @@ describe("contracts/uninstall-lifecycle", () => {
 			chmodSync(target, 0o640);
 			const rc = join(temp.root, ".bashrc");
 			symlinkSync(target, rc);
+			// A symlinked ZDOTDIR pointing at HOME aliases ~/.zshrc and must be edited once.
+			const zdotAlias = join(temp.root, "zdot-alias");
+			symlinkSync(temp.root, zdotAlias);
+			temp.env.ZDOTDIR = zdotAlias;
+			writeFileSync(
+				join(temp.root, ".zshrc"),
+				`keep\n\n# added by pancode install.sh\nexport PATH="${temp.binDir}:$PATH"\n`,
+			);
 
 			const real = await runInHome(temp, () => runUninstallCommand(["--yes"]));
 			strictEqual(real.code, 0, real.stdout);
 			match(real.stdout, /Removed the PATH block from ~\/\.bashrc/u);
+			ok(!real.stdout.includes("changed since the listing"), real.stdout);
+			strictEqual(readFileSync(join(temp.root, ".zshrc"), "utf8"), "keep\n");
 			ok(lstatSync(rc).isSymbolicLink(), "the link stays a link");
 			deepStrictEqual(readFileSync(target), Buffer.concat([Buffer.from("# caf"), Buffer.from([0xe9, 0xff, 0x0d, 0x0a])]));
 			strictEqual(statSync(target).mode & 0o777, 0o640);

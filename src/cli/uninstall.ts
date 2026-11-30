@@ -519,9 +519,13 @@ function detectShellRcEdits(binDir: string): Array<{ file: string; lines: number
 	];
 	const binDirs = candidateBinDirs(binDir);
 	const results: Array<{ file: string; lines: number[]; block: boolean }> = [];
+	const seen = new Set<string>();
 	for (const file of new Set(candidates)) {
 		try {
-			const content = readFileSync(file, "utf8");
+			const real = realpathSync(file);
+			if (seen.has(real)) continue;
+			seen.add(real);
+			const content = readFileSync(real, "utf8");
 			const text = content.split("\n");
 			const block = markedPathBlock(text, binDirs);
 			const lines = text.flatMap((line, index) => {
@@ -1186,7 +1190,7 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 				stayed.add(`PATH block|${file}`);
 				kept.push(`PATH block: ${shortenPath(file)} (${sharedBinReason(linkPath)})`);
 			}
-		else if (removePathBlocks && keptToRerun.length === 0)
+		else if (removePathBlocks && keptToRerun.length === 0 && failures.length === 0)
 			for (const { file, block } of shellEdits) {
 				if (!block) continue;
 				try {
