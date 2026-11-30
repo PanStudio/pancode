@@ -35,7 +35,7 @@ Load the relevant bound skills with `context(scope="skills", name=<skill>)` (`ch
    - **Chart type and grain:** matches the question and entity level (order-level histogram, complete time periods for line charts).
    - **Axes, scale, and baseline:** bar charts start at zero (for PNGs, quote the lowest printed value-axis tick label from the image; for Plotly, check `rangemode` and axis range); no dual axes or 3D distortion; consistent bin widths and time spacing.
    - **Ordering, labels, and units:** categories sorted by value unless naturally ordered; clear titles, axis labels, and hover text with explicit units; readable legend and no overlapping text.
-   - **Value reconciliation:** confirm at least two plotted extremes (or all rendered KPI metrics) agree with the backing table, recomputing them from the raw file with `data(op="stats")` using the app's filters as `where`, `group_by` and `aggregates` (`sum:col`, `count_distinct:col`).
+   - **Value reconciliation:** confirm at least two plotted extremes (or all rendered KPI metrics) agree with the backing table, recomputing them from the raw file with `data(op="stats")` (checking `complete: true` and `distinctEstimated`, passing `table` for xlsx sheets and `date_format` when dates are ambiguous; never taking counts from early-stopping `op="select"`) using the app's filters as `where`, `group_by` and `aggregates` (`count`, `sum:col`, `sum:A*B`, `count_distinct:col`).
 
 Do not edit files, create artifacts or run shell commands.
 A check you could not verify gets `passed: false` with evidence starting with `unverified:`.

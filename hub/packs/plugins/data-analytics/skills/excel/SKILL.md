@@ -26,7 +26,7 @@ Use when reading or writing `.xlsx` workbooks, translating spreadsheet formulas 
 
 | Task | Best tool | Why |
 |---|---|---|
-| Profile, filter-count or total a sheet or table (`SUMIFS`/`COUNTIFS` style) on xlsx, CSV, TSV, Parquet or SQLite | **PanCode `data` tool** (`stats` with `where`, `group_by`, `aggregates`; `table` names the sheet) | Built-in, read-only, exact, no Python; xlsx date cells become ISO dates; pass `date_format` for ambiguous day/month text. The Parquet reader downloads from npm once. |
+| Profile, filter-count or total a sheet or table (`SUMIFS`/`COUNTIFS` style) on xlsx, CSV, TSV or Parquet (or query SQLite with `op="select"` + `sql`) | **PanCode `data` tool** (`op="inspect"` to list sheets/tables; `op="stats"` with `where`, `group_by`, `aggregates`; `table` names the sheet) | Built-in, read-only, exact when `complete: true`, no Python; xlsx date cells become ISO dates, styled empty rows/error cells/NA markers count as missing, leading-zero and exponent-looking IDs stay text, Parquet decimals stay exact, nulls sort last, `starts_with`/`contains` test original cell text, date filters refuse until `date_format` is given. Use `op="select"` with `where` for sample rows only (`rowsMatched: null` when stopped early). The Parquet reader downloads from npm once. |
 | Ad-hoc SQL join, filter, `GROUP BY` or window function over local CSV or Parquet | **`duckdb` MCP** (`execute_query`) | One query over `read_csv_auto('data/file.csv')` or `read_parquet(...)` without writing a script; double-quote column names with spaces. |
 | Inspect `.xlsx` structure/formulas (`describe_workbook`, `read_range`, `trace_formula`) or deliver a formatted `.xlsx` with live formulas, charts or PivotTables | **`excel` MCP** (`create_workbook`, `import_csv`, `write_range`, `create_pivot_table`) | Preserves Excel formulas, merged cells, formatting and PivotTables; `pd.read_excel` reads cached values only and drops formatting. |
 | Reproducible cleaning, transformations, charts, statistical models, ML, or bulk `.xlsx` processing | **pandas (`uv run python`)** with `openpyxl` | Versioned and re-runnable offline via `uv run`; also the fallback if `uvx` cannot reach PyPI on first MCP launch. |
@@ -63,7 +63,7 @@ State the tool choice before running. When `duckdb` or `excel` MCP tools are not
 
 ## 4. Read and write real `.xlsx` files
 
-Inspect sheets before reading (`pd.ExcelFile(path).sheet_names` or `excel` MCP `describe_workbook`), pass explicit `sheet_name`, `header` and string `dtype` for codes/IDs, and remember `pd.read_excel` reads cached formula values only:
+Inspect sheets first with `data(op="inspect", path=...)` (lists `sheets`, headers and column types without Python; use `excel` MCP `describe_workbook` when you need formulas or merged cells), pass explicit `sheet_name`, `header` and string `dtype` for codes/IDs, and remember `pd.read_excel` reads cached formula values only:
 
 ```python
 df = pd.read_excel(

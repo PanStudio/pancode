@@ -17,7 +17,7 @@ triggers:
 
 # Build and verify a Streamlit analytics dashboard
 
-Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
+Profile raw inputs and check baseline/filtered KPIs with PanCode's built-in `data` tool first (`op="inspect"` for `.xlsx` sheets; `op="stats"` with `where`, `group_by` and `aggregates` such as `sum:Quantity*UnitPrice` and `count_distinct:InvoiceNo`, checking `complete: true` and `distinctEstimated`, passing `date_format` if dates are ambiguous; never take counts from early-stopping `op="select"`). Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
 
 ## 1. Project structure, theming and branding
 
@@ -79,7 +79,7 @@ uv run python <base_dir>/scripts/verify_app.py app.py \
 uv run python <base_dir>/scripts/verify_app.py app.py --spec out/dashboard_checks.json
 ```
 
-Compute expected numbers independently from the raw file (never by importing app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
+Compute expected numbers independently from the raw file (via `data(op="stats")` when `complete: true` and filters map to `where`, or a standalone pandas snippet — never importing app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
 
 ## 4. Run the app for the user
 

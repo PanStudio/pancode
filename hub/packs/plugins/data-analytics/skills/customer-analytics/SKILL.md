@@ -25,7 +25,7 @@ applies to both workflows; section 2 builds cohort retention, section 3 Pareto c
 
 ## 1. Confirm customer grain first
 
-- **Columns:** profile the file with PanCode's built-in `data` tool (`op="stats"`: types, nulls such as rows without a customer ID) and name the customer ID (never a display name alone when names collide), order ID, date, sales and profit columns. Pass `--customer-col`, `--order-col`, `--date-col`, `--sales-col` and `--profit-col` when they differ from defaults.
+- **Columns:** profile the file with PanCode's built-in `data` tool first (`op="stats"` for types, exact null customer-ID counts via `where={"CustomerID": {"is_null": true}}` and `aggregates=["count"]`, distinct customers/orders checking `complete: true` and `distinctEstimated`, and earliest/latest dates passing `date_format` if ambiguous; never take counts from early-stopping `op="select"`) and name the customer ID (never a display name alone when names collide), order ID, date, sales and profit columns. Pass `--customer-col`, `--order-col`, `--date-col`, `--sales-col` and `--profit-col` when they differ from defaults.
 - **Prepared copy when needed:** if rows lack a customer ID or sales/profit must be derived, write a prepared copy under `out/` (count dropped null-ID rows, compute revenue as quantity times unit price, state the cancellation rule) and report what changed. Never edit `data/`; write all outputs under `out/`.
 - **Distinct counts and first purchase:** count active customers with `COUNTD(Customer ID)` (`nunique()`) and Frequency as distinct orders (`COUNTD(Order ID)`), never lines. First purchase is fixed per customer: Tableau `{FIXED [Customer ID] : MIN([Order Date])}` -> `df.groupby("Customer ID")["Order Date"].transform("min")`.
 

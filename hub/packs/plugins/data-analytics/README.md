@@ -4,6 +4,7 @@ General-purpose tabular data analytics pack for PanCode.
 
 ## What this pack includes
 
+- **Data tool first**: every skill and agent takes its first look with PanCode's built-in `data` tool (`op="inspect"` for schema and `.xlsx` sheet names; `op="stats"` on CSV, TSV, xlsx and Parquet for column profiles, exact `where` counts, and reconciled `group_by` totals when `complete: true`; `op="select"` with `where` for sample rows, or with `sql` on SQLite) before moving to pandas, Plotly and Streamlit.
 - **9 skills** (`skills/`):
   - `analysis-project`: start a new analysis project by copying a pinned uv project (`assets/`: `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, `data/README.md`) into a folder the user names, syncing it only with the user's go, check read-only that a workspace is ready (`scripts/check_workspace.py`: uv, pinned Python, `.venv` against `uv.lock`, Jupyter, `uvx`, pypi.org, with fixes per platform), and structure its decision-oriented, top-to-bottom re-runnable notebook with a prompt appendix.
   - `grain-check`: establish what one row represents and apply a decide, state, count pass on messy transactional rows before counting, summing, averaging or joining (`scripts/grain_report.py`).
