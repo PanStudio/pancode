@@ -99,7 +99,12 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 	return withStateFileLock(
 		target,
 		async () => {
-			const existing = resolveInPrefix(target);
+			let existing: BrowserComponent | null = null;
+			try {
+				existing = resolveInPrefix(target);
+			} catch {
+				// A broken install in this user's own component prefix is replaced from clean staging below.
+			}
 			if (existing) return existing;
 			const installation = inspectInstallation();
 			const node = installation.installer?.node ?? process.execPath;
@@ -155,6 +160,7 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 						);
 				}
 				if (!resolveInPrefix(staging)) throw new Error("browser provisioning completed without a usable browser.");
+				rmSync(target, { recursive: true, force: true });
 				renameSync(staging, target);
 				const installed = resolveInPrefix(target);
 				if (!installed) throw new Error("browser provisioning could not resolve the installed component.");
