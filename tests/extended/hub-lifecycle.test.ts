@@ -917,7 +917,7 @@ describe("The hub lifecycle plans", () => {
 		deepStrictEqual(unattended.egress?.notApplied, [
 			{ preset: "pypi", origins: ["pypi.org:443", "files.pythonhosted.org:443"] },
 		]);
-		match(unattended.egress?.message ?? "", /pypi\.org:443/u);
+		match(unattended.egress?.message ?? "", /pypi\.org:443.*pancode hub enable plugin:analytics-egress/u);
 		deepStrictEqual(readSettings().safety.egress.main.presets, []);
 		equal(readPluginInstallRecord("analytics-egress", { cwd: root, scope: "user" })?.egressPresetsAdded, undefined);
 
@@ -955,8 +955,7 @@ describe("The hub lifecycle plans", () => {
 			clearPluginSnapshots();
 		}
 
-		// Disabling and re-enabling with approval grants the missing preset to safety.egress.main.presets only.
-		applyHubAction(planHubAction({ operation: "disable", ref: "plugin:analytics-egress", scope: "user", cwd: root }));
+		// Enabling an already-enabled unattended/GUI-installed pack with approval grants its missing preset without touching workers.
 		const enablePlan = planHubAction({
 			operation: "enable",
 			ref: "plugin:analytics-egress",

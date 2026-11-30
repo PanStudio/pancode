@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { EgressOrigin } from "../../core/sandbox/egress/policy.js";
+import type { EgressOrigin, EgressPresetPacks } from "../../core/sandbox/egress/policy.js";
 import {
 	egressGrants,
 	egressPresetForOrigin,
@@ -88,7 +88,12 @@ export function createShellEgress(
 		return state;
 	};
 
-	const park = (origin: EgressOrigin, key: string, options: ToolInvokeOptions | undefined): Promise<boolean> => {
+	const park = (
+		origin: EgressOrigin,
+		key: string,
+		options: ToolInvokeOptions | undefined,
+		presetPacks?: EgressPresetPacks,
+	): Promise<boolean> => {
 		const url =
 			origin.port === 443
 				? `https://${origin.host}/`
@@ -97,10 +102,12 @@ export function createShellEgress(
 					: `tcp://${origin.host}:${origin.port}`;
 		const call: ClassifierCall = Object.freeze({ tool: ToolNames.WebRead, args: Object.freeze({ url }) });
 		const preset = egressPresetForOrigin(origin);
+		const packs = preset !== null ? presetPacks?.[preset] : undefined;
+		const how = "Settings -> Safety -> Sandbox, pancode configure --settings, or user settings.yaml";
 		const grantNote =
 			preset !== null
-				? `safety.egress.main.presets (${preset}) or safety.egress.main.allow grants it for good.`
-				: "safety.egress.main.allow grants it for good.";
+				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants it for good (${how}).`
+				: `safety.egress.main.allow grants it for good (${how}).`;
 		const detail = `Allow your session's sandboxed commands to connect to ${key}? Approving lasts until this session ends; ${grantNote}`;
 		const admission = evaluateAdmission({
 			principal: "main",
@@ -161,6 +168,7 @@ export function createShellEgress(
 	const requestApproval = async (
 		origin: EgressOrigin,
 		options: ToolInvokeOptions | undefined,
+		presetPacks?: EgressPresetPacks,
 	): Promise<boolean | "session" | "unasked"> => {
 		const key = originKey(origin);
 		const state = session(options);
@@ -177,7 +185,7 @@ export function createShellEgress(
 		const askKey = `${sessionKey(options)}\u0000${key}`;
 		const pending = asks.get(askKey);
 		if (pending !== undefined) return await pending;
-		const asked = withRegistryScope(options, () => park(origin, key, options)).then((allowed) => {
+		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks)).then((allowed) => {
 			(allowed ? state.granted : state.denied).add(key);
 			return allowed;
 		});
@@ -206,9 +214,9 @@ export function createShellEgress(
 				...policy,
 				egress: {
 					grants: egressGrants(settings.main.allow, settings.main.presets, session(options).granted),
-					ask: (origin) => requestApproval(origin, options),
+					ask: (origin) => requestApproval(origin, options, presetPacks),
 					denyHint:
-						"the operator can allow it when asked, or grant it for good in safety.egress.main.allow or safety.egress.main.presets",
+						"the operator can allow it when asked, or add it to safety.egress.main.presets or safety.egress.main.allow in Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml",
 					...(presetPacks !== undefined ? { presetPacks } : {}),
 					...(settings.upstreamProxy !== null ? { upstreamProxy: settings.upstreamProxy } : {}),
 				},

@@ -290,14 +290,18 @@ function applyGrantEgress(
 	const eligibleEntries = presetEntries(requested.filter((preset) => plannedMissing.has(preset)));
 	if (eligibleEntries.length === 0) return undefined;
 
+	const grantHow = "Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml";
 	if (approval === "unattended") {
-		const verb = plan.request.operation === "enable" ? "enabled" : "installed";
+		const verb =
+			plan.request.operation === "enable" ? "enabled" : plan.request.operation === "update" ? "updated" : "installed";
+		const enableHint =
+			egressPlan.packs.length === 1 ? `, or interactively with pancode hub enable ${egressPlan.packs[0]}` : "";
 		return {
 			status: "unattended",
 			changed: [],
 			notApplied: eligibleEntries,
 			kept: egressPlan.kept,
-			message: `Pack ${verb}, but egress presets were not granted without an attended operator: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets in user settings.`,
+			message: `Pack ${verb}, but egress presets were not granted without an attended operator: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${grantHow}${enableHint}.`,
 		};
 	}
 
@@ -307,7 +311,7 @@ function applyGrantEgress(
 			changed: [],
 			notApplied: eligibleEntries,
 			kept: egressPlan.kept,
-			message: `Egress presets were not granted: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets in user settings if needed.`,
+			message: `Egress presets were not granted: ${formatEgressPresetList(eligibleEntries)}. Add them to safety.egress.main.presets via ${grantHow} if needed.`,
 		};
 	}
 
@@ -517,7 +521,7 @@ export function applyHubEgress(
 			changed: [],
 			notApplied: egressPlan.presets,
 			kept: [],
-			message: `Project-scope packs never modify user settings; egress presets were not granted: ${formatEgressPresetList(egressPlan.presets)}. Add them to safety.egress.main.presets in user settings if needed.`,
+			message: `Project-scope packs never modify user settings; egress presets were not granted: ${formatEgressPresetList(egressPlan.presets)}. Add them to safety.egress.main.presets via Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml if needed.`,
 		};
 	}
 

@@ -1648,11 +1648,11 @@ test("an attended contained shell asks once per origin outside its egress grants
 	deepStrictEqual([gaveUp, cards.length - before, registry.parkedCount()], ["gave up", 1, 1]);
 	if (card !== undefined) await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
 	deepStrictEqual(await reach("slow.example.org:443", "deny"), { asked: false, output: "granted" });
-	// An ungranted package index origin names its preset on the live ask card.
+	// An ungranted package index origin names its preset and a working grant path on the live ask card.
 	const beforePypi = cards.length;
 	deepStrictEqual(await reach("pypi.org:443", "deny"), { asked: "shell-egress", output: "refused" });
 	strictEqual(cards.length, beforePypi + 1);
-	match(cards.at(-1)?.detail ?? "", /safety\.egress\.main\.presets \(pypi\)/u);
+	match(cards.at(-1)?.detail ?? "", /safety\.egress\.main\.presets \(pypi\).*pancode configure --settings/u);
 	// An operator who is away is never asked; the origin is refused and named in the result.
 	attends = false;
 	deepStrictEqual(await reach("away.example.org:443", "approve"), { asked: false, output: "refused" });
