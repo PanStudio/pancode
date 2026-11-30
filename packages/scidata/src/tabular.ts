@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
+	CELL_TEXT_CHARS,
 	canonicalDecimal,
 	capText,
-	DataRefusalError,
 	type DataViewFlags,
+	DEFAULT_STATS_BYTES,
+	float32Text,
+	INSPECT_RESULT_BYTES,
+	jsonBytes,
 	MAX_NUMBER_LITERAL_CHARS,
+	MAX_STATS_BYTES,
 	numberLiteralPrecision,
-	refusal,
+	refuse,
+	SELECT_VALUE_BYTES,
 	SENTINEL_TOKENS,
+	STATS_DEADLINE_MS,
 } from "./shared.js";
 
 /**
@@ -79,9 +86,6 @@ export interface TabularSource {
 	scan(sink: TabularSink, limits: TabularLimits): Promise<TabularScanEnd>;
 }
 
-const TABULAR_DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
-const TABULAR_MAX_BYTES = 8 * 1024 * 1024 * 1024;
-const TABULAR_DEADLINE_MS = 60_000;
 /** Distinct values tracked exactly per column or group before the count becomes an estimate. */
 const DISTINCT_EXACT_CAP = 100_000;
 /** Distinct values tracked exactly across one call before it is refused. */
@@ -91,10 +95,6 @@ const DETECT_ROWS = 100_000;
 const TOP_VALUES = 5;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
-/** A profile stays under the observation cap with its envelope; row results stay under the select budget. */
-const PROFILE_BYTES = 28 * 1024;
-const ROWS_BYTES = 24 * 1024;
-const KEY_TEXT_CHARS = 256;
 const COLUMNS_NAMED = 50;
 const ISO_FORMAT = "ISO 8601";
 
@@ -102,10 +102,6 @@ const OPERATORS = ["eq", "ne", "in", "lt", "lte", "gt", "gte", "is_null", "start
 type Operator = (typeof OPERATORS)[number];
 const FUNCTIONS = ["count", "count_distinct", "sum", "mean", "min", "max"] as const;
 type AggregateFunction = (typeof FUNCTIONS)[number];
-
-function fail(reason: Parameters<typeof refusal>[0], message: string): never {
-	throw new DataRefusalError(refusal(reason, message));
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Cells
@@ -152,7 +148,7 @@ export function valueCell(value: unknown, float32 = false): Cell | null {
 	if (typeof value === "number") {
 		if (Number.isNaN(value)) return { kind: "sentinel", key: "NaN" };
 		if (!Number.isFinite(value)) return { kind: "sentinel", key: value > 0 ? "Infinity" : "-Infinity" };
-		const shown = float32 ? float32Number(value) : value;
+		const shown = float32 ? float32Text(value) : value;
 		return { kind: "number", key: Object.is(shown, -0) ? "0" : String(shown) };
 	}
 	if (typeof value === "bigint") return { kind: "number", key: value.toString() };
@@ -166,14 +162,6 @@ export function valueCell(value: unknown, float32 = false): Cell | null {
 	}
 	if (value instanceof Uint8Array) return { kind: "text", key: Buffer.from(value).toString("hex") };
 	return { kind: "text", key: JSON.stringify(value, (_, item) => (typeof item === "bigint" ? item.toString() : item)) };
-}
-
-function float32Number(value: number): number {
-	for (let digits = 1; digits <= 9; digits += 1) {
-		const candidate = Number(value.toPrecision(digits));
-		if (Math.fround(candidate) === value) return candidate;
-	}
-	return value;
 }
 
 /** An Excel serial day number as a date cell; serial 60 is Excel's 1900-02-29, which never existed. */
@@ -262,7 +250,7 @@ function compileDateFormat(format: string, where: string): DateParser {
 	pattern += format.slice(at).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 	const has = (token: string): boolean => order.some((item) => item === token || item === token + token);
 	if (!order.includes("Y") || !has("M") || !has("D")) {
-		fail(
+		refuse(
 			"invalid-argument",
 			`${where} "${format}" needs a year, a month and a day; tokens are ${DATE_FORMAT_TOKENS.join(" ")}, for example "D/M/YYYY H:mm"`,
 		);
@@ -503,7 +491,7 @@ class ValueCounts {
 			this.counts.set(cell.key, { cell, count: 1 });
 			this.budget.entries += 1;
 			if (this.budget.entries > DISTINCT_BUDGET) {
-				fail(
+				refuse(
 					"selection-too-large",
 					`distinct counts would track more than ${DISTINCT_BUDGET} values in one call; profile fewer columns, group by fewer columns, or narrow with where`,
 				);
@@ -552,11 +540,7 @@ function renderCell(cell: Cell | null): unknown {
 	if (cell === null) return null;
 	if (cell.kind === "number") return numberJson(cell.key);
 	if (cell.kind === "boolean") return cell.key === "true";
-	return capText(cell.key, KEY_TEXT_CHARS).text;
-}
-
-function jsonBytes(value: unknown): number {
-	return Buffer.byteLength(JSON.stringify(value), "utf8");
+	return capText(cell.key, CELL_TEXT_CHARS).text;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -579,7 +563,7 @@ interface Clause {
 function parseWhere(where: Record<string, unknown> | undefined): Array<{ column: string; conditions: Condition[] }> {
 	if (where === undefined) return [];
 	if (typeof where !== "object" || where === null || Array.isArray(where)) {
-		fail(
+		refuse(
 			"invalid-argument",
 			'where must be an object keyed by column, for example {"Country": "Greece", "Quantity": {"lt": 0}}',
 		);
@@ -588,19 +572,19 @@ function parseWhere(where: Record<string, unknown> | undefined): Array<{ column:
 		const conditions: Condition[] = [];
 		const add = (op: string, given: unknown): void => {
 			if (!(OPERATORS as ReadonlyArray<string>).includes(op)) {
-				fail("invalid-argument", `where.${column}: unknown operator "${op}"; operators are ${OPERATORS.join(", ")}`);
+				refuse("invalid-argument", `where.${column}: unknown operator "${op}"; operators are ${OPERATORS.join(", ")}`);
 			}
 			const label = `where.${column}.${op}`;
 			if (op === "in" && (!Array.isArray(given) || given.length === 0))
-				fail("invalid-argument", `${label} must be a non-empty array`);
-			if (op === "is_null" && typeof given !== "boolean") fail("invalid-argument", `${label} takes true or false`);
+				refuse("invalid-argument", `${label} must be a non-empty array`);
+			if (op === "is_null" && typeof given !== "boolean") refuse("invalid-argument", `${label} takes true or false`);
 			if ((op === "starts_with" || op === "contains") && typeof given !== "string")
-				fail("invalid-argument", `${label} takes a string`);
+				refuse("invalid-argument", `${label} takes a string`);
 			if (["lt", "lte", "gt", "gte"].includes(op) && typeof given !== "number" && typeof given !== "string") {
-				fail("invalid-argument", `${label} needs a number or a string (a date is an ISO 8601 string)`);
+				refuse("invalid-argument", `${label} needs a number or a string (a date is an ISO 8601 string)`);
 			}
 			if ((op === "eq" || op === "ne") && given !== null && typeof given === "object") {
-				fail("invalid-argument", `${label} takes one number, string or boolean`);
+				refuse("invalid-argument", `${label} takes one number, string or boolean`);
 			}
 			conditions.push({ op: op as Operator, given, cell: null });
 		};
@@ -609,7 +593,7 @@ function parseWhere(where: Record<string, unknown> | undefined): Array<{ column:
 		else if (typeof spec === "object") {
 			const entries = Object.entries(spec as Record<string, unknown>);
 			if (entries.length === 0)
-				fail("invalid-argument", `where.${column} names no operator; operators are ${OPERATORS.join(", ")}`);
+				refuse("invalid-argument", `where.${column} names no operator; operators are ${OPERATORS.join(", ")}`);
 			for (const [op, given] of entries) add(op, given);
 		} else add("eq", spec);
 		return { column, conditions };
@@ -628,18 +612,18 @@ interface Aggregate {
 
 function parseAggregates(specs: ReadonlyArray<string> | undefined): Array<Omit<Aggregate, "slot" | "timesSlot">> {
 	return (specs ?? []).map((spec, index) => {
-		if (typeof spec !== "string") fail("invalid-argument", `aggregates[${index}] must be a string such as "sum:Sales"`);
+		if (typeof spec !== "string") refuse("invalid-argument", `aggregates[${index}] must be a string such as "sum:Sales"`);
 		const at = spec.indexOf(":");
 		const fn = (at < 0 ? spec : spec.slice(0, at)).trim();
 		const column = at < 0 ? undefined : spec.slice(at + 1);
 		if (!(FUNCTIONS as ReadonlyArray<string>).includes(fn)) {
-			fail(
+			refuse(
 				"invalid-argument",
 				`aggregates[${index}] "${spec}": unknown function "${fn}"; functions are ${FUNCTIONS.join(", ")}`,
 			);
 		}
 		if (fn !== "count" && (column === undefined || column.length === 0))
-			fail("invalid-argument", `${fn} needs a column ("${fn}:Sales")`);
+			refuse("invalid-argument", `${fn} needs a column ("${fn}:Sales")`);
 		return { name: spec, fn: fn as AggregateFunction, ...(column !== undefined && column.length > 0 ? { column } : {}) };
 	});
 }
@@ -677,7 +661,7 @@ class Plan {
 	index(column: string | number): number {
 		if (typeof column === "number") {
 			if (Number.isInteger(column) && column >= 0 && column < this.names.length) return column;
-			fail("unknown-column", `column index ${column} is out of range; the table has ${this.names.length} columns`);
+			refuse("unknown-column", `column index ${column} is out of range; the table has ${this.names.length} columns`);
 		}
 		const index = this.names.indexOf(column);
 		if (index >= 0) return index;
@@ -685,7 +669,7 @@ class Plan {
 			.slice(0, COLUMNS_NAMED)
 			.map((name) => JSON.stringify(name))
 			.join(", ");
-		fail(
+		refuse(
 			"unknown-column",
 			`unknown column "${column}"; columns are ${shown}${this.names.length > COLUMNS_NAMED ? `, and ${this.names.length - COLUMNS_NAMED} more` : ""}`,
 		);
@@ -783,7 +767,7 @@ class Plan {
 				} else if (condition.op !== "is_null" && condition.op !== "starts_with" && condition.op !== "contains") {
 					condition.cell = toCell(condition.given);
 					if (condition.cell?.kind === "boolean" && ["lt", "lte", "gt", "gte"].includes(condition.op)) {
-						fail("invalid-argument", `where.${clause.column}.${condition.op} cannot order booleans`);
+						refuse("invalid-argument", `where.${clause.column}.${condition.op} cannot order booleans`);
 					}
 					if (condition.cell?.kind === "date" && ["lt", "lte", "gt", "gte", "eq", "ne"].includes(condition.op)) {
 						this.refuseAmbiguous(index, `where.${clause.column} compares dates`);
@@ -796,7 +780,7 @@ class Plan {
 	refuseAmbiguous(index: number, what: string): void {
 		const ambiguous = this.ambiguous(index);
 		if (ambiguous === null) return;
-		fail(
+		refuse(
 			"invalid-argument",
 			`${what}, but ${JSON.stringify(this.names[index])} holds dates that read as ${ambiguous}; no value settles which field is the day. Pass date_format (tokens ${DATE_FORMAT_TOKENS.join(" ")}), for example {"${this.names[index]}": "${ambiguous.split(" or ")[0]}"}`,
 		);
@@ -859,8 +843,8 @@ interface PassOutcome {
 }
 
 function limitsFor(options: TabularQueryOptions): TabularLimits {
-	const maxBytes = Math.min(TABULAR_MAX_BYTES, Math.max(1, Math.floor(options.maxBytes ?? TABULAR_DEFAULT_MAX_BYTES)));
-	return { maxBytes, deadline: performance.now() + TABULAR_DEADLINE_MS };
+	const maxBytes = Math.min(MAX_STATS_BYTES, Math.max(1, Math.floor(options.maxBytes ?? DEFAULT_STATS_BYTES)));
+	return { maxBytes, deadline: performance.now() + STATS_DEADLINE_MS };
 }
 
 /**
@@ -947,8 +931,8 @@ function passFields(outcome: PassOutcome, maxBytes: number): Record<string, unkn
 					stoppedBy: end.stoppedBy,
 					partial:
 						end.stoppedBy === "byte-cap"
-							? `the pass stopped at the ${maxBytes}-byte cap after ${outcome.rowsScanned} rows; every figure covers only those rows. Raise max_bytes (up to ${TABULAR_MAX_BYTES})`
-							: `the pass stopped after ${TABULAR_DEADLINE_MS / 1000} s at ${outcome.rowsScanned} rows; every figure covers only those rows`,
+							? `the pass stopped at the ${maxBytes}-byte cap after ${outcome.rowsScanned} rows; every figure covers only those rows. Raise max_bytes (up to ${MAX_STATS_BYTES})`
+							: `the pass stopped after ${STATS_DEADLINE_MS / 1000} s at ${outcome.rowsScanned} rows; every figure covers only those rows`,
 				}
 			: {}),
 		bytesScanned: end.bytes,
@@ -1108,11 +1092,11 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 	let topValues = TOP_VALUES;
 	let columnCount = profiles.length;
 	let result = build(topValues, columnCount);
-	while (jsonBytes(result) > PROFILE_BYTES && topValues > 0) {
+	while (jsonBytes(result) > INSPECT_RESULT_BYTES && topValues > 0) {
 		topValues = topValues > 1 ? Math.floor(topValues / 2) : 0;
 		result = build(topValues, columnCount);
 	}
-	while (jsonBytes(result) > PROFILE_BYTES && columnCount > 1) {
+	while (jsonBytes(result) > INSPECT_RESULT_BYTES && columnCount > 1) {
 		columnCount = Math.max(1, Math.floor(columnCount * 0.75));
 		result = build(topValues, columnCount);
 	}
@@ -1260,7 +1244,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	const orderName = descending ? orderBy.slice(1) : orderBy;
 	const orderAt = names.indexOf(orderName);
 	if (groupBy.length > 0 && orderAt < 0) {
-		fail(
+		refuse(
 			"invalid-argument",
 			`order_by "${orderBy}" names neither a group_by column nor an aggregate; use one of ${names.map((name) => JSON.stringify(name)).join(", ")}, with a leading - for descending`,
 		);
@@ -1286,7 +1270,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 			let group = groups.get(id);
 			if (group === undefined) {
 				if (groups.size >= GROUP_CAP) {
-					fail(
+					refuse(
 						"selection-too-large",
 						`group_by produced more than ${GROUP_CAP} groups; group by fewer columns or narrow with where`,
 					);
@@ -1367,7 +1351,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	});
 	let shown = window.length;
 	let result = build(shown);
-	while (jsonBytes(result) > ROWS_BYTES && shown > 1) {
+	while (jsonBytes(result) > SELECT_VALUE_BYTES && shown > 1) {
 		shown = Math.max(1, Math.floor(shown / 2));
 		result = build(shown);
 	}
@@ -1381,7 +1365,7 @@ export async function tabularStats(
 ): Promise<Record<string, unknown>> {
 	if (options.groupBy?.length || options.aggregates?.length) return aggregate(source, options);
 	if (options.orderBy !== undefined)
-		fail("invalid-argument", "order_by orders group_by rows; pass group_by or aggregates with it");
+		refuse("invalid-argument", "order_by orders group_by rows; pass group_by or aggregates with it");
 	return profile(source, options);
 }
 
@@ -1442,7 +1426,7 @@ export async function tabularSelect(
 		};
 	};
 	let result = build();
-	while (jsonBytes(result) > ROWS_BYTES && shown > 1) {
+	while (jsonBytes(result) > SELECT_VALUE_BYTES && shown > 1) {
 		shown = Math.max(1, Math.floor(shown / 2));
 		result = build();
 	}

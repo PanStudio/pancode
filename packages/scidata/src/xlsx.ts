@@ -22,14 +22,16 @@ import { type CsvHeaderOption, headerLooksLikeNames } from "./csv.js";
 import {
 	type CellClass,
 	type ColumnType,
+	capText,
 	classifyCell,
 	type DataRefusal,
+	DataRefusalError,
 	type DataViewFlags,
 	emptyCellHistogram,
 	exactView,
 	inferColumnType,
-	refusal,
 	refusalFromError,
+	refuse,
 	resolveMaxRows,
 	sampledView,
 	statDataFile,
@@ -53,7 +55,6 @@ const PART_MAX_BYTES = 8 * 1024 * 1024;
 const DIRECTORY_MAX_BYTES = 16 * 1024 * 1024;
 /** Columns tracked per row, as the CSV reader caps its own. */
 const COLUMN_TRACK_CAP = 1_000;
-const SAMPLE_TEXT_CAP = 512;
 const DEFAULT_SAMPLE_ROWS = 10;
 const DEFAULT_MAX_ROWS = 100_000;
 
@@ -106,17 +107,8 @@ interface ZipMember {
 	localOffset: number;
 }
 
-class XlsxRefusal extends Error {
-	constructor(
-		message: string,
-		readonly reason: "unsupported-format" | "unknown-table" = "unsupported-format",
-	) {
-		super(message);
-	}
-}
-
 function fail(message: string): never {
-	throw new XlsxRefusal(message);
+	refuse("unsupported-format", message);
 }
 
 const EOCD_SIGNATURE = 0x06054b50;
@@ -255,8 +247,8 @@ async function* memberChunks(
 		const rest = decoder.end();
 		if (rest.length > 0) yield rest;
 	} catch (error) {
-		if (error instanceof XlsxRefusal) throw error;
-		throw new XlsxRefusal(`${name} does not inflate: ${error instanceof Error ? error.message : String(error)}`);
+		if (error instanceof DataRefusalError) throw error;
+		fail(`${name} does not inflate: ${error instanceof Error ? error.message : String(error)}`);
 	} finally {
 		inflate?.destroy();
 		raw.destroy();
@@ -456,8 +448,6 @@ async function breathe(signal: AbortSignal | undefined): Promise<void> {
 	signal?.throwIfAborted();
 }
 
-const cap = (text: string): string => (text.length <= SAMPLE_TEXT_CAP ? text : `${text.slice(0, SAMPLE_TEXT_CAP)}…`);
-
 /** Index just past the last closing tag of `name` (namespace prefix allowed), or -1. */
 function lastClose(buffer: string, name: string): number {
 	const tail = `${name}>`;
@@ -516,9 +506,9 @@ async function loadWorkbook(
 	if (sheets.length === 0) fail("the workbook holds no sheet");
 	const chosen = sheetName === undefined ? sheets[0] : sheets.find((sheet) => sheet.name === sheetName);
 	if (chosen === undefined) {
-		throw new XlsxRefusal(
-			`no sheet ${JSON.stringify(sheetName)}; sheets are ${sheets.map((sheet) => JSON.stringify(sheet.name)).join(", ")}`,
+		refuse(
 			"unknown-table",
+			`no sheet ${JSON.stringify(sheetName)}; sheets are ${sheets.map((sheet) => JSON.stringify(sheet.name)).join(", ")}`,
 		);
 	}
 	const properties = [...elements(workbook, "workbookPr")][0]?.attributes ?? "";
@@ -658,7 +648,7 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 			if (cell?.dateSerial) serials[column] = true;
 		}
 		if (sample.length < sampleRows)
-			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : cap(cell.text))));
+			sample.push(cells.slice(0, COLUMN_TRACK_CAP).map((cell) => (cell === undefined ? null : capText(cell.text).text)));
 		rowsScanned += 1;
 	};
 	outer: for await (const row of sheetRows(book, options.signal)) {
@@ -709,11 +699,6 @@ async function inspectWorkbook(path: string, options: XlsxInspectOptions): Promi
 	};
 }
 
-function xlsxRefusal(error: unknown, path: string, signal: AbortSignal | undefined): DataRefusal {
-	if (error instanceof XlsxRefusal) return refusal(error.reason, error.message, { path });
-	return refusalFromError(error, path, signal);
-}
-
 /** One sheet of an .xlsx workbook: header, sample rows, and each column's type and blanks, within bounds. */
 export async function inspectXlsx(
 	path: string,
@@ -722,7 +707,7 @@ export async function inspectXlsx(
 	try {
 		return await inspectWorkbook(path, options);
 	} catch (error) {
-		return xlsxRefusal(error, path, options.signal);
+		return refusalFromError(error, path, options.signal);
 	}
 }
 
@@ -808,17 +793,4 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 			return { bytes, stoppedBy, notes: [] };
 		},
 	};
-}
-
-/** Run a table pass over a workbook, turning its own refusals into typed ones. */
-export async function withXlsxRefusals<T>(
-	path: string,
-	signal: AbortSignal | undefined,
-	run: () => Promise<T>,
-): Promise<T | DataRefusal> {
-	try {
-		return await run();
-	} catch (error) {
-		return xlsxRefusal(error, path, signal);
-	}
 }

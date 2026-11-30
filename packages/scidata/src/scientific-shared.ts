@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import {
+	CELL_TEXT_CHARS,
 	cutView,
 	type DataRefusal,
-	DataRefusalError,
 	type DataViewFlags,
+	DEFAULT_STATS_BYTES,
 	exactView,
-	refusal,
+	float32Text,
+	INSPECT_RESULT_BYTES,
+	jsonBytes,
+	MAX_STATS_BYTES,
+	refuse,
+	SELECT_VALUE_BYTES,
+	STATS_DEADLINE_MS,
 	sampledView,
 } from "./shared.js";
 import type { TabularQueryOptions } from "./tabular.js";
@@ -55,17 +62,8 @@ export interface ScientificProgress {
 export const DEFAULT_SELECT_ELEMENTS = 200;
 /** Elements op=select may return at all; an explicit count above it is refused. */
 export const MAX_SELECT_ELEMENTS = 2000;
-/** Bytes of rendered values in one select result, inside the tool's 32 KiB observation cap. */
-export const SELECT_VALUE_BYTES = 24 * 1024;
-/** Bytes of one rendered inspect result before it degrades to a compact listing. */
-export const INSPECT_RESULT_BYTES = 28 * 1024;
-/** Raw bytes one stats pass reads by default, and the most it may be given. */
-export const DEFAULT_STATS_BYTES = 256 * 1024 * 1024;
-export const MAX_STATS_BYTES = 8 * 1024 * 1024 * 1024;
 /** Raw bytes per read inside a stats pass; the reader's heap never holds more than about this. */
 export const SLAB_BYTES = 8 * 1024 * 1024;
-/** A stats pass returns what it has after this long rather than run to the worker's hard timeout. */
-export const STATS_DEADLINE_MS = 60_000;
 /** Objects one inspect walk visits before it stops listing. */
 export const INSPECT_MAX_OBJECTS = 5000;
 /** Variables listed in one inspect result. */
@@ -73,7 +71,17 @@ export const INSPECT_MAX_VARIABLES = 200;
 export const ATTRIBUTE_LIMIT = 64;
 export const ATTRIBUTE_TEXT_CHARS = 256;
 export const ATTRIBUTE_ARRAY_ITEMS = 16;
-export const CELL_TEXT_CHARS = 256;
+
+export {
+	CELL_TEXT_CHARS,
+	DEFAULT_STATS_BYTES,
+	INSPECT_RESULT_BYTES,
+	jsonBytes,
+	MAX_STATS_BYTES,
+	refuse,
+	SELECT_VALUE_BYTES,
+	STATS_DEADLINE_MS,
+};
 
 /** CF attributes surfaced in each variable's `cf` block when present. */
 export const CF_ATTRIBUTES = [
@@ -92,20 +100,6 @@ export const CF_ATTRIBUTES = [
 ] as const;
 
 export { cutView, exactView, sampledView };
-
-export function refuse(reason: DataRefusal["reason"], message: string): never {
-	throw new DataRefusalError(refusal(reason, message));
-}
-
-/** The shortest decimal that reads back as the same float32, so 285.44345 never prints as 285.4434509277344. */
-function float32Text(value: number): number {
-	if (!Number.isFinite(value) || value === 0) return value;
-	for (let digits = 1; digits <= 9; digits += 1) {
-		const candidate = Number(value.toPrecision(digits));
-		if (Math.fround(candidate) === value) return candidate;
-	}
-	return value;
-}
 
 export type EncodedValue = number | string | boolean | null | { [key: string]: unknown } | EncodedValue[];
 
@@ -633,11 +627,6 @@ export function renderValues(
 	const values = count.length === 0 ? encoded[0] : nest(encoded, count);
 	const bytes = Buffer.byteLength(JSON.stringify(values));
 	return bytes <= SELECT_VALUE_BYTES ? { values, bytes } : null;
-}
-
-/** JSON size of a candidate result, for the inspect degradation ladder. */
-export function jsonBytes(value: unknown): number {
-	return Buffer.byteLength(JSON.stringify(value));
 }
 
 export function viewFor(complete: boolean, cut: boolean): DataViewFlags {

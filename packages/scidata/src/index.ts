@@ -50,7 +50,7 @@ import {
 	tabularSelect,
 	tabularStats,
 } from "./tabular.js";
-import { inspectXlsx, withXlsxRefusals, type XlsxInspectResult, xlsxTable } from "./xlsx.js";
+import { inspectXlsx, type XlsxInspectResult, xlsxTable } from "./xlsx.js";
 
 /**
  * Public entry points for structured-data inspection, selection, and
@@ -779,16 +779,14 @@ async function workbookPass(
 	size: number,
 	options: { table?: string; header?: CsvHeaderOption; signal?: AbortSignal | undefined },
 	run: (table: TabularSource) => Promise<Record<string, unknown>>,
-): Promise<TabularResult | DataRefusal> {
+): Promise<TabularResult> {
 	const table = xlsxTable(path, size, {
 		...(options.table !== undefined ? { sheet: options.table } : {}),
 		...(options.header !== undefined ? { header: options.header } : {}),
 		signal: options.signal,
 	});
-	return withXlsxRefusals(path, options.signal, async () => {
-		const result = tableResult("xlsx", path, size, await run(table));
-		return { ...result, sheet: table.sheet, view: { ...result.view, converted: table.converted } };
-	});
+	const result = tableResult("xlsx", path, size, await run(table));
+	return { ...result, sheet: table.sheet, view: { ...result.view, converted: table.converted } };
 }
 
 /** The four data operations, bound to one host's cache, asset resolver, SQLite reader and worker. */

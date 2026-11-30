@@ -117,6 +117,31 @@ export function refusal(
 	return { ok: false, reason, message, ...extra };
 }
 
+export function refuse(reason: DataRefusalReason, message: string): never {
+	throw new DataRefusalError(refusal(reason, message));
+}
+
+export const SELECT_VALUE_BYTES = 24 * 1024;
+export const INSPECT_RESULT_BYTES = 28 * 1024;
+export const DEFAULT_STATS_BYTES = 256 * 1024 * 1024;
+export const MAX_STATS_BYTES = 8 * 1024 * 1024 * 1024;
+export const STATS_DEADLINE_MS = 60_000;
+export const CELL_TEXT_CHARS = 256;
+
+export function jsonBytes(value: unknown): number {
+	return Buffer.byteLength(JSON.stringify(value), "utf8");
+}
+
+/** The shortest decimal that reads back as the same float32, so 285.44345 never prints as 285.4434509277344. */
+export function float32Text(value: number): number {
+	if (!Number.isFinite(value) || value === 0) return value;
+	for (let digits = 1; digits <= 9; digits += 1) {
+		const candidate = Number(value.toPrecision(digits));
+		if (Math.fround(candidate) === value) return candidate;
+	}
+	return value;
+}
+
 export function isDataRefusal(value: unknown): value is DataRefusal {
 	return (
 		typeof value === "object" &&
