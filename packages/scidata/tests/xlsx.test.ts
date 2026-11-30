@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { crc32, deflateRawSync } from "node:zlib";
 import { inspectXlsx } from "../src/index.js";
+import { tabularStats } from "../src/tabular.js";
+import { xlsxTable } from "../src/xlsx.js";
 
 /** A zip of the named members, deflated, with flags set on every member (bit 0 marks encryption). */
 function zip(members: Record<string, string>, flags = 0): Buffer {
@@ -65,7 +67,12 @@ const workbook = {
 <row r="2"><c r="A2" t="inlineStr"><is><t>CA-1</t></is></c><c r="B2" s="1"><v>45659</v></c><c r="C2" t="s"><v>5</v></c><c r="D2"><v>3.5</v></c><c r="E2" t="b"><v>1</v></c></row>
 <row r="4"><c r="A4" t="str"><v>CA-3</v></c><c r="B4" s="2"><v>45661</v></c><c r="C4" t="s"><v>6</v></c><c r="D4"><v>12</v></c><c r="E4" t="e"><v>#N/A</v></c></row>
 </sheetData></worksheet>`,
-	"xl/worksheets/sheet2.xml": '<worksheet><sheetData><row r="1"><c r="A1"><v>99</v></c></row></sheetData></worksheet>',
+	"xl/worksheets/sheet2.xml": `<worksheet><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>When</t></is></c><c r="B1" t="inlineStr"><is><t>Units</t></is></c></row>
+<row r="2"><c r="A2" s="2"><v>45659.5</v></c><c r="B2"><v>3</v></c></row>
+<row r="3"><c r="A3" s="2"><v>61</v></c><c r="B3"><v>4</v></c></row>
+<row r="4"><c r="A4" s="2"><v>60</v></c><c r="B4"><v>5</v></c></row>
+</sheetData></worksheet>`,
 };
 
 it("an xlsx workbook reads its first sheet with types, blanks and dates kept as serials, and refuses what it cannot read", async (t) => {
@@ -104,4 +111,27 @@ it("an xlsx workbook reads its first sheet with types, blanks and dates kept as 
 	writeFileSync(join(dir, "plain.xlsx"), "Order ID,Day\n");
 	const plain = await inspectXlsx(join(dir, "plain.xlsx"));
 	strictEqual(plain.ok === false && plain.reason, "unsupported-format");
+});
+
+it("stats on a named sheet reads date serials as ISO dates, keeping Excel's nonexistent 1900-02-29 as text", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "xlsx-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const path = join(dir, "orders.xlsx");
+	const bytes = zip(workbook);
+	writeFileSync(path, bytes);
+	const table = xlsxTable(path, bytes.length, { sheet: "Returns" });
+	const profile = await tabularStats(table, {});
+	const [when, units] = profile.columns as Array<Record<string, unknown>>;
+	deepStrictEqual([when?.name, when?.type, when?.kinds], ["When", "mixed", { date: 2, text: 1 }]);
+	deepStrictEqual([when?.earliest, when?.latest], ["1900-03-01", "2025-01-02 12:00:00"]);
+	deepStrictEqual(profile.dateFormats, { When: ["Excel serial (1900)"] });
+	strictEqual(units?.sum, 12);
+	strictEqual(table.sheet, "Returns");
+	strictEqual(table.converted, true);
+	const recent = await tabularStats(table, { where: { When: { gte: "2000-01-01" } }, aggregates: ["sum:Units"] });
+	deepStrictEqual(recent.total, { "sum:Units": 3 });
+	await rejects(
+		tabularStats(xlsxTable(path, bytes.length, { sheet: "Missing" }), {}),
+		/no sheet "Missing"; sheets are "Orders", "Returns"/u,
+	);
 });
