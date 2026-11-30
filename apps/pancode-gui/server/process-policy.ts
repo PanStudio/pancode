@@ -319,6 +319,34 @@ export function windowsAppCommand(
 	return file ? { file, argv: [`--app=${url}`], cwd: "/mnt/c/Windows" } : null;
 }
 
+/** macOS browsers that can show PanCode in a chromeless app window, checked in order. */
+const MACOS_APP_BROWSER_BUNDLES = [
+	"Google Chrome.app/Contents/MacOS/Google Chrome",
+	"Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+	"Chromium.app/Contents/MacOS/Chromium",
+] as const;
+
+/**
+ * On macOS, opens the app in a chromeless window through an installed Chrome, Edge or Chromium with
+ * `--app=<url>`, falling back to the default browser when none is installed.
+ */
+export function macosAppCommand(
+	url: string,
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+	exists: (path: string) => boolean = existsSync,
+): { file: string; argv: string[] } | null {
+	browserCommand(url, platform, env);
+	if (platform !== "darwin") return null;
+	const home = env.HOME || homedir();
+	const candidates = MACOS_APP_BROWSER_BUNDLES.flatMap((bundle) => [
+		`/Applications/${bundle}`,
+		join(home, "Applications", bundle),
+	]);
+	const file = candidates.find((candidate) => exists(candidate));
+	return file ? { file, argv: [`--app=${new URL(url).href}`] } : null;
+}
+
 /** One way {@link openApp} may open the app; `managed` may decline, and the first other step ends the walk. */
 export type AppOpenStep =
 	| { kind: "managed" }
@@ -327,7 +355,8 @@ export type AppOpenStep =
 
 /**
  * The order {@link openApp} tries, kept free of processes: on WSL the installed PanCode app first, then a
- * Chrome or Edge app window, else a browser tab. A set BROWSER replaces only the tab's OS opener, never the app.
+ * Chrome, Edge or Chromium app window on Windows, WSL or macOS, else a browser tab. A set BROWSER replaces
+ * only the tab's OS opener, never the app.
  */
 export function appOpenSteps(
 	url: string,
@@ -336,7 +365,8 @@ export function appOpenSteps(
 	exists: (path: string) => boolean = existsSync,
 ): AppOpenStep[] {
 	const steps: AppOpenStep[] = isWsl(env, platform, exists) ? [{ kind: "managed" }] : [];
-	const app = windowsAppCommand(url, env, platform, exists);
+	const app =
+		platform === "darwin" ? macosAppCommand(url, env, platform, exists) : windowsAppCommand(url, env, platform, exists);
 	steps.push(app ? { kind: "app", ...app } : { kind: "tab", command: browserCommand(url, platform, env) });
 	return steps;
 }
@@ -592,39 +622,61 @@ async function controlLaunchd(action: ServiceAction, label: string, unitFile: st
 async function controlTask(action: ServiceAction, name: string, unitFile: string, env: NodeJS.ProcessEnv) {
 	const text = await readFile(unitFile, "utf8").catch(() => null);
 	// Uninstall reloads after it removed the definition; the task itself is already gone by then.
-	if (text === null && (action === "reload" || action === "disable")) return "";
-	if (text === null) throw new Error("The background service definition is missing.");
-	const spec = parseTaskSpec(text);
-	if (spec.name !== name) throw new Error("Invalid PanCode background service identity.");
+	if (text === null && action === "reload") return "";
+	let spec: ReturnType<typeof parseTaskSpec> | null = null;
+	if (text !== null) {
+		spec = parseTaskSpec(text);
+		if (spec.name !== name) throw new Error("Invalid PanCode background service identity.");
+	} else if (action !== "show" && action !== "disable") {
+		throw new Error("The background service definition is missing.");
+	}
 	const result = await runServiceTool(
 		"powershell.exe",
 		["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", taskScript(action)],
-		{ ...env, PANCODE_TASK_NAME: spec.name, PANCODE_TASK_EXECUTE: spec.execute, PANCODE_TASK_ARGUMENTS: spec.arguments },
+		{
+			...env,
+			PANCODE_TASK_NAME: name,
+			...(spec ? { PANCODE_TASK_EXECUTE: spec.execute, PANCODE_TASK_ARGUMENTS: spec.arguments } : {}),
+		},
 		"PowerShell is unavailable. Background setup on Windows needs Task Scheduler and PowerShell.",
 	);
 	if (result.code !== 0)
 		throw new Error(`Background service ${action} failed. Check the task \\PanCode\\${name} in Task Scheduler.`);
-	return action === "show" ? taskStatus(result.stdout.trim(), spec, unitFile) : result.stdout;
+	return action === "show" ? taskStatus(result.stdout.trim(), spec, unitFile, name) : result.stdout;
 }
 
 /**
- * Runs one fixed PowerShell script on the Windows side. Values travel as environment variables forwarded
- * through WSLENV, never inside the script text, so no path or argument is ever parsed as PowerShell.
+ * Runs one fixed PowerShell script on Windows or from WSL. Values travel only as environment variables
+ * (forwarded through WSLENV under WSL), so no path or argument is ever parsed as PowerShell.
  */
 export async function runWindowsPowerShell(script: string, values: Record<string, string> = {}, timeoutMs = 30_000) {
 	for (const name of Object.keys(values))
 		if (!/^PANCODE_WIN_[A-Z0-9_]+$/.test(name)) throw new Error("Invalid Windows script variable name.");
-	if (!isWsl()) throw new Error("Windows integration requires WSL with Windows interop.");
-	const env: NodeJS.ProcessEnv = {
-		...process.env,
-		...values,
-		WSLENV: [...(process.env.WSLENV ? [process.env.WSLENV] : []), ...Object.keys(values)].join(":"),
-	};
-	const child = spawn(
-		WINDOWS_POWERSHELL,
-		["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-		{ cwd: "/mnt/c/Windows", env, shell: false, stdio: ["ignore", "pipe", "pipe"] },
-	);
+	const nativeWin = process.platform === "win32";
+	if (!nativeWin && !isWsl())
+		throw new Error("Windows integration requires native Windows or WSL with Windows interop.");
+	const file = nativeWin
+		? win32.join(
+				process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows",
+				"System32",
+				"WindowsPowerShell",
+				"v1.0",
+				"powershell.exe",
+			)
+		: WINDOWS_POWERSHELL;
+	const env: NodeJS.ProcessEnv = nativeWin
+		? { ...process.env, ...values }
+		: {
+				...process.env,
+				...values,
+				WSLENV: [...(process.env.WSLENV ? [process.env.WSLENV] : []), ...Object.keys(values)].join(":"),
+			};
+	const child = spawn(file, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+		...(nativeWin ? { windowsHide: true } : { cwd: "/mnt/c/Windows" }),
+		env,
+		shell: false,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
 	return new Promise<string>((resolve, reject) => {
 		const output: Buffer[] = [];
 		let bytes = 0,
