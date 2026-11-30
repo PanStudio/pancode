@@ -32,6 +32,8 @@ const FACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u;
  */
 const FACT_FILE_FLAGS =
 	process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+/** Fact files stated or read at once. */
+const FACT_IO_BATCH = 64;
 /** File times are coarser than the ISO stamp a script writes, so a change must land this much after it to count. */
 const STALE_TOLERANCE_MS = 2000;
 
@@ -208,6 +210,14 @@ async function readFactText(path: string): Promise<string | null> {
 	}
 }
 
+/** `map` over `items` in order, FACT_IO_BATCH at a time, so a folder of thousands of files is not read one file per wait. */
+async function inBatches<T, R>(items: ReadonlyArray<T>, map: (item: T) => Promise<R>): Promise<R[]> {
+	const out: R[] = [];
+	for (let start = 0; start < items.length; start += FACT_IO_BATCH)
+		out.push(...(await Promise.all(items.slice(start, start + FACT_IO_BATCH).map(map))));
+	return out;
+}
+
 /**
  * The facts under `directory`, newest first, one per kind and id (the newest `at` wins), their relative paths
  * resolving against the project root `root`. Reads at most
@@ -222,29 +232,29 @@ export async function readBoardFacts(directory: string, root: string): Promise<B
 	} catch {
 		return { facts: [], ignored: 0 };
 	}
-	const files: Array<{ path: string; mtimeMs: number; size: number }> = [];
-	for (const name of names) {
+	const listed = await inBatches(names, async (name) => {
 		const path = join(directory, name);
 		try {
 			const info = await lstat(path);
-			if (info.isFile()) files.push({ path, mtimeMs: info.mtimeMs, size: info.size });
+			return info.isFile() ? { path, mtimeMs: info.mtimeMs, size: info.size } : null;
 		} catch {
 			// Removed between the listing and the stat: not a fact any more.
+			return null;
 		}
-	}
-	files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	});
+	const files = listed.filter((file) => file !== null).sort((a, b) => b.mtimeMs - a.mtimeMs);
+	const read = await inBatches(files.slice(0, FACT_FILES_MAX), async (file) => {
+		if (file.size > FACT_FILE_MAX_BYTES) return null;
+		try {
+			const text = await readFactText(file.path);
+			return text === null ? null : await parseFactFile(file.path, text, root);
+		} catch {
+			return null;
+		}
+	});
 	let ignored = 0;
 	const byKey = new Map<string, BoardFact>();
-	for (const file of files.slice(0, FACT_FILES_MAX)) {
-		let fact: BoardFact | null = null;
-		if (file.size <= FACT_FILE_MAX_BYTES) {
-			try {
-				const text = await readFactText(file.path);
-				fact = text === null ? null : await parseFactFile(file.path, text, root);
-			} catch {
-				fact = null;
-			}
-		}
+	for (const fact of read) {
 		if (fact === null) {
 			ignored += 1;
 			continue;
