@@ -1164,6 +1164,10 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 		},
 	);
 	const limits = limitsFor(options);
+	const totalSentinels = profiles.reduce(
+		(sum, column) => sum + [...column.sentinels.values()].reduce((colSum, count) => colSum + count, 0),
+		0,
+	);
 	const build = (topValues: number, columnCount: number): Record<string, unknown> => ({
 		mode: "profile",
 		...passFields(outcome, limits.maxBytes),
@@ -1175,6 +1179,7 @@ async function profile(source: TabularSource, options: TabularQueryOptions): Pro
 		stdDefinition: "population (ddof=0)",
 		notes: [
 			"count is present values; nulls are empty cells; sentinels (NA, NaN, ...) are counted apart and left out of distinct, top and the numbers",
+			...(totalSentinels > 0 ? [`${totalSentinels} missing-value marker(s) were treated as missing`] : []),
 			...(topValues < TOP_VALUES ? [`top values were cut to ${topValues} per column to fit the result`] : []),
 			...(columnCount < profiles.length
 				? [`${profiles.length - columnCount} columns are not listed to fit the result; pass columns`]
@@ -1205,6 +1210,8 @@ interface Accumulator {
 	value(): Cell | null;
 	/** Present cells this aggregate could not use (text in a sum). */
 	skipped: number;
+	/** Missing-value marker cells (sentinels) treated as missing by this aggregate. */
+	missing: number;
 	estimated: boolean;
 }
 
@@ -1213,10 +1220,19 @@ interface Accumulator {
  * numbers. Null means missing (an empty cell, a sentinel, or a missing factor); undefined means present but
  * unusable (text in a product).
  */
-function operand(aggregate: Aggregate): (cells: ReadonlyArray<Cell | null>) => Cell | null | undefined {
+function operand(
+	aggregate: Aggregate,
+	onMissing: () => void,
+): (cells: ReadonlyArray<Cell | null>) => Cell | null | undefined {
 	const { slot, timesSlot } = aggregate;
-	const present = (cell: Cell | null | undefined): Cell | null =>
-		cell == null || cell.kind === "sentinel" ? null : cell;
+	const present = (cell: Cell | null | undefined): Cell | null => {
+		if (cell == null) return null;
+		if (cell.kind === "sentinel") {
+			onMissing();
+			return null;
+		}
+		return cell;
+	};
 	if (timesSlot < 0) return (cells) => present(cells[slot]);
 	return (cells) => {
 		const first = present(cells[slot]);
@@ -1229,7 +1245,7 @@ function operand(aggregate: Aggregate): (cells: ReadonlyArray<Cell | null>) => C
 
 function accumulator(aggregate: Aggregate, budget: Budget): Accumulator {
 	const { fn } = aggregate;
-	const acc: Accumulator = { add: () => undefined, value: () => null, skipped: 0, estimated: false };
+	const acc: Accumulator = { add: () => undefined, value: () => null, skipped: 0, missing: 0, estimated: false };
 	if (fn === "count" && aggregate.column === undefined) {
 		let count = 0;
 		acc.add = () => {
@@ -1238,7 +1254,9 @@ function accumulator(aggregate: Aggregate, budget: Budget): Accumulator {
 		acc.value = () => ({ kind: "number", key: String(count) });
 		return acc;
 	}
-	const read = operand(aggregate);
+	const read = operand(aggregate, () => {
+		acc.missing += 1;
+	});
 	if (fn === "count") {
 		let count = 0;
 		acc.add = (cells) => {
@@ -1380,13 +1398,15 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	const totalValues = total.map((acc) => acc.value());
 	const estimated = new Set<string>();
 	const skipped = new Map<string, number>();
-	const note = (accs: Accumulator[]): void =>
+	const missing = new Map<string, number>();
+	const note = (accs: Accumulator[], includeTotals: boolean): void =>
 		accs.forEach((acc, index) => {
 			const name = aggregates[index]?.name as string;
 			if (acc.estimated) estimated.add(name);
+			if (includeTotals && acc.missing > 0) missing.set(name, (missing.get(name) ?? 0) + acc.missing);
 			if (acc.skipped > 0) skipped.set(name, (skipped.get(name) ?? 0) + acc.skipped);
 		});
-	note(total);
+	note(total, true);
 	const head: Record<string, unknown> = {
 		mode: "aggregate",
 		...passFields(outcome, limits.maxBytes),
@@ -1403,6 +1423,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 						`${[...estimated].join(", ")}: past ${DISTINCT_EXACT_CAP} distinct values the count is a HyperLogLog estimate (about 1% error)`,
 					]
 				: []),
+			...[...missing].map(([name, count]) => `${name} treated ${count} missing-value marker(s) as missing`),
 			...[...skipped].map(([name, count]) => `${name} skipped ${count} non-numeric cells`),
 			...(shown < limit && offset + shown < groups.size
 				? [`rows were cut to ${shown} to fit the result; continue at offset ${offset + shown}`]
@@ -1416,7 +1437,7 @@ async function aggregate(source: TabularSource, options: TabularQueryOptions): P
 	const ordered = [...groups.values()];
 	for (const group of ordered) {
 		group.values = [...group.keys, ...group.accumulators.map((acc) => acc.value())];
-		note(group.accumulators);
+		note(group.accumulators, false);
 	}
 	ordered.sort((a, b) => {
 		const order = compareCells(a.values?.[orderAt] ?? null, b.values?.[orderAt] ?? null);

@@ -362,7 +362,19 @@ export type CellClass = "empty" | "sentinel" | "integer" | "float" | "boolean" |
 export type ColumnType = "integer" | "float" | "boolean" | "date" | "string" | "empty" | "mixed";
 
 /** Tokens counted as missing-value sentinels. Counted, never converted. */
-export const SENTINEL_TOKENS: ReadonlySet<string> = new Set(["NA", "N/A", "NaN", "null", "NULL", "None", "-"]);
+export const SENTINEL_TOKENS: ReadonlySet<string> = new Set([
+	"NA",
+	"N/A",
+	"n/a",
+	"#N/A",
+	"NaN",
+	"nan",
+	"null",
+	"NULL",
+	"None",
+	"<NA>",
+	"-",
+]);
 
 const INTEGER_PATTERN = /^[+-]?\d+$/u;
 const FLOAT_PATTERN = /^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/u;

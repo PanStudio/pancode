@@ -98,7 +98,7 @@ it("an xlsx workbook reads its first sheet with types, blanks and dates kept as 
 			["date", true, 1, {}],
 			["string", false, 1, { NA: 1 }],
 			["float", false, 1, {}],
-			["mixed", false, 1, {}],
+			["boolean", false, 1, { "#N/A": 1 }],
 		],
 	);
 	const cut = await inspectXlsx(path, { maxRows: 1 });

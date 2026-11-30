@@ -241,3 +241,34 @@ it("tabularSelect that stops early at limit marks complete false, exact false an
 	strictEqual(full.rowsMatched, 12);
 	strictEqual(full.hasMore, false);
 });
+
+it("treats common missing-value markers as missing in counts, distinct, top and sums with a note", async () => {
+	const nas = table(
+		["v"],
+		[
+			["1"],
+			[""],
+			["NA"],
+			["N/A"],
+			["n/a"],
+			["#N/A"],
+			["NaN"],
+			["nan"],
+			["null"],
+			["NULL"],
+			["None"],
+			["<NA>"],
+			["#DIV/0!"],
+			["2"],
+		],
+	);
+	const agg = await tabularStats(nas, { aggregates: ["count:v", "count_distinct:v", "sum:v"] });
+	deepStrictEqual(agg.total, { "count:v": 3, "count_distinct:v": 3, "sum:v": 3 });
+	ok((agg.notes as string[]).some((note) => note.includes("count:v treated 10 missing-value marker(s) as missing")));
+	const prof = await tabularStats(nas, {});
+	const [col] = prof.columns as Array<Record<string, unknown>>;
+	strictEqual(col?.count, 3);
+	strictEqual(col?.distinct, 3);
+	strictEqual(col?.sum, 3);
+	ok((prof.notes as string[]).some((note) => note.includes("10 missing-value marker(s)")));
+});
