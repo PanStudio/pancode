@@ -266,6 +266,51 @@ it("subscription-funded routes carry no USD spend ceiling while pay-per-token ro
 		settings.chat.connection = "declared-seat";
 		await contract.admitPaidRequest?.({ waitForRaise: false, telemetry: mainTelemetry });
 
+		// Compaction overriding chat onto a paid connection still enforces the spend ceiling.
+		settings.chat.connection = "codex-seat";
+		settings.context.compaction.model = "api-paid/claude-sonnet-5-5";
+		let compactionRefused: unknown;
+		await contract
+			.admitPaidRequest?.({
+				waitForRaise: false,
+				telemetry: { ...mainTelemetry, agent: { role: "compaction", id: "sub-session" } },
+			})
+			.catch((err) => {
+				compactionRefused = err;
+			});
+		ok(compactionRefused instanceof Error && compactionRefused.message.includes("safety.limits.sessionCostUsd"));
+		delete settings.context.compaction.model;
+
+		// Enqueuing a subscription worker run emits no spurious budget alert, while a paid worker run still does.
+		const alerts: BudgetAlertPayload[] = [];
+		const offAlert = bus.subscribe("budget.alerted", (alert) => {
+			alerts.push(alert);
+		});
+		try {
+			bus.emit("run.enqueued", {
+				runId: "run_sub",
+				agentId: "coder",
+				requestOrigin: "user",
+				connectionId: "codex-seat",
+				wireModelId: "gpt-6-luna",
+				runtimeId: "openai-codex",
+				runtimeKind: "http",
+			} as never);
+			strictEqual(alerts.length, 0);
+			bus.emit("run.enqueued", {
+				runId: "run_paid",
+				agentId: "coder",
+				requestOrigin: "user",
+				connectionId: "api-paid",
+				wireModelId: "claude-sonnet-5-5",
+				runtimeId: "anthropic",
+				runtimeKind: "http",
+			} as never);
+			strictEqual(alerts.length, 1);
+		} finally {
+			offAlert();
+		}
+
 		// Switching to a pay-per-token API route enforces the ceiling.
 		settings.chat.connection = "api-paid";
 		let refused: unknown;

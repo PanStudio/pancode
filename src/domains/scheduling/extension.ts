@@ -104,10 +104,14 @@ export function createSchedulingBundle(
 		if (!connectionId) return undefined;
 		const connection = current.connections.find((entry) => entry.id === connectionId);
 		if (!connection) return undefined;
+		const free =
+			connection.pricing === "free" ||
+			(connection.pricing !== undefined && Object.values(connection.pricing).every((rate) => (rate ?? 0) === 0));
 		return {
 			runtime: connection.runtime,
 			definitions: current.funding,
 			...(connection.funding !== undefined ? { binding: connection.funding } : {}),
+			...(free ? { pricedBy: "free" as const } : {}),
 		};
 	}
 
@@ -117,9 +121,15 @@ export function createSchedulingBundle(
 		current: Readonly<PancodeSettings>,
 	): RouteCostFunding | undefined {
 		if (explicit !== undefined) return explicit;
-		if (callTelemetry?.agent.role === "main" || callTelemetry?.agent.role === "compaction")
-			return routeFundingForConnection(current, current.chat.connection);
-		if (callTelemetry?.agent.role === "memory")
+		const role = callTelemetry?.agent.role;
+		if (role === "main") return routeFundingForConnection(current, current.chat.connection);
+		if (role === "compaction") {
+			const override = current.context.compaction.model?.trim();
+			if (!override) return routeFundingForConnection(current, current.chat.connection);
+			const matched = current.connections.filter((entry) => override.startsWith(`${entry.id}/`));
+			return matched.length === 1 ? routeFundingForConnection(current, matched[0]?.id) : undefined;
+		}
+		if (role === "memory")
 			return routeFundingForConnection(current, current.context.memory.connection ?? current.chat.connection);
 		return undefined;
 	}
@@ -146,10 +156,14 @@ export function createSchedulingBundle(
 				context.bus.subscribe("config.session_changed", noteCeilingChange),
 			);
 			unsubscribes.push(
-				context.bus.subscribe("run.enqueued", () => {
+				context.bus.subscribe("run.enqueued", (payload) => {
 					syncBudget();
 					if (budget.ceilingUsd <= 0) return;
-					const { verdict, spend } = evaluate();
+					const current = options.getSettings?.() ?? config.get();
+					const route =
+						routeFundingForConnection(current, payload?.connectionId) ??
+						(payload?.runtimeId ? { runtime: payload.runtimeId } : undefined);
+					const { verdict, spend } = evaluate(route);
 					if (verdict !== "under") {
 						context.bus.emit("budget.alerted", {
 							level: verdict,
