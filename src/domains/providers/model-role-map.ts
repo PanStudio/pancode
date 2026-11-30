@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { PancodeSettings } from "../../core/config.js";
+import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
+import { formatControlValue } from "../../core/settings-controls.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 
 /** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
@@ -475,15 +477,6 @@ const RUNTIME_TO_VENDOR: Readonly<Record<string, SubscriptionVendor>> = {
 	antigravity: "antigravity",
 };
 
-/** Runtimes that PanCode admits only for worker dispatch, never for chat, memory, or compaction. */
-const WORKER_ONLY_RUNTIMES: ReadonlySet<string> = new Set([
-	"claude-code",
-	"claude-sdk",
-	"codex-cli",
-	"opencode-cli",
-	"pi-cli",
-]);
-
 /** Map a PanCode runtime id to its subscription vendor, or null for API-key and local runtimes. */
 export function subscriptionVendorForRuntime(runtimeId: string): SubscriptionVendor | null {
 	const key = runtimeId.trim().toLowerCase();
@@ -704,8 +697,9 @@ interface PreparedConnection {
 function isChatEligible(input: SubscriptionConnectionInput): boolean {
 	if (SUBSCRIPTION_MODEL_INDEX[input.vendor].eligibility === "acp-peer-only") return false;
 	if (input.chatEligible !== undefined) return input.chatEligible;
-	if (input.runtimeId !== undefined && WORKER_ONLY_RUNTIMES.has(input.runtimeId.trim().toLowerCase())) return false;
-	return true;
+	if (input.runtimeId === undefined) return true;
+	const meta = findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase());
+	return meta === null || meta.kind === "http";
 }
 
 function prepareConnection(input: SubscriptionConnectionInput): PreparedConnection {
@@ -1054,32 +1048,35 @@ export interface BuildRoleMapDiffOptions {
 	acceptedProposals?: ReadonlyArray<PanCodeRoleId>;
 }
 
-function formatPreviewValue(value: unknown): string {
-	if (value === undefined || value === null) return "(automatic)";
-	return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
-
 function makeChange(path: RoleMapSettingsLeafPath, before: unknown, after: unknown, value: string): SettingsLeafChange {
 	return {
 		path,
 		value,
 		before,
 		after,
-		preview: `${path}: ${formatPreviewValue(before)} -> ${formatPreviewValue(after)}`,
+		preview: `${path}: ${formatControlValue(before)} -> ${formatControlValue(after)}`,
 	};
 }
 
-function effectiveRouteForRole(
-	assignment: RoleAssignment,
-	accepted: ReadonlySet<PanCodeRoleId>,
-): { connectionId: string; modelId: string } | null {
-	if (assignment.assigned !== null) {
-		return { connectionId: assignment.assigned.connectionId, modelId: assignment.assigned.modelId };
+type ConnectionModelPrefix = "chat" | "fleet.default" | "context.memory";
+
+function emitRouteChanges(
+	changes: SettingsLeafChange[],
+	prefix: ConnectionModelPrefix,
+	current: { connection: string | null; model: string | null },
+	route: { connectionId: string; modelId: string } | undefined,
+): { connection: string; model: string } | undefined {
+	if (!route) return undefined;
+	const connectionChanged = current.connection !== route.connectionId;
+	// Changing a route's connection clears its saved model in applyControlValue, so re-emit model whenever connection moves.
+	if (connectionChanged) {
+		changes.push(makeChange(`${prefix}.connection`, current.connection, route.connectionId, route.connectionId));
 	}
-	if (assignment.resolution === "cross-subscription-proposal" && accepted.has(assignment.role)) {
-		return { connectionId: assignment.proposal.connectionId, modelId: assignment.proposal.modelId };
+	if (connectionChanged || current.model !== route.modelId) {
+		changes.push(makeChange(`${prefix}.model`, current.model, route.modelId, route.modelId));
+		return { connection: route.connectionId, model: route.modelId };
 	}
-	return null;
+	return undefined;
 }
 
 function buildChangesForRoutes(
@@ -1089,39 +1086,11 @@ function buildChangesForRoutes(
 	const changes: SettingsLeafChange[] = [];
 	const patch: RoleMapSettingsDiff["patch"] = {};
 
-	const chatRoute = routes["panos-chat"];
-	if (chatRoute) {
-		const connectionChanged = current.chat.connection !== chatRoute.connectionId;
-		// Changing a route's connection clears its saved model in applyControlValue, so re-emit model whenever connection moves.
-		if (connectionChanged) {
-			changes.push(makeChange("chat.connection", current.chat.connection, chatRoute.connectionId, chatRoute.connectionId));
-		}
-		if (connectionChanged || current.chat.model !== chatRoute.modelId) {
-			changes.push(makeChange("chat.model", current.chat.model, chatRoute.modelId, chatRoute.modelId));
-			patch.chat = { connection: chatRoute.connectionId, model: chatRoute.modelId };
-		}
-	}
+	const chatPatch = emitRouteChanges(changes, "chat", current.chat, routes["panos-chat"]);
+	if (chatPatch) patch.chat = chatPatch;
 
-	const workerRoute = routes.workers;
-	if (workerRoute) {
-		const connectionChanged = current.fleet.default.connection !== workerRoute.connectionId;
-		if (connectionChanged) {
-			changes.push(
-				makeChange(
-					"fleet.default.connection",
-					current.fleet.default.connection,
-					workerRoute.connectionId,
-					workerRoute.connectionId,
-				),
-			);
-		}
-		if (connectionChanged || current.fleet.default.model !== workerRoute.modelId) {
-			changes.push(
-				makeChange("fleet.default.model", current.fleet.default.model, workerRoute.modelId, workerRoute.modelId),
-			);
-			patch.fleet = { ...patch.fleet, default: { connection: workerRoute.connectionId, model: workerRoute.modelId } };
-		}
-	}
+	const defaultPatch = emitRouteChanges(changes, "fleet.default", current.fleet.default, routes.workers);
+	if (defaultPatch) patch.fleet = { default: defaultPatch };
 
 	const nextProfiles: PancodeSettings["fleet"]["profiles"] = structuredClone(current.fleet.profiles);
 	const nextAgentProfiles: PancodeSettings["fleet"]["agentProfiles"] = { ...current.fleet.agentProfiles };
@@ -1165,29 +1134,8 @@ function buildChangesForRoutes(
 		patch.fleet = { ...patch.fleet, agentProfiles: nextAgentProfiles };
 	}
 
-	const memoryRoute = routes.memory;
-	if (memoryRoute) {
-		const connectionChanged = current.context.memory.connection !== memoryRoute.connectionId;
-		if (connectionChanged) {
-			changes.push(
-				makeChange(
-					"context.memory.connection",
-					current.context.memory.connection,
-					memoryRoute.connectionId,
-					memoryRoute.connectionId,
-				),
-			);
-		}
-		if (connectionChanged || current.context.memory.model !== memoryRoute.modelId) {
-			changes.push(
-				makeChange("context.memory.model", current.context.memory.model, memoryRoute.modelId, memoryRoute.modelId),
-			);
-			patch.context = {
-				...patch.context,
-				memory: { connection: memoryRoute.connectionId, model: memoryRoute.modelId },
-			};
-		}
-	}
+	const memoryPatch = emitRouteChanges(changes, "context.memory", current.context.memory, routes.memory);
+	if (memoryPatch) patch.context = { memory: memoryPatch };
 
 	const compactionRoute = routes["portable-compaction"];
 	if (compactionRoute) {
@@ -1203,10 +1151,7 @@ function buildChangesForRoutes(
 		if (providerChanged || modelChanged) {
 			patch.context = {
 				...patch.context,
-				compaction: {
-					...(providerChanged ? { provider: "off" as const } : {}),
-					model: modelRef,
-				},
+				compaction: { ...(providerChanged ? { provider: "off" as const } : {}), model: modelRef },
 			};
 		}
 	}
@@ -1219,26 +1164,12 @@ function applyPatchToSnapshot(
 	patch: RoleMapSettingsDiff["patch"],
 ): RoleMapSettingsSnapshot {
 	const next = structuredClone(current);
-	if (patch.chat) {
-		next.chat.connection = patch.chat.connection;
-		next.chat.model = patch.chat.model;
-	}
-	if (patch.fleet?.default) {
-		next.fleet.default.connection = patch.fleet.default.connection;
-		next.fleet.default.model = patch.fleet.default.model;
-	}
+	if (patch.chat) Object.assign(next.chat, patch.chat);
+	if (patch.fleet?.default) Object.assign(next.fleet.default, patch.fleet.default);
 	if (patch.fleet?.profiles) next.fleet.profiles = structuredClone(patch.fleet.profiles);
 	if (patch.fleet?.agentProfiles) next.fleet.agentProfiles = { ...patch.fleet.agentProfiles };
-	if (patch.context?.memory) {
-		next.context.memory.connection = patch.context.memory.connection;
-		next.context.memory.model = patch.context.memory.model;
-	}
-	if (patch.context?.compaction) {
-		if (patch.context.compaction.provider !== undefined) {
-			next.context.compaction.provider = patch.context.compaction.provider;
-		}
-		next.context.compaction.model = patch.context.compaction.model;
-	}
+	if (patch.context?.memory) Object.assign(next.context.memory, patch.context.memory);
+	if (patch.context?.compaction) Object.assign(next.context.compaction, patch.context.compaction);
 	return next;
 }
 
@@ -1270,16 +1201,21 @@ export function buildRoleMapSettingsDiff(
 
 	for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
 		const assignment = plan.roles[roleDef.id];
-		const route = effectiveRouteForRole(assignment, accepted);
-		if (route) {
-			activeRoutes[roleDef.id] = route;
-			continue;
-		}
-		if (assignment.resolution === "cross-subscription-proposal") {
-			pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
-			continue;
-		}
-		if (assignment.resolution === "unassigned") {
+		if (assignment.assigned !== null) {
+			activeRoutes[roleDef.id] = {
+				connectionId: assignment.assigned.connectionId,
+				modelId: assignment.assigned.modelId,
+			};
+		} else if (assignment.resolution === "cross-subscription-proposal") {
+			if (accepted.has(assignment.role)) {
+				activeRoutes[roleDef.id] = {
+					connectionId: assignment.proposal.connectionId,
+					modelId: assignment.proposal.modelId,
+				};
+			} else {
+				pendingProposals.push({ role: roleDef.id, proposal: assignment.proposal });
+			}
+		} else if (assignment.resolution === "unassigned") {
 			unassigned.push({ role: roleDef.id, reason: assignment.reason });
 		}
 	}
@@ -1294,10 +1230,5 @@ export function buildRoleMapSettingsDiff(
 			afterActive,
 		).changes,
 	}));
-	return {
-		changes,
-		proposals,
-		unassigned,
-		patch,
-	};
+	return { changes, proposals, unassigned, patch };
 }
