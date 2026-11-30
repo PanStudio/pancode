@@ -358,6 +358,9 @@ export function registerBootTools(input: BootToolsInput) {
 		dispatch,
 		bus,
 		...(interactive || acpInterviews || options.headless?.answers ? { askUser: askUserBridge } : {}),
+		// Headless `--answers` passes askUser only for scripted operator_only
+		// questions; approval-card tools stay strictly non-interactive there.
+		interactive: interactive || acpInterviews,
 		...(interactive
 			? { mcpElicitation: "ask_user" as const }
 			: acpElicitationChannel

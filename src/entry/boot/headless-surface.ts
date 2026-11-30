@@ -113,7 +113,7 @@ export async function runHeadlessSurface(
 		void resolvePermission(
 			{ bus, registry: toolRegistry },
 			{
-				action: "stop",
+				action: "deny",
 				payload: {
 					status: "denied",
 					requestId: meta.requestId,
