@@ -368,6 +368,9 @@ function resolveDispatchPermitOnce(
 		contract !== null &&
 		contract.kind !== "mutation-report" &&
 		(INTERNAL_HELPER_RESULT_KINDS as readonly string[]).includes(contract.kind);
+	const configuredTrust = settings?.connections.find(
+		(entry) => entry.id === connection.connection.id,
+	)?.trustedUnmediated;
 	return resolveWorkerPermit({
 		agentId: spec.id,
 		capabilityClass: spec.capabilityClass,
@@ -387,9 +390,9 @@ function resolveDispatchPermitOnce(
 			connectionId: connection.connection.id,
 			enforcement: runtimeEnforcement(connection.runtime),
 			// Read from the effective settings, the operator's configuration, never
-			// from anything the request or the model carries.
-			trustedUnmediated:
-				settings?.connections.find((entry) => entry.id === connection.connection.id)?.trustedUnmediated === true,
+			// from anything the request or the model carries. Preserve undefined so
+			// trust-by-default runtimes distinguish unset from an explicit false opt-out.
+			...(configuredTrust !== undefined ? { trustedUnmediated: configuredTrust } : {}),
 			...(connection.runtime.readOnlySandbox === "os" ? { readOnlySandbox: true } : {}),
 		},
 		...(mcp !== undefined ? { mcp } : {}),

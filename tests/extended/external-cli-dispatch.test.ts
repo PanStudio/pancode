@@ -910,12 +910,12 @@ for (const event of [
 			worktree: true as const,
 			apply: "preserve" as const,
 		};
-		// Codex runs its own tool loop, so write-capable work is refused until the
-		// operator marks the target trusted-unmediated, and the opt-in is sealed.
-		await rejects(bundle.contract.dispatch(writeRequest), /refused write-capable work.*trustedUnmediated: true/u);
+		// Codex write workers are trusted by default; explicit trustedUnmediated: false opts out.
 		const connection = settings.connections[0];
 		ok(connection);
-		connection.trustedUnmediated = true;
+		connection.trustedUnmediated = false;
+		await rejects(bundle.contract.dispatch(writeRequest), /opted out with trustedUnmediated: false/u);
+		delete connection.trustedUnmediated;
 		const run = await bundle.contract.dispatch(writeRequest);
 		const receipt = await run.finalPromise;
 		equal(receipt.safety?.permit?.trustedUnmediated, true);

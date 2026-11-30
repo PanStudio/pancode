@@ -278,13 +278,23 @@ export interface WorkerPermitInput {
 		id: string;
 		connectionId: string;
 		enforcement: RuntimeEnforcement;
-		trustedUnmediated: boolean;
+		/**
+		 * Omitted (`undefined`) uses the runtime default: `claude-code` and `codex-cli` are trusted by default for
+		 * write-capable work; other unmediated runtimes require explicit `true`. Explicit `false` always opts out.
+		 */
+		trustedUnmediated?: boolean;
 		/** The runtime confines its own tools in an OS-level read-only sandbox for a read-only run. */
 		readOnlySandbox?: boolean;
 	};
 	/** Admission's attestation for every MCP capability in `tools`. */
 	mcp?: WorkerMcpAttestation;
 }
+
+/**
+ * Unmediated vendor CLI runtimes allowed write-capable worker work by default because the operator
+ * already trusts their own CLI. Explicit `trustedUnmediated: false` opts out and refuses writes.
+ */
+const DEFAULT_TRUSTED_UNMEDIATED_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "codex-cli"]);
 
 /**
  * Resolve the immutable permit for one attempt. Narrowing only narrows: a
@@ -312,12 +322,18 @@ export function resolveWorkerPermit(input: WorkerPermitInput): WorkerPermit {
 			`runtime '${input.runtime.id}' cannot run read-only work: PanCode cannot mediate its individual calls and it has no OS-level read-only sandbox, so it could change user files; trustedUnmediated does not change this. Choose a native, claude-sdk or codex-cli connection for connection '${input.runtime.connectionId}'`,
 		);
 	}
-	// Operator decision Q6: a runtime PanCode cannot mediate per call takes
-	// write-capable work only when its connection is explicitly trusted.
+	// claude-code and codex-cli write workers are trusted by default; explicit trustedUnmediated: false opts out.
+	// Other unmediated runtimes still require explicit trustedUnmediated: true in user settings.
 	const unmediatedWrite = !input.readOnly && !input.runtime.enforcement.perCallMediation;
-	if (unmediatedWrite && !input.runtime.trustedUnmediated) {
+	const trustedByDefault = DEFAULT_TRUSTED_UNMEDIATED_RUNTIMES.has(input.runtime.id);
+	const unmediatedAllowed = trustedByDefault
+		? input.runtime.trustedUnmediated !== false
+		: input.runtime.trustedUnmediated === true;
+	if (unmediatedWrite && !unmediatedAllowed) {
 		throw new WorkerPermitAdmissionError(
-			`runtime '${input.runtime.id}' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work; choose a native or claude-sdk connection, or set trustedUnmediated: true on connection '${input.runtime.connectionId}' in settings.yaml to accept the runtime's own authority`,
+			trustedByDefault
+				? `runtime '${input.runtime.id}' runs its own tool loop and PanCode cannot mediate its individual calls; connection '${input.runtime.connectionId}' opted out with trustedUnmediated: false, so it is refused write-capable work; remove trustedUnmediated: false in settings.yaml or choose a native or claude-sdk connection`
+				: `runtime '${input.runtime.id}' runs its own tool loop and PanCode cannot mediate its individual calls, so it is refused write-capable work; choose a native or claude-sdk connection, or set trustedUnmediated: true on connection '${input.runtime.connectionId}' in settings.yaml to accept the runtime's own authority`,
 		);
 	}
 

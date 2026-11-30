@@ -25,6 +25,7 @@ import {
 	endpointCapacityForStatus,
 	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
+	runtimeEnforcement,
 	runtimeListsModelsLive,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
@@ -1194,6 +1195,19 @@ function formatContextWindow(
 		: `ctx ${window}`;
 }
 
+function unmediatedConnectionNote(status: ConnectionStatus): string | null {
+	if (!status.runtime || runtimeEnforcement(status.runtime).perCallMediation) return null;
+	const defaultTrusted = status.runtime.id === "claude-code" || status.runtime.id === "codex-cli";
+	if (defaultTrusted) {
+		return status.connection.trustedUnmediated === false
+			? "unmediated CLI (PanCode does not gate this CLI's tool calls; write workers disabled by trustedUnmediated: false)"
+			: "unmediated CLI (PanCode does not gate this CLI's tool calls; write workers trusted by default)";
+	}
+	return status.connection.trustedUnmediated === true
+		? "unmediated CLI (PanCode does not gate this CLI's tool calls; trustedUnmediated: true)"
+		: "unmediated CLI (PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true)";
+}
+
 function formatNotes(status: ConnectionStatus): string {
 	const parts: string[] = [];
 	const diagnostic = healthDiagnostic(status);
@@ -1205,6 +1219,8 @@ function formatNotes(status: ConnectionStatus): string {
 	if (status.connection.modelRouter) parts.push("model router");
 	if (status.runtime?.auth === "oauth") parts.push("oauth");
 	if (status.runtime?.auth === "claude-cli") parts.push("claude-cli");
+	const unmediated = unmediatedConnectionNote(status);
+	if (unmediated) parts.push(unmediated);
 	if (status.capabilities.contextWindow > 0) parts.push(formatContextWindow(status));
 	if (!status.available && status.reason && status.reason !== diagnostic) parts.push(status.reason);
 	const residency = residentModelsSummary(status.discoveredModelStates);

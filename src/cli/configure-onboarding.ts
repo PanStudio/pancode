@@ -29,7 +29,11 @@ import { initializePancodeHome } from "../core/init.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import { isOrchestratorEligibleRuntime, recordConnectionCheck } from "../domains/providers/index.js";
+import {
+	isOrchestratorEligibleRuntime,
+	recordConnectionCheck,
+	runtimeEnforcement,
+} from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
@@ -475,6 +479,14 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 		presenter.completedStep(`chat runs on ${connectionId}${answers.model ? `, model ${answers.model}` : ""}`);
 	else if (!chatEligible)
 		presenter.completedStep(`${runtime.id} cannot answer chat; ${connectionId} is registered for dispatch only`);
+	if (!runtimeEnforcement(runtime).perCallMediation) {
+		const defaultTrusted = runtime.id === "claude-code" || runtime.id === "codex-cli";
+		presenter.note(
+			defaultTrusted
+				? `PanCode does not gate ${runtime.displayName}'s tool calls; write workers are trusted by default (set trustedUnmediated: false on ${connectionId} in settings.yaml to opt out).`
+				: `PanCode does not gate ${runtime.displayName}'s tool calls; write workers require trustedUnmediated: true on ${connectionId} in settings.yaml.`,
+		);
+	}
 	if (answers.mode === "first") presenter.completedStep(`fleet default is ${connectionId}`);
 	else presenter.note("Use Settings → Chat, Fleet, or Context & Memory to change model defaults.");
 	if (answers.mode === "first" && answers.thinking !== undefined)
