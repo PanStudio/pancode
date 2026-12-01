@@ -25,6 +25,7 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	StreamOptions,
+	ToolResultMessage,
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
@@ -86,6 +87,56 @@ export function disposeCopilotConversations(sessionId: string): void {
 	for (const conversation of [...conversations]) {
 		if (conversation.key === sessionId)
 			remove(conversation, "The PanCode session ended; its Copilot conversation was closed");
+	}
+}
+
+/**
+ * Close a Copilot conversation's parked turn when PanCode ends the run on a terminal tool batch (such as `finish`).
+ * PanCode does not send a follow-up step for those results, so without settling here the conversation stays
+ * `awaiting-tools` and is never persisted for the next process. Aborting the parked turn ends it without an extra
+ * model call, records the settled tool results in `synced` so the diverged-transcript guard stays intact, clears
+ * `pendingToolCallIds`, marks the conversation `idle`, and persists it.
+ */
+export async function settleCopilotTerminalTurn(
+	sessionId: string,
+	toolResults: ReadonlyArray<ToolResultMessage>,
+): Promise<void> {
+	if (toolResults.length === 0) return;
+	const resultIds = new Set(toolResults.map((result) => result.toolCallId));
+	const active = conversations.find(
+		(open) =>
+			open.key === sessionId &&
+			!open.busy &&
+			!open.disposed &&
+			open.state === "awaiting-tools" &&
+			open.pendingToolCallIds.length === toolResults.length &&
+			open.synced.at(-1) === `a:${open.pendingToolCallIds.join(",")}` &&
+			open.pendingToolCallIds.every((id) => resultIds.has(id)),
+	);
+	if (!active) return;
+	const resultPrints: string[] = [];
+	for (const result of toolResults) {
+		const print = fingerprint(result);
+		if (print === null) return;
+		resultPrints.push(print);
+	}
+	active.busy = true;
+	const release = holdCopilotClient();
+	try {
+		const closed = await active.closePendingTools();
+		if (!closed || active.disposed) {
+			if (!active.disposed)
+				remove(active, "The Copilot session did not settle after a terminal tool; the next call reseeds");
+			return;
+		}
+		active.synced = [...active.synced, ...resultPrints];
+		active.state = "idle";
+		active.pendingToolCallIds = [];
+		active.lastUsed = Date.now();
+		persist(active);
+	} finally {
+		active.busy = false;
+		release();
 	}
 }
 

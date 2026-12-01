@@ -29,6 +29,7 @@ import {
 	StringEnum,
 	type Tool,
 	type ToolCall,
+	type ToolResultMessage,
 	type Usage,
 	type UserMessage,
 } from "@earendil-works/pi-ai";
@@ -366,6 +367,25 @@ export function registerEngineSessionCleanup(hook: (sessionId?: string) => void)
 export function cleanupEngineSessionResources(sessionId?: string): void {
 	piCleanupSessionResources(sessionId);
 	for (const hook of sessionCleanupHooks) hook(sessionId);
+}
+
+type EngineTerminalTurnSettler = (
+	sessionId: string | undefined,
+	toolResults: ReadonlyArray<ToolResultMessage>,
+) => Promise<void>;
+
+const terminalTurnSettlers = new Set<EngineTerminalTurnSettler>();
+
+/** Engine APIs that park on pending tool calls (copilot-sdk) settle and persist when a run ends on a terminal tool. */
+export function registerEngineTerminalTurnSettler(hook: EngineTerminalTurnSettler): void {
+	terminalTurnSettlers.add(hook);
+}
+
+export async function settleEngineTerminalTurn(
+	sessionId: string | undefined,
+	toolResults: ReadonlyArray<ToolResultMessage>,
+): Promise<void> {
+	for (const hook of terminalTurnSettlers) await hook(sessionId, toolResults);
 }
 
 export function isEngineContextOverflow(errorMessage: string): boolean {
