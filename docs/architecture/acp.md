@@ -312,7 +312,7 @@ A live prompt streams `session/update` notifications of these kinds:
 | `sessionUpdate` | Content |
 | --- | --- |
 | `agent_message_chunk`, `agent_thought_chunk` | Text, at most 16 KiB per chunk. A longer delta splits across consecutive chunks and nothing is dropped. No split falls inside a code point. Agent text opens on a blank line after earlier text when a new assistant message or a new text block of the same message starts, live and on replay. |
-| `tool_call`, `tool_call_update` | Tool lifecycle with `name`, `title`, `kind`, `status`, `rawInput`, `rawOutput`, `locations`, `content`. See [Bounds](#bounds). A `finish` call's `tool_call` waits for its end: a `finish` the completion protocol refused (beside other calls, or with no reply text) sends no frame, live or on replay. |
+| `tool_call`, `tool_call_update` | Tool lifecycle with `name`, `title`, `kind`, `status`, `rawInput`, `rawOutput`, `locations`, `content`. See [Bounds](#bounds). A `finish` call's `tool_call` waits for its end: a `finish` the completion protocol refused (beside other calls, or with no reply text) appears as a failed `tool_call` / `tool_call_update` row, live and on replay. |
 | `usage_update`, `plan` | Pushed telemetry. See [Live telemetry](#live-telemetry-usage-plan-and-workspace). |
 | `session_info_update` | A new `title`, the workspace snapshot, the memory guardian's state, the active conversation eggs, a startup notice, a runtime notice, or a host status line (context engine status, the thinking clamp, route and model residency, skill activation, the image sidecar, project instructions loaded). |
 | `available_commands_update`, `current_mode_update`, `config_option_update` | Session controls. |
