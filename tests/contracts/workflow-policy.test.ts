@@ -11,8 +11,11 @@ type Workflow = Record<string, unknown> & { permissions?: unknown; jobs?: Record
 const directory = ".github/workflows";
 /** No workflow job's GITHUB_TOKEN may write repository contents; releases and the signed hub index write with the App's token. */
 const CONTENTS_WRITERS: readonly string[] = [];
-/** The ci.yml job name that expands to the branch-protection checks ci (22) and ci (24). */
-const CI_TEST_JOB = `ci (\${{ matrix.node }})`;
+/** The ci.yml aggregator jobs that publish the branch-protection checks ci (22) and ci (24). */
+const CI_AGGREGATORS = [
+	{ id: "ci-22", name: "ci (22)", shardJob: "test-22" },
+	{ id: "ci-24", name: "ci (24)", shardJob: "test-24" },
+] as const;
 const PINNED = /^[^@\s]+@[0-9a-f]{40}$/u;
 
 function readWorkflows(): Record<string, Workflow> {
@@ -60,11 +63,15 @@ function workflowPolicyProblems(workflows: Record<string, Workflow>): string[] {
 	}
 	if (JSON.stringify(writers.sort()) !== JSON.stringify(CONTENTS_WRITERS))
 		problems.push(`contents: write is granted to ${writers.join(", ")}; no job may hold it`);
-	const test = workflows["ci.yml"]?.jobs?.test as
-		| { name?: unknown; strategy?: { matrix?: { node?: unknown } } }
-		| undefined;
-	if (test?.name !== CI_TEST_JOB || JSON.stringify(test.strategy?.matrix?.node) !== "[22,24]")
-		problems.push("ci.yml has no ci (22) and ci (24) jobs");
+	const ciJobs = workflows["ci.yml"]?.jobs;
+	const hasAggregators = CI_AGGREGATORS.every(({ id, name, shardJob }) => {
+		const aggregator = ciJobs?.[id] as { name?: unknown; needs?: unknown } | undefined;
+		const needs = Array.isArray(aggregator?.needs) ? aggregator.needs : [];
+		return (
+			aggregator?.name === name && needs.includes("build-npm") && needs.includes(shardJob) && Boolean(ciJobs?.[shardJob])
+		);
+	});
+	if (!hasAggregators) problems.push("ci.yml has no ci (22) and ci (24) jobs");
 	return problems;
 }
 
@@ -88,7 +95,7 @@ describe("workflow policy", () => {
 		const cases: Array<[string, (workflows: Record<string, Workflow>) => void, RegExp]> = [
 			[
 				"step continue-on-error",
-				(w) => Object.assign(job(w, "ci.yml", "test").steps[0] ?? {}, { "continue-on-error": true }),
+				(w) => Object.assign(job(w, "ci.yml", "test-22").steps[0] ?? {}, { "continue-on-error": true }),
 				/continue-on-error/u,
 			],
 			[
@@ -113,12 +120,12 @@ describe("workflow policy", () => {
 			],
 			[
 				"renamed ci (22)",
-				(w) => Object.assign(job(w, "ci.yml", "test"), { name: "ci (node 22)" }),
+				(w) => Object.assign(job(w, "ci.yml", "ci-22"), { name: "ci (node 22)" }),
 				/no ci \(22\) and ci \(24\) jobs/u,
 			],
 			[
 				"ignore-scripts",
-				(w) => job(w, "ci.yml", "test").steps.push({ run: "pnpm install --ignore-scripts" }),
+				(w) => job(w, "ci.yml", "test-22").steps.push({ run: "pnpm install --ignore-scripts" }),
 				/install scripts/u,
 			],
 			[
@@ -126,7 +133,7 @@ describe("workflow policy", () => {
 				(w) => job(w, "hub-index.yml", "check").steps.push({ run: "pnpm run --if-present hub:check" }),
 				/--if-present/u,
 			],
-			["floating action", (w) => job(w, "ci.yml", "test").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
+			["floating action", (w) => job(w, "ci.yml", "test-22").steps.push({ uses: "actions/checkout@v6" }), /not pinned/u],
 		];
 		for (const [label, change, expected] of cases) {
 			const problems = mutated(change);
