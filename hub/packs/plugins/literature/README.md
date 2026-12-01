@@ -2,9 +2,10 @@
 
 Checks citations and turns paper identifiers into citation-ready entries. The
 pack adds the `citation-check` skill, plus an offline extractor for BibTeX and
-Markdown, and the `hypothesis-workflow` skill with its offline slate checker. It
-requires the `arxiv-literature` skill package. The pack declares no MCP server:
-its skills use the PanCite server from the `pancite` pack, and
+Markdown, the `literature-review` skill for multi-source scholarly discovery
+and evidence tables, and the `hypothesis-workflow` skill with its offline slate
+checker. It requires the `arxiv-literature` skill package. The pack declares no
+MCP server: its skills use the PanCite server from the `pancite` pack, and
 `arxiv-literature` uses the same server for BibTeX export and arXiv ID checks.
 
 ```bash
@@ -16,8 +17,9 @@ pancode mcp trust pancite        # if the gateway asks
 
 | Skill | What it does |
 | --- | --- |
-| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline, verifies each through PanCite, and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE, with the evidence for each. It never edits a bibliography. |
-| `hypothesis-workflow` | Turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding through the researcher agent and `citation-check` with every statement cited or marked unsourced, independent council proposals merged with disagreements kept, a testability ranking recorded with `decide` as advice, the smallest experiment for each top hypothesis (a `reproduce` or `numeric-compare` check where the work is computational), and a hazard checkpoint. It ends at the operator's own choice; a headless run ends with the ranked options. |
+| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline, verifies each through PanCite, and reports VERIFIED (distinguishing `match=identifier` and `match=metadata`), MISMATCH, AMBIGUOUS, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE, with the evidence for each. It never edits a bibliography. |
+| `literature-review` | Plans and runs a traceable literature search through PanCite: states scope and inclusion criteria, queries subject-appropriate sources across several formulations with per-provider pagination, resolves identifiers and citation graphs while keeping preprints and published versions apart, builds an evidence table marking metadata vs abstract vs full-text support, and exports verified citations. |
+| `hypothesis-workflow` | Turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding through the researcher agent, `literature-review`, and `citation-check` with an evidence table and every statement cited or marked unsourced, independent council proposals merged with disagreements kept, a testability ranking recorded with `decide` as advice, the smallest experiment for each top hypothesis (a `reproduce` or `numeric-compare` check where the work is computational), and a hazard checkpoint. It ends at the operator's own choice; a headless run ends with the ranked options. |
 | `arxiv-literature` (required package) | Searches arXiv and writes paper cards. With PanCite installed it exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. |
 
 ## The operator chooses

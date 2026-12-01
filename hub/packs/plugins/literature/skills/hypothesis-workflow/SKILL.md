@@ -52,17 +52,24 @@ only for what is missing.
 Collect what is known, with a source for every statement.
 
 1. Dispatch the `researcher` agent with the question and the constraints, and
-   follow the `arxiv-literature` skill for arXiv search and paper cards. Ask
-   for findings whose evidence names a DOI, `arxiv:<id>`, PMID or URL.
+   follow the `literature-review` skill (when PanCite is installed) or the
+   `arxiv-literature` skill for search and paper cards. Ask for findings whose
+   evidence names a DOI, `arxiv:<id>`, PMID or URL.
 2. Verify every identifier through the `citation-check` skill (PanCite
    `verify-citation`, or its `web_fetch` fallback). Record each source's
    verdict: VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE, or UNVERIFIED when no
    check ran.
-3. Write each statement once, with an id (`L1`, `L2`, ...). A statement
-   with no source is kept and marked `"unsourced": true`, and wherever it is
-   quoted to the operator it carries `[unsourced]`. Never cite from memory a
-   work you have not resolved, and never drop a NOT_FOUND or MISMATCH quietly:
-   keep the verdict beside the statement.
+3. Build an evidence table for the sources you cite. Retain each paper's
+   identifier, source URL, retrieval date, study type, and the explicit
+   distinction between metadata, abstract evidence and claims checked against
+   the full text. Never claim full-text support from metadata or an abstract.
+4. Write each statement once, with an id (`L1`, `L2`, ...), recording the
+   evidence-table fields (`url`, `retrievedAt`, `studyType`, `evidenceLevel`)
+   beside `id` and `verdict` on each source when available. A statement with no
+   source is kept and marked `"unsourced": true`, and wherever it is quoted to
+   the operator it carries `[unsourced]`. Never cite from memory a work you
+   have not resolved, and never drop a NOT_FOUND or MISMATCH quietly: keep the
+   verdict beside the statement.
 
 ## Step 3. Council: independent proposals
 
