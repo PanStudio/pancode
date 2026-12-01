@@ -10,7 +10,7 @@ import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
 import { mainGrantsUnavailable, withoutExecuteAutonomy } from "../safety/worker-permit.js";
-import { acpDelegationRoute } from "./acp-delegation-lifecycle.js";
+import { withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
 import {
 	approvedRouteObservation,
 	consumeActiveRouteApproval,
@@ -63,8 +63,7 @@ export function openAttemptAdmission(
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
 	const settings = getEffectiveSettings();
-	const peerRoute = acpDelegationRoute(req, settings);
-	if (peerRoute !== null) req = { ...req, ...peerRoute };
+	req = withAcpDelegationRoute(req, settings);
 
 	const validation = routeValidationProjection(req);
 	const validated = validateJobSpec(validation.jobSpec);

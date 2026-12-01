@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { registerEngineSessionCleanup, registerEngineTerminalTurnSettler } from "../ai.js";
-import { registerEngineApiProvider } from "../api-registry.js";
+import { type EngineRegisteredApiProvider, registerEngineApiProvider } from "../api-registry.js";
 import { forgetCopilotConversation } from "../copilot/session-fs.js";
 import { copilotSdkApiProvider, disposeCopilotConversations, settleCopilotTerminalTurn } from "../copilot/stream.js";
 import { onSessionDeleted } from "../session.js";
@@ -11,6 +11,22 @@ import { openAICompletionsApiProvider } from "./openai-completions.js";
 export { openAICompletionsApiProvider } from "./openai-completions.js";
 export { setGlobalDefaultMaxOutputTokens } from "./output-budget.js";
 
+/**
+ * An ACP agent connection (Antigravity) runs its vendor's own loop over ACP. Its models carry catalog metadata for the
+ * pickers only; PanCode never streams a model round over one (Antigravity terms section 6(b)), so a stream call fails.
+ */
+function refuseAcpAgentStream(): never {
+	throw new Error(
+		"an ACP agent connection (Antigravity) runs its own agent loop and serves PanCode only as an ACP delegation; it is never a model transport",
+	);
+}
+
+const acpAgentApiProvider: EngineRegisteredApiProvider = {
+	api: "acp-agent",
+	stream: refuseAcpAgentStream,
+	streamSimple: refuseAcpAgentStream,
+};
+
 let registered = false;
 
 export function registerPancodeApiProviders(): void {
@@ -19,6 +35,7 @@ export function registerPancodeApiProviders(): void {
 	registerEngineApiProvider(openAICompletionsApiProvider, "pancode");
 	registerEngineApiProvider(ollamaNativeApiProvider, "pancode");
 	registerEngineApiProvider(copilotSdkApiProvider, "pancode");
+	registerEngineApiProvider(acpAgentApiProvider, "pancode");
 	// A call without a session id used the "default" conversation key.
 	registerEngineSessionCleanup((sessionId) => disposeCopilotConversations(sessionId ?? "default"));
 	registerEngineTerminalTurnSettler((sessionId, toolResults) =>

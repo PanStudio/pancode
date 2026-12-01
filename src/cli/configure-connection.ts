@@ -12,14 +12,15 @@
  */
 import { createConnection } from "node:net";
 import chalk from "chalk";
-
 import type { PancodeSettings } from "../core/config.js";
 import { resolveFundingBinding } from "../core/funding-config.js";
+import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
 import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
 import {
+	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
 	type ProviderSupportEntry,
@@ -384,6 +385,8 @@ export function setWorkerDefaultPointer(
 	descriptor: ConnectionDescriptor,
 	model?: string | null,
 ): void {
+	const runtime = getRuntimeRegistry().get(descriptor.runtime);
+	if (runtime && !isFleetDefaultEligibleRuntime(runtime)) throw new Error(acpFleetDefaultRefusal(descriptor.id));
 	settings.fleet.default.connection = descriptor.id;
 	settings.fleet.default.model = model ?? descriptor.defaultModel ?? null;
 }

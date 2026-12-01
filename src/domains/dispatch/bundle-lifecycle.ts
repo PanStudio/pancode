@@ -509,7 +509,8 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const authProfile =
 			(claudeCredential && !claudeCredential.profile.startsWith("env:") ? claudeCredential.profile : undefined) ??
 			(auth?.credentialType === "oauth" && auth.source === "stored-oauth" ? auth.providerId : undefined);
-		const runtimeKind: RunKind = connection.runtime.kind;
+		// The native resolver never hands back an ACP agent connection; one would record as the delegation it runs.
+		const runtimeKind: RunKind = connection.runtime.kind === "acp" ? "acp-delegation" : connection.runtime.kind;
 		const limitations = runtimeLimitations(runtimeKind, connection.runtime.id);
 		return {
 			recipe,

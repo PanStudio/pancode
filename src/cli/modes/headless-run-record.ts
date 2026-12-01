@@ -132,7 +132,7 @@ function mainAgentRow(
 		connectionId: snapshot.connectionId,
 		wireModelId: snapshot.wireModelId,
 		runtimeId: snapshot.runtimeId,
-		runtimeKind: snapshot.runtimeKind,
+		runtimeKind: snapshot.runtimeKind === "acp" ? "acp-delegation" : snapshot.runtimeKind,
 		sessionId,
 		cwd: snapshot.cwd,
 	};

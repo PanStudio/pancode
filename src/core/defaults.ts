@@ -502,6 +502,8 @@ export interface DelegationAgentConfig {
 	 * Agent roles this peer runs when a dispatch of that role names no native
 	 * route and no fleet profile is bound to it, keyed by agent id, each with an
 	 * optional default model and thinking level the request may still override.
+	 * On an Antigravity (`agy acp`) entry a role that a fleet profile also binds
+	 * is refused before launch rather than silently run natively.
 	 */
 	roles?: Record<string, DelegationRoleRoute>;
 }

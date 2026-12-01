@@ -57,7 +57,11 @@ export interface VendorSubscriptionIndex {
 	readonly displayName: string;
 	readonly defaultFamily: ModelFamily;
 	readonly multiFamily: boolean;
-	readonly eligibility: "panos-and-fleet" | "acp-peer-only";
+	/**
+	 * `fleet-workers`: the vendor's own agent loop runs over ACP (Antigravity), so the connection serves only fleet
+	 * workers whose recipes edit the workspace, never Panos chat, memory, compaction, shadow or verification roles.
+	 */
+	readonly eligibility: "panos-and-fleet" | "fleet-workers";
 	readonly eligibilityNote: string;
 	readonly cliModelDiscovery: CliModelDiscoverySpec;
 	readonly sources: ReadonlyArray<string>;
@@ -401,9 +405,9 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 		displayName: "Google Antigravity",
 		defaultFamily: "google",
 		multiFamily: true,
-		eligibility: "acp-peer-only",
+		eligibility: "fleet-workers",
 		eligibilityNote:
-			"Antigravity receives no Panos or fleet role until third-party harness access opens (expected 2026-12-02); keep using the existing agy acp peer delegation.",
+			"Antigravity runs its own agent loop over agy acp under PanCode's approvals, so it serves workspace-edit fleet workers; Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay on another connection.",
 		cliModelDiscovery: {
 			binary: "agy",
 			nonInteractiveCommand: "agy models",
@@ -417,29 +421,19 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 			"https://antigravity.google/docs/cli/reference",
 		],
 		tiers: tierTable([
-			[
-				"free",
-				"Antigravity Free",
-				ANTIGRAVITY_FREE_MODELS,
-				"Gemini 4 Hydrogen after the 2026-11-30 model removals; ACP peer delegation only.",
-			],
-			[
-				"plus",
-				"Google AI Plus",
-				ANTIGRAVITY_FREE_MODELS,
-				"Same model eligibility as Free (Gemini 4 Hydrogen); ACP peer delegation only.",
-			],
+			["free", "Antigravity Free", ANTIGRAVITY_FREE_MODELS, "Gemini 4 Hydrogen after the 2026-11-30 model removals."],
+			["plus", "Google AI Plus", ANTIGRAVITY_FREE_MODELS, "Same model eligibility as Free (Gemini 4 Hydrogen)."],
 			[
 				"pro",
 				"Google AI Pro (paid)",
 				ANTIGRAVITY_PAID_MODELS,
-				"Paid Google AI Pro includes Gemini 4 Carbon, Neon, Hydrogen, plus Claude Opus 5.5 and Sonnet 5.5; ACP peer delegation only.",
+				"Paid Google AI Pro includes Gemini 4 Carbon, Neon, Hydrogen, plus Claude Opus 5.5 and Sonnet 5.5.",
 			],
 			[
 				"ultra",
 				"Google AI Ultra",
 				ANTIGRAVITY_PAID_MODELS,
-				"Highest Antigravity quotas across Gemini 4 and partner Claude 5.5 models; ACP peer delegation only.",
+				"Highest Antigravity quotas across Gemini 4 and partner Claude 5.5 models.",
 			],
 			[
 				"enterprise",
@@ -449,7 +443,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 					...tierModels("gemini-3.1-pro-preview gemini-3.7-flash gemini-3.6-flash"),
 					...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS, "admin-opt-in"),
 				],
-				"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in. ACP peer delegation only.",
+				"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in.",
 			],
 		]),
 	},
@@ -601,13 +595,6 @@ export interface CrossSubscriptionProposal extends AssignedRoleRoute {
 	readonly reason: string;
 }
 
-export interface AntigravityPeerDelegationNote {
-	readonly peerId: "antigravity";
-	readonly command: "agy";
-	readonly args: ReadonlyArray<string>;
-	readonly reason: string;
-}
-
 interface RoleAssignmentBase {
 	readonly role: PanCodeRoleId;
 	readonly desiredClass: ModelClass;
@@ -622,7 +609,6 @@ export type RoleAssignment = RoleAssignmentBase &
 				readonly assigned: null;
 				readonly proposal: CrossSubscriptionProposal;
 		  }
-		| { readonly resolution: "acp-peer-only"; readonly assigned: null; readonly acpPeerId: "antigravity" }
 		| { readonly resolution: "unassigned"; readonly assigned: null; readonly sameSeatAlternative?: AssignedRoleRoute }
 	);
 
@@ -633,8 +619,6 @@ export interface SubscriptionRoleMap {
 	readonly primaryTier?: string;
 	readonly preferredFamily: ModelFamily;
 	readonly inventorySource: "cli-reported" | "tier-index" | "none";
-	readonly acpPeerOnly: boolean;
-	readonly acpPeerDelegation?: AntigravityPeerDelegationNote;
 	readonly roles: Readonly<Record<PanCodeRoleId, RoleAssignment>>;
 }
 
@@ -648,9 +632,7 @@ interface PreparedConnection {
 function prepareConnection(input: SubscriptionConnectionInput): PreparedConnection {
 	const meta =
 		input.runtimeId !== undefined ? findBuiltinRuntimeBootMetadata(input.runtimeId.trim().toLowerCase()) : null;
-	const chatEligible =
-		SUBSCRIPTION_MODEL_INDEX[input.vendor].eligibility !== "acp-peer-only" &&
-		(input.chatEligible ?? (meta === null || meta.kind === "http"));
+	const chatEligible = input.chatEligible ?? (meta === null || meta.kind === "http");
 	if (input.reportedModels !== undefined) {
 		const seen = new Set<string>();
 		const models: ClassifiedModel[] = [];
@@ -700,6 +682,32 @@ function selectInFamily(
 	return null;
 }
 
+/** The one role a fleet-workers vendor serves, and the agents of its group whose recipes edit the workspace. */
+const FLEET_WORKERS_ROLE: PanCodeRoleId = "workers";
+const FLEET_WORKERS_AGENT_IDS: ReadonlySet<string> = new Set([
+	"tester",
+	"coder",
+	"documenter",
+	"wiki-writer",
+	"git-master",
+]);
+
+/** The agents a role binds on a vendor's connection: all of the group, or only the served ones on a fleet-workers vendor. */
+export function roleAgentIdsFor(role: PanCodeRoleDefinition, vendor: SubscriptionVendor): ReadonlyArray<string> {
+	if (SUBSCRIPTION_MODEL_INDEX[vendor].eligibility !== "fleet-workers") return role.agentIds;
+	return role.id === FLEET_WORKERS_ROLE ? role.agentIds.filter((id) => FLEET_WORKERS_AGENT_IDS.has(id)) : [];
+}
+
+/** Why a connection cannot serve a role, or null when it can. */
+function roleBlockedReason(conn: PreparedConnection, role: PanCodeRoleDefinition): string | null {
+	const label = `Connection ${conn.input.connectionId} (${conn.input.runtimeId ?? conn.input.vendor})`;
+	if (SUBSCRIPTION_MODEL_INDEX[conn.input.vendor].eligibility === "fleet-workers" && role.id !== FLEET_WORKERS_ROLE)
+		return `${label} runs its own agent loop and serves only workspace-edit workers, not ${role.label.toLowerCase()}`;
+	if (role.requiresChatRuntime && !conn.chatEligible)
+		return `${label} is worker-only and cannot serve ${role.label.toLowerCase()}`;
+	return null;
+}
+
 function toRoute(conn: PreparedConnection, match: FamilyMatch, family: ModelFamily): AssignedRoleRoute {
 	return {
 		connectionId: conn.input.connectionId,
@@ -719,7 +727,7 @@ function pickCrossSubscriptionProposal(
 	// Prefer same-family over other-family, then closer fallback class, then higher version rank within the same family.
 	let best: { conn: PreparedConnection; family: ModelFamily; match: FamilyMatch; sameFamily: boolean } | null = null;
 	for (const candidate of others) {
-		if (role.requiresChatRuntime && !candidate.chatEligible) continue;
+		if (roleBlockedReason(candidate, role) !== null) continue;
 		for (const family of families) {
 			const match = selectInFamily(candidate.models, family, role.desiredClass);
 			if (!match) continue;
@@ -751,7 +759,7 @@ function sameSeatOtherFamilyAlternative(
 	preferredFamily: ModelFamily,
 	role: PanCodeRoleDefinition,
 ): AssignedRoleRoute | undefined {
-	if (role.requiresChatRuntime && !primary.chatEligible) return undefined;
+	if (roleBlockedReason(primary, role) !== null) return undefined;
 	let best: { match: FamilyMatch; family: ModelFamily } | undefined;
 	for (const family of MODEL_FAMILIES) {
 		if (family === preferredFamily) continue;
@@ -764,7 +772,8 @@ function sameSeatOtherFamilyAlternative(
 /**
  * Pure subscription-to-role resolver. Assigns each role to the primary seat's preferred family
  * (exact then same-family fallback), or proposes another connected subscription without silent
- * cross-account routing. Antigravity receives no Panos or fleet role.
+ * cross-account routing. A fleet-workers vendor (Antigravity) serves only the workers role, for the agents that edit
+ * the workspace.
  */
 export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): SubscriptionRoleMap {
 	const primary = prepareConnection(input.primary);
@@ -784,42 +793,14 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 		inventorySource: primary.inventorySource,
 	};
 
-	if (vendorSpec.eligibility === "acp-peer-only") {
-		const acpPeerDelegation: AntigravityPeerDelegationNote = {
-			peerId: "antigravity",
-			command: "agy",
-			args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
-			reason: vendorSpec.eligibilityNote,
-		};
-		const roles = Object.fromEntries(
-			PANCODE_ROLE_DEFINITIONS.map((role): [PanCodeRoleId, RoleAssignment] => [
-				role.id,
-				{
-					role: role.id,
-					desiredClass: role.desiredClass,
-					resolution: "acp-peer-only",
-					assigned: null,
-					acpPeerId: "antigravity",
-					reason: vendorSpec.eligibilityNote,
-				},
-			]),
-		) as Record<PanCodeRoleId, RoleAssignment>;
-		return { ...base, acpPeerOnly: true, acpPeerDelegation, roles };
-	}
-
 	const others = (input.otherConnections ?? [])
-		.filter(
-			(candidate) =>
-				candidate.connectionId !== input.primary.connectionId &&
-				SUBSCRIPTION_MODEL_INDEX[candidate.vendor].eligibility === "panos-and-fleet",
-		)
+		.filter((candidate) => candidate.connectionId !== input.primary.connectionId)
 		.map(prepareConnection);
 
 	const roles = {} as Record<PanCodeRoleId, RoleAssignment>;
-	const workerOnlyLabel = `Connection ${primary.input.connectionId} (${primary.input.runtimeId ?? primary.input.vendor}) is worker-only`;
 	for (const role of PANCODE_ROLE_DEFINITIONS) {
-		const runtimeBlocked = role.requiresChatRuntime && !primary.chatEligible;
-		const match = runtimeBlocked ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
+		const blocked = roleBlockedReason(primary, role);
+		const match = blocked !== null ? null : selectInFamily(primary.models, preferredFamily, role.desiredClass);
 		if (match) {
 			const exact = match.fallbackStep === 0;
 			roles[role.id] = {
@@ -836,9 +817,10 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 
 		const proposal = pickCrossSubscriptionProposal(role, preferredFamily, others);
 		if (proposal) {
-			const why = runtimeBlocked
-				? `${workerOnlyLabel} and cannot serve ${role.label.toLowerCase()}.`
-				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()}.`;
+			const why =
+				blocked !== null
+					? `${blocked}.`
+					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()}.`;
 			roles[role.id] = {
 				role: role.id,
 				desiredClass: role.desiredClass,
@@ -851,11 +833,12 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 		}
 
 		const sameSeatAlternative = sameSeatOtherFamilyAlternative(primary, preferredFamily, role);
-		const reason = runtimeBlocked
-			? `${workerOnlyLabel} and no chat-eligible connected subscription was supplied.`
-			: primary.inventorySource === "none"
-				? `No subscription tier or CLI-reported model list was supplied for ${primary.input.connectionId}.`
-				: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()} and no other connected subscription can cover it.`;
+		const reason =
+			blocked !== null
+				? `${blocked}, and no connected subscription that can was supplied.`
+				: primary.inventorySource === "none"
+					? `No subscription tier or CLI-reported model list was supplied for ${primary.input.connectionId}.`
+					: `Seat ${primary.input.connectionId} offers no ${preferredFamily} model for ${role.label.toLowerCase()} and no other connected subscription can cover it.`;
 		roles[role.id] = {
 			role: role.id,
 			desiredClass: role.desiredClass,
@@ -866,7 +849,7 @@ export function resolveSubscriptionRoleMap(input: ResolveRoleMapInput): Subscrip
 		};
 	}
 
-	return { ...base, acpPeerOnly: false, roles };
+	return { ...base, roles };
 }
 
 /** Existing settings leaves only; this module never introduces new settings keys. */
@@ -907,7 +890,6 @@ export interface RoleMapSettingsDiff {
 	readonly proposals: ReadonlyArray<CrossSubscriptionDiffProposal>;
 	/** Roles that remained unassigned with no eligible route. */
 	readonly unassigned: ReadonlyArray<{ readonly role: PanCodeRoleId; readonly reason: string }>;
-	readonly acpPeerDelegation?: AntigravityPeerDelegationNote;
 	/** Partial patch covering only the six existing leaves touched by `changes`. */
 	readonly patch: {
 		chat?: { connection: string; model: string };
@@ -959,8 +941,14 @@ function emitRouteChanges(
 	return undefined;
 }
 
+type RoleRoute = Pick<AssignedRoleRoute, "connectionId" | "modelId" | "vendor">;
+
+function servesFleetWorkersOnly(route: RoleRoute | undefined): boolean {
+	return route !== undefined && SUBSCRIPTION_MODEL_INDEX[route.vendor].eligibility === "fleet-workers";
+}
+
 function buildChangesForRoutes(
-	routes: Readonly<Partial<Record<PanCodeRoleId, { connectionId: string; modelId: string }>>>,
+	routes: Readonly<Partial<Record<PanCodeRoleId, RoleRoute>>>,
 	current: RoleMapSettingsSnapshot,
 ): { changes: SettingsLeafChange[]; patch: RoleMapSettingsDiff["patch"] } {
 	const changes: SettingsLeafChange[] = [];
@@ -969,7 +957,9 @@ function buildChangesForRoutes(
 	const chatPatch = emitRouteChanges(changes, "chat", current.chat, routes["panos-chat"]);
 	if (chatPatch) patch.chat = chatPatch;
 
-	const defaultPatch = emitRouteChanges(changes, "fleet.default", current.fleet.default, routes.workers);
+	// A fleet-workers route binds only the agents it serves; as the fleet default it would take every unbound agent.
+	const defaultRoute = servesFleetWorkersOnly(routes.workers) ? undefined : routes.workers;
+	const defaultPatch = emitRouteChanges(changes, "fleet.default", current.fleet.default, defaultRoute);
 	if (defaultPatch) patch.fleet = { default: defaultPatch };
 
 	const nextProfiles: PancodeSettings["fleet"]["profiles"] = structuredClone(current.fleet.profiles);
@@ -980,14 +970,16 @@ function buildChangesForRoutes(
 		if (!roleDef.fleetProfileKey) continue;
 		const route = routes[roleDef.id];
 		if (!route) continue;
-		const existing = nextProfiles[roleDef.fleetProfileKey];
+		// Its own profile, so the agents of the group it does not serve keep the shared group profile.
+		const profileKey = servesFleetWorkersOnly(route) ? route.connectionId : roleDef.fleetProfileKey;
+		const existing = nextProfiles[profileKey];
 		const thinkingLevel: ThinkingLevel = existing?.thinkingLevel ?? "off";
 		if (
 			existing?.connection !== route.connectionId ||
 			existing?.model !== route.modelId ||
 			existing?.thinkingLevel !== thinkingLevel
 		) {
-			nextProfiles[roleDef.fleetProfileKey] = {
+			nextProfiles[profileKey] = {
 				connection: route.connectionId,
 				model: route.modelId,
 				thinkingLevel,
@@ -995,9 +987,9 @@ function buildChangesForRoutes(
 			};
 			profilesChanged = true;
 		}
-		for (const agentId of roleDef.agentIds) {
-			if (nextAgentProfiles[agentId] !== roleDef.fleetProfileKey) {
-				nextAgentProfiles[agentId] = roleDef.fleetProfileKey;
+		for (const agentId of roleAgentIdsFor(roleDef, route.vendor)) {
+			if (nextAgentProfiles[agentId] !== profileKey) {
+				nextAgentProfiles[agentId] = profileKey;
 				agentsChanged = true;
 			}
 		}
@@ -1064,18 +1056,8 @@ export function buildRoleMapSettingsDiff(
 	currentSettings: RoleMapSettingsSnapshot,
 	options: BuildRoleMapDiffOptions = {},
 ): RoleMapSettingsDiff {
-	if (plan.acpPeerOnly) {
-		return {
-			changes: [],
-			proposals: [],
-			unassigned: [],
-			...(plan.acpPeerDelegation !== undefined ? { acpPeerDelegation: plan.acpPeerDelegation } : {}),
-			patch: {},
-		};
-	}
-
 	const accepted = new Set<PanCodeRoleId>(options.acceptedProposals ?? []);
-	const activeRoutes: Partial<Record<PanCodeRoleId, { connectionId: string; modelId: string }>> = {};
+	const activeRoutes: Partial<Record<PanCodeRoleId, RoleRoute>> = {};
 	const pendingProposals: Array<{ role: PanCodeRoleId; proposal: CrossSubscriptionProposal }> = [];
 	const unassigned: Array<{ role: PanCodeRoleId; reason: string }> = [];
 

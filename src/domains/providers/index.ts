@@ -31,7 +31,11 @@ export {
 	recordProbedModelSnapshot,
 } from "./connection-model-cache.js";
 export type { ConnectionHealth, ConnectionHealthStatus, ConnectionStatus, ProvidersContract } from "./contract.js";
-export { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
+export {
+	isConnectionEligibleRuntime,
+	isFleetDefaultEligibleRuntime,
+	isOrchestratorEligibleRuntime,
+} from "./eligibility.js";
 export {
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,

@@ -11,6 +11,8 @@ import {
 	WORKER_PERMISSION_MODES,
 } from "./defaults.js";
 import { parseReplyLanguage } from "./reply-language.js";
+import { acpFleetDefaultRefusal } from "./runtime-vocabulary.js";
+import { findBuiltinRuntimeBootMetadata } from "./runtimes/boot-manifest.js";
 import { redactedUpstreamProxy } from "./sandbox/egress/policy.js";
 import { getAtPath, setAtPath } from "./session-routing.js";
 import {
@@ -430,6 +432,8 @@ export function applyControlValue(
 		const connection = candidate.connections.find((connection) => connection.id === value);
 		if (routeRoot !== "fleet.default" && connection && facts.workerOnly(connection.runtime))
 			throw new Error("Chat and memory need an HTTP/native connection; this connection is for workers only.");
+		if (routeRoot === "fleet.default" && connection && findBuiltinRuntimeBootMetadata(connection.runtime)?.kind === "acp")
+			throw new Error(acpFleetDefaultRefusal(connection.id));
 		if (getAtPath(settings, path) !== value) setAtPath(candidate, `${routeRoot}.model`, null);
 	}
 	for (const root of routeRoots) {

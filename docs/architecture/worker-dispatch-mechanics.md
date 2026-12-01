@@ -249,9 +249,9 @@ dispatch carries `readOnly: true`. A read-only dispatch is admitted only on
 Codex, which runs under `--sandbox read-only`; Claude Code, Antigravity, Pi and
 OpenCode are refused it, because their read-only modes are a tool list or a mode
 the peer honors, not a guarantee (see
-[Read-only runs](safety-model.md#read-only-runs)). The `codex-cli`, `pi-cli`, `opencode-cli`, and `antigravity`
+[Read-only runs](safety-model.md#read-only-runs)). The `codex-cli`, `pi-cli` and `opencode-cli`
 runtimes declare a one-shot external agent loop and never retry automatically,
-even when read-only. Every other subprocess run and every ACP delegation run
+even when read-only; an `antigravity` connection dispatches as an ACP delegation. Every other subprocess run and every ACP delegation run
 fails closed on retry, because PanCode cannot prove the failed attempt left the
 workspace unchanged and no isolated retry workspaces exist.
 

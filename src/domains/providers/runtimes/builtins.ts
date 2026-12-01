@@ -12,6 +12,7 @@
 
 import type { RuntimeRegistry } from "../registry.js";
 import type { RuntimeDescriptor } from "../types/runtime-descriptor.js";
+import antigravity from "./antigravity.js";
 import claudeCode from "./claude/claude-code.js";
 import claudeSdk from "./claude/claude-sdk.js";
 import alcf from "./cloud/alcf.js";
@@ -79,6 +80,7 @@ const BUILTIN_RUNTIMES: ReadonlyArray<RuntimeDescriptor> = [
 	codexCli,
 	opencodeCliRuntime,
 	piCliRuntime,
+	antigravity,
 ];
 
 export function registerBuiltinRuntimes(registry: RuntimeRegistry): void {

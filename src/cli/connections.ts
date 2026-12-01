@@ -16,6 +16,7 @@ import {
 import { THINKING_LEVELS, type ThinkingLevel } from "../core/defaults.js";
 import { loadDomains } from "../core/domain-loader.js";
 import { parseDuration } from "../core/duration.js";
+import { acpFleetDefaultRefusal } from "../core/runtime-vocabulary.js";
 import { readLayeredSettings, settingsSourceFor } from "../core/settings-layers.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -357,6 +358,10 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 			printError(
 				`cannot use connection '${selectedConnection.id}' for ${labels[role]}: ${runtimeNotRegistered(selectedConnection.runtime)}`,
 			);
+			return 1;
+		}
+		if (role === "fleet" && runtime.kind === "acp") {
+			printError(acpFleetDefaultRefusal(selectedConnection.id));
 			return 1;
 		}
 		if (!(role === "fleet" ? isConnectionEligibleRuntime(runtime) : isOrchestratorEligibleRuntime(runtime))) {

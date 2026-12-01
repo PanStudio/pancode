@@ -21,6 +21,7 @@ import {
 	buildProviderSupportEntry,
 	configuredConnectionsForRuntime,
 	describeRuntimeModels,
+	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	listProviderSupportEntries,
 	type ProviderSupportEntry,
@@ -874,9 +875,11 @@ export async function runConnectionSetupInteractive(
 		: defaults.setOrchestrator
 			? true
 			: await askYesNo(rl, "use as orchestrator (chat) connection?", !settings.chat.connection);
-	const setWorkerDefault = defaults.setWorkerDefault
-		? true
-		: await askYesNo(rl, "use as fleet default?", !settings.fleet.default.connection);
+	const setWorkerDefault = !isFleetDefaultEligibleRuntime(runtime)
+		? false
+		: defaults.setWorkerDefault
+			? true
+			: await askYesNo(rl, "use as fleet default?", !settings.fleet.default.connection);
 	const setBackground = !isOrchestratorEligibleRuntime(runtime)
 		? false
 		: defaults.setBackground

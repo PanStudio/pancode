@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readSettings } from "../../../core/config.js";
+import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../../core/antigravity-profile.js";
+import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
+import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import { acpFleetDefaultRefusal } from "../../../core/runtime-vocabulary.js";
 import type { SettingsScalarRepair } from "../../../core/settings-issues.js";
 import { formatSettingsLayerIssue } from "../../../core/settings-layer-diagnostics.js";
 import {
@@ -13,6 +16,7 @@ import {
 } from "../../../core/settings-layers.js";
 import { repairSettingsCoercions } from "../../../core/settings-repair.js";
 import { resolvePancodeDirs } from "../../../core/xdg.js";
+import { findExecutableOnPath } from "../../../lib/programs/resolve.js";
 import {
 	type AuthStorage,
 	connectionRequiresAuth,
@@ -153,6 +157,49 @@ export interface DoctorProbeObservation {
 	advertised: string[];
 	resident: string[];
 	cacheAdvisories: ReadonlyArray<string>;
+}
+
+/**
+ * The passive row for an ACP agent connection (Antigravity): agy on PATH, a profile this user owns (metadata only),
+ * the cached `session/new` model list, and the roles it serves. Never launches agy, whose every launch unpacks about
+ * 1 GB.
+ */
+async function acpAgentConnectionFinding(
+	settings: Readonly<PancodeSettings>,
+	connection: ConnectionDescriptor,
+	active: boolean,
+	snapshot: { models: ReadonlyArray<string>; observedAt: string } | null,
+): Promise<DoctorFinding> {
+	const name = `connection ${connection.id}`;
+	const failed = (detail: string): DoctorFinding => ({
+		ok: !active,
+		...(!active ? { level: "warn" as const } : {}),
+		name,
+		detail,
+	});
+	const agent = delegationAgentFor(settings, connection.id);
+	if (agent === undefined || !isAntigravityAcp(agent))
+		return failed(
+			`integrations.externalAgents entry '${connection.id}' does not run \`agy acp\`, so this connection cannot launch Antigravity`,
+		);
+	const binary = findExecutableOnPath(agent.command);
+	if (binary === null) return failed("Antigravity CLI (agy) is not on PATH; install it, then sign in once with `agy`");
+	try {
+		assertOwnerBoundAntigravity(agent, process.cwd());
+	} catch (error) {
+		return failed(error instanceof Error ? error.message : String(error));
+	}
+	if (settings.fleet.default.connection === connection.id) return failed(acpFleetDefaultRefusal(connection.id));
+	const models =
+		snapshot !== null && snapshot.models.length > 0
+			? `${snapshot.models.length} models cached from agy's session/new at ${snapshot.observedAt}`
+			: "no model list cached yet; the fleet model picker lists agy's models live";
+	return {
+		ok: true,
+		level: "info",
+		name,
+		detail: `agy at ${binary}, profile owned by this user; ${models}; serves workspace-edit workers through fleet profiles, while Panos chat, memory, compaction, shadow, read-only, verification and architect roles stay native. Passive check: agy was not launched.`,
+	};
 }
 
 /** Passive endpoint result and any model inventory it returned. Null means no check exists, not success. */
@@ -386,6 +433,15 @@ export async function runDoctorModelChecks(
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
+			const acpFinding =
+				runtime.kind === "acp"
+					? await acpAgentConnectionFinding(
+							settings,
+							connection,
+							active,
+							readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache }),
+						)
+					: null;
 			observations.set(connection.id, observation);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
@@ -398,52 +454,54 @@ export async function runDoctorModelChecks(
 						? " PanCode does not gate this CLI's tool calls (trustedUnmediated: true)."
 						: " PanCode does not gate this CLI's tool calls; write workers require trustedUnmediated: true.";
 			const connectionFinding: DoctorFinding =
-				projectKeyUnset !== null
-					? {
-							ok: !active,
-							...(!active ? { level: "warn" as const } : {}),
-							name: `connection ${connection.id}`,
-							detail: `${credentialDetail}, so no request was sent. Set ${projectKeyUnset}, then rerun \`pancode doctor\`.`,
-						}
-					: observation === null
+				acpFinding !== null
+					? acpFinding
+					: projectKeyUnset !== null
 						? {
-								ok: credentialAvailable || !active,
-								...(credentialAvailable ? { level: "info" as const } : !active ? { level: "warn" as const } : {}),
+								ok: !active,
+								...(!active ? { level: "warn" as const } : {}),
 								name: `connection ${connection.id}`,
-								detail: `${credentialDetail}; ${
-									runtime.kind !== "http" && typeof runtime.probe === "function"
-										? "standard doctor does not run this runtime’s subprocess check; endpoint reachability is not verified"
-										: `${runtime.id} exposes no passive endpoint check, so reachability is not verified until a request`
-								}.${unmediatedDetail} No generation was attempted.`,
+								detail: `${credentialDetail}, so no request was sent. Set ${projectKeyUnset}, then rerun \`pancode doctor\`.`,
 							}
-						: observation.probe.ok
+						: observation === null
 							? {
 									ok: credentialAvailable || !active,
-									...(!credentialAvailable && !active ? { level: "warn" as const } : {}),
+									...(credentialAvailable ? { level: "info" as const } : !active ? { level: "warn" as const } : {}),
 									name: `connection ${connection.id}`,
-									detail: `${runtime.id === "alcf" ? "ALCF catalog reachable; configured inference URL not checked" : `${where} reachable`}${
-										observation.probe.latencyMs === undefined ? "" : ` in ${observation.probe.latencyMs}ms`
-									}; ${credentialDetail}; passive metadata only, no generation was attempted${
-										observation.advertised.length > 0
-											? `; ${observation.advertised.length} models read live`
-											: "; no model list returned"
-									}`,
+									detail: `${credentialDetail}; ${
+										runtime.kind !== "http" && typeof runtime.probe === "function"
+											? "standard doctor does not run this runtime’s subprocess check; endpoint reachability is not verified"
+											: `${runtime.id} exposes no passive endpoint check, so reachability is not verified until a request`
+									}.${unmediatedDetail} No generation was attempted.`,
 								}
-							: runtime.id === "copilot-sdk" &&
-									observation.probe.failureKind === "authentication" &&
-									options.copilotKeychainLogin !== undefined
+							: observation.probe.ok
 								? {
-										ok: true,
-										level: "warn" as const,
+										ok: credentialAvailable || !active,
+										...(!credentialAvailable && !active ? { level: "warn" as const } : {}),
 										name: `connection ${connection.id}`,
-										detail: `${where} was checked with the keychain closed and saw no login; ${copilotKeychainOnlyDetail(options.copilotKeychainLogin)}. This was a passive metadata check; no generation was attempted.`,
+										detail: `${runtime.id === "alcf" ? "ALCF catalog reachable; configured inference URL not checked" : `${where} reachable`}${
+											observation.probe.latencyMs === undefined ? "" : ` in ${observation.probe.latencyMs}ms`
+										}; ${credentialDetail}; passive metadata only, no generation was attempted${
+											observation.advertised.length > 0
+												? `; ${observation.advertised.length} models read live`
+												: "; no model list returned"
+										}`,
 									}
-								: {
-										ok: !active,
-										...(!active ? { level: "warn" as const } : {}),
-										name: `connection ${connection.id}`,
-										detail: `${where} was not verified: ${observation.probe.error ?? "no reply"}. ${credentialDetail}. This was a passive metadata check; no generation was attempted.`,
-									};
+								: runtime.id === "copilot-sdk" &&
+										observation.probe.failureKind === "authentication" &&
+										options.copilotKeychainLogin !== undefined
+									? {
+											ok: true,
+											level: "warn" as const,
+											name: `connection ${connection.id}`,
+											detail: `${where} was checked with the keychain closed and saw no login; ${copilotKeychainOnlyDetail(options.copilotKeychainLogin)}. This was a passive metadata check; no generation was attempted.`,
+										}
+									: {
+											ok: !active,
+											...(!active ? { level: "warn" as const } : {}),
+											name: `connection ${connection.id}`,
+											detail: `${where} was not verified: ${observation.probe.error ?? "no reply"}. ${credentialDetail}. This was a passive metadata check; no generation was attempted.`,
+										};
 			const cache = (observation?.cacheAdvisories ?? []).map(
 				(detail): DoctorFinding => ({ ok: true, level: "warn", name: `cache ${connection.id}`, detail }),
 			);

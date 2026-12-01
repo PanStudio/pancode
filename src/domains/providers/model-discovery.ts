@@ -93,7 +93,7 @@ export function hasLiveModelCatalog(status: ConnectionStatus): boolean {
  */
 export function runtimeListsModelsLive(runtime: Pick<RuntimeDescriptor, "kind" | "probe" | "probeModels">): boolean {
 	return (
-		(runtime.kind === "http" || runtime.kind === "sdk") &&
+		(runtime.kind === "http" || runtime.kind === "sdk" || runtime.kind === "acp") &&
 		(typeof runtime.probe === "function" || typeof runtime.probeModels === "function")
 	);
 }

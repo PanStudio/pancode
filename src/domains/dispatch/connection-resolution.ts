@@ -5,6 +5,7 @@
  * capability gates, tool-call capability, best-available and capability-matched picks, and the resolved connection.
  */
 
+import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import type { ConfigContract } from "../config/contract.js";
 import { type EffectivePricing, resolveEffectivePricing } from "../providers/catalog.js";
@@ -132,6 +133,11 @@ export function capabilityInfoForModel(
 	return capabilityInfoForStatusModel(providers, status, wireModelId);
 }
 
+function runsThroughAcpAgent(providers: ProvidersContract, connectionId: string): boolean {
+	const connection = providers.getConnection(connectionId);
+	return connection !== null && providers.getRuntime(connection.runtime)?.kind === "acp";
+}
+
 function runtimeIdForConnection(providers: ProvidersContract, connectionId: string): string | null {
 	return providers.getConnection(connectionId)?.runtime ?? null;
 }
@@ -257,6 +263,7 @@ function pickCapabilityMatchedWorker(
 	if ((!required || required.length === 0) && !runtimeId) return null;
 	if (
 		workerDefault?.connection &&
+		!runsThroughAcpAgent(providers, workerDefault.connection) &&
 		(!runtimeId || runtimeIdForConnection(providers, workerDefault.connection) === runtimeId) &&
 		supportsRequiredCapabilities(
 			capabilityInfoForModel(providers, workerDefault.connection, workerDefault.model),
@@ -267,6 +274,7 @@ function pickCapabilityMatchedWorker(
 	}
 	for (const profile of Object.values(workerProfiles)) {
 		if (!profile.connection) continue;
+		if (runsThroughAcpAgent(providers, profile.connection)) continue;
 		if (runtimeId && runtimeIdForConnection(providers, profile.connection) !== runtimeId) continue;
 		if (supportsRequiredCapabilities(capabilityInfoForModel(providers, profile.connection, profile.model), required)) {
 			return profile;
@@ -323,7 +331,7 @@ function pickBestAvailableWorker(
 	const candidates: BestAvailableWorker[] = [];
 	for (const [index, status] of statuses.entries()) {
 		if (connectionUsabilityProblem(status) !== null) continue;
-		if (!status.runtime) continue;
+		if (!status.runtime || status.runtime.kind === "acp") continue;
 		if (runtimeId && status.runtime.id !== runtimeId && status.connection.runtime !== runtimeId) continue;
 		const requestedModel = selectedModel ?? status.connection.defaultModel ?? null;
 		if (!requestedModel) continue;
@@ -381,6 +389,14 @@ function resolveSelectedDispatchConnection(
 			ok: false,
 			reason: `runtime '${runtime.id}' is not a fleet-dispatch connection`,
 			message: `dispatch: connection '${connectionId}' uses runtime '${runtime.id}' (${runtime.kind}); this runtime is not a fleet-dispatch connection`,
+		};
+	}
+	// An ACP agent connection runs through ACP delegation, which admission routes before this native resolver.
+	if (runtime.kind === "acp") {
+		return {
+			ok: false,
+			reason: `connection '${connectionId}' runs its own agent over ACP, not a native worker`,
+			message: `dispatch: ${acpFleetDefaultRefusal(connectionId)}`,
 		};
 	}
 	const status = providers.list().find((entry) => entry.connection.id === connection.id);

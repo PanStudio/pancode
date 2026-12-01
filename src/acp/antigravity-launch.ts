@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
-import { homedir, hostname, tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { antigravityProfile } from "../core/antigravity-profile.js";
 import type { DelegationAgentConfig } from "../core/defaults.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { processAlive, processBirthToken, processIdentityAlive } from "../core/process-identity.js";
@@ -29,13 +30,6 @@ const LINUX_CA_BUNDLES = [
 	"/etc/pki/tls/certs/ca-bundle.crt",
 	"/etc/ssl/cert.pem",
 ];
-const PATH_FLAGS = new Set(["--gemini-dir", "--gemini_dir", "--app-data-dir", "--app_data_dir"]);
-const GEMINI_DIR_FLAGS = new Set(["--gemini-dir", "--gemini_dir"]);
-const APP_DATA_DIR_FLAGS = new Set(["--app-data-dir", "--app_data_dir"]);
-/** agy's defaults for a launch that names no profile flag: `~/.gemini` and `antigravity-cli` inside it. */
-const DEFAULT_GEMINI_DIR = ".gemini";
-const DEFAULT_APP_DATA_DIR = "antigravity-cli";
-
 interface OwnerMarker {
 	version: 1;
 	host: string;
@@ -56,33 +50,6 @@ interface AntigravityLaunch {
 	discard(): void;
 	/** Waits for the orphan sweep, then removes this launch's dir. Call after the child exited. */
 	cleanup(): Promise<void>;
-}
-
-/** An `agy acp` recipe, whether the command is the bare name or a path to the binary. */
-export function isAntigravityAcp(agent: DelegationAgentConfig): boolean {
-	const name = path
-		.basename(agent.command)
-		.toLowerCase()
-		.replace(/\.(?:exe|cmd|bat)$/u, "");
-	return name === "agy" && agent.args[0] === "acp";
-}
-
-function expandHome(value: string, home: string | undefined): string {
-	if (home === undefined) return value;
-	return value === "~" ? home : value.startsWith("~/") ? path.join(home, value.slice(2)) : value;
-}
-
-/** The last non-empty value given for one of `flags`, as `--flag value` or `--flag=value`; a consumed value is skipped. */
-function flagValue(args: ReadonlyArray<string>, flags: ReadonlySet<string>): string | undefined {
-	let value: string | undefined;
-	for (let index = 0; index < args.length; index++) {
-		const [flag, inline] = (args[index] ?? "").split(/=(.*)/su, 2);
-		if (flag === undefined || !flags.has(flag)) continue;
-		const given = inline ?? args[++index];
-		// A trailing flag or an empty value names no directory; agy's default stands.
-		if (given !== undefined && given.trim().length > 0) value = given;
-	}
-	return value;
 }
 
 /**
@@ -195,17 +162,7 @@ export function prepareAntigravityLaunch(
 		if (value !== undefined) env[name] = value;
 	}
 	Object.assign(env, FORCED, certificateEnv(env, process.env));
-	const home = [env.HOME, process.env.HOME, homedir()].find((value) => value !== undefined && value.length > 0);
-	const args = agent.args.map((arg, index) => {
-		const [flag, inline] = arg.split(/=(.*)/su, 2);
-		if (inline !== undefined && flag !== undefined && PATH_FLAGS.has(flag)) return `${flag}=${expandHome(inline, home)}`;
-		return PATH_FLAGS.has(agent.args[index - 1] ?? "") ? expandHome(arg, home) : arg;
-	});
-	const profileDir = path.resolve(
-		cwd,
-		flagValue(args, GEMINI_DIR_FLAGS) ?? path.join(home ?? homedir(), DEFAULT_GEMINI_DIR),
-		flagValue(args, APP_DATA_DIR_FLAGS) ?? DEFAULT_APP_DATA_DIR,
-	);
+	const { args, profileDir } = antigravityProfile(agent, env.HOME, cwd);
 	// An entry TMPDIR relocates the PanCode-owned root; the entry's directory itself is never scanned.
 	const root = ownedRoot(env.TMPDIR ? env.TMPDIR : tmpdir());
 	const namespace = pidNamespace();
