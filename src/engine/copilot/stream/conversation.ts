@@ -209,21 +209,28 @@ export class Conversation {
 
 	/**
 	 * Abort an in-flight Copilot turn parked on a terminal PanCode tool (such as `finish`) without making another
-	 * model call, settle any waiters the runtime did not retire via its signal, and leave the session idle and
-	 * resumable. Returns false if the session was disposed or abort failed or timed out.
+	 * model call, and wait for the aborted turn's `session.idle` so a same-process next turn never receives it as
+	 * an abort of its own step. The SDK fires the parked handler's abort signal before `session.abort()` resolves,
+	 * retiring `parked` through `park()`. Returns false if disposed, abort fails, or `session.idle` does not arrive
+	 * in time.
 	 */
 	async closePendingTools(): Promise<boolean> {
 		if (this.disposed) return false;
-		const aborted = await completedWithin(this.session.abort(), DISPOSE_RPC_TIMEOUT_MS);
-		await Promise.resolve();
-		if (!aborted || this.disposed) return false;
-		// Settle waiters whose handler signal was not fired by abort (for example in test fakes) only after
-		// session.abort() has acknowledged, so the SDK never forwards the rejection as a tool error to the model.
-		const error = new Error("PanCode ended the turn on a terminal tool; no follow-up model call was needed");
-		for (const waiter of this.parked.values()) waiter.reject(error);
-		this.parked.clear();
-		this.delivered.clear();
-		return true;
+		let resolveIdle: (() => void) | undefined;
+		const idle = new Promise<void>((resolve) => {
+			resolveIdle = resolve;
+		});
+		const unsubscribe = this.session.on((event) => {
+			if (event.type === "session.idle") resolveIdle?.();
+		});
+		try {
+			const aborted = await completedWithin(Promise.all([this.session.abort(), idle]), DISPOSE_RPC_TIMEOUT_MS);
+			if (!aborted || this.disposed) return false;
+			this.delivered.clear();
+			return true;
+		} finally {
+			unsubscribe();
+		}
 	}
 
 	/**

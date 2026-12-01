@@ -363,14 +363,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			return;
 		}
 		if (event.type === "tool_execution_end") {
-			if (
-				typeof event.result === "object" &&
-				event.result !== null &&
-				"terminate" in event.result &&
-				event.result.terminate === true
-			) {
-				terminalToolCallIds.add(event.toolCallId);
-			}
+			if (event.result?.terminate === true) terminalToolCallIds.add(event.toolCallId);
 			return;
 		}
 		if (event.type === "turn_end") {

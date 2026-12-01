@@ -94,7 +94,10 @@ export function disposeCopilotConversations(sessionId: string): void {
  * Close a Copilot conversation's parked turn when PanCode ends the run on a terminal tool batch (such as `finish`).
  * PanCode does not send a follow-up step for those results, so without settling here the conversation stays
  * `awaiting-tools` and is never persisted for the next process. Aborting the parked turn ends it without an extra
- * model call, records the settled tool results in `synced` so the diverged-transcript guard stays intact, clears
+ * model call: Copilot records the parked call as aborted (`abort` + `external_tool.completed`), not PanCode's tool
+ * result. Appending PanCode's `toolResult` fingerprints to `synced` is still right because the next call checks
+ * `synced` as an exact prefix of PanCode's transcript (and still reseeds on compaction or rewrite), while a terminal
+ * tool's result carries nothing the next turn needs beyond the model's own call arguments. Clears
  * `pendingToolCallIds`, marks the conversation `idle`, and persists it.
  */
 export async function settleCopilotTerminalTurn(
