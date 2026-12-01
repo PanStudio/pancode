@@ -106,15 +106,15 @@ entries:
     publisher: panstudio
     name: autotldr
     description: Point it at anything. Get back what it means, in the shape you asked for.
-    version: 0.2.0
+    version: 0.2.2
     source:
-      repo: https://github.com/akougkas/AutoTLDR
-      commit: 335637919dbe5e3c5e0d721698f9198f7edf71d9
+      repo: https://github.com/PanStudio/autotldr
+      commit: d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c
       subdir: pancode
-    sha256: 01e55e2ece4973491542b15738be7a7b7780d960ca0ec91bcd183a4eb224553c
-    license: MIT
+    sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
+    license: Apache-2.0
     tier: verified
-    mcpDigest: 216aca302f252b8c0691cf41ecda3c05138c2b718cd145b379fb30a83088f560
+    mcpDigest: bbc89a38c0b5b7ff00604044c9d4a027ed81bfa87b2c6af62a9b72b6c568c921
   - kind: skill
     publisher: pancode
     name: backlog
@@ -187,22 +187,6 @@ entries:
         name: campaign
         description: Run one seeded project across a roster of models and report how
           each run ended, its gates, refusals and tokens.
-  - kind: plugin
-    publisher: panstudio
-    name: cite-nexus
-    description: CiteNexus connects research assistants to free scholarly metadata
-      and optional academic APIs. Discover papers, resolve identifiers, check
-      references, and export BibTeX, RIS or CSL-JSON with source provenance. No
-      model or API key is required for default searches.
-    version: 0.2.5
-    source:
-      repo: https://github.com/akougkas/cite-nexus-mcp
-      commit: 881debc25c03f82abeccc6bbbc86e33954abe674
-      subdir: pancode
-    sha256: 7678668fa62b76d364b04826f304eb0a542efb463e89cdd4beca523189e501f2
-    license: MIT
-    tier: verified
-    mcpDigest: 85cda95437e00b317165f27ac0280758f8956fdca17d37ce0b4bc7a0eca470a4
   - kind: skill
     publisher: pancode
     name: coding-standards
@@ -706,6 +690,22 @@ entries:
       - kind: extension
         name: music
         description: Focus radio in a dock pane below PanCode, played by cliamp.
+  - kind: plugin
+    publisher: panstudio
+    name: pancite
+    description: PanCite connects research assistants to free scholarly metadata and
+      optional academic APIs. Discover papers, resolve identifiers, check
+      references, and export BibTeX, RIS or CSL-JSON with source provenance. No
+      model or API key is required for default searches.
+    version: 0.3.0
+    source:
+      repo: https://github.com/PanStudio/pancite
+      commit: b2610b167830a2ab9d6851af171fefe5fd5cd761
+      subdir: pancode
+    sha256: 51bfac1d3e67ce2a0c19ebad201b728eec47b935b483c9e10caabfb828ffde30
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 605c2d5740cb45adf28bf0d5e11b72dea0543bbdecf354a521ca188592b8cac8
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -1588,15 +1588,15 @@ entries:
     publisher: panstudio
     name: zulipchat
     description: Zulip messaging and search, and hand-off to Zulip agent bots.
-    version: 0.8.1
+    version: 0.8.3
     source:
-      repo: https://github.com/akougkas/zulipchat-mcp
-      commit: a1c464f5e8d8d68c95e8e1f83dde20658fd2664c
+      repo: https://github.com/PanStudio/zulipchat-mcp
+      commit: d70d96d30d9e14b16a7748a690fac161dea31411
       subdir: pancode
-    sha256: a75ee79f19d48f0ff0b9c56afdacb2996a876ca0a477faac3f9d732f7853a1b3
+    sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
     license: MIT
     tier: verified
-    mcpDigest: 5dad9e2b09cf1524659c2f89233f042da1657c661b5165142a809c349811243e
+    mcpDigest: 6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c
     provides:
       - kind: skill
         name: zulipchat

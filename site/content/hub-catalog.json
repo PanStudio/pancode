@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "794fc9c2a839e7f594063f318e6b808be3f3840c4bfaedd556479c2439b7ad9f",
+		"sha256": "05370c8dc3460ef3ed4b60678784e9607faae37c8a82444afa15e174e6e8341f",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -102,35 +102,18 @@
 			"kind": "plugin",
 			"name": "autotldr",
 			"publisher": "panstudio",
-			"version": "0.2.0",
+			"version": "0.2.2",
 			"description": "Point it at anything. Get back what it means, in the shape you asked for.",
 			"category": null,
 			"tier": "verified",
-			"licence": "MIT",
+			"licence": "Apache-2.0",
 			"source": {
-				"repository": "https://github.com/akougkas/AutoTLDR",
-				"commit": "335637919dbe5e3c5e0d721698f9198f7edf71d9",
+				"repository": "https://github.com/PanStudio/autotldr",
+				"commit": "d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c",
 				"path": "pancode"
 			},
-			"sha256": "01e55e2ece4973491542b15738be7a7b7780d960ca0ec91bcd183a4eb224553c",
+			"sha256": "38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac",
 			"install": "pancode hub install plugin:autotldr"
-		},
-		{
-			"kind": "plugin",
-			"name": "cite-nexus",
-			"publisher": "panstudio",
-			"version": "0.2.5",
-			"description": "CiteNexus connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/cite-nexus-mcp",
-				"commit": "881debc25c03f82abeccc6bbbc86e33954abe674",
-				"path": "pancode"
-			},
-			"sha256": "7678668fa62b76d364b04826f304eb0a542efb463e89cdd4beca523189e501f2",
-			"install": "pancode hub install plugin:cite-nexus"
 		},
 		{
 			"kind": "plugin",
@@ -197,6 +180,23 @@
 		},
 		{
 			"kind": "plugin",
+			"name": "pancite",
+			"publisher": "panstudio",
+			"version": "0.3.0",
+			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/pancite",
+				"commit": "b2610b167830a2ab9d6851af171fefe5fd5cd761",
+				"path": "pancode"
+			},
+			"sha256": "51bfac1d3e67ce2a0c19ebad201b728eec47b935b483c9e10caabfb828ffde30",
+			"install": "pancode hub install plugin:pancite"
+		},
+		{
+			"kind": "plugin",
 			"name": "science-data",
 			"publisher": "pancode",
 			"version": "0.5.0",
@@ -246,17 +246,17 @@
 			"kind": "plugin",
 			"name": "zulipchat",
 			"publisher": "panstudio",
-			"version": "0.8.1",
+			"version": "0.8.3",
 			"description": "Zulip messaging and search, and hand-off to Zulip agent bots.",
 			"category": null,
 			"tier": "verified",
 			"licence": "MIT",
 			"source": {
-				"repository": "https://github.com/akougkas/zulipchat-mcp",
-				"commit": "a1c464f5e8d8d68c95e8e1f83dde20658fd2664c",
+				"repository": "https://github.com/PanStudio/zulipchat-mcp",
+				"commit": "d70d96d30d9e14b16a7748a690fac161dea31411",
 				"path": "pancode"
 			},
-			"sha256": "a75ee79f19d48f0ff0b9c56afdacb2996a876ca0a477faac3f9d732f7853a1b3",
+			"sha256": "63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae",
 			"install": "pancode hub install plugin:zulipchat"
 		},
 		{
