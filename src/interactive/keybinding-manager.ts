@@ -70,6 +70,8 @@ export interface PlatformKeybindingWarning {
 	terminal: string;
 	reason: string;
 	source: "default" | "user";
+	leader?: string;
+	hint?: string | null;
 }
 
 export interface LeaderTarget {
@@ -268,15 +270,11 @@ export function formatInvalidKeybindingNotice(invalid: ReadonlyArray<InvalidKeyb
 }
 
 function terminalKeySupportFromHost(host: TerminalKeyHost): TerminalKeySupport {
-	const isAppleTerminal = host.layers.some((layer) => layer.id === "apple-terminal");
 	const isVscode = host.layers.some((layer) => layer.id === "vscode");
-	const reason = isAppleTerminal
-		? "Terminal.app sends Option-letter as composed text unless Use Option as Meta key is enabled"
-		: (host.hint ?? (host.supportsCsiU ? "CSI-u capable terminal" : "CSI-u support not detected"));
 	return {
 		name: host.name,
 		supportsCsiU: host.supportsCsiU,
-		reason,
+		reason: host.hint ?? (host.supportsCsiU ? "CSI-u capable terminal" : "CSI-u support not detected"),
 		altLetterMode: host.optionTypesText ? "text" : "meta",
 		...(isVscode ? { ideReservedKeys: ["ctrl+p", "shift+ctrl+p", "ctrl+l"] } : {}),
 		menuLetters: host.menuLetters,
@@ -364,7 +362,7 @@ export function detectPlatformKeybindingWarnings(
 		const source = userValue === undefined ? "default" : "user";
 		const keys = userValue === undefined ? defaultBindingValue(id) : normalizeBindingValue(userValue);
 		if (source === "default" && id === "pancode.leader" && leaderMoved) {
-			hostDefaultKeys.push(...keys);
+			hostDefaultKeys.push("ctrl+g");
 			continue;
 		}
 		const risky = keys.filter((key) => {
@@ -387,6 +385,8 @@ export function detectPlatformKeybindingWarnings(
 			terminal: support.name,
 			reason: support.hint ?? support.reason,
 			source: "default",
+			leader: support.leaderKeys?.[0] ?? "ctrl+g",
+			hint: support.hint ?? null,
 		});
 	}
 	return warnings;
@@ -399,16 +399,10 @@ function isHostDefaultWarning(warning: PlatformKeybindingWarning): boolean {
 export function formatPlatformKeybindingNotice(warnings: ReadonlyArray<PlatformKeybindingWarning>): string {
 	const hostDefault = warnings.find(isHostDefaultWarning);
 	if (hostDefault && warnings.length === 1) {
-		if (hostDefault.terminal === "Terminal.app" || hostDefault.terminal === "Apple_Terminal") {
-			const keys = hostDefault.keys
-				.map((key) => {
-					const base = altLetterBase(key);
-					return base ? `Alt+${base.toUpperCase()}` : key;
-				})
-				.join(", ");
-			return `PanCode keybinding notice: Terminal.app may not send Option-letter shortcuts by default (${keys}). Enable Use Option as Meta key in Settings ${GLYPH.submenu} Profiles ${GLYPH.submenu} Keyboard for native Alt; until then Ctrl+G and the same letter does the same thing, and the hints say so.\n`;
-		}
-		return `PanCode keybinding notice: ${hostDefault.reason}.\n`;
+		const keys = hostDefault.keys.map((key) => formatKeyLabel(key)).join(", ");
+		const leader = formatKeyLabel(hostDefault.leader ?? "ctrl+g");
+		const hintTail = hostDefault.hint ? ` To use them directly: ${hostDefault.hint}.` : "";
+		return `PanCode keybinding notice: ${hostDefault.terminal} takes ${keys}; ${leader} and the same letter does the same thing, and the hints say so.${hintTail}\n`;
 	}
 	const count = warnings.reduce((sum, entry) => sum + entry.keys.length, 0);
 	const detail = warnings
@@ -602,8 +596,7 @@ function buildManager(
 		overrideCount: () => Object.keys(validated.valid).length,
 		invalidCount: () => validated.invalid.reduce((sum, entry) => sum + entry.keys.length, 0),
 		invalidBindings: () => validated.invalid,
-		platformWarnings: () =>
-			detectPlatformKeybindingWarnings(validated.valid, host ? support : detectTerminalKeySupport(env)),
+		platformWarnings: () => detectPlatformKeybindingWarnings(validated.valid, support),
 		leaderTargets,
 		hotkeyEntries: () =>
 			(Object.keys(PANCODE_KEYBINDINGS) as Keybinding[]).map((id) => ({
