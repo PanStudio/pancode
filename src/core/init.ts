@@ -30,13 +30,6 @@ interface InitReport {
 	cacheDir: string;
 	createdPaths: string[];
 	touchedSettings: boolean;
-	/** Set when a newer PanCode last used this home; `home.json` was then left as it was. */
-	newerHome?: NewerHome;
-}
-
-/** A home last written by a newer PanCode than the running one. */
-export interface NewerHome {
-	version: string;
 }
 
 const CONFIG_SUBDIRS = ["agents"] as const;
@@ -68,11 +61,6 @@ interface InstallMetadata {
 	 * `doctor` can show it. Absent on a home that has never changed version.
 	 */
 	upgradedFrom?: string;
-	/**
-	 * The newer version this home was taken back from, after the operator
-	 * accepted running an older PanCode on it. Cleared by the next upgrade.
-	 */
-	downgradedFrom?: string;
 	/**
 	 * The version whose upgrade notice the operator has already seen. Written
 	 * by the interactive boot, once per version, so the notice never repeats.
@@ -172,7 +160,6 @@ export function initializePancodeHome(): InitReport {
 	// process's noticedVersion after an upgrade.
 	const installPath = join(stateDir, "home.json");
 	const runningVersion = readPancodeVersion();
-	let newerHome: NewerHome | undefined;
 	withStateFileLockSync(installPath, () => {
 		const installMetadata = readInstallMetadata(installPath);
 		// A `-dev` checkout build is not a release, so it never becomes the recorded
@@ -182,12 +169,6 @@ export function initializePancodeHome(): InitReport {
 		// A home the dev build creates still records its own version.
 		const currentVersion =
 			installMetadata !== null && isDevVersion(runningVersion) ? installMetadata.version : runningVersion;
-		// An older binary must not restamp a newer home as its own version.
-		const newer = installMetadata ? newerHomeOf(installMetadata, runningVersion) : null;
-		if (newer) {
-			newerHome = newer;
-			return;
-		}
 		if (!installMetadata) {
 			const payload: InstallMetadata = {
 				version: currentVersion,
@@ -213,9 +194,6 @@ export function initializePancodeHome(): InitReport {
 				...(installMetadata.installedAt !== undefined ? { installedAt: installMetadata.installedAt } : {}),
 				...(installMetadata.repairedAt !== undefined ? { repairedAt: installMetadata.repairedAt } : {}),
 				...(upgradedFrom !== undefined ? { upgradedFrom } : {}),
-				...(installMetadata.version === currentVersion && installMetadata.downgradedFrom !== undefined
-					? { downgradedFrom: installMetadata.downgradedFrom }
-					: {}),
 				...(installMetadata.noticedVersion !== undefined ? { noticedVersion: installMetadata.noticedVersion } : {}),
 				...(installMetadata.containedYoloNoticedAt !== undefined
 					? { containedYoloNoticedAt: installMetadata.containedYoloNoticedAt }
@@ -235,70 +213,7 @@ export function initializePancodeHome(): InitReport {
 		cacheDir,
 		createdPaths: created,
 		touchedSettings: touched,
-		...(newerHome ? { newerHome } : {}),
 	};
-}
-
-/** The release triple of a version; a `-dev` or `-rc` suffix is ignored. */
-function releaseTriple(version: string): [number, number, number] | null {
-	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
-	return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-}
-
-function isNewerRelease(recorded: string, running: string): boolean {
-	const a = releaseTriple(recorded);
-	const b = releaseTriple(running);
-	if (!a || !b) return false;
-	for (let i = 0; i < 3; i++) {
-		if ((a[i] as number) !== (b[i] as number)) return (a[i] as number) > (b[i] as number);
-	}
-	return false;
-}
-
-function newerHomeOf(metadata: InstallMetadata, runningVersion: string): NewerHome | null {
-	return isNewerRelease(metadata.version, runningVersion) ? { version: metadata.version } : null;
-}
-
-/** The newer PanCode that last used this home, or null. Reads only; writes nothing. */
-export function detectNewerHome(): NewerHome | null {
-	const stateDir = resolvePancodeDirs().state;
-	const metadata = readInstallMetadata(join(stateDir, "home.json"));
-	return metadata ? newerHomeOf(metadata, readPancodeVersion()) : null;
-}
-
-/**
- * The operator accepted running an older PanCode on a newer home: record the
- * downgrade so later boots do not ask, and the home is that version's again.
- * `version` defaults to the running one; `upgrade --rollback` passes the
- * version it switched the launcher to, whose binary reads this record, with
- * `onlyFromNewer` so a rollback to a newer version records nothing. True when
- * the record was written.
- */
-export function recordHomeDowngrade(
-	version: string = readPancodeVersion(),
-	options: { onlyFromNewer?: boolean } = {},
-): boolean {
-	const stateDir = pancodeStateDir();
-	const installPath = join(stateDir, "home.json");
-	return withStateFileLockSync(installPath, () => {
-		const metadata = readInstallMetadata(installPath);
-		if (!metadata) return false;
-		if (options.onlyFromNewer && !isNewerRelease(metadata.version, version)) return false;
-		const payload: InstallMetadata = {
-			version,
-			...(metadata.installedAt !== undefined ? { installedAt: metadata.installedAt } : {}),
-			...(metadata.repairedAt !== undefined ? { repairedAt: metadata.repairedAt } : {}),
-			downgradedFrom: metadata.version,
-			...(metadata.noticedVersion !== undefined ? { noticedVersion: metadata.noticedVersion } : {}),
-			...(metadata.containedYoloNoticedAt !== undefined
-				? { containedYoloNoticedAt: metadata.containedYoloNoticedAt }
-				: {}),
-			platform: process.platform,
-			nodeVersion: process.version,
-		};
-		safeResourceWrite(installPath, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-		return true;
-	});
 }
 
 function readInstallMetadata(path: string): InstallMetadata | null {
@@ -320,7 +235,6 @@ function readInstallMetadata(path: string): InstallMetadata | null {
 				...(typeof parsed.upgradedAt === "string" ? { upgradedAt: parsed.upgradedAt } : {}),
 				...(typeof parsed.repairedAt === "string" ? { repairedAt: parsed.repairedAt } : {}),
 				...(typeof parsed.upgradedFrom === "string" ? { upgradedFrom: parsed.upgradedFrom } : {}),
-				...(typeof parsed.downgradedFrom === "string" ? { downgradedFrom: parsed.downgradedFrom } : {}),
 				...(typeof parsed.noticedVersion === "string" ? { noticedVersion: parsed.noticedVersion } : {}),
 				...(typeof parsed.containedYoloNoticedAt === "string"
 					? { containedYoloNoticedAt: parsed.containedYoloNoticedAt }

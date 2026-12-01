@@ -4,8 +4,7 @@ import { formatBootTrace } from "../core/boot-trace.js";
 import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
-import { detectNewerHome, initializePancodeHome, type NewerHome, recordHomeDowngrade } from "../core/init.js";
-import { readPancodeVersion } from "../core/package-root.js";
+import { initializePancodeHome } from "../core/init.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -33,11 +32,6 @@ function terminalLeaseEligible(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
 	return !options.headless && !options.acp && env.PANCODE_INTERACTIVE === "1";
-}
-
-/** What happened when an older PanCode meets a home a newer one last used, and what to do. */
-function describeNewerHome(newer: NewerHome): string {
-	return `This home was last used by PanCode ${newer.version}; you are running ${readPancodeVersion()} (${process.argv[1] ?? process.execPath}). Run the newer one, or continue at your own risk.`;
 }
 
 /** Whether the user settings name a chat connection, read without creating or migrating the home. */
@@ -164,26 +158,6 @@ export async function runPancodeCommand(
 	// ACP (and the GUI's sessions over it) and the interactive TUI have an operator to answer a keychain
 	// prompt; headless runs and the non-interactive boot keep the Copilot runtime's keychain closed.
 	if (options.acp || terminalLeaseEligible(options)) allowCopilotKeychain();
-	const newerHome = process.env.PANCODE_ALLOW_OLDER === "1" ? null : detectNewerHome();
-	if (newerHome) {
-		const sentence = describeNewerHome(newerHome);
-		if (!terminalLeaseEligible(options)) {
-			process.stderr.write(`${sentence} Set PANCODE_ALLOW_OLDER=1 to continue anyway.\n`);
-			return 2;
-		}
-		const { createInterface } = await import("node:readline/promises");
-		const { askYesNo } = await import("./ask.js");
-		const rl = createInterface({ input: process.stdin, output: process.stdout });
-		let accepted: boolean;
-		try {
-			process.stdout.write(wrapToTerminal(sentence));
-			accepted = await askYesNo(rl, "Continue with this version", false);
-		} finally {
-			rl.close();
-		}
-		if (!accepted) return 2;
-		recordHomeDowngrade();
-	}
 	// A home with no chat route chosen sets up a model first: a new user's first `pancode` is usually typed in
 	// their home folder, and the folder question would otherwise end the launch before setup.
 	const deferWorkspaceCheck =

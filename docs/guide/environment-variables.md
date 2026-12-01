@@ -36,7 +36,6 @@ When all PanCode directories are at platform/XDG defaults and `PANCODE_INTEROP_H
 
 | Variable | Default | Effect and validation |
 | --- | --- | --- |
-| `PANCODE_ALLOW_OLDER` | unset | `1` lets an older PanCode binary open a home stamped by a newer version without prompting (TTY) or exiting `2` (headless/ACP) ([pancode.ts](../../src/cli/pancode.ts)). |
 | `PANCODE_SANDBOXED` | unset | `1` attests the process is containerized/sandboxed, allowing `--autonomy yolo` under `euid === 0` when auto-detection (`container`, `KUBERNETES_SERVICE_HOST`, `/.dockerenv`, `/run/.containerenv`, `/proc/1/cgroup`) does not fire ([yolo-host.ts](../../src/core/yolo-host.ts)). |
 | `PANCODE_AUTONOMY_CEILING` | unset | Written by PanCode into tool child processes when live autonomy is below `yolo`. Causes a child `pancode run` or an extension's yolo run to exit `2` on `--autonomy yolo` ([tool-env-controls.ts](../../src/core/tool-env-controls.ts), [yolo-host.ts](../../src/core/yolo-host.ts)). |
 | `PANCODE_YOLO_CONFINEMENT` | unset | Written by an extension's yolo runs and `contained` yolo sessions into child envs. Any non-empty value forces `contained` yolo regardless of `safety.yoloConfinement` ([autonomy.ts](../../src/lib/autonomy/autonomy.ts), [tool-env-controls.ts](../../src/core/tool-env-controls.ts)). |
