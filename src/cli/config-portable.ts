@@ -21,6 +21,7 @@ import { readPancodeVersion, resolvePackageRoot } from "../core/package-root.js"
 import { AUTHORIZATION_SHAPE, holdsCredentialShape } from "../core/secret-shapes.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
+import { safetyLooseningReason } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
@@ -290,126 +291,19 @@ export function parsePortableSettingsExport(yamlText: string): PortableSettingsP
 	};
 }
 
-const AUTONOMY_RANK: Record<string, number> = { default: 0, yolo: 1 };
-const YOLO_CONFINEMENT_RANK: Record<string, number> = { contained: 0, unconfined: 1 };
-const SANDBOX_RANK: Record<string, number> = { off: 0, auto: 1, required: 2 };
-const UNIX_SOCKETS_RANK: Record<string, number> = { block: 0, owned: 1, allow: 2 };
-const WORKER_ISOLATION_RANK: Record<string, number> = { children: 0, process: 1 };
-const EGRESS_RANK: Record<string, number> = { off: 0, proxied: 1, open: 2 };
-const HOME_READS_RANK: Record<string, number> = { listed: 0, open: 1 };
-const SNAPSHOTS_RANK: Record<string, number> = { off: 0, auto: 1 };
-const FLEET_PERMISSION_RANK: Record<string, number> = { deny: 0, fail: 0, escalate: 1, judge: 2, main: 3 };
-
-const ZERO_IS_OFF_LIMIT_PATHS: ReadonlySet<string> = new Set([
-	"safety.limits.sessionCostUsd",
-	"safety.limits.autonomousToolCalls",
-	"safety.limits.autonomousMinutes",
-	"safety.limits.autonomousTokens",
-	"safety.limits.bashIdleTimeoutMs",
-]);
-
-const NULL_IS_TIGHTEST_LIMIT_PATHS: ReadonlySet<string> = new Set([
-	"safety.limits.templateToolCallsPerTurnMax",
-	"safety.limits.templateObservationBytesPerTurnMax",
-]);
-
-const POSITIVE_CAP_LIMIT_PATHS: ReadonlySet<string> = new Set([
-	"safety.limits.chatToolCallsPerTurn",
-	"safety.limits.readBytesPerCall",
-	"safety.limits.observationBytesPerTurn",
-	"safety.limits.workerResponseTimeoutMs",
-	"fleet.limits.toolCallsPerRun",
-	"fleet.limits.runTimeoutMs",
-	"fleet.limits.internalRunTimeoutMs",
-]);
-
 function formatValue(value: unknown): string {
 	return value === undefined ? "unset" : JSON.stringify(value);
 }
 
-function addedStrings(before: unknown, after: unknown): string[] {
-	if (!Array.isArray(after)) return [];
-	const current = new Set(Array.isArray(before) ? before.map(String) : []);
-	return after.map(String).filter((entry) => !current.has(entry));
-}
-
 function checkSafetyLoosening(path: string, before: unknown, after: unknown): SafetyLoosening | null {
-	const loosening = (reason: string): SafetyLoosening => ({
+	const reason = safetyLooseningReason(path, before, after);
+	if (reason === null) return null;
+	return {
 		path,
 		from: before,
 		to: after,
 		summary: `${path}: ${formatValue(before)} -> ${formatValue(after)} (${reason})`,
-	});
-	const rankMoved = (ranks: Record<string, number>, direction: "higher" | "lower"): boolean => {
-		const b = ranks[String(before)];
-		const a = ranks[String(after)];
-		if (b === undefined || a === undefined) return false;
-		return direction === "higher" ? a > b : a < b;
 	};
-	if (path === "safety.autonomy") return rankMoved(AUTONOMY_RANK, "higher") ? loosening("loosens autonomy") : null;
-	if (path === "safety.yoloConfinement")
-		return rankMoved(YOLO_CONFINEMENT_RANK, "higher") ? loosening("lifts yolo containment") : null;
-	if (path === "safety.sandbox") return rankMoved(SANDBOX_RANK, "lower") ? loosening("loosens OS sandbox") : null;
-	if (path === "safety.judge.enabled")
-		return before === true && after === false ? loosening("disables safety judge") : null;
-	if (path === "safety.review.enabled")
-		return before === true && after === false ? loosening("disables review watchdog") : null;
-	if (path === "safety.review.cadenceToolCalls") {
-		if (
-			before !== undefined &&
-			(after === undefined || (typeof before === "number" && typeof after === "number" && after > before))
-		)
-			return loosening("loosens review watchdog cadence");
-		return null;
-	}
-	if (path === "safety.snapshots")
-		return rankMoved(SNAPSHOTS_RANK, "lower") ? loosening("disables workspace snapshots") : null;
-	if (path === "safety.sandboxUnixSockets")
-		return rankMoved(UNIX_SOCKETS_RANK, "higher") ? loosening("widens sandbox unix-socket access") : null;
-	if (path === "safety.workerIsolation")
-		return rankMoved(WORKER_ISOLATION_RANK, "lower") ? loosening("lowers worker isolation") : null;
-	if (path === "safety.egress.main.mode" || path === "safety.egress.workers.mode")
-		return rankMoved(EGRESS_RANK, "higher") ? loosening("widens shell network egress") : null;
-	if (path === "safety.egress.main.presets" || path === "safety.egress.workers.presets") {
-		const added = addedStrings(before, after);
-		return added.length > 0
-			? { path, from: before, to: after, summary: `${path}: adds egress preset(s) ${added.join(", ")}` }
-			: null;
-	}
-	if (path === "safety.homeReads.main" || path === "safety.homeReads.workers")
-		return rankMoved(HOME_READS_RANK, "higher") ? loosening("widens home directory reads") : null;
-	if (path === "safety.homeReads.toolchains") {
-		const added = addedStrings(before, after);
-		return added.length > 0
-			? { path, from: before, to: after, summary: `${path}: adds home-read toolchain(s) ${added.join(", ")}` }
-			: null;
-	}
-	if (path === "safety.unattendedAfterMs") {
-		return typeof before === "number" && typeof after === "number" && after < before
-			? loosening("shortens unattended wait")
-			: null;
-	}
-	if (path === "fleet.permissions.mode")
-		return rankMoved(FLEET_PERMISSION_RANK, "higher") ? loosening("loosens fleet permission mode") : null;
-	if (ZERO_IS_OFF_LIMIT_PATHS.has(path)) {
-		if (typeof before === "number" && typeof after === "number" && before > 0 && (after === 0 || after > before))
-			return loosening(after === 0 ? "disables cap" : "raises cap");
-		return null;
-	}
-	if (NULL_IS_TIGHTEST_LIMIT_PATHS.has(path)) {
-		if (typeof after === "number" && (before === null || (typeof before === "number" && after > before)))
-			return loosening("raises cap");
-		return null;
-	}
-	if (POSITIVE_CAP_LIMIT_PATHS.has(path)) {
-		return typeof before === "number" && typeof after === "number" && after > before ? loosening("raises cap") : null;
-	}
-	if (path.startsWith("safety.resources.main.") || path.startsWith("safety.resources.workers.")) {
-		if (typeof before === "number" && (after === null || (typeof after === "number" && after > before)))
-			return loosening(after === null ? "removes resource ceiling" : "raises resource ceiling");
-		return null;
-	}
-	return null;
 }
 
 /**

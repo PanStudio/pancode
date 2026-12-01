@@ -282,7 +282,8 @@ function stripProjectAutonomy(
 	// A repository may ask for more confirmation than the operator's default,
 	// never less. The kept value is a starting point: the session toggle and
 	// --autonomy still belong to the operator.
-	if (isAutonomyLevel(requested) && autonomyRank(requested) <= autonomyRank(operatorLevel)) return blob;
+	if (isAutonomyLevel(requested) && safetyLooseningReason("safety.autonomy", operatorLevel, requested) === null)
+		return blob;
 	issues.push({
 		origin,
 		path: "safety.autonomy",
@@ -387,6 +388,114 @@ const AUTONOMOUS_CAP_KEYS: ReadonlySet<string> = new Set([
 	"autonomousTokens",
 ]);
 
+const PROJECT_LIMIT_RULES: ReadonlyMap<string, (typeof PROJECT_LIMIT_KEYS)[number]> = new Map(
+	PROJECT_LIMIT_KEYS.map((rule) => [`${rule.block}.limits.${rule.key}`, rule]),
+);
+
+const RESOURCE_LIMIT_KEY_SET: ReadonlySet<string> = new Set(RESOURCE_LIMIT_KEYS);
+
+function isTighterOrEqualLimit(
+	rule: (typeof PROJECT_LIMIT_KEYS)[number],
+	baseline: unknown,
+	candidate: unknown,
+): boolean {
+	return (
+		(candidate === null && rule.nullIsTightest === true) ||
+		(typeof candidate === "number" &&
+			Number.isFinite(candidate) &&
+			candidate > 0 &&
+			typeof baseline === "number" &&
+			((rule.zeroIsOff && baseline === 0) || candidate <= baseline))
+	);
+}
+
+function isTighterOrEqualResource(
+	key: (typeof RESOURCE_LIMIT_KEYS)[number],
+	baseline: unknown,
+	candidate: unknown,
+): boolean {
+	const operatorValue =
+		typeof baseline === "number" && Number.isSafeInteger(baseline) && baseline >= 1 && baseline <= RESOURCE_LIMIT_MAX[key]
+			? baseline
+			: null;
+	const validCandidate =
+		typeof candidate === "number" &&
+		Number.isSafeInteger(candidate) &&
+		candidate >= 1 &&
+		candidate <= RESOURCE_LIMIT_MAX[key];
+	return candidate === null
+		? operatorValue === null
+		: validCandidate && (operatorValue === null || candidate <= operatorValue);
+}
+
+function rankLoosened(
+	ranks: Readonly<Record<string, number>>,
+	baseline: unknown,
+	candidate: unknown,
+	direction: "higher" | "lower",
+): boolean {
+	const baseRank = ranks[String(baseline)];
+	const nextRank = ranks[String(candidate)];
+	if (baseRank === undefined) return false;
+	if (nextRank === undefined) return true;
+	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
+}
+
+/**
+ * Why `candidate` loosens safety relative to `baseline` for one settings leaf,
+ * or null when it is as strict or stricter (or when `path` carries no ordering
+ * rule here). Shared by project-layer stripping and `pancode config import`'s
+ * safety callout so the two cannot drift.
+ */
+export function safetyLooseningReason(path: string, baseline: unknown, candidate: unknown): string | null {
+	if (path === "safety.autonomy") {
+		if (!isAutonomyLevel(baseline)) return null;
+		return !isAutonomyLevel(candidate) || autonomyRank(candidate) > autonomyRank(baseline) ? "loosens autonomy" : null;
+	}
+	if (path === "safety.sandbox") {
+		return rankLoosened(SANDBOX_RANK, baseline, candidate, "lower") ? "loosens OS sandbox" : null;
+	}
+	if (path === "safety.judge.enabled") {
+		return baseline === true && candidate !== true ? "disables safety judge" : null;
+	}
+	if (path === "safety.snapshots") {
+		return baseline === "auto" && candidate !== "auto" ? "disables workspace snapshots" : null;
+	}
+	if (path === "safety.homeReads.main" || path === "safety.homeReads.workers") {
+		return baseline === "listed" && candidate !== "listed" ? "widens home directory reads" : null;
+	}
+	if (path === "safety.egress.main.mode" || path === "safety.egress.workers.mode") {
+		return rankLoosened(EGRESS_RANK, baseline, candidate, "higher") ? "widens shell network egress" : null;
+	}
+	if (path === "safety.review.enabled") {
+		return baseline === true && candidate !== true ? "disables review watchdog" : null;
+	}
+	if (path === "safety.review.cadenceToolCalls") {
+		const operatorCadence = typeof baseline === "number" ? baseline : null;
+		if (candidate === null || candidate === undefined) {
+			return operatorCadence !== null ? "loosens review watchdog cadence" : null;
+		}
+		const tighter =
+			typeof candidate === "number" && candidate > 0 && (operatorCadence === null || candidate <= operatorCadence);
+		return tighter ? null : "loosens review watchdog cadence";
+	}
+	if (path === "fleet.permissions.mode") {
+		return rankLoosened(FLEET_MODE_RANK, baseline, candidate, "higher") ? "loosens fleet permission mode" : null;
+	}
+	const limitRule = PROJECT_LIMIT_RULES.get(path);
+	if (limitRule !== undefined) {
+		if (isTighterOrEqualLimit(limitRule, baseline, candidate)) return null;
+		return limitRule.zeroIsOff && candidate === 0 ? "disables cap" : "raises cap";
+	}
+	const resourceMatch = /^safety\.resources\.(?:main|workers)\.(.+)$/u.exec(path);
+	if (resourceMatch?.[1] !== undefined && RESOURCE_LIMIT_KEY_SET.has(resourceMatch[1])) {
+		const key = resourceMatch[1] as (typeof RESOURCE_LIMIT_KEYS)[number];
+		if (isTighterOrEqualResource(key, baseline, candidate)) return null;
+		return candidate === null ? "removes resource ceiling" : "raises resource ceiling";
+	}
+	return null;
+}
+
 function stripProjectLimits(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
@@ -402,18 +511,11 @@ function stripProjectLimits(
 		const defaults = DEFAULT_SETTINGS[block].limits as unknown as Record<string, unknown>;
 		const limits: Record<string, unknown> = { ...section.limits };
 		let stripped = false;
-		for (const { key, zeroIsOff, nullIsTightest } of PROJECT_LIMIT_KEYS.filter((rule) => rule.block === block)) {
+		for (const { key } of PROJECT_LIMIT_KEYS.filter((rule) => rule.block === block)) {
 			if (!Object.hasOwn(limits, key)) continue;
 			const requested = limits[key];
 			const operatorValue = typeof operatorLimits[key] === "number" ? operatorLimits[key] : defaults[key];
-			const tighter =
-				(requested === null && nullIsTightest === true) ||
-				(typeof requested === "number" &&
-					Number.isFinite(requested) &&
-					requested > 0 &&
-					typeof operatorValue === "number" &&
-					((zeroIsOff && operatorValue === 0) || requested <= operatorValue));
-			if (tighter) continue;
+			if (safetyLooseningReason(`${block}.limits.${key}`, operatorValue, requested) === null) continue;
 			issues.push({
 				origin,
 				path: `${block}.limits.${key}`,
@@ -469,25 +571,7 @@ function stripProjectResources(
 		const block: Record<string, unknown> = { ...project };
 		for (const key of RESOURCE_LIMIT_KEYS) {
 			if (!Object.hasOwn(block, key)) continue;
-			const requested = block[key];
-			const operatorRaw = operator[key];
-			const operatorValue =
-				typeof operatorRaw === "number" &&
-				Number.isSafeInteger(operatorRaw) &&
-				operatorRaw >= 1 &&
-				operatorRaw <= RESOURCE_LIMIT_MAX[key]
-					? operatorRaw
-					: null;
-			const validRequested =
-				typeof requested === "number" &&
-				Number.isSafeInteger(requested) &&
-				requested >= 1 &&
-				requested <= RESOURCE_LIMIT_MAX[key];
-			const lower =
-				requested === null
-					? operatorValue === null
-					: validRequested && (operatorValue === null || requested <= operatorValue);
-			if (lower) continue;
+			if (safetyLooseningReason(`safety.resources.${scope}.${key}`, operator[key], block[key]) === null) continue;
 			issues.push({
 				origin,
 				path: `safety.resources.${scope}.${key}`,
@@ -529,15 +613,16 @@ function stripProjectReview(
 	};
 	const operatorEnabled =
 		typeof operator.enabled === "boolean" ? operator.enabled : DEFAULT_SETTINGS.safety.review.enabled;
-	if (Object.hasOwn(review, "enabled") && review.enabled !== true && operatorEnabled) {
+	if (
+		Object.hasOwn(review, "enabled") &&
+		safetyLooseningReason("safety.review.enabled", operatorEnabled, review.enabled) !== null
+	) {
 		drop("enabled", "the review watchdog is switched off only in user settings; project value ignored");
 	}
 	if (Object.hasOwn(review, "cadenceToolCalls") && review.cadenceToolCalls !== null) {
-		const requested = review.cadenceToolCalls;
-		const operatorCadence = typeof operator.cadenceToolCalls === "number" ? operator.cadenceToolCalls : null;
-		const tighter =
-			typeof requested === "number" && requested > 0 && (operatorCadence === null || requested <= operatorCadence);
-		if (!tighter)
+		if (
+			safetyLooseningReason("safety.review.cadenceToolCalls", operator.cadenceToolCalls, review.cadenceToolCalls) !== null
+		)
 			drop("cadenceToolCalls", "a project may only tighten a limit from user settings; project value ignored");
 	}
 	if (!stripped) return blob;
@@ -696,9 +781,11 @@ function projectEgressModes(
 		}
 		if (!Object.hasOwn(value, "mode")) continue;
 		const userCaller = isRecord(userEgress[key]) ? userEgress[key] : {};
-		const operator = EGRESS_RANK[String(userCaller.mode)] ?? EGRESS_RANK[DEFAULT_SETTINGS.safety.egress[key].mode] ?? 0;
-		const requested = EGRESS_RANK[String(value.mode)];
-		if (requested === undefined || requested > operator) {
+		const operatorMode =
+			typeof userCaller.mode === "string" && Object.hasOwn(EGRESS_RANK, userCaller.mode)
+				? userCaller.mode
+				: DEFAULT_SETTINGS.safety.egress[key].mode;
+		if (safetyLooseningReason(`safety.egress.${key}.mode`, operatorMode, value.mode) !== null) {
 			drop(
 				`safety.egress.${key}.mode`,
 				"a project may only lower a shell network mode from user settings; project value ignored",
@@ -778,8 +865,12 @@ function projectHomeReads(raw: unknown, drop: (path: string, message: string) =>
 		return undefined;
 	}
 	const kept: Record<string, unknown> = { ...raw };
-	for (const caller of ["main", "workers"]) {
-		if (!Object.hasOwn(kept, caller) || kept[caller] === "listed") continue;
+	for (const caller of ["main", "workers"] as const) {
+		if (
+			!Object.hasOwn(kept, caller) ||
+			safetyLooseningReason(`safety.homeReads.${caller}`, "listed", kept[caller]) === null
+		)
+			continue;
 		drop(`safety.homeReads.${caller}`, "a project may only set listed home reads; project value ignored");
 		delete kept[caller];
 	}
@@ -817,9 +908,11 @@ function stripProjectWidening(
 		const safety: Record<string, unknown> = { ...blob.safety };
 		let changed = false;
 		if (Object.hasOwn(safety, "sandbox")) {
-			const operator = SANDBOX_RANK[String(userSafety.sandbox)] ?? SANDBOX_RANK[DEFAULT_SETTINGS.safety.sandbox] ?? 1;
-			const requested = SANDBOX_RANK[String(safety.sandbox)];
-			if (requested === undefined || requested < operator) {
+			const operatorSandbox =
+				typeof userSafety.sandbox === "string" && Object.hasOwn(SANDBOX_RANK, userSafety.sandbox)
+					? userSafety.sandbox
+					: DEFAULT_SETTINGS.safety.sandbox;
+			if (safetyLooseningReason("safety.sandbox", operatorSandbox, safety.sandbox) !== null) {
 				drop("safety.sandbox", "a project may only tighten the sandbox from user settings; project value ignored");
 				delete safety.sandbox;
 				changed = true;
@@ -833,7 +926,10 @@ function stripProjectWidening(
 				changed = true;
 			}
 		}
-		if (Object.hasOwn(safety, "snapshots") && safety.snapshots !== "auto") {
+		if (
+			Object.hasOwn(safety, "snapshots") &&
+			safetyLooseningReason("safety.snapshots", "auto", safety.snapshots) !== null
+		) {
 			drop("safety.snapshots", "snapshots are turned off only in user settings; project value ignored");
 			delete safety.snapshots;
 			changed = true;
@@ -850,10 +946,11 @@ function stripProjectWidening(
 		if (isRecord(fleet.permissions) && Object.hasOwn(fleet.permissions, "mode")) {
 			const userFleet = isRecord(userBlob?.fleet) ? userBlob.fleet : {};
 			const userPermissions = isRecord(userFleet.permissions) ? userFleet.permissions : {};
-			const operator =
-				FLEET_MODE_RANK[String(userPermissions.mode)] ?? FLEET_MODE_RANK[DEFAULT_SETTINGS.fleet.permissions.mode] ?? 2;
-			const requested = FLEET_MODE_RANK[String(fleet.permissions.mode)];
-			if (requested === undefined || requested > operator) {
+			const operatorMode =
+				typeof userPermissions.mode === "string" && Object.hasOwn(FLEET_MODE_RANK, userPermissions.mode)
+					? userPermissions.mode
+					: DEFAULT_SETTINGS.fleet.permissions.mode;
+			if (safetyLooseningReason("fleet.permissions.mode", operatorMode, fleet.permissions.mode) !== null) {
 				drop(
 					"fleet.permissions.mode",
 					"a project may only tighten the fleet permission mode from user settings; project value ignored",
