@@ -208,18 +208,7 @@ function ecosystemCheckMatch(executable: string, args: ReadonlyArray<string>): b
 	return matched && !args.some(writesSnapshots) && !checkWritesTree([executable, ...args]);
 }
 
-const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set([
-	"check",
-	"checks",
-	"test",
-	"tests",
-	"verify",
-	"verification",
-	"lint",
-	"typecheck",
-	"validate",
-	"validation",
-]);
+const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set(["check", "checks", "test", "tests", "verify", "verification"]);
 
 /** Shell options that only tighten execution or tracing (`bash -e`, `sh -eu`, `bash -euo pipefail`) without sourcing startup files or running inline code. */
 const PLAIN_SHELL_SHORT_FLAGS = /^-[euxv]+$/u;
