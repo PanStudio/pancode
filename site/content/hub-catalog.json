@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "6cab71b88eb4cd8ceedc53c6c2602189c719b443d4f119bd14ddc234aed12247",
-		"rows": 51,
+		"sha256": "b4fec859cc7fdd6a73ebb04a1dbe856d56e2a9844e10f2f5811829b5af252984",
+		"rows": 52,
 		"revoked": 0
 	},
 	"rows": [
@@ -144,6 +144,23 @@
 			},
 			"sha256": "6e9d328178c5b1d198e7e21ab034b0138006adc636cf0059cf21050930bfbe1f",
 			"install": "pancode hub install plugin:hpc"
+		},
+		{
+			"kind": "plugin",
+			"name": "keepindex",
+			"publisher": "panstudio",
+			"version": "1.3.0",
+			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/keepindex",
+				"commit": "51bb183f45f318ed244eac31e3dc1e21a011e750",
+				"path": "pancode"
+			},
+			"sha256": "a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51",
+			"install": "pancode hub install plugin:keepindex"
 		},
 		{
 			"kind": "plugin",

@@ -576,6 +576,29 @@ entries:
           Darshan counters. Not for serial file reading; not for choosing the
           science stored in the file.
   - kind: plugin
+    publisher: panstudio
+    name: keepindex
+    description: "Private, read-only search over your own KeepIndex: indexed folders
+      and Obsidian vaults, documents, saved Collections, and, when asked,
+      browser history and the web, through KeepIndex's MCP server. The agent
+      reads and cites; KeepIndex retrieves."
+    version: 1.3.0
+    source:
+      repo: https://github.com/PanStudio/keepindex
+      commit: 51bb183f45f318ed244eac31e3dc1e21a011e750
+      subdir: pancode
+    sha256: a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 4a01f57bb55fe31cdc9a48c1174f99b3f618355e955ae0a27181b2d524bcfa06
+    provides:
+      - kind: skill
+        name: keepindex-grounded-search
+        description: Answers questions about the user's own notes, Obsidian vaults,
+          documents and saved Collections by searching their local KeepIndex
+          through the keepindex MCP server, reading each hit before using it,
+          and citing file and lines or URL. Not for general web…
+  - kind: plugin
     publisher: pancode
     name: life-science
     description: "Life-science pack: skills that query the RCSB Protein Data Bank,
