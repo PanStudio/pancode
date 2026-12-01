@@ -310,7 +310,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// Earlier chatter or a line of markup is not the answer the caller asked for, whatever it reads like.
 		// Any narration written beside a tool call goes to stderr for a reader of the log, never stdout.
 		const failureMessage = `pancode run: the turn ended without an answer. ${result.noAnswer}`;
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
+		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "no_answer" };
 		const narration = Array.from(settledAnswer(result.narration));
 		stderrMessage =
 			narration.length > 0
