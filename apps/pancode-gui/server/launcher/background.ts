@@ -27,7 +27,7 @@ import {
 	readBackgroundConfig,
 } from "./background-config.js";
 import { desktopEntry, type LaunchPaths } from "./desktop-entry.js";
-import { sha256Hex } from "./fs-util.js";
+import { missing, sha256Hex } from "./fs-util.js";
 import { contents, installLauncher, launcherClash, launcherStatus, uninstallLauncher } from "./install.js";
 import {
 	assertMacosAppRemovable,
@@ -713,7 +713,7 @@ export async function defaultBackgroundDir(stateDir: string = resolvePancodeDirs
 			const real = await realpath(current);
 			return join(real, ...tail.reverse(), "gui/background");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return join(stateDir, "gui/background");
+			if (!missing(error)) return join(stateDir, "gui/background");
 			const parent = dirname(current);
 			if (parent === current) return join(stateDir, "gui/background");
 			tail.push(basename(current));
