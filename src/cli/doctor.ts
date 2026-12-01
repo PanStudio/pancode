@@ -41,6 +41,11 @@ import {
 	readLayeredSettings,
 	settingsSourceFor,
 } from "../core/settings-layers.js";
+import {
+	listUnknownSettingsKeys,
+	removeUnknownSettingsKeys,
+	type UnknownSettingsKeyEntry,
+} from "../core/settings-repair.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
@@ -101,9 +106,9 @@ connection its route cannot reach exits 1. Use --fix to repair structure:
 missing directories, missing template files, and credential permissions.
 --fix also repairs YAML 1.1 on/off booleans, preserving comments and
 formatting. It repairs GUI ownership
-and launchers, and rebuilds incomplete source checkouts. Model IDs are corrected
-only after confirmation: a terminal asks, and --fix --yes applies them without
-asking; sign-ins still require the operator.
+and launchers, and rebuilds incomplete source checkouts. Unknown settings keys
+and model IDs are changed only after confirmation: a terminal asks, and
+--fix --yes applies them without asking; sign-ins still require the operator.
 Plain doctor reports the proposed repairs and running builds that need a restart.
 --fix also records the fleet preflight, which is what admits an SSH node to
 dispatch for the current project root; plain doctor only reports it.
@@ -521,7 +526,7 @@ export function chatReadinessFinding(
 }
 
 const FIX_SCOPE =
-	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, Yazi profile, GUI launchers, checkout build, fleet preflight recording, and confirmed model IDs";
+	"local state: dirs, permissions, YAML booleans, stores, sandbox cache, stale claims, Yazi profile, GUI launchers, checkout build, fleet preflight recording, and confirmed unknown-key removals and model IDs";
 
 function isAttentionFinding(row: DoctorFinding): boolean {
 	return !row.ok || row.level === "warn" || row.level === "error";
@@ -576,6 +581,55 @@ export async function collectDoctorFindings(options: DoctorCollectOptions = {}):
 	return withFrontmatterCacheReadOnly(() => collectFindings(options));
 }
 
+function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
+	const line = entry.line !== undefined ? `line ${entry.line}` : "";
+	const value = entry.preview !== undefined ? `= ${entry.preview}` : "";
+	const detail = [line, value].filter(Boolean).join(" ");
+	return detail ? `${entry.path} (${detail})` : entry.path;
+}
+
+async function repairUnknownKeysForDoctor(
+	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
+): Promise<DoctorFinding[]> {
+	if (options.fix !== true) return [];
+	const { file, keys } = listUnknownSettingsKeys();
+	if (keys.length === 0) return [];
+	const summary = keys.map(formatUnknownKeyEntry).join(", ");
+	if (!options.confirm) {
+		return [
+			{
+				ok: true,
+				level: "warn",
+				name: "settings.yaml unknown keys",
+				detail: `confirmation required to remove ${summary} from ${file}; run \`pancode doctor --fix --yes\``,
+			},
+		];
+	}
+	const noun = keys.length === 1 ? "unknown key" : "unknown keys";
+	if (!(await options.confirm(`Remove ${noun} from ${file}: ${summary}?`))) {
+		return [];
+	}
+	const result = removeUnknownSettingsKeys();
+	const out: DoctorFinding[] = [];
+	if (result.removed.length > 0) {
+		out.push({
+			ok: true,
+			name: "settings.yaml unknown keys",
+			detail: `removed ${result.removed.map(formatUnknownKeyEntry).join(", ")}`,
+			repaired: true,
+		});
+	}
+	if (result.skipped.length > 0) {
+		out.push({
+			ok: true,
+			level: "warn",
+			name: "settings.yaml unknown keys skipped",
+			detail: `could not safely remove ${result.skipped.join(", ")} from ${file}; edit the file directly`,
+		});
+	}
+	return out;
+}
+
 async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFinding[]> {
 	const fix = options.fix === true;
 	const workspaceRoot = options.workspaceRoot ?? process.cwd();
@@ -583,7 +637,13 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Decided before runDoctor so a --fix run, which initializes the home, still
 	// gets every check on the home it just built.
 	const untouched = !fix && isUninitializedHome();
+	const unknownKeyFindings = await repairUnknownKeysForDoctor(options);
 	const findings = runDoctor({ fix });
+	if (unknownKeyFindings.length > 0) {
+		const settingsRow = findings.findIndex((row) => row.name === "settings.yaml");
+		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...unknownKeyFindings);
+		else findings.push(...unknownKeyFindings);
+	}
 	const userSettings = untouched ? null : readUserSettings();
 	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
 	const hostFacts = observeHostCapacityFacts();

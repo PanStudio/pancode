@@ -52,7 +52,7 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
 import type { SettingsDocumentRead } from "./settings-document.js";
-import { readSettingsDocument } from "./settings-document.js";
+import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -72,6 +72,8 @@ export interface SettingsLayerIssue {
 	path: string;
 	message: string;
 	kind?: NonNullable<SettingsIssue["kind"]>;
+	line?: number;
+	unknownKey?: true;
 }
 
 interface SettingsLayerInfo {
@@ -141,6 +143,7 @@ interface RawLayer {
 	origin: SettingsOrigin;
 	path: string;
 	blob: Record<string, unknown> | undefined;
+	text?: string;
 }
 
 function rawLayerGraphIssue(value: unknown): { path: string; message: string } | undefined {
@@ -174,7 +177,7 @@ function readRawLayer(
 	if (capturedText === undefined) read = readSettingsDocument(path);
 	else {
 		try {
-			read = { kind: "parsed", document: parseYaml(capturedText, { maxAliasCount: 100 }) };
+			read = { kind: "parsed", document: parseYaml(capturedText, { maxAliasCount: 100 }), text: capturedText };
 		} catch (error) {
 			read = { kind: "invalid", error };
 		}
@@ -190,7 +193,7 @@ function readRawLayer(
 		return { origin, path, blob: undefined };
 	}
 	const parsed = read.document;
-	if (parsed === null || parsed === undefined) return { origin, path, blob: {} };
+	if (parsed === null || parsed === undefined) return { origin, path, blob: {}, text: read.text };
 	if (!isRecord(parsed)) {
 		issues.push({ origin, path: "(root)", message: "settings file must be a mapping at the root" });
 		return { origin, path, blob: undefined };
@@ -200,7 +203,7 @@ function readRawLayer(
 		issues.push({ origin, path: graphIssue.path || "(root)", message: `${path}: ${graphIssue.message}`, kind: "syntax" });
 		return { origin, path, blob: undefined };
 	}
-	return { origin, path, blob: parsed };
+	return { origin, path, blob: parsed, text: read.text };
 }
 
 /**
@@ -1280,9 +1283,33 @@ function validateLayerStack(
 		downgraded = removed.paths;
 		issues.push(...removed.issues);
 	} else markUserConnections(validation.settings.connections);
-	for (const issue of validation.issues) {
-		if (downgraded.has(issue.path)) continue;
-		issues.push({ origin: settingsSourceFor(sources, issue.path), path: issue.path, message: issue.message });
+	const layersByOrigin = new Map<SettingsOrigin, RawLayer>([
+		["user", user],
+		["project", prepared.project],
+		["project.local", prepared.local],
+	]);
+	const unlocated = validation.issues
+		.filter((issue) => !downgraded.has(issue.path))
+		.map((issue) => ({ origin: settingsSourceFor(sources, issue.path), issue }));
+	const byOrigin = new Map<SettingsOrigin, SettingsIssue[]>();
+	for (const entry of unlocated) {
+		const list = byOrigin.get(entry.origin) ?? [];
+		list.push(entry.issue);
+		byOrigin.set(entry.origin, list);
+	}
+	for (const [origin, originIssues] of byOrigin) {
+		const layer = layersByOrigin.get(origin);
+		const located =
+			layer?.text !== undefined ? attachSettingsIssueLocations(originIssues, layer.path, layer.text) : originIssues;
+		for (const issue of located) {
+			issues.push({
+				origin,
+				path: issue.path,
+				message: issue.message,
+				...(issue.line !== undefined ? { line: issue.line } : {}),
+				...(issue.unknownKey ? { unknownKey: true as const } : {}),
+			});
+		}
 	}
 	// AUD-2 finding 4: keep rejected input in diagnostics before attributing its fallback.
 	for (const path of Object.keys(sources)) {
@@ -1319,14 +1346,19 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 	const { settings, sources } = validateLayerStack(user, prepared, issues);
 	reportSettingsWarnings(settings);
 
-	const strictUserIssues =
+	const rawStrictUserIssues =
 		user.blob === undefined
 			? []
 			: validateSettings(user.blob).issues.map((issue) => ({
 					path: issue.path,
 					message: issue.message,
 					...(issue.kind ? { kind: issue.kind } : {}),
+					...(issue.unknownKey ? { unknownKey: true as const } : {}),
 				}));
+	const strictUserIssues =
+		user.text !== undefined && rawStrictUserIssues.length > 0
+			? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
+			: rawStrictUserIssues;
 	return {
 		settings,
 		sources,
@@ -1356,13 +1388,16 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
  */
 export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSettingsOptions = {}): LayeredSettings {
 	const layered = readLayeredSettings(cwd, options) as InternalLayeredSettings;
+	const userFile = layered.layers.find((layer) => layer.origin === "user")?.path;
 	const reportedUserIssues = layered.issues
 		.filter((issue) => issue.origin === "user")
 		.map(
-			({ path, message, kind }): SettingsIssue => ({
+			({ path, message, kind, line, unknownKey }): SettingsIssue => ({
 				path,
 				message,
 				...(kind ? { kind } : {}),
+				...(userFile !== undefined && line !== undefined ? { file: userFile, line } : {}),
+				...(unknownKey ? { unknownKey: true as const } : {}),
 			}),
 		);
 	const same = (a: SettingsIssue, b: SettingsIssue) => a.path === b.path && a.message === b.message && a.kind === b.kind;
