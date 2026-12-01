@@ -246,13 +246,17 @@ async function readManifestState(directory: string): Promise<ManifestRead> {
 	return { kind: "invalid", file };
 }
 
+function invalidManifestError(file: string): Error {
+	return new Error(
+		`Windows launcher record at ${file} is invalid; no Windows files were changed. Run pancode gui background install to repair it.`,
+	);
+}
+
 async function readManifest(directory: string): Promise<Manifest | null> {
 	const state = await readManifestState(directory);
 	if (state.kind === "absent") return null;
 	if (state.kind === "valid") return state.manifest;
-	throw new Error(
-		`Windows launcher record at ${state.file} is invalid; no Windows files were changed. Run pancode gui background install to repair it.`,
-	);
+	throw invalidManifestError(state.file);
 }
 
 async function inspect(files: Owned[]) {
@@ -547,11 +551,18 @@ export async function uninstallWindowsLauncher(directory: string, runPs: RunWind
 	return "absent" as const;
 }
 
-/** Checked before an uninstall changes anything, so a modified shortcut stops the whole removal. */
-export async function assertWindowsLauncherRemovable(directory: string): Promise<string | null> {
-	const manifest = await readManifest(directory);
-	if (manifest === null) return null;
-	const { changed } = await inspect(manifest.files);
+/** Checked before an uninstall or handover changes anything, so a modified shortcut stops the operation. */
+export async function assertWindowsLauncherRemovable(
+	directory: string,
+	options: { allowInvalid?: boolean } = {},
+): Promise<string | null> {
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return null;
+	if (state.kind === "invalid") {
+		if (options.allowInvalid) return null;
+		throw invalidManifestError(state.file);
+	}
+	const { changed } = await inspect(state.manifest.files);
 	if (changed) throw new Error("Windows launcher files were changed; they will not be removed.");
-	return (await bytes(manifest.menuPath)) !== null ? manifest.menuPath : null;
+	return (await bytes(state.manifest.menuPath)) !== null ? state.manifest.menuPath : null;
 }

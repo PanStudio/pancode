@@ -292,7 +292,8 @@ export async function installBackground(
 				)
 			)
 				throw new Error("Background handover requires the same PanCode data roots. Run: pancode gui background status");
-			await assertWindowsLauncherRemovable(directory);
+			// Handover runs loadInstallManifest next, which repairs an invalid record in place instead of looping.
+			await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
 		}
 		launchMoved = foreign || !sameLaunch(state.config.launch, proposed.launch);
 		if (launchMoved) {
