@@ -211,7 +211,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `count` | direct, or gateway with `bash` | gateway | observe | read | parallel |
 | `code_nav` | direct | direct | observe | read | parallel |
 | `self_compact` | direct | gateway | orchestrate | read | sequential |
-| `context` | direct | gateway | observe | read | parallel |
+| `context` | direct | direct | observe | read | parallel |
 | `credential_present` | gateway | gateway | observe | read | parallel |
 | `pancode_docs` | gateway | gateway | observe | read | parallel |
 | `pancode_hub` | gateway | gateway | observe | read | parallel |

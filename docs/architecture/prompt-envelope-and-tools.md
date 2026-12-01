@@ -3,7 +3,7 @@
 PanCode keeps the model-facing envelope stable and moves enforcement into the runtime registry and safety policy.
 
 Main sessions attach a small coordinator surface (read, bash, edit, write,
-grep, code_nav, verify, ask_user, finish, gateway and dispatch, plus consult
+grep, code_nav, verify, context, ask_user, finish, gateway and dispatch, plus consult
 when a decision route is bound and memory_note when the agent keeps lessons) and discover other tools, agents, and
 playbooks progressively through the gateway. Workers keep their recipe execution surfaces. The compiler receives registered
 builtin presence separately from attached schemas so it can teach reachable

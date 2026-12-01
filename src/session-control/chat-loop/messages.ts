@@ -697,7 +697,7 @@ export function pendingSkillRequestPreamble(
 	return [
 		"[Skill request]",
 		...lines,
-		// The coordinator attaches gateway, not context; name the call it can make.
+		// Fall back to the gateway wrapper only when a caller's surface attaches gateway without direct context.
 		!activeTools.some((tool) => tool.name === ToolNames.Context) &&
 		activeTools.some((tool) => tool.name === ToolNames.Gateway)
 			? `First load each through gateway(op="call", capability="context", args={scope:"skills",name:"<name>"}) for: ${allowed.join(", ")}. Only these pending skill names are allowed this turn. After the skill loads, follow the loaded workflow.`

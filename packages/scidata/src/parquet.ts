@@ -291,7 +291,7 @@ function parquetFieldCodecs(schema: ReadonlyArray<SchemaElement>): {
 	return { fields, rawDecimals };
 }
 
-/** Clone schema with DECIMAL conversion disabled on top-level and struct-nested decimals so hyparquet hands back raw unscaled integers/bytes. */
+/** Clone schema with DECIMAL conversion disabled on top-level and nested (struct, LIST, MAP, REPEATED) decimals so hyparquet hands back raw unscaled integers/bytes. */
 function rawDecimalMetadata(
 	metadata: FileMetaData,
 	raw: ReadonlySet<SchemaElement> = parquetFieldCodecs(metadata.schema).rawDecimals,
