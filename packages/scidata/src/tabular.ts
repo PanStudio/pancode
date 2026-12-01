@@ -1397,18 +1397,49 @@ interface Group {
 	values?: Array<Cell | null>;
 }
 
+function splitProductColumn(column: string, has: (name: string) => boolean): [string, string] | null {
+	if (has(column) || !column.includes("*")) return null;
+	for (let at = column.indexOf("*"); at >= 0; at = column.indexOf("*", at + 1)) {
+		const left = column.slice(0, at);
+		const right = column.slice(at + 1);
+		if (has(left) && has(right)) return [left, right];
+	}
+	return null;
+}
+
+/**
+ * Column names explicitly referenced by a table query, parsed with the engine's own `where` and
+ * `aggregates` parsers and product-column split rule.
+ */
+export function tabularQueryColumns(options: TabularQueryOptions, knownColumns?: ReadonlyArray<string>): string[] {
+	const names: string[] = [];
+	for (const column of options.columns ?? []) if (typeof column === "string") names.push(column);
+	for (const clause of parseWhere(options.where)) names.push(clause.column);
+	for (const column of options.groupBy ?? []) names.push(column);
+	const known = knownColumns === undefined ? null : new Set(knownColumns);
+	for (const spec of parseAggregates(options.aggregates)) {
+		if (spec.column === undefined) continue;
+		const product = known !== null ? splitProductColumn(spec.column, (name) => known.has(name)) : null;
+		if (product !== null) names.push(product[0], product[1]);
+		else {
+			names.push(spec.column);
+			if (known === null && spec.column.includes("*")) {
+				names.push(...spec.column.split("*").filter((part) => part.length > 0));
+			}
+		}
+	}
+	if (typeof options.dateFormat === "object" && options.dateFormat !== null)
+		names.push(...Object.keys(options.dateFormat));
+	return names;
+}
+
 function resolveAggregates(plan: Plan, specs: ReturnType<typeof parseAggregates>): Aggregate[] {
 	return specs.map((spec) => {
 		let column = spec.column;
 		let times: string | undefined;
-		if (column !== undefined && !plan.has(column) && column.includes("*")) {
-			for (let at = column.indexOf("*"); at >= 0; at = column.indexOf("*", at + 1)) {
-				if (plan.has(column.slice(0, at)) && plan.has(column.slice(at + 1))) {
-					times = column.slice(at + 1);
-					column = column.slice(0, at);
-					break;
-				}
-			}
+		if (column !== undefined) {
+			const product = splitProductColumn(column, (name) => plan.has(name));
+			if (product !== null) [column, times] = product;
 		}
 		return {
 			...spec,

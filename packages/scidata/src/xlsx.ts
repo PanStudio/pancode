@@ -753,12 +753,8 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 	let loaded: Promise<Workbook> | null = null;
 	let sheet: string | null = null;
 	let converted = false;
-	const value = (cell: Cell | undefined, book: Workbook, onError: () => void): TableCell | null => {
-		if (cell === undefined || cell.cls === "empty") return null;
-		if (cell.error) {
-			onError();
-			return null;
-		}
+	const value = (cell: Cell | undefined, book: Workbook): TableCell | null => {
+		if (cell === undefined || cell.cls === "empty" || cell.error) return null;
 		if (cell.durationSerial) {
 			converted = true;
 			return { kind: "duration", key: formatExcelDuration(cell.text) };
@@ -809,14 +805,13 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 				else if ((rows & 1023) === 0 && performance.now() > limits.deadline) stoppedBy = "deadline";
 				if (stoppedBy !== null) return false;
 				rows += 1;
-				return sink.row(
-					indexes.map((index) =>
-						value(cells[index], book, () => {
-							errorCells += 1;
-						}),
-					),
-					() => indexes.map((index) => raw(cells[index], book)),
-				);
+				const rowCells: Array<TableCell | null> = new Array(indexes.length);
+				for (let slot = 0; slot < indexes.length; slot += 1) {
+					const cell = cells[indexes[slot] as number];
+					if (cell?.error) errorCells += 1;
+					rowCells[slot] = value(cell, book);
+				}
+				return sink.row(rowCells, () => indexes.map((index) => raw(cells[index], book)));
 			};
 			for await (const row of sheetRows(book, options.signal, (inflated) => (bytes += inflated))) {
 				const cells = layout.take(row);
