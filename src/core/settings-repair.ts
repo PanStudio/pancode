@@ -6,15 +6,15 @@
  */
 
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, isSeq, parseDocument, parse as parseYaml, visit } from "yaml";
 import { settingsPath, settingsReadPath, validateSettingsFile, withSettingsLock } from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
-import { pancodeProjectRoot } from "./project-root.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
 import type { SettingsIssue, SettingsScalarRepair } from "./settings-issues.js";
+import { projectSettingsPath } from "./settings-layers.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "./workspace-trust.js";
@@ -116,11 +116,6 @@ function pairHasAnchor(pair: Pair<unknown, unknown>): boolean {
 	return anchored;
 }
 
-/** Resolve the workspace's tracked `.pancode/settings.yaml` through `pancodeProjectRoot`. */
-export function projectSettingsFilePath(cwd: string): string {
-	return join(pancodeProjectRoot(cwd, "settings.yaml"), ".pancode", "settings.yaml");
-}
-
 function validateFileUnknownKeys(file: string): { issues: SettingsIssue[]; unknowns: SettingsIssue[] } {
 	const read = readSettingsDocument(file);
 	if (read.kind !== "parsed") return { issues: [], unknowns: [] };
@@ -174,12 +169,6 @@ function findOwnerPair(root: unknown, target: YAMLMap<unknown, unknown>): Pair<u
 	return null;
 }
 
-function pairContentEnd(pair: Pair<unknown, unknown>): number | null {
-	if (isNode(pair.value) && Array.isArray(pair.value.range)) return pair.value.range[1];
-	if (isNode(pair.key) && Array.isArray(pair.key.range)) return pair.key.range[1];
-	return null;
-}
-
 /** Byte range `[start, end)` of one block-map pair's own lines, excluding any preceding comments. */
 function blockPairRange(text: string, pair: Pair<unknown, unknown>): { start: number; end: number } | null {
 	if (!isNode(pair.key) || !Array.isArray(pair.key.range)) return null;
@@ -223,32 +212,7 @@ function spliceUnknownKeyEdits(
 	const removed: UnknownSettingsKeyEntry[] = [];
 	for (const [parent, entries] of byParent) {
 		if (parent.flow) {
-			const range = parent.range;
-			if (!Array.isArray(range) || text.slice(range[0], range[1]).includes("#")) {
-				skipped.push(...entries.map((entry) => entry.issue.path));
-				continue;
-			}
-			const drop = new Set(entries.map((entry) => entry.pair));
-			const kept = parent.items.filter((pair) => !drop.has(pair));
-			const slices: string[] = [];
-			let valid = true;
-			for (const pair of kept) {
-				const start = isNode(pair.key) && Array.isArray(pair.key.range) ? pair.key.range[0] : null;
-				const end = pairContentEnd(pair);
-				if (start === null || end === null) {
-					valid = false;
-					break;
-				}
-				slices.push(text.slice(start, end));
-			}
-			if (!valid) {
-				skipped.push(...entries.map((entry) => entry.issue.path));
-				continue;
-			}
-			edits.push({ start: range[0], end: range[1], replacement: slices.length === 0 ? "{}" : `{ ${slices.join(", ")} }` });
-			for (const entry of entries) {
-				removed.push({ path: entry.issue.path, ...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}) });
-			}
+			skipped.push(...entries.map((entry) => entry.issue.path));
 			continue;
 		}
 		const groupEdits: TextEdit[] = [];
@@ -346,19 +310,16 @@ export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
 }
 
 /**
- * Remove every unknown key from the workspace's tracked `.pancode/settings.yaml` (resolved via
- * `pancodeProjectRoot`) with the same text-range splicing. Refuses symlinks and preserves an
+ * Remove every unknown key from the workspace's tracked `.pancode/settings.yaml` (the same file
+ * `prepareProjectLayers` reads) with text-range splicing. Refuses symlinks and preserves an
  * already-trusted settings surface without trusting an untrusted one.
  */
 export function removeUnknownProjectSettingsKeys(cwd: string): UnknownSettingsKeyRepairResult {
-	const file = projectSettingsFilePath(cwd);
+	const file = projectSettingsPath(cwd);
 	if (!existsSync(file)) return { removed: [], skipped: [] };
 	for (const candidate of [dirname(file), file]) {
-		try {
-			if (lstatSync(candidate).isSymbolicLink())
-				return { removed: [], skipped: listUnknownSettingsKeys(file).keys.map((k) => k.path) };
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+			return { removed: [], skipped: listUnknownSettingsKeys(file).keys.map((k) => k.path) };
 		}
 	}
 	return withStateFileLockSync(file, () => {

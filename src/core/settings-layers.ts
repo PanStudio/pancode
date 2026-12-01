@@ -23,7 +23,7 @@
  */
 
 import { existsSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { type AutonomyLevel, autonomyRank, DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -1213,6 +1213,11 @@ const NO_PROJECT_LAYERS: PreparedLayers = {
 	local: { origin: "project.local", path: "", blob: undefined },
 };
 
+/** The tracked project `.pancode/settings.yaml` the layered settings loader reads for `cwd`. */
+export function projectSettingsPath(cwd: string): string {
+	return join(pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml"), ".pancode", "settings.yaml");
+}
+
 function prepareProjectLayers(
 	cwd: string | null,
 	issues: SettingsLayerIssue[],
@@ -1220,9 +1225,8 @@ function prepareProjectLayers(
 ): PreparedLayers {
 	if (cwd === null) return NO_PROJECT_LAYERS;
 	const operatorLevel = userAutonomy(userBlob);
-	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
-	const projectFile = join(root, ".pancode", "settings.yaml");
-	const localFile = join(root, ".pancode", "settings.local.yaml");
+	const projectFile = projectSettingsPath(cwd);
+	const localFile = join(dirname(projectFile), "settings.local.yaml");
 	const snapshot = captureProjectSurface(cwd, "settings");
 	const readProjectLayer = (
 		origin: SettingsOrigin,

@@ -38,12 +38,12 @@ import { physicalSandboxPath } from "../core/sandbox/worker-process.js";
 import {
 	type LayeredSettings,
 	layeredConfineList,
+	projectSettingsPath,
 	readLayeredSettings,
 	settingsSourceFor,
 } from "../core/settings-layers.js";
 import {
 	listUnknownSettingsKeys,
-	projectSettingsFilePath,
 	removeUnknownProjectSettingsKeys,
 	removeUnknownSettingsKeys,
 	type UnknownSettingsKeyEntry,
@@ -642,7 +642,7 @@ async function repairUnknownKeysForDoctor(
 		options.confirm,
 		removeUnknownSettingsKeys,
 	);
-	const projectFile = projectSettingsFilePath(workspaceRoot);
+	const projectFile = projectSettingsPath(workspaceRoot);
 	const projectFindings = await repairUnknownKeysInFile(
 		"project settings.yaml unknown keys",
 		listUnknownSettingsKeys(projectFile),
