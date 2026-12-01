@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { mapGreekKeyLetter } from "../core/terminal-keys.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type Keybinding, matchesKey } from "../engine/tui.js";
 
 /**
@@ -56,18 +57,21 @@ function routeLeaderKey(data: string, state: LeaderKeyState, deps: LeaderKeyRout
 					: Math.max(0, Math.min(count - 1, state.selected + (paging === "pageUp" ? -page : page)));
 		return { state: { status: "pending", selected }, consumed: true };
 	}
-	const key = data.includes("\x1b[200~")
+	const rawKey = data.includes("\x1b[200~")
 		? null
 		: (decodePrintableKey(data) ?? (data.length === 1 ? data : undefined))?.toLowerCase();
+	const mappedKey = rawKey ? mapGreekKeyLetter(rawKey) : null;
+	const findTarget = (key: string | null | undefined) =>
+		deps.leaderTargets.find(
+			(entry) =>
+				entry.key &&
+				(entry.key === key ||
+					(entry.key === "home" && matchesKey(data, "home")) ||
+					(entry.key === "end" && matchesKey(data, "end"))),
+		);
 	const target = matchesKey(data, "enter")
 		? deps.leaderTargets[state.selected]
-		: deps.leaderTargets.find(
-				(entry) =>
-					entry.key &&
-					(entry.key === key ||
-						(entry.key === "home" && matchesKey(data, "home")) ||
-						(entry.key === "end" && matchesKey(data, "end"))),
-			);
+		: (findTarget(rawKey) ?? (mappedKey ? findTarget(mappedKey) : undefined));
 	if (!target) return { state: { ...state, notice: "No action for this key" }, consumed: true };
 	if (target.disabledReason) return { state: { ...state, notice: target.disabledReason }, consumed: true };
 	if (target.run) target.run();

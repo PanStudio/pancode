@@ -467,7 +467,8 @@ export function registerBootTools(input: BootToolsInput) {
 		else process.stderr.write(notice);
 	}
 	const platformWarnings = process.stdin.isTTY
-		? detectPlatformKeybindingWarnings(validatedKeybindings.valid, detectTerminalKeySupport(process.env))
+		? (options.terminalLease?.keybindings.platformWarnings() ??
+			detectPlatformKeybindingWarnings(validatedKeybindings.valid, detectTerminalKeySupport(process.env)))
 		: [];
 	if (platformWarnings.length > 0) {
 		const notice = formatPlatformKeybindingNotice(platformWarnings);

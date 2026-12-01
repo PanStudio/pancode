@@ -13,6 +13,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import { installDiagnosticSink } from "../core/diagnostics.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
+import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { getTerminationCoordinator, setShutdownTextWrapper } from "../core/termination.js";
 import { writeCrashRecord } from "../domains/report/crash.js";
 import { wrapTextWithAnsi } from "../engine/text-wrap.js";
@@ -287,7 +288,7 @@ function recoveryText(
 
 export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOptions): TerminalLease {
 	const settings = options.settings;
-	const keybindings = createKeybindingManager(settings);
+	const keybindings = createKeybindingManager(settings, process.env, detectTerminalKeyHost());
 	let editorChrome: EditorChrome = {
 		getMotionEnabled: () => true,
 		getAutonomy: () => settings.safety.autonomy,
