@@ -364,15 +364,8 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 				tagged.push({ entry, tag: pendingOffer.tag });
 				continue;
 			}
-			let liveTag: string | undefined;
-			for (const [existingTag, existingEntry] of catalogOffers) {
-				if (existingEntry.name === entry.name) {
-					liveTag = existingTag;
-					break;
-				}
-			}
-			const tag = liveTag ?? newOfferTag();
-			if (liveTag === undefined) catalogOffers.set(tag, entry);
+			const tag = [...catalogOffers].find(([, offered]) => offered.name === entry.name)?.[0] ?? newOfferTag();
+			catalogOffers.set(tag, entry);
 			tagged.push({ entry, tag });
 		}
 		if (tagged.length === 0) return NO_EFFECTS;
