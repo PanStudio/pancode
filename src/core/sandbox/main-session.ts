@@ -1278,6 +1278,7 @@ function planMainSandboxLaunch(
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
+	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
 	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
 		kind: "sandboxed",
