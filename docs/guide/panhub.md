@@ -301,7 +301,7 @@ Run `/reload hub` in a running session afterwards.
 
 **Life science.** Each skill answers from a live GET request and stamps the answer with the source's entry revision or release. Offline, each skill says the source could not be reached instead of answering from memory.
 
-**Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from pancite==0.3.0`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
+**Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from pancite==0.4.0`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
 
 ## Data analytics packs
 
@@ -351,7 +351,7 @@ The bundled index holds five community rows, all published by `panstudio` at tie
 | `extension:wtfp` (0.9.0) | MIT | the WTF-P writing desk for `plugin:wtfp`: paper state, gates and a write guard that run in code | `github.com/akougkas/wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/extension` |
 | `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/PanStudio/zulipchat-mcp` at `d70d96d30d9e14b16a7748a690fac161dea31411`, `pancode` |
 | `plugin:autotldr` (0.2.2) | Apache-2.0 | the AutoTLDR MCP server (`uvx --from autotldr==0.2.2`), which summarizes a source in the shape asked for | `github.com/PanStudio/autotldr` at `d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c`, `pancode` |
-| `plugin:pancite` (0.3.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.3.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `github.com/PanStudio/pancite` at `b2610b167830a2ab9d6851af171fefe5fd5cd761`, `pancode` |
+| `plugin:pancite` (0.4.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.4.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `github.com/PanStudio/pancite` at `5c59af16cab408e4019edc573d472a1271dbef39`, `pancode` |
 
 Installing a row fetches that exact commit. A server a community pack declares stays untrusted until `pancode mcp trust <id>`.
 

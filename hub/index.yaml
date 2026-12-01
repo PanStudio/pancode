@@ -695,15 +695,15 @@ entries:
       optional academic APIs. Discover papers, resolve identifiers, check
       references, and export BibTeX, RIS or CSL-JSON with source provenance. No
       model or API key is required for default searches.
-    version: 0.3.0
+    version: 0.4.0
     source:
       repo: https://github.com/PanStudio/pancite
-      commit: b2610b167830a2ab9d6851af171fefe5fd5cd761
+      commit: 5c59af16cab408e4019edc573d472a1271dbef39
       subdir: pancode
-    sha256: 51bfac1d3e67ce2a0c19ebad201b728eec47b935b483c9e10caabfb828ffde30
+    sha256: 4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6
     license: Apache-2.0
     tier: verified
-    mcpDigest: 605c2d5740cb45adf28bf0d5e11b72dea0543bbdecf354a521ca188592b8cac8
+    mcpDigest: 6529ec220ab74fe47e482e9d93b91f5b77d607f2f1d9c22241955bff78de8516
   - kind: skill
     publisher: pancode
     name: pancode-dev
