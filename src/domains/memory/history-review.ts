@@ -20,6 +20,7 @@
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { replySegment } from "../../core/answer-segments.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -85,22 +86,16 @@ export function completedLessonSource(ledger: readonly SessionEntry[], root: str
 
 /**
  * A turn `finish` ended closes on the host's synthesized row, which carries no text. It completes its task when the
- * turn wrote the reply the finish declares: a non-empty text block in the finish response or, for a pinned declaration
- * round, in a response before it.
+ * turn wrote a reply (`replySegment` non-null) in the finish response or, for a pinned declaration round, before it.
  */
 function declaredWithReply(terminal: Record<string, unknown>, task: readonly SessionEntry[]): boolean {
 	if (terminal.terminalToolResult !== true || terminal.toolName !== ToolNames.Finish) return false;
-	return task.some((entry) => {
-		if (entry.kind !== "message" || entry.role !== "assistant") return false;
-		const content = record(entry.payload).content;
-		return (
-			Array.isArray(content) &&
-			content.some((block) => {
-				const part = record(block);
-				return part.type === "text" && typeof part.text === "string" && part.text.trim().length > 0;
-			})
-		);
-	});
+	return task.some(
+		(entry) =>
+			entry.kind === "message" &&
+			entry.role === "assistant" &&
+			replySegment({ role: "assistant", ...record(entry.payload) }) !== null,
+	);
 }
 
 function renderCompletedLessonSource(entries: readonly SessionEntry[], root: string): CompletedLessonSource | null {

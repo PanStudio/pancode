@@ -89,7 +89,7 @@ export function recordBlockedAttempt(
  * its own result (`completion declared: ...`) is never the answer (CLI-P49).
  */
 export function printedAnswer(result: HeadlessMainAgentResult): string {
-	return result.noAnswer !== null && !result.sawTerminatingToolResult ? "" : result.text;
+	return result.text;
 }
 
 export function assistantError(message: AgentMessage | undefined): string | null {
