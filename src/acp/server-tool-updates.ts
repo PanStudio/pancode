@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
+import type { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { ToolNames } from "../core/tool-names.js";
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
@@ -124,6 +125,8 @@ export interface ActivePrompt {
 	/** True once the engine reported a turn end (`message_end` or `agent_end`). */
 	sawTurnEnd: boolean;
 	stopReason: string;
+	/** Set when the turn ended with no answer; distinguishes a no-answer refusal from a provider refusal. */
+	noAnswer?: TurnNoAnswerCause;
 	/** The operator turns and call attempts the usage block reads from the telemetry read model. */
 	turn: AcpPromptTurn;
 	/** The usage block the turn's last meter frame carried, which the prompt response repeats. */
@@ -1287,8 +1290,13 @@ export function handleChatEvent(
 		for (const message of messages) noteSettledCalls(active.turn, message);
 		const last = [...messages].reverse().find((message) => isRecord(message) && message.role === "assistant");
 		if (last !== undefined) applyStopReason(active, last);
-		// ACP has no stop reason for this, so end_turn stands and the client reads why as a notice.
+		// ACP has no failed stopReason: return refusal so third-party clients do not treat a no-answer turn as complete,
+		// and carry the typed cause in turn _meta so PanCode clients tell it apart from a provider refusal and render failed.
 		const ending = classifyTurnEnding(messages as ReadonlyArray<AgentMessage>);
+		if (ending?.kind === "no_answer") {
+			active.noAnswer = ending.cause;
+			active.stopReason = "refusal";
+		}
 		// The answer of a `call_not_run` turn already streamed and stands; the notice states only the calls it ended on.
 		const notice =
 			ending?.kind === "no_answer"

@@ -59,6 +59,7 @@ function promptResponse(
 				...(active.generationMs !== undefined && active.generationMs >= RATE_MIN_WINDOW_MS && active.timedOutputTokens
 					? { outputTokensPerSecond: active.timedOutputTokens / (active.generationMs / 1000) }
 					: {}),
+				...(active.noAnswer !== undefined ? { noAnswer: active.noAnswer } : {}),
 			},
 		},
 	};

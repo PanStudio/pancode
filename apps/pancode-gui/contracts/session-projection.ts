@@ -400,7 +400,12 @@ export function applySessionDelta(current: SessionSnapshot, event: SessionDelta)
 		}
 		case "turn.finished": {
 			const { turnId, stopReason, usage, problem, finishedAt } = event.payload;
-			const status = stopReason === "cancelled" ? "cancelled" : problem ? "failed" : "succeeded";
+			const status =
+				stopReason === "cancelled"
+					? "cancelled"
+					: problem || event.payload.details?.noAnswer !== undefined
+						? "failed"
+						: "succeeded";
 			state = {
 				...state,
 				turns: state.turns.map((turn) => {

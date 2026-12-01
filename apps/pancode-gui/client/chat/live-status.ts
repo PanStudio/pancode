@@ -98,6 +98,7 @@ export function liveStatus(
 		if (row.status === "failed") return { state: "failed", label: "Failed", detail: row.problem?.detail ?? null };
 		if (row.status === "cancelled") return { state: "stopped", label: "Canceled", detail: null };
 		const ending = turnEnding(row);
+		if (ending === "failed") return { state: "failed", label: "Failed", detail: row.problem?.detail ?? null };
 		if (ending !== null && isStoppedEarly(ending))
 			return { state: "stopped", label: "Stopped early", detail: endingSentence(ending, row.stopReason) };
 		return { state: "done", label: "Complete", detail: null };

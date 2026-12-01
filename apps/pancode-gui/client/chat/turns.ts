@@ -46,7 +46,7 @@ export type TurnEnding = "complete" | "output-limit" | "step-limit" | "refusal" 
  * returned normally; its stop reason says whether the answer is whole. The loop guard and the
  * tool-call cap both arrive as `max_turn_requests`.
  */
-export function turnEnding(turn: Pick<Turn, "status" | "stopReason">): TurnEnding | null {
+export function turnEnding(turn: Pick<Turn, "status" | "stopReason" | "details">): TurnEnding | null {
 	switch (turn.status) {
 		case "running":
 			return null;
@@ -55,6 +55,9 @@ export function turnEnding(turn: Pick<Turn, "status" | "stopReason">): TurnEndin
 		case "cancelled":
 			return "stopped";
 	}
+	// A no-answer turn carries its cause in turn _meta alongside ACP's refusal stopReason so it maps to failed
+	// while a real provider refusal (no `details.noAnswer`) stays distinguishable as "refusal".
+	if (turn.details?.noAnswer !== undefined) return "failed";
 	switch (turn.stopReason) {
 		case null:
 		case "end_turn":
