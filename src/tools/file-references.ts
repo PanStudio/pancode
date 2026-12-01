@@ -382,16 +382,24 @@ async function readFileReferenceAsync(fileArg: string, options: FileReferenceOpt
 		const imageMimeType = detectSupportedImageMimeType(signature);
 		if (imageMimeType) {
 			if (options.includeImages !== true) return result(`@${fileArg}`);
+			const imageTooLarge = (actualBytes: number): FileReferenceResult => {
+				const actualSize = formatSize(actualBytes);
+				return result(
+					renderImageFile(
+						filePath,
+						`[Image omitted: source image (${actualSize}) exceeds the ${formatSize(MAX_SOURCE_IMAGE_BYTES)} limit.]`,
+					),
+					[{ type: "warning", message: `image too large to include (${actualSize})`, path: filePath }],
+					[],
+					[filePath],
+				);
+			};
+			if (statSize > MAX_SOURCE_IMAGE_BYTES) return imageTooLarge(statSize);
 
 			const imageRead = await readHandleBounded(handle, MAX_SOURCE_IMAGE_BYTES, options.signal, signature);
 			if (!imageRead.ok) {
 				if (imageRead.reason === "aborted") options.signal?.throwIfAborted();
-				return result(
-					renderImageFile(filePath, "[Image omitted: could not be resized below the inline image size limit.]"),
-					[],
-					[],
-					[filePath],
-				);
+				return imageTooLarge(imageRead.size ?? statSize);
 			}
 			const originalImage: ImageContent = {
 				type: "image",
