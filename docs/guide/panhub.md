@@ -274,17 +274,17 @@ The bundled index carries four science plugins, published by `pancode` at tier `
 | --- | --- | --- | --- |
 | `plugin:hpc` (0.5.0) | `hpc-modules`, `hpc-parallel-io`, `hpc-darshan` | its own `hpc` | the cluster's Lmod or Environment Modules, Spack, Darshan, parallel HDF5 and MPI builds |
 | `plugin:science-data` (0.5.0) | `science-data` | its own `catalog`; the built-in `data` tool and the `store` | a catalog file for searches outside the project |
-| `plugin:literature` (0.3.0) | `citation-check`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills use the `cite-nexus` server from the community `plugin:cite-nexus` pack, every tool classed `read` | `plugin:cite-nexus` and `uvx` on `PATH`; network for every lookup |
+| `plugin:literature` (0.3.3) | `citation-check`, `literature-review`, `hypothesis-workflow`; requires `skill:arxiv-literature` | none; the skills use the `pancite` server from the community `plugin:pancite` pack, every tool classed `read` | `plugin:pancite` and `uvx` on `PATH`; network for every lookup |
 | `plugin:life-science` (0.1.1) | `pdb-structures`, `uniprot-proteins`, `pubchem-compounds` | none; `web_fetch` against the public, key-free RCSB PDB, UniProt and PubChem REST APIs | network for every lookup |
 
 ```bash
 pancode hub install plugin:hpc --project
 pancode hub install plugin:science-data --project
 pancode hub install plugin:literature --project
-pancode hub install plugin:cite-nexus --project
+pancode hub install plugin:pancite --project
 pancode hub install plugin:life-science --project
 pancode mcp list
-pancode mcp trust cite-nexus     # if the gateway asks
+pancode mcp trust pancite        # if the gateway asks
 ```
 
 Run `/reload hub` in a running session afterwards.
@@ -293,13 +293,13 @@ Run `/reload hub` in a running session afterwards.
 
 **Science data.** The pack ships one MCP server, `catalog`, bundled as `server.mjs`. The `science-data` skill starts from the project [store](panstore.md): it lists tags, takes a dataset's path with `get`, and keeps results with `put`. It answers with PanCode's built-in `data` tool first (HDF5, NetCDF, Parquet, CSV and JSON, read-only) and only for analysis `data` does not do writes a short read-only h5py, netCDF4, pyarrow or pandas script for `run_script`, which records the command and each input's hash. Datasets outside the project come from that `catalog` server, which searches only the sources the operator lists in the catalog file its README describes; a fleet worker reaches a remote portal only after `pancode mcp trust catalog --network`.
 
-**Literature.** `citation-check` extracts BibTeX entries, DOIs and arXiv IDs offline with the bundled `extract_citations.py`, verifies each through CiteNexus (key-free Crossref, DataCite, Europe PMC and arXiv), falls back to `web_fetch` when the server is absent or untrusted, and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE. It never edits a bibliography, and it checks existence and metadata only, not whether a source supports the claim it is cited for. With the `cite-nexus` pack installed, `arxiv-literature` also exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. The literature pack declares no MCP server: install `plugin:cite-nexus` beside it for the CiteNexus server, or its skills fall back to `web_fetch`. That server stays untrusted until `pancode mcp trust cite-nexus` records the operator's review, which covers its per-tool class map; see [Per-tool action classes](authoring-plugins.md#per-tool-action-classes-in-mcpjson). It builds its environment on first launch, which needs network once.
+**Literature.** `citation-check` extracts BibTeX entries, DOIs and arXiv IDs offline with the bundled `extract_citations.py`, verifies each through PanCite (key-free Crossref, DataCite, Europe PMC and arXiv), falls back to `web_fetch` when the server is absent or untrusted, and reports VERIFIED (distinguishing identifier and metadata matches), MISMATCH, AMBIGUOUS, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE. It never edits a bibliography, and it checks existence and metadata only, not whether a source supports the claim it is cited for. `literature-review` plans and runs a traceable scholarly search through PanCite: it states scope and inclusion criteria before querying subject-appropriate providers across several formulations with per-provider pagination, resolves identifiers and citation links while separating preprints from published versions, builds an evidence table marking metadata, abstract or full-text support, and exports verified citations. With the `pancite` pack installed, `arxiv-literature` also exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. The literature pack declares no MCP server: install `plugin:pancite` beside it for the PanCite server, or its skills fall back to `web_fetch`. That server stays untrusted until `pancode mcp trust pancite` records the operator's review, which covers its per-tool class map; see [Per-tool action classes](authoring-plugins.md#per-tool-action-classes-in-mcpjson). It builds its environment on first launch, which needs network once.
 
-**Hypothesis workflow.** `hypothesis-workflow` turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding with every statement cited or marked unsourced, independent council proposals, a testability ranking, the smallest experiment for each top hypothesis, and a hazard checkpoint. The bundled `hypothesis_slate.py` checks the slate offline. The workflow never picks the question or the hypothesis: it asks that choice as an [`operator_only`](tool-usage.md#askuser-host-owned-operator-interviews) `ask_user` question, which nobody answers for an absent operator, and a headless run ends with the ranked options. PanCode records each hypothesis in the project's [claims ledger](../architecture/evidence-and-memory.md#claims-ledger) as proposed and moves it only when the check it names runs; `pancode claims` reports that status.
+**Hypothesis workflow.** `hypothesis-workflow` turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding with an evidence table and every statement cited or marked unsourced, independent council proposals, a testability ranking, the smallest experiment for each top hypothesis, and a hazard checkpoint. The bundled `hypothesis_slate.py` checks the slate offline. The workflow never picks the question or the hypothesis: it asks that choice as an [`operator_only`](tool-usage.md#askuser-host-owned-operator-interviews) `ask_user` question, which nobody answers for an absent operator, and a headless run ends with the ranked options. PanCode records each hypothesis in the project's [claims ledger](../architecture/evidence-and-memory.md#claims-ledger) as proposed and moves it only when the check it names runs; `pancode claims` reports that status.
 
 **Life science.** Each skill answers from a live GET request and stamps the answer with the source's entry revision or release. Offline, each skill says the source could not be reached instead of answering from memory.
 
-**Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from cite-nexus-mcp==0.2.5`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
+**Launcher pins.** A pack's digest covers its `mcp.json`, not what the launcher fetches. A `uvx` or `npx` version pin, such as `uvx --from pancite==0.3.0`, fixes the launcher's input, not the bytes it downloads: uv or npm resolves the package and its dependencies from its registry on first launch.
 
 ## Data analytics packs
 
@@ -341,15 +341,15 @@ The `ts-simplify` skill keeps features, public behavior, exact types and speed u
 
 A community pack lives in its owner's public repository and enters the hub as one row file, `hub/community/<publisher>/<name>.yaml`, naming the repository, one exact commit, the subdirectory, the tree digest, the licence and a tier. `pnpm hub:pin` fetches that commit, refuses a tree whose digest differs, and writes the index row. A pull request from a fork may change one row file and nothing else, and the hub review job fetches the commit as data, validates it, recomputes its digests, and checks the licence and every `uvx` or `npx` launch pin. Submissions start at `listed`; a maintainer moves a row to `verified` against the checklist in `hub/community/README.md`. `hub/TERMS.md` states what a listing promises, takedown and revocation.
 
-The bundled index holds five community rows, all published by `panstudio` at tier `verified` under MIT:
+The bundled index holds five community rows, all published by `panstudio` at tier `verified`:
 
-| Pack | Provides | Source (`github.com/akougkas/...` at commit, subdirectory) |
-| --- | --- | --- |
-| `plugin:wtfp` (0.9.0) | seven academic research and writing skills (`wtfp-start-project`, `wtfp-plan-section`, `wtfp-write-section`, `wtfp-review-manuscript`, `wtfp-research-literature`, `wtfp-deliver-research`, `wtfp-manage-project`), eleven agents, two playbooks and the `/wtfp:` prompts | `wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/plugin` |
-| `extension:wtfp` (0.9.0) | the WTF-P writing desk for `plugin:wtfp`: paper state, gates and a write guard that run in code | `wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/extension` |
-| `plugin:zulipchat` (0.8.1) | an MCP server (`uvx zulipchat-mcp@0.8.1`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `zulipchat-mcp` at `a1c464f5e8d8d68c95e8e1f83dde20658fd2664c`, `pancode` |
-| `plugin:autotldr` (0.2.0) | the AutoTLDR MCP server (`uvx --from autotldr==0.2.0`), which summarizes a source in the shape asked for | `AutoTLDR` at `335637919dbe5e3c5e0d721698f9198f7edf71d9`, `pancode` |
-| `plugin:cite-nexus` (0.2.5) | the `cite-nexus` MCP server (`uvx --from cite-nexus-mcp==0.2.5`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `cite-nexus-mcp` at `881debc25c03f82abeccc6bbbc86e33954abe674`, `pancode` |
+| Pack | Licence | Provides | Source (repository at commit, subdirectory) |
+| --- | --- | --- | --- |
+| `plugin:wtfp` (0.9.0) | MIT | seven academic research and writing skills (`wtfp-start-project`, `wtfp-plan-section`, `wtfp-write-section`, `wtfp-review-manuscript`, `wtfp-research-literature`, `wtfp-deliver-research`, `wtfp-manage-project`), eleven agents, two playbooks and the `/wtfp:` prompts | `github.com/akougkas/wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/plugin` |
+| `extension:wtfp` (0.9.0) | MIT | the WTF-P writing desk for `plugin:wtfp`: paper state, gates and a write guard that run in code | `github.com/akougkas/wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/extension` |
+| `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/PanStudio/zulipchat-mcp` at `d70d96d30d9e14b16a7748a690fac161dea31411`, `pancode` |
+| `plugin:autotldr` (0.2.2) | Apache-2.0 | the AutoTLDR MCP server (`uvx --from pantldr==0.2.2`), which summarizes a source in the shape asked for | `github.com/PanStudio/autotldr` at `d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c`, `pancode` |
+| `plugin:pancite` (0.3.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.3.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `github.com/PanStudio/pancite` at `b2610b167830a2ab9d6851af171fefe5fd5cd761`, `pancode` |
 
 Installing a row fetches that exact commit. A server a community pack declares stays untrusted until `pancode mcp trust <id>`.
 
