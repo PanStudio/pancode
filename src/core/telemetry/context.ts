@@ -3,6 +3,7 @@
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { isRecord } from "../type-guards.js";
 import type { AgentRole } from "./enums.js";
 import { telemetryContext, telemetryContexts } from "./hub.js";
 import type { TelemetryAgent } from "./id-schemas.js";
@@ -190,28 +191,45 @@ export function sessionTelemetryContext(sessionId: string | null | undefined): T
 	return withToolTelemetryContext({ sessionId }, telemetryContext);
 }
 
+interface ToolCallMessageMatch {
+	message: Record<string, unknown>;
+	toolCall: { id: string; name?: string };
+	toolCalls: ReadonlyArray<{ id: unknown; name?: unknown }>;
+}
+
+/** The settled assistant message whose content holds `toolCallId`, without casts. */
+export function findToolCallMessage(
+	messages: readonly unknown[],
+	toolCallId: string | undefined,
+): ToolCallMessageMatch | undefined {
+	if (!toolCallId) return undefined;
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const message = messages[index];
+		if (!isRecord(message) || message.role !== "assistant" || !Array.isArray(message.content)) continue;
+		const toolCalls: Array<{ id: unknown; name?: unknown }> = [];
+		let matched: { id: string; name?: string } | undefined;
+		for (const block of message.content) {
+			if (!isRecord(block) || block.type !== "toolCall") continue;
+			toolCalls.push({ id: block.id, name: block.name });
+			if (block.id === toolCallId) {
+				matched = { id: toolCallId, ...(typeof block.name === "string" ? { name: block.name } : {}) };
+			}
+		}
+		if (matched !== undefined) return { message, toolCall: matched, toolCalls };
+	}
+	return undefined;
+}
+
 /** Match the actual tool block to ids PanCode attached at settlement; provider ids are never inferred (#434). */
 export function observedToolCallOrigin(
 	messages: readonly unknown[],
 	toolCallId: string | undefined,
 ): { callId: string; attemptId: string } | undefined {
-	if (!toolCallId) return undefined;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (!message || typeof message !== "object") continue;
-		const row = message as Record<string, unknown>;
-		if (row.role !== "assistant" || !Array.isArray(row.content)) continue;
-		if (
-			!row.content.some(
-				(block) => block && typeof block === "object" && block.type === "toolCall" && block.id === toolCallId,
-			)
-		)
-			continue;
-		return Value.Check(CallIdSchema, row.callId) && Value.Check(AttemptIdSchema, row.attemptId)
-			? { callId: row.callId, attemptId: row.attemptId }
-			: undefined;
-	}
-	return undefined;
+	const match = findToolCallMessage(messages, toolCallId);
+	if (match === undefined) return undefined;
+	return Value.Check(CallIdSchema, match.message.callId) && Value.Check(AttemptIdSchema, match.message.attemptId)
+		? { callId: match.message.callId, attemptId: match.message.attemptId }
+		: undefined;
 }
 
 /**
@@ -225,18 +243,8 @@ export function toolCallBatch(
 	messages: readonly unknown[],
 	toolCallId: string | undefined,
 ): { id: string; size: number } | undefined {
-	if (!toolCallId) return undefined;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (!message || typeof message !== "object") continue;
-		const row = message as Record<string, unknown>;
-		if (row.role !== "assistant" || !Array.isArray(row.content)) continue;
-		const calls = row.content.filter(
-			(block): block is { id: unknown } => block && typeof block === "object" && block.type === "toolCall",
-		);
-		if (!calls.some((block) => block.id === toolCallId)) continue;
-		const first = calls[0]?.id;
-		return typeof first === "string" ? { id: `model-response:${first}`, size: calls.length } : undefined;
-	}
-	return undefined;
+	const match = findToolCallMessage(messages, toolCallId);
+	if (match === undefined) return undefined;
+	const first = match.toolCalls[0]?.id;
+	return typeof first === "string" ? { id: `model-response:${first}`, size: match.toolCalls.length } : undefined;
 }
