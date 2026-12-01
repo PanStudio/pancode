@@ -442,13 +442,16 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 			recordBlockedAttempt({ blockedAttempts: stats.permissionRequestedAttempts, blockedAttemptsTruncated: 0 }, attempt);
 		} else recordBlockedAttempt(stats, attempt);
 	}
-	// A terminating result (the artifact tool's plan, review, or report) is the
-	// turn's answer written to a file, not the workspace change the task asked
-	// for. Counting it let a run whose every edit was blocked seal as a success
-	// by writing a report about the failure. `terminate` is the registry's own
-	// marker for that kind of result and survives the gateway hop, where the
-	// call's tool name is `gateway` rather than `artifact`.
+	// A terminating result (`finish`, `ask_user`) or an `artifact` (plan, review,
+	// or report) is not a workspace change the task asked for. Counting an
+	// artifact write as a workspace change let a run whose every edit was blocked
+	// seal as a success by writing a report about the failure.
 	const terminating = (event.result as { terminate?: unknown } | undefined)?.terminate === true;
+	const capability =
+		tool === ToolNames.Gateway
+			? (event.result as { details?: { capability?: unknown } } | undefined)?.details?.capability
+			: tool;
+	const isArtifact = capability === ToolNames.Artifact;
 	const action = typeof actionClass === "string" ? actionClass : "unknown";
 	// A withheld duplicate of a read that already succeeded adds nothing
 	// unresolved: its result is in the conversation, and the guard's own advice
@@ -470,21 +473,18 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 	if (outcome === "blocked" || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(action);
 	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
-		// A read-only command reads, and a check is the validation itself, not a change to validate.
-		if (!terminating && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
+		// A read-only command reads, a check is the validation itself, and an artifact writes a report/plan/review rather than a workspace change.
+		if (!terminating && !isArtifact && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
-		const capability =
-			tool === ToolNames.Gateway
-				? (event.result as { details?: { capability?: unknown } } | undefined)?.details?.capability
-				: tool;
 		const plane =
 			typeof capability === "string" && Object.hasOwn(TOOL_PLANES, capability)
 				? TOOL_PLANES[capability as BuiltinToolName].plane
 				: undefined;
 		// A later alternate read/command can recover its blocked action class.
-		// Bookkeeping, discovery, limitation, and terminal reports cannot.
+		// Bookkeeping, discovery, limitation, and artifact reports cannot.
 		if (
 			!terminating &&
+			!isArtifact &&
 			capability !== ToolNames.Context &&
 			capability !== ToolNames.CredentialPresent &&
 			(plane === "observe" || plane === "retrieve" || plane === "execute" || plane === "mutate")
@@ -498,7 +498,8 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		}
 	}
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
-	if (terminating && Array.isArray(reported)) for (const target of reported) stats.reportPaths.add(String(target));
+	if ((terminating || isArtifact) && Array.isArray(reported))
+		for (const target of reported) stats.reportPaths.add(String(target));
 	if (outcome === "ok" && tool === ToolNames.Dispatch)
 		stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 	if (tool === ToolNames.Dispatch) {

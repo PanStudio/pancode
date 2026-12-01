@@ -456,10 +456,10 @@ stderr names those calls in one line, for example
 `pancode run: answered with 1 blocked call: bash (yolo-sandbox-required)`.
 Without `--turn-mode`, or with `change`, the rules above apply.
 
-A mutating call is a successful call that wrote a path its own arguments name, the run receipt's record of written paths: `write`, `edit`, or a `bash` command whose redirect, `tee`, copy, move, delete, `git mv`, or `git rm` names its target. A `bash` call that names no target does not count, because it says only that a command ran; neither does a `web_fetch`, which writes no workspace path. A terminating result does not count. The `artifact` tool's plan, review, or report is the turn's answer written to a file, so a run whose every edit was blocked and that then wrote a report about it is still a no-op. A run that called no tool and answered in prose is not a no-op. The `observed` line's write count is the number of distinct paths so written, not the number of calls.
+A mutating call is a successful call that wrote a path its own arguments name, the run receipt's record of written paths: `write`, `edit`, or a `bash` command whose redirect, `tee`, copy, move, delete, `git mv`, or `git rm` names its target. A `bash` call that names no target does not count, because it says only that a command ran; neither does a `web_fetch`, which writes no workspace path. A terminating result or an `artifact` write does not count. The `artifact` tool's plan, review, or report is a document written about the turn rather than a workspace change, so a run whose every edit was blocked and that then wrote a report about it is still a no-op. A run that called no tool and answered in prose is not a no-op. The `observed` line's write count is the number of distinct paths so written, not the number of calls.
 
 A later successful substantive read or command can recover a block of the same
-action class. Bookkeeping, discovery, and terminal reports do not count as that
+action class. Bookkeeping, discovery, and artifact reports do not count as that
 recovery. A successful dispatch counts as a write only when its task worktree
 was merged into this workspace; other dispatch work does not, so inspect worker
 run records when assessing delegated changes.

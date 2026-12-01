@@ -258,8 +258,8 @@ export type ToolResult =
 			 * Early-termination hint propagated to pi-agent-core's
 			 * `AgentToolResult.terminate`. When every finalized tool result in
 			 * the current batch sets this to true, the agent loop stops without
-			 * a follow-up LLM call. Used by terminal artifact writers where
-			 * writing the artifact is the whole turn.
+			 * a follow-up LLM call (used by `finish`, dismissed/unanswered
+			 * `ask_user`, and worker result submission).
 			 */
 			terminate?: boolean;
 	  }

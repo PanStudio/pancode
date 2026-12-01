@@ -161,21 +161,15 @@ export interface HeadlessMainAgentResult {
 	error: string | null;
 	/**
 	 * True when the most recent tool result ended the turn via
-	 * `ToolResult.terminate` (artifact plan/review/report) with no error. These
-	 * tools are the whole turn by design: the agent loop skips the follow-up
-	 * call that would otherwise produce assistant text, so an empty `text`
-	 * here is the turn completing exactly as intended, not a missing
-	 * response.
+	 * `ToolResult.terminate` (`finish`, dismissed/unanswered `ask_user`, or a
+	 * worker result) with no error.
 	 */
 	sawTerminatingToolResult: boolean;
 	/** The completion the agent declared through `finish` (fleet design 4.3), from the tool's settled result. */
 	completion: CompletionDeclaration | null;
 	/**
-	 * What that terminating tool returned ("wrote plan artifact (572B) to
-	 * PLAN.md"). The turn ends there by design, so this text is the whole
-	 * answer: without it a text-mode run wrote the artifact, said nothing, and
-	 * exited 0, and a run that had chattered before calling the tool printed
-	 * that mid-workflow line as if it were the reply.
+	 * Output text from a non-`finish` terminating tool result, used as a fallback
+	 * answer when no assistant reply followed it.
 	 */
 	terminatingToolText: string;
 	/**
@@ -252,7 +246,7 @@ export interface HeadlessMainAgentRunStats {
 	permissionRequestedByTool: Map<string, number>;
 	/** The asks the safety judge allowed, each reason code naming its rule, up to `BLOCKED_ATTEMPTS_LIMIT`. */
 	judgeAllowedAttempts: SafetyBlockedAttempt[];
-	/** Paths a terminating result wrote: the turn's answer as a file, not a workspace change. */
+	/** Paths an `artifact` (or terminating result) wrote: a report/plan/review file, not a workspace change. */
 	reportPaths: Set<string>;
 	/** Dispatched runs whose task worktree merged into this workspace. */
 	mergedTaskWorktrees: number;
