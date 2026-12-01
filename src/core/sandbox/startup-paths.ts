@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { makeDirectorySync } from "../make-directory.js";
@@ -178,6 +178,20 @@ function writeStartupMountHolders(recordPath: string, holders: StartupMountHolde
 	safeResourceWrite(recordPath, `${JSON.stringify(holders, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
+/**
+ * Rename an unreadable or unparseable holder record to a sibling backup under the state file lock (never deleting it)
+ * so later bwrap launches can record holds again without touching any pre-existing directories.
+ */
+function moveCorruptRecordAside(recordPath: string): boolean {
+	try {
+		renameSync(recordPath, `${recordPath}.corrupt-${Date.now()}`);
+		return true;
+	} catch {
+		// Leave the record alone if renaming fails; callers fail closed without overwriting or deleting it.
+		return false;
+	}
+}
+
 function isDirectory(entry: string): boolean {
 	try {
 		return statSync(entry, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -257,8 +271,14 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 	makeDirectorySync(path.dirname(recordPath), 0o700);
 	const heldPoints: string[] = [];
 	withStateFileLockSync(recordPath, () => {
-		const holders = readStartupMountHolders(recordPath);
-		if (holders === "corrupt") return;
+		const read = readStartupMountHolders(recordPath);
+		let holders: StartupMountHolders;
+		if (read === "corrupt") {
+			if (!moveCorruptRecordAside(recordPath)) return;
+			holders = {};
+		} else {
+			holders = read;
+		}
 		for (const point of uniquePoints) {
 			if (!present(point) || (holders[point] !== undefined && isEmptyDirectory(point))) heldPoints.push(point);
 		}
@@ -278,7 +298,11 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 		try {
 			withStateFileLockSync(recordPath, () => {
 				const holders = readStartupMountHolders(recordPath);
-				if (holders === "corrupt") return;
+				if (holders === "corrupt") {
+					// Move aside without removing any directory so the next launch can hold again cleanly.
+					moveCorruptRecordAside(recordPath);
+					return;
+				}
 				for (const point of heldPoints) {
 					const list = holders[point];
 					if (!list) continue;
