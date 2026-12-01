@@ -270,12 +270,15 @@ function checkCiScripts(): void {
 	// A release dispatch runs only these two: it publishes what the push run of its commit built and tested.
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
-	const nonReleaseIf = new Set([`\${{ !inputs.release }}`, `\${{ always() && !inputs.release }}`]);
+	const aggregatorJobs = new Set(["ci-22", "ci-24", "browser-smoke"]);
+	const nonReleaseIf = `\${{ !inputs.release }}`;
+	const aggregatorIf = `\${{ always() && !inputs.release }}`;
 	for (const [name, job] of Object.entries(jobs)) {
 		if (!releaseJobs.includes(name) && job.permissions !== undefined)
 			fail("ci-scripts", `only the release jobs declare permissions; ${name} inherits read-only contents`);
-		if (!releaseJobs.includes(name) && !nonReleaseIf.has(job.if ?? ""))
-			fail("ci-scripts", `a release dispatch builds and tests nothing; ${name} must skip it`);
+		const expectedIf = aggregatorJobs.has(name) ? aggregatorIf : nonReleaseIf;
+		if (!releaseJobs.includes(name) && (job.if ?? "") !== expectedIf)
+			fail("ci-scripts", `a release dispatch builds and tests nothing; ${name} must use ${expectedIf}`);
 		if (name !== "publish" && job.environment !== undefined)
 			fail("ci-scripts", `only the publish job runs in an environment; ${name} names ${job.environment}`);
 		if (job["continue-on-error"]) fail("ci-scripts", "gate jobs must propagate failures");
