@@ -6,7 +6,7 @@ triggers:
   - add an extension hook
   - create an extension workspace
   - debug extension reload
-version: 0.1.10
+version: 0.1.11
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - read

@@ -69,8 +69,8 @@ skills:
     sha256: 9bd58366e411ab2269c68e889f8ff16e883b5015def7e574fa827d82da342e89
   - name: extension-authoring
     path: meta/extension-authoring
-    version: 0.1.10
-    sha256: b69c8b5797c13095ab5695e5231d38c549af455afe6cc20b6d5a23b322954c50
+    version: 0.1.11
+    sha256: 3095ad25aca1958a3dc3cc8e64b8ddda38a691af7ad029ecfb62d1a60d1d98c7
   - name: find-skills
     path: meta/find-skills
     version: 0.3.5

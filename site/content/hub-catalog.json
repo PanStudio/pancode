@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "def9859d0094ce0e22a540107cb1aee20d5162889cda649204e5383276e7b019",
+		"sha256": "6cab71b88eb4cd8ceedc53c6c2602189c719b443d4f119bd14ddc234aed12247",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -428,7 +428,7 @@
 			"kind": "skill",
 			"name": "extension-authoring",
 			"publisher": "pancode",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
 			"category": "meta",
 			"tier": "core",
@@ -436,7 +436,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653",
+			"sha256": "dcdcff091d62ca428eff55b211ef539d35660f479d04ed415471db9678df988c",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{

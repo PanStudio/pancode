@@ -108,7 +108,7 @@
 			"name": "extension-authoring",
 			"source": "./hub/packs/skills/meta/extension-authoring",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},

@@ -116,8 +116,9 @@ whether or not it is listed. Skipped keys and the list itself stay out of the
 consent digest, so adding `ignorable` never asks the operator again.
 
 List only keys whose absence leaves the package safe and correct, such as a
-hint. WTF-P lists its loop-guard hint and keeps promotion strict, because its
-step gate needs the promoted tool:
+hint. For example, a workflow extension can list its loop-guard hint as
+ignorable while keeping promotion strict, because its step gate needs the
+promoted tool:
 
 ```yaml
 compatibility: { pancode: ">=0.8.4-0" }
