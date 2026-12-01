@@ -7,9 +7,8 @@
  * context and ledger assignment reader.
  */
 
-import { isConsumerAntigravityPeer } from "../../acp/adapter.js";
-import type { DelegationAgentConfig } from "../../core/defaults.js";
-import { autonomousExecutionActive } from "../../core/git-commit-attribution.js";
+import { assertOwnerBoundAntigravity, isAntigravityAcp } from "../../core/antigravity-profile.js";
+import { delegationAgentFor, isAntigravityConnection } from "../../core/delegation-agents.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { WorkerPromptMessage } from "../../lib/worker-wire/spec-contract.js";
@@ -83,50 +82,97 @@ export interface AcpDelegationLifecycleScope {
 	ledgerAssignmentsFor: (req: DispatchRequest, scope: DispatchPathScope) => ReadonlyArray<LedgerAssignment>;
 }
 
+type DelegationRoute = Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel">;
+
 /**
- * Consumer Antigravity (`agy acp`) serves one person at a keyboard: a headless
- * `pancode run`, a worker process, a scheduled job's machine turn, or a run
- * PanCode starts on its own decision is refused before agy is spawned.
+ * The Antigravity connection a native-looking request lands on, found in the native resolver's order (the connection
+ * the call names, the fleet profile it names, then the profile bound to its agent) and returned as that connection's
+ * delegation, or null when the route is not an Antigravity connection. The fleet default never routes to agy: it would
+ * take every unbound agent, and the native resolver refuses an ACP connection there. agy runs on this machine
+ * under its owner's login, so a profile pinning a fleet node is refused; thinking `off` leaves agy its own default.
  */
-function assertAttendedAntigravity(req: DispatchRequest, configured: DelegationAgentConfig): void {
-	if (!isConsumerAntigravityPeer(configured)) return;
-	const origin = requestOriginFor(req);
-	const reason = autonomousExecutionActive()
-		? "this run belongs to a headless run, a worker or a scheduled job"
-		: origin === "internal" || origin === "harness"
-			? `PanCode started this run on its own (${origin} origin)`
-			: null;
-	if (reason === null) return;
-	throw new Error(
-		`dispatch: ACP delegation agent '${configured.id}' runs consumer Antigravity (agy acp), which is restricted to interactive, single-user sessions, and ${reason}; run it from an attended TUI, GUI or editor session, or route this work to a native connection`,
-	);
+function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSettings): DelegationRoute | null {
+	if (!settings || req.workerRuntime !== undefined) return null;
+	const { fleet } = settings;
+	const profileName = req.workerProfile ?? fleet.agentProfiles[req.agentId];
+	const named = profileName === undefined ? undefined : fleet.profiles[profileName];
+	let connection: string | null | undefined;
+	let route: { model?: string | null; thinkingLevel?: string; node?: string } | undefined;
+	if (req.connection !== undefined) {
+		// A dispatch plan pins the preview's `delegation:<id>` connection.
+		connection = req.connection.startsWith("delegation:") ? req.connection.slice("delegation:".length) : req.connection;
+		route = named?.connection === connection ? named : undefined;
+	} else if (profileName !== undefined) {
+		connection = named?.connection;
+		route = named;
+	}
+	if (connection == null || !isAntigravityConnection(settings, connection)) return null;
+	if (route?.node !== undefined && route.node !== "local") {
+		throw new Error(
+			`dispatch: fleet profile '${profileName}' pins node '${route.node}', but connection '${connection}' runs Antigravity (agy) on this machine under its owner's sign-in; drop the node pin or bind '${req.agentId}' to a native profile`,
+		);
+	}
+	const model = req.model ?? route?.model ?? settings.connections.find((entry) => entry.id === connection)?.defaultModel;
+	const thinkingLevel = req.thinkingLevel ?? (route?.thinkingLevel !== "off" ? route?.thinkingLevel : undefined);
+	return {
+		delegationAgentId: connection,
+		...(model != null ? { model } : {}),
+		...(thinkingLevel != null ? { thinkingLevel: thinkingLevel as NonNullable<DispatchRequest["thinkingLevel"]> } : {}),
+	};
 }
 
 /**
  * The ACP peer a request runs on, settled before admission branches, or null for a native route. A request naming a
- * peer as its agent runs on that peer. A role an external agent entry lists under `roles` runs on that entry, taking
- * the role's model and thinking level where the request names none, unless the request names a native route (a
- * connection, fleet profile or runtime) or a fleet profile is bound to the role: the operator's native choice wins.
- * The dispatch plan pins the preview's `delegation:<id>` connection, which keeps a planned role on the same peer.
+ * peer entry as its agent runs on that peer. A request whose native route is an Antigravity connection runs on that
+ * connection's agy. A role an external agent entry lists under `roles` runs on that entry, taking the role's model and
+ * thinking level where the request names none, unless the request names a native route (a connection, fleet profile
+ * or runtime) or a fleet profile is bound to the role: the operator's native choice wins, except when the entry is
+ * Antigravity or the profile is an Antigravity connection, where the two bindings disagree and the request is refused
+ * before anything starts. The dispatch plan pins the
+ * preview's `delegation:<id>` connection, which keeps a planned role on the same peer.
  */
-export function acpDelegationRoute(
+function acpDelegationRoute(
 	req: DispatchRequest,
 	settings: EffectiveSettings,
-): Pick<DispatchRequest, "delegationAgentId" | "model" | "thinkingLevel"> | null {
+): (DelegationRoute & { nativeRouteDropped?: true }) | null {
 	if (req.delegationAgentId) return null;
 	const entries = settings?.integrations.externalAgents?.entries ?? [];
 	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
-	if (req.workerProfile !== undefined || req.workerRuntime !== undefined) return null;
-	if (settings?.fleet.agentProfiles[req.agentId] !== undefined) return null;
-	const entry = entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
+	const nativeNamed = req.workerProfile !== undefined || req.workerRuntime !== undefined;
+	const entry = nativeNamed ? undefined : entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
 	const role = entry?.roles?.[req.agentId];
-	if (entry === undefined || role === undefined) return null;
+	const bound = settings?.fleet.agentProfiles[req.agentId];
+	const connectionRoute = antigravityConnectionRoute(req, settings);
+	// Two bindings for one agent, either of them Antigravity, name different routes; neither is chosen silently.
+	if (
+		entry !== undefined &&
+		bound !== undefined &&
+		req.connection === undefined &&
+		(isAntigravityAcp(entry) || connectionRoute !== null)
+	) {
+		throw new Error(
+			`dispatch: '${req.agentId}' is routed to ${isAntigravityAcp(entry) ? "Antigravity" : "an ACP peer"} by integrations.externalAgents entry '${entry.id}' roles and bound to fleet profile '${bound}' by fleet.agentProfiles${connectionRoute !== null ? ` (Antigravity connection '${connectionRoute.delegationAgentId}')` : ""}; remove one binding so the route is not chosen silently`,
+		);
+	}
+	if (connectionRoute !== null) return { ...connectionRoute, nativeRouteDropped: true };
+	if (nativeNamed || entry === undefined || role === undefined) return null;
+	if (bound !== undefined) return null;
 	if (req.connection !== undefined && req.connection !== `delegation:${entry.id}`) return null;
 	return {
 		delegationAgentId: entry.id,
 		...(req.model === undefined && role.model !== undefined ? { model: role.model } : {}),
 		...(req.thinkingLevel === undefined && role.thinkingLevel !== undefined ? { thinkingLevel: role.thinkingLevel } : {}),
 	};
+}
+
+/** `req` with an ACP route applied; a route found through a native profile or connection carries neither on. */
+export function withAcpDelegationRoute(req: DispatchRequest, settings: EffectiveSettings): DispatchRequest {
+	const route = acpDelegationRoute(req, settings);
+	if (route === null) return req;
+	const { nativeRouteDropped, ...fields } = route;
+	if (nativeRouteDropped !== true) return { ...req, ...fields };
+	const { workerProfile: _profile, connection: _connection, model: _model, thinkingLevel: _thinking, ...rest } = req;
+	return { ...rest, ...fields };
 }
 
 export function resolveAcpDelegationLifecycle(
@@ -165,9 +211,29 @@ export function resolveAcpDelegationLifecycle(
 		);
 	}
 	if (!settings) throw new Error("dispatch: effective settings required for ACP delegation");
-	const configured = settings.integrations.externalAgents.entries.find((entry) => entry.id === agentId);
+	const configured = delegationAgentFor(settings, agentId);
 	if (!configured) throw new Error(`dispatch: ACP delegation agent '${agentId}' not configured`);
-	assertAttendedAntigravity(req, configured);
+	if (isAntigravityConnection(settings, agentId) && !isAntigravityAcp(configured)) {
+		throw new Error(
+			`dispatch: connection '${agentId}' runs Antigravity, but integrations.externalAgents entry '${agentId}' does not run \`agy acp\`; rename the entry or point it at agy`,
+		);
+	}
+	const antigravity = isAntigravityAcp(configured);
+	// agy serves recipes that edit the workspace. Verification needs PanCode's verify receipts, artifact-write its artifact
+	// tool and orchestration its dispatch tools, none of which reach agy's own loop. Read-only is refused below for
+	// every peer.
+	if (
+		antigravity &&
+		req.agentId !== agentId &&
+		spec &&
+		spec.capabilityClass !== "workspace-edit" &&
+		spec.capabilityClass !== "read-only"
+	) {
+		throw new Error(
+			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; bind '${req.agentId}' to a native fleet profile`,
+		);
+	}
+	if (antigravity) assertOwnerBoundAntigravity(configured, req.cwd ?? process.cwd());
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
 	// A peer asks only about the calls it chooses to, under every governance,
 	// so no ACP peer can keep a read-only run from changing user files.

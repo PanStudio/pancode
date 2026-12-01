@@ -199,7 +199,7 @@ export function enterAutonomousCommitScope(): () => void {
  * Whether no person is driving the work that runs now: a headless or worker
  * process, or a scheduled job's machine turn. Independent of `commitAuthor`.
  */
-export function autonomousExecutionActive(): boolean {
+function autonomousExecutionActive(): boolean {
 	return autonomousProcess || autonomousScopes > 0;
 }
 

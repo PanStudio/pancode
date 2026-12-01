@@ -3,6 +3,7 @@
 import { hostname } from "node:os";
 import { performance } from "node:perf_hooks";
 import { Value } from "typebox/value";
+import { isAntigravityAcp } from "../core/antigravity-profile.js";
 import { watchCredentialExpiry } from "../core/credential-expiry.js";
 import {
 	DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS,
@@ -27,7 +28,11 @@ import type { AgentEvent } from "../engine/types.js";
 import type { PancodeWorkerEvent } from "../engine/worker-events.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
-import { isAntigravityAcp, prepareAntigravityLaunch } from "./antigravity-launch.js";
+import { prepareAntigravityLaunch } from "./antigravity-launch.js";
+
+// The Antigravity connection probe reaches this through the adapter seam (check-boundaries rule6).
+export { AcpAuthRequiredError } from "./errors.js";
+
 import type { AntigravityQuestion, AntigravityShims } from "./antigravity-shims.js";
 import { createAntigravityShims } from "./antigravity-shims.js";
 import { withInstalledCodex } from "./codex-launch.js";
@@ -161,11 +166,6 @@ function acpCapabilitiesForSteering(steers: boolean): BodyOf<"member.join">["cap
  */
 export function acpDelegationCapabilities(agent: DelegationAgentConfig): BodyOf<"member.join">["capabilities"] {
 	return acpCapabilitiesForSteering(isAntigravityAcp(agent));
-}
-
-/** Whether this peer is consumer Antigravity (`agy acp`), for the dispatch-side interactive-only refusal. */
-export function isConsumerAntigravityPeer(agent: DelegationAgentConfig): boolean {
-	return isAntigravityAcp(agent);
 }
 
 class AsyncEventQueue<T> implements AsyncIterableIterator<T> {
@@ -388,7 +388,9 @@ function agyStoreFailure(
 	return ended === "end_turn" && sideband.apiError !== undefined ? { message: sideband.apiError.message } : {};
 }
 
-function launchAcpTransport(input: AcpDelegationRunInput): LaunchedAcpTransport {
+function launchAcpTransport(
+	input: Pick<AcpDelegationRunInput, "agent" | "cwd" | "environment" | "terminationGraceMs" | "terminationWaitMs">,
+): LaunchedAcpTransport {
 	const transportOptions: StdioTransportOptions = { cwd: input.agent.cwd ?? input.cwd };
 	if (input.environment) transportOptions.env = input.environment;
 	if (input.agent.env !== undefined) {
@@ -724,6 +726,64 @@ async function awaitAcpSteerPrompts(
 		if (outcome === "aborted") break;
 		if (outcome !== "settled")
 			emit({ type: "pancode_peer_steer_failed", payload: { reason: acpErrorMessage(outcome.error) } });
+	}
+}
+
+/**
+ * The models a peer offers this sign-in, read from the `model` config option its `session/new` answer carries: one
+ * launch, initialize, agy's own authenticate, an empty session, then close. No prompt is sent, so the peer spends
+ * nothing; agy keeps the empty session in its own store.
+ */
+export async function listAcpPeerModels(
+	agent: DelegationAgentConfig,
+	options: { cwd: string; signal?: AbortSignal; clientVersion?: string },
+): Promise<{ models: string[]; current: string | null }> {
+	options.signal?.throwIfAborted();
+	const connectTimeoutMs = agent.connectTimeoutMs ?? DEFAULT_DELEGATION_CONNECT_TIMEOUT_MS;
+	const { transport, antigravity, agy } = launchAcpTransport({ agent, cwd: options.cwd });
+	let initialized: AcpInitializeResponse | null = null;
+	let sessionId: string | null = null;
+	let aborted = false;
+	let forceTermination: Promise<AcpForceTerminationResult> | null = null;
+	const beginForceTermination = (): Promise<AcpForceTerminationResult> => {
+		forceTermination ??= transport.forceTerminate();
+		return forceTermination;
+	};
+	const onAbort = (): void => {
+		aborted = true;
+		void beginForceTermination();
+	};
+	options.signal?.addEventListener("abort", onAbort, { once: true });
+	try {
+		initialized = await transport.request<AcpInitializeResponse>(
+			"initialize",
+			{
+				protocolVersion: 1,
+				clientCapabilities: agy?.clientCapabilities ?? FULL_USAGE_CAPABILITIES,
+				clientInfo: { name: "pancode", title: "PanCode", version: options.clientVersion ?? "0.0.0-dev" },
+			},
+			connectTimeoutMs,
+		);
+		await admitAgy(agy, initialized, transport, connectTimeoutMs);
+		const params = agy?.sessionNew(options.cwd, undefined).params ?? { cwd: options.cwd, mcpServers: [] };
+		const session = await transport.request<unknown>("session/new", params, connectTimeoutMs).catch((error: unknown) => {
+			throw agy?.authFailure(error) ?? error;
+		});
+		sessionId = sessionIdFrom(session);
+		const option = peerSelectOption(isRecord(session) ? session.configOptions : undefined, "model", "model");
+		return { models: option?.values ?? [], current: option?.currentValue ?? null };
+	} finally {
+		options.signal?.removeEventListener("abort", onAbort);
+		await closeAcpTransport({
+			transport,
+			initialized,
+			sessionId,
+			aborted,
+			forceTermination,
+			beginForceTermination,
+			cancelGraceMs: undefined,
+		});
+		await antigravity?.cleanup();
 	}
 }
 

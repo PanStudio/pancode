@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, it, type TestContext } from "node:test
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainName } from "../../src/core/domain-loader.js";
-import { enterAutonomousCommitScope, setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
+import { setAutonomousCommitProcess } from "../../src/core/git-commit-attribution.js";
 import { HEADLESS_PERMISSION_DENIED_REASON } from "../../src/core/headless-permission.js";
 import { validateSettings } from "../../src/core/settings-validate.js";
 import type { Playbook } from "../../src/domains/agents/playbook.js";
@@ -2388,18 +2388,41 @@ describe("dispatch admission boundary", () => {
 		}
 	});
 
-	it("refuses consumer Antigravity (agy acp) outside an attended session before agy starts, and only agy", async () => {
+	it("runs Antigravity headless on its owner's profile, routes fleet-profile roles to an agy connection, and refuses a shared profile, unserved recipes and a shadowed role before agy starts", async () => {
+		const profileRoot = mkdtempSync(join(tmpdir(), "pancode-agy-owner-"));
+		const geminiDir = join(profileRoot, "gem");
+		const appDir = join(geminiDir, "app");
+		mkdirSync(appDir, { recursive: true, mode: 0o700 });
+		fs.chmodSync(geminiDir, 0o700);
+		const savedAgyHome = process.env.ANTIGRAVITY_HOME;
+		process.env.ANTIGRAVITY_HOME = appDir;
 		const settings = structuredClone(DEFAULT_SETTINGS);
 		settings.safety.autonomy = "yolo";
 		settings.fleet.retry.maxRetries = 0;
 		settings.integrations.externalAgents.entries = [
-			{ id: "antigravity", command: "/opt/bin/agy", args: ["acp"], toolGovernance: "pancode-policy" },
-			{ id: "other-peer", command: "mock-acp", args: [], toolGovernance: "pancode-policy" },
+			{
+				id: "antigravity",
+				command: "/opt/bin/agy",
+				args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"],
+				toolGovernance: "pancode-policy",
+				roles: { tester: {} },
+			},
 		];
-		const started: string[] = [];
+		settings.connections = [{ id: "agy-conn", runtime: "antigravity" }];
+		settings.fleet.profiles = {
+			agy: { connection: "agy-conn", model: "gemini-4-neon", thinkingLevel: "off" },
+			native: { connection: "copilot", model: "claude-haiku-5.5", thinkingLevel: "off" },
+		};
+		settings.fleet.agentProfiles = { coder: "agy", reviewer: "agy", tester: "native" };
+		const started: Array<{ id: string; args: ReadonlyArray<string>; model?: string; thinkingLevel?: string }> = [];
 		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
 			startAcpDelegationRun: (input) => {
-				started.push(input.agent.id);
+				started.push({
+					id: input.agent.id,
+					args: input.agent.args,
+					...(input.model !== undefined ? { model: input.model } : {}),
+					...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+				});
 				throw new Error("captured ACP start");
 			},
 		});
@@ -2419,30 +2442,43 @@ describe("dispatch admission boundary", () => {
 			requestOrigin: "user",
 			...extra,
 		});
-		const interactiveOnly = /consumer Antigravity \(agy acp\), which is restricted to interactive, single-user sessions/u;
 		await bundle.extension.start();
 		try {
-			match(await outcome(request("antigravity", { requestOrigin: "internal" })), interactiveOnly);
-			match(await outcome(request("antigravity", { requestOrigin: "harness", readOnly: true })), interactiveOnly);
+			// Headless and PanCode-started runs reach agy once the profile is this user's own.
 			setAutonomousCommitProcess(true);
 			try {
-				match(await outcome(request("antigravity")), /headless run, a worker or a scheduled job/u);
+				match(await outcome(request("antigravity")), /captured ACP start/u);
 			} finally {
 				setAutonomousCommitProcess(false);
 			}
-			const release = enterAutonomousCommitScope();
-			try {
-				match(await outcome(request("antigravity")), /headless run, a worker or a scheduled job/u);
-			} finally {
-				release();
-			}
-			deepStrictEqual(started, []);
-			// An attended dispatch reaches agy; another peer is never held to agy's terms.
-			match(await outcome(request("antigravity")), /captured ACP start/u);
-			match(await outcome(request("other-peer", { requestOrigin: "internal" })), /captured ACP start/u);
-			deepStrictEqual(started, ["antigravity", "other-peer"]);
+			match(await outcome(request("antigravity", { requestOrigin: "internal" })), /captured ACP start/u);
+			// A role bound by a fleet profile to the agy connection runs there with the profile's model; `off` sends none.
+			match(await outcome(request("coder")), /captured ACP start/u);
+			deepStrictEqual(started.at(-1), {
+				id: "agy-conn",
+				args: ["acp", "--gemini-dir", geminiDir, "--app-data-dir", "app"],
+				model: "gemini-4-neon",
+			});
+			const reached = started.length;
+			match(await outcome(request("reviewer")), /'reviewer' is a verification recipe and cannot run on Antigravity/u);
+			match(
+				await outcome(request("tester")),
+				/routed to Antigravity by .*'antigravity' roles and bound to fleet profile 'native'/u,
+			);
+			fs.chmodSync(geminiDir, 0o777);
+			match(await outcome(request("antigravity")), /is writable by other users/u);
+			fs.chmodSync(geminiDir, 0o700);
+			const shared = join(profileRoot, "shared-token");
+			writeFileSync(shared, "x");
+			fs.chmodSync(shared, 0o666);
+			fs.symlinkSync(shared, join(appDir, "oauth_creds.json"));
+			match(await outcome(request("antigravity")), /oauth_creds\.json \(.*shared-token\) is writable by other users/u);
+			strictEqual(started.length, reached);
 		} finally {
 			await bundle.extension.stop?.();
+			if (savedAgyHome === undefined) delete process.env.ANTIGRAVITY_HOME;
+			else process.env.ANTIGRAVITY_HOME = savedAgyHome;
+			rmSync(profileRoot, { recursive: true, force: true });
 		}
 	});
 

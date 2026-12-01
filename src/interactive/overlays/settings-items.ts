@@ -13,6 +13,7 @@ import {
 	settingControl,
 	settingInactiveNote,
 } from "../../core/settings-controls.js";
+import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../../domains/providers/index.js";
 import { settingsRuntimeFacts } from "../../domains/providers/settings-facts.js";
 import type { Component } from "../../engine/tui.js";
 import { visibleWidth } from "../../engine/tui.js";
@@ -90,7 +91,10 @@ export function buildSettingItems(
 		(agentId, profile) => `${agentId} -> ${profile}`,
 	);
 	const connectionSubmenu = options?.providers
-		? selectConnectionSubmenu(options.providers)
+		? selectConnectionSubmenu(options.providers, isOrchestratorEligibleRuntime)
+		: editTextSubmenu("Connection id");
+	const fleetConnectionSubmenu = options?.providers
+		? selectConnectionSubmenu(options.providers, isFleetDefaultEligibleRuntime)
 		: editTextSubmenu("Connection id");
 	const orchestratorModelSubmenu = options?.providers
 		? selectModelSubmenu(options.providers, () => live().chat.connection ?? undefined)
@@ -191,7 +195,7 @@ export function buildSettingItems(
 			values: ["true", "false"],
 		}),
 		settingItem("fleet.default.connection", settings.fleet.default.connection ?? "(unset)", {
-			submenu: connectionSubmenu,
+			submenu: fleetConnectionSubmenu,
 			affordance: options?.providers ? "opens picker" : "free text",
 		}),
 		settingItem("fleet.default.model", settings.fleet.default.model ?? "(connection default)", {

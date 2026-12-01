@@ -13,7 +13,10 @@ export function settingsRuntimeFacts(): SettingsRuntimeFacts {
 			(getRuntimeRegistry().get(runtimeId) ?? findBuiltinRuntimeBootMetadata(runtimeId))?.tier === "local-native",
 		workerOnly: (runtimeId) => {
 			const runtime = getRuntimeRegistry().get(runtimeId);
-			return runtime !== null && !isOrchestratorEligibleRuntime(runtime);
+			if (runtime !== null) return !isOrchestratorEligibleRuntime(runtime);
+			// A registry the providers domain has not filled yet still knows every built-in runtime's kind.
+			const builtin = findBuiltinRuntimeBootMetadata(runtimeId);
+			return builtin !== null && builtin.kind !== "http";
 		},
 	};
 }

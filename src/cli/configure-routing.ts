@@ -3,7 +3,7 @@
 import { readSettings, updateSavedSettingsDocument } from "../core/config.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
-import { isOrchestratorEligibleRuntime } from "../domains/providers/index.js";
+import { isFleetDefaultEligibleRuntime, isOrchestratorEligibleRuntime } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import { chatPickerModels, inventoryNote, resolveSupportedWireModels } from "./configure-connection.js";
@@ -40,7 +40,10 @@ export async function assignConnection(io: RouteSelectionIo, role: "chat" | "fle
 	const registry = getRuntimeRegistry();
 	const connections = settings.connections.filter((connection) => {
 		const runtime = registry.get(connection.runtime);
-		return role === "fleet" || (runtime !== null && isOrchestratorEligibleRuntime(runtime));
+		// An unregistered fleet runtime stays listed so choosing it names the problem; an ACP agent never is the default.
+		return role === "fleet"
+			? runtime === null || isFleetDefaultEligibleRuntime(runtime)
+			: runtime !== null && isOrchestratorEligibleRuntime(runtime);
 	});
 	if (connections.length === 0 && role !== "memory") {
 		io.warn("No eligible connections yet. Open Connections and add one first.");

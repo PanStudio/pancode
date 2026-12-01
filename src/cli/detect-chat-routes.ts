@@ -3,12 +3,10 @@
 import { readFileSync } from "node:fs";
 import { get } from "node:http";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { settingsPath, updateSettings } from "../core/config.js";
-import type { DelegationAgentConfig } from "../core/defaults.js";
-import { interopAgentKind } from "../core/interop-agents.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { isRecord } from "../core/type-guards.js";
 import { explicitAgentHome, interopDisabled } from "../core/xdg.js";
@@ -16,12 +14,7 @@ import type { RuntimeComponentId } from "../domains/install/components.js";
 import type { inspectRuntimeComponent } from "../domains/install/index.js";
 import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
-import {
-	detectClaudeLogin,
-	isNonEmptyFile,
-	readSmallJsonFile,
-	resolveForeignHome,
-} from "../domains/providers/claude-setup.js";
+import { detectClaudeLogin, readSmallJsonFile, resolveForeignHome } from "../domains/providers/claude-setup.js";
 import { detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
 import { offeredAsChatModel } from "../domains/providers/index.js";
@@ -56,21 +49,10 @@ export interface DetectedChatRoute {
 	detectedTier?: string;
 }
 
-export interface DetectedAcpPeer {
-	kind: "acp-peer";
-	peerId: "antigravity";
-	source: string;
-	binary: string;
-	accountLabel?: string;
-	acpEntry: DelegationAgentConfig;
-}
-
-export type OnboardingOfferedRoute =
-	| (DetectedChatRoute & {
-			kind: Candidate<ConnectionDescriptor>["source"];
-			owner?: string;
-	  })
-	| DetectedAcpPeer;
+export type OnboardingOfferedRoute = DetectedChatRoute & {
+	kind: Candidate<ConnectionDescriptor>["source"];
+	owner?: string;
+};
 
 /** A model list is a few kilobytes; a larger answer is not a model server's. */
 const LOOPBACK_BODY_LIMIT = 1024 * 1024;
@@ -339,41 +321,10 @@ async function detectCodexCliLogin(env: NodeJS.ProcessEnv): Promise<{ binary: st
 	return null;
 }
 
-function readGoogleAccountsActive(filePath: string): string | undefined {
-	const raw = readSmallJsonFile(filePath);
-	if (!isRecord(raw)) return undefined;
-	return typeof raw.active === "string" && raw.active.trim().length > 0 ? raw.active.trim() : undefined;
-}
-
 /**
- * Passive Antigravity (`agy`) login check. Never executes `agy`, because each launch unpacks ~1 GB.
- */
-function detectAntigravityCliLogin(env: NodeJS.ProcessEnv): { binary: string; accountLabel?: string } | null {
-	if (interopDisabled(env)) return null;
-	const binary = findExecutableOnPath("agy", { env });
-	if (!binary) return null;
-	const home = resolveForeignHome(env);
-	const agyHome = explicitAgentHome("ANTIGRAVITY_HOME", env) ?? (home ? join(home, ".gemini", "antigravity-cli") : null);
-	if (!agyHome) return null;
-	const geminiDir = dirname(agyHome);
-	const account =
-		readGoogleAccountsActive(join(agyHome, "google_accounts.json")) ??
-		readGoogleAccountsActive(join(geminiDir, "google_accounts.json"));
-	const markers = [
-		join(agyHome, "oauth_creds.json"),
-		join(geminiDir, "oauth_creds.json"),
-		join(agyHome, "auth.json"),
-		join(agyHome, "credentials.json"),
-		join(agyHome, "state.vscdb"),
-		join(agyHome, "user_settings.pb"),
-	];
-	if (!account && !markers.some(isNonEmptyFile)) return null;
-	return { binary, ...(account ? { accountLabel: account } : {}) };
-}
-
-/**
- * Vendor CLI worker runtimes (`claude`, `codex`) and ACP peers (`agy`) detected from installed
- * binaries and existing logins. Never starts any login or OAuth flow.
+ * Vendor CLI worker runtimes (`claude`, `codex`) detected from installed binaries and existing logins. Never starts
+ * any login or OAuth flow. Antigravity is not offered here: it cannot answer chat, so it is added from Add a
+ * connection once a chat route exists.
  */
 async function detectInstalledCliRuntimes(
 	settings: Readonly<PancodeSettings>,
@@ -418,25 +369,6 @@ async function detectInstalledCliRuntimes(
 				connection,
 				model,
 				detectedBinary: login.binary,
-			});
-		}
-	}
-
-	const agyKind = interopAgentKind("antigravity");
-	if (agyKind?.acp && !settings.integrations.externalAgents.entries.some((entry) => entry.id === "antigravity")) {
-		const login = detectAntigravityCliLogin(env);
-		if (login) {
-			offered.push({
-				kind: "acp-peer",
-				peerId: "antigravity",
-				source: login.accountLabel ? `agy CLI login (${login.accountLabel})` : "agy CLI login",
-				binary: login.binary,
-				...(login.accountLabel !== undefined ? { accountLabel: login.accountLabel } : {}),
-				acpEntry: {
-					id: "antigravity",
-					command: agyKind.acp.command,
-					args: [...agyKind.acp.args],
-				},
 			});
 		}
 	}
@@ -499,8 +431,7 @@ export async function collectSetupCandidates(
 
 /**
  * Everything screen one of first-run onboarding offers: ranked chat routes (including `copilot-sdk`
- * before component install), installed `claude` and `codex` worker CLIs with existing logins, and
- * Antigravity (`agy`) as an ACP peer for delegation only.
+ * before component install), and installed `claude` and `codex` worker CLIs with existing logins.
  */
 export async function collectOnboardingRoutes(
 	settings: Readonly<PancodeSettings>,

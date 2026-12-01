@@ -102,7 +102,7 @@ describe("subscription model index and classification", () => {
 			ok(entry.cliModelDiscovery.binary.length > 0 && entry.cliModelDiscovery.protocol.length > 0);
 			strictEqual(entry.cliModelDiscovery.nonInteractiveCommand, vendor === "antigravity" ? "agy models" : null);
 		}
-		strictEqual(SUBSCRIPTION_MODEL_INDEX.antigravity.eligibility, "acp-peer-only");
+		strictEqual(SUBSCRIPTION_MODEL_INDEX.antigravity.eligibility, "fleet-workers");
 
 		const builtinAgents = readdirSync(path.join(process.cwd(), "src/domains/agents/builtins"))
 			.filter((name) => name.endsWith(".md"))
@@ -214,7 +214,6 @@ describe("subscription role resolver", () => {
 		];
 		for (const { primary, family, models } of cases) {
 			const plan = resolveSubscriptionRoleMap({ primary });
-			strictEqual(plan.acpPeerOnly, false);
 			strictEqual(plan.preferredFamily, family);
 			strictEqual(plan.inventorySource, "tier-index");
 			expectExactModels(plan, models);
@@ -381,7 +380,7 @@ describe("subscription role resolver", () => {
 		strictEqual(sameSeat.roles.architect.sameSeatAlternative?.modelId, "gemini-4-carbon");
 	});
 
-	it("keeps worker-only runtimes off chat surfaces and keeps Antigravity ACP-peer-only", () => {
+	it("keeps worker-only runtimes off chat surfaces and gives Antigravity only the workers role", () => {
 		const withChatPeer = resolveSubscriptionRoleMap({
 			primary: seat("claude-sdk-seat", "claude", { runtimeId: "claude-sdk", tier: "max-5x" }),
 			otherConnections: [CODEX_PLUS],
@@ -409,11 +408,11 @@ describe("subscription role resolver", () => {
 				reportedModels: ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"],
 			}),
 		});
-		strictEqual(primaryAgy.acpPeerOnly, true);
-		strictEqual(primaryAgy.acpPeerDelegation?.peerId, "antigravity");
-		strictEqual(primaryAgy.acpPeerDelegation?.command, "agy");
+		strictEqual(primaryAgy.roles.workers.resolution, "exact");
+		strictEqual(primaryAgy.roles.workers.assigned?.modelId, "gemini-4-neon");
 		for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
-			strictEqual(primaryAgy.roles[roleDef.id].resolution, "acp-peer-only");
+			if (roleDef.id === "workers") continue;
+			strictEqual(primaryAgy.roles[roleDef.id].resolution, "unassigned");
 			strictEqual(primaryAgy.roles[roleDef.id].assigned, null);
 		}
 
@@ -421,9 +420,10 @@ describe("subscription role resolver", () => {
 			primary: COPILOT_FREE,
 			otherConnections: [seat("agy", "antigravity", { tier: "ultra" })],
 		});
+		expectProposal(agyAsOther.roles.workers, "agy");
 		for (const roleDef of PANCODE_ROLE_DEFINITIONS) {
+			if (roleDef.id === "workers") continue;
 			strictEqual(agyAsOther.roles[roleDef.id].resolution, "unassigned");
-			strictEqual(agyAsOther.roles[roleDef.id].assigned, null);
 		}
 	});
 });
@@ -541,16 +541,34 @@ describe("role map settings diff builder", () => {
 		strictEqual(afterWorker.fleet.agentProfiles.verifier, "worker");
 	});
 
-	it("emits zero changes for Antigravity and validates mixed worker-only primary plus accepted chat proposals", () => {
+	it("binds only Antigravity's workspace-edit workers to its own profile and validates mixed worker-only primary plus accepted chat proposals", () => {
+		const agyCurrent = settingsWithConnections([
+			{ id: "agy", runtime: "antigravity" },
+			{ id: "cop", runtime: "copilot-sdk", defaultModel: "claude-sonnet-5.5" },
+		]);
+		agyCurrent.fleet.profiles = { worker: { connection: "cop", model: "claude-sonnet-5.5", thinkingLevel: "off" } };
+		agyCurrent.fleet.agentProfiles = { verifier: "worker", reviewer: "worker" };
 		const agyDiff = buildRoleMapSettingsDiff(
-			resolveSubscriptionRoleMap({ primary: seat("agy", "antigravity", { tier: "pro" }) }),
-			settingsWithConnections([]),
+			resolveSubscriptionRoleMap({ primary: seat("agy", "antigravity", { reportedModels: ["gemini-4-neon"] }) }),
+			agyCurrent,
 		);
-		deepStrictEqual(agyDiff.changes, []);
-		deepStrictEqual(agyDiff.proposals, []);
-		deepStrictEqual(agyDiff.patch, {});
-		strictEqual(agyDiff.acpPeerDelegation?.peerId, "antigravity");
-		strictEqual(agyDiff.acpPeerDelegation?.command, "agy");
+		deepStrictEqual(
+			agyDiff.changes.map((change) => change.path),
+			["fleet.profiles", "fleet.agentProfiles"],
+		);
+		const agyApplied = applyAndValidate(agyCurrent, agyDiff.changes);
+		deepStrictEqual(agyApplied.fleet.profiles.agy, { connection: "agy", model: "gemini-4-neon", thinkingLevel: "off" });
+		deepStrictEqual(agyApplied.fleet.agentProfiles, {
+			verifier: "worker",
+			reviewer: "worker",
+			tester: "agy",
+			coder: "agy",
+			documenter: "agy",
+			"wiki-writer": "agy",
+			"git-master": "agy",
+		});
+		strictEqual(agyApplied.fleet.default.connection, null);
+		strictEqual(agyApplied.chat.connection, null);
 
 		const current = settingsWithConnections([
 			{ id: "claude-sdk-seat", runtime: "claude-sdk", defaultModel: "claude-sonnet-5-5" },

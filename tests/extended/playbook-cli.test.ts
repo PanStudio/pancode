@@ -321,14 +321,14 @@ describe("playbook CLI variables", () => {
 		deepStrictEqual(events, ["fleet_end"], streamed.stdout);
 	});
 
-	it("refuses consumer agy acp during headless fleet playbook runs before any step launches", () => {
+	it("refuses a verification role routed to agy during headless fleet playbook runs before any step launches", () => {
 		writeFileSync(
 			join(root, ".pancode", "playbooks", "agy-role.md"),
 			[
 				"---",
 				"version: 5",
 				"name: agy-role",
-				'description: "Role routed to consumer agy acp."',
+				'description: "Verification role routed to agy acp."',
 				"steps:",
 				"  - kind: agent",
 				"    id: review",
@@ -370,7 +370,7 @@ describe("playbook CLI variables", () => {
 		deepStrictEqual(result.completion, { state: "refused", stopReason: null });
 		match(
 			result.causes[0]?.message ?? "",
-			/runs consumer Antigravity \(agy acp\), which is restricted to interactive, single-user sessions/u,
+			/'reviewer' is a verification recipe and cannot run on Antigravity 'antigravity'/u,
 		);
 	});
 

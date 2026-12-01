@@ -30,6 +30,7 @@ import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import {
+	isFleetDefaultEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	recordConnectionCheck,
 	runtimeEnforcement,
@@ -148,7 +149,9 @@ function applyAnswers(
 	// choice, and that is what the settings menu is for; asking a new user
 	// which of their one connection should answer chat is not a question.
 	if (answers.mode === "first" && chatEligible) setOrchestratorPointer(settings, descriptor, answers.model ?? null);
-	if (answers.mode === "first") setWorkerDefaultPointer(settings, descriptor, answers.model ?? null);
+	const runtime = answers.runtime;
+	if (answers.mode === "first" && runtime !== undefined && isFleetDefaultEligibleRuntime(runtime))
+		setWorkerDefaultPointer(settings, descriptor, answers.model ?? null);
 	if (answers.mode === "first" && answers.thinking !== undefined) {
 		settings.chat.thinkingLevel = answers.thinking;
 		settings.fleet.default.thinkingLevel = answers.thinking;

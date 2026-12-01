@@ -11,6 +11,7 @@ import {
 	isConnectionEligibleRuntime,
 	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
+	type RuntimeDescriptor,
 	resolveModelRuntimeCapabilitiesForProviders,
 } from "../../domains/providers/index.js";
 import type { Component } from "../../engine/tui.js";
@@ -117,9 +118,13 @@ export function textInputSubmenu(title: string, note?: string): SettingSubmenuBu
 	};
 }
 
-export function selectConnectionSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
+/** A connection picker over the connections whose runtime `eligible` admits for the setting it writes. */
+export function selectConnectionSubmenu(
+	providers: ProvidersContract,
+	eligible: (runtime: RuntimeDescriptor) => boolean,
+): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
-		const statuses = providers.list();
+		const statuses = providers.list().filter((status) => status.runtime !== null && eligible(status.runtime));
 		if (statuses.length === 0) {
 			return textInputSubmenu("Type connection id")(currentValue, done);
 		}
@@ -133,7 +138,9 @@ export function selectConnectionSubmenu(providers: ProvidersContract): SettingSu
 
 export function selectOptionalBackgroundConnectionSubmenu(providers: ProvidersContract): SettingSubmenuBuilder {
 	return (currentValue: string, done: (val?: string) => void) => {
-		const statuses = providers.list();
+		const statuses = providers
+			.list()
+			.filter((status) => status.runtime !== null && isOrchestratorEligibleRuntime(status.runtime));
 		const items = [
 			{ value: "(unset)", label: "Chat route (no memory model set)" },
 			...statuses.map((status) => ({
@@ -321,6 +328,8 @@ function buildScopedModelChecklistRows(
 	const availableRefs = new Set<string>();
 	if (providers) {
 		for (const status of providers.list()) {
+			// The cycle set switches the chat model, which an ACP agent or worker-only connection cannot serve.
+			if (status.runtime === null || !isOrchestratorEligibleRuntime(status.runtime)) continue;
 			const connectionRef = status.connection.id;
 			rows.push({ kind: "group", label: `Connection ${GLYPH.sep} ${connectionRef}` });
 			availableRefs.add(connectionRef);

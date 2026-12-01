@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { runBrowserConfigure } from "../../src/cli/configure-browser.js";
 import type { ConfigureWizardHost } from "../../src/cli/configure-host.js";
 import { parseSetupFile, planImport, runConfigureImport } from "../../src/cli/configure-import.js";
-import { OFFERED_STEP, runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
+import { runClaudeSdkStep, runCopilotStep } from "../../src/cli/configure-onboarding-connection.js";
 import { offerFirstRunInteropImport } from "../../src/cli/configure-onboarding-interop.js";
 import { offerRoleMapAssignment } from "../../src/cli/configure-onboarding-roles.js";
 import type { Answers, Wizard } from "../../src/cli/configure-onboarding-state.js";
@@ -427,35 +427,6 @@ test("SDK components use one-confirm install and connect in CLI and GUI wizard, 
 		"next",
 	);
 	assert.equal(noConfirmClaude.prompts.length, 0);
-
-	// Antigravity on screen one registers ACP peer only, never Panos chat or fleet.
-	const agyWizard = fakeWizard([0, 0]);
-	const answers: Answers = {
-		mode: "first",
-		offered: [
-			{
-				kind: "acp-peer",
-				peerId: "antigravity",
-				source: "agy CLI login (dev@example.test)",
-				binary: "/usr/bin/agy",
-				accountLabel: "dev@example.test",
-				acpEntry: {
-					id: "antigravity",
-					command: "agy",
-					args: ["acp", "--gemini-dir", "~/.gemini", "--app-data-dir", "antigravity-cli"],
-				},
-			},
-		],
-	};
-	assert.equal(await OFFERED_STEP.run(agyWizard.wizard, answers), "next");
-	const saved = readSettings();
-	assert.equal(saved.chat.connection, null);
-	assert.equal(saved.fleet.default.connection, null);
-	assert.equal(saved.connections.length, 0);
-	assert.equal(
-		saved.integrations.externalAgents.entries.some((entry) => entry.id === "antigravity"),
-		true,
-	);
 });
 
 test("role map onboarding applies same-family fallback in one batch via configure_pancode and keeps cross-subscription suggestions as proposals", async (t) => {

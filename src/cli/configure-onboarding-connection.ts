@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
-import { readSettings, updateSettings } from "../core/config.js";
-import { initializePancodeHome } from "../core/init.js";
+import { readSettings } from "../core/config.js";
 import {
 	CLAUDE_AGENT_SDK_PACKAGE,
 	CLAUDE_AGENT_SDK_VERSION,
@@ -59,50 +58,6 @@ import { shortenPath } from "./install-presenter.js";
 import { inferKeyProvider } from "./key-prefix.js";
 import { credentialFileProtection } from "./shared.js";
 
-/** Register a detected Antigravity CLI as an ACP delegation peer only, never Panos or fleet. */
-async function confirmAntigravityPeer(
-	wizard: Wizard,
-	route: Extract<OfferedRoute, { kind: "acp-peer" }>,
-): Promise<"registered" | "back" | "quit"> {
-	const command = [route.acpEntry.command, ...route.acpEntry.args].join(" ");
-	const result = await wizard.select<"register" | "back">({
-		heading: [
-			"",
-			chalk.bold("Register Antigravity as an ACP delegation peer"),
-			route.accountLabel
-				? `Antigravity CLI (agy) was found (${route.accountLabel}).`
-				: "Antigravity CLI (agy) was found on this machine.",
-			"Antigravity is an ACP peer for delegation only, never Panos chat or fleet, until third-party harness access opens.",
-			`Command: ${command}`,
-		],
-		choices: [
-			{
-				value: "register",
-				label: "Register ACP peer",
-				hint: "adds antigravity to integrations.externalAgents.entries",
-			},
-			{ value: "back", label: "Not now", hint: "return without registering" },
-		],
-		initialIndex: 0,
-		railPrefix: wizard.rail,
-		backLabel: "back",
-		clearOnExit: true,
-		input: wizard.input,
-		output: wizard.output,
-	});
-	if (result.kind === "quit") return "quit";
-	if (result.kind === "back" || result.value === "back") return "back";
-	initializePancodeHome();
-	updateSettings((draft) => {
-		if (!draft.integrations.externalAgents.entries.some((entry) => entry.id === route.acpEntry.id)) {
-			draft.integrations.externalAgents.entries.push(structuredClone(route.acpEntry));
-		}
-	});
-	wizard.presenter.completedStep("registered Antigravity as an ACP delegation peer (`/run antigravity <task>`)");
-	wizard.answer("ACP peer", "antigravity (delegation only)");
-	return "registered";
-}
-
 /** Screen 1 when PanCode found something: each route it found, best first, and a way out to the rest. */
 export const OFFERED_STEP: Step = {
 	id: "offered",
@@ -111,9 +66,7 @@ export const OFFERED_STEP: Step = {
 		for (;;) {
 			if (answers.offered.length === 0) return "next";
 			const chosen = answers.detectedChatRoute;
-			const previous = chosen
-				? answers.offered.findIndex((route) => route.kind !== "acp-peer" && route.connection === chosen.connection)
-				: -1;
+			const previous = chosen ? answers.offered.findIndex((route) => route.connection === chosen.connection) : -1;
 			const result = await wizard.select<OfferedRoute | "other">({
 				heading: ["", chalk.bold("PanCode found a way to reach a model:")],
 				choices: [
@@ -136,15 +89,6 @@ export const OFFERED_STEP: Step = {
 				return "next";
 			}
 			const route = result.value;
-			if (route.kind === "acp-peer") {
-				const peerOutcome = await confirmAntigravityPeer(wizard, route);
-				if (peerOutcome === "quit") return "quit";
-				if (peerOutcome === "registered") {
-					answers.offered = answers.offered.filter((entry) => entry !== route);
-					if (answers.offered.length === 0) return "next";
-				}
-				continue;
-			}
 			clearConnection(answers);
 			answers.have = undefined;
 			answers.detectedChatRoute = route;
@@ -702,11 +646,7 @@ export const URL_STEP: Step = {
 		const local = supportFor(runtime).group === "local-http";
 		const required = runtime.requiredUrl;
 		const offered = serverPath ? undefined : offeredUrlFor(runtime);
-		const found = serverPath
-			? answers.offered.filter(
-					(route): route is Exclude<OfferedRoute, { kind: "acp-peer" }> => route.kind === "local-server",
-				)
-			: [];
+		const found = serverPath ? answers.offered.filter((route) => route.kind === "local-server") : [];
 		const recheck = answers.recheckUrl === true && !wizard.goingBack && answers.url !== undefined;
 		answers.recheckUrl = undefined;
 		const result: Awaited<ReturnType<Wizard["text"]>> = recheck

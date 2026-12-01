@@ -315,12 +315,59 @@ display to open a sign-in page on, and the run settles `acp_auth_required` with
 with: <command>`. The command is the login for the profile the run used, such as
 `agy acp --gemini-dir /home/me/.gemini --app-data-dir antigravity-cli --login`.
 
-Consumer Antigravity serves one person at a keyboard, so a delegation to `agy`
-runs only from an attended TUI, GUI or editor session. PanCode refuses it before
-starting `agy` when the run belongs to a headless `pancode run`, a worker or a
-scheduled job, or when PanCode started the run on its own (an `internal` or
-`harness` origin). The refusal says the peer `is restricted to interactive,
-single-user sessions` and suggests routing the work to a native connection.
+An Antigravity login serves the person it belongs to (Antigravity terms,
+section 6). Before it starts `agy`, PanCode resolves the profile the launch will
+use and refuses it unless the gemini dir, the app-data dir and every sign-in file
+present in them (`oauth_creds.json`, `google_accounts.json`,
+`antigravity-oauth-token` and the like) resolve, through any symlink, to entries
+this OS user owns that no group or other user can write; an entry that exists
+but does not resolve (a symlink loop or a dangling link) is refused too. The
+profile is resolved from the entry's own `cwd` when it names one. A profile not
+created yet holds no login, and `agy` then answers that a sign-in is needed. PanCode reads
+only their metadata, never their contents. Windows has no uid to compare, so the
+ownership check does not run there. Headless runs, workers, scheduled jobs and
+runs PanCode starts on its own may use `agy`: the terms permit headless and
+subagent use. `agy` runs its own agent loop; PanCode never drives a model round
+through it, never reads its credentials and never removes its built-in tools.
+
+#### Antigravity as a connection
+
+`agy` is also a fleet connection, beside Copilot, Claude and Codex, on the
+runtime `antigravity`:
+
+```yaml
+connections:
+  - id: antigravity
+    runtime: antigravity
+```
+
+Add it with `pancode configure`, **Add a connection**, **A subscription**,
+**Antigravity CLI**. First-run onboarding does not offer it, because `agy` cannot
+answer Panos chat; set up a chat connection first. The connection launches the
+`integrations.externalAgents` entry of its id when one exists (an isolated
+profile, `env` or governance), and otherwise the stock recipe above, with
+`ANTIGRAVITY_HOME` turned into the two profile flags when it is set. Its model
+list is the `model` option of an `agy` `session/new` on your sign-in: the fleet
+model picker lists it live (one `agy` launch, which unpacks about 1 GB, with no
+prompt sent) and caches it for 24 hours. `pancode doctor` reports the cached
+list and the profile check without starting `agy`.
+
+The connection serves fleet workers whose recipes edit the workspace: `coder`,
+`tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master` and authored
+recipes of class `workspace-edit`. Bind them with a fleet profile; the role map
+in `pancode configure` writes `fleet.profiles.<connection id>` and binds the
+workers among them (`tester`, `coder`, `documenter`, `wiki-writer`,
+`git-master`), leaving `verifier` and `reviewer` where they were; bind
+`wiki-repair` or an authored recipe yourself in `fleet.agentProfiles`. Panos chat,
+memory and compaction need PanCode's own loop, and shadow, read-only,
+verification and artifact-write recipes need guarantees or tools that never
+reach `agy`'s loop, so each is refused before `agy` starts with a message naming
+a native route. The connection cannot be the fleet default, which would take
+every unbound agent, and a profile pinning a fleet node is refused, because
+`agy` runs on this machine under its owner's sign-in. An agent that the
+`antigravity` entry's `roles` lists while `fleet.agentProfiles` binds it
+elsewhere is refused naming both bindings. `/run antigravity <task>` needs the
+`integrations.externalAgents` entry.
 
 | Topic | Behavior |
 | --- | --- |

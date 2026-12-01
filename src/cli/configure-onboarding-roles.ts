@@ -10,8 +10,10 @@ import {
 	buildRoleMapSettingsDiff,
 	classifyModelId,
 	PANCODE_ROLE_DEFINITIONS,
+	type PanCodeRoleDefinition,
 	type PanCodeRoleId,
 	resolveSubscriptionRoleMap,
+	roleAgentIdsFor,
 	type SettingsLeafChange,
 	type SubscriptionConnectionInput,
 	type SubscriptionRoleMap,
@@ -95,7 +97,7 @@ function connectedOtherSubscriptions(
 	for (const connection of saved.connections) {
 		if (connection.id === primaryId) continue;
 		const vendor = subscriptionVendorForRuntime(connection.runtime);
-		if (vendor === null || vendor === "antigravity") continue;
+		if (vendor === null) continue;
 		const runtime = registry.get(connection.runtime);
 		if (!runtime) continue;
 		const component = runtimeComponentForRuntime(connection.runtime);
@@ -122,18 +124,22 @@ function connectedOtherSubscriptions(
 	return others;
 }
 
-function formatRoleLine(plan: SubscriptionRoleMap, roleId: PanCodeRoleId): string {
-	const label = ROLE_LABELS[roleId];
-	const entry = plan.roles[roleId];
+/** The agents a route binds, named when the connection serves only part of the role's group (Antigravity). */
+function boundAgentsNote(role: PanCodeRoleDefinition, vendor: SubscriptionVendor): string {
+	const bound = roleAgentIdsFor(role, vendor);
+	return bound.length === role.agentIds.length ? "" : ` for ${bound.join(", ")}`;
+}
+
+function formatRoleLine(plan: SubscriptionRoleMap, role: PanCodeRoleDefinition): string {
+	const label = ROLE_LABELS[role.id];
+	const entry = plan.roles[role.id];
 	switch (entry.resolution) {
 		case "exact":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}`;
+			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(role, entry.assigned.vendor)}`;
 		case "same-family-fallback":
-			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId} (same-family fallback from ${entry.desiredClass})`;
+			return `${label}: ${entry.assigned.connectionId}/${entry.assigned.modelId}${boundAgentsNote(role, entry.assigned.vendor)} (same-family fallback from ${entry.desiredClass})`;
 		case "cross-subscription-proposal":
-			return `${label}: proposed ${entry.proposal.connectionId}/${entry.proposal.modelId} (${entry.proposal.vendor}, optional)`;
-		case "acp-peer-only":
-			return `${label}: ACP peer only`;
+			return `${label}: proposed ${entry.proposal.connectionId}/${entry.proposal.modelId}${boundAgentsNote(role, entry.proposal.vendor)} (${entry.proposal.vendor}, optional)`;
 		case "unassigned":
 			return entry.sameSeatAlternative
 				? `${label}: unassigned (other family available: ${entry.sameSeatAlternative.modelId})`
@@ -184,7 +190,7 @@ export async function offerRoleMapAssignment(
 	options: { inspectComponent?: typeof inspectRuntimeComponent } = {},
 ): Promise<void> {
 	const vendor = subscriptionVendorForRuntime(runtime.id);
-	if (vendor === null || vendor === "antigravity") return;
+	if (vendor === null) return;
 
 	const primary = primaryRoleInput(answers, descriptor, runtime, vendor);
 	const otherConnections = connectedOtherSubscriptions(descriptor.id, options.inspectComponent);
@@ -204,7 +210,7 @@ export async function offerRoleMapAssignment(
 	}
 	if (primaryProposalId === null && diff.proposals.length === 0) return;
 
-	const roleLines = PANCODE_ROLE_DEFINITIONS.map((role) => formatRoleLine(plan, role.id));
+	const roleLines = PANCODE_ROLE_DEFINITIONS.map((role) => formatRoleLine(plan, role));
 	const allDiffLines = [
 		...diff.changes.map(formatDiffLine),
 		...diff.proposals.flatMap((entry) => entry.changes).map((change) => `[proposed] ${formatDiffLine(change)}`),

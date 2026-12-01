@@ -94,7 +94,7 @@ export type StepOutcome =
 
 export type Have = "key" | "subscription" | "server" | "file" | "list";
 
-/** A route or ACP peer `collectOnboardingRoutes` found for screen one. */
+/** A route `collectOnboardingRoutes` found for screen one. */
 export type OfferedRoute = OnboardingOfferedRoute;
 
 /** `configure` and Add a connection with no preset runtime: both open on what the user has (first run also on what PanCode found). */
@@ -221,12 +221,6 @@ export function draftDescriptor(
 
 /** Rows of the first-run list, saying where each route came from in the user's words. */
 export function offeredRow(route: OfferedRoute): { label: string; hint: string } {
-	if (route.kind === "acp-peer") {
-		const label = route.accountLabel
-			? `Antigravity CLI (agy, ${route.accountLabel}), ACP peer only`
-			: "Antigravity CLI (agy), ACP peer only";
-		return { label, hint: "delegation only, never Panos or fleet" };
-	}
 	if (route.needsComponent === "copilot-sdk") {
 		const accountMatch = /\(([^)]+)\)$/u.exec(route.source);
 		const label = accountMatch

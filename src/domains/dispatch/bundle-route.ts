@@ -90,8 +90,13 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			runtimeId: resolution.runtimeId,
 			endpointIdentityHash: resolution.endpointIdentityHash,
 		};
+		// An ACP agent connection is a delegation route, never a native fallback candidate (an agy connection would take a
+		// sandboxed native run outside PanCode's sandbox).
+		const nativeConnections = (settings?.connections ?? []).filter(
+			(connection) => providers.getRuntime(connection.runtime)?.kind !== "acp",
+		);
 		const connections = configuredJointConnections(
-			fixedDelegation ? [] : (settings?.connections ?? []),
+			fixedDelegation ? [] : nativeConnections,
 			fallbackConnection,
 			endpointIdentityHash,
 		);
