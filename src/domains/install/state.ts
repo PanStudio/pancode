@@ -9,7 +9,6 @@ import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { yoloContainedNotice } from "../../core/sandbox/main-session.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { pancodeStatePath } from "../../core/xdg.js";
-import { compareReleaseVersions } from "./release-version.js";
 
 export interface StateInfo {
 	version: string;
@@ -97,8 +96,6 @@ export function takeUpgradeNotice(): UpgradeTransition | null {
 				const { version, upgradedFrom, noticedVersion } = raw;
 				if (typeof version !== "string" || typeof upgradedFrom !== "string") return null;
 				if (upgradedFrom === version || noticedVersion === version) return null;
-				// An older binary restamps home.json with the newer version in upgradedFrom; never announce a downward move as an upgrade.
-				if (compareReleaseVersions(version, upgradedFrom) === -1) return null;
 				try {
 					safeResourceWrite(path, `${JSON.stringify({ ...raw, noticedVersion: version }, null, 2)}\n`, {
 						encoding: "utf8",

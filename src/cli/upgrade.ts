@@ -524,13 +524,9 @@ async function runUpgradeRollback(
 	if (method !== "installer" || !record) {
 		presenter.fail("Rollback works only for native installer installs, made by install.sh or install.ps1");
 		if (method === "npm" || method === "pnpm" || method === "bun") {
-			// The state record keeps the version this home ran before its last version change; never call a newer one "previous".
+			// The state record keeps the version this home ran before its last version change.
 			const previous = readStateInfo()?.upgradedFrom;
-			const known =
-				previous !== undefined &&
-				/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(previous) &&
-				previous !== before &&
-				compareReleaseVersions(before, previous) !== -1;
+			const known = previous !== undefined && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(previous) && previous !== before;
 			presenter.commandAdvice(
 				known
 					? `Install the previous version, ${previous}, with the original package manager:`

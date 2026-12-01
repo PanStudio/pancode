@@ -185,10 +185,15 @@ export function initializePancodeHome(): InitReport {
 			installMetadata.platform !== process.platform ||
 			installMetadata.nodeVersion !== process.version
 		) {
-			// A version change is the upgrade the record is about; a node or platform
-			// change alone keeps whatever earlier transition was on record.
-			const upgradedFrom =
-				installMetadata.version !== currentVersion ? installMetadata.version : installMetadata.upgradedFrom;
+			// A downward version move drops upgradedFrom/upgradedAt so notice, doctor and rollback never
+			// mistake a newer version for an upgrade source; a node or platform change alone keeps the earlier transition.
+			const movedDown =
+				installMetadata.version !== currentVersion && isDownwardVersionChange(installMetadata.version, currentVersion);
+			const upgradedFrom = movedDown
+				? undefined
+				: installMetadata.version !== currentVersion
+					? installMetadata.version
+					: installMetadata.upgradedFrom;
 			const payload: InstallMetadata = {
 				version: currentVersion,
 				...(installMetadata.installedAt !== undefined ? { installedAt: installMetadata.installedAt } : {}),
@@ -198,7 +203,7 @@ export function initializePancodeHome(): InitReport {
 				...(installMetadata.containedYoloNoticedAt !== undefined
 					? { containedYoloNoticedAt: installMetadata.containedYoloNoticedAt }
 					: {}),
-				upgradedAt: new Date().toISOString(),
+				...(movedDown ? {} : { upgradedAt: new Date().toISOString() }),
 				platform: process.platform,
 				nodeVersion: process.version,
 			};
@@ -214,6 +219,32 @@ export function initializePancodeHome(): InitReport {
 		createdPaths: created,
 		touchedSettings: touched,
 	};
+}
+
+/** True when SemVer `to` is strictly older than `from` (including a pre-release of the same release). */
+function isDownwardVersionChange(from: string, to: string): boolean {
+	const parse = (v: string) => {
+		const m = /^(\d+)\.(\d+)\.(\d+)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z.-]+)?$/.exec(v.trim());
+		return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])] as const, pre: m[4]?.split(".") ?? [] } : null;
+	};
+	const a = parse(to);
+	const b = parse(from);
+	if (!a || !b) return false;
+	for (let i = 0; i < 3; i++) {
+		if (a.core[i] !== b.core[i]) return (a.core[i] ?? 0) < (b.core[i] ?? 0);
+	}
+	if (!a.pre.length || !b.pre.length) return a.pre.length > 0 && b.pre.length === 0;
+	for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+		const l = a.pre[i];
+		const r = b.pre[i];
+		if (l === r) continue;
+		if (l === undefined || r === undefined) return l === undefined;
+		const ln = /^\d+$/.test(l);
+		const rn = /^\d+$/.test(r);
+		if (ln && rn) return l.length === r.length ? l < r : l.length < r.length;
+		return ln !== rn ? ln : l < r;
+	}
+	return false;
 }
 
 function readInstallMetadata(path: string): InstallMetadata | null {

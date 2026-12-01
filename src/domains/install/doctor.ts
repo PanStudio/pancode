@@ -35,7 +35,6 @@ import {
 import { type Installation, inspectInstallation, launcherPathFor } from "./install-method.js";
 import { describeTracking, pancodeShadowing } from "./install-plan.js";
 import { nativeAutoUpdatePolicy } from "./native-update.js";
-import { compareReleaseVersions } from "./release-version.js";
 import { readStateInfoResult } from "./state.js";
 import { deferredResultPath, readDeferredWait, readLastBackgroundUpdate } from "./update-check.js";
 import { getVersionInfo } from "./version.js";
@@ -520,15 +519,11 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	// Each stamp names what actually happened. A record rebuilt by `--fix` over a
 	// state root whose install time was gone carries no installedAt, and the row
 	// used to print the repair minute as the day PanCode was installed.
-	const movedDown =
-		state?.upgradedFrom !== undefined && compareReleaseVersions(state.version, state.upgradedFrom) === -1;
 	const stateStamps = state
 		? [
 				state.installedAt ? `installed ${state.installedAt}` : null,
 				state.repairedAt ? `repaired ${state.repairedAt}` : null,
-				state.upgradedAt
-					? `${movedDown ? "changed" : "upgraded"} ${state.upgradedAt}${state.upgradedFrom ? ` from ${state.upgradedFrom}` : ""}`
-					: null,
+				state.upgradedAt ? `upgraded ${state.upgradedAt}${state.upgradedFrom ? ` from ${state.upgradedFrom}` : ""}` : null,
 			].filter((stamp): stamp is string => stamp !== null)
 		: [];
 	const stateStamp = stateStamps.join(", ");
