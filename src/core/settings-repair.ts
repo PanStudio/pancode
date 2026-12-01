@@ -5,7 +5,7 @@
  * blank lines and flow style stay byte for byte what the operator wrote.
  */
 
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
@@ -321,16 +321,26 @@ export function removeUnknownProjectSettingsKeys(
 ): UnknownSettingsKeyRepairResult {
 	const file = projectSettingsPath(cwd);
 	if (!existsSync(file)) return { removed: [], skipped: [] };
+	const skippedPaths = (): string[] =>
+		listUnknownSettingsKeys(file)
+			.keys.map((k) => k.path)
+			.filter((path) => onlyPaths === undefined || onlyPaths.has(path));
 	for (const candidate of [dirname(file), file]) {
 		if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-			const paths = listUnknownSettingsKeys(file)
-				.keys.map((k) => k.path)
-				.filter((path) => onlyPaths === undefined || onlyPaths.has(path));
-			return { removed: [], skipped: paths };
+			return { removed: [], skipped: skippedPaths() };
 		}
 	}
 	return withStateFileLockSync(file, () => {
 		const beforeSurface = captureProjectSurface(cwd, "settings");
+		let realFile: string;
+		try {
+			realFile = realpathSync(file);
+		} catch {
+			return { removed: [], skipped: skippedPaths() };
+		}
+		if (beforeSurface.files[0]?.path !== realFile) {
+			return { removed: [], skipped: skippedPaths() };
+		}
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
 		const { written, ...result } = removeUnknownKeysFromText(file, beforeText, [], undefined, onlyPaths);
