@@ -196,23 +196,36 @@ type ParquetTimeUnit = "MILLIS" | "MICROS" | "NANOS";
 
 type ParquetFieldCodec =
 	| { kind: "leaf"; scale?: number; unit?: ParquetTimeUnit }
+	| { kind: "list"; element: ParquetFieldCodec }
+	| { kind: "map"; value: ParquetFieldCodec }
 	| { kind: "struct"; fields: Map<string, ParquetFieldCodec> };
 
-function isStructGroup(element: SchemaElement): boolean {
-	return (
-		(element.num_children ?? 0) > 0 &&
-		element.repetition_type !== "REPEATED" &&
-		element.logical_type?.type !== "LIST" &&
-		element.logical_type?.type !== "MAP" &&
-		element.converted_type !== "LIST" &&
-		element.converted_type !== "MAP" &&
-		element.converted_type !== "MAP_KEY_VALUE"
-	);
+interface SchemaNode {
+	element: SchemaElement;
+	children: SchemaNode[];
+}
+
+function isListGroup(node: SchemaNode): boolean {
+	if (node.element.converted_type !== "LIST" || node.children.length !== 1) return false;
+	const first = node.children[0];
+	return first !== undefined && first.element.repetition_type === "REPEATED" && first.children.length <= 1;
+}
+
+function mapValueChild(node: SchemaNode): SchemaNode | null {
+	if (node.element.converted_type !== "MAP" || node.children.length !== 1) return null;
+	const first = node.children[0];
+	if (first === undefined || first.element.repetition_type !== "REPEATED" || first.children.length !== 2) return null;
+	const key = first.children.find((child) => child.element.name === "key");
+	const value = first.children.find((child) => child.element.name === "value");
+	if (key === undefined || value === undefined) return null;
+	if (key.element.repetition_type === "REPEATED" || value.element.repetition_type === "REPEATED") return null;
+	return value;
 }
 
 /**
- * Top-level and struct-nested DECIMAL/TIME codecs plus the exact schema elements whose DECIMAL
- * conversion must be disabled so hyparquet hands back raw unscaled integers or bytes.
+ * DECIMAL/TIME codecs across top-level, struct, LIST, MAP and REPEATED paths, plus the exact
+ * schema elements whose DECIMAL conversion must be disabled so hyparquet hands back raw unscaled
+ * integers or bytes.
  */
 function parquetFieldCodecs(schema: ReadonlyArray<SchemaElement>): {
 	fields: Map<string, ParquetFieldCodec>;
@@ -221,37 +234,59 @@ function parquetFieldCodecs(schema: ReadonlyArray<SchemaElement>): {
 	const fields = new Map<string, ParquetFieldCodec>();
 	const rawDecimals = new Set<SchemaElement>();
 	let cursor = 1;
-	const visit = (inStructPath: boolean): { name: string; codec: ParquetFieldCodec | null } | null => {
+	const readNode = (): SchemaNode | null => {
 		const element = schema[cursor];
 		if (element === undefined) return null;
 		cursor += 1;
-		const children = element.num_children ?? 0;
-		if (children === 0) {
-			if (!inStructPath || element.repetition_type === "REPEATED") return { name: element.name, codec: null };
-			const scale = decimalScale(element);
-			const unit = timeUnit(element);
-			if (scale !== null) rawDecimals.add(element);
-			if (scale === null && unit === null) return { name: element.name, codec: null };
-			return {
-				name: element.name,
-				codec: { kind: "leaf", ...(scale !== null ? { scale } : {}), ...(unit !== null ? { unit } : {}) },
-			};
+		const children: SchemaNode[] = [];
+		const count = element.num_children ?? 0;
+		for (let i = 0; i < count; i += 1) {
+			const child = readNode();
+			if (child !== null) children.push(child);
 		}
-		const descend = inStructPath && isStructGroup(element);
+		return { element, children };
+	};
+	const wrapRepeated = (element: SchemaElement, codec: ParquetFieldCodec): ParquetFieldCodec =>
+		element.repetition_type === "REPEATED" ? { kind: "list", element: codec } : codec;
+	const buildCodec = (node: SchemaNode): ParquetFieldCodec | null => {
+		if (node.children.length === 0) {
+			const scale = decimalScale(node.element);
+			const unit = timeUnit(node.element);
+			if (scale !== null) rawDecimals.add(node.element);
+			if (scale === null && unit === null) return null;
+			return wrapRepeated(node.element, {
+				kind: "leaf",
+				...(scale !== null ? { scale } : {}),
+				...(unit !== null ? { unit } : {}),
+			});
+		}
+		if (node.element.logical_type?.type === "VARIANT") return null;
+		if (isListGroup(node)) {
+			const first = node.children[0];
+			if (first === undefined) return null;
+			if (first.children.length === 0) return buildCodec(first);
+			const element = first.children[0];
+			const inner = element === undefined ? null : buildCodec(element);
+			return inner === null ? null : wrapRepeated(node.element, { kind: "list", element: inner });
+		}
+		const mapValue = mapValueChild(node);
+		if (mapValue !== null) {
+			const valueCodec = buildCodec(mapValue);
+			return valueCodec === null ? null : wrapRepeated(node.element, { kind: "map", value: valueCodec });
+		}
 		const childCodecs = new Map<string, ParquetFieldCodec>();
-		for (let child = 0; child < children; child += 1) {
-			const entry = visit(descend);
-			if (descend && entry !== null && entry.codec !== null) childCodecs.set(entry.name, entry.codec);
+		for (const child of node.children) {
+			const codec = buildCodec(child);
+			if (codec !== null) childCodecs.set(child.element.name, codec);
 		}
-		return {
-			name: element.name,
-			codec: descend && childCodecs.size > 0 ? { kind: "struct", fields: childCodecs } : null,
-		};
+		return childCodecs.size > 0 ? wrapRepeated(node.element, { kind: "struct", fields: childCodecs }) : null;
 	};
 	const rootChildren = schema[0]?.num_children ?? 0;
 	for (let child = 0; child < rootChildren; child += 1) {
-		const entry = visit(true);
-		if (entry !== null && entry.codec !== null) fields.set(entry.name, entry.codec);
+		const node = readNode();
+		if (node === null) continue;
+		const codec = buildCodec(node);
+		if (codec !== null) fields.set(node.element.name, codec);
 	}
 	return { fields, rawDecimals };
 }
@@ -320,6 +355,9 @@ function encodeParquetValue(
 function encodeParquetField(value: unknown, codec: ParquetFieldCodec | undefined): EncodedValue {
 	if (codec === undefined) return encodeValue(value);
 	if (codec.kind === "leaf") return encodeParquetValue(value, codec.scale, codec.unit);
+	if (codec.kind === "list") {
+		return Array.isArray(value) ? value.map((entry) => encodeParquetField(entry, codec.element)) : encodeValue(value);
+	}
 	if (
 		value === null ||
 		value === undefined ||
@@ -332,7 +370,7 @@ function encodeParquetField(value: unknown, codec: ParquetFieldCodec | undefined
 	}
 	const out: Record<string, EncodedValue> = {};
 	for (const [key, entry] of Object.entries(value)) {
-		out[key] = encodeParquetField(entry, codec.fields.get(key));
+		out[key] = encodeParquetField(entry, codec.kind === "map" ? codec.value : codec.fields.get(key));
 	}
 	return out;
 }

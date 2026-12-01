@@ -1420,8 +1420,16 @@ export function tabularQueryColumns(options: TabularQueryOptions, knownColumns: 
 	for (const spec of parseAggregates(options.aggregates)) {
 		if (spec.column === undefined) continue;
 		const product = splitProductColumn(spec.column, (name) => known.has(name));
-		if (product !== null) names.push(product[0], product[1]);
-		else names.push(spec.column);
+		if (product !== null) {
+			names.push(product[0], product[1]);
+		} else {
+			names.push(spec.column);
+			const star = spec.column.lastIndexOf("*");
+			if (star !== -1) {
+				const tail = spec.column.slice(star + 1).trim();
+				if (tail) names.push(tail);
+			}
+		}
 	}
 	if (typeof options.dateFormat === "object" && options.dateFormat !== null)
 		names.push(...Object.keys(options.dateFormat));
