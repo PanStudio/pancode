@@ -208,6 +208,32 @@ export class Conversation {
 	}
 
 	/**
+	 * Abort an in-flight Copilot turn parked on a terminal PanCode tool (such as `finish`) without making another
+	 * model call, and wait for the aborted turn's `session.idle` so a same-process next turn never receives it as
+	 * an abort of its own step. The SDK fires the parked handler's abort signal before `session.abort()` resolves,
+	 * retiring `parked` through `park()`. Returns false if disposed, abort fails, or `session.idle` does not arrive
+	 * in time.
+	 */
+	async closePendingTools(): Promise<boolean> {
+		if (this.disposed) return false;
+		let resolveIdle: (() => void) | undefined;
+		const idle = new Promise<void>((resolve) => {
+			resolveIdle = resolve;
+		});
+		const unsubscribe = this.session.on((event) => {
+			if (event.type === "session.idle") resolveIdle?.();
+		});
+		try {
+			const aborted = await completedWithin(Promise.all([this.session.abort(), idle]), DISPOSE_RPC_TIMEOUT_MS);
+			if (!aborted || this.disposed) return false;
+			this.delivered.clear();
+			return true;
+		} finally {
+			unsubscribe();
+		}
+	}
+
+	/**
 	 * Settle the open step and every parked handler, detach and remove the Copilot session. Idempotent. A step
 	 * still streaming ends with the reason as its error, so its stream and its runtime hold are released.
 	 */
@@ -227,8 +253,8 @@ export class Conversation {
 		const sessionId = this.session.sessionId;
 		// An idle or closed session has nothing to abort, and an exited runtime took it with it. A runtime that is alive
 		// but never answers must not keep the hold, or a one-shot command would never exit.
-		await settledWithin(this.session.abort(), DISPOSE_RPC_TIMEOUT_MS);
-		await settledWithin(this.session.disconnect(), DISPOSE_RPC_TIMEOUT_MS);
+		await completedWithin(this.session.abort(), DISPOSE_RPC_TIMEOUT_MS);
+		await completedWithin(this.session.disconnect(), DISPOSE_RPC_TIMEOUT_MS);
 		// The runtime wrote this session's records only through PanCode's sessionFs, so removing them is the delete;
 		// the SDK's deleteSession looks in COPILOT_HOME and finds nothing there. A resumable conversation keeps them
 		// for the next process that continues its PanCode session (bt-10).
@@ -243,19 +269,19 @@ export class Conversation {
 	}
 }
 
-/** How long dispose waits on each session RPC before it releases the runtime anyway. */
+/** How long dispose and terminal-turn close wait on each session RPC before releasing the runtime anyway. */
 const DISPOSE_RPC_TIMEOUT_MS = 3_000;
 
-function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
+function completedWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
 	let timer: NodeJS.Timeout | undefined;
-	const expired = new Promise<void>((resolve) => {
-		timer = setTimeout(resolve, ms);
+	const expired = new Promise<boolean>((resolve) => {
+		timer = setTimeout(() => resolve(false), ms);
 		timer.unref();
 	});
 	return Promise.race([
 		work.then(
-			() => undefined,
-			() => undefined,
+			() => true,
+			() => false,
 		),
 		expired,
 	]).finally(() => clearTimeout(timer));

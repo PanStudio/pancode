@@ -322,12 +322,11 @@ export async function prepareSubmittedTurn(
 	state.turnCollectedDetachedBatch = false;
 	state.turnCompletion = null;
 	state.turnSealedCompletion = null;
-	// The finish round and the bare-finish refusal are once per operator prompt (fleet M5, FX-40, FX-41): a yolo
-	// continuation of the prompt keeps them; a handed-over operator message resets the refusal (turn-persistence).
+	// The finish round and missing-output refusal are once per operator prompt (fleet M5, M-4): a yolo
+	// continuation of the prompt keeps them; a handed-over operator message resets them (turn-persistence).
 	if (options.requestContinuation !== true && options.yoloContinuation !== true) {
 		state.turnCalledWork = false;
 		state.finishRoundSpent = false;
-		state.finishReplyRefused = false;
 		state.finishOutputRefused = false;
 		state.turnReplied = false;
 		// Per operator prompt: a later submit of the same host run (an --output-schema repair) keeps the pool's fact.

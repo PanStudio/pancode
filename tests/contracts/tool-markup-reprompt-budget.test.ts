@@ -34,13 +34,12 @@ test("written-out tool calls are capped only when back to back, and a real call 
 });
 
 test("a reply with no answer and no call is re-prompted like a written-out call, and an answer is not", () => {
-	for (const cause of ["reasoning_only", "empty"] as const)
+	for (const cause of ["reasoning_only", "empty", "finish_without_reply"] as const)
 		strictEqual(noAnswerReprompt({ kind: "no_answer", cause, toolsRan: 0 })?.noticeKey, EMPTY_ANSWER_REPROMPT_NOTICE_KEY);
 	strictEqual(
 		noAnswerReprompt({ kind: "no_answer", cause: "tool_call_in_reasoning", toolsRan: 0 })?.noticeKey,
 		TOOL_MARKUP_REPROMPT_NOTICE_KEY,
 	);
-	strictEqual(noAnswerReprompt({ kind: "quiet", toolsRan: 2 }), null);
 	strictEqual(noAnswerReprompt(null), null);
 });
 

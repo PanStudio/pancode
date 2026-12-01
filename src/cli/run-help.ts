@@ -216,10 +216,9 @@ usage or admission error, 3 when the worker stopped on a refused permission
 (outcome "failed" with permission_required detail), 4 when the session cost ceiling ended the
 run, and 1 for every other failure.
 
-A turn that ends by writing an artifact (plan/review/report) has no assistant
-message after it, because writing the artifact is the answer. Text mode prints
-that tool's result line, naming what was written and where; --output-format
-stream-json carries the artifact content itself in the event stream.
+Writing an artifact (plan/review/report) leaves the turn open so the model
+writes a closing reply; --output-format stream-json also carries the artifact
+tool event in the stream.
 `;
 
 /**

@@ -699,8 +699,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			tui.requestRender();
 		},
 		noteOperatorPresence: () => {
-			if (overlayTransitions.state === "permission-confirm") overlayPermission?.notePresence();
-			else if (overlayTransitions.state === "ask-user") overlayAskUser?.notePresence();
+			overlayPermission?.notePresence();
+			if (overlayTransitions.state === "ask-user") overlayAskUser?.notePresence();
 		},
 		canInspectMutation: () => permissionBody?.canInspect() ?? false,
 		isInspectingMutation: () => permissionBody?.isInspecting() ?? false,

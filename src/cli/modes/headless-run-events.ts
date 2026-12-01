@@ -39,7 +39,6 @@ import {
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { completionOfToolResult } from "../../tools/finish.js";
 import { TOOL_PLANES } from "../../tools/policy.js";
-import { toolResultText } from "../../tools/result-disposition.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,
@@ -86,15 +85,11 @@ export function recordBlockedAttempt(
 
 /**
  * The run's one answer: what text mode prints, `-o` holds, `--output-schema` judges and the v2 envelope's `result.text`
- * carries (CLI-P43). A turn that ended quietly has none. An artifact's terminating result is the whole answer, so
- * chatter before it is not; `finish` closes the turn's replies, which stand, and its own result (`completion declared:
- * ...`) is never the answer (CLI-P49): a turn that wrote no reply has none, and its declaration carries that.
+ * carries (CLI-P43). A turn that ended with no answer has none. `finish` closes the turn's replies, which stand, and
+ * its own result (`completion declared: ...`) is never the answer (CLI-P49).
  */
 export function printedAnswer(result: HeadlessMainAgentResult): string {
-	if (result.endedQuietly && !result.sawTerminatingToolResult) return "";
-	if (!result.sawTerminatingToolResult) return result.text;
-	if (result.terminatedByFinish) return result.text;
-	return result.terminatingToolText.length > 0 ? result.terminatingToolText : result.text;
+	return result.text;
 }
 
 export function assistantError(message: AgentMessage | undefined): string | null {
@@ -185,14 +180,10 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
 		const terminate = result?.terminate === true && !event.isError;
 		const completion = event.isError ? null : completionOfToolResult(event.toolName, event.result);
-		// `finish` closes the turn's replies, which stay the answer (CLI-P43); its own result stands only for a turn
-		// that wrote nothing.
 		return {
 			...current,
 			...(completion !== null ? { completion } : {}),
 			sawTerminatingToolResult: terminate,
-			terminatedByFinish: terminate && completion !== null,
-			terminatingToolText: terminate ? toolResultText(result?.content) : "",
 		};
 	}
 	if (event.type === "notice") {
@@ -239,8 +230,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			// The written calls are stated on stderr; the answer already holds only the prose before them.
 			text: answer.text,
 			narration: answer.narration,
-			noAnswer: ending?.kind === "no_answer" ? turnNoAnswerSentence(ending) : null,
-			endedQuietly: ending?.kind === "quiet" && !answer.replied,
+			noAnswer: ending?.kind === "no_answer" && !answer.replied ? turnNoAnswerSentence(ending) : null,
 			callsNotRun: ending?.kind === "call_not_run" ? turnCallsNotRunSentence(ending) : null,
 		};
 	}
@@ -257,7 +247,6 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 	current = {
 		...current,
 		noAnswer: null,
-		endedQuietly: false,
 		callsNotRun: null,
 		outputExhausted: message.stopReason === "length",
 		sawTerminatingToolResult: false,
@@ -445,13 +434,16 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 			recordBlockedAttempt({ blockedAttempts: stats.permissionRequestedAttempts, blockedAttemptsTruncated: 0 }, attempt);
 		} else recordBlockedAttempt(stats, attempt);
 	}
-	// A terminating result (the artifact tool's plan, review, or report) is the
-	// turn's answer written to a file, not the workspace change the task asked
-	// for. Counting it let a run whose every edit was blocked seal as a success
-	// by writing a report about the failure. `terminate` is the registry's own
-	// marker for that kind of result and survives the gateway hop, where the
-	// call's tool name is `gateway` rather than `artifact`.
+	// A terminating result (`finish`, `ask_user`) or an `artifact` (plan, review,
+	// or report) is not a workspace change the task asked for. Counting an
+	// artifact write as a workspace change let a run whose every edit was blocked
+	// seal as a success by writing a report about the failure.
 	const terminating = (event.result as { terminate?: unknown } | undefined)?.terminate === true;
+	const capability =
+		tool === ToolNames.Gateway
+			? (event.result as { details?: { capability?: unknown } } | undefined)?.details?.capability
+			: tool;
+	const isArtifact = capability === ToolNames.Artifact;
 	const action = typeof actionClass === "string" ? actionClass : "unknown";
 	// A withheld duplicate of a read that already succeeded adds nothing
 	// unresolved: its result is in the conversation, and the guard's own advice
@@ -473,21 +465,18 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 	if (outcome === "blocked" || decision === "blocked") {
 		if (!withheldDuplicateRead && !readOnlyCeiling) stats.unresolvedBlocks.add(action);
 	} else if (outcome === "ok" || (outcome === undefined && !event.isError)) {
-		// A read-only command reads, and a check is the validation itself, not a change to validate.
-		if (!terminating && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
+		// A read-only command reads, a check is the validation itself, and an artifact writes a report/plan/review rather than a workspace change.
+		if (!terminating && !isArtifact && !reads && tool !== ToolNames.Verify && MAIN_MUTATING_CLASSES.has(action))
 			stats.mutatingSucceeded = true;
-		const capability =
-			tool === ToolNames.Gateway
-				? (event.result as { details?: { capability?: unknown } } | undefined)?.details?.capability
-				: tool;
 		const plane =
 			typeof capability === "string" && Object.hasOwn(TOOL_PLANES, capability)
 				? TOOL_PLANES[capability as BuiltinToolName].plane
 				: undefined;
 		// A later alternate read/command can recover its blocked action class.
-		// Bookkeeping, discovery, limitation, and terminal reports cannot.
+		// Bookkeeping, discovery, limitation, and artifact reports cannot.
 		if (
 			!terminating &&
+			!isArtifact &&
 			capability !== ToolNames.Context &&
 			capability !== ToolNames.CredentialPresent &&
 			(plane === "observe" || plane === "retrieve" || plane === "execute" || plane === "mutate")
@@ -501,7 +490,8 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		}
 	}
 	const reported = (event.result as { details?: { paths?: unknown } } | undefined)?.details?.paths;
-	if (terminating && Array.isArray(reported)) for (const target of reported) stats.reportPaths.add(String(target));
+	if ((terminating || isArtifact) && Array.isArray(reported))
+		for (const target of reported) stats.reportPaths.add(String(target));
 	if (outcome === "ok" && tool === ToolNames.Dispatch)
 		stats.mergedTaskWorktrees += mergedTaskWorktreeCount(event.result);
 	if (tool === ToolNames.Dispatch) {

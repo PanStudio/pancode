@@ -35,7 +35,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	/** Calls of a response the output token limit cut off: the engine fails each unrun, so they are flagged as not run (bt-39 a). */
 	const cutOffToolCalls = new Set<string>();
 	/**
-	 * Finish calls the completion protocol refused (no reply text, or not the only call): the model retries them, so
+	 * Finish calls the completion protocol refused (not the only call in the response): the model retries them, so
 	 * the transcript drops their rows while the session record and the model's context keep the refusal (R2-F15).
 	 */
 	const protocolRetryCalls = new Set<string>();

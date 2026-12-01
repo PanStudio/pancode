@@ -9,6 +9,13 @@ import { isDevVersion } from "../../core/build-info.js";
 import { sha256Hex } from "../../core/hash.js";
 import { PACKAGE_NAME } from "../../core/package-root.js";
 import { processAlive, processBirthToken } from "../../core/process-identity.js";
+import type { ReleaseSource } from "../../core/release-version.js";
+import {
+	compareReleaseVersions,
+	fetchTagVersion,
+	parseReleaseVersion,
+	releaseChannelTags,
+} from "../../core/release-version.js";
 import { withStateFileLock, withStateFileLockSync } from "../../core/state-file-lock.js";
 import {
 	DEFERRED_RUN_MS,
@@ -21,8 +28,6 @@ import {
 import type { Installation } from "./install-method.js";
 import { installationCommand, installerPackageRoot, readInstallerRecord } from "./install-method.js";
 import { NATIVE_UPDATE_TIMEOUT_MS, nativeAutoUpdatePolicy, runNativeBackgroundUpdate } from "./native-update.js";
-import type { ReleaseSource } from "./release-version.js";
-import { compareReleaseVersions, fetchTagVersion, parseReleaseVersion, releaseChannelTags } from "./release-version.js";
 
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60_000;
 export const UPDATE_NOTICE_INTERVAL_MS = 7 * UPDATE_CHECK_INTERVAL_MS;

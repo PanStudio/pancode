@@ -267,7 +267,7 @@ describe("direct and gateway invocation preserve the same authority", () => {
 			strictEqual(gatewayResult.output, directResult.output);
 			deepStrictEqual(
 				{ kind: gatewayResult.details?.kind, terminate: gatewayResult.terminate },
-				{ kind: "report", terminate: true },
+				{ kind: "report", terminate: undefined },
 			);
 			deepStrictEqual(gatewayResult.details?.paths, [join(gatewayCwd, "notes", "REPORT.md")]);
 			deepStrictEqual(directResult.details?.paths, [join(directCwd, "notes", "REPORT.md")]);
@@ -298,13 +298,13 @@ describe("direct and gateway invocation preserve the same authority", () => {
 		}
 	});
 
-	it("propagates the terminal artifact contract through the gateway so the turn ends and /view lists the document", async () => {
+	it("propagates the artifact contract through the gateway so /view lists the document", async () => {
 		const cwd = scratch();
 		const gateway = harness(cwd, "yolo", "gateway", "approve");
 		const args = { op: "call", capability: ToolNames.Artifact, args: ARTIFACT_ARGS };
 		const verdict = await gateway.registry.invoke({ tool: ToolNames.Gateway, args });
 		const result = okResult(verdict);
-		strictEqual(result.terminate, true, "terminate crosses the gateway");
+		strictEqual(result.terminate, undefined, "artifact leaves the turn open for a closing reply");
 		strictEqual(result.details?.kind, "report");
 		deepStrictEqual(result.details?.paths, [join(cwd, "notes", "REPORT.md")]);
 		// The ledger records the call under `gateway`; the artifact fold unwraps

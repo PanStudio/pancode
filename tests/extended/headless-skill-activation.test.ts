@@ -14,6 +14,7 @@ import {
 	seedOpenAICompatToolOrchestrator,
 	startOpenAICompatFixture,
 } from "../harness/openai-compat-fixture.js";
+import { writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const CLI = join(ROOT, "dist", "cli", "index.js");
@@ -126,13 +127,7 @@ function contextToolResult(events: Array<Record<string, unknown>>): string {
 }
 
 function contextToolEnd(events: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
-	return events.find(
-		(event) =>
-			event.type === "tool_execution_end" &&
-			event.toolName === "context" &&
-			event.via === "gateway" &&
-			(event.result as { details?: { capability?: string } } | undefined)?.details?.capability === "context",
-	);
+	return events.find((event) => event.type === "tool_execution_end" && event.toolName === "context");
 }
 
 /** Every entry of the one session the run wrote. */
@@ -157,7 +152,7 @@ function assertRefusal(turn: { stdout: string; root: string }, refusal: Record<s
 	strictEqual(end?.isError, true, turn.stdout);
 	deepStrictEqual((end?.result as { details?: { refusal?: unknown } } | undefined)?.details?.refusal, refusal);
 	const persisted = sessionEntries(turn.root).find(
-		(entry) => entry.role === "tool_result" && (entry.payload as { toolName?: string }).toolName === "gateway",
+		(entry) => entry.role === "tool_result" && (entry.payload as { toolName?: string }).toolName === "context",
 	)?.payload as { isError?: boolean; result?: { details?: { refusal?: unknown } } } | undefined;
 	strictEqual(persisted?.isError, true);
 	deepStrictEqual(persisted?.result?.details?.refusal, refusal);
@@ -176,11 +171,10 @@ async function headlessSkillTurn(
 }> {
 	const scratch = scratchHome();
 	initializeScratchHome(scratch.root);
-	// The model loads an installed skill; its display names context while replay keeps gateway.
 	const fixture = await startOpenAICompatFixture("done", {
 		toolCall: {
-			name: "gateway",
-			arguments: { op: "call", capability: "context", args: { scope: "skills", name: skillName } },
+			name: "context",
+			arguments: { scope: "skills", name: skillName },
 		},
 	});
 	fixtures.push(fixture);
@@ -215,12 +209,13 @@ describe("headless skill activation by autonomy level", () => {
 			`${readFileSync(join(foreign, "SKILL.md"), "utf8")}\nFOREIGN_COPY_MUST_NOT_LOAD\n`,
 		);
 		initializeScratchHome(scratch.root);
+		writeOfflineHubIndexSettings(scratch.configDir);
 		const installed = await runCli(["hub", "install", "skill:find-skills", "--user", "--json"], { env, cwd });
 		strictEqual(installed.code, 0, installed.stderr);
 		const fixture = await startOpenAICompatFixture("done", {
 			toolCall: {
-				name: "gateway",
-				arguments: { op: "call", capability: "context", args: { scope: "skills", name: "find-skills" } },
+				name: "context",
+				arguments: { scope: "skills", name: "find-skills" },
 			},
 		});
 		fixtures.push(fixture);

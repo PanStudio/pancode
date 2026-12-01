@@ -56,8 +56,9 @@ const NO_ANSWER_FINDINGS: Record<TurnNoAnswerCause, string> = {
 	tool_call_announced:
 		"the model said what it would do next and wrote the call as plain text (tool-call markup), so nothing ran",
 	tool_call_in_reasoning: "the model wrote its tool call into its reasoning (tool-call markup), so nothing ran",
-	reasoning_only: "the model reasoned but wrote no reply and made no tool call",
-	empty: "the model returned no reply and no tool call",
+	reasoning_only: "the model reasoned but wrote no reply",
+	empty: "the model returned no reply",
+	finish_without_reply: "the model called finish without writing a reply",
 };
 
 export function whyStopped(source: SessionSource, options: ReadOptions = {}): WhyStoppedV1 {

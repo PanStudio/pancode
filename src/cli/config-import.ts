@@ -12,6 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import chalk from "chalk";
 import { readSettings, settingsPath, settingsValuesEqual, updateSettings } from "../core/config.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
@@ -22,6 +23,7 @@ import {
 	diffPortableImport,
 	parsePortableSettingsExport,
 	resolveBundledPresetPath,
+	type SafetyLoosening,
 	type TextSink,
 } from "./config-portable.js";
 import { confirmAction } from "./lib/confirm.js";
@@ -56,6 +58,14 @@ function resolveImportSource(target: string, cwd: string): { label: string; rawT
 		}
 		throw error;
 	}
+}
+
+function formatSafetyLooseningCallout(loosenings: ReadonlyArray<SafetyLoosening>, colorize: boolean): string {
+	if (loosenings.length === 0) return "";
+	const header = "SAFETY WARNING: this profile loosens safety settings";
+	const lines = loosenings.map((entry) => `  - ${entry.summary}`);
+	if (!colorize) return `\n!! ${header}\n${lines.join("\n")}\n\n`;
+	return `\n${chalk.bgYellow.black.bold(` ${header} `)}\n${lines.map((line) => chalk.yellow(line)).join("\n")}\n\n`;
 }
 
 export async function runConfigImportCommand(
@@ -118,6 +128,7 @@ export async function runConfigImportCommand(
 					applied,
 					changedCount: plan.changedPaths.length,
 					changedPaths: plan.changedPaths,
+					safetyLoosenings: plan.safetyLoosenings,
 					diff: plan.unifiedDiff,
 				}),
 			);
@@ -131,12 +142,16 @@ export async function runConfigImportCommand(
 		return emitOutcome(false, `No settings changed; '${checked.document.name}' already matches ${userSettingsFile}.\n`);
 	}
 
-	// Show the unified diff before asking for approval; keep stdout clean for JSON callers.
-	if (json) stderr.write(`${plan.unifiedDiff}\n`);
-	else
+	// Show any safety-loosening callout above the unified diff; keep stdout clean for JSON callers.
+	if (json) {
+		const callout = formatSafetyLooseningCallout(plan.safetyLoosenings, false);
+		stderr.write(`${callout}${plan.unifiedDiff}\n`);
+	} else {
+		const callout = formatSafetyLooseningCallout(plan.safetyLoosenings, chalk.level > 0);
 		stdout.write(
-			`Proposed import '${checked.document.name}' (${source.label}) -> ${userSettingsFile}:\n${plan.unifiedDiff}\n`,
+			`Proposed import '${checked.document.name}' (${source.label}) -> ${userSettingsFile}:\n${callout}${plan.unifiedDiff}\n`,
 		);
+	}
 
 	// Never silent: yes is always false, so unattended runs auto-deny in both default and yolo,
 	// and attended runs always require explicit operator confirmation regardless of autonomy.

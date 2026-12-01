@@ -36,6 +36,7 @@ import { pluginContentDigest } from "../../src/domains/plugins/index.js";
 import { clearPluginSnapshots } from "../../src/domains/plugins/resources.js";
 import { PINNED_PROGRAMS } from "../../src/lib/programs/registry.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
+import { writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const TREE_SITTER_MARKER = "node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter.js";
@@ -1089,6 +1090,7 @@ describe("smoke/installed package", { concurrency: false }, () => {
 			const hubProject = join(work, "isolated hub project with spaces");
 			mkdirSync(hubHome, { recursive: true });
 			mkdirSync(hubProject, { recursive: true });
+			writeOfflineHubIndexSettings(join(hubHome, "config"));
 			const hubEnv = isolatedEnv(hubHome);
 			const hubJson = async (args: string[], cwd = hubProject, env = hubEnv): Promise<unknown> => {
 				const result = await run(bin, [...args, "--json"], cwd, env);
@@ -1175,9 +1177,9 @@ describe("smoke/installed package", { concurrency: false }, () => {
 				"the installed marketplace must expose every bundled package",
 			);
 			strictEqual(
+				discovered.entries.filter((entry) => entry.source).length,
 				authored.entries.filter((entry) => entry.source).length,
-				5,
-				"catalog carries five remote packages; the bundled rows are proven by the comparison above",
+				"catalog carries every remote package the hub index lists",
 			);
 
 			const standaloneSkill = authored.entries.find((entry) => entry.kind === "skill");

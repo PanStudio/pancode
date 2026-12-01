@@ -23,7 +23,7 @@
  */
 
 import { existsSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { type AutonomyLevel, autonomyRank, DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -52,7 +52,7 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
 import type { SettingsDocumentRead } from "./settings-document.js";
-import { readSettingsDocument } from "./settings-document.js";
+import { attachSettingsIssueLocations, createYamlLineLocator, readSettingsDocument } from "./settings-document.js";
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -72,6 +72,7 @@ export interface SettingsLayerIssue {
 	path: string;
 	message: string;
 	kind?: NonNullable<SettingsIssue["kind"]>;
+	line?: number;
 }
 
 interface SettingsLayerInfo {
@@ -141,6 +142,7 @@ interface RawLayer {
 	origin: SettingsOrigin;
 	path: string;
 	blob: Record<string, unknown> | undefined;
+	text?: string;
 }
 
 function rawLayerGraphIssue(value: unknown): { path: string; message: string } | undefined {
@@ -174,7 +176,7 @@ function readRawLayer(
 	if (capturedText === undefined) read = readSettingsDocument(path);
 	else {
 		try {
-			read = { kind: "parsed", document: parseYaml(capturedText, { maxAliasCount: 100 }) };
+			read = { kind: "parsed", document: parseYaml(capturedText, { maxAliasCount: 100 }), text: capturedText };
 		} catch (error) {
 			read = { kind: "invalid", error };
 		}
@@ -190,7 +192,7 @@ function readRawLayer(
 		return { origin, path, blob: undefined };
 	}
 	const parsed = read.document;
-	if (parsed === null || parsed === undefined) return { origin, path, blob: {} };
+	if (parsed === null || parsed === undefined) return { origin, path, blob: {}, text: read.text };
 	if (!isRecord(parsed)) {
 		issues.push({ origin, path: "(root)", message: "settings file must be a mapping at the root" });
 		return { origin, path, blob: undefined };
@@ -200,7 +202,7 @@ function readRawLayer(
 		issues.push({ origin, path: graphIssue.path || "(root)", message: `${path}: ${graphIssue.message}`, kind: "syntax" });
 		return { origin, path, blob: undefined };
 	}
-	return { origin, path, blob: parsed };
+	return { origin, path, blob: parsed, text: read.text };
 }
 
 /**
@@ -279,7 +281,8 @@ function stripProjectAutonomy(
 	// A repository may ask for more confirmation than the operator's default,
 	// never less. The kept value is a starting point: the session toggle and
 	// --autonomy still belong to the operator.
-	if (isAutonomyLevel(requested) && autonomyRank(requested) <= autonomyRank(operatorLevel)) return blob;
+	if (isAutonomyLevel(requested) && safetyLooseningReason("safety.autonomy", operatorLevel, requested) === null)
+		return blob;
 	issues.push({
 		origin,
 		path: "safety.autonomy",
@@ -384,6 +387,146 @@ const AUTONOMOUS_CAP_KEYS: ReadonlySet<string> = new Set([
 	"autonomousTokens",
 ]);
 
+const PROJECT_LIMIT_RULES: ReadonlyMap<string, (typeof PROJECT_LIMIT_KEYS)[number]> = new Map(
+	PROJECT_LIMIT_KEYS.map((rule) => [`${rule.block}.limits.${rule.key}`, rule]),
+);
+
+function isTighterOrEqualLimit(
+	rule: (typeof PROJECT_LIMIT_KEYS)[number],
+	baseline: unknown,
+	candidate: unknown,
+): boolean {
+	return (
+		(candidate === null && rule.nullIsTightest === true) ||
+		(typeof candidate === "number" &&
+			Number.isFinite(candidate) &&
+			candidate > 0 &&
+			typeof baseline === "number" &&
+			((rule.zeroIsOff && baseline === 0) || candidate <= baseline))
+	);
+}
+
+function isTighterOrEqualResource(
+	key: (typeof RESOURCE_LIMIT_KEYS)[number],
+	baseline: unknown,
+	candidate: unknown,
+): boolean {
+	const operatorValue =
+		typeof baseline === "number" && Number.isSafeInteger(baseline) && baseline >= 1 && baseline <= RESOURCE_LIMIT_MAX[key]
+			? baseline
+			: null;
+	const validCandidate =
+		typeof candidate === "number" &&
+		Number.isSafeInteger(candidate) &&
+		candidate >= 1 &&
+		candidate <= RESOURCE_LIMIT_MAX[key];
+	return candidate === null
+		? operatorValue === null
+		: validCandidate && (operatorValue === null || candidate <= operatorValue);
+}
+
+function rankLoosened(
+	ranks: Readonly<Record<string, number>>,
+	baseline: unknown,
+	candidate: unknown,
+	direction: "higher" | "lower",
+): boolean {
+	const baseKey = String(baseline);
+	const nextKey = String(candidate);
+	const baseRank = Object.hasOwn(ranks, baseKey) ? ranks[baseKey] : undefined;
+	const nextRank = Object.hasOwn(ranks, nextKey) ? ranks[nextKey] : undefined;
+	if (baseRank === undefined || nextRank === undefined) return true;
+	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
+}
+
+const YOLO_CONFINEMENT_RANK: Record<string, number> = { contained: 0, unconfined: 1 };
+const UNIX_SOCKETS_RANK: Record<string, number> = { block: 0, owned: 1, allow: 2 };
+const WORKER_ISOLATION_RANK: Record<string, number> = { children: 0, process: 1 };
+
+function addedEntries(baseline: unknown, candidate: unknown): string[] {
+	if (!Array.isArray(candidate)) return [];
+	const current = new Set(Array.isArray(baseline) ? baseline.map(String) : []);
+	return candidate.map(String).filter((entry) => !current.has(entry));
+}
+
+/**
+ * Why `candidate` loosens safety relative to `baseline` for one settings leaf,
+ * or null when it is as strict or stricter (or when `path` carries no ordering
+ * rule here). Shared by project-layer stripping and `pancode config import`'s
+ * safety callout so the two cannot drift.
+ */
+export function safetyLooseningReason(path: string, baseline: unknown, candidate: unknown): string | null {
+	if (path === "safety.autonomy") {
+		if (!isAutonomyLevel(baseline)) return null;
+		return !isAutonomyLevel(candidate) || autonomyRank(candidate) > autonomyRank(baseline) ? "loosens autonomy" : null;
+	}
+	if (path === "safety.yoloConfinement") {
+		return rankLoosened(YOLO_CONFINEMENT_RANK, baseline, candidate, "higher") ? "lifts yolo containment" : null;
+	}
+	if (path === "safety.sandbox") {
+		return rankLoosened(SANDBOX_RANK, baseline, candidate, "lower") ? "loosens OS sandbox" : null;
+	}
+	if (path === "safety.judge.enabled") {
+		return baseline === true && candidate !== true ? "disables safety judge" : null;
+	}
+	if (path === "safety.snapshots") {
+		return baseline === "auto" && candidate !== "auto" ? "disables workspace snapshots" : null;
+	}
+	if (path === "safety.sandboxUnixSockets") {
+		return rankLoosened(UNIX_SOCKETS_RANK, baseline, candidate, "higher") ? "widens sandbox unix-socket access" : null;
+	}
+	if (path === "safety.workerIsolation") {
+		return rankLoosened(WORKER_ISOLATION_RANK, baseline, candidate, "lower") ? "lowers worker isolation" : null;
+	}
+	if (path === "safety.unattendedAfterMs") {
+		if (typeof baseline !== "number" || typeof candidate !== "number") return null;
+		if (candidate > 0 && (baseline === 0 || candidate < baseline)) return "shortens unattended wait";
+		return null;
+	}
+	if (path === "safety.homeReads.main" || path === "safety.homeReads.workers") {
+		return baseline === "listed" && candidate !== "listed" ? "widens home directory reads" : null;
+	}
+	if (path === "safety.homeReads.toolchains") {
+		const added = addedEntries(baseline, candidate);
+		return added.length > 0 ? `adds home-read toolchain(s): ${added.join(", ")}` : null;
+	}
+	if (path === "safety.egress.main.mode" || path === "safety.egress.workers.mode") {
+		return rankLoosened(EGRESS_RANK, baseline, candidate, "higher") ? "widens shell network egress" : null;
+	}
+	if (path === "safety.egress.main.presets" || path === "safety.egress.workers.presets") {
+		const added = addedEntries(baseline, candidate);
+		return added.length > 0 ? `adds egress preset(s): ${added.join(", ")}` : null;
+	}
+	if (path === "safety.review.enabled") {
+		return baseline === true && candidate !== true ? "disables review watchdog" : null;
+	}
+	if (path === "safety.review.cadenceToolCalls") {
+		const operatorCadence = typeof baseline === "number" ? baseline : null;
+		if (candidate === null || candidate === undefined) {
+			return operatorCadence !== null ? "loosens review watchdog cadence" : null;
+		}
+		const tighter =
+			typeof candidate === "number" && candidate > 0 && (operatorCadence === null || candidate <= operatorCadence);
+		return tighter ? null : "loosens review watchdog cadence";
+	}
+	if (path === "fleet.permissions.mode") {
+		return rankLoosened(FLEET_MODE_RANK, baseline, candidate, "higher") ? "loosens fleet permission mode" : null;
+	}
+	const limitRule = PROJECT_LIMIT_RULES.get(path);
+	if (limitRule !== undefined) {
+		if (isTighterOrEqualLimit(limitRule, baseline, candidate)) return null;
+		return limitRule.zeroIsOff && candidate === 0 ? "disables cap" : "raises cap";
+	}
+	const resourceMatch = /^safety\.resources\.(?:main|workers)\.(.+)$/u.exec(path);
+	const resourceKey =
+		resourceMatch?.[1] === undefined ? undefined : RESOURCE_LIMIT_KEYS.find((key) => key === resourceMatch[1]);
+	if (resourceKey !== undefined) {
+		if (isTighterOrEqualResource(resourceKey, baseline, candidate)) return null;
+		return candidate === null ? "removes resource ceiling" : "raises resource ceiling";
+	}
+	return null;
+}
+
 function stripProjectLimits(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
@@ -399,18 +542,11 @@ function stripProjectLimits(
 		const defaults = DEFAULT_SETTINGS[block].limits as unknown as Record<string, unknown>;
 		const limits: Record<string, unknown> = { ...section.limits };
 		let stripped = false;
-		for (const { key, zeroIsOff, nullIsTightest } of PROJECT_LIMIT_KEYS.filter((rule) => rule.block === block)) {
+		for (const { key } of PROJECT_LIMIT_KEYS.filter((rule) => rule.block === block)) {
 			if (!Object.hasOwn(limits, key)) continue;
 			const requested = limits[key];
 			const operatorValue = typeof operatorLimits[key] === "number" ? operatorLimits[key] : defaults[key];
-			const tighter =
-				(requested === null && nullIsTightest === true) ||
-				(typeof requested === "number" &&
-					Number.isFinite(requested) &&
-					requested > 0 &&
-					typeof operatorValue === "number" &&
-					((zeroIsOff && operatorValue === 0) || requested <= operatorValue));
-			if (tighter) continue;
+			if (safetyLooseningReason(`${block}.limits.${key}`, operatorValue, requested) === null) continue;
 			issues.push({
 				origin,
 				path: `${block}.limits.${key}`,
@@ -466,25 +602,7 @@ function stripProjectResources(
 		const block: Record<string, unknown> = { ...project };
 		for (const key of RESOURCE_LIMIT_KEYS) {
 			if (!Object.hasOwn(block, key)) continue;
-			const requested = block[key];
-			const operatorRaw = operator[key];
-			const operatorValue =
-				typeof operatorRaw === "number" &&
-				Number.isSafeInteger(operatorRaw) &&
-				operatorRaw >= 1 &&
-				operatorRaw <= RESOURCE_LIMIT_MAX[key]
-					? operatorRaw
-					: null;
-			const validRequested =
-				typeof requested === "number" &&
-				Number.isSafeInteger(requested) &&
-				requested >= 1 &&
-				requested <= RESOURCE_LIMIT_MAX[key];
-			const lower =
-				requested === null
-					? operatorValue === null
-					: validRequested && (operatorValue === null || requested <= operatorValue);
-			if (lower) continue;
+			if (safetyLooseningReason(`safety.resources.${scope}.${key}`, operator[key], block[key]) === null) continue;
 			issues.push({
 				origin,
 				path: `safety.resources.${scope}.${key}`,
@@ -526,15 +644,16 @@ function stripProjectReview(
 	};
 	const operatorEnabled =
 		typeof operator.enabled === "boolean" ? operator.enabled : DEFAULT_SETTINGS.safety.review.enabled;
-	if (Object.hasOwn(review, "enabled") && review.enabled !== true && operatorEnabled) {
+	if (
+		Object.hasOwn(review, "enabled") &&
+		safetyLooseningReason("safety.review.enabled", operatorEnabled, review.enabled) !== null
+	) {
 		drop("enabled", "the review watchdog is switched off only in user settings; project value ignored");
 	}
 	if (Object.hasOwn(review, "cadenceToolCalls") && review.cadenceToolCalls !== null) {
-		const requested = review.cadenceToolCalls;
-		const operatorCadence = typeof operator.cadenceToolCalls === "number" ? operator.cadenceToolCalls : null;
-		const tighter =
-			typeof requested === "number" && requested > 0 && (operatorCadence === null || requested <= operatorCadence);
-		if (!tighter)
+		if (
+			safetyLooseningReason("safety.review.cadenceToolCalls", operator.cadenceToolCalls, review.cadenceToolCalls) !== null
+		)
 			drop("cadenceToolCalls", "a project may only tighten a limit from user settings; project value ignored");
 	}
 	if (!stripped) return blob;
@@ -693,9 +812,11 @@ function projectEgressModes(
 		}
 		if (!Object.hasOwn(value, "mode")) continue;
 		const userCaller = isRecord(userEgress[key]) ? userEgress[key] : {};
-		const operator = EGRESS_RANK[String(userCaller.mode)] ?? EGRESS_RANK[DEFAULT_SETTINGS.safety.egress[key].mode] ?? 0;
-		const requested = EGRESS_RANK[String(value.mode)];
-		if (requested === undefined || requested > operator) {
+		const operatorMode =
+			typeof userCaller.mode === "string" && Object.hasOwn(EGRESS_RANK, userCaller.mode)
+				? userCaller.mode
+				: DEFAULT_SETTINGS.safety.egress[key].mode;
+		if (safetyLooseningReason(`safety.egress.${key}.mode`, operatorMode, value.mode) !== null) {
 			drop(
 				`safety.egress.${key}.mode`,
 				"a project may only lower a shell network mode from user settings; project value ignored",
@@ -775,8 +896,12 @@ function projectHomeReads(raw: unknown, drop: (path: string, message: string) =>
 		return undefined;
 	}
 	const kept: Record<string, unknown> = { ...raw };
-	for (const caller of ["main", "workers"]) {
-		if (!Object.hasOwn(kept, caller) || kept[caller] === "listed") continue;
+	for (const caller of ["main", "workers"] as const) {
+		if (
+			!Object.hasOwn(kept, caller) ||
+			safetyLooseningReason(`safety.homeReads.${caller}`, "listed", kept[caller]) === null
+		)
+			continue;
 		drop(`safety.homeReads.${caller}`, "a project may only set listed home reads; project value ignored");
 		delete kept[caller];
 	}
@@ -814,9 +939,11 @@ function stripProjectWidening(
 		const safety: Record<string, unknown> = { ...blob.safety };
 		let changed = false;
 		if (Object.hasOwn(safety, "sandbox")) {
-			const operator = SANDBOX_RANK[String(userSafety.sandbox)] ?? SANDBOX_RANK[DEFAULT_SETTINGS.safety.sandbox] ?? 1;
-			const requested = SANDBOX_RANK[String(safety.sandbox)];
-			if (requested === undefined || requested < operator) {
+			const operatorSandbox =
+				typeof userSafety.sandbox === "string" && Object.hasOwn(SANDBOX_RANK, userSafety.sandbox)
+					? userSafety.sandbox
+					: DEFAULT_SETTINGS.safety.sandbox;
+			if (safetyLooseningReason("safety.sandbox", operatorSandbox, safety.sandbox) !== null) {
 				drop("safety.sandbox", "a project may only tighten the sandbox from user settings; project value ignored");
 				delete safety.sandbox;
 				changed = true;
@@ -830,7 +957,10 @@ function stripProjectWidening(
 				changed = true;
 			}
 		}
-		if (Object.hasOwn(safety, "snapshots") && safety.snapshots !== "auto") {
+		if (
+			Object.hasOwn(safety, "snapshots") &&
+			safetyLooseningReason("safety.snapshots", "auto", safety.snapshots) !== null
+		) {
 			drop("safety.snapshots", "snapshots are turned off only in user settings; project value ignored");
 			delete safety.snapshots;
 			changed = true;
@@ -847,10 +977,11 @@ function stripProjectWidening(
 		if (isRecord(fleet.permissions) && Object.hasOwn(fleet.permissions, "mode")) {
 			const userFleet = isRecord(userBlob?.fleet) ? userBlob.fleet : {};
 			const userPermissions = isRecord(userFleet.permissions) ? userFleet.permissions : {};
-			const operator =
-				FLEET_MODE_RANK[String(userPermissions.mode)] ?? FLEET_MODE_RANK[DEFAULT_SETTINGS.fleet.permissions.mode] ?? 2;
-			const requested = FLEET_MODE_RANK[String(fleet.permissions.mode)];
-			if (requested === undefined || requested > operator) {
+			const operatorMode =
+				typeof userPermissions.mode === "string" && Object.hasOwn(FLEET_MODE_RANK, userPermissions.mode)
+					? userPermissions.mode
+					: DEFAULT_SETTINGS.fleet.permissions.mode;
+			if (safetyLooseningReason("fleet.permissions.mode", operatorMode, fleet.permissions.mode) !== null) {
 				drop(
 					"fleet.permissions.mode",
 					"a project may only tighten the fleet permission mode from user settings; project value ignored",
@@ -1084,6 +1215,11 @@ const NO_PROJECT_LAYERS: PreparedLayers = {
 	local: { origin: "project.local", path: "", blob: undefined },
 };
 
+/** The tracked project `.pancode/settings.yaml` the layered settings loader reads for `cwd`. */
+export function projectSettingsPath(cwd: string): string {
+	return join(pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml"), ".pancode", "settings.yaml");
+}
+
 function prepareProjectLayers(
 	cwd: string | null,
 	issues: SettingsLayerIssue[],
@@ -1091,9 +1227,8 @@ function prepareProjectLayers(
 ): PreparedLayers {
 	if (cwd === null) return NO_PROJECT_LAYERS;
 	const operatorLevel = userAutonomy(userBlob);
-	const root = pancodeProjectRoot(cwd, "settings.yaml", "settings.local.yaml");
-	const projectFile = join(root, ".pancode", "settings.yaml");
-	const localFile = join(root, ".pancode", "settings.local.yaml");
+	const projectFile = projectSettingsPath(cwd);
+	const localFile = join(dirname(projectFile), "settings.local.yaml");
 	const snapshot = captureProjectSurface(cwd, "settings");
 	const readProjectLayer = (
 		origin: SettingsOrigin,
@@ -1280,9 +1415,29 @@ function validateLayerStack(
 		downgraded = removed.paths;
 		issues.push(...removed.issues);
 	} else markUserConnections(validation.settings.connections);
+	const layersByOrigin = new Map<SettingsOrigin, RawLayer>([
+		["user", user],
+		["project", prepared.project],
+		["project.local", prepared.local],
+	]);
+	const locators = new Map<SettingsOrigin, ((path: string) => number | undefined) | null>();
+	const lineFor = (origin: SettingsOrigin, path: string): number | undefined => {
+		if (!locators.has(origin)) {
+			const text = layersByOrigin.get(origin)?.text;
+			locators.set(origin, text === undefined ? null : createYamlLineLocator(text));
+		}
+		return locators.get(origin)?.(path);
+	};
 	for (const issue of validation.issues) {
 		if (downgraded.has(issue.path)) continue;
-		issues.push({ origin: settingsSourceFor(sources, issue.path), path: issue.path, message: issue.message });
+		const origin = settingsSourceFor(sources, issue.path);
+		const line = (issue.kind ?? "schema") === "schema" ? lineFor(origin, issue.path) : undefined;
+		issues.push({
+			origin,
+			path: issue.path,
+			message: issue.message,
+			...(line !== undefined ? { line } : {}),
+		});
 	}
 	// AUD-2 finding 4: keep rejected input in diagnostics before attributing its fallback.
 	for (const path of Object.keys(sources)) {
@@ -1319,7 +1474,7 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 	const { settings, sources } = validateLayerStack(user, prepared, issues);
 	reportSettingsWarnings(settings);
 
-	const strictUserIssues =
+	const rawStrictUserIssues =
 		user.blob === undefined
 			? []
 			: validateSettings(user.blob).issues.map((issue) => ({
@@ -1327,6 +1482,10 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 					message: issue.message,
 					...(issue.kind ? { kind: issue.kind } : {}),
 				}));
+	const strictUserIssues =
+		user.text !== undefined && rawStrictUserIssues.length > 0
+			? attachSettingsIssueLocations(rawStrictUserIssues, userFile, user.text)
+			: rawStrictUserIssues;
 	return {
 		settings,
 		sources,
@@ -1356,13 +1515,15 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
  */
 export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSettingsOptions = {}): LayeredSettings {
 	const layered = readLayeredSettings(cwd, options) as InternalLayeredSettings;
+	const userFile = layered.layers.find((layer) => layer.origin === "user")?.path;
 	const reportedUserIssues = layered.issues
 		.filter((issue) => issue.origin === "user")
 		.map(
-			({ path, message, kind }): SettingsIssue => ({
+			({ path, message, kind, line }): SettingsIssue => ({
 				path,
 				message,
 				...(kind ? { kind } : {}),
+				...(userFile !== undefined && line !== undefined ? { file: userFile, line } : {}),
 			}),
 		);
 	const same = (a: SettingsIssue, b: SettingsIssue) => a.path === b.path && a.message === b.message && a.kind === b.kind;

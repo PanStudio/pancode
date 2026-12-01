@@ -156,28 +156,14 @@ export interface HeadlessMainAgentResult {
 	narration: string;
 	/** The final user turn's settled assistant messages and citation checks, from which `text` is read (CLI-P43). */
 	answerEntries: TurnAnswerEntry[];
-	/** The terminating tool was `finish`, which closes the turn's replies instead of replacing them. */
-	terminatedByFinish: boolean;
 	error: string | null;
 	/**
 	 * True when the most recent tool result ended the turn via
-	 * `ToolResult.terminate` (artifact plan/review/report) with no error. These
-	 * tools are the whole turn by design: the agent loop skips the follow-up
-	 * call that would otherwise produce assistant text, so an empty `text`
-	 * here is the turn completing exactly as intended, not a missing
-	 * response.
+	 * `ToolResult.terminate` (`finish` or an unanswered `ask_user`) with no error.
 	 */
 	sawTerminatingToolResult: boolean;
 	/** The completion the agent declared through `finish` (fleet design 4.3), from the tool's settled result. */
 	completion: CompletionDeclaration | null;
-	/**
-	 * What that terminating tool returned ("wrote plan artifact (572B) to
-	 * PLAN.md"). The turn ends there by design, so this text is the whole
-	 * answer: without it a text-mode run wrote the artifact, said nothing, and
-	 * exited 0, and a run that had chattered before calling the tool printed
-	 * that mid-workflow line as if it were the reply.
-	 */
-	terminatingToolText: string;
 	/**
 	 * The interrupt reason from a cancelled turn (`notice` event keyed
 	 * "turn.interrupted"). An interrupted turn always reports a nonzero exit
@@ -193,8 +179,6 @@ export interface HeadlessMainAgentResult {
 	operatorMemory: { refused: boolean; text: string } | null;
 	/** Why the last run ended without an answer, when it did. */
 	noAnswer: string | null;
-	/** The last run did real tool work and wrote no closing message, which is not a provider that went silent. */
-	endedQuietly: boolean;
 	/** The answer stands, but the calls it ended on were only written out and never ran. */
 	callsNotRun: string | null;
 	/**
@@ -254,7 +238,7 @@ export interface HeadlessMainAgentRunStats {
 	permissionRequestedByTool: Map<string, number>;
 	/** The asks the safety judge allowed, each reason code naming its rule, up to `BLOCKED_ATTEMPTS_LIMIT`. */
 	judgeAllowedAttempts: SafetyBlockedAttempt[];
-	/** Paths a terminating result wrote: the turn's answer as a file, not a workspace change. */
+	/** Paths an `artifact` (or terminating result) wrote: a report/plan/review file, not a workspace change. */
 	reportPaths: Set<string>;
 	/** Dispatched runs whose task worktree merged into this workspace. */
 	mergedTaskWorktrees: number;

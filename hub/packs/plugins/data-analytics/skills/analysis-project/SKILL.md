@@ -64,10 +64,11 @@ exact diff. Describe safety rules (such as read-only `data/`) and leave them to 
 
 ## 6. Next steps
 
-Point to `PANCODE.md`: raw data in `data/`, outputs in `out/`, Python via `uv run python ...`, first look with
-PanCode's built-in `data` tool (`op="inspect"` for schema or `.xlsx` sheets; `op="stats"` for column profiles, exact
-`where` counts and reconciled `group_by` totals when `complete: true`; `op="select"` with `where` only for sample rows)
-before using pandas, Plotly and Streamlit, and confirm grain with `grain-check` before aggregating.
+Point to `PANCODE.md`: raw data in `data/`, outputs in `out/`, Python via `uv run python ...`, first look via
+`gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select", path: "<file>", ...})` (`op: "inspect"`
+for schema or `.xlsx` sheets; `op: "stats"` for column profiles, exact `where` counts and reconciled `group_by` totals
+when `complete: true`; `op: "select"` with `where` only for sample rows) before using pandas, Plotly and Streamlit, and
+confirm grain with `grain-check` before aggregating.
 
 ## 7. Structure the analysis notebook
 

@@ -12,12 +12,13 @@
  * tarball, so what passes here is what gets published.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { checkPackedInstall } from "./check-packed-install.mjs";
-import { runTests } from "./ci-tests.mjs";
+import { runTests, selectTestFiles } from "./ci-tests.mjs";
 import { ensureSearchTools, withSearchTools } from "./ci-tools.mjs";
 import { pinGateEnv } from "./gate-env.mjs";
 import { pnpmArgv } from "./pnpm.mjs";
@@ -43,8 +44,11 @@ async function check() {
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
-async function test(directory) {
-	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
+async function test(directory, { tier, shard, packedInstall } = {}) {
+	const manifestPath = existsSync(join(directory, "release.json"))
+		? join(directory, "release.json")
+		: join(directory, "npm-package.json");
+	const release = JSON.parse(readFileSync(manifestPath, "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
 	execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", root, "package/dist"]);
@@ -53,18 +57,23 @@ async function test(directory) {
 	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
 	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
 	process.env.PATH = withSearchTools(process.env, tools).PATH;
-	const tiers = ["core", "gui", "package"];
+	const tiers = tier ? [tier] : ["core", "gui", "package"];
+	const runPackedInstall = tier ? packedInstall === true : true;
 	const skipped = {};
-	const outcomes = await Promise.allSettled(tiers.map((tier) => runTests(tier, { skipped })));
+	const outcomes = await Promise.allSettled(
+		tiers.map((entry) => runTests(entry, { skipped, ...(shard ? { shard } : {}) })),
+	);
 	for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
 	const counts = Object.fromEntries(outcomes.map((outcome, index) => [tiers[index], outcome.value]));
-	// The tarball installed alone into a fresh prefix, as an npm user gets it.
-	const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
-	try {
-		const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
-		for (const line of report.lines) console.log(`check-packed-install: ${line}`);
-	} finally {
-		rmSync(scratch, { recursive: true, force: true });
+	if (runPackedInstall) {
+		// The tarball installed alone into a fresh prefix, as an npm user gets it.
+		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
+		try {
+			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
+			for (const line of report.lines) console.log(`check-packed-install: ${line}`);
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
 	}
 	// Skips are how an environment difference hides: compare this line between a local run and its CI job.
 	console.log(
@@ -99,12 +108,39 @@ async function all() {
 // Checks, tests and the install smoke all run under one zone and locale, here and in CI.
 pinGateEnv();
 try {
-	const [mode, directory] = process.argv.slice(2);
+	const { values, positionals } = parseArgs({
+		args: process.argv.slice(2),
+		allowPositionals: true,
+		options: {
+			tier: { type: "string" },
+			shard: { type: "string" },
+			"packed-install": { type: "boolean", default: false },
+		},
+	});
+	const [mode, directory] = positionals;
+	if (values.shard !== undefined) {
+		if (values.shard.length === 0 || values.shard.startsWith("-"))
+			throw new Error("--shard requires a value (e.g. --shard 1/2)");
+		if (!values.tier) throw new Error("--shard requires --tier <tier>");
+	}
 	if (mode === undefined) await all();
 	else if (mode === "check") await check();
-	else if (mode === "test" && directory) await test(resolve(directory));
-	else throw new Error("usage: ci.mjs [check | test <release dir>]");
+	else if (mode === "list") {
+		const tiers = values.tier ? [values.tier] : ["core", "gui", "package"];
+		for (const tier of tiers) {
+			for (const file of selectTestFiles(tier, values.shard)) console.log(`${tier}:${file}`);
+		}
+	} else if (mode === "test" && directory)
+		await test(resolve(directory), {
+			tier: values.tier,
+			shard: values.shard,
+			packedInstall: values["packed-install"],
+		});
+	else
+		throw new Error(
+			"usage: ci.mjs [check | list [--tier <t>] [--shard i/n] | test <dir> [--tier <t>] [--shard i/n] [--packed-install]]",
+		);
 } catch (error) {
-	console.error(`ci: ${error.message}`);
+	console.error(`ci: ${error.message.split("\n")[0]}`);
 	process.exitCode = 1;
 }

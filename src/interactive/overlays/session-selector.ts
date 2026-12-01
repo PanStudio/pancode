@@ -133,16 +133,6 @@ class SessionSelectList extends SelectList {
 	}
 }
 
-/**
- * Format an ISO-8601 instant as a human-relative string ("3 minutes ago",
- * "yesterday", "2026-04-12"). Mirrors common coding-tool resume pickers so
- * users do not have to read raw timestamps. The absent case is the picker's
- * own: a session row can carry no activity instant at all.
- */
-function formatRelativeTime(iso: string | null | undefined, now: number = Date.now()): string {
-	return iso ? relative(iso, now) : GLYPH.none;
-}
-
 /** The session's connection and model the way the composer names them: `mock · mock/judge-model`. */
 function shortConnection(meta: SessionMeta): string {
 	const connection = sanitizeCallTargetText(meta.connection ?? "");
@@ -227,7 +217,7 @@ function unreadableSessionItem(session: UnreadableSession, now: number): Session
 			{ label: "path", value: path || "unknown", fit: "clip" },
 			{ label: "reason", value: reason, fit: "clip" },
 		],
-		when: formatRelativeTime(session.lastActivityAt, now),
+		when: relative(session.lastActivityAt, now, { fallback: GLYPH.none }),
 	};
 }
 
@@ -248,7 +238,7 @@ function buildSessionItems(entries: ReadonlyArray<PickerSessionEntry>, now: numb
 			description: join(metaStrip(meta, "glyph")),
 			status: join(metaStrip(meta, "words")),
 			facts: sessionFacts(meta),
-			when: formatRelativeTime(meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt, now),
+			when: relative(meta.lastActivityAt ?? meta.endedAt ?? meta.createdAt, now, { fallback: GLYPH.none }),
 		};
 	});
 }

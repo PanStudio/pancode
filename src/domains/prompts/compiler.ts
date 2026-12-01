@@ -759,10 +759,10 @@ class FragmentPicker {
 
 /** How every capability is called; stated once, ahead of the entries it governs. */
 const HARNESS_ROUTING_ROW =
-	'Questions about PanCode itself: gateway(op="call", capability="pancode_docs", args={query:"<the question>"}) first, live values from gateway(op="call", capability="context", args={scope:"settings"}), changes through configure_pancode; those results and pancode_hub kind=playbook or kind=agent carry the procedure under Guidance. Never for a question about the workspace.';
+	'Questions about PanCode itself: gateway(op="call", capability="pancode_docs", args={query:"<the question>"}) first, live values from context(scope="settings"), changes through configure_pancode; those results and pancode_hub kind=playbook or kind=agent carry the procedure under Guidance. Never for a question about the workspace.';
 
 const SETTINGS_ROUTING_ROW =
-	'Questions about PanCode\'s own settings, connections, profiles or limits: gateway(op="call", capability="context", args={scope:"settings"}) for live values; the result carries the procedure under Guidance.';
+	'Questions about PanCode\'s own settings, connections, profiles or limits: context(scope="settings") for live values; the result carries the procedure under Guidance.';
 
 const GATEWAY_CALLING_RULE =
 	'Call a (gateway) entry with gateway(op="call", capability="<name>", args={...}); naming it does not attach it. With no arguments shown, gateway(op="describe", capability="<name>") first; never guess argument names. Not listed: gateway(op="find", query="<two to four words>"). Discovery grants no authority.';
@@ -775,11 +775,12 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  * Headless yolo has its own row because it also carries the bash wait that replaces a job.
  */
 export const PROMPT_BUDGET_CHARS = {
-	attended: 26_000,
+	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1).
+	attended: 26_142,
 	acp: 25_000,
-	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9) and the egress
-	// proxy with servers unreachable from outside (sandbox D2).
-	headless: 19_284,
+	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
+	// proxy with servers unreachable from outside (sandbox D2), and the unified turn-ending rule (item 1).
+	headless: 19_423,
 	headlessYolo: 21_000,
 	worker: 11_500,
 } as const;
@@ -885,7 +886,7 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		hasGateway
 			? "When asked what tools you have, copy the Direct tools line verbatim and add that gateway reaches the rest on demand; call nothing."
 			: "When asked what tools you have, copy the Direct tools line verbatim and call nothing.",
-		"Use attached schemas exactly. A greeting or an answer from supplied context calls no tool, not even finish.",
+		"Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish in the same response (declined: not_done; partly_done lists what is left in remaining); a text-only reply skips finish.",
 		...(map.length > 0
 			? [
 					"",
@@ -1334,7 +1335,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	const skills = sessionCanUseSkills(session) && !v2 ? picker.pick("operating.discovered-skills") : undefined;
 	const resolvedSkillActivation =
 		isAutonomyLevel(autonomyLevel) && modelMayActivateSkills()
-			? 'Load a matching ready skill through gateway(op="call", capability="context", args={scope:"skills",name:"<name>"}); honor its workflow and tool restrictions. Load the next skill only when its step is reached.'
+			? 'Load a matching ready skill through context(scope="skills", name="<name>"); honor its workflow and tool restrictions. Load the next skill only when its step is reached.'
 			: "Suggest matching skills as /skill <name> (in order when several compose), then continue without them; only the operator activates skills.";
 
 	// A model with vendor-published working notes gets them in the runtime

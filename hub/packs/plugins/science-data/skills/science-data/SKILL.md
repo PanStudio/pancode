@@ -1,6 +1,6 @@
 ---
 name: science-data
-description: "Finds and explores scientific data: where is the data, which dataset a store tag holds or a data catalog lists, and how to keep results with provenance. Reads HDF5, NetCDF, Parquet and CSV read-only with PanCode's data tool for structure, slices and summary statistics, and a read-only h5py, netCDF4, pyarrow or pandas script only for what it cannot do. Not for converting data files."
+description: "Finds and explores scientific data: where is the data, which dataset a store tag holds or a data catalog lists, and how to keep results with provenance. Reads HDF5, NetCDF, Parquet and CSV read-only via PanCode's gateway data capability for structure, slices and summary statistics, and a read-only h5py, netCDF4, pyarrow or pandas script only for what it cannot do. Not for converting data files."
 triggers:
   - what variables are in the simulation output
   - where is the data
@@ -18,7 +18,7 @@ Answer questions about a data file without changing it, and use the lightest
 tool that can answer. The second step costs more: a Python environment and a
 recorded script run. Never write to a data file to answer a
 question about it. Pass absolute file paths. Inside PanCode, the `store`
-capability and the `data` tool come first: they are the same libraries as the
+and `data` gateway capabilities come first: they are the same libraries as the
 `store` and `scidata` servers, and `store` carries this session's roots.
 
 ## Where data lives: the store
@@ -75,9 +75,9 @@ to create (the science-data README has a valid example): say so and stop.
 In a fleet worker the `catalog` server reaches a remote portal only after the
 operator runs `pancode mcp trust catalog --network`.
 
-## 1. The `data` tool first
+## 1. The `data` capability via `gateway` first
 
-`gateway(op="call", capability="data", args={...})` is built in, read-only,
+`gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select", path: "<file>", ...})` is built in, read-only,
 bounded, and needs no Python and no approval. It covers:
 
 - `op="inspect"` on HDF5, NetCDF (classic and NetCDF-4), Parquet, CSV/TSV,
@@ -108,7 +108,7 @@ and run it with `run_script`, declaring the file in `inputs` (a store blob as
 
 ## Other harnesses
 
-Outside PanCode there is no `data` tool or `store` capability. Read the file
+Outside PanCode there is no `data` or `store` capability. Read the file
 with a short read-only script as in step 2, run in the host's own shell, and
 ask the operator for dataset paths instead of taking them from a store tag.
 

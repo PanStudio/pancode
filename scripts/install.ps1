@@ -276,8 +276,9 @@ function Install-Pancode {
 					try { $activeVersion = [string](Get-Content -LiteralPath (Join-Path $previous "lib\node_modules\pancode\package.json") -Raw | ConvertFrom-Json).version } catch { $activeVersion = $null }
 					if ($activeVersion) {
 						# The active install's own Node and npm's SemVer decide: "older", or "prerelease" when a
-						# stable release is older than an active pre-release.
-						$downgrade = & (Join-Path $previous "node.exe") -e 'const s=require(process.argv[1]),r=process.argv[2],a=process.argv[3];process.stdout.write(s.valid(a)&&s.lt(r,a)?(s.prerelease(a)&&!s.prerelease(r)?"prerelease":"older"):"")' (Join-Path $previous "node_modules\npm\node_modules\semver") $resolved $activeVersion
+						# stable release is older than an active pre-release. Single-quoted JS literals avoid
+						# Windows PowerShell 5.1 stripping embedded double quotes on native-command argv.
+						$downgrade = & (Join-Path $previous "node.exe") -e "const s=require(process.argv[1]),r=process.argv[2],a=process.argv[3];process.stdout.write(s.valid(a)&&s.lt(r,a)?(s.prerelease(a)&&!s.prerelease(r)?'prerelease':'older'):'')" (Join-Path $previous "node_modules\npm\node_modules\semver") $resolved $activeVersion
 						if ($LASTEXITCODE -ne 0) { $downgrade = "" }
 						# Only an explicit request (`pancode upgrade --channel latest` passes -LeavePrerelease)
 						# moves down; a recorded channel never does.

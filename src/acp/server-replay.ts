@@ -5,8 +5,10 @@
  * and the session result metadata a restore returns.
  */
 
+import { Value } from "typebox/value";
 import { outputLimitCutOffToolCallIds } from "../core/assistant-output.js";
 import { formatCount } from "../core/format-time.js";
+import { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { isRecord } from "../core/type-guards.js";
 import type { BashExecutionEntry, MessageEntry, SessionEntry } from "../domains/session/entries.js";
 import { IN_RUN_CONTINUATION_ENTRY } from "../domains/session/entries.js";
@@ -29,6 +31,7 @@ import { ACP_MAX_SHELL_COMMAND_BYTES, shellOutputTail } from "./server-session-i
 import type { AcpServerSession, ActivePrompt } from "./server-tool-updates.js";
 import {
 	ACP_MAX_TOOL_TITLE_BYTES,
+	acpTurnEnding,
 	createActivePromptState,
 	endToolCallId,
 	mapAcpStopReason,
@@ -92,6 +95,7 @@ interface AcpReplayTurn {
 	/** Every operator turn the turn ran under, which the telemetry read model sums its usage over. */
 	turnIds?: string[];
 	stopReason?: string;
+	noAnswer?: TurnNoAnswerCause;
 	/** The newest recorded assistant model and the route the ledger had when it ran. */
 	model?: string;
 	connection?: string;
@@ -278,6 +282,7 @@ export function prepareAcpReplay(
 					if (stamp !== undefined) current.finishedAt = stamp;
 					if (typeof outcome.stopReason === "string") current.stopReason = mapAcpStopReason(outcome.stopReason);
 					if (payloadRecord(outcome.operator)?.canceled === true) current.stopReason = "cancelled";
+					if (Value.Check(TurnNoAnswerCause, outcome.noAnswer)) current.noAnswer = outcome.noAnswer;
 				}
 				continue;
 			}
@@ -304,6 +309,7 @@ export function prepareAcpReplay(
 					current.userTurnId = entry.turnId;
 					current.turnIds?.push(entry.turnId);
 					current.stopReason = "error";
+					delete current.noAnswer;
 					if (stamp !== undefined) current.finishedAt = stamp;
 				}
 				continue;
@@ -315,6 +321,7 @@ export function prepareAcpReplay(
 				current.userTurnId = entry.turnId;
 				current.turnIds?.push(entry.turnId);
 				current.stopReason = "error";
+				delete current.noAnswer;
 				if (stamp !== undefined) current.finishedAt = stamp;
 				replayMessageChunks(current.frames, "user_message_chunk", replayTextBlocks(entry).text);
 				continue;
@@ -418,21 +425,23 @@ export function prepareAcpReplay(
 	if (current !== null) closeUnrecordedReplayCalls(ids, current.frames);
 
 	const params = turns.flatMap((turn, index) => {
-		const route = {
+		const resolved = acpTurnEnding({
+			...(turn.stopReason !== undefined ? { stopReason: turn.stopReason } : {}),
 			...(turn.model !== undefined ? { model: turn.model } : {}),
 			...(turn.connection !== undefined ? { connection: turn.connection } : {}),
-		};
+			...(turn.noAnswer !== undefined ? { noAnswer: turn.noAnswer } : {}),
+		});
 		return turn.frames.map((frame) => ({
 			sessionId,
 			update: frame.update,
 			_meta: {
 				[ACP_REPLAY_META_KEY]: {
 					turn: index + 1,
-					...(turn.stopReason !== undefined ? { stopReason: turn.stopReason } : {}),
+					...(resolved.stopReason !== undefined ? { stopReason: resolved.stopReason } : {}),
 					...(turn.startedAt !== undefined ? { startedAt: turn.startedAt } : {}),
 					...(turn.startedAt !== undefined && turn.finishedAt !== undefined ? { finishedAt: turn.finishedAt } : {}),
 				},
-				...(turn.model !== undefined || turn.connection !== undefined ? { [ACP_TURN_META_KEY]: route } : {}),
+				...(resolved.turnMeta !== undefined ? { [ACP_TURN_META_KEY]: resolved.turnMeta } : {}),
 				...frame.meta,
 			},
 		}));

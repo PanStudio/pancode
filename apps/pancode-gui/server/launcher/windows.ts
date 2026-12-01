@@ -27,6 +27,8 @@ export type RunWindowsPowerShell = typeof runWindowsPowerShell;
 
 const foldersScript =
 	"$ErrorActionPreference='Stop'; [Environment]::GetFolderPath('Programs'); [Environment]::GetFolderPath('Startup'); [Environment]::GetFolderPath('LocalApplicationData'); Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'";
+const readShortcutScript =
+	"$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; $a=$s.CreateShortcut($env:PANCODE_WIN_SHORTCUT_PATH); [Console]::Write((ConvertTo-Json -Compress @{ target=[string]$a.TargetPath; args=[string]$a.Arguments }))";
 const menuShortcutLines = [
 	"$ErrorActionPreference='Stop'",
 	"$s=New-Object -ComObject WScript.Shell",
@@ -211,10 +213,12 @@ function isOwnedList(value: unknown): value is Owned[] {
 	);
 }
 
-async function readManifest(directory: string): Promise<Manifest | null> {
+type ManifestRead = { kind: "absent" } | { kind: "valid"; manifest: Manifest } | { kind: "invalid"; file: string };
+
+async function readManifestState(directory: string): Promise<ManifestRead> {
 	const file = join(directory, manifestName);
 	const text = await bytes(file);
-	if (text === null) return null;
+	if (text === null) return { kind: "absent" };
 	try {
 		const value = JSON.parse(text.toString("utf8")) as Record<string, unknown>;
 		if (
@@ -227,7 +231,7 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 			typeof value.appDirectory === "string" &&
 			isOwnedList(value.files)
 		) {
-			if (value.mode === "win32") return value as unknown as NativeManifest;
+			if (value.mode === "win32") return { kind: "valid", manifest: value as unknown as NativeManifest };
 			if (
 				value.mode === "wsl" &&
 				typeof value.distro === "string" &&
@@ -236,14 +240,25 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 				Array.isArray(value.folders) &&
 				value.folders.length >= 3
 			)
-				return value as unknown as WslManifest;
+				return { kind: "valid", manifest: value as unknown as WslManifest };
 		}
 	} catch {
 		/* A malformed record never grants ownership. */
 	}
-	throw new Error(
-		`Windows launcher record at ${file} is invalid; no Windows files were changed. Delete ${file} or run pancode gui background install.`,
+	return { kind: "invalid", file };
+}
+
+function invalidManifestError(file: string): Error {
+	return new Error(
+		`Windows launcher record at ${file} is invalid; no Windows files were changed. Run pancode gui background install to repair it.`,
 	);
+}
+
+async function readManifest(directory: string): Promise<Manifest | null> {
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return null;
+	if (state.kind === "valid") return state.manifest;
+	throw invalidManifestError(state.file);
 }
 
 async function inspect(files: Owned[]) {
@@ -277,11 +292,16 @@ function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Man
 	return { programs, local };
 }
 
-async function requireUnchangedManifest(directory: string): Promise<Manifest | null> {
-	const existing = await readManifest(directory);
-	if (existing && (await inspect(existing.files)).changed)
+type InstallManifest = { manifest: Manifest; repairing: false } | { manifest: null; repairing: boolean };
+
+/** An invalid record is repaired in place by gui background install instead of trapping upgrades in a refusal loop. */
+async function loadInstallManifest(directory: string): Promise<InstallManifest> {
+	const state = await readManifestState(directory);
+	if (state.kind === "invalid") return { manifest: null, repairing: true };
+	if (state.kind === "absent") return { manifest: null, repairing: false };
+	if ((await inspect(state.manifest.files)).changed)
 		throw new Error("Windows launcher files were changed; they will not be replaced. Remove them or restore them first.");
-	return existing;
+	return { manifest: state.manifest, repairing: false };
 }
 
 async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
@@ -311,16 +331,63 @@ async function recordOwnedFiles(paths: readonly string[], existing: Manifest | n
 	return files;
 }
 
+function nativeBackgroundOpenTail(directory: string): string {
+	return ` ${["background", "open", "--directory", directory].map(windowsArgument).join(" ")}`;
+}
+
+function nativeWindowsHostTarget(env: NodeJS.ProcessEnv): string {
+	return win32.join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "conhost.exe");
+}
+
+type RepairShortcutMatcher = (actual: { target: string; args: string }) => boolean;
+
+async function assertRepairableShortcut(
+	localPath: string,
+	windowsPath: string,
+	matches: RepairShortcutMatcher,
+	runPs: RunWindowsPowerShell,
+): Promise<void> {
+	if ((await bytes(localPath)) === null) return;
+	let actual: { target: string; args: string } | null = null;
+	try {
+		const parsed = JSON.parse((await runPs(readShortcutScript, { PANCODE_WIN_SHORTCUT_PATH: windowsPath })).trim()) as {
+			target?: unknown;
+			args?: unknown;
+		};
+		if (typeof parsed.target === "string" && typeof parsed.args === "string")
+			actual = { target: parsed.target, args: parsed.args };
+	} catch {
+		// Unreadable shortcut or non-JSON reply never proves PanCode ownership.
+	}
+	if (actual === null || !matches(actual))
+		throw new Error(
+			`Cannot repair the invalid Windows launcher record because ${localPath} does not point to PanCode's launcher; it was left alone.`,
+		);
+}
+
 /** Checked before native Windows background install mutates the service or task. */
 export async function assertWindowsLauncherInstallable(
 	directory: string,
 	folders?: WindowsFolders,
 	env: NodeJS.ProcessEnv = process.env,
+	runPs: RunWindowsPowerShell = runWindowsPowerShell,
 ) {
-	const existing = await requireUnchangedManifest(directory);
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	if (existing) return;
 	const { programs } = nativeWindowsFolders(folders, null, env);
-	if ((await bytes(join(programs, menuName))) !== null)
+	const menu = join(programs, menuName);
+	if (repairing) {
+		const target = nativeWindowsHostTarget(env).toLowerCase();
+		const tail = nativeBackgroundOpenTail(directory);
+		await assertRepairableShortcut(
+			menu,
+			menu,
+			(actual) => actual.target.toLowerCase() === target && actual.args.endsWith(tail),
+			runPs,
+		);
+		return;
+	}
+	if ((await bytes(menu)) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
 }
 
@@ -331,21 +398,31 @@ async function installNativeWindowsLauncher(
 	runPs: RunWindowsPowerShell,
 	env: NodeJS.ProcessEnv,
 ) {
-	const existing = await requireUnchangedManifest(directory);
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const { programs, local } = nativeWindowsFolders(folders, existing, env);
 	const menu = join(programs, menuName);
 	await makeDirectory(dirname(menu));
-	if (!existing && (await bytes(menu)) !== null)
+	if (!existing && !repairing && (await bytes(menu)) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
+	const target = nativeWindowsHostTarget(env);
+	const launcher = await resolveStableLauncher(launch.entry);
+	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
+	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
+	if (repairing) {
+		const expectedTarget = target.toLowerCase();
+		const tail = nativeBackgroundOpenTail(directory);
+		await assertRepairableShortcut(
+			menu,
+			menu,
+			(actual) => actual.target.toLowerCase() === expectedTarget && actual.args.endsWith(tail),
+			runPs,
+		);
+	}
 	const appDirectory =
 		existing?.mode === "win32" && !folders?.[2]
 			? existing.appDirectory
 			: join(local, "pancode", "gui", sha256Hex(directory).slice(0, 16));
 	const { icon } = await writeWindowsIcon(appDirectory, launch.icon);
-	const launcher = await resolveStableLauncher(launch.entry);
-	const target = win32.join(env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows", "System32", "conhost.exe");
-	const menuArgs = nativeWindowsLaunchArguments(launch, directory, launcher);
-	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	await runPs(nativeShortcutScript, {
 		PANCODE_WIN_MENU_PATH: menu,
 		PANCODE_WIN_TARGET: target,
@@ -383,7 +460,7 @@ export async function installWindowsLauncher(
 	const launcher = await resolveStableLauncher(launch.entry);
 	const rawMenuArgs = wslLaunchArguments(distro, user, launch, directory, "open", launcher),
 		rawStartupArgs = wslLaunchArguments(distro, user, launch, directory, "start", launcher);
-	const existing = await requireUnchangedManifest(directory);
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const [programs, startup, local, pinFolder] =
 		folders ??
 		(existing?.mode === "wsl" ? existing.folders : undefined) ??
@@ -403,12 +480,21 @@ export async function installWindowsLauncher(
 		boot = join(windowsToWsl(startup), startupName);
 	await makeDirectory(dirname(menu));
 	await makeDirectory(dirname(boot));
-	if (!existing)
+	if (!existing && !repairing)
 		for (const path of [menu, boot])
 			if ((await bytes(path)) !== null)
 				throw new Error(
 					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
 				);
+	if (repairing) {
+		const psTarget = target.toLowerCase();
+		const matchesPsShortcut =
+			(psArgs: string): RepairShortcutMatcher =>
+			(actual) =>
+				actual.target.toLowerCase() === psTarget && actual.args === psArgs;
+		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesPsShortcut(menuArgs), runPs);
+		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesPsShortcut(startupArgs), runPs);
+	}
 	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
 	const openScript = join(dirname(icon), "open.ps1"),
 		startScript = join(dirname(icon), "start.ps1");
@@ -533,11 +619,18 @@ export async function uninstallWindowsLauncher(directory: string, runPs: RunWind
 	return "absent" as const;
 }
 
-/** Checked before an uninstall changes anything, so a modified shortcut stops the whole removal. */
-export async function assertWindowsLauncherRemovable(directory: string): Promise<string | null> {
-	const manifest = await readManifest(directory);
-	if (manifest === null) return null;
-	const { changed } = await inspect(manifest.files);
+/** Checked before an uninstall or handover changes anything, so a modified shortcut stops the operation. */
+export async function assertWindowsLauncherRemovable(
+	directory: string,
+	options: { allowInvalid?: boolean } = {},
+): Promise<string | null> {
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return null;
+	if (state.kind === "invalid") {
+		if (options.allowInvalid) return null;
+		throw invalidManifestError(state.file);
+	}
+	const { changed } = await inspect(state.manifest.files);
 	if (changed) throw new Error("Windows launcher files were changed; they will not be removed.");
-	return (await bytes(manifest.menuPath)) !== null ? manifest.menuPath : null;
+	return (await bytes(state.manifest.menuPath)) !== null ? state.manifest.menuPath : null;
 }

@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { makeDirectorySync } from "../../core/make-directory.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
-import { pancodeDataDir } from "../../core/xdg.js";
-import { findExecutableOnPath } from "../../lib/programs/resolve.js";
+import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
 import {
 	componentInstallDir,
-	componentNpmEnv,
 	componentSearchDirs,
 	operatorComponentDir,
 	runtimeComponentInstallCommand,
@@ -39,13 +35,6 @@ const COMPONENT_ID = "claude-agent-sdk";
 
 export function claudeSdkComponentDir(): string {
 	return componentInstallDir(COMPONENT_ID, CLAUDE_AGENT_SDK_VERSION);
-}
-
-/** The package's resolved entry under a private install prefix, or null when the prefix lacks it. */
-export function resolvePackageInPrefix(prefix: string, packageName: string): string | null {
-	if (!existsSync(join(prefix, "node_modules", packageName))) return null;
-	// Once the package exists, bad exports, missing entry files and malformed metadata are broken installs.
-	return createRequire(join(prefix, "package.json")).resolve(packageName);
 }
 
 /**
@@ -87,29 +76,7 @@ export class ClaudeAgentSdkUnavailableError extends Error {
 	}
 }
 
-/** Managed installations must use their paired npm; unmanaged Linux may supply npm elsewhere. */
-export function claudeSdkNpmCommand(
-	node: string,
-	managed: boolean,
-	preparedPrefixHint = ", or prepare a component prefix and set PANCODE_CLAUDE_SDK_DIR",
-): { file: string; args: string[] } {
-	const paired =
-		process.platform === "win32"
-			? join(dirname(node), "node_modules", "npm", "bin", "npm-cli.js")
-			: join(dirname(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
-	if (existsSync(paired)) return { file: node, args: [paired] };
-	if (!managed && process.platform !== "win32") {
-		const executable = findExecutableOnPath("npm");
-		if (executable) {
-			const entry = realpathSync(executable);
-			// Distribution npm launchers commonly symlink directly to npm-cli.js.
-			return entry.endsWith(".js") ? { file: node, args: [entry] } : { file: executable, args: [] };
-		}
-	}
-	throw new Error(
-		`No npm available for Node at ${node}${managed ? " in its managed runtime" : " beside Node or on PATH"}. Install npm through your system's supported method${managed ? " or repair the managed runtime" : " and put it on PATH"}${preparedPrefixHint}. PanCode will not download Node or npm.`,
-	);
-}
+const CLAUDE_PREPARED_PREFIX_HINT = ", or prepare a component prefix and set PANCODE_CLAUDE_SDK_DIR";
 
 /** Explicit provisioning only. Versioned prefixes keep an SDK upgrade separate from active sessions. */
 export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOptions, "signal"> = {}): Promise<string> {
@@ -120,64 +87,24 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 		if (!entry) throw new ClaudeAgentSdkUnavailableError();
 		return prepared;
 	}
-	const target = claudeSdkComponentDir();
-	pancodeDataDir();
-	makeDirectorySync(dirname(target));
-	return withStateFileLock(
-		target,
-		async () => {
-			let present = false;
-			try {
-				present = resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE) !== null;
-			} catch {
-				// A broken install in this user's own component prefix is replaced from clean staging below.
-			}
-			if (present) return target;
-			const installation = inspectInstallation();
-			const node = installation.installer?.node ?? process.execPath;
-			const npm = claudeSdkNpmCommand(node, installation.installer !== undefined);
-			const staging = mkdtempSync(join(dirname(target), `.${CLAUDE_AGENT_SDK_VERSION}-`));
-			try {
-				const { runCommandVector } = await import("../../core/safe-exec.js");
-				const result = await runCommandVector(
-					npm.file,
-					[
-						...npm.args,
-						"install",
-						"--prefix",
-						staging,
-						"--save-exact",
-						"--omit=dev",
-						"--include=optional",
-						`${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION}`,
-					],
-					{
-						cwd: staging,
-						workspaceRoot: staging,
-						env: componentNpmEnv(node),
-						timeoutMs: 10 * 60_000,
-						...(options.signal ? { signal: options.signal } : {}),
-					},
-				);
-				options.signal?.throwIfAborted();
-				if (result.exitCode !== 0)
-					throw new Error(
-						`Claude SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}`,
-					);
-				const entry = resolvePackageInPrefix(staging, CLAUDE_AGENT_SDK_PACKAGE);
-				if (!entry) throw new Error("Claude SDK provisioning completed without the SDK package.");
-				const sdk = await import(pathToFileURL(entry).href);
-				if (typeof sdk.query !== "function") throw new Error("Provisioned Claude SDK does not export query.");
-				options.signal?.throwIfAborted();
-				rmSync(target, { recursive: true, force: true });
-				renameSync(staging, target);
-				return target;
-			} finally {
-				rmSync(staging, { recursive: true, force: true });
-			}
+	return stageNpmComponent({
+		target: claudeSdkComponentDir(),
+		packageName: CLAUDE_AGENT_SDK_PACKAGE,
+		version: CLAUDE_AGENT_SDK_VERSION,
+		npmArgs: ["--include=optional"],
+		preparedPrefixHint: CLAUDE_PREPARED_PREFIX_HINT,
+		lockTimeoutMs: 10 * 60_000,
+		...(options.signal ? { signal: options.signal } : {}),
+		isInstalled: (target) => resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE) !== null,
+		npmFailureMessage: (result) =>
+			`Claude SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}`,
+		afterNpm: async ({ staging }) => {
+			const entry = resolvePackageInPrefix(staging, CLAUDE_AGENT_SDK_PACKAGE);
+			if (!entry) throw new Error("Claude SDK provisioning completed without the SDK package.");
+			const sdk = await import(pathToFileURL(entry).href);
+			if (typeof sdk.query !== "function") throw new Error("Provisioned Claude SDK does not export query.");
 		},
-		{ timeoutMs: 10 * 60_000, ...(options.signal ? { signal: options.signal } : {}) },
-	);
+	});
 }
 
 // Parallel dispatches share one decision, including a declined or failed attempt.

@@ -308,15 +308,9 @@ export function resolveHeadlessTerminalVerdict(params: {
 		}
 	} else if (result.noAnswer !== null) {
 		// Earlier chatter or a line of markup is not the answer the caller asked for, whatever it reads like.
+		// Any narration written beside a tool call goes to stderr for a reader of the log, never stdout.
 		const failureMessage = `pancode run: the turn ended without an answer. ${result.noAnswer}`;
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
-		stderrMessage = failureMessage;
-	} else if (result.endedQuietly && !result.sawTerminatingToolResult) {
-		// The classifier saw an empty closing message and the turn has no reply, so the answer is empty; the narration
-		// written beside a tool call ("Let me read notes.txt first") goes to stderr for a reader of the log, never stdout.
-		const failureMessage =
-			"pancode run: the turn's tools ran but the model wrote no closing message, so there is no answer to print";
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
+		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "no_answer" };
 		const narration = Array.from(settledAnswer(result.narration));
 		stderrMessage =
 			narration.length > 0
@@ -332,14 +326,6 @@ export function resolveHeadlessTerminalVerdict(params: {
 	} else if (result.text.length === 0 && !result.sawTerminatingToolResult) {
 		const failureMessage = "pancode run: provider stream ended without an assistant response or terminal tool result";
 		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage };
-		stderrMessage = failureMessage;
-	} else if (result.terminatedByFinish && printedAnswer(result).length === 0) {
-		// M-6: the bare-finish refusal is one-shot, so the second bare finish settles the run partly_done with no reply
-		// text (CLI-P49). The typed fact is an empty answer under a finish, never the prompt's wording: there is nothing
-		// for the caller to read, so the run did not succeed.
-		const failureMessage =
-			"pancode run: the agent declared completion through finish without writing a reply, so there is no answer to print";
-		terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "no_reply_text" };
 		stderrMessage = failureMessage;
 	} else {
 		// A normal provider stop does not erase an explicit limitation or a
@@ -392,10 +378,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "verify_failed" };
 			stderrMessage = failureMessage;
 		}
-		// A terminating tool ends the turn in place of an assistant message, so its
-		// result is the answer and any assistant text before it is mid-workflow
-		// chatter the model never offered as a reply. Printing that chatter instead
-		// hands the operator a dangling "let me try..." for a turn that succeeded.
+		// The printed answer is the turn's replies; `finish` closes them without replacing them.
 		const answer = printedAnswer(result);
 		answerMessage = answer.length > 0 ? settledAnswer(answer) : null;
 		// SPEC 6.8: an answer that still does not match outranks verify, noop and limitation (6.5 order); nothing

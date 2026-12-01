@@ -944,7 +944,7 @@ test("Pi's fail-fast text for a wait past its cap still names the wait", () => {
 	strictEqual(statedRetryWaitMs(null, "400 bad request, retry-after: 60"), null);
 });
 
-test("a run reads as no answer only when nothing answers it and a run with real work ending quietly stays apart", () => {
+test("a run reads as no answer whenever nothing answers it, including after tools or bare finish", () => {
 	const markup = '<tool_call>\n{"name": "edit", "arguments": {}}\n</tool_call>';
 	const reply = (content: unknown[], stopReason = "stop") => ({ role: "assistant", content, stopReason }) as never;
 	const thinking = (text: string) => ({ type: "thinking", thinking: text });
@@ -962,7 +962,11 @@ test("a run reads as no answer only when nothing answers it and a run with real 
 	strictEqual(cause([reply([thinking("Nothing further to add.")])]), "reasoning_only");
 	strictEqual(cause([reply([])]), "empty");
 	strictEqual(cause([failed, reply([])]), "empty");
-	strictEqual(cause([worked, reply([])]), "quiet");
+	strictEqual(cause([worked, reply([])]), "empty");
+	strictEqual(
+		cause([worked, reply([{ type: "toolCall", id: "f1", name: "finish", arguments: { state: "done" } }], "toolUse")]),
+		"finish_without_reply",
+	);
 	// Reasoning may quote markup on the way to a real answer, and prose may quote it too.
 	strictEqual(cause([reply([thinking(markup), text("Fixed it.")])]), null);
 	strictEqual(cause([reply([text(`The model wrote ${markup} here.`)])]), null);

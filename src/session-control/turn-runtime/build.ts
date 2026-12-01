@@ -218,7 +218,6 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 		...(gatewaySessionId ? { sessionId: gatewaySessionId } : {}),
 		beforeToolBatch: toolGates.beforeToolBatch,
 		beforeToolCall: toolGates.beforeToolCall,
-		afterToolCall: toolGates.afterToolCall,
 		beforeStreamRequest: streamAdmission.beforeStreamRequest,
 		onStreamInvocation: streamAdmission.onStreamInvocation,
 		authResolvedByHost: true,

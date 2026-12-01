@@ -26,7 +26,7 @@ function hasTool(request: Record<string, unknown>, name: string): boolean {
 	);
 }
 
-function assertTerminalArtifact(stdout: string): void {
+function assertArtifact(stdout: string): void {
 	const events = stdout
 		.split("\n")
 		.filter(Boolean)
@@ -37,7 +37,7 @@ function assertTerminalArtifact(stdout: string): void {
 	strictEqual(results[0].via, "gateway");
 	strictEqual(results[0].isError, false);
 	strictEqual(results[0].result.details.capability, "artifact");
-	strictEqual(results[0].result.terminate, true);
+	strictEqual(results[0].result.terminate, undefined);
 	const calls = events.filter((event) => event.type === "tool_execution_start" && event.toolName === "artifact");
 	strictEqual(calls.length, 1);
 	strictEqual(calls[0].toolCallId, results[0].toolCallId);
@@ -65,10 +65,19 @@ function run(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
 for (const scenario of ["clean", "recovered", "terminal-error"] as const) {
 	test(`built headless artifact: ${scenario}`, async () => {
 		const scratch = makeScratchHome("pancode-headless-artifact-");
-		const fixture = await startOpenAICompatFixture("unexpected follow-up", {
-			toolCall: {
-				name: "gateway",
-				arguments: { op: "call", capability: "artifact", args: { kind: "report", content: "fixture report\n" } },
+		const fixture = await startOpenAICompatFixture("Wrote report artifact.", {
+			toolCall: (request) => {
+				if (!hasToolExchange(request)) {
+					return {
+						name: "gateway",
+						arguments: { op: "call", capability: "artifact", args: { kind: "report", content: "fixture report\n" } },
+					};
+				}
+				const msgs = JSON.stringify(request.messages);
+				if (msgs.includes("Wrote report artifact.") && !msgs.includes("completion declared")) {
+					return { name: "finish", arguments: { state: "done" }, id: "call-pancode-finish" };
+				}
+				return null;
 			},
 			usage: {
 				prompt_tokens: 17,
@@ -116,29 +125,17 @@ for (const scenario of ["clean", "recovered", "terminal-error"] as const) {
 			doesNotMatch(direct.stderr, /auto-build failed|receipt write failed/u);
 			if (succeeded) {
 				strictEqual(readFileSync(join(workspace, ".pancode/artifacts/REPORT.md"), "utf8"), "fixture report\n");
-				assertTerminalArtifact(direct.stdout);
-				doesNotMatch(direct.stdout, /unexpected follow-up/u);
-				const events = direct.stdout
-					.split("\n")
-					.filter(Boolean)
-					.map((line) => JSON.parse(line));
-				const completed = events.filter(
-					(event) =>
-						event.type === "message_end" && event.message?.role === "assistant" && event.message.stopReason === "toolUse",
-				);
-				strictEqual(completed.length, 1);
-				ok(completed[0].message.content.some((block: { type: string }) => block.type === "toolCall"));
-				ok(
-					completed[0].message.content.every(
-						(block: { type: string; text?: string }) => block.type !== "text" || !block.text,
-					),
-				);
+				assertArtifact(direct.stdout);
+				match(direct.stdout, /Wrote report artifact\./u);
 			}
 			if (scenario === "recovered") {
 				match(direct.stdout, /"stopReason":"error"/u);
 				match(direct.stdout, /"phase":"recovered"/u);
 			}
-			strictEqual(fixture.requests.filter((request) => request.stream !== false).length, scenario === "recovered" ? 2 : 1);
+			strictEqual(
+				fixture.requests.filter((request) => request.stream !== false).length,
+				scenario === "clean" ? 3 : scenario === "recovered" ? 4 : 1,
+			);
 			ok(
 				fixture.requests
 					.filter((request) => request.stream !== false)
@@ -158,7 +155,7 @@ for (const scenario of ["clean", "recovered", "terminal-error"] as const) {
 				// The run's calls live in its session, so its evidence reads the usage its settlement folded, not a zero (bt-31).
 				const evidence = await inspectRunEvidence(join(scratch.dir, "state"), envelope.id);
 				deepStrictEqual(evidence.totals?.tokens.fact, {
-					measured: 22,
+					measured: 66,
 					estimated: 0,
 					unknownCount: 0,
 					absentCount: 0,
@@ -193,11 +190,24 @@ test("built headless artifact: a completed dispatch seals its assessment under a
 				return hasToolExchange(request) ? null : { name: "read", arguments: { path: "notes.md" } };
 			}
 			if (!hasToolExchange(request)) return { name: "dispatch", arguments: { task: "Say hello", agent: "wiki-writer" } };
-			return {
-				name: "gateway",
-				arguments: { op: "call", capability: "artifact", args: { kind: "report", content: "fixture report\n" } },
-				id: "call-pancode-tool-2",
-			};
+			const msgs = JSON.stringify(request.messages);
+			if (!msgs.includes("call-pancode-tool-2")) {
+				return {
+					name: "gateway",
+					arguments: { op: "call", capability: "artifact", args: { kind: "report", content: "fixture report\n" } },
+					id: "call-pancode-tool-2",
+				};
+			}
+			const messages = Array.isArray(request.messages)
+				? (request.messages as Array<{ role?: string; content?: unknown }>)
+				: [];
+			const parentReplied = messages.some(
+				(message) => message.role === "assistant" && typeof message.content === "string" && message.content.length > 0,
+			);
+			if (parentReplied && !msgs.includes("call-pancode-finish")) {
+				return { name: "finish", arguments: { state: "done" }, id: "call-pancode-finish" };
+			}
+			return null;
 		},
 	});
 	try {
@@ -223,14 +233,12 @@ test("built headless artifact: a completed dispatch seals its assessment under a
 		strictEqual(direct.code, 0, direct.stderr);
 		doesNotMatch(direct.stderr, /auto-build failed|receipt write failed/u);
 		match(direct.stdout, /"toolName":"dispatch"/u);
-		assertTerminalArtifact(direct.stdout);
+		assertArtifact(direct.stdout);
 		strictEqual(readFileSync(join(workspace, ".pancode/artifacts/REPORT.md"), "utf8"), "fixture report\n");
 		const streaming = fixture.requests.filter((request) => request.stream !== false);
-		// One parent dispatch, one worker read, one worker reply, and one terminal gateway call.
-		// Repeated calls to the obsolete direct artifact surface used to grow
-		// this history until the fixture answered a checkpoint request with worker prose.
-		strictEqual(streaming.length, 4);
-		strictEqual(streaming.filter((request) => hasTool(request, "dispatch")).length, 2);
+		// Parent dispatch, worker read + reply, parent artifact call, parent closing reply + finish.
+		strictEqual(streaming.length, 6);
+		strictEqual(streaming.filter((request) => hasTool(request, "dispatch")).length, 4);
 		ok(streaming.every((request) => !hasTool(request, "artifact")));
 		ok(streaming.filter((request) => hasTool(request, "dispatch")).every((request) => hasTool(request, "gateway")));
 		const journal = readRunJournal(stateDir);

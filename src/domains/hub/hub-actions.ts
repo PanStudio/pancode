@@ -52,6 +52,7 @@ import {
 	classifyHubRequirements,
 	commitHubInstallPlan,
 	discoverHub,
+	formatInactiveRequirementRefusal,
 	type HubInstallPlan,
 	hubEntryPublisher,
 	hubEntryRef,
@@ -473,8 +474,7 @@ export function planHubAction(request: HubActionRequest): HubActionPlan {
 				// A requirement absent from every index, or a cycle: refuse, do not throw.
 				refusal = error instanceof Error ? error.message : String(error);
 			}
-			if (!refusal && status.inactive?.length)
-				refusal = `hub_requirement_inactive: ${status.inactive.map(hubEntryRef).join(", ")}; enable or repair those packs in ${scope} scope first`;
+			if (!refusal && status.inactive?.length) refusal = formatInactiveRequirementRefusal(status, scope);
 			// Every missing requirement is planned as an earlier step, so only a refused plan reports one missing.
 			const planned = new Set(refusal ? [] : status.unsatisfied.map(hubEntryRef));
 			const dependencies = requirementRefs(status, planned);

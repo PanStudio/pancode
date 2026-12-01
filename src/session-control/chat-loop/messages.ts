@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheReadField } from "../../core/token-split.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
 import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
@@ -331,22 +334,15 @@ export function hasStructuredToolCall(message: AgentMessage | undefined): boolea
 }
 
 /** Why a run that stopped normally left the operator nothing to read. */
-export type TurnNoAnswerCause =
-	| "tool_call_in_reasoning"
-	| "tool_call_as_text"
-	| "tool_call_announced"
-	| "reasoning_only"
-	| "empty";
+export type { TurnNoAnswerCause };
 
 /**
  * How a normally stopped run closed when it wrote no answer. `no_answer` is a failed request: nothing answers it, and a
- * call the model only wrote out never ran. `quiet` did real tool work and simply wrote no closing message, which is a
- * finished turn missing its summary and not the same failure. `call_not_run` answered in prose and then wrote a call
- * that never ran, so the answer stands and the turn owes the operator that one fact.
+ * call the model only wrote out never ran. `call_not_run` answered in prose and then wrote a call that never ran, so
+ * the answer stands and the turn owes the operator that one fact.
  */
 export type TurnEnding =
 	| { kind: "no_answer"; cause: TurnNoAnswerCause; toolsRan: number; writtenTools?: ReadonlyArray<string> }
-	| { kind: "quiet"; toolsRan: number }
 	| { kind: "call_not_run"; toolsRan: number; writtenTools: ReadonlyArray<string> };
 
 /**
@@ -369,12 +365,12 @@ const TOOL_MARKUP_REPROMPT_NOTICE =
 const TOOL_MARKUP_REPROMPT =
 	"<system-reminder>Your last reply wrote a tool call as text, so it did not run and nothing happened. Calls written as text never run. If the work still needs a tool, make the call through the tool interface now. Otherwise answer in plain prose and say plainly what was not done.</system-reminder>";
 
-/** The notice key for the re-prompt after a reply that held neither an answer nor a tool call. */
+/** The notice key for the re-prompt after a reply that held no answer for the operator. */
 export const EMPTY_ANSWER_REPROMPT_NOTICE_KEY = "turn.empty-answer-reprompt";
 const EMPTY_ANSWER_REPROMPT_NOTICE =
-	"[PanCode] The model ended its reply with no answer and no tool call. PanCode asked it to continue.";
+	"[PanCode] The model ended its response with no reply. PanCode asked it to answer.";
 const EMPTY_ANSWER_REPROMPT =
-	"<system-reminder>Your last reply was empty: it held no answer and no tool call, so nothing happened and the operator saw nothing. Act now: if the work still needs a tool, make the call through the tool interface; otherwise write your answer in plain prose and say plainly what was not done.</system-reminder>";
+	"<system-reminder>Your last response carried no reply for the operator, so the operator saw nothing. Any tool work done in this turn is applied and does not need redoing. Act now: if the work still needs a tool, make the call through the tool interface; otherwise write your answer in plain prose and say plainly what was not done.</system-reminder>";
 
 /**
  * The re-prompt for a reply that answered nothing, or null when its ending is
@@ -398,6 +394,7 @@ export function noAnswerReprompt(
 			};
 		case "reasoning_only":
 		case "empty":
+		case "finish_without_reply":
 			return {
 				reminder: EMPTY_ANSWER_REPROMPT,
 				notice: EMPTY_ANSWER_REPROMPT_NOTICE,
@@ -479,10 +476,54 @@ export function rebaseToolMarkupReprompt(budget: ToolMarkupRepromptBudget | null
 	return budget === null ? null : { ...budget, toolCallsAt: 0 };
 }
 
-/** A call that succeeded and was not a question to the operator, so it did work toward the request. */
+/** A call that succeeded and did work toward the request, excluding operator questions and the closing declaration. */
 function ranRealTool(message: AgentMessage): boolean {
 	const result = message as { role?: unknown; isError?: unknown; toolName?: unknown };
-	return result.role === "toolResult" && result.isError !== true && result.toolName !== ToolNames.AskUser;
+	return (
+		result.role === "toolResult" &&
+		result.isError !== true &&
+		result.toolName !== ToolNames.AskUser &&
+		result.toolName !== ToolNames.Finish
+	);
+}
+
+// Standalone host inserts such as FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line
+// <system-reminder>...</system-reminder>, so this stays separate from the strict composed-prompt parser in reminder-framing.ts.
+const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
+
+function isHostReminderOnlyText(text: string): boolean {
+	let rest = text.trim();
+	if (rest.length === 0) return false;
+	let matched = false;
+	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
+		matched = true;
+		rest = rest.slice(match[0].length);
+	}
+	return matched && rest.length === 0;
+}
+
+/** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
+function isHostReminderUserMessage(message: AgentMessage): boolean {
+	if (message.role !== "user") return false;
+	const text =
+		typeof message.content === "string"
+			? message.content
+			: message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+	return isHostReminderOnlyText(text);
+}
+
+/** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
+function finishOnlyToolCall(message: AgentMessage): boolean {
+	if (!("content" in message) || !Array.isArray(message.content)) return false;
+	let count = 0;
+	let isFinish = false;
+	for (const block of message.content) {
+		if (block?.type !== "toolCall") continue;
+		count += 1;
+		if (count > 1) return false;
+		isFinish = effectiveToolCall(block.name, block.arguments).toolName === ToolNames.Finish;
+	}
+	return count === 1 && isFinish;
 }
 
 /**
@@ -539,13 +580,39 @@ export function writtenCallsFact(tools: ReadonlyArray<string>): string {
 	return tools.length === 1 ? `written ${tools[0]} call did not run` : `${tools.length} written calls did not run`;
 }
 
+/** Index of the first message in the user turn containing `beforeIndex`, crossing host-only `<system-reminder>` inserts. */
+function userTurnStartIndex(messages: ReadonlyArray<AgentMessage>, beforeIndex: number): number {
+	for (let index = beforeIndex - 1; index >= 0; index -= 1) {
+		const candidate = messages[index];
+		// Cross host-inserted `<system-reminder>` tails (such as FINISH_DECLARATION_REMINDER); stop at the operator's message.
+		if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) return index;
+	}
+	return 0;
+}
+
 export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnEnding | null {
 	const last = [...messages].reverse().find((message) => message?.role === "assistant");
 	if (last === undefined) return null;
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
-	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) return null;
-	const toolsRan = messages.filter(ranRealTool).length;
 	const text = extractText(last).trim();
+	const lastIndex = messages.lastIndexOf(last);
+	const turnStart = userTurnStartIndex(messages, lastIndex);
+	// A text-free round after this user turn already replied (for example a declaration round) leaves that reply standing.
+	if (text.length === 0) {
+		for (let index = lastIndex - 1; index >= turnStart; index -= 1) {
+			if (replySegment(messages[index]) !== null) return null;
+		}
+	}
+	const toolsRan = messages.slice(turnStart, lastIndex).filter(ranRealTool).length;
+	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done.
+	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
+	if (bareFinish) {
+		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
+		return { kind: "no_answer", cause: "finish_without_reply", toolsRan };
+	}
+	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
+		return null;
+	}
 	if (text.length > 0) {
 		if (stripDeadToolCallMarkup(text).length === 0) return { kind: "no_answer", cause: "tool_call_as_text", toolsRan };
 		const writtenTools = writtenCallsOf(last);
@@ -560,7 +627,6 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (stripDeadToolCallMarkup(thinking) !== thinking || dropped.pancodeReasoningToolMarkup === true) {
 		return { kind: "no_answer", cause: "tool_call_in_reasoning", toolsRan };
 	}
-	if (toolsRan > 0) return { kind: "quiet", toolsRan };
 	const reasoned = thinking.trim().length > 0 || dropped.pancodeReasoningNotRetained === true;
 	return { kind: "no_answer", cause: reasoned ? "reasoning_only" : "empty", toolsRan };
 }
@@ -582,9 +648,15 @@ export function turnNoAnswerSentence(ending: Extract<TurnEnding, { kind: "no_ans
 			return `The model said what it would do next and wrote ${named} as plain text instead of making ${tools.length === 1 ? "it" : "them"}, so nothing after that ran.${earlier}`;
 		}
 		case "reasoning_only":
-			return "The model reasoned but wrote no reply and made no tool call.";
+			return ending.toolsRan === 0
+				? "The model reasoned but wrote no reply and made no tool call."
+				: `The model reasoned but wrote no reply.${earlier}`;
 		case "empty":
-			return "The model returned nothing: no reply and no tool call.";
+			return ending.toolsRan === 0
+				? "The model returned nothing: no reply and no tool call."
+				: `The model returned no reply.${earlier}`;
+		case "finish_without_reply":
+			return `The model called finish without writing a reply.${earlier}`;
 	}
 }
 
@@ -652,7 +724,7 @@ export function pendingSkillRequestPreamble(
 	return [
 		"[Skill request]",
 		...lines,
-		// The coordinator attaches gateway, not context; name the call it can make.
+		// Fall back to the gateway wrapper only when a caller's surface attaches gateway without direct context.
 		!activeTools.some((tool) => tool.name === ToolNames.Context) &&
 		activeTools.some((tool) => tool.name === ToolNames.Gateway)
 			? `First load each through gateway(op="call", capability="context", args={scope:"skills",name:"<name>"}) for: ${allowed.join(", ")}. Only these pending skill names are allowed this turn. After the skill loads, follow the loaded workflow.`

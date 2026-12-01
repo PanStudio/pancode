@@ -58,6 +58,7 @@ export interface SubmitSettleInput {
 	agentRuntime: AgentRuntime;
 	askUserPolicy: AskUserToolPolicy | undefined;
 	userTurnId: string | null;
+	startTurnId: string | null;
 	turnIndex: number;
 	priorPendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	priorAskUserPolicy: AskUserToolPolicy | undefined;
@@ -107,6 +108,7 @@ export async function settleSubmittedTurn(
 		agentRuntime,
 		askUserPolicy,
 		userTurnId,
+		startTurnId,
 		turnIndex,
 		priorPendingSkillPolicy,
 		priorAskUserPolicy,
@@ -138,6 +140,13 @@ export async function settleSubmittedTurn(
 	const interviewDismissed = askUserPolicy?.status === "cancelled";
 	turn.releaseForeground();
 	deps.autonomy?.turnSettled();
+	// An egress approval card never outlives its turn; cancel any still parked for it as unasked so the next command asks again.
+	if (startTurnId !== null) {
+		deps.toolRegistry?.cancelParkedCalls("turn settled before the operator decided", {
+			turnId: startTurnId,
+			unaskedEgress: true,
+		});
+	}
 	if (generation !== loop.submitGeneration) return true;
 	if (askUserPolicy) {
 		try {
@@ -221,6 +230,9 @@ export async function settleSubmittedTurn(
 			const missingReceipts = canceled ? await workerReceipts.awaitSeal(workerRunIds) : [];
 			if (generation !== loop.submitGeneration) return true;
 			const failure = terminalFailureFromAssistantMessage(finalMessage)?.failure ?? currentTurnFailure();
+			// The reading every surface fails the run on, so turnOutcome (replayed by ACP) and turn.settled share one fact.
+			const ending = canceled ? null : classifyTurnEnding(agentRuntime.agent.state.messages);
+			const noAnswer = ending?.kind === "no_answer" ? ending.cause : undefined;
 			const record = reduceTurnOutcome({
 				...collected,
 				turnId: userTurnId,
@@ -231,6 +243,7 @@ export async function settleSubmittedTurn(
 				canceled,
 				interviewDismissed,
 				...(failure ? { failure: { ...failure, retryAttempts: loop.turnRetryAttempts + loop.providerRetryAttempts } } : {}),
+				...(noAnswer !== undefined ? { noAnswer } : {}),
 				tokens: {
 					coordinator: persistence.turnUsage(userTurnId) ?? noOutcomeUsage(),
 					workers: workerReceipts.usage(workerRunIds),
@@ -245,8 +258,6 @@ export async function settleSubmittedTurn(
 								: "error",
 				durationMs: Math.max(0, performance.now() - submittedAt),
 			});
-			// The reading every surface fails the run on, so why-stopped names it too (bt-session-res J1).
-			const ending = canceled ? null : classifyTurnEnding(agentRuntime.agent.state.messages);
 			await writeTurnOutcome(record, {
 				stopReason: record.stopReason,
 				retries: loop.turnRetryAttempts + loop.providerRetryAttempts,
@@ -263,7 +274,7 @@ export async function settleSubmittedTurn(
 								: failure?.stage === "harness" && failure.errorClass === "oversized_tool_result"
 									? "oversized_tool_result"
 									: undefined,
-				noAnswer: ending?.kind === "no_answer" ? ending.cause : undefined,
+				noAnswer,
 				runIds: workerRunIds,
 				missing: missingReceipts,
 			});

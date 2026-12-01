@@ -262,7 +262,10 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 			// is re-derived too, so a leading cd into its own directory drops (XR-9).
 			const unwrapped = effectiveToolCall(hookInput.toolName ?? "", hookInput.toolArgs);
 			const input: MiddlewareHookInput =
-				unwrapped.viaGateway || unwrapped.toolName === ToolNames.Git || unwrapped.toolName === ToolNames.Bash
+				unwrapped.viaGateway ||
+				unwrapped.toolName === ToolNames.Git ||
+				unwrapped.toolName === ToolNames.Bash ||
+				unwrapped.toolName === ToolNames.Finish
 					? {
 							...hookInput,
 							toolName: unwrapped.toolName,

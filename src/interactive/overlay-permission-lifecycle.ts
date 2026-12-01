@@ -324,9 +324,10 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			);
 		},
 		notePresence: () => {
-			if (state.pendingPermission === null && state.pendingWorker === null) return;
+			// Clear main-countdown away latch on any operator presence, even when no card is on screen.
 			const mainChanged = mainCountdowns.notePresence();
-			const workerChanged = workers.notePresence();
+			const workerChanged =
+				state.pendingPermission !== null || state.pendingWorker !== null ? workers.notePresence() : false;
 			if (mainChanged || workerChanged) deps.requestRender();
 		},
 		queuedWorkerAsks: () => workers.queuedCount(),

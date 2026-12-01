@@ -51,13 +51,19 @@ only for what is missing.
 
 Collect what is known, with a source for every statement.
 
-1. Dispatch the `researcher` agent with the question and the constraints, and
-   follow the `arxiv-literature` skill for arXiv search and paper cards. Ask
-   for findings whose evidence names a DOI, `arxiv:<id>`, PMID or URL.
-2. Verify every identifier through the `citation-check` skill (CiteNexus
-   `verify-citation`, or its `web_fetch` fallback). Record each source's
-   verdict: VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE, or UNVERIFIED when no
-   check ran.
+1. Dispatch the `researcher` subagent with the question and constraints so raw
+   search output stays out of the main context window. When the `pancite` MCP
+   server is trusted (and granted `pancode mcp trust pancite --network` for
+   workers), follow PanCite's own `pancite:literature-review` and
+   `pancite:evidence-policy` skills (or read `pancite://workflows` and
+   `pancite://methodology` via `mcp_pancite__:read_resource`) instead of
+   improvising search rules; otherwise fall back to the `arxiv-literature`
+   skill. Ask for findings whose evidence names a DOI, `arxiv:<id>`, PMID or
+   URL.
+2. Verify every identifier through the `citation-check` skill (using PanCite's
+   `pancite:bibliography-audit` skill and `mcp_pancite__verify-citation` when
+   available, or its `web_fetch` fallback). Record each source's verdict:
+   VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE, or UNVERIFIED when no check ran.
 3. Write each statement once, with an id (`L1`, `L2`, ...). A statement
    with no source is kept and marked `"unsourced": true`, and wherever it is
    quoted to the operator it carries `[unsourced]`. Never cite from memory a

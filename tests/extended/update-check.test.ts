@@ -4,12 +4,8 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { compareReleaseVersions, fetchReleaseVersion, parseReleaseVersion } from "../../src/core/release-version.js";
 import type { Installation } from "../../src/domains/install/install-method.js";
-import {
-	compareReleaseVersions,
-	fetchReleaseVersion,
-	parseReleaseVersion,
-} from "../../src/domains/install/release-version.js";
 import {
 	createUpdateCheck,
 	UPDATE_CHECK_INTERVAL_MS,

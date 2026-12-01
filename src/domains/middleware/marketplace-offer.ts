@@ -133,6 +133,30 @@ function marketplaceOfferReminder(entry: MarketplaceSkill, offerTag: string): st
 	);
 }
 
+function catalogOfferAnnotation(tagged: ReadonlyArray<{ entry: MarketplaceSkill; tag: string }>): string {
+	const bindings = tagged.map(({ entry, tag }) => `${entry.name}: ${skillInstallOfferTag(tag)}`).join(", ");
+	return (
+		`[Marketplace] If no installed skill serves the task and a listed marketplace skill genuinely does, ` +
+		`ask the operator with ask_user (mode=single_question, header "Install skill"), offering exactly these options in this order: ` +
+		`"${SKILL_INSTALL_OFFER_OPTION_PROJECT}", "${SKILL_INSTALL_OFFER_OPTION_USER}", ` +
+		`"${SKILL_INSTALL_OFFER_OPTION_NOT_NOW}", "${SKILL_INSTALL_OFFER_OPTION_NEVER}". ` +
+		`Include the matching tag verbatim in that question's text so PanCode binds the answer: ${bindings}. ` +
+		`PanCode handles the answer; never install a skill from an offer yourself.`
+	);
+}
+
+function listedMarketplaceNames(details: Readonly<Record<string, unknown>> | undefined): string[] {
+	const raw = details?.marketplace;
+	if (!Array.isArray(raw)) return [];
+	const names: string[] = [];
+	for (const item of raw) {
+		if (typeof item === "object" && item !== null && "name" in item && typeof item.name === "string") {
+			names.push(item.name);
+		}
+	}
+	return names;
+}
+
 interface AnswerLike {
 	question: string;
 	answer: string;
@@ -198,6 +222,10 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 	// that tag, so an unrelated (or prompt-injected) ask_user answer can never
 	// bind the pending offer.
 	let pendingOffer: OfferFacts | null = null;
+	// Tags minted when context(scope="skills") lists marketplace entries, keyed
+	// by random tag -> entry so catalog-driven offers bind through the same
+	// gated path without parsing model text.
+	let catalogOffers = new Map<string, MarketplaceSkill>();
 
 	const emitRecord = (
 		offer: OfferFacts,
@@ -234,6 +262,7 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 			sessionDeclines = new Set<string>();
 			offersPaused = false;
 			pendingOffer = null;
+			catalogOffers = new Map<string, MarketplaceSkill>();
 			installedNamesCache = null;
 			installedSkillsCache = null;
 			marketplaceEntriesCache = null;
@@ -298,10 +327,69 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 		return result;
 	};
 
+	const offersBlockedByTurnConstraints = (): boolean => {
+		const constraints = deps.getTurnConstraints?.();
+		return (
+			constraints?.allowedTools !== undefined ||
+			constraints?.skills === "disabled" ||
+			constraints?.mode === "answer" ||
+			constraints?.mode === "proposal"
+		);
+	};
+
+	const annotateCatalogOffers = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
+		if (input.toolArgs?.scope !== undefined && input.toolArgs.scope !== "skills") return NO_EFFECTS;
+		if (deps.interactive === false || deps.askAllowed?.() === false || offersPaused) return NO_EFFECTS;
+		if (offersBlockedByTurnConstraints() || !turnCanCallTool(input, ToolNames.AskUser)) return NO_EFFECTS;
+		const listedNames = listedMarketplaceNames(input.toolResultDetails);
+		if (listedNames.length === 0) return NO_EFFECTS;
+		let never: Readonly<Record<string, string>>;
+		try {
+			installedNamesCache = new Set(deps.listInstalledSkillNames());
+			marketplaceEntriesCache ??= deps.listMarketplaceEntries();
+			never = declines.readNever();
+		} catch {
+			return NO_EFFECTS;
+		}
+		const declinedKeys = new Set<string>([...Object.keys(never), ...sessionDeclines]);
+		const byName = new Map((marketplaceEntriesCache ?? []).map((entry) => [entry.name, entry]));
+		const tagged: Array<{ entry: MarketplaceSkill; tag: string }> = [];
+		const seen = new Set<string>();
+		for (const name of listedNames) {
+			if (seen.has(name) || installedNamesCache.has(name)) continue;
+			seen.add(name);
+			const entry = byName.get(name);
+			if (!entry || declinedKeys.has(declineKey(entry.name, entry.version))) continue;
+			if (pendingOffer?.entry.name === entry.name) {
+				tagged.push({ entry, tag: pendingOffer.tag });
+				continue;
+			}
+			const tag = [...catalogOffers].find(([, offered]) => offered.name === entry.name)?.[0] ?? newOfferTag();
+			catalogOffers.set(tag, entry);
+			tagged.push({ entry, tag });
+		}
+		if (tagged.length === 0) return NO_EFFECTS;
+		return [{ kind: "annotate_tool_result", severity: "info", message: catalogOfferAnnotation(tagged) }];
+	};
+
+	const matchBoundOffer = (question: string): { offer: OfferFacts; fromCatalog: boolean } | null => {
+		if (pendingOffer && question.includes(skillInstallOfferTag(pendingOffer.tag))) {
+			return { offer: pendingOffer, fromCatalog: false };
+		}
+		for (const [tag, entry] of catalogOffers) {
+			if (question.includes(skillInstallOfferTag(tag))) {
+				return {
+					offer: { entry, tag, mode: "ask", basis: "name", score: 0, ignoredRecorded: true },
+					fromCatalog: true,
+				};
+			}
+		}
+		return null;
+	};
+
 	const evaluateAskUserAnswers = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
-		const offer = pendingOffer;
-		if (!offer) return NO_EFFECTS;
-		const marker = skillInstallOfferTag(offer.tag);
+		if (!pendingOffer && catalogOffers.size === 0) return NO_EFFECTS;
+		if (offersBlockedByTurnConstraints()) return NO_EFFECTS;
 		if (input.toolResultDetails?.cancelled === true) {
 			// A cancelled interview carries no question text, so it cannot be
 			// attributed to this offer. Do not bind it: an unrelated cancel must
@@ -309,28 +397,40 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 			return NO_EFFECTS;
 		}
 		for (const answer of answersFromDetails(input.toolResultDetails)) {
-			// The answer binds only when its question carries this offer's tag.
-			if (!answer.question.includes(marker)) continue;
+			// The answer binds only when its question carries a minted offer tag.
+			const bound = matchBoundOffer(answer.question);
+			if (!bound) continue;
+			const { offer, fromCatalog } = bound;
+			if (fromCatalog) {
+				catalogOffers.delete(offer.tag);
+				if (pendingOffer?.entry.name === offer.entry.name) pendingOffer = null;
+			} else {
+				pendingOffer = null;
+			}
 			const option = chosenOfferOption(answer);
 			const offerKey = declineKey(offer.entry.name, offer.entry.version);
 			if (option === null) {
 				// The operator typed an answer instead of choosing one of the four
 				// options (the implicit "Other"). Nothing is installed on a guess.
-				pendingOffer = null;
 				sessionDeclines.add(offerKey);
 				offersPaused = true;
+				pendingOffer = null;
+				catalogOffers.clear();
 				emitRecord(offer, "declined", { choice: "other" });
 				return NO_EFFECTS;
 			}
-			pendingOffer = null;
 			if (option === SKILL_INSTALL_OFFER_OPTION_NOT_NOW) {
 				offersPaused = true;
+				pendingOffer = null;
+				catalogOffers.clear();
 				sessionDeclines.add(offerKey);
 				emitRecord(offer, "declined", { choice: "not_now" });
 				return NO_EFFECTS;
 			}
 			if (option === SKILL_INSTALL_OFFER_OPTION_NEVER) {
 				offersPaused = true;
+				pendingOffer = null;
+				catalogOffers.clear();
 				sessionDeclines.add(offerKey);
 				emitRecord(offer, "declined", { choice: "never" });
 				try {
@@ -340,6 +440,14 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 				}
 				return NO_EFFECTS;
 			}
+			if (offersPaused) return NO_EFFECTS;
+			let neverDeclined = false;
+			try {
+				neverDeclined = offerKey in declines.readNever();
+			} catch {
+				// Persistence failure falls back to session declines only.
+			}
+			if (sessionDeclines.has(offerKey) || neverDeclined) return NO_EFFECTS;
 			const scope = option === SKILL_INSTALL_OFFER_OPTION_USER ? "user" : "project";
 			try {
 				const result = installGated(offer.entry, scope);
@@ -388,7 +496,9 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 			// until a tag-carrying answer binds it, a newer offer replaces it, or the
 			// session ends — safe because only a tagged answer can bind (see H4).
 			if (input.hook === "after_tool") {
-				return input.toolName === ToolNames.AskUser ? evaluateAskUserAnswers(input) : NO_EFFECTS;
+				if (input.toolName === ToolNames.AskUser) return evaluateAskUserAnswers(input);
+				if (input.toolName === ToolNames.Context) return annotateCatalogOffers(input);
+				return NO_EFFECTS;
 			}
 			// The offer's turn ended with no bound answer: journal it as ignored once.
 			// It stays armed, so a deferred tagged answer still records its outcome.
@@ -410,14 +520,7 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 			// A turn whose tools were narrowed (a prompt template's allowed-tools,
 			// --allow-tools) or whose skills are off asked for a bounded job; an
 			// install flow there is noise in someone else's workflow.
-			const constraints = deps.getTurnConstraints?.();
-			if (
-				constraints?.allowedTools !== undefined ||
-				constraints?.skills === "disabled" ||
-				constraints?.mode === "answer" ||
-				constraints?.mode === "proposal"
-			)
-				return NO_EFFECTS;
+			if (offersBlockedByTurnConstraints()) return NO_EFFECTS;
 			// The in-turn offer runs through context and ask_user; a turn that
 			// cannot call both keeps the match for a later turn that can.
 			if (
@@ -441,7 +544,7 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 					{
 						kind: "inject_reminder",
 						severity: "info",
-						message: `[Marketplace] Skill "${match.entry.name}" matches this request; install with pancode hub install ${match.entry.name}.`,
+						message: `[Marketplace] Skill "${match.entry.name}" matches this request; ask the operator, and once approved install it with pancode hub install ${match.entry.name}.`,
 					},
 				];
 			}

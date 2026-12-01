@@ -4,6 +4,7 @@
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { PricedByCountsSchema, QuantitySchema, TurnQuantitiesSchema } from "../core/telemetry/dto-quantities.js";
+import { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { ACP_V1_TOOL_CALL_STATUSES } from "./upstream-schema.js";
 
@@ -575,6 +576,7 @@ export const AcpTurnMetaSchema = Type.Object(
 		connection: Type.Optional(Type.String({ maxLength: ACP_MAX_CONNECTION_ID_BYTES })),
 		ttftMs: Type.Optional(Type.Number({ minimum: 0 })),
 		outputTokensPerSecond: Type.Optional(Type.Number({ minimum: 0 })),
+		noAnswer: Type.Optional(TurnNoAnswerCause),
 	},
 	closed,
 );

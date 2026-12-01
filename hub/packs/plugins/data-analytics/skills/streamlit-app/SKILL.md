@@ -17,7 +17,7 @@ triggers:
 
 # Build and verify a Streamlit analytics dashboard
 
-Profile raw inputs with PanCode's built-in `data` tool first (`op="stats"`). Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
+Profile raw inputs via `gateway(op="call", capability="data", args={op: "stats", path: "<file>"})` first. Every KPI displayed in a Streamlit dashboard must match an independent calculation for the exact same filters, verified headlessly with `streamlit.testing.v1.AppTest` before shipping.
 
 ## 1. Project structure, theming and branding
 
@@ -79,7 +79,7 @@ uv run python <base_dir>/scripts/verify_app.py app.py \
 uv run python <base_dir>/scripts/verify_app.py app.py --spec out/dashboard_checks.json
 ```
 
-Compute expected numbers independently from the raw file (with `data(op="stats")` when the filters map to `where` and `aggregates` such as `sum:Quantity*UnitPrice` or `count_distinct:InvoiceNo`, otherwise a standalone pandas snippet; never import app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
+Compute expected numbers independently from the raw file (with `gateway(op="call", capability="data", args={op: "stats", path: "<file>", where: {...}, aggregates: [...]})` when the filters map to `where` and `aggregates` such as `sum:Quantity*UnitPrice` or `count_distinct:InvoiceNo`, otherwise a standalone pandas snippet; never import app helpers), verify the default view and at least one filtered state per page (plus a cross-page switch on multi-page apps), and report the command and results.
 
 ## 4. Run the app for the user
 

@@ -3,19 +3,19 @@
 Read this when a paper card needs a BibTeX, RIS or CSL-JSON entry, or when the
 user asks whether a cited arXiv ID or DOI is real.
 
-## With the CiteNexus server
+## With the PanCite server
 
-The `cite-nexus` pack provides the `cite-nexus` MCP server
-(`pancode hub install plugin:cite-nexus`). Check with
-`gateway(op="find", query="cite-nexus")`.
+The `pancite` pack provides the `pancite` MCP server
+(`pancode hub install plugin:pancite`). Check with
+`gateway(op="find", query="pancite")`.
 
-- Export: `mcp_cite-nexus__get-citation` with `identifier` `arxiv:<id>` (or a
+- Export: `mcp_pancite__get-citation` with `identifier` `arxiv:<id>` (or a
   DOI) and `format` `bibtex`, `ris` or `csl-json`. The entry is built from
   retrieved metadata and reports the fields it is missing. Never fill a missing
   field by hand.
-- Several papers: `mcp_cite-nexus__batch-citations` with up to 20
+- Several papers: `mcp_pancite__batch-citations` with up to 20
   `identifiers`.
-- Verify a cited ID: `mcp_cite-nexus__verify-citation` with `citation`
+- Verify a cited ID: `mcp_pancite__verify-citation` with `citation`
   `arxiv:<id>`, plus `expected_title` and `expected_year` from the card. The
   status is `verified`, `mismatch` (quote `differences`), `not_found`, or
   `unavailable` (no provider reachable, so it is inconclusive). For a whole

@@ -2,12 +2,12 @@ rows:
   - kind: plugin
     publisher: panstudio
     name: autotldr
-    version: 0.2.0
+    version: 0.2.2
     description: Point it at anything. Get back what it means, in the shape you asked for.
     source:
-      repo: https://github.com/akougkas/AutoTLDR
-      commit: 335637919dbe5e3c5e0d721698f9198f7edf71d9
+      repo: https://github.com/PanStudio/autotldr
+      commit: d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c
       subdir: pancode
-    sha256: 01e55e2ece4973491542b15738be7a7b7780d960ca0ec91bcd183a4eb224553c
-    license: MIT
+    sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
+    license: Apache-2.0
     tier: verified

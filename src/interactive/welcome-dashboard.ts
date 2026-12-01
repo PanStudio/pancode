@@ -16,6 +16,7 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import { type Component, type Keybinding, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { effectiveYoloConfinement } from "../lib/autonomy/autonomy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { relative } from "./format-time.js";
 import {
 	brandMark,
 	collapseHomePath,
@@ -577,23 +578,13 @@ function usageValue(theme: PancodeTheme, quota: string, room: number): string {
 	return `${meter(theme, { value: used, max: 100, width: bar, amount: "" })} ${words}`;
 }
 
-function relativeAge(iso: string, now: number): string {
-	const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
-	if (!Number.isFinite(minutes)) return "earlier";
-	if (minutes < 1) return "just now";
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 48) return `${hours}h ago`;
-	return `${Math.floor(hours / 24)}d ago`;
-}
-
 /** `11m ago · "first words…" · /resume`; only the quote is ever cut. */
 function lastValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: number): string {
 	const last = stats.lastSession;
 	if (last === undefined || last === "checking") return theme.fg("annotation", "checking");
 	if (last === null) return theme.fg("annotation", "no earlier session here");
 	const sep = ` ${GLYPH.sep} `;
-	const age = relativeAge(last.lastActiveAt, stats.now ?? Date.now());
+	const age = relative(last.lastActiveAt, stats.now ?? Date.now(), { fallback: "earlier" });
 	const resume = "/resume";
 	const words = last.preview ?? last.name;
 	const quoteRoom = room - visibleWidth(age) - visibleWidth(resume) - 2 * visibleWidth(sep) - 2;

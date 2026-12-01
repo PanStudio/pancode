@@ -946,7 +946,12 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 				: { text: excerpt, tone: "fail" as const };
 	return {
 		chip: kind.chip,
-		verb: name === "configure_pancode" && wire.input.action === "preview" ? "Preview" : (VERBS[kind.chip] ?? "Tool"),
+		verb:
+			name === "configure_pancode" && wire.input.action === "preview"
+				? "Preview"
+				: name === "configure_pancode" && wire.input.action === "rollback"
+					? "Roll back"
+					: (VERBS[kind.chip] ?? "Tool"),
 		digest: digest.text,
 		digestTone: digest.tone,
 		name,

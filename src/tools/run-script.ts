@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, closeSync, constants, lstatSync, openSync, realpathSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, openSync, writeSync } from "node:fs";
+import { access, lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
 import { formatElapsed } from "../core/format-time.js";
@@ -146,16 +147,16 @@ function validateArgVector(value: unknown, field: string): string[] | string {
 }
 
 /** The canonical path of an absolute entry inside one of this project's store read roots, else null. */
-function storeReadRootPath(workspaceRoot: string, entry: string): string | null {
+async function storeReadRootPath(workspaceRoot: string, entry: string): Promise<string | null> {
 	let real: string;
 	try {
-		real = realpathSync(entry);
+		real = await realpath(entry);
 	} catch {
 		return null;
 	}
 	for (const root of storeReadRoots(workspaceRoot)) {
 		try {
-			const realRoot = realpathSync(root);
+			const realRoot = await realpath(root);
 			if (real !== realRoot && isSameOrDescendant(real, realRoot)) return real;
 		} catch {
 			// A read root that does not exist holds nothing.
@@ -165,26 +166,26 @@ function storeReadRootPath(workspaceRoot: string, entry: string): string | null 
 }
 
 /** `<tag>:<blob>` split at the first `:`, unless the workspace holds an entry of that exact name. */
-function storeRefShape(workspaceRoot: string, entry: string): { tag: string; blob: string } | null {
+async function storeRefShape(workspaceRoot: string, entry: string): Promise<{ tag: string; blob: string } | null> {
 	const colon = entry.indexOf(":");
 	if (colon <= 0) return null;
 	const tag = entry.slice(0, colon);
 	const blob = entry.slice(colon + 1);
 	if (validateTagName(tag) !== null || validateBlobName(blob) !== null) return null;
 	try {
-		lstatSync(path.resolve(workspaceRoot, entry));
+		await lstat(path.resolve(workspaceRoot, entry));
 		return null;
 	} catch {
 		return { tag, blob };
 	}
 }
 
-function validateDeclaredRefs(
+async function validateDeclaredRefs(
 	value: unknown,
 	field: string,
 	workspaceRoot: string,
 	acceptStore = false,
-): DeclaredRef[] | string {
+): Promise<DeclaredRef[] | string> {
 	const entries = parseStringArray(value);
 	if (entries === null) return `${field} must be an array of workspace-relative path strings`;
 	if (entries.length > RUN_SCRIPT_CAPS.declaredRefs) {
@@ -197,7 +198,7 @@ function validateDeclaredRefs(
 		if (entry.trim().length === 0) return `${location} must be a non-empty path`;
 		if (entry.includes("\0")) return `${location} must not contain a NUL byte`;
 		if (path.isAbsolute(entry) || path.win32.isAbsolute(entry)) {
-			const realPath = acceptStore ? storeReadRootPath(workspaceRoot, entry) : null;
+			const realPath = acceptStore ? await storeReadRootPath(workspaceRoot, entry) : null;
 			if (realPath === null) {
 				return acceptStore
 					? `${location} must be workspace-relative or a store blob; absolute path '${entry}' is not allowed`
@@ -208,7 +209,7 @@ function validateDeclaredRefs(
 			refs.push({ declared: entry, relative: entry, location, store: { kind: "path", realPath } });
 			continue;
 		}
-		const ref = acceptStore ? storeRefShape(workspaceRoot, entry) : null;
+		const ref = acceptStore ? await storeRefShape(workspaceRoot, entry) : null;
 		if (ref !== null) {
 			if (seen.has(`${ref.tag}:${ref.blob}`)) continue;
 			seen.add(`${ref.tag}:${ref.blob}`);
@@ -248,13 +249,13 @@ function validateEnv(value: unknown): Record<string, string> | string {
  * runs against a uv/venv project's dependencies instead of a bare system interpreter.
  * Keeps the `.venv` path unresolved so Python finds `pyvenv.cfg` beside `argv[0]`.
  */
-export function resolveWorkspaceVenvPython(
+export async function resolveWorkspaceVenvPython(
 	workspaceRoot: string,
 	platform: NodeJS.Platform = process.platform,
-): string | null {
+): Promise<string | null> {
 	const venvDir = path.join(workspaceRoot, ".venv");
 	try {
-		if (!lstatSync(venvDir).isDirectory()) return null;
+		if (!(await lstat(venvDir)).isDirectory()) return null;
 	} catch {
 		return null;
 	}
@@ -264,12 +265,12 @@ export function resolveWorkspaceVenvPython(
 			: [path.join(venvDir, "bin", "python"), path.join(venvDir, "bin", "python3")];
 	for (const candidate of candidates) {
 		try {
-			const stat = statSync(candidate);
-			if (!stat.isFile()) continue;
+			const info = await stat(candidate);
+			if (!info.isFile()) continue;
 			if (platform === "win32") {
-				if (stat.size > 0) return candidate;
+				if (info.size > 0) return candidate;
 			} else {
-				accessSync(candidate, constants.X_OK);
+				await access(candidate, constants.X_OK);
 				return candidate;
 			}
 		} catch {
@@ -279,7 +280,11 @@ export function resolveWorkspaceVenvPython(
 	return null;
 }
 
-function validateRequest(args: Record<string, unknown>, workspaceRoot: string, outsideAllowed: boolean): Validation {
+async function validateRequest(
+	args: Record<string, unknown>,
+	workspaceRoot: string,
+	outsideAllowed: boolean,
+): Promise<Validation> {
 	const interpreterArg = typeof args.interpreter === "string" ? args.interpreter.trim() : "";
 	if (interpreterArg.length === 0) return invalid("missing interpreter argument");
 	if (!isInterpreter(interpreterArg)) {
@@ -293,14 +298,14 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 	// own cwd check compare canonical paths, so the root must be canonical too.
 	let realRoot: string;
 	try {
-		realRoot = realpathSync(workspaceRoot);
+		realRoot = await realpath(workspaceRoot);
 	} catch (error) {
 		return invalid(`workspace root cannot be resolved (${error instanceof Error ? error.message : String(error)})`);
 	}
 	const resolvedInterpreter =
 		interpreter === "python" || interpreter === "python3"
-			? (() => {
-					const venvPython = resolveWorkspaceVenvPython(realRoot);
+			? await (async () => {
+					const venvPython = await resolveWorkspaceVenvPython(realRoot);
 					if (venvPython !== null) return { file: venvPython, prefixArgs: [] };
 					if (interpreter === "python3") return resolvePython3Command();
 					const found = findExecutableOnPath(interpreter);
@@ -320,10 +325,10 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 	let scriptRealPath: string;
 	let scriptBytes: number;
 	try {
-		scriptRealPath = realpathSync(scriptAbsolute);
-		const stat = statSync(scriptRealPath);
-		if (!stat.isFile()) return invalid(`script is not a regular file: ${scriptArg}`);
-		scriptBytes = stat.size;
+		scriptRealPath = await realpath(scriptAbsolute);
+		const info = await stat(scriptRealPath);
+		if (!info.isFile()) return invalid(`script is not a regular file: ${scriptArg}`);
+		scriptBytes = info.size;
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException | undefined)?.code;
 		if (code === "ENOENT") return invalid(`script not found: ${scriptArg}`);
@@ -352,9 +357,9 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 	try {
 		const resolved =
 			outsideAllowed && cwdArg !== undefined ? path.resolve(realRoot, cwdArg) : resolveSafeCwd(cwdArg, realRoot);
-		const stat = statSync(resolved);
-		if (!stat.isDirectory()) return invalid(`cwd is not a directory: ${cwdArg ?? "."}`);
-		cwdExecution = realpathSync(resolved);
+		const info = await stat(resolved);
+		if (!info.isDirectory()) return invalid(`cwd is not a directory: ${cwdArg ?? "."}`);
+		cwdExecution = await realpath(resolved);
 		if (!outsideAllowed && !isSameOrDescendant(cwdExecution, realRoot)) {
 			return invalid(`cwd escapes the workspace root through a symbolic link: ${cwdArg ?? "."}`);
 		}
@@ -375,9 +380,9 @@ function validateRequest(args: Record<string, unknown>, workspaceRoot: string, o
 		timeoutMs = Math.min(Math.max(1, args.timeout_ms), RUN_SCRIPT_CAPS.maxTimeoutMs);
 	}
 
-	const inputs = validateDeclaredRefs(args.inputs, "inputs", realRoot, true);
+	const inputs = await validateDeclaredRefs(args.inputs, "inputs", realRoot, true);
 	if (typeof inputs === "string") return invalid(inputs);
-	const outputs = validateDeclaredRefs(args.outputs, "outputs", realRoot);
+	const outputs = await validateDeclaredRefs(args.outputs, "outputs", realRoot);
 	if (typeof outputs === "string") return invalid(outputs);
 	const env = validateEnv(args.env);
 	if (typeof env === "string") return invalid(env);
@@ -757,7 +762,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			const args = prepareRunScriptArguments(rawArgs);
 			// The operator's yolo (#419) and a contained call run a script or a cwd
 			// outside the workspace; the sandbox bounds where a contained one writes.
-			const validation = validateRequest(
+			const validation = await validateRequest(
 				args,
 				path.resolve(getWorkspaceRoot()),
 				options?.operatorYolo === true || options?.shellSandbox !== undefined,

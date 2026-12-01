@@ -1,6 +1,6 @@
 ---
 name: citation-check
-description: "Checks every citation in a bibliography or draft against scholarly records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies each through the CiteNexus server (Crossref, DataCite, Europe PMC, arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE with the evidence. Also resolves a DOI or arXiv ID to BibTeX. Never edits the bibliography."
+description: "Extracts BibTeX entries, DOIs and arXiv IDs from a bibliography or draft offline with run_script, verifies each through the PanCite MCP server (following PanCite's own bibliography-audit skill and methodology resource when trusted, with a web_fetch fallback), and prints a verdict report. Never edits the bibliography."
 triggers:
   - check the citations
   - verify the bibliography
@@ -11,13 +11,11 @@ triggers:
 
 # Citation check
 
-Find out whether each cited work exists and matches what the citation claims:
-its identifier, title and year. A verified citation shows only that the work
-exists and the metadata agrees. It does not show that the paper supports the
-sentence that cites it. Never edit or delete a citation yourself; report, and
-let the author decide.
+Extract candidate references from local files and verify them through PanCite
+(or `web_fetch` when PanCite is absent). Never edit or delete a citation
+yourself; report the findings and let the author decide.
 
-## Phase 1 - Extract, offline
+## Phase 1. Extract, offline
 
 Run the bundled extractor with `run_script` (or with `bash` and `python3` when
 the pack is installed outside the workspace):
@@ -34,36 +32,38 @@ and arXiv ID in other text files. Each candidate carries its `identifier` and a
 identifier and no title, and 2 means a file was unreadable or nothing was found.
 It needs no network and writes nothing.
 
-## Phase 2 - Verify through CiteNexus
+## Phase 2. Verify through PanCite
 
-`gateway(op="find", query="cite-nexus")`. The server comes from the
-`cite-nexus` pack (`pancode hub install plugin:cite-nexus`) and needs the
-operator's `pancode mcp trust cite-nexus`; if it is missing or untrusted, use
+Check `gateway(op="find", query="pancite")`. The server comes from the
+`pancite` pack (`pancode hub install plugin:pancite`) and needs
+`pancode mcp trust pancite` (plus `pancode mcp trust pancite --network` if a
+dispatched `researcher` worker calls it). If it is missing or untrusted, use
 Phase 3.
 
-- For each candidate, `mcp_cite-nexus__verify-citation` with
-  `citation` = the candidate's `verify_input`, plus `expected_title` and
-  `expected_year` from the BibTeX fields when present.
-- To resolve or export, use `mcp_cite-nexus__resolve-paper` (`identifier`:
-  a DOI, `arxiv:<id>`, `PMID:<n>`), or `mcp_cite-nexus__get-citation` with
-  `format` `bibtex`, `ris` or `csl-json`. `batch-citations` takes up to 20
-  `identifiers`.
+Before verifying, load PanCite's own audit guidance rather than guessing its
+rules:
 
-All of these tools only read, and they run without asking. Map each result's
-`status`:
+- Load the `pancite:bibliography-audit` skill with
+  `context(scope="skills", name="pancite:bibliography-audit")` (requires
+  `pancode mcp trust pancite --skill bibliography-audit` or operator approval
+  on first attended load), or read `pancite://methodology` through
+  `mcp_pancite__:read_resource` (`uri: "pancite://methodology"`). Operators can
+  also invoke PanCite directly with `/pancite:bibliography-audit`.
+- Call `mcp_pancite__verify-citation` per candidate with `citation` =
+  `verify_input` plus `expected_title` and `expected_year` when present; use
+  `mcp_pancite__resolve-paper`, `mcp_pancite__get-citation`,
+  `mcp_pancite__batch-citations`, or `mcp_pancite__search-papers` as PanCite's
+  audit skill directs. All PanCite tools are classed `read` and run without
+  asking.
+- For large bibliographies, delegate verification batches to the `researcher`
+  subagent so raw provider payloads stay out of the main context window
+  (requires `pancode mcp trust pancite --network`).
 
-| status | Verdict | Meaning |
-| --- | --- | --- |
-| `verified` | VERIFIED | The identifier resolves, and the supplied title and year agree |
-| `mismatch` | MISMATCH | The work exists, but a field differs; quote its `differences` |
-| `not_found` | NOT_FOUND | No source record matched; inspect it by hand |
-| `unavailable` | UNAVAILABLE | Every provider failed (offline, rate-limited); inconclusive |
+Map PanCite's statuses to report verdicts (`VERIFIED`, `MISMATCH`, `AMBIGUOUS`,
+`NOT_FOUND`, `UNAVAILABLE`, or `UNVERIFIABLE` when a candidate has neither an
+identifier nor a title).
 
-A candidate with no identifier and no title is UNVERIFIABLE. A candidate with
-only a title can be searched with `mcp_cite-nexus__search-papers`; a title
-match is a lead, not a verification.
-
-## Phase 3 - Fallback without the server
+## Phase 3. Fallback without the server
 
 Use `web_fetch` with GET requests:
 
@@ -79,7 +79,7 @@ Fetch only the candidates that need it, at most one request per candidate.
 
 ## Offline
 
-Phase 1 always works. Without network, CiteNexus answers each lookup with
+Phase 1 always works. Without network, PanCite answers each lookup with
 status `unavailable` and names every provider's `network_error`, and
 `web_fetch` fails. Report those citations as UNAVAILABLE, offline. Never
 report them as NOT_FOUND, and never guess.

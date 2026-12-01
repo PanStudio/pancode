@@ -237,7 +237,7 @@
 				"debug extension reload"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/extension-authoring",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"audit": "pass",
 			"category": "meta"
 		},
@@ -299,7 +299,7 @@
 				"set up pancode"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/meta/pancode-tour",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"audit": "pass",
 			"category": "meta"
 		},
@@ -404,7 +404,7 @@
 		},
 		{
 			"name": "arxiv-literature",
-			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
+			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
 			"triggers": [
 				"search arXiv",
 				"summarize an arXiv paper",
@@ -414,7 +414,7 @@
 				"bibtex for this arxiv paper"
 			],
 			"sourceUrl": "https://github.com/PanStudio/pancode/tree/main/hub/packs/skills/research/arxiv-literature",
-			"version": "0.6.4",
+			"version": "0.6.5",
 			"audit": "pass",
 			"category": "research"
 		},

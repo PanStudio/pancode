@@ -126,6 +126,26 @@ function subjectEnabled(
 	return undefined;
 }
 
+function pickScopeFrom(scopes: Iterable<string>): PluginScope | null {
+	const seen = new Set(scopes);
+	return seen.has("user") ? "user" : seen.has("project") ? "project" : null;
+}
+
+/**
+ * Choose the initial scope when the caller did not pin one: if the opened
+ * category only has copies in project scope, open on project instead of
+ * defaulting to an empty user scope.
+ */
+function defaultHubScope(inv: HubInventory, category: HubCategory): PluginScope {
+	const categoryPackages = selectForCategory(inv, { category, mode: "browse" }).packages;
+	return (
+		pickScopeFrom([
+			...categoryPackages.flatMap((record) => record.copies.map((copy) => copy.scope)),
+			...inv.resources.flatMap((resource) => (resource.kind === category && resource.owner ? [resource.owner.scope] : [])),
+		]) ?? "user"
+	);
+}
+
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const cwd = deps.cwd ?? process.cwd();
 	const read = deps.readInventory ?? readHubInventory;
@@ -188,6 +208,10 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		pairsCache = undefined;
 		inspectionCache = null;
 	};
+
+	if (deps.initialScope === undefined && deps.intent !== "install" && deps.importSource === undefined) {
+		view.scope = defaultHubScope(inventory(), view.category);
+	}
 
 	const inspection = (): HubCopyInspection | undefined => {
 		const member = view.member;

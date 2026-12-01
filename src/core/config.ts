@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS, SETTINGS_FILE_MODE, type ThinkingLevel } from "./defa
 import { writeDiagnostic } from "./diagnostics.js";
 import { markUserConnections } from "./project-connection-urls.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { readSettingsDocument } from "./settings-document.js";
+import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
 import {
 	formatSettingsFailure,
 	issuesKind,
@@ -132,9 +132,10 @@ export function validateSettingsFile(): SettingsValidationResult {
 	const result = validateSettings(parsed ?? {});
 	markUserConnections(result.settings.connections);
 	const projectIdIssue = userStoreProjectIdIssue(parsed);
-	if (projectIdIssue === null) return result;
-	delete result.settings.store.projectId;
-	return { ...result, issues: [...result.issues, projectIdIssue] };
+	if (projectIdIssue !== null) delete result.settings.store.projectId;
+	const combinedIssues = projectIdIssue === null ? result.issues : [...result.issues, projectIdIssue];
+	if (combinedIssues.length === 0) return result;
+	return { ...result, issues: attachSettingsIssueLocations(combinedIssues, path, read.text) };
 }
 
 /** The issue user settings carry when they set `store.projectId`, which only a project's tracked file sets. */

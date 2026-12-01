@@ -26,10 +26,11 @@ A version with no suffix (`0.9.0`) is stable: npm `latest` and `beta`, a GitHub 
 | Job | What it proves |
 | --- | --- |
 | `check` | Typecheck, lint, GUI check and hub check |
-| `build` | `scripts/release/build.mjs` builds the npm tarball, every bundle, the installers and the website once, and uploads them as the `release` artifact, kept for 14 days |
-| `ci (22)`, `ci (24)` | The test tiers and the npm install check, against the `dist/` inside that tarball, on both supported Node majors. These are the branch-protection check names |
+| `build-npm` | `scripts/release/build.mjs --npm-only` builds `dist/`, packs and audits the npm tarball once, and uploads it as `npm-tarball` so the test shards start without waiting for platform bundles or the website |
+| `build` | `scripts/release/build.mjs --from-npm` builds every bundle, the installers and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
+| `ci (22)`, `ci (24)` | Aggregator jobs over the sharded `test-22` and `test-24` matrix jobs, which run the test tiers and the npm install check against the `dist/` inside `npm-tarball`. Node 24 runs the core, GUI, package and packed-install tiers; Node 22 runs core, package and packed-install (no GUI unit tier). These are the branch-protection check names |
 | `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64 and arm64, Alpine (musl) x64 and arm64, CentOS 7 (glibc 2.17), macOS arm64 and x64, and Windows x64 and arm64 |
-| `browser smoke`, `gui api smoke` | The desktop app in the runner's Chrome and through its HTTP API |
+| `browser smoke`, `gui api smoke` | The desktop app in the runner's Chrome (aggregated from `browser-smoke-shard` across width and zoom slices) and through its HTTP API |
 
 A dispatch with `release` checked builds and tests nothing. It runs two jobs, and publishes the files the push run of the same commit built and tested:
 

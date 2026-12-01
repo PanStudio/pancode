@@ -102,7 +102,7 @@ const EXTENSION_TYPES: Readonly<Record<string, BoardImageType>> = {
 };
 
 // An SVG document may open with a byte order mark, an XML declaration, comments and a doctype before its root.
-const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/iu;
+const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/iu;
 
 /** The image type the bytes themselves carry, from their signature; null when they are no image the board draws. */
 function sniffImage(bytes: Uint8Array): BoardImageType | null {

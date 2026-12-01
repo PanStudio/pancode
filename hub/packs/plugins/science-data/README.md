@@ -1,7 +1,7 @@
 # Science data pack
 
 A skill for reading scientific data without changing it. The skill answers
-with PanCode's built-in `data` tool first: structure, CF attributes, hyperslabs and
+via PanCode's built-in `data` capability (`gateway(op="call", capability="data", args={op: ..., path: ...})`) first: structure, CF attributes, hyperslabs and
 summary statistics for HDF5, NetCDF and Parquet, plus CSV and JSON, read-only
 and with no Python. Only for a question `data` cannot answer (grouped or
 filtered aggregates, correlations, hypothesis tests, pivots) does it write a
@@ -72,7 +72,7 @@ goes over https to the source's own host or a host in its `resourceHosts`
 
 The pack's `.mcp.json` declares the `catalog` server for Claude Code, and any
 other MCP host runs it as a stdio server with `node <pack>/server.mjs`
-(Node.js 22 or later). Outside PanCode there is no `data` tool or store, so the
+(Node.js 22 or later). Outside PanCode there is no `data` or `store` capability, so the
 skill reads files with a short read-only script and asks for dataset paths.
 
 ## Datasets and results in the store
@@ -86,7 +86,7 @@ from the shell with `pancode store put <tag> <file>`.
 
 ## Read-only by default
 
-The `data` tool is read-only and runs without asking. A `run_script` step opens
+The `data` capability is read-only and runs without asking. A `run_script` step opens
 each file in read mode, declares it in `inputs`, and records the command and the
 file's hash.
 

@@ -21,6 +21,7 @@ import { readPancodeVersion, resolvePackageRoot } from "../core/package-root.js"
 import { AUTHORIZATION_SHAPE, holdsCredentialShape } from "../core/secret-shapes.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
+import { safetyLooseningReason } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
@@ -114,9 +115,17 @@ export type PortableSettingsParseResult =
 	| { readonly ok: true; readonly document: PortableSettingsExport; readonly leafPaths: string[] }
 	| { readonly ok: false; readonly errors: string[] };
 
+export interface SafetyLoosening {
+	readonly path: string;
+	readonly from: unknown;
+	readonly to: unknown;
+	readonly summary: string;
+}
+
 export interface PortableImportDiff {
 	readonly candidate: PancodeSettings;
 	readonly changedPaths: string[];
+	readonly safetyLoosenings: ReadonlyArray<SafetyLoosening>;
 	readonly unifiedDiff: string;
 }
 
@@ -282,6 +291,21 @@ export function parsePortableSettingsExport(yamlText: string): PortableSettingsP
 	};
 }
 
+function formatValue(value: unknown): string {
+	return value === undefined ? "unset" : JSON.stringify(value);
+}
+
+function checkSafetyLoosening(path: string, before: unknown, after: unknown): SafetyLoosening | null {
+	const reason = safetyLooseningReason(path, before, after);
+	if (reason === null) return null;
+	return {
+		path,
+		from: before,
+		to: after,
+		summary: `${path}: ${formatValue(before)} -> ${formatValue(after)} (${reason})`,
+	};
+}
+
 /**
  * Overlay the imported portable leaves onto `current`, validate the resulting
  * settings and produce one unified diff over only the leaves that changed.
@@ -306,6 +330,7 @@ export function diffPortableImport(
 		throw new Error(revalidated.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; "));
 	}
 	const changedPaths: string[] = [];
+	const safetyLoosenings: SafetyLoosening[] = [];
 	const beforeSubset: Record<string, unknown> = {};
 	const afterSubset: Record<string, unknown> = {};
 	for (const path of leafPaths) {
@@ -313,10 +338,14 @@ export function diffPortableImport(
 		const after = getAtPath(revalidated.settings, path);
 		if (settingsValuesEqual(before, after)) continue;
 		changedPaths.push(path);
+		const loosened = checkSafetyLoosening(path, before, after);
+		if (loosened !== null) safetyLoosenings.push(loosened);
 		if (before !== undefined) setNestedValue(beforeSubset, path, before);
 		if (after !== undefined) setNestedValue(afterSubset, path, after);
 	}
-	if (changedPaths.length === 0) return { candidate: revalidated.settings, changedPaths: [], unifiedDiff: "" };
+	if (changedPaths.length === 0) {
+		return { candidate: revalidated.settings, changedPaths: [], safetyLoosenings: [], unifiedDiff: "" };
+	}
 	const render = (doc: Record<string, unknown>) =>
 		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
 	const unifiedDiff = createTwoFilesPatch(
@@ -328,7 +357,7 @@ export function diffPortableImport(
 		`import:${imported.name}`,
 		{ context: 3 },
 	).trimEnd();
-	return { candidate: revalidated.settings, changedPaths, unifiedDiff };
+	return { candidate: revalidated.settings, changedPaths, safetyLoosenings, unifiedDiff };
 }
 
 export interface TextSink {

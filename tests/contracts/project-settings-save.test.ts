@@ -10,6 +10,7 @@ import { parse as parseYaml } from "yaml";
 import { settingsPath } from "../../src/core/config.js";
 import { installDiagnosticSink } from "../../src/core/diagnostics.js";
 import { readLayeredSettings, updateProjectLocalSettings } from "../../src/core/settings-layers.js";
+import { removeUnknownProjectSettingsKeys } from "../../src/core/settings-repair.js";
 import { captureProjectSurface, recordProjectSurfaceTrust } from "../../src/core/workspace-trust.js";
 import { startConfigWatcher } from "../../src/domains/config/watcher.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -241,6 +242,35 @@ test("Edit settings file creates the project settings file when the project has 
 		match(notices.at(-1) ?? "", /^success: Saved/);
 		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 		strictEqual(readLayeredSettings(workspace).settings.interface.smoothStreaming, "off");
+	} finally {
+		home.restore();
+	}
+});
+
+test("unknown-key repair never records trust for a project settings file replaced after trust was approved", async () => {
+	const home = await isolatePancodeEnv("pancode-project-repair-trust-race-");
+	try {
+		const workspace = join(home.dir, "workspace");
+		const configDir = join(workspace, ".pancode");
+		mkdirSync(configDir, { recursive: true });
+		const teamFile = join(configDir, "settings.yaml");
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		approve(workspace);
+		const trustedHash = captureProjectSurface(workspace, "settings").contentHash;
+		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
+
+		// Simulate an unreviewed replacement (such as git pull) before repair runs.
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: high\nfleet:\n  default:\n    node: local\n");
+		const result = removeUnknownProjectSettingsKeys(workspace);
+		strictEqual(result.removed.length, 1);
+		strictEqual(result.removed[0]?.path, "fleet.default.node");
+
+		const after = captureProjectSurface(workspace, "settings");
+		strictEqual(after.verdict, "changed");
+		ok(after.contentHash !== trustedHash);
+		// Restoring settings A still reads as trusted, confirming the repair recorded no new trust hash.
+		writeFileSync(teamFile, "chat:\n  thinkingLevel: low\nfleet:\n  default:\n    node: local\n");
+		strictEqual(captureProjectSurface(workspace, "settings").verdict, "trusted");
 	} finally {
 		home.restore();
 	}

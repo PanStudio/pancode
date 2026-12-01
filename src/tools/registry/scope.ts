@@ -48,6 +48,8 @@ export interface ParkedCall {
 	settledHookEffects?: ReadonlyArray<MiddlewareEffect>;
 	/** Settles an operator-only ask once the operator approves it (a contained command's egress ask). */
 	approve?: (requestedBy: string | undefined) => void;
+	/** Settles an operator-only ask as unasked (not remembered as a denial) when its turn ends. */
+	cancelUnasked?: () => void;
 }
 
 export type ContainedRoots = NonNullable<NonNullable<SafetyDecision["policy"]>["shellSandbox"]>;

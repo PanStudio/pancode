@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import { messageCallsForAccounting } from "../core/message-accounting.js";
+import type { TurnNoAnswerCause } from "../core/telemetry/enums.js";
 import { ToolNames } from "../core/tool-names.js";
 import { displayImageMimeType, toolResultImages, toolResultShotPaths } from "../core/tool-result-images.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
@@ -124,6 +125,8 @@ export interface ActivePrompt {
 	/** True once the engine reported a turn end (`message_end` or `agent_end`). */
 	sawTurnEnd: boolean;
 	stopReason: string;
+	/** Set when the turn ended with no answer; distinguishes a no-answer refusal from a provider refusal. */
+	noAnswer?: TurnNoAnswerCause;
 	/** The operator turns and call attempts the usage block reads from the telemetry read model. */
 	turn: AcpPromptTurn;
 	/** The usage block the turn's last meter frame carried, which the prompt response repeats. */
@@ -651,6 +654,33 @@ export function mapAcpStopReason(raw: unknown): string {
 }
 
 /** Applies a message's stop reason to the active prompt, tracking the error sentinel. */
+/**
+ * Resolve a turn's ACP `stopReason` and `pancode/turn` meta in one place for both live prompt responses and session
+ * replay. A no-answer turn returns `refusal` (so third-party ACP clients never treat it as complete) and carries
+ * `noAnswer` in turn `_meta` (so PanCode clients distinguish it from a provider refusal and render it failed).
+ */
+export function acpTurnEnding(input: {
+	stopReason?: string;
+	model?: string;
+	connection?: string;
+	ttftMs?: number;
+	outputTokensPerSecond?: number;
+	noAnswer?: TurnNoAnswerCause;
+}): { stopReason?: string; turnMeta?: Record<string, unknown> } {
+	const stopReason = input.noAnswer !== undefined ? "refusal" : input.stopReason;
+	const turnMeta: Record<string, unknown> = {
+		...(input.model ? { model: input.model } : {}),
+		...(input.connection ? { connection: input.connection } : {}),
+		...(input.ttftMs !== undefined ? { ttftMs: input.ttftMs } : {}),
+		...(input.outputTokensPerSecond !== undefined ? { outputTokensPerSecond: input.outputTokensPerSecond } : {}),
+		...(input.noAnswer !== undefined ? { noAnswer: input.noAnswer } : {}),
+	};
+	return {
+		...(stopReason !== undefined ? { stopReason } : {}),
+		...(Object.keys(turnMeta).length > 0 ? { turnMeta } : {}),
+	};
+}
+
 function applyStopReason(active: ActivePrompt, message: unknown): void {
 	const mapped = mapAcpStopReason(isRecord(message) ? message.stopReason : undefined);
 	if (mapped === "error") {
@@ -1287,8 +1317,14 @@ export function handleChatEvent(
 		for (const message of messages) noteSettledCalls(active.turn, message);
 		const last = [...messages].reverse().find((message) => isRecord(message) && message.role === "assistant");
 		if (last !== undefined) applyStopReason(active, last);
-		// ACP has no stop reason for this, so end_turn stands and the client reads why as a notice.
+		// ACP has no failed stopReason: return refusal so third-party clients do not treat a no-answer turn as complete,
+		// and carry the typed cause in turn _meta so PanCode clients tell it apart from a provider refusal and render failed.
 		const ending = classifyTurnEnding(messages as ReadonlyArray<AgentMessage>);
+		if (ending?.kind === "no_answer") {
+			active.noAnswer = ending.cause;
+			const resolved = acpTurnEnding({ stopReason: active.stopReason, noAnswer: ending.cause });
+			if (resolved.stopReason !== undefined) active.stopReason = resolved.stopReason;
+		}
 		// The answer of a `call_not_run` turn already streamed and stands; the notice states only the calls it ended on.
 		const notice =
 			ending?.kind === "no_answer"

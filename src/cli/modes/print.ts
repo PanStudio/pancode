@@ -117,16 +117,13 @@ function createInitialHeadlessResult(): HeadlessMainAgentResult {
 		text: "",
 		narration: "",
 		answerEntries: [],
-		terminatedByFinish: false,
 		error: null,
 		sawTerminatingToolResult: false,
 		completion: null,
-		terminatingToolText: "",
 		abortReason: null,
 		lastNotice: null,
 		operatorMemory: null,
 		noAnswer: null,
-		endedQuietly: false,
 		callsNotRun: null,
 		admissionRefused: false,
 		harnessStopped: false,
@@ -424,7 +421,6 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		result.error === null &&
 		!(result.outputExhausted && !result.sawTerminatingToolResult) &&
 		result.noAnswer === null &&
-		!(result.endedQuietly && !result.sawTerminatingToolResult) &&
 		(result.text.length > 0 || result.sawTerminatingToolResult);
 	try {
 		const submitOptions = {

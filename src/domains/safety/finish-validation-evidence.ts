@@ -24,6 +24,7 @@ import {
 	validationCheckFields,
 	validationCheckId,
 } from "./finish-entries.js";
+import { runScriptCommand } from "./run-script-command.js";
 import { scanShellLike } from "./shell-scan.js";
 
 /**
@@ -157,12 +158,13 @@ function bashValidationCall(
 	return candidate;
 }
 
-/** A model `bash` call's id, for a check the shared fold settles that the finish vocabulary does not name. */
+/** A model `bash` or `run_script` call's id, for a check the shared fold settles that the finish vocabulary does not name. */
 function bashCallId(entry: unknown): string | null {
 	const record = asRecord(entry);
 	if (record?.kind !== "message" || record.role !== "tool_call") return null;
 	const payload = asRecord(record.payload);
-	if (payload === null || stringFromFirst(payload, ["name", "toolName", "tool"]) !== "bash") return null;
+	const tool = payload === null ? null : stringFromFirst(payload, ["name", "toolName", "tool"]);
+	if (payload === null || (tool !== "bash" && tool !== "run_script")) return null;
 	return stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
 }
 
@@ -179,7 +181,7 @@ function observedCheckEvidence(pass: ObservedCheck, turnId: string | null, marke
 	};
 }
 
-/** A model `bash` call's runs of declared checks, each credited when the call's result succeeds. */
+/** A model `bash` or `run_script` call's runs of declared checks, each credited when the call's result succeeds. */
 function bashDeclaredVerifierCalls(
 	entry: unknown,
 	workspaceRoot: string | undefined,
@@ -189,15 +191,18 @@ function bashDeclaredVerifierCalls(
 	const record = asRecord(entry);
 	if (record?.kind !== "message" || record.role !== "tool_call") return [];
 	const payload = asRecord(record.payload);
-	if (payload === null || stringFromFirst(payload, ["name", "toolName", "tool"]) !== "bash") return [];
+	const tool = payload === null ? null : stringFromFirst(payload, ["name", "toolName", "tool"]);
+	if (payload === null || (tool !== "bash" && tool !== "run_script")) return [];
 	const args = asRecord(payload.args ?? payload.arguments ?? payload.input);
-	if (typeof args?.command !== "string") return [];
-	const execution = workspaceValidationCommand(args.command, args.cwd, workspaceRoot);
+	const command =
+		tool === "bash" ? (typeof args?.command === "string" ? args.command : null) : runScriptCommand(args ?? undefined);
+	if (command === null) return [];
+	const execution = workspaceValidationCommand(command, args?.cwd, workspaceRoot);
 	if (execution === null) return [];
 	const toolCallId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
 	if (toolCallId === null) return [];
 	const turnId = turnIdOf(entry);
-	return declaredCheckRuns(args.command, shellBase(workspaceRoot, args.cwd), declared).map(({ check }) => {
+	return declaredCheckRuns(command, shellBase(workspaceRoot, args?.cwd), declared).map(({ check }) => {
 		const catalog = catalogCheckExecution(check, workspaceRoot);
 		return {
 			toolCallId,

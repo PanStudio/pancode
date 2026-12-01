@@ -25,6 +25,7 @@ import {
 import type { AcpServerScope } from "./server-scope.js";
 import type { ActivePrompt } from "./server-tool-updates.js";
 import {
+	acpTurnEnding,
 	createActivePromptState,
 	reportConsentAsk,
 	sendTextChunks,
@@ -46,20 +47,25 @@ function promptResponse(
 		...turnUsageMeta(session, active.turn),
 		...(session ? { session: sessionUsageTotals(session) } : {}),
 	};
-	return {
+	// A rate over less than RATE_MIN_WINDOW_MS of generation measured the delivery, not the model, so it is left out.
+	const outputTokensPerSecond =
+		active.generationMs !== undefined && active.generationMs >= RATE_MIN_WINDOW_MS && active.timedOutputTokens
+			? active.timedOutputTokens / (active.generationMs / 1000)
+			: undefined;
+	const resolved = acpTurnEnding({
 		stopReason,
+		...(active.model ? { model: active.model } : {}),
+		...(active.connection ? { connection: active.connection } : {}),
+		...(active.ttftMs !== undefined ? { ttftMs: active.ttftMs } : {}),
+		...(outputTokensPerSecond !== undefined ? { outputTokensPerSecond } : {}),
+		...(active.noAnswer !== undefined ? { noAnswer: active.noAnswer } : {}),
+	});
+	return {
+		stopReason: resolved.stopReason ?? stopReason,
 		_meta: {
 			...ceiling,
 			[ACP_USAGE_META_KEY]: fullUsage ? usage : compactUsage(usage),
-			[ACP_TURN_META_KEY]: {
-				...(active.model ? { model: active.model } : {}),
-				...(active.connection ? { connection: active.connection } : {}),
-				...(active.ttftMs !== undefined ? { ttftMs: active.ttftMs } : {}),
-				// A rate over less than RATE_MIN_WINDOW_MS of generation measured the delivery, not the model, so it is left out.
-				...(active.generationMs !== undefined && active.generationMs >= RATE_MIN_WINDOW_MS && active.timedOutputTokens
-					? { outputTokensPerSecond: active.timedOutputTokens / (active.generationMs / 1000) }
-					: {}),
-			},
+			[ACP_TURN_META_KEY]: resolved.turnMeta ?? {},
 		},
 	};
 }

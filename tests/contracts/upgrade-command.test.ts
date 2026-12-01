@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
 import { extractGlobalFlags } from "../../src/cli/argv.js";
 import { runUpgradeCommand, type UpgradeDependencies } from "../../src/cli/upgrade.js";
-import { detectNewerHome, initializePancodeHome } from "../../src/core/init.js";
+import { initializePancodeHome } from "../../src/core/init.js";
 import { readPancodeVersion } from "../../src/core/package-root.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
@@ -493,7 +493,7 @@ test("rollback refuses manager-owned installs before any child command", async (
 	assert.match(named.stdout, /npm install -g --prefix .* @panstudio\/pancode@0\.6\.9/);
 });
 
-test("a native rollback only runs the installer rollback without stamping downgradedFrom in home.json", {
+test("a native rollback only runs the installer rollback and leaves home.json unchanged", {
 	skip: process.platform === "win32",
 }, async (t) => {
 	const home = await isolatePancodeEnv("pancode-rollback-home-");
@@ -531,7 +531,6 @@ test("a native rollback only runs the installer rollback without stamping downgr
 	assert.equal(code, 0);
 	const stamped = JSON.parse(readFileSync(join(home.dir, "state", "home.json"), "utf8"));
 	assert.deepEqual(stamped, before);
-	assert.equal("downgradedFrom" in stamped, false);
 });
 
 test("upgrade refuses while another registered session runs from an npm prefix the deferred wrapper owns", async (t) => {
@@ -569,19 +568,6 @@ test("upgrade refuses while another registered session runs from an npm prefix t
 	assert.match(result.stdout + result.stderr, new RegExp(`${pid}@${hostname().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 	assert.throws(f.calls, /ENOENT/, "no package manager ran");
 	assert.equal(existsSync(join(hold, ".pancode-update.json")), false);
-});
-
-test("a home a 0.7.1 pre-release build stamped opens under 0.8.0 without the older-version prompt", async (t) => {
-	const home = await isolatePancodeEnv("pancode-prerelease-stamp-");
-	t.after(() => home.restore());
-	initializePancodeHome();
-	for (const version of ["0.7.1", "0.7.1-dev", "0.7.1-rc.0", "0.7.0"]) {
-		writeFileSync(
-			join(home.dir, "state", "home.json"),
-			JSON.stringify({ version, upgradedFrom: "0.7.0", platform: "linux", nodeVersion: "v24" }),
-		);
-		assert.equal(detectNewerHome(), null, version);
-	}
 });
 
 test("an upgrade without keyboard-facing changes points at its CHANGELOG section", () => {

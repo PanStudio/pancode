@@ -59,9 +59,9 @@ export { openBrowser } from "./process-policy.js";
 declare const __PANCODE_GUI_BUNDLED__: boolean;
 const bundled = typeof __PANCODE_GUI_BUNDLED__ !== "undefined" && __PANCODE_GUI_BUNDLED__;
 export async function inspectGuiBackground(fix: boolean) {
-	const { inspectBackground } = await import("./launcher/background.js");
+	const { defaultBackgroundDir, inspectBackground } = await import("./launcher/background.js");
 	return inspectBackground(
-		join(resolvePancodeDirs().state, "gui/background"),
+		await defaultBackgroundDir(),
 		{
 			node: process.execPath,
 			entry: fileURLToPath(import.meta.url),
@@ -124,8 +124,8 @@ export async function main(args = process.argv.slice(2)) {
 	};
 	let backgroundAbsent = false;
 	if (values.reuse !== "never") {
-		const directory = join(resolvePancodeDirs().state, "gui/background");
 		const background = await import("./launcher/background.js");
+		const directory = await background.defaultBackgroundDir();
 		const version = getVersionInfo().pancode;
 		const reused =
 			values.reuse === "required"

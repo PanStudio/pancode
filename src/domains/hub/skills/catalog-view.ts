@@ -2,13 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type PrecomputedRanking, rankByPrecomputedScore } from "../../../core/precomputed-rank.js";
 import { neutralizeFraming } from "../../../core/reminder-framing.js";
-import {
-	SKILL_INSTALL_OFFER_OPTION_NEVER,
-	SKILL_INSTALL_OFFER_OPTION_NOT_NOW,
-	SKILL_INSTALL_OFFER_OPTION_PROJECT,
-	SKILL_INSTALL_OFFER_OPTION_USER,
-	SKILL_SUGGESTION_ANCHOR,
-} from "../../../core/skill-activation.js";
+import { SKILL_SUGGESTION_ANCHOR } from "../../../core/skill-activation.js";
 import { type LexicalMatchMode, lexicalMatches, normalize } from "./lexical-match.js";
 import type { Skill, SkillMcpOrigin } from "./loader.js";
 import type { MarketplaceSkill } from "./marketplace.js";
@@ -175,7 +169,7 @@ function activationProtocolLine(modelActivation: boolean): string {
 }
 
 function marketplaceOfferClause(): string {
-	return `When no installed skill serves the task but a marketplace skill above genuinely does, you may instead ask the operator with ask_user (mode=single_question, header "Install skill") whether to install it, offering exactly: "${SKILL_INSTALL_OFFER_OPTION_PROJECT}", "${SKILL_INSTALL_OFFER_OPTION_USER}", "${SKILL_INSTALL_OFFER_OPTION_NOT_NOW}", "${SKILL_INSTALL_OFFER_OPTION_NEVER}". PanCode handles those exact offer options. An explicit operator request or approval also authorizes the documented hub install CLI. After installation, refresh the inventory; distinguish installed from ready and report /reload hub when required.`;
+	return `When no installed skill serves the task but a marketplace skill above genuinely does, offer it only when PanCode attaches a tagged ask_user note for that skill (or suggest /skill <name> in text when none is attached). An explicit operator request or approval also authorizes the documented hub install CLI. After installation, refresh the inventory; distinguish installed from ready and report /reload hub when required.`;
 }
 
 /**

@@ -21,9 +21,9 @@ triggers:
 
 Use before counting, summing, averaging, joining, plotting or modeling any table, especially when orders span multiple rows or transactions contain cancellations, negative quantities, missing IDs, zero or negative prices, or duplicates.
 
-## 1. Use the `data` tool first, then measure grain
+## 1. Use `data` via `gateway` first, then measure grain
 
-PanCode's read-only `data` tool answers without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet. `op="stats"` profiles every column; `where` with `aggregates=["count"]` counts each messy class (`{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"UnitPrice": {"lte": 0}}`, `{"CustomerID": {"is_null": true}}`; `is_null` matches empty cells only, and NA markers show as the column's `sentinels`). `aggregates=["count", "count_distinct:Order ID"]` gives lines versus orders, and adding `group_by=["Order ID"]` lists the orders with the most lines first. A figure is exact only with `complete: true`; `op="select"` with `where` shows sample rows, never counts.
+Call PanCode's read-only `data` capability through `gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select", path: "<file>", ...})` without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet. `args={op: "stats", path: "<file>"}` profiles every column; `args={op: "stats", path: "<file>", where: {...}, aggregates: ["count"]}` counts each messy class (`{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"UnitPrice": {"lte": 0}}`, `{"CustomerID": {"is_null": true}}`; `is_null` matches empty cells only, and NA markers show as the column's `sentinels`). `args={op: "stats", path: "<file>", aggregates: ["count", "count_distinct:Order ID"]}` gives lines versus orders, and adding `group_by: ["Order ID"]` lists the orders with the most lines first. A figure is exact only with `complete: true`; `args={op: "select", path: "<file>", where: {...}}` shows sample rows, never counts.
 
 When you need exact duplicate rows, fixed-within-key level mapping, join fan-out (`--rows-were`), or a Data board fact in `PANCODE_BOARD_FACTS`, run the bundled report relative to `<base_dir>`:
 

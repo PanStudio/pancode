@@ -27,7 +27,7 @@ import {
 	readBackgroundConfig,
 } from "./background-config.js";
 import { desktopEntry, type LaunchPaths } from "./desktop-entry.js";
-import { sha256Hex } from "./fs-util.js";
+import { missing, sha256Hex } from "./fs-util.js";
 import { contents, installLauncher, launcherClash, launcherStatus, uninstallLauncher } from "./install.js";
 import {
 	assertMacosAppRemovable,
@@ -292,7 +292,8 @@ export async function installBackground(
 				)
 			)
 				throw new Error("Background handover requires the same PanCode data roots. Run: pancode gui background status");
-			await assertWindowsLauncherRemovable(directory);
+			// Handover runs loadInstallManifest next, which repairs an invalid record in place instead of looping.
+			await assertWindowsLauncherRemovable(directory, { allowInvalid: true });
 		}
 		launchMoved = foreign || !sameLaunch(state.config.launch, proposed.launch);
 		if (launchMoved) {
@@ -323,7 +324,7 @@ export async function installBackground(
 				`PanCode.app is already installed at ${app.appPath}. Uninstall it before moving it to ${targetApp}.`,
 			);
 	} else if (platform === "win32" && options.windowsLauncher !== false) {
-		await assertWindowsLauncherInstallable(directory, winFolders);
+		await assertWindowsLauncherInstallable(directory, winFolders, process.env, options.runWindowsPowerShell);
 	}
 	if (launchMoved && hasLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
@@ -700,6 +701,28 @@ export async function startCurrentBackground(
 	return started;
 }
 
+/**
+ * Canonicalize the state root's existing prefix so symlinked homes (such as macOS /var -> /private/var)
+ * and Windows 8.3 short paths (such as RUNNER~1) resolve before joining gui/background, while still
+ * letting installBackground refuse a symlink planted at gui/background itself.
+ */
+export async function defaultBackgroundDir(stateDir: string = resolvePancodeDirs().state): Promise<string> {
+	let current = resolve(stateDir);
+	const tail: string[] = [];
+	for (;;) {
+		try {
+			const real = await realpath(current);
+			return join(real, ...tail.reverse(), "gui/background");
+		} catch (error) {
+			if (!missing(error)) return join(stateDir, "gui/background");
+			const parent = dirname(current);
+			if (parent === current) return join(stateDir, "gui/background");
+			tail.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
 export async function background(args: string[], launch: LaunchPaths, platform: string = process.platform) {
 	const { values, positionals } = parseArgs({
 		args,
@@ -743,7 +766,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		return;
 	}
 	const hostPlatform = platform as NodeJS.Platform;
-	const directory = values.directory ?? join(resolvePancodeDirs().state, "gui/background");
+	const directory = values.directory ?? (await defaultBackgroundDir());
 	if (!isAbsolute(directory) || resolve(directory) !== directory)
 		throw new Error("--directory must be an absolute normalized path.");
 	if (command === "status") {

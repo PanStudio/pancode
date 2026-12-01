@@ -26,14 +26,12 @@ import { checkOutputReader, createRunEffectsRecorder } from "../../src/domains/s
 import { turnSettlementFromCalls } from "../../src/domains/telemetry/call-facts.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import {
-	bareFinishVerdict,
 	completionOfToolResult,
 	FINISH_WITHOUT_REPLY_REFUSAL,
 	finishRoundDue,
 	finishSiblingRefusal,
 	finishTool,
 	sealCompletion,
-	withoutReplyLimitation,
 } from "../../src/tools/finish.js";
 import { LIMITATION_REASONS, limitationTool } from "../../src/tools/limitation.js";
 import { validateBuiltinToolPolicy } from "../../src/tools/policy.js";
@@ -1234,7 +1232,10 @@ describe("the limitation tool", () => {
 		const refused = await limitationTool.run({ scope: `8 modules not ported; ${claim}`, reason: "other" });
 		strictEqual(refused.kind, "error");
 		ok(refused.kind === "error" && refused.details?.refusal === "tools_open", JSON.stringify(refused));
-		const finished = await finishTool.run({ state: "partly_done", limitations: [{ what: claim, why: "other" }] });
+		const finished = await finishTool.run(
+			{ state: "partly_done", limitations: [{ what: claim, why: "other" }] },
+			{ finishReplied: true },
+		);
 		ok(finished.kind === "error" && finished.details?.refusal === "tools_open", JSON.stringify(finished));
 		// A missing runner or an unavailable host tool is a real limitation and still records, and so is a JetBrains-style
 		// "tool window" panel task that says nothing about the run's tools being gone.
@@ -1257,7 +1258,10 @@ describe("the limitation tool", () => {
 
 describe("the finish declaration (fleet design 4.3)", () => {
 	it("ends the turn with a typed declaration, runs alone, skips the gate when unfinished, and is pinned only unattended", async () => {
-		const declared = await finishTool.run({ state: "partly_done", remaining: ["docs"], limitations: [] });
+		const declared = await finishTool.run(
+			{ state: "partly_done", remaining: ["docs"], limitations: [] },
+			{ finishReplied: true },
+		);
 		strictEqual(declared.kind, "ok");
 		ok(declared.kind === "ok" && declared.terminate === true);
 		deepStrictEqual(declared.kind === "ok" ? declared.details?.completion : null, {
@@ -1266,13 +1270,13 @@ describe("the finish declaration (fleet design 4.3)", () => {
 			unverified: [],
 			remaining: ["docs"],
 		});
-		strictEqual((await finishTool.run({ state: "finished" })).kind, "error");
+		strictEqual((await finishTool.run({ state: "finished" }, { finishReplied: true })).kind, "error");
 		// CLI-P49: the measured description, verbatim; no "alone" anywhere the model reads about finish. CLI-P50: the
 		// refusal repeats the reply rule, and each refusal is counted on its turn's turn.settled so the rate per model is
 		// readable (absent when none was refused).
 		strictEqual(
 			finishTool.description,
-			"finish is only for a turn in which you called another tool: a reply that called none (a greeting, an answer, a question back) is complete as text and never calls finish. After such work, declare how the turn ended. Write your reply to the user as text first; then, in that same response, call finish as the only tool call. finish adds no text of its own and ends the turn.",
+			"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
 		);
 		ok(FINISH_WITHOUT_REPLY_REFUSAL.includes("Write your reply to the user as text first; then, in that same response"));
 		for (const text of [
@@ -1306,6 +1310,7 @@ describe("the finish declaration (fleet design 4.3)", () => {
 		const turn = {
 			headless: true,
 			origin: "operator",
+			replied: true,
 			declared: false,
 			calledWork: true,
 			spent: false,
@@ -1321,55 +1326,30 @@ describe("the finish declaration (fleet design 4.3)", () => {
 		strictEqual(finishRoundDue({ ...turn, headless: false, origin: "continuation", promptOrigin: "job" }), true);
 		strictEqual(finishRoundDue({ ...turn, headless: false, origin: "continuation", promptOrigin: "operator" }), false);
 		strictEqual(finishRoundDue({ ...turn, origin: "continuation", promptOrigin: "operator" }), true);
-		for (const change of [{ declared: true }, { calledWork: false }, { spent: true }, { toolsLocked: true }])
+		for (const change of [
+			{ replied: false },
+			{ declared: true },
+			{ calledWork: false },
+			{ spent: true },
+			{ toolsLocked: true },
+		])
 			strictEqual(finishRoundDue({ ...turn, ...change }), false, JSON.stringify(change));
 	});
 
-	it("refuses an attended finish whose response carries no reply text once per user turn (FX-40)", () => {
-		const finish = { name: ToolNames.Finish, arguments: { state: "done" } };
-		const attended = { headless: false, origin: "operator", refusedThisTurn: false };
-		const bare = {
-			content: [{ type: "thinking", thinking: "done" }, { type: "text", text: " \n" }, { type: "toolCall" }],
-		};
-		strictEqual(bareFinishVerdict(finish, bare, attended), "refuse");
-		// The turn's one refusal is spent: the next bare finish runs, and its declaration records the missing reply.
-		strictEqual(bareFinishVerdict(finish, bare, { ...attended, refusedThisTurn: true }), "admit");
-		deepStrictEqual(withoutReplyLimitation({ state: "done", limitations: [], unverified: [] }).limitations, [
-			{ what: "the response that declared completion carried no reply text for the operator", why: "other" },
-		]);
+	it("refuses finish whenever the turn has no reply text, fail-closed when finishReplied is absent", async () => {
+		for (const options of [undefined, {}, { finishReplied: false }] as const) {
+			const refused = await finishTool.run({ state: "done" }, options);
+			strictEqual(refused.kind, "error");
+			if (refused.kind === "error") {
+				strictEqual(refused.message, FINISH_WITHOUT_REPLY_REFUSAL);
+				deepStrictEqual(refused.details?.refusal, { kind: "no_reply" });
+			}
+		}
 		// A refused call carries no declaration in its result, so it seals nothing.
 		strictEqual(completionOfToolResult(ToolNames.Finish, { details: {} }), null);
-		const replied = { content: [{ type: "text", text: "pineapple" }, { type: "toolCall" }] };
-		strictEqual(bareFinishVerdict(finish, replied, attended), null);
-		strictEqual(bareFinishVerdict({ name: ToolNames.Read, arguments: {} }, bare, attended), null);
-		for (const unattended of ["job", "continuation"].map((origin) => ({ headless: false, origin })))
-			strictEqual(
-				bareFinishVerdict(finish, bare, { ...unattended, refusedThisTurn: false }),
-				null,
-				JSON.stringify(unattended),
-			);
-		// CLI-P46: a chain a job or a headless run owns stays unattended (the attended roll is in continuation-last-tool-call).
-		const rolled = { headless: false, origin: "continuation", promptOrigin: "job", refusedThisTurn: false };
-		strictEqual(bareFinishVerdict(finish, bare, rolled), null);
-		// CLI-P49: a headless main run whose whole user turn wrote no text is refused once like an attended one, and the
-		// admitted second bare finish drops to partly_done with the missing reply limited and unverified. A turn that wrote
-		// its reply earlier (the pinned declaration round) declares bare.
-		const headless = { headless: true, origin: "operator", refusedThisTurn: false, repliedThisTurn: false };
-		strictEqual(bareFinishVerdict(finish, bare, headless), "refuse");
-		strictEqual(
-			bareFinishVerdict(finish, bare, { ...headless, origin: "continuation", promptOrigin: "operator" }),
-			"refuse",
-		);
-		strictEqual(bareFinishVerdict(finish, bare, { ...headless, refusedThisTurn: true }), "admit");
-		strictEqual(bareFinishVerdict(finish, bare, { ...headless, repliedThisTurn: true }), null);
-		strictEqual(bareFinishVerdict(finish, replied, headless), null);
-		deepStrictEqual(withoutReplyLimitation({ state: "done", limitations: [], unverified: [] }, true), {
-			state: "partly_done",
-			limitations: [
-				{ what: "the response that declared completion carried no reply text for the operator", why: "other" },
-			],
-			unverified: ["no reply text: the run wrote no answer for the request"],
-		});
+		const admitted = await finishTool.run({ state: "done" }, { finishReplied: true });
+		strictEqual(admitted.kind, "ok");
+		ok(admitted.kind === "ok" && admitted.terminate === true);
 	});
 
 	it("assesses a textless declared done over an unvalidated edit as partly_done (fleet design 4.3)", () => {

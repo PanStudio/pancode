@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { AssistantMessage, Context, Message, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, Message, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import {
 	createAssistantMessageEventStream,
 	createInitialSystemMessage,
@@ -37,6 +37,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 
 export { bindCodexUserTurn as setEngineCodexUserTurn } from "./apis/codex-turn-state.js";
 
+import { settleEngineTerminalTurn } from "./ai.js";
 import { engineMainStreamSimple, engineStreamSimple } from "./api-registry.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
 import { filterAssistantProseStream } from "./assistant-prose-stream.js";
@@ -352,6 +353,44 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 		...agentOptions,
 		streamFn: beforeStreamRequest ? admit : invoke,
 		...(beforeToolBatch ? { beforeToolCall: batchAwareBeforeToolCall(beforeToolBatch, options.beforeToolCall) } : {}),
+	});
+	const terminalToolCallIds = new Set<string>();
+	let lastTerminalToolResults: ToolResultMessage[] | null = null;
+	agent.subscribe(async (event, signal) => {
+		if (event.type === "agent_start" || event.type === "turn_start") {
+			terminalToolCallIds.clear();
+			lastTerminalToolResults = null;
+			return;
+		}
+		if (event.type === "tool_execution_end") {
+			if (event.result?.terminate === true) terminalToolCallIds.add(event.toolCallId);
+			return;
+		}
+		if (event.type === "turn_end") {
+			const toolResults = event.toolResults;
+			if (
+				event.message.role === "assistant" &&
+				event.message.stopReason === "toolUse" &&
+				toolResults.length > 0 &&
+				toolResults.every((result) => terminalToolCallIds.has(result.toolCallId))
+			) {
+				lastTerminalToolResults = toolResults;
+			} else {
+				lastTerminalToolResults = null;
+			}
+			terminalToolCallIds.clear();
+			return;
+		}
+		if (event.type === "agent_end") {
+			const settled = lastTerminalToolResults;
+			lastTerminalToolResults = null;
+			terminalToolCallIds.clear();
+			if (settled === null || signal.aborted) return;
+			const normalized = acceptsImageInput({ modelInput: agent.state.model.input })
+				? settled
+				: omitImageBlocks(settled).filter((message): message is ToolResultMessage => message.role === "toolResult");
+			await settleEngineTerminalTurn(agent.sessionId, normalized);
+		}
 	});
 	if (beforeStreamRequest) {
 		agent.subscribe((event) => {

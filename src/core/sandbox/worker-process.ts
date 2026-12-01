@@ -735,6 +735,8 @@ export function planSandboxedSpawn(
 	}
 	if (invocation !== null) {
 		reportSocketFallback(policy, availability);
+		// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
+		const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 		return {
 			kind: "sandboxed",
 			launch,
@@ -742,7 +744,7 @@ export function planSandboxedSpawn(
 			args: invocation.args,
 			env: { passEnv: policy.passEnv ?? [], secretNames: policy.secretEnv ?? [] },
 			...(mode === "proxied" ? { egress: workerEgressPlan(policy) } : {}),
-			afterExit: holdStartupMountPoints(startup.mountPoints),
+			afterExit: releaseStartup,
 		};
 	}
 	const reason = availability.reason ?? "no sandbox backend";

@@ -300,6 +300,7 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 	): Promise<{ admitted: true; source: EgressSource } | { admitted: false; code: EgressReason }> => {
 		if (isGrantedEgressOrigin(options.grants, origin))
 			return { admitted: true, source: options.grants.session?.has(originKey(origin)) === true ? "session" : "grant" };
+		if (closed) return { admitted: false, code: "ungranted" };
 		const ask = options.ask;
 		if (ask === undefined) return { admitted: false, code: "ungranted" };
 		const key = originKey(origin);

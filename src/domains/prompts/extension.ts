@@ -923,8 +923,8 @@ function selfDevelopmentSkillFragments(
 	autonomy: string,
 ): RenderedPromptFragment[] {
 	if (!selfRepo || !sessionCanUseSkills(inputs) || inputs.turnConstraints?.mode === "proposal") return [];
-	const listCall = 'gateway(op="call", capability="context", args={scope:"skills"})';
-	const loadCall = (name: string) => `gateway(op="call", capability="context", args={scope:"skills",name:"${name}"})`;
+	const listCall = 'context(scope="skills")';
+	const loadCall = (name: string) => `context(scope="skills", name="${name}")`;
 	// A CONTRIBUTING.md pointer would resend about 25 KB per request (T3); without
 	// it a headless edit loads the skills.
 	if (inputs.headless === true) {

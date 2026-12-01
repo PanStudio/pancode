@@ -359,8 +359,10 @@ export interface HubRequirementStatus {
 	ordered: HubEntry[];
 	satisfied: HubEntry[];
 	unsatisfied: HubEntry[];
-	/** Installed dependencies requiring explicit enable or repair before use. */
+	/** Installed dependencies requiring explicit enable, trust approval, or repair before use. */
 	inactive?: HubEntry[];
+	/** Subset of `inactive` blocked by missing workspace trust. */
+	untrusted?: HubEntry[];
 }
 
 /**
@@ -392,24 +394,57 @@ export function classifyHubRequirements(
 	options: HubScopeOptions = {},
 ): HubRequirementStatus {
 	const ordered = resolveHubRequirements(entry, catalog).slice(0, -1);
-	const inactive = ordered.filter(
-		(requirement) =>
-			hubEntryInstalled(requirement, options) &&
-			!listInstalledPlugins(options.cwd ?? process.cwd(), options).some(
-				(plugin) => plugin.id === requirement.name && (plugin.kind ?? "plugin") === requirement.kind && plugin.loadable,
-			),
-	);
-	const inactiveRefs = new Set(inactive.map(hubEntryRef));
-	const satisfied = ordered.filter(
-		(requirement) => hubEntryInstalled(requirement, options) && !inactiveRefs.has(hubEntryRef(requirement)),
-	);
+	const installed = listInstalledPlugins(options.cwd ?? process.cwd(), { ...options, all: true });
+	const inactive: HubEntry[] = [];
+	const untrusted: HubEntry[] = [];
+	const satisfied: HubEntry[] = [];
+	for (const requirement of ordered) {
+		const copies = installed.filter(
+			(plugin) => plugin.id === requirement.name && (plugin.kind ?? "plugin") === requirement.kind,
+		);
+		if (copies.length === 0) continue;
+		if (copies.some((plugin) => plugin.loadable)) {
+			satisfied.push(requirement);
+		} else {
+			inactive.push(requirement);
+			if (copies.some((plugin) => plugin.valid && plugin.compatible && plugin.enabled && plugin.trustBlocked)) {
+				untrusted.push(requirement);
+			}
+		}
+	}
 	const satisfiedRefs = new Set(satisfied.map(hubEntryRef));
 	return {
 		ordered,
 		satisfied,
 		...(inactive.length ? { inactive } : {}),
+		...(untrusted.length ? { untrusted } : {}),
 		unsatisfied: ordered.filter((requirement) => !satisfiedRefs.has(hubEntryRef(requirement))),
 	};
+}
+
+/**
+ * Operator refusal message for inactive requirements. Distinguishes project
+ * copies blocked by missing workspace trust from disabled or damaged packs so
+ * the operator gets the exact trust command instead of "enable or repair".
+ */
+export function formatInactiveRequirementRefusal(
+	status: Pick<HubRequirementStatus, "inactive" | "untrusted">,
+	scope: PluginScope,
+): string {
+	const inactive = status.inactive ?? [];
+	const untrusted = status.untrusted ?? [];
+	const untrustedRefs = new Set(untrusted.map(hubEntryRef));
+	const other = inactive.filter((entry) => !untrustedRefs.has(hubEntryRef(entry)));
+	const clauses: string[] = [];
+	if (untrusted.length > 0) {
+		clauses.push(
+			`${untrusted.map(hubEntryRef).join(", ")} ${untrusted.length === 1 ? "is" : "are"} not trusted for this workspace; run \`pancode config trust plugins\` (or \`/trust\` in a session)`,
+		);
+	}
+	if (other.length > 0) {
+		clauses.push(`enable or repair ${other.map(hubEntryRef).join(", ")} in ${scope} scope`);
+	}
+	return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; ${clauses.join("; and ")} first`;
 }
 
 export function planHubInstall(
@@ -660,10 +695,7 @@ export function planHubUpdate(
 	if (entry.name !== identity.name || entry.kind !== identity.kind)
 		throw new Error(`pack identity mismatch: expected ${id}, found ${hubEntryRef(entry)}`);
 	const requirements = classifyHubRequirements(entry, discovery.entries, options);
-	if (requirements.inactive?.length)
-		throw new Error(
-			`hub_requirement_inactive: ${requirements.inactive.map(hubEntryRef).join(", ")}; enable or repair these plugins explicitly`,
-		);
+	if (requirements.inactive?.length) throw new Error(formatInactiveRequirementRefusal(requirements, plugin.scope));
 	if (requirements.unsatisfied.length)
 		throw new Error(
 			`hub_requirement_missing: ${requirements.unsatisfied.map(hubEntryRef).join(", ")}; install required resources before updating`,

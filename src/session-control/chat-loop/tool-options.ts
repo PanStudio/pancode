@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
+import { replySegment } from "../../core/answer-segments.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { continuationCountsAgainstCap, TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
-import { observedToolCallOrigin, toolCallBatch } from "../../core/telemetry/context.js";
+import { findToolCallMessage, observedToolCallOrigin, toolCallBatch } from "../../core/telemetry/context.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { routeCallsPerRound, turnBudgetWidthScale } from "../../core/turn-budget-width.js";
 import {
 	acceptsImageInput,
@@ -110,14 +112,19 @@ export function toolInvokeOptions(
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
 	const { deps, steerInterrupter, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
+	const messages = state.runtime?.agent.state.messages ?? [];
+	const callMatch = findToolCallMessage(messages, toolCallId);
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		steerInterrupt: steerInterrupter,
+		...(callMatch?.toolCall.name === ToolNames.Finish
+			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
+			: {}),
 		...toolLimitOptions(deps.getSettings().safety),
-		...observedToolCallOrigin(state.runtime?.agent.state.messages ?? [], toolCallId),
+		...observedToolCallOrigin(messages, toolCallId),
 	};
-	const batch = toolCallBatch(state.runtime?.agent.state.messages ?? [], toolCallId);
+	const batch = toolCallBatch(messages, toolCallId);
 	if (batch !== undefined) {
 		options.correlationId = batch.id;
 		options.batchSize = batch.size;

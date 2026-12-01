@@ -23,7 +23,7 @@
 /** Project-local directory holding everything PanCode generates for one repo. */
 export const PANCODE_PROJECT_DIR = ".pancode";
 
-/** Landing zone for terminal artifacts written without an explicit path. */
+/** Landing zone for named artifacts written without an explicit path. */
 export const PANCODE_ARTIFACT_DIR = `${PANCODE_PROJECT_DIR}/artifacts`;
 
 const KIND_FILENAMES: Record<string, string> = {

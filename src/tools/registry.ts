@@ -3,6 +3,7 @@
 import type { ToolName } from "../core/tool-names.js";
 import { ToolNames } from "../core/tool-names.js";
 import { toolSpecPlacement } from "../core/tool-surface.js";
+import { SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
 import type { MiddlewareEffect, MiddlewareHookInput } from "../domains/middleware/types.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
@@ -333,9 +334,33 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		},
 		cancelParkedCalls(reason, cancelOptions) {
 			if (parked.length === 0) return;
-			const pending = parked.splice(0, parked.length);
-			for (const entry of pending) {
+			const turnId = cancelOptions?.turnId;
+			const unaskedEgress = cancelOptions?.unaskedEgress === true;
+			if (turnId === undefined && !unaskedEgress) {
+				const pending = parked.splice(0, parked.length);
+				for (const entry of pending) {
+					resolveParkedAsBlocked(entry, reason, cancelOptions);
+				}
+				return;
+			}
+			const previousHead = parked[0];
+			const matching: ParkedCall[] = [];
+			const remaining: ParkedCall[] = [];
+			for (const entry of parked) {
+				const matchTurn = turnId === undefined || entry.meta.turnId === turnId;
+				const matchKind =
+					!unaskedEgress || (entry.decision.kind === "ask" && entry.decision.confirmationRuleId === SHELL_EGRESS_RULE_ID);
+				if (matchTurn && matchKind) matching.push(entry);
+				else remaining.push(entry);
+			}
+			if (matching.length === 0) return;
+			parked.splice(0, parked.length, ...remaining);
+			for (const entry of matching) {
 				resolveParkedAsBlocked(entry, reason, cancelOptions);
+			}
+			const next = parked[0];
+			if (next !== undefined && next !== previousHead) {
+				notifyPermissionRequired(next.call, next.decision, next.meta);
 			}
 		},
 		isParked: (requestId) => parked.some((entry) => entry.meta.requestId === requestId),

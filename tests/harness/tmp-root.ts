@@ -425,4 +425,8 @@ function assertPancodeDirsConfined(env: NodeJS.ProcessEnv, realRunRoot: string):
 if (isMainThread) {
 	const { installTmpGitGuard } = await import("./tmp-git-guard.js");
 	installTmpGitGuard({ systemTmp, runRoot: process.env[ROOT_ENV] });
+	// Keep every test's isolated home from fetching https://pancode.dev/hub-index/ without creating settings.yaml on disk
+	// (fresh-home setup/configure tests assert settings.yaml does not exist yet).
+	const { DEFAULT_SETTINGS } = await import("../../src/core/defaults.js");
+	DEFAULT_SETTINGS.integrations.hub.index = "";
 }

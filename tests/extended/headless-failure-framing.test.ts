@@ -294,8 +294,6 @@ async function writtenCallRun(
 		children?: { runs: (rootRunId: string) => object[]; steered?: ReadonlySet<string> };
 		/** Events the turn emits before its reply's message_end. */
 		before?: object[];
-		/** A terminating tool other than finish that runs after the reply, with the text its result carries. */
-		terminating?: { toolName: string; text: string };
 		/** The run's messages as agent_end carries them, when more than the reply. */
 		ended?: object[];
 		/** More headless options, such as the read model's usage and economy folds. */
@@ -337,18 +335,6 @@ async function writtenCallRun(
 						content: [{ type: "text", text: "completion declared" }],
 						details: { completion: extra.declared },
 					},
-				});
-			}
-			const terminating = extra.terminating;
-			if (terminating !== undefined) {
-				handler({ type: "tool_execution_start", toolCallId: "t1", toolName: terminating.toolName, args: {} });
-				handler({
-					type: "tool_execution_end",
-					toolCallId: "t1",
-					toolName: terminating.toolName,
-					isError: false,
-					outcome: "ok",
-					result: { terminate: true, content: [{ type: "text", text: terminating.text }], details: {} },
 				});
 			}
 			handler({ type: "turn_end", message: reply, toolResults: [] });
@@ -931,13 +917,12 @@ test("every reply of the final user turn reaches stdout, -o and the v2 answer in
 	const silentFinish = assistant("toolUse", [finishCall]);
 	const besideFinish = assistant("toolUse", [{ type: "text", text: closing }, finishCall]);
 	const declared = { state: "partly_done" };
-	const plan = "wrote plan artifact (42B) to PLAN.md";
 	const scenarios: Array<{
 		name: string;
 		before: object[];
 		last: Record<string, unknown>;
 		expected: string;
-		extra?: { declared?: Record<string, unknown>; terminating?: { toolName: string; text: string } };
+		extra?: { declared?: Record<string, unknown> };
 	}> = [
 		{
 			name: "reply, narration beside a read, silent finish",
@@ -975,21 +960,10 @@ test("every reply of the final user turn reaches stdout, -o and the v2 answer in
 			last: silentFinish,
 			expected: "",
 		},
-		// An artifact's terminating result is the whole answer, in every output.
-		{
-			name: "reply, prose beside an artifact",
-			before: round(answerMessage(review)),
-			last: assistant("toolUse", [
-				{ type: "text", text: "Writing the plan now." },
-				{ type: "toolCall", id: "t1", name: "artifact", arguments: {} },
-			]),
-			expected: plan,
-			extra: { terminating: { toolName: "artifact", text: plan } },
-		},
 	];
 	for (const { name, before, last, expected, extra = { declared } } of scenarios) {
-		// M-6: a finish that ended the run with no reply text is not a success: exit 1, cause no_reply_text.
-		const bare = expected.length === 0 && !("terminating" in extra);
+		// A bare finish with no reply text is not a success: exit 1, cause no_answer.
+		const bare = expected.length === 0;
 		rmSync(join(env.dir, "out.txt"), { force: true });
 		const text = await writtenCallRun(undefined, last, { path: "out.txt", cwd: env.dir }, { before, ...extra });
 		strictEqual(text.code, bare ? 1 : 0, `${name}: ${text.stderr}`);
@@ -1006,7 +980,7 @@ test("every reply of the final user turn reaches stdout, -o and the v2 answer in
 		strictEqual(envelope.result?.text, expected, `${name}: ${v2.stdout}`);
 		strictEqual(v2.code, bare ? 1 : 0, `${name}: ${v2.stdout}`);
 		strictEqual(envelope.outcome, bare ? "failed" : "succeeded", name);
-		strictEqual(envelope.causes?.[0]?.code, bare ? "no_reply_text" : undefined, name);
+		strictEqual(envelope.causes?.[0]?.code, bare ? "no_answer" : undefined, name);
 	}
 	// Tools ran and the closing message is empty: no answer anywhere, and the narration reaches only stderr.
 	const closingEmpty = assistant("stop", []);

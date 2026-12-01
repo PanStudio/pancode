@@ -46,11 +46,11 @@ describe("artifact tool", () => {
 		return verdict.result;
 	}
 
-	it("lands a pathless document per kind under .pancode/artifacts and ends the turn", async () => {
+	it("lands a pathless document per kind under .pancode/artifacts without terminating the turn", async () => {
 		const plan = await written({ kind: "plan", content: "step one", title: "Plan" });
 		const target = join(workspace, ".pancode", "artifacts", "PLAN.md");
 		strictEqual(readFileSync(target, "utf8"), "# Plan\n\nstep one");
-		strictEqual(plan.terminate, true);
+		strictEqual(plan.terminate, undefined);
 		strictEqual(plan.output, "wrote plan artifact (16B) to .pancode/artifacts/PLAN.md");
 		deepStrictEqual(
 			[plan.details?.kind, plan.details?.paths, plan.details?.observation],

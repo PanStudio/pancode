@@ -4,7 +4,7 @@ import { accessSync, chmodSync, constants, existsSync, lstatSync, readdirSync, s
 import { dirname, join } from "node:path";
 import { isDevVersion, readPancodeVersionLabel } from "../../core/build-info.js";
 import { readSettings, validateSettingsFile } from "../../core/config.js";
-import { detectNewerHome, initializePancodeHome } from "../../core/init.js";
+import { initializePancodeHome } from "../../core/init.js";
 import {
 	aclPrincipalName,
 	applyOwnerOnlyAcl,
@@ -515,9 +515,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	// A dev build never rewrites the recorded version (see initializePancodeHome), so
 	// a record from the installed release is the expected state, not a stale one.
 	const devBuild = isDevVersion(version.pancode);
-	const newerHome = detectNewerHome();
-	const onPath = newerHome ? pancodeBinariesOnPath() : [];
-	const stateCurrent = Boolean(state && (state.version === version.pancode || devBuild)) && newerHome === null;
+	const stateCurrent = Boolean(state && (state.version === version.pancode || devBuild));
 	// Each stamp names what actually happened. A record rebuilt by `--fix` over a
 	// state root whose install time was gone carries no installedAt, and the row
 	// used to print the repair minute as the day PanCode was installed.
@@ -539,20 +537,18 @@ export function runDoctor(options: DoctorOptions = {}): DoctorFinding[] {
 	findings.push({
 		ok: stateCurrent,
 		name: "state metadata",
-		detail: newerHome
-			? `last used by newer ${newerHome.version}; this is ${version.pancode} at ${process.argv[1] ?? process.execPath}${onPath.length > 0 ? `; on PATH: ${onPath.join(", ")}` : ""}. Run the newer \`pancode\``
-			: state
-				? stateCurrent
-					? `${state.version} (${stateStamp})${state.version === version.pancode ? "" : "; this dev build leaves the recorded version alone"}`
-					: `stale ${state.version} (${stateStamp}); current ${version.pancode} (run \`pancode doctor --fix\`)`
-				: stateRead.problem !== null
-					? // Present but unreadable. `--fix` cannot repair this one: it fails on
-						// the same permissions, so pointing there would send the user in a
-						// circle.
-						stateRead.problem
-					: // Every other failing row names the command that repairs it. This one
-						// said only "missing", and `pancode doctor --fix` does write it.
-						"missing (run `pancode doctor --fix`)",
+		detail: state
+			? stateCurrent
+				? `${state.version} (${stateStamp})${state.version === version.pancode ? "" : "; this dev build leaves the recorded version alone"}`
+				: `stale ${state.version} (${stateStamp}); current ${version.pancode} (run \`pancode doctor --fix\`)`
+			: stateRead.problem !== null
+				? // Present but unreadable. `--fix` cannot repair this one: it fails on
+					// the same permissions, so pointing there would send the user in a
+					// circle.
+					stateRead.problem
+				: // Every other failing row names the command that repairs it. This one
+					// said only "missing", and `pancode doctor --fix` does write it.
+					"missing (run `pancode doctor --fix`)",
 		...(stateRepaired ? { repaired: true } : {}),
 	});
 
@@ -623,23 +619,4 @@ export function withDoctorCommand(finding: DoctorFinding): DoctorFinding {
 							: "pancode config inspect --json";
 	// A detail that ends its sentence loses the period, so the join never reads `.; next:`.
 	return { ...finding, detail: `${finding.detail.replace(/\.$/u, "")}; next: \`${command}\`` };
-}
-
-/** Every `pancode` on PATH, so a newer-home row can name the binaries in play. */
-function pancodeBinariesOnPath(): string[] {
-	const names = process.platform === "win32" ? ["pancode.cmd", "pancode.exe", "pancode"] : ["pancode"];
-	const found: string[] = [];
-	for (const dir of (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
-		if (!dir) continue;
-		for (const name of names) {
-			const candidate = join(dir, name);
-			try {
-				accessSync(candidate, constants.X_OK);
-				if (statSync(candidate).isFile() && !found.includes(candidate)) found.push(candidate);
-			} catch {
-				// Not here.
-			}
-		}
-	}
-	return found;
 }

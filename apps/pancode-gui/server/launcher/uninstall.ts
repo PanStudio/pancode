@@ -4,7 +4,7 @@ import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { backgroundCapability } from "../../contracts/launch-capability.js";
 import { controlService } from "../process-policy.js";
-import { backgroundRemoval, sameInstallation } from "./background.js";
+import { backgroundRemoval, defaultBackgroundDir, sameInstallation } from "./background.js";
 import { contents, launcherStatus, uninstallLauncher } from "./install.js";
 import { macosAppStatus, uninstallMacosApp } from "./macos-app.js";
 import type { RunWindowsPowerShell } from "./windows.js";
@@ -39,7 +39,7 @@ export async function prepareGuiUninstall(
 	runPs?: RunWindowsPowerShell,
 ): Promise<WebUninstallPlan> {
 	if (!backgroundCapability(platform).available) return { items: [], foreign: [], remove: async () => {} };
-	const defaultDir = join(options.stateDir, "gui/background");
+	const defaultDir = await defaultBackgroundDir(options.stateDir);
 	const directories = new Set([defaultDir]);
 	const foreign: WebUninstallPlan["foreign"] = [];
 	const unverifiedDesktop =

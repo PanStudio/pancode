@@ -2,12 +2,12 @@ rows:
   - kind: plugin
     publisher: panstudio
     name: zulipchat
-    version: 0.8.1
+    version: 0.8.3
     description: Zulip messaging and search, and hand-off to Zulip agent bots.
     source:
-      repo: https://github.com/akougkas/zulipchat-mcp
-      commit: a1c464f5e8d8d68c95e8e1f83dde20658fd2664c
+      repo: https://github.com/PanStudio/zulipchat-mcp
+      commit: d70d96d30d9e14b16a7748a690fac161dea31411
       subdir: pancode
-    sha256: a75ee79f19d48f0ff0b9c56afdacb2996a876ca0a477faac3f9d732f7853a1b3
+    sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
     license: MIT
     tier: verified

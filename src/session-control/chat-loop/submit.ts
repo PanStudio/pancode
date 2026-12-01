@@ -183,6 +183,8 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 			if (committed === null) return;
 			const { userTurnId, turnIndex, runtimePromptText, evidence, priorPendingSkillPolicy, priorAskUserPolicy } =
 				committed;
+			// Capture the turn id stamped onto parked calls when this run begins, before assistant entries advance state.lastTurnId.
+			const startTurnId = userTurnId ?? state.lastTurnId;
 			try {
 				await runSubmittedTurn(loop, state, turn, {
 					options,
@@ -203,6 +205,7 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 					agentRuntime,
 					askUserPolicy,
 					userTurnId,
+					startTurnId,
 					turnIndex,
 					priorPendingSkillPolicy,
 					priorAskUserPolicy,

@@ -1,0 +1,16 @@
+rows:
+  - kind: plugin
+    publisher: panstudio
+    name: pancite
+    version: 0.4.0
+    description: >-
+      PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers,
+      resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API
+      key is required for default searches.
+    source:
+      repo: https://github.com/PanStudio/pancite
+      commit: 5c59af16cab408e4019edc573d472a1271dbef39
+      subdir: pancode
+    sha256: 4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6
+    license: Apache-2.0
+    tier: verified

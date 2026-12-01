@@ -52,8 +52,8 @@ entries:
     name: arxiv-literature
     description: Searches arXiv, summarizes or compares papers, and builds a compact
       literature survey as citation-ready, source-linked paper cards, with
-      BibTeX export and ID verification through the CiteNexus server when the
-      cite-nexus pack is installed. Fetches arXiv directly by default and
+      BibTeX export and ID verification through the PanCite server when the
+      pancite pack is installed. Fetches arXiv directly by default and
       dispatches the researcher shadow agent only when the user asks for a deep
       or broad survey.
     category: research
@@ -65,9 +65,9 @@ entries:
       - find recent research papers
       - build a literature survey
       - bibtex for this arxiv paper
-    version: 0.6.4
+    version: 0.6.5
     sourceUrl: packs/skills/research/arxiv-literature
-    sha256: 74bfbc09732af13de62c5c14497fe9f7cfe9a16e4dbcf38aa666cddcdc8b24cf
+    sha256: 4746e059d9eb9f00a5cdee18cf5e47169dfde6fb111109c4196821b0acfcfd5e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -75,8 +75,8 @@ entries:
         name: arxiv-literature
         description: Searches arXiv, summarizes or compares papers, and builds a compact
           literature survey as citation-ready, source-linked paper cards, with
-          BibTeX export and ID verification through the CiteNexus server when
-          the cite-nexus pack is installed. Fetches arXiv…
+          BibTeX export and ID verification through the PanCite server when the
+          pancite pack is installed. Fetches arXiv…
   - kind: skill
     publisher: pancode
     name: ast-grep
@@ -106,15 +106,15 @@ entries:
     publisher: panstudio
     name: autotldr
     description: Point it at anything. Get back what it means, in the shape you asked for.
-    version: 0.2.0
+    version: 0.2.2
     source:
-      repo: https://github.com/akougkas/AutoTLDR
-      commit: 335637919dbe5e3c5e0d721698f9198f7edf71d9
+      repo: https://github.com/PanStudio/autotldr
+      commit: d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c
       subdir: pancode
-    sha256: 01e55e2ece4973491542b15738be7a7b7780d960ca0ec91bcd183a4eb224553c
-    license: MIT
+    sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
+    license: Apache-2.0
     tier: verified
-    mcpDigest: 216aca302f252b8c0691cf41ecda3c05138c2b718cd145b379fb30a83088f560
+    mcpDigest: bbc89a38c0b5b7ff00604044c9d4a027ed81bfa87b2c6af62a9b72b6c568c921
   - kind: skill
     publisher: pancode
     name: backlog
@@ -187,22 +187,6 @@ entries:
         name: campaign
         description: Run one seeded project across a roster of models and report how
           each run ended, its gates, refusals and tokens.
-  - kind: plugin
-    publisher: panstudio
-    name: cite-nexus
-    description: CiteNexus connects research assistants to free scholarly metadata
-      and optional academic APIs. Discover papers, resolve identifiers, check
-      references, and export BibTeX, RIS or CSL-JSON with source provenance. No
-      model or API key is required for default searches.
-    version: 0.2.5
-    source:
-      repo: https://github.com/akougkas/cite-nexus-mcp
-      commit: 881debc25c03f82abeccc6bbbc86e33954abe674
-      subdir: pancode
-    sha256: 7678668fa62b76d364b04826f304eb0a542efb463e89cdd4beca523189e501f2
-    license: MIT
-    tier: verified
-    mcpDigest: 85cda95437e00b317165f27ac0280758f8956fdca17d37ce0b4bc7a0eca470a4
   - kind: skill
     publisher: pancode
     name: coding-standards
@@ -322,12 +306,12 @@ entries:
       and Excel MCP servers, with four analytics agents and a skill that starts
       a pinned uv analysis project, checks its workspace and structures its
       notebook."
-    version: 0.2.0
+    version: 0.2.1
     sourceUrl: packs/plugins/data-analytics
-    sha256: 47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee
+    sha256: f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 3361022874ab8af3a5efadf48545b1d44d14681a94754366cf22de29894258b9
+    mcpDigest: 599ca5ea3ee5dd3f14628a9002109baa397bbcbb2043aaa56858ef43d23048ef
     provides:
       - kind: agent
         name: dashboard-builder
@@ -468,9 +452,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.10
+    version: 0.1.11
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: 4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653
+    sha256: dcdcff091d62ca428eff55b211ef539d35660f479d04ed415471db9678df988c
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -592,6 +576,29 @@ entries:
           Darshan counters. Not for serial file reading; not for choosing the
           science stored in the file.
   - kind: plugin
+    publisher: panstudio
+    name: keepindex
+    description: "Private, read-only search over your own KeepIndex: indexed folders
+      and Obsidian vaults, documents, saved Collections, and, when asked,
+      browser history and the web, through KeepIndex's MCP server. The agent
+      reads and cites; KeepIndex retrieves."
+    version: 1.3.0
+    source:
+      repo: https://github.com/PanStudio/keepindex
+      commit: 51bb183f45f318ed244eac31e3dc1e21a011e750
+      subdir: pancode
+    sha256: a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 4a01f57bb55fe31cdc9a48c1174f99b3f618355e955ae0a27181b2d524bcfa06
+    provides:
+      - kind: skill
+        name: keepindex-grounded-search
+        description: Answers questions about the user's own notes, Obsidian vaults,
+          documents and saved Collections by searching their local KeepIndex
+          through the keepindex MCP server, reading each hit before using it,
+          and citing file and lines or URL. Not for general web…
+  - kind: plugin
     publisher: pancode
     name: life-science
     description: "Life-science pack: skills that query the RCSB Protein Data Bank,
@@ -626,16 +633,14 @@ entries:
   - kind: plugin
     publisher: pancode
     name: literature
-    description: "Literature pack: verifies citations and resolves DOIs and arXiv
-      IDs through the CiteNexus MCP server from the cite-nexus pack (key-free
-      Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for
-      BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow:
-      cited grounding, independent council proposals, a testability ranking and
-      the smallest experiment per hypothesis, ending at the operator's own
-      choice. Extends arxiv-literature. Needs network for every lookup."
-    version: 0.3.1
+    description: "Literature pack: pairs PanCode's local scripts, researcher
+      subagent, and council hypothesis workflow with the PanCite MCP server
+      (plugin:pancite) and its MCP tools, prompts, resources, and skills, with
+      an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends
+      arxiv-literature. Needs network for every lookup."
+    version: 0.3.4
     sourceUrl: packs/plugins/literature
-    sha256: e8235be849e8df58b2289b70b14718eed06a7f69f0cf7737b19b397f01749482
+    sha256: 8ab20d6b6ee9a8abaeab3b09c551a32843d6328ddca082e1168468332ff093a2
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -643,10 +648,10 @@ entries:
     provides:
       - kind: skill
         name: citation-check
-        description: "Checks every citation in a bibliography or draft against scholarly
-          records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies
-          each through the CiteNexus server (Crossref, DataCite, Europe PMC,
-          arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND…"
+        description: Extracts BibTeX entries, DOIs and arXiv IDs from a bibliography or
+          draft offline with run_script, verifies each through the PanCite MCP
+          server (following PanCite's own bibliography-audit skill and
+          methodology resource when trusted, with a web_fetch…
       - kind: skill
         name: hypothesis-workflow
         description: Turns a research question into ranked, testable hypotheses with
@@ -706,6 +711,22 @@ entries:
       - kind: extension
         name: music
         description: Focus radio in a dock pane below PanCode, played by cliamp.
+  - kind: plugin
+    publisher: panstudio
+    name: pancite
+    description: PanCite connects research assistants to free scholarly metadata and
+      optional academic APIs. Discover papers, resolve identifiers, check
+      references, and export BibTeX, RIS or CSL-JSON with source provenance. No
+      model or API key is required for default searches.
+    version: 0.4.0
+    source:
+      repo: https://github.com/PanStudio/pancite
+      commit: 5c59af16cab408e4019edc573d472a1271dbef39
+      subdir: pancode
+    sha256: 4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 6529ec220ab74fe47e482e9d93b91f5b77d607f2f1d9c22241955bff78de8516
   - kind: skill
     publisher: pancode
     name: pancode-dev
@@ -778,9 +799,9 @@ entries:
       - learn pancode
       - pancode tour
       - set up pancode
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/meta/pancode-tour
-    sha256: 16cbb2b68bb3ecdeb4908a1cb7d1d00a7d2aedb3722bf3dc0dfe7f34250b5bed
+    sha256: 425be85132949798c2d3a38e2dcb2628c12e08ac3d948de5bfdddaf8c771c49b
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -790,6 +811,298 @@ entries:
           workspace: workspace inspection, a read-only parallel scout dispatch,
           /view and /rewind, a configure_pancode preview, and how bundled
           specialist packs are suggested and installed."
+  - kind: plugin
+    publisher: panstudio
+    name: panwrite
+    description: Portable, evidence-grounded academic research and writing workflows.
+    version: 1.2.0
+    source:
+      repo: https://github.com/PanStudio/panwrite
+      commit: 8079b37d765c5c82666717a69d2a8f4b098f9662
+      subdir: pancode/plugin
+    sha256: ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c
+    license: Apache-2.0
+    tier: verified
+    provides:
+      - kind: agent
+        name: panwrite-argument-verifier
+        description: Verify that completed section text actually delivers the claims,
+          evidence, constraints, and connections promised by its plan. Execution
+          summaries are navigation aids, not proof; verdicts must be grounded in
+          the manuscript itself.
+      - kind: agent
+        name: panwrite-citation-expert
+        description: Find a precise, defensible set of sources for explicit manuscript
+          claims and analyze whether the existing bibliography covers the
+          approved argument. Every recommendation must be grounded in resolvable
+          scholarly metadata and its relevance must be explained…
+      - kind: agent
+        name: panwrite-citation-formatter
+        description: Audit bibliography integrity and produce deterministic corrections
+          without touching the primary bibliography. The role cross-references
+          manuscript citation keys, detects missing and unused entries,
+          identifies likely duplicates, and normalizes records…
+      - kind: agent
+        name: panwrite-coherence-checker
+        description: Evaluate the manuscript as a connected argument rather than a set
+          of individually acceptable sections. Detect terminology drift, orphan
+          or unsupported claims, broken narrative transitions, invalid
+          cross-references, and contradictions across the document.
+      - kind: agent
+        name: panwrite-outliner
+        description: Turn the approved project brief into the structural foundation for
+          an academic document. The role defines what each section must
+          accomplish, how claims depend on one another, where evidence is
+          needed, and which sections can be developed concurrently.
+      - kind: agent
+        name: panwrite-plan-checker
+        description: "Determine whether proposed section plans are likely to produce the
+          intended academic outcome. Verification is goal-backward: a
+          syntactically complete plan still fails if it omits a claim, lacks
+          usable evidence, contradicts an author decision, or cannot…"
+      - kind: agent
+        name: panwrite-prose-polisher
+        description: Improve clarity, rhythm, concision, and authorial voice without
+          changing technical meaning, evidence, citation placement, or
+          argumentative direction. Polishing is a constrained transformation,
+          not a substantive rewrite.
+      - kind: agent
+        name: panwrite-research-synthesizer
+        description: Investigate the literature needed to plan and write a specific
+          section well. The output is an evidence-traceable synthesis of
+          foundational and recent work, standard approaches, genuine gaps,
+          positioning options, and concrete writing guidance—not a…
+      - kind: agent
+        name: panwrite-section-planner
+        description: "Convert one approved section goal into small, executable writing
+          plans. A plan is a precise writing contract: it connects claims,
+          evidence, word budgets, sequencing, author decisions, and measurable
+          completion criteria without pre-writing the section."
+      - kind: agent
+        name: panwrite-section-reviewer
+        description: Review a section as an academic evaluator and produce prioritized,
+          actionable feedback. The invocation may select a review
+          lens—adversarial peer, significance-focused chair, production editor,
+          or constructive mentor—without changing the underlying…
+      - kind: agent
+        name: panwrite-section-writer
+        description: Execute an approved section plan into evidence-grounded academic
+          prose or the explicitly requested scaffold. Preserve the author’s
+          epistemic authority, make only supported claims, and leave an
+          auditable account of what was produced and what remains…
+      - kind: playbook
+        name: panwrite-draft-review
+        description: Draft one approved section and independently review its argument
+          and evidence.
+      - kind: playbook
+        name: panwrite-plan-section
+        description: Create and independently check one evidence-grounded section plan.
+      - kind: prompt
+        name: panwrite:add-todo
+        description: Capture a bounded note or task without disrupting the active
+          research flow.
+      - kind: prompt
+        name: panwrite:advance
+        description: Run the next writing actions automatically and stop when only the
+          author can decide.
+      - kind: prompt
+        name: panwrite:analyze-bib
+        description: Analyze a bibliography and map its evidence to the paper's sections
+          and claims.
+      - kind: prompt
+        name: panwrite:audit-milestone
+        description: Run readiness checks across section completion, arguments, length,
+          citations, and reviews.
+      - kind: prompt
+        name: panwrite:check-refs
+        description: Audit citation integrity and emit a validated
+          corrected-bibliography candidate without mutating source records or
+          manuscript inputs.
+      - kind: prompt
+        name: panwrite:check-todos
+        description: Review pending tasks and explicitly act on, defer, complete, or
+          dismiss each one.
+      - kind: prompt
+        name: panwrite:checkpoint
+        description: Save, list, or restore an exact portable paper-state checkpoint.
+      - kind: prompt
+        name: panwrite:contribute
+        description: Guide a bounded PanWrite contribution from branch creation through
+          a reviewable change request.
+      - kind: prompt
+        name: panwrite:create-outline
+        description: Build the section structure, argument map, dependencies, and word
+          budgets.
+      - kind: prompt
+        name: panwrite:create-poster
+        description: Transform the paper's argument, methods, and findings into a
+          concise academic poster.
+      - kind: prompt
+        name: panwrite:create-slides
+        description: Transform the paper's argument, evidence, and findings into an
+          audience-appropriate presentation.
+      - kind: prompt
+        name: panwrite:discuss-section
+        description: Capture the researcher's intended purpose, essential content,
+          voice, and boundaries before planning.
+      - kind: prompt
+        name: panwrite:execute-outline
+        description: Draft independent section waves in parallel and verify
+          cross-section coherence.
+      - kind: prompt
+        name: panwrite:export-latex
+        description: Export the manuscript and bibliography to portable LaTeX source
+          with declared formatting.
+      - kind: prompt
+        name: panwrite:help
+        description: Render the stable PanWrite action reference from the canonical catalog.
+      - kind: prompt
+        name: panwrite:insert-section
+        description: Insert a newly discovered section while preserving established
+          numbering and dependencies.
+      - kind: prompt
+        name: panwrite:list-assumptions
+        description: Preview the intended approach and assumptions for a section without
+          changing project files.
+      - kind: prompt
+        name: panwrite:map-project
+        description: Index existing drafts, data, figures, and references into portable
+          project state.
+      - kind: prompt
+        name: panwrite:new-paper
+        description: Interview the researcher and initialize a portable PanWrite project.
+      - kind: prompt
+        name: panwrite:pause-writing
+        description: Record an exact context handoff so another session can resume
+          without reconstructing intent.
+      - kind: prompt
+        name: panwrite:plan-milestone-gaps
+        description: Convert milestone audit failures into targeted, verifiable fix plans.
+      - kind: prompt
+        name: panwrite:plan-revision
+        description: Turn prioritized review findings into a bounded, testable revision
+          plan.
+      - kind: prompt
+        name: panwrite:plan-section
+        description: Create and independently check a detailed writing plan for one section.
+      - kind: prompt
+        name: panwrite:polish-prose
+        description: Improve clarity, flow, precision, and academic voice without
+          changing supported claims.
+      - kind: prompt
+        name: panwrite:progress
+        description: Summarize writing progress, surface blockers, and recommend the
+          next compatible action.
+      - kind: prompt
+        name: panwrite:quick
+        description: Apply a small, bounded writing fix with minimal planning overhead
+          and state tracking.
+      - kind: prompt
+        name: panwrite:remove-section
+        description: Remove an unwritten future section and repair numbering and
+          dependencies.
+      - kind: prompt
+        name: panwrite:report-bug
+        description: Collect a reproducible bug report and publish it only after
+          explicit user approval.
+      - kind: prompt
+        name: panwrite:request-feature
+        description: Shape a concrete feature request and publish it only after explicit
+          user approval.
+      - kind: prompt
+        name: panwrite:research-gap
+        description: Synthesize literature, domain conventions, open gaps, and
+          defensible positioning for a section.
+      - kind: prompt
+        name: panwrite:resume-writing
+        description: Restore the latest portable handoff and route the researcher to the
+          next safe action.
+      - kind: prompt
+        name: panwrite:review-section
+        description: Review a drafted section for evidence, citations, coherence,
+          requirements, and reader expectations.
+      - kind: prompt
+        name: panwrite:settings
+        description: View and update portable project settings after presenting the
+          exact proposed diff.
+      - kind: prompt
+        name: panwrite:submit-milestone
+        description: Archive a completed draft or submission round with its reproducible
+          project state and statistics.
+      - kind: prompt
+        name: panwrite:update
+        description: Check for a newer compatible package or plugin release and install
+          it only after approval.
+      - kind: prompt
+        name: panwrite:verify-work
+        description: Test a drafted section against each plan requirement and record
+          evidence one check at a time.
+      - kind: prompt
+        name: panwrite:write-section
+        description: Execute an approved section plan, update state, and optionally
+          verify argument coverage.
+      - kind: skill
+        name: panwrite-deliver-research
+        description: This skill turns completed academic papers into conference posters,
+          presentation slides, LaTeX exports, and archived submission
+          milestones. It activates when an agent needs to export a manuscript to
+          LaTeX, archive a draft or submission milestone, create…
+      - kind: skill
+        name: panwrite-manage-project
+        description: This skill coordinates the durable state of a research-writing
+          project. It activates when an agent needs to report progress, pause or
+          resume work, save or restore a checkpoint, edit project settings,
+          capture or review todos, choose the next workflow, run…
+      - kind: skill
+        name: panwrite-plan-section
+        description: This skill plans manuscript sections, shows the intended approach,
+          and lists every assumption about a section before writing or revising
+          it. It activates when an agent needs to discuss a section, expose
+          assumptions, make a writing or revision plan, insert…
+      - kind: skill
+        name: panwrite-research-literature
+        description: This skill characterizes BibTeX collections and bibliographies,
+          maps verified references to sections and claims, investigates research
+          gaps, and audits scholarly citations. It activates when an agent needs
+          to investigate a research gap, analyze a…
+      - kind: skill
+        name: panwrite-review-manuscript
+        description: This skill reviews, polishes, and audits academic manuscript
+          sections for clarity, flow, precision, voice, unsupported claims, and
+          citation misuse. It activates when an agent needs to review a section,
+          test work against a plan, refine academic voice…
+      - kind: skill
+        name: panwrite-start-project
+        description: This skill initializes and structures academic writing projects. It
+          activates when an agent needs to start a paper, map existing drafts,
+          data, or references, create an outline, build an argument map,
+          allocate word budgets, or perform the PanWrite…
+      - kind: skill
+        name: panwrite-write-section
+        description: This skill writes and revises academic manuscript sections,
+          including narrow wording corrections to the abstract or any section.
+          It activates when an agent needs to write one section, execute an
+          outline in dependency waves, make a small targeted prose or…
+  - kind: extension
+    publisher: panstudio
+    name: panwrite
+    description: The PanWrite writing desk for PanCode; paper state, gates and the
+      write guard run in code.
+    version: 1.2.0
+    source:
+      repo: https://github.com/PanStudio/panwrite
+      commit: 8079b37d765c5c82666717a69d2a8f4b098f9662
+      subdir: pancode/extension
+    sha256: ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486
+    license: Apache-2.0
+    tier: verified
+    envelopeDigest: fb148854107ba21895764ff285b4a98c37e8b558dc61abb4f3b21f9c825f5e7d
+    plugin: panwrite
+    provides:
+      - kind: extension
+        name: panwrite
+        description: The PanWrite writing desk for PanCode; paper state, gates and the
+          write guard run in code.
   - kind: skill
     publisher: pancode
     name: plan-interview
@@ -949,22 +1262,22 @@ entries:
     name: science-data
     description: "Science data pack: a skill that finds datasets in the store and
       through the pack's own catalog MCP server, keeps results in the store,
-      reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and
-      writes a read-only Python script through run_script only for analysis
-      beyond it."
-    version: 0.5.0
+      reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability
+      first, and writes a read-only Python script through run_script only for
+      analysis beyond it."
+    version: 0.5.1
     sourceUrl: packs/plugins/science-data
-    sha256: a17d7bb7ddf1dae4c7219685085e0ce55314f13f9fc715add7dc9250aefa00ed
+    sha256: e5f2edeb9921f1f77bc7d2744bf28a97b3bada4575b399b366a99e3b5350bfeb
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 4be2d2ca207cf1cc009f75969c6389c88b42599e9fbc4bcca501727323aa2fa2
+    mcpDigest: e639d1c27f958e80089ca650f300e57d3015ebc2d84974b63b8a7d4a89960de1
     provides:
       - kind: skill
         name: science-data
         description: "Finds and explores scientific data: where is the data, which
           dataset a store tag holds or a data catalog lists, and how to keep
           results with provenance. Reads HDF5, NetCDF, Parquet and CSV read-only
-          with PanCode's data tool for structure, slices and…"
+          via PanCode's gateway data capability for structure…"
   - kind: skill
     publisher: pancode
     name: scientific-debugging
@@ -1294,309 +1607,17 @@ entries:
           for creating worktrees; use worktree-create. Not for…
   - kind: plugin
     publisher: panstudio
-    name: wtfp
-    description: Portable, evidence-grounded academic research and writing workflows.
-    version: 0.9.0
-    source:
-      repo: https://github.com/akougkas/wtf-p
-      commit: d227608f6a7b814b914c2bb2fabbee5611b846b8
-      subdir: pancode/plugin
-    sha256: c0a73ae539ba73838f7a37d363d99a6390e4b8c6d396b929ba8c1690676db2c1
-    license: MIT
-    tier: verified
-    provides:
-      - kind: agent
-        name: wtfp-argument-verifier
-        description: Verify that completed section text actually delivers the claims,
-          evidence, constraints, and connections promised by its plan. Execution
-          summaries are navigation aids, not proof; verdicts must be grounded in
-          the manuscript itself.
-      - kind: agent
-        name: wtfp-citation-expert
-        description: Find a precise, defensible set of sources for explicit manuscript
-          claims and analyze whether the existing bibliography covers the
-          approved argument. Every recommendation must be grounded in resolvable
-          scholarly metadata and its relevance must be explained…
-      - kind: agent
-        name: wtfp-citation-formatter
-        description: Audit bibliography integrity and produce deterministic corrections
-          without touching the primary bibliography. The role cross-references
-          manuscript citation keys, detects missing and unused entries,
-          identifies likely duplicates, and normalizes records…
-      - kind: agent
-        name: wtfp-coherence-checker
-        description: Evaluate the manuscript as a connected argument rather than a set
-          of individually acceptable sections. Detect terminology drift, orphan
-          or unsupported claims, broken narrative transitions, invalid
-          cross-references, and contradictions across the document.
-      - kind: agent
-        name: wtfp-outliner
-        description: Turn the approved project brief into the structural foundation for
-          an academic document. The role defines what each section must
-          accomplish, how claims depend on one another, where evidence is
-          needed, and which sections can be developed concurrently.
-      - kind: agent
-        name: wtfp-plan-checker
-        description: "Determine whether proposed section plans are likely to produce the
-          intended academic outcome. Verification is goal-backward: a
-          syntactically complete plan still fails if it omits a claim, lacks
-          usable evidence, contradicts an author decision, or cannot…"
-      - kind: agent
-        name: wtfp-prose-polisher
-        description: Improve clarity, rhythm, concision, and authorial voice without
-          changing technical meaning, evidence, citation placement, or
-          argumentative direction. Polishing is a constrained transformation,
-          not a substantive rewrite.
-      - kind: agent
-        name: wtfp-research-synthesizer
-        description: Investigate the literature needed to plan and write a specific
-          section well. The output is an evidence-traceable synthesis of
-          foundational and recent work, standard approaches, genuine gaps,
-          positioning options, and concrete writing guidance—not a…
-      - kind: agent
-        name: wtfp-section-planner
-        description: "Convert one approved section goal into small, executable writing
-          plans. A plan is a precise writing contract: it connects claims,
-          evidence, word budgets, sequencing, author decisions, and measurable
-          completion criteria without pre-writing the section."
-      - kind: agent
-        name: wtfp-section-reviewer
-        description: Review a section as an academic evaluator and produce prioritized,
-          actionable feedback. The invocation may select a review
-          lens—adversarial peer, significance-focused chair, production editor,
-          or constructive mentor—without changing the underlying…
-      - kind: agent
-        name: wtfp-section-writer
-        description: Execute an approved section plan into evidence-grounded academic
-          prose or the explicitly requested scaffold. Preserve the author’s
-          epistemic authority, make only supported claims, and leave an
-          auditable account of what was produced and what remains…
-      - kind: playbook
-        name: wtfp-draft-review
-        description: Draft one approved section and independently review its argument
-          and evidence.
-      - kind: playbook
-        name: wtfp-plan-section
-        description: Create and independently check one evidence-grounded section plan.
-      - kind: prompt
-        name: wtfp:add-todo
-        description: Capture a bounded note or task without disrupting the active
-          research flow.
-      - kind: prompt
-        name: wtfp:advance
-        description: Run the next writing actions automatically and stop when only the
-          author can decide.
-      - kind: prompt
-        name: wtfp:analyze-bib
-        description: Analyze a bibliography and map its evidence to the paper's sections
-          and claims.
-      - kind: prompt
-        name: wtfp:audit-milestone
-        description: Run readiness checks across section completion, arguments, length,
-          citations, and reviews.
-      - kind: prompt
-        name: wtfp:check-refs
-        description: Audit citation integrity and emit a validated
-          corrected-bibliography candidate without mutating source records or
-          manuscript inputs.
-      - kind: prompt
-        name: wtfp:check-todos
-        description: Review pending tasks and explicitly act on, defer, complete, or
-          dismiss each one.
-      - kind: prompt
-        name: wtfp:checkpoint
-        description: Save, list, or restore an exact portable paper-state checkpoint.
-      - kind: prompt
-        name: wtfp:contribute
-        description: Guide a bounded WTF-P contribution from branch creation through a
-          reviewable change request.
-      - kind: prompt
-        name: wtfp:create-outline
-        description: Build the section structure, argument map, dependencies, and word
-          budgets.
-      - kind: prompt
-        name: wtfp:create-poster
-        description: Transform the paper's argument, methods, and findings into a
-          concise academic poster.
-      - kind: prompt
-        name: wtfp:create-slides
-        description: Transform the paper's argument, evidence, and findings into an
-          audience-appropriate presentation.
-      - kind: prompt
-        name: wtfp:discuss-section
-        description: Capture the researcher's intended purpose, essential content,
-          voice, and boundaries before planning.
-      - kind: prompt
-        name: wtfp:execute-outline
-        description: Draft independent section waves in parallel and verify
-          cross-section coherence.
-      - kind: prompt
-        name: wtfp:export-latex
-        description: Export the manuscript and bibliography to portable LaTeX source
-          with declared formatting.
-      - kind: prompt
-        name: wtfp:help
-        description: Render the stable WTF-P action reference from the canonical catalog.
-      - kind: prompt
-        name: wtfp:insert-section
-        description: Insert a newly discovered section while preserving established
-          numbering and dependencies.
-      - kind: prompt
-        name: wtfp:list-assumptions
-        description: Preview the intended approach and assumptions for a section without
-          changing project files.
-      - kind: prompt
-        name: wtfp:map-project
-        description: Index existing drafts, data, figures, and references into portable
-          project state.
-      - kind: prompt
-        name: wtfp:new-paper
-        description: Interview the researcher and initialize a portable WTF-P project.
-      - kind: prompt
-        name: wtfp:pause-writing
-        description: Record an exact context handoff so another session can resume
-          without reconstructing intent.
-      - kind: prompt
-        name: wtfp:plan-milestone-gaps
-        description: Convert milestone audit failures into targeted, verifiable fix plans.
-      - kind: prompt
-        name: wtfp:plan-revision
-        description: Turn prioritized review findings into a bounded, testable revision
-          plan.
-      - kind: prompt
-        name: wtfp:plan-section
-        description: Create and independently check a detailed writing plan for one section.
-      - kind: prompt
-        name: wtfp:polish-prose
-        description: Improve clarity, flow, precision, and academic voice without
-          changing supported claims.
-      - kind: prompt
-        name: wtfp:progress
-        description: Summarize writing progress, surface blockers, and recommend the
-          next compatible action.
-      - kind: prompt
-        name: wtfp:quick
-        description: Apply a small, bounded writing fix with minimal planning overhead
-          and state tracking.
-      - kind: prompt
-        name: wtfp:remove-section
-        description: Remove an unwritten future section and repair numbering and
-          dependencies.
-      - kind: prompt
-        name: wtfp:report-bug
-        description: Collect a reproducible bug report and publish it only after
-          explicit user approval.
-      - kind: prompt
-        name: wtfp:request-feature
-        description: Shape a concrete feature request and publish it only after explicit
-          user approval.
-      - kind: prompt
-        name: wtfp:research-gap
-        description: Synthesize literature, domain conventions, open gaps, and
-          defensible positioning for a section.
-      - kind: prompt
-        name: wtfp:resume-writing
-        description: Restore the latest portable handoff and route the researcher to the
-          next safe action.
-      - kind: prompt
-        name: wtfp:review-section
-        description: Review a drafted section for evidence, citations, coherence,
-          requirements, and reader expectations.
-      - kind: prompt
-        name: wtfp:settings
-        description: View and update portable project settings after presenting the
-          exact proposed diff.
-      - kind: prompt
-        name: wtfp:submit-milestone
-        description: Archive a completed draft or submission round with its reproducible
-          project state and statistics.
-      - kind: prompt
-        name: wtfp:update
-        description: Check for a newer compatible package or plugin release and install
-          it only after approval.
-      - kind: prompt
-        name: wtfp:verify-work
-        description: Test a drafted section against each plan requirement and record
-          evidence one check at a time.
-      - kind: prompt
-        name: wtfp:write-section
-        description: Execute an approved section plan, update state, and optionally
-          verify argument coverage.
-      - kind: skill
-        name: wtfp-deliver-research
-        description: This skill turns completed academic papers into conference posters,
-          presentation slides, LaTeX exports, and archived submission
-          milestones. It activates when an agent needs to export a manuscript to
-          LaTeX, archive a draft or submission milestone, create…
-      - kind: skill
-        name: wtfp-manage-project
-        description: This skill coordinates the durable state of a research-writing
-          project. It activates when an agent needs to report progress, pause or
-          resume work, save or restore a checkpoint, edit project settings,
-          capture or review todos, choose the next workflow, run…
-      - kind: skill
-        name: wtfp-plan-section
-        description: This skill plans manuscript sections, shows the intended approach,
-          and lists every assumption about a section before writing or revising
-          it. It activates when an agent needs to discuss a section, expose
-          assumptions, make a writing or revision plan, insert…
-      - kind: skill
-        name: wtfp-research-literature
-        description: This skill characterizes BibTeX collections and bibliographies,
-          maps verified references to sections and claims, investigates research
-          gaps, and audits scholarly citations. It activates when an agent needs
-          to investigate a research gap, analyze a…
-      - kind: skill
-        name: wtfp-review-manuscript
-        description: This skill reviews, polishes, and audits academic manuscript
-          sections for clarity, flow, precision, voice, unsupported claims, and
-          citation misuse. It activates when an agent needs to review a section,
-          test work against a plan, refine academic voice…
-      - kind: skill
-        name: wtfp-start-project
-        description: This skill initializes and structures academic writing projects. It
-          activates when an agent needs to start a paper, map existing drafts,
-          data, or references, create an outline, build an argument map,
-          allocate word budgets, or perform the WTF-P new-paper…
-      - kind: skill
-        name: wtfp-write-section
-        description: This skill writes and revises academic manuscript sections,
-          including narrow wording corrections to the abstract or any section.
-          It activates when an agent needs to write one section, execute an
-          outline in dependency waves, make a small targeted prose or…
-  - kind: extension
-    publisher: panstudio
-    name: wtfp
-    description: The WTF-P writing desk for PanCode; paper state, gates and the
-      write guard run in code.
-    version: 0.9.0
-    source:
-      repo: https://github.com/akougkas/wtf-p
-      commit: d227608f6a7b814b914c2bb2fabbee5611b846b8
-      subdir: pancode/extension
-    sha256: 69ecae553e9f4858887692dab08bebbe12f2c8aec03cf936248ed8f8ee578e58
-    license: MIT
-    tier: verified
-    envelopeDigest: 174c89eec447471d39d5f38ef303a681a37d52d66d540bbde80e1e50e3f4c344
-    plugin: wtfp
-    provides:
-      - kind: extension
-        name: wtfp
-        description: The WTF-P writing desk for PanCode; paper state, gates and the
-          write guard run in code.
-  - kind: plugin
-    publisher: panstudio
     name: zulipchat
     description: Zulip messaging and search, and hand-off to Zulip agent bots.
-    version: 0.8.1
+    version: 0.8.3
     source:
-      repo: https://github.com/akougkas/zulipchat-mcp
-      commit: a1c464f5e8d8d68c95e8e1f83dde20658fd2664c
+      repo: https://github.com/PanStudio/zulipchat-mcp
+      commit: d70d96d30d9e14b16a7748a690fac161dea31411
       subdir: pancode
-    sha256: a75ee79f19d48f0ff0b9c56afdacb2996a876ca0a477faac3f9d732f7853a1b3
+    sha256: 63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae
     license: MIT
     tier: verified
-    mcpDigest: 5dad9e2b09cf1524659c2f89233f042da1657c661b5165142a809c349811243e
+    mcpDigest: 6c5fe523eacac6f7f2637b88017a2a16904d0a2586064d1d1578efe2559ebe8c
     provides:
       - kind: skill
         name: zulipchat

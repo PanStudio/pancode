@@ -5,6 +5,13 @@ import { accessSync, appendFileSync, constants, existsSync, lstatSync, readFileS
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { initializePancodeHome } from "../core/init.js";
+import type { ReleaseSource } from "../core/release-version.js";
+import {
+	compareReleaseVersions,
+	fetchReleaseVersion,
+	parseReleaseVersion,
+	releaseVersionUrl,
+} from "../core/release-version.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { shellQuote } from "../core/shell-quote.js";
 import { pancodeDirLayoutProblems, resolvePancodeDirs } from "../core/xdg.js";
@@ -29,13 +36,6 @@ import {
 	installIdentity,
 	launcherWinsOnPath,
 } from "../domains/install/install-plan.js";
-import type { ReleaseSource } from "../domains/install/release-version.js";
-import {
-	compareReleaseVersions,
-	fetchReleaseVersion,
-	parseReleaseVersion,
-	releaseVersionUrl,
-} from "../domains/install/release-version.js";
 import { restoreConfiguredRuntimeComponents } from "../domains/install/runtime-components.js";
 import { readStateInfo } from "../domains/install/state.js";
 import { updateFingerprint } from "../domains/install/update-check.js";

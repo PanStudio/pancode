@@ -13,10 +13,10 @@ import { runUsageFromCallRecords } from "../../src/domains/dispatch/run-call-usa
 import {
 	ClaudeAgentSdkUnavailableError,
 	claudeSdkComponentDir,
-	claudeSdkNpmCommand,
 	ensureClaudeAgentSdk,
 	installClaudeAgentSdk,
 } from "../../src/domains/install/claude-sdk-install.js";
+import { resolveComponentNpmCommand } from "../../src/domains/install/component-npm-stage.js";
 import {
 	isBuiltinClaudeAcp,
 	openAuthStorage,
@@ -335,7 +335,7 @@ fs.writeFileSync(path.join(dir,'sdk.mjs'), 'export const query = () => "provisio
 	symlinkSync(outside, join(pathDir, "npm"));
 	process.env.PATH = pathDir;
 	for (const managed of [true, false]) {
-		const command = claudeSdkNpmCommand(node, managed);
+		const command = resolveComponentNpmCommand(node, managed);
 		strictEqual(command.file, node);
 		strictEqual(command.args[0], managed ? paired : outside);
 		const prefix = join(env.dir, managed ? "managed-component" : "unmanaged-component");
@@ -350,11 +350,11 @@ fs.writeFileSync(path.join(dir,'sdk.mjs'), 'export const query = () => "provisio
 		if (managed) rmSync(paired);
 	}
 	// A managed runtime must not borrow the unrelated npm still present on PATH.
-	strictEqual(claudeSdkNpmCommand(node, false).args[0], outside);
-	await rejects(async () => claudeSdkNpmCommand(node, true), /repair the managed runtime/u);
+	strictEqual(resolveComponentNpmCommand(node, false).args[0], outside);
+	await rejects(async () => resolveComponentNpmCommand(node, true), /repair the managed runtime/u);
 	process.env.PATH = "";
 	await rejects(
-		async () => claudeSdkNpmCommand(node, false),
+		async () => resolveComponentNpmCommand(node, false, ", or prepare a component prefix and set PANCODE_CLAUDE_SDK_DIR"),
 		/No npm available.*put it on PATH.*PANCODE_CLAUDE_SDK_DIR/u,
 	);
 });

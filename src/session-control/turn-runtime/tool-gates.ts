@@ -2,21 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 /**
- * An agent build's tool gates: the run cap on a tool batch, the refusals a single call can meet before it runs (a
- * sibling of self-compaction or finish, a bare finish, a finish with a named output missing), and the missing reply an
- * admitted bare finish files in its result.
+ * An agent build's tool gates: the run cap on a tool batch and the refusals a single call can meet before it runs (a
+ * sibling of self-compaction or finish, or a finish with a named output missing).
  */
 
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall } from "../../core/tool-surface.js";
 import { runCapStopCode } from "../../core/turn-constraints.js";
 import { missingOutputRefusal } from "../../domains/session/output-obligations.js";
-import {
-	bareFinishVerdict,
-	FINISH_WITHOUT_REPLY_REFUSAL,
-	finishSiblingRefusal,
-	withoutReplyResult,
-} from "../../tools/finish.js";
+import { finishSiblingRefusal } from "../../tools/finish.js";
 import { selfCompactSiblingRefusal } from "../continuity-controller.js";
 import type { AgentBuildScope } from "./scope.js";
 import type { TurnRuntimeDeps } from "./types.js";
@@ -26,8 +20,6 @@ type AgentHooks = Required<NonNullable<Parameters<TurnRuntimeDeps["createAgent"]
 export function createToolGates(scope: AgentBuildScope) {
 	const { deps, state } = scope.rt;
 
-	// FX-40: bare finish calls admitted after their user turn's one refusal; each result records the missing reply.
-	const bareFinishCalls = new Set<string>();
 	// M-4: the first finish(done) of an operator prompt while an output its session named is absent does not run.
 	const missingOutputGate = (toolCall: { name: string; arguments: unknown }) => {
 		if (state.finishOutputRefused) return undefined;
@@ -63,30 +55,8 @@ export function createToolGates(scope: AgentBuildScope) {
 			scope.rt.protocolRetryCalls.add(toolCall.id);
 			return finishSibling;
 		}
-		const verdict = bareFinishVerdict(toolCall, assistantMessage, {
-			headless: deps.headless === true,
-			origin: state.currentTurnOrigin?.origin,
-			promptOrigin: state.promptOrigin,
-			refusedThisTurn: state.finishReplyRefused,
-			repliedThisTurn: state.turnReplied,
-		});
-		if (verdict === "admit") bareFinishCalls.add(toolCall.id);
-		if (verdict !== "refuse") return missingOutputGate(toolCall);
-		state.finishReplyRefused = true;
-		const active = state.activeUserTurnId;
-		// Keyed like turnCalls (bt-26 N2h): a refusal after a steer settles under the user turn the run started under.
-		const refusedTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
-		if (refusedTurn)
-			scope.rt.bareFinishRefusals.set(refusedTurn, (scope.rt.bareFinishRefusals.get(refusedTurn) ?? 0) + 1);
-		scope.rt.protocolRetryCalls.add(toolCall.id);
-		return { block: true, reason: FINISH_WITHOUT_REPLY_REFUSAL };
-	};
-	// FX-40: an admitted bare finish files its missing reply in the result itself, which the transcript shows, the
-	// session ledger keeps and the turn's declaration is read from.
-	const afterToolCall: AgentHooks["afterToolCall"] = async ({ toolCall, result, isError }) => {
-		const bare = bareFinishCalls.delete(toolCall.id);
-		return bare && !isError ? withoutReplyResult(result, deps.headless === true) : undefined;
+		return missingOutputGate(toolCall);
 	};
 
-	return { beforeToolBatch, beforeToolCall, afterToolCall };
+	return { beforeToolBatch, beforeToolCall };
 }

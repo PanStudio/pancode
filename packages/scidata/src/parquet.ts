@@ -19,6 +19,7 @@ import {
 	type TabularQueryOptions,
 	type TabularScanEnd,
 	type TabularSource,
+	tabularQueryColumns,
 	tabularSelect,
 	tabularStats,
 	valueCell,
@@ -191,26 +192,120 @@ function unscaledDecimal(value: unknown): bigint | null {
 	return result;
 }
 
-/** Clone schema with DECIMAL conversion disabled so hyparquet hands back raw unscaled integers/bytes. */
-function rawDecimalMetadata(metadata: FileMetaData): FileMetaData {
-	// Only top-level columns are decoded from their unscaled form; a nested decimal keeps hyparquet's conversion.
-	const raw = new Set(
-		leafColumns(metadata.schema)
-			.filter((leaf) => !leaf.path.includes(".") && decimalScale(leaf.element) !== null)
-			.map((leaf) => leaf.element),
-	);
+type ParquetTimeUnit = "MILLIS" | "MICROS" | "NANOS";
+
+type ParquetFieldCodec =
+	| { kind: "leaf"; scale?: number; unit?: ParquetTimeUnit }
+	| { kind: "list"; element: ParquetFieldCodec }
+	| { kind: "map"; value: ParquetFieldCodec }
+	| { kind: "struct"; fields: Map<string, ParquetFieldCodec> };
+
+interface SchemaNode {
+	element: SchemaElement;
+	children: SchemaNode[];
+}
+
+function isListGroup(node: SchemaNode): boolean {
+	if (node.element.converted_type !== "LIST" || node.children.length !== 1) return false;
+	const first = node.children[0];
+	return first !== undefined && first.element.repetition_type === "REPEATED" && first.children.length <= 1;
+}
+
+function mapValueChild(node: SchemaNode): SchemaNode | null {
+	if (node.element.converted_type !== "MAP" || node.children.length !== 1) return null;
+	const first = node.children[0];
+	if (first === undefined || first.element.repetition_type !== "REPEATED" || first.children.length !== 2) return null;
+	const key = first.children.find((child) => child.element.name === "key");
+	const value = first.children.find((child) => child.element.name === "value");
+	if (key === undefined || value === undefined) return null;
+	if (key.element.repetition_type === "REPEATED" || value.element.repetition_type === "REPEATED") return null;
+	return value;
+}
+
+/**
+ * DECIMAL/TIME codecs across top-level, struct, LIST, MAP and REPEATED paths, plus the exact
+ * schema elements whose DECIMAL conversion must be disabled so hyparquet hands back raw unscaled
+ * integers or bytes.
+ */
+function parquetFieldCodecs(schema: ReadonlyArray<SchemaElement>): {
+	fields: Map<string, ParquetFieldCodec>;
+	rawDecimals: Set<SchemaElement>;
+} {
+	const fields = new Map<string, ParquetFieldCodec>();
+	const rawDecimals = new Set<SchemaElement>();
+	let cursor = 1;
+	const readNode = (): SchemaNode | null => {
+		const element = schema[cursor];
+		if (element === undefined) return null;
+		cursor += 1;
+		const children: SchemaNode[] = [];
+		const count = element.num_children ?? 0;
+		for (let i = 0; i < count; i += 1) {
+			const child = readNode();
+			if (child !== null) children.push(child);
+		}
+		return { element, children };
+	};
+	const wrapRepeated = (element: SchemaElement, codec: ParquetFieldCodec): ParquetFieldCodec =>
+		element.repetition_type === "REPEATED" ? { kind: "list", element: codec } : codec;
+	const buildCodec = (node: SchemaNode): ParquetFieldCodec | null => {
+		if (node.children.length === 0) {
+			const scale = decimalScale(node.element);
+			const unit = timeUnit(node.element);
+			if (scale !== null) rawDecimals.add(node.element);
+			if (scale === null && unit === null) return null;
+			return wrapRepeated(node.element, {
+				kind: "leaf",
+				...(scale !== null ? { scale } : {}),
+				...(unit !== null ? { unit } : {}),
+			});
+		}
+		if (node.element.logical_type?.type === "VARIANT") return null;
+		if (isListGroup(node)) {
+			const first = node.children[0];
+			if (first === undefined) return null;
+			if (first.children.length === 0) return buildCodec(first);
+			const element = first.children[0];
+			const inner = element === undefined ? null : buildCodec(element);
+			return inner === null ? null : wrapRepeated(node.element, { kind: "list", element: inner });
+		}
+		const mapValue = mapValueChild(node);
+		if (mapValue !== null) {
+			const valueCodec = buildCodec(mapValue);
+			return valueCodec === null ? null : wrapRepeated(node.element, { kind: "map", value: valueCodec });
+		}
+		const childCodecs = new Map<string, ParquetFieldCodec>();
+		for (const child of node.children) {
+			const codec = buildCodec(child);
+			if (codec !== null) childCodecs.set(child.element.name, codec);
+		}
+		return childCodecs.size > 0 ? wrapRepeated(node.element, { kind: "struct", fields: childCodecs }) : null;
+	};
+	const rootChildren = schema[0]?.num_children ?? 0;
+	for (let child = 0; child < rootChildren; child += 1) {
+		const node = readNode();
+		if (node === null) continue;
+		const codec = buildCodec(node);
+		if (codec !== null) fields.set(node.element.name, codec);
+	}
+	return { fields, rawDecimals };
+}
+
+/** Clone schema with DECIMAL conversion disabled on top-level and nested (struct, LIST, MAP, REPEATED) decimals so hyparquet hands back raw unscaled integers/bytes. */
+function rawDecimalMetadata(
+	metadata: FileMetaData,
+	raw: ReadonlySet<SchemaElement> = parquetFieldCodecs(metadata.schema).rawDecimals,
+): FileMetaData {
 	if (raw.size === 0) return metadata;
 	return {
 		...metadata,
 		schema: metadata.schema.map((element) => {
 			if (!raw.has(element)) return element;
-			const { converted_type: _ct, ...rest } = element;
+			const { converted_type: _ct, logical_type: _lt, ...rest } = element;
 			return element.type === "BYTE_ARRAY" ? { ...rest, logical_type: { type: "VARIANT" } } : rest;
 		}),
 	};
 }
-
-type ParquetTimeUnit = "MILLIS" | "MICROS" | "NANOS";
 
 function timeUnit(element: SchemaElement): ParquetTimeUnit | null {
 	if (element.logical_type?.type === "TIME") {
@@ -255,6 +350,29 @@ function encodeParquetValue(
 		if (formatted !== null) return formatted;
 	}
 	return encodeValue(value, float32);
+}
+
+function encodeParquetField(value: unknown, codec: ParquetFieldCodec | undefined): EncodedValue {
+	if (codec === undefined) return encodeValue(value);
+	if (codec.kind === "leaf") return encodeParquetValue(value, codec.scale, codec.unit);
+	if (codec.kind === "list") {
+		return Array.isArray(value) ? value.map((entry) => encodeParquetField(entry, codec.element)) : encodeValue(value);
+	}
+	if (
+		value === null ||
+		value === undefined ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		value instanceof Uint8Array ||
+		value instanceof Date
+	) {
+		return encodeValue(value);
+	}
+	const out: Record<string, EncodedValue> = {};
+	for (const [key, entry] of Object.entries(value)) {
+		out[key] = encodeParquetField(entry, codec.kind === "map" ? codec.value : codec.fields.get(key));
+	}
+	return out;
 }
 
 function logicalType(element: SchemaElement): string | undefined {
@@ -468,16 +586,8 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 		(leaf) => columns === undefined || columns.includes(leaf.path.split(".")[0] as string),
 	);
 	refuseUnsupportedCodecs(metadata, leaves, request.path);
-	const readMetadata = rawDecimalMetadata(metadata);
-	const decimalColumns = new Map<string, number>();
-	const timeColumns = new Map<string, ParquetTimeUnit>();
-	for (const leaf of leaves) {
-		if (leaf.path.includes(".")) continue;
-		const scale = decimalScale(leaf.element);
-		if (scale !== null) decimalColumns.set(leaf.path, scale);
-		const unit = timeUnit(leaf.element);
-		if (unit !== null) timeColumns.set(leaf.path, unit);
-	}
+	const { fields: fieldCodecs, rawDecimals } = parquetFieldCodecs(metadata.schema);
+	const readMetadata = rawDecimalMetadata(metadata, rawDecimals);
 	const requestedLimit = request.limit ?? DEFAULT_SELECT_ROWS;
 	const { offset, limit } = windowArgs(request, rows, DEFAULT_SELECT_ROWS, MAX_SELECT_ROWS);
 	const end = Math.min(rows, offset + limit);
@@ -495,10 +605,10 @@ export async function selectParquet(lib: ParquetLibrary, request: ScientificRequ
 		refuse("read-error", `cannot read rows ${offset} to ${end} of ${request.path}: ${errorText(error)}`);
 	}
 	let encoded = objects.map((row) => {
-		if (decimalColumns.size === 0 && timeColumns.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
+		if (fieldCodecs.size === 0) return encodeValue(row) as Record<string, EncodedValue>;
 		const out: Record<string, EncodedValue> = {};
 		for (const [key, value] of Object.entries(row)) {
-			out[key] = encodeParquetValue(value, decimalColumns.get(key), timeColumns.get(key));
+			out[key] = encodeParquetField(value, fieldCodecs.get(key));
 		}
 		return out;
 	});
@@ -553,32 +663,6 @@ function decodedValueBytes(value: unknown): number {
 	return 16;
 }
 
-/** Column names explicitly referenced by a table query, to refuse nested columns with an actionable message. */
-function namedQueryColumns(query: TabularQueryOptions): string[] {
-	const names: string[] = [];
-	for (const column of query.columns ?? []) if (typeof column === "string") names.push(column);
-	if (
-		query.where !== undefined &&
-		typeof query.where === "object" &&
-		query.where !== null &&
-		!Array.isArray(query.where)
-	) {
-		names.push(...Object.keys(query.where));
-	}
-	for (const column of query.groupBy ?? []) names.push(column);
-	for (const spec of query.aggregates ?? []) {
-		if (typeof spec !== "string") continue;
-		const at = spec.indexOf(":");
-		if (at < 0) continue;
-		const column = spec.slice(at + 1);
-		if (column.length === 0) continue;
-		names.push(column);
-		if (column.includes("*")) names.push(...column.split("*").filter((part) => part.length > 0));
-	}
-	if (typeof query.dateFormat === "object" && query.dateFormat !== null) names.push(...Object.keys(query.dateFormat));
-	return names;
-}
-
 /**
  * The file as a table for tabular.ts. Only the columns the query names are read, one row group per call so no
  * page is decompressed twice, and each row group is charged the decoded size of those columns against max_bytes
@@ -598,7 +682,7 @@ function parquetTable(lib: ParquetLibrary, path: string, query: TabularQueryOpti
 			const nestedFields = fields.filter((field) => !leafByPath.has(field));
 			if (nestedFields.length > 0) {
 				const nestedSet = new Set(nestedFields);
-				for (const name of namedQueryColumns(query)) {
+				for (const name of tabularQueryColumns(query, fields)) {
 					const top = name.split(".")[0] as string;
 					if (nestedSet.has(name) || nestedSet.has(top)) {
 						refuse(

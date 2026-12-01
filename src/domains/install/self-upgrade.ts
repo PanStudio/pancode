@@ -5,10 +5,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { PACKAGE_NAME } from "../../core/package-root.js";
+import type { ReleaseSource } from "../../core/release-version.js";
+import { compareReleaseVersions, fetchReleaseVersion, parseReleaseVersion } from "../../core/release-version.js";
 import { type DeferredManager, deferredUpdateTarget, installHold } from "./deferred-update.js";
 import { type Installation, installationCommand, installerPackageRoot, readInstallerRecord } from "./install-method.js";
-import type { ReleaseSource } from "./release-version.js";
-import { compareReleaseVersions, fetchReleaseVersion, parseReleaseVersion } from "./release-version.js";
 import { createUpdateCheck } from "./update-check.js";
 
 const MAX_UPGRADE_REPORT_BYTES = 1024 * 1024;

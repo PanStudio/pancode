@@ -522,8 +522,8 @@ export function turnSettlementFromCalls(
 										: null,
 			retries: Math.max(0, Math.trunc(retries)),
 			callIds: [...new Set(calls.map((call) => call.callId))],
-			// Only a turn that stopped normally can answer nothing; a stop with its own cause is read by that cause.
-			...(noAnswer !== undefined && reason === "stop" && cause === null ? { noAnswer } : {}),
+			// A turn with no answer stops on `stop` or (for bare finish) `toolUse`; a stop with its own cause keeps that cause.
+			...(noAnswer !== undefined && (reason === "stop" || reason === "toolUse") && cause === null ? { noAnswer } : {}),
 		},
 		...(bareFinishRefusals > 0 ? { bareFinishRefusals: Math.trunc(bareFinishRefusals) } : {}),
 	};

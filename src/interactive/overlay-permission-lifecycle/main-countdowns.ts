@@ -146,14 +146,11 @@ export function createMainCountdowns(
 	const notePresence = (): boolean => {
 		away = false;
 		const onScreen = onScreenRequestId();
-		let changed = false;
-		for (const [requestId, entry] of countdowns) {
-			if (entry.countdown.state() !== "running") continue;
-			if (requestId === onScreen) entry.countdown.hold();
-			else entry.countdown.restart();
-			changed = true;
-		}
-		return changed;
+		if (onScreen === undefined) return false;
+		const entry = countdowns.get(onScreen);
+		if (entry === undefined || entry.countdown.state() !== "running") return false;
+		entry.countdown.hold();
+		return true;
 	};
 
 	return {

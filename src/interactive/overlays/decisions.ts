@@ -6,6 +6,7 @@ import type { DecisionLedgerEntry, DecisionRecord } from "../../domains/session/
 import { type Component, Input, matchesKey, type OverlayHandle, type TUI, wrapTextWithAnsi } from "../../engine/tui.js";
 import type { DecisionSelection } from "../../session-control/decision-correction.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
+import { relative } from "../format-time.js";
 import {
 	fitHintEntries,
 	fitHintEntryList,
@@ -65,18 +66,6 @@ interface SelectableDecision {
 	decision: DecisionRecord;
 }
 
-function relativeTime(timestamp: string, now: number): string {
-	const value = Date.parse(timestamp);
-	if (!Number.isFinite(value)) return "unknown time";
-	const seconds = Math.max(0, Math.floor((now - value) / 1000));
-	if (seconds < 60) return `${seconds}s ago`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m ago`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h ago`;
-	return `${Math.floor(hours / 24)}d ago`;
-}
-
 function selectionFor(row: SelectableDecision): DecisionSelection {
 	return {
 		interviewId: row.interview.interviewId,
@@ -118,7 +107,7 @@ function interviewHeader(interview: DecisionLedgerEntry, width: number, now: num
 			theme,
 			[
 				theme.style(toneRole(presentation.semanticToken), presentation.tierLabel, { bold: true }),
-				theme.fg("annotation", relativeTime(interview.endedAt, now)),
+				theme.fg("annotation", relative(interview.endedAt, now, { fallback: "unknown time" })),
 				theme.fg("annotation", rounds),
 				interview.interviewStatus === "complete"
 					? statusChip(theme, "ok", "complete")

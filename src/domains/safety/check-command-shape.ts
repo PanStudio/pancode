@@ -79,9 +79,16 @@ export function checkCommandShape(
 			: check || stepWritesTree(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0));
 		return { check, changes, joinedBy: step.joinedBy, declared };
 	});
+	// A recognized check step such as `bash scripts/check.sh` or a declared shell verifier
+	// intentionally invokes a script file; only non-check steps stay subject to unparsed-script opacity.
+	const hasUnparsedStep = parsed.some(
+		(step, index) =>
+			!isCheck(step, index) &&
+			hasUnparsedShellScript(command.slice(step.tokens[0]?.start ?? 0, step.tokens.at(-1)?.end ?? 0)),
+	);
 	const opaque =
 		tokens.some((token) => token.substitutions !== undefined || token.hiddenContent === true || token.unterminated) ||
-		hasUnparsedShellScript(command);
+		hasUnparsedStep;
 	if (opaque) return "mixed";
 	let lastChange = steps.length - 1;
 	while (lastChange >= 0 && steps[lastChange]?.changes !== true) lastChange -= 1;

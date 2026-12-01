@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "794fc9c2a839e7f594063f318e6b808be3f3840c4bfaedd556479c2439b7ad9f",
-		"rows": 51,
+		"sha256": "b4fec859cc7fdd6a73ebb04a1dbe856d56e2a9844e10f2f5811829b5af252984",
+		"rows": 52,
 		"revoked": 0
 	},
 	"rows": [
@@ -68,6 +68,23 @@
 		},
 		{
 			"kind": "extension",
+			"name": "panwrite",
+			"publisher": "panstudio",
+			"version": "1.2.0",
+			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/panwrite",
+				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"path": "pancode/extension"
+			},
+			"sha256": "ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486",
+			"install": "pancode hub install extension:panwrite"
+		},
+		{
+			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
 			"version": "0.1.0",
@@ -82,61 +99,27 @@
 			"install": "pancode hub install extension:research"
 		},
 		{
-			"kind": "extension",
-			"name": "wtfp",
-			"publisher": "panstudio",
-			"version": "0.9.0",
-			"description": "The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/wtf-p",
-				"commit": "d227608f6a7b814b914c2bb2fabbee5611b846b8",
-				"path": "pancode/extension"
-			},
-			"sha256": "69ecae553e9f4858887692dab08bebbe12f2c8aec03cf936248ed8f8ee578e58",
-			"install": "pancode hub install extension:wtfp"
-		},
-		{
 			"kind": "plugin",
 			"name": "autotldr",
 			"publisher": "panstudio",
-			"version": "0.2.0",
+			"version": "0.2.2",
 			"description": "Point it at anything. Get back what it means, in the shape you asked for.",
 			"category": null,
 			"tier": "verified",
-			"licence": "MIT",
+			"licence": "Apache-2.0",
 			"source": {
-				"repository": "https://github.com/akougkas/AutoTLDR",
-				"commit": "335637919dbe5e3c5e0d721698f9198f7edf71d9",
+				"repository": "https://github.com/PanStudio/autotldr",
+				"commit": "d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c",
 				"path": "pancode"
 			},
-			"sha256": "01e55e2ece4973491542b15738be7a7b7780d960ca0ec91bcd183a4eb224553c",
+			"sha256": "38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac",
 			"install": "pancode hub install plugin:autotldr"
-		},
-		{
-			"kind": "plugin",
-			"name": "cite-nexus",
-			"publisher": "panstudio",
-			"version": "0.2.5",
-			"description": "CiteNexus connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/cite-nexus-mcp",
-				"commit": "881debc25c03f82abeccc6bbbc86e33954abe674",
-				"path": "pancode"
-			},
-			"sha256": "7678668fa62b76d364b04826f304eb0a542efb463e89cdd4beca523189e501f2",
-			"install": "pancode hub install plugin:cite-nexus"
 		},
 		{
 			"kind": "plugin",
 			"name": "data-analytics",
 			"publisher": "pancode",
-			"version": "0.2.0",
+			"version": "0.2.1",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 			"category": null,
 			"tier": "core",
@@ -144,7 +127,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee",
+			"sha256": "f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
@@ -161,6 +144,23 @@
 			},
 			"sha256": "6e9d328178c5b1d198e7e21ab034b0138006adc636cf0059cf21050930bfbe1f",
 			"install": "pancode hub install plugin:hpc"
+		},
+		{
+			"kind": "plugin",
+			"name": "keepindex",
+			"publisher": "panstudio",
+			"version": "1.3.0",
+			"description": "Private, read-only search over your own KeepIndex: indexed folders and Obsidian vaults, documents, saved Collections, and, when asked, browser history and the web, through KeepIndex's MCP server. The agent reads and cites; KeepIndex retrieves.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/keepindex",
+				"commit": "51bb183f45f318ed244eac31e3dc1e21a011e750",
+				"path": "pancode"
+			},
+			"sha256": "a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51",
+			"install": "pancode hub install plugin:keepindex"
 		},
 		{
 			"kind": "plugin",
@@ -181,8 +181,8 @@
 			"kind": "plugin",
 			"name": "literature",
 			"publisher": "pancode",
-			"version": "0.3.1",
-			"description": "Literature pack: verifies citations and resolves DOIs and arXiv IDs through the CiteNexus MCP server from the cite-nexus pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup.",
+			"version": "0.3.4",
+			"description": "Literature pack: pairs PanCode's local scripts, researcher subagent, and council hypothesis workflow with the PanCite MCP server (plugin:pancite) and its MCP tools, prompts, resources, and skills, with an offline BibTeX/Markdown extractor and a web_fetch fallback. Extends arxiv-literature. Needs network for every lookup.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
@@ -192,22 +192,56 @@
 			"requires": [
 				"skill:arxiv-literature"
 			],
-			"sha256": "e8235be849e8df58b2289b70b14718eed06a7f69f0cf7737b19b397f01749482",
+			"sha256": "8ab20d6b6ee9a8abaeab3b09c551a32843d6328ddca082e1168468332ff093a2",
 			"install": "pancode hub install plugin:literature"
+		},
+		{
+			"kind": "plugin",
+			"name": "pancite",
+			"publisher": "panstudio",
+			"version": "0.4.0",
+			"description": "PanCite connects research assistants to free scholarly metadata and optional academic APIs. Discover papers, resolve identifiers, check references, and export BibTeX, RIS or CSL-JSON with source provenance. No model or API key is required for default searches.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/pancite",
+				"commit": "5c59af16cab408e4019edc573d472a1271dbef39",
+				"path": "pancode"
+			},
+			"sha256": "4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6",
+			"install": "pancode hub install plugin:pancite"
+		},
+		{
+			"kind": "plugin",
+			"name": "panwrite",
+			"publisher": "panstudio",
+			"version": "1.2.0",
+			"description": "Portable, evidence-grounded academic research and writing workflows.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/panwrite",
+				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"path": "pancode/plugin"
+			},
+			"sha256": "ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c",
+			"install": "pancode hub install plugin:panwrite"
 		},
 		{
 			"kind": "plugin",
 			"name": "science-data",
 			"publisher": "pancode",
-			"version": "0.5.0",
-			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it.",
+			"version": "0.5.1",
+			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/plugins/science-data"
 			},
-			"sha256": "a17d7bb7ddf1dae4c7219685085e0ce55314f13f9fc715add7dc9250aefa00ed",
+			"sha256": "e5f2edeb9921f1f77bc7d2744bf28a97b3bada4575b399b366a99e3b5350bfeb",
 			"install": "pancode hub install plugin:science-data"
 		},
 		{
@@ -227,36 +261,19 @@
 		},
 		{
 			"kind": "plugin",
-			"name": "wtfp",
-			"publisher": "panstudio",
-			"version": "0.9.0",
-			"description": "Portable, evidence-grounded academic research and writing workflows.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/wtf-p",
-				"commit": "d227608f6a7b814b914c2bb2fabbee5611b846b8",
-				"path": "pancode/plugin"
-			},
-			"sha256": "c0a73ae539ba73838f7a37d363d99a6390e4b8c6d396b929ba8c1690676db2c1",
-			"install": "pancode hub install plugin:wtfp"
-		},
-		{
-			"kind": "plugin",
 			"name": "zulipchat",
 			"publisher": "panstudio",
-			"version": "0.8.1",
+			"version": "0.8.3",
 			"description": "Zulip messaging and search, and hand-off to Zulip agent bots.",
 			"category": null,
 			"tier": "verified",
 			"licence": "MIT",
 			"source": {
-				"repository": "https://github.com/akougkas/zulipchat-mcp",
-				"commit": "a1c464f5e8d8d68c95e8e1f83dde20658fd2664c",
+				"repository": "https://github.com/PanStudio/zulipchat-mcp",
+				"commit": "d70d96d30d9e14b16a7748a690fac161dea31411",
 				"path": "pancode"
 			},
-			"sha256": "a75ee79f19d48f0ff0b9c56afdacb2996a876ca0a477faac3f9d732f7853a1b3",
+			"sha256": "63a2603169dd29a1288efeec6daf3e98e40fa968eff9826f6ec4e9ffd6b2dfae",
 			"install": "pancode hub install plugin:zulipchat"
 		},
 		{
@@ -278,15 +295,15 @@
 			"kind": "skill",
 			"name": "arxiv-literature",
 			"publisher": "pancode",
-			"version": "0.6.4",
-			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
+			"version": "0.6.5",
+			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
 			"category": "research",
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/skills/research/arxiv-literature"
 			},
-			"sha256": "74bfbc09732af13de62c5c14497fe9f7cfe9a16e4dbcf38aa666cddcdc8b24cf",
+			"sha256": "4746e059d9eb9f00a5cdee18cf5e47169dfde6fb111109c4196821b0acfcfd5e",
 			"install": "pancode hub install skill:arxiv-literature"
 		},
 		{
@@ -428,7 +445,7 @@
 			"kind": "skill",
 			"name": "extension-authoring",
 			"publisher": "pancode",
-			"version": "0.1.10",
+			"version": "0.1.11",
 			"description": "Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring.",
 			"category": "meta",
 			"tier": "core",
@@ -436,7 +453,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/extension-authoring"
 			},
-			"sha256": "4a8ae7203d8e0d3165a4a4113137fd1a68f0784b8ad2e274a9efa6005526c653",
+			"sha256": "dcdcff091d62ca428eff55b211ef539d35660f479d04ed415471db9678df988c",
 			"install": "pancode hub install skill:extension-authoring"
 		},
 		{
@@ -533,7 +550,7 @@
 			"kind": "skill",
 			"name": "pancode-tour",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
 			"category": "meta",
 			"tier": "core",
@@ -541,7 +558,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-tour"
 			},
-			"sha256": "16cbb2b68bb3ecdeb4908a1cb7d1d00a7d2aedb3722bf3dc0dfe7f34250b5bed",
+			"sha256": "425be85132949798c2d3a38e2dcb2628c12e08ac3d948de5bfdddaf8c771c49b",
 			"install": "pancode hub install skill:pancode-tour"
 		},
 		{

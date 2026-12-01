@@ -331,18 +331,14 @@ export interface ChatTurnState {
 	/** The one pinned `finish` round an unattended turn gets is spent; a continuation of that prompt keeps it. */
 	finishRoundSpent: boolean;
 	/**
-	 * This user turn's one refusal of an attended `finish` with no reply text is spent (FX-40); a yolo continuation of
-	 * the prompt keeps it, and an operator message handed into the run resets it.
-	 */
-	finishReplyRefused: boolean;
-	/**
 	 * This operator prompt's one refusal of a `finish(done)` while an output its session named is absent is spent (M-4);
-	 * reset with `finishReplyRefused`, and a yolo continuation of the prompt keeps it.
+	 * reset on a handed-over operator message, and a yolo continuation of the prompt keeps it.
 	 */
 	finishOutputRefused: boolean;
 	/**
-	 * An assistant text block settled since the operator's prompt (CLI-P49): a headless run whose turn wrote none has its
-	 * first bare `finish` refused. Reset with `finishReplyRefused`; a yolo continuation of the prompt keeps it.
+	 * An assistant reply segment settled in the current user turn (`replySegment !== null`): `finish.run` accepts a
+	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on
+	 * every settled user message, including a yolo continuation prompt (`turn-runtime/events.ts`).
 	 */
 	turnReplied: boolean;
 	currentPendingSkillPolicy: PendingSkillToolPolicy | undefined;
@@ -406,7 +402,6 @@ export type TurnRuntimeState = TurnStateView<
 	| "turnCompletion"
 	| "turnCalledWork"
 	| "finishRoundSpent"
-	| "finishReplyRefused"
 	| "finishOutputRefused"
 	| "turnReplied"
 >;
@@ -447,7 +442,6 @@ export type TurnPersistenceState = TurnStateView<
 	"activeInterruptReason" | "runtime",
 	| "activeUserTurnId"
 	| "currentTurnOrigin"
-	| "finishReplyRefused"
 	| "finishOutputRefused"
 	| "turnReplied"
 	| "interruptedAssistantMessage"
@@ -501,7 +495,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "continuityAtMs"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
-	| "finishReplyRefused"
 	| "finishRoundSpent"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
@@ -533,7 +526,6 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "continuityAtMs"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
-	| "finishReplyRefused"
 	| "finishRoundSpent"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
@@ -608,7 +600,6 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
-	| "finishReplyRefused"
 	| "finishRoundSpent"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
@@ -647,7 +638,6 @@ export type ChatLoopSubmitState = TurnStateView<
 	| "currentTurnConstraints"
 	| "currentTurnOrigin"
 	| "finishOutputRefused"
-	| "finishReplyRefused"
 	| "finishRoundSpent"
 	| "interruptedAssistantMessage"
 	| "interruptedCall"
@@ -696,7 +686,8 @@ export type ChatLoopToolOptionsState = TurnStateView<
 	| "lastTurnId"
 	| "runtime"
 	| "synthesisToolLock"
-	| "toolProseAbortReason",
+	| "toolProseAbortReason"
+	| "turnReplied",
 	never
 >;
 
@@ -828,7 +819,6 @@ export function createTurnState(_initialThinkingLevel?: ThinkingLevel): ChatTurn
 		turnSealedCompletion: null,
 		turnCalledWork: false,
 		finishRoundSpent: false,
-		finishReplyRefused: false,
 		finishOutputRefused: false,
 		turnReplied: false,
 		currentPendingSkillPolicy: undefined,

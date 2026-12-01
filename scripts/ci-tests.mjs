@@ -35,30 +35,89 @@ function testFilesIn(dir) {
 		.map((name) => `${dir}/${name}`);
 }
 
+// Measured slowest files (>= 15 s in CI run 46533798386), scheduled first (LPT) so heavy
+// files never land at the tail of a 2-worker queue and round-robin sharding balances evenly.
+const SLOW_FIRST = [
+	"tests/smoke/installed-package.test.ts",
+	"tests/contracts/campaign-pack.test.ts",
+	"tests/session-controls.test.ts",
+	"tests/connections-http.test.ts",
+	"tests/contracts/read-only-user-files.test.ts",
+	"tests/artifact-window.test.ts",
+	"tests/evidence-http.test.ts",
+	"tests/contracts/bootstrap-grounding.test.ts",
+	"tests/contracts/receipt-verify-latest-outcome.test.ts",
+	"tests/contracts/cli-leaf-help.test.ts",
+	"tests/worker-rpc.test.ts",
+	"tests/hub-http.test.ts",
+	"tests/settings-inspection.test.ts",
+	"tests/idle-exit.test.ts",
+	"tests/sessions-http.test.ts",
+	"tests/kill-parent.test.ts",
+	"tests/extended/dogfood-doctor-readonly.test.ts",
+	"tests/contracts/copilot-sdk-route.test.ts",
+	"tests/contracts/mux-private-host.test.ts",
+	"tests/contracts/bash-exec-settlement.test.ts",
+	"tests/traces-pagination.test.ts",
+	"tests/review-http.test.ts",
+	"tests/smoke/native-call-timing.test.ts",
+	"tests/contracts/overflow-fit-pin.test.ts",
+	"tests/client-auth.test.ts",
+	"tests/telemetry-http.test.ts",
+	"tests/system-http.test.ts",
+];
+const SLOW_RANK = new Map(SLOW_FIRST.map((file, index) => [file, index]));
+
+/** Longest-first ordering using CI-measured weights, with deterministic alphabetical tie-breaking. */
+function orderTestFiles(files) {
+	return [...files].sort((left, right) => {
+		const a = SLOW_RANK.get(left) ?? Number.POSITIVE_INFINITY;
+		const b = SLOW_RANK.get(right) ?? Number.POSITIVE_INFINITY;
+		return a !== b ? a - b : left.localeCompare(right);
+	});
+}
+
 // The directory is the tier. tests/contracts is the development gate, small and
 // source-only; tests/extended (slower regressions) and tests/smoke (the built
 // CLI) run only in test:full. Package and platform checks keep their own commands.
-export const coreTests = [
+export const coreTests = orderTestFiles([
 	...testFilesIn("tests/contracts"),
 	// The issue labeler runs on untrusted report bodies in GitHub Actions.
 	".github/scripts/report-labels.test.mjs",
 	...packageTestFiles(),
-];
+]);
 
 // Every top-level GUI test file. tests/real drives a real browser or a live agent and keeps its own commands.
-export const guiTests = readdirSync(join(root, "apps/pancode-gui/tests"))
-	.filter((name) => /\.test\.tsx?$/u.test(name))
-	.sort()
-	.map((name) => `tests/${name}`);
+export const guiTests = orderTestFiles(
+	readdirSync(join(root, "apps/pancode-gui/tests"))
+		.filter((name) => /\.test\.tsx?$/u.test(name))
+		.sort()
+		.map((name) => `tests/${name}`),
+);
 
-export const packageTests = [
+export const packageTests = orderTestFiles([
 	"tests/smoke/installed-package.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
 	"tests/extended/instant-shell-import-graph.test.ts",
 	"tests/extended/dogfood-doctor-readonly.test.ts",
-];
+]);
 
-export const fullTests = ["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn);
+export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn));
+
+const tierFiles = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests };
+
+/** Select all files for `tier`, or one round-robin shard (`"1/2"`, `"2/2"`, ...) over the LPT-ordered list. */
+export function selectTestFiles(tier, shard) {
+	const files = tierFiles[tier];
+	if (!files) throw new Error(`Unknown test tier: ${tier}`);
+	if (!shard) return files;
+	const match = /^(\d+)\/(\d+)$/u.exec(shard);
+	const index = Number(match?.[1]);
+	const total = Number(match?.[2]);
+	if (!match || total < 1 || index < 1 || index > total)
+		throw new Error(`Invalid shard "${shard}": expected <index>/<total> with 1 <= index <= total`);
+	return files.filter((_, position) => position % total === index - 1);
+}
 
 // Qualification runs the core, GUI and package tiers at once. Core at four
 // (da71294f7) was measured alone on 24 CPUs; on a 4-vCPU hosted runner the
@@ -67,11 +126,10 @@ export const fullTests = ["tests/contracts", "tests/extended", "tests/smoke"].fl
 const rootConcurrency = availableParallelism() >= 8 ? 4 : 2;
 
 /** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
-export async function runTests(tier, { skipped } = {}) {
+export async function runTests(tier, { skipped, shard } = {}) {
 	const gui = tier === "gui";
 	const cwd = gui ? join(root, "apps/pancode-gui") : root;
-	const files = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests }[tier];
-	if (!files) throw new Error(`Unknown test tier: ${tier}`);
+	const files = selectTestFiles(tier, shard);
 	// Headless-run contracts spawn the built CLI and dispatched workers start dist/worker/entry.js, so a checkout that
 	// was never built fails them; qualification extracts dist/ from the candidate before it gets here. The code-map
 	// contracts do not need it: tree-sitter.ts falls back to the grammar devDependencies.
@@ -204,17 +262,33 @@ function runFile(file, { cwd, preloads }) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
-		if (process.argv[2] === "list") {
-			// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
-			for (const [tier, selected, candidates] of [
-				["core", coreTests, fullTests],
-				["gui", guiTests.map((path) => `apps/pancode-gui/${path}`), []],
-			]) {
-				console.log(`\n${tier}: default behavior checks\n${selected.join("\n")}`);
-				const omitted = candidates.filter((name) => !selected.includes(name));
-				console.log(`\n${tier}: full investigation only\n${omitted.join("\n")}`);
+		const args = process.argv.slice(2);
+		const shardFlag = args.indexOf("--shard");
+		let shard;
+		if (shardFlag >= 0) {
+			shard = args[shardFlag + 1];
+			if (!shard || shard.startsWith("-")) throw new Error("--shard requires a value (e.g. --shard 1/2)");
+		}
+		const positional = shardFlag >= 0 ? args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1) : args;
+		if (positional[0] === "list") {
+			if (positional[1]) {
+				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
+			} else {
+				if (shard !== undefined) throw new Error("--shard requires a tier (e.g. list core --shard 1/2)");
+				// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
+				for (const [tier, selected, candidates] of [
+					["core", coreTests, fullTests],
+					["gui", guiTests.map((path) => `apps/pancode-gui/${path}`), []],
+				]) {
+					console.log(`\n${tier}: default behavior checks\n${selected.join("\n")}`);
+					const omitted = candidates.filter((name) => !selected.includes(name));
+					console.log(`\n${tier}: full investigation only\n${omitted.join("\n")}`);
+				}
 			}
-		} else await runTests(process.argv[2]);
+		} else {
+			if (shard !== undefined && !positional[0]) throw new Error("--shard requires a tier");
+			await runTests(positional[0], { shard });
+		}
 	} catch (error) {
 		console.error(`ci-tests: ${error.message}`);
 		process.exitCode = 1;

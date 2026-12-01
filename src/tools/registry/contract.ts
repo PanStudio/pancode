@@ -299,6 +299,11 @@ export interface ToolInvokeOptions {
 	};
 	/** Host-owned task scope, preserved on nested gateway calls. */
 	turnConstraints?: TurnConstraints;
+	/**
+	 * Host-owned, finish only: whether this user turn already carries reply text (`state.turnReplied` or the call's own
+	 * assistant message via `replySegment`). Absent refuses fail-closed so no other caller can admit a bare finish.
+	 */
+	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
 	/**
@@ -819,6 +824,10 @@ export interface ParkCancelOptions {
 	 * remembers it and refuses the repeat without parking it again.
 	 */
 	unattended?: boolean;
+	/** Limit cancellation to parked calls carrying this turn id. */
+	turnId?: string;
+	/** Cancel only shell-egress approval parks as unanswered (`"unasked"`), leaving session denial memory untouched. */
+	unaskedEgress?: boolean;
 }
 
 export interface ExecutionProvenance {

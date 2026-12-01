@@ -84,7 +84,7 @@ export function describedGatewaySpec(
 		);
 	}
 	if (spec.name === ToolNames.Artifact) {
-		authority.push("Terminal: writing the artifact completes the turn, so close the task board before calling it.");
+		authority.push("Writing an artifact does not end the turn: write the artifact, then close with a short reply.");
 	}
 	if (spec.name === ToolNames.Store) {
 		// The admission class is per op (classifyStore), so the surface's read base class must not speak for every op.

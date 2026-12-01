@@ -20,7 +20,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { stringify } from "yaml";
 import { runHubCommand } from "../../src/cli/hub.js";
-import { readSettings } from "../../src/core/config.js";
+import { readSettings, settingsPath } from "../../src/core/config.js";
 import { revokedHubDigests } from "../../src/core/hub-revocations.js";
 import { bindPackActivitySink, flushPackActivities, type PackActivity } from "../../src/core/pack-activity.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
@@ -394,13 +394,13 @@ test("a verified index is kept, and every refusal leaves the kept index byte for
 	equal(same.changed, false);
 });
 
-test("with the compiled empty root, refresh refuses without a fetch and discovery offers bundled rows only", async (t) => {
+test("with an empty root, refresh refuses without a fetch and discovery offers bundled rows only", async (t) => {
 	const env = await isolatePancodeEnv("pancode-hub-no-root-");
 	t.after(() => env.restore());
 	const calls: string[] = [];
 	// `hub list`, `install` and `update` never try, so none prints a refusal banner (R2-F9).
-	equal(await autoRefreshRemoteIndex({ url: URL_BASE, fetch: serve(publication(), calls) }), undefined);
-	const result = await refreshRemoteIndex({ url: URL_BASE, fetch: serve(publication(), calls) });
+	equal(await autoRefreshRemoteIndex({ url: URL_BASE, rootKeys: [], fetch: serve(publication(), calls) }), undefined);
+	const result = await refreshRemoteIndex({ url: URL_BASE, rootKeys: [], fetch: serve(publication(), calls) });
 	ok(!result.ok);
 	equal(result.reason, "no-root-key");
 	deepStrictEqual(calls, []);
@@ -412,13 +412,15 @@ test("with the compiled empty root, refresh refuses without a fetch and discover
 		discovered.entries.filter((entry) => entry.index !== bundled).map((entry) => entry.name),
 		[],
 	);
-	// The CLI accepts both verbs: refresh refuses (exit 1, not a usage error) and status reports.
+	// The CLI accepts both verbs: refresh refuses offline when remote index is blank (exit 1) and status reports the compiled root key.
+	mkdirSync(path.dirname(settingsPath()), { recursive: true });
+	writeFileSync(settingsPath(), 'version: 2\nintegrations:\n  hub:\n    index: ""\n');
 	const refresh = await captureHub(["refresh", "--json"]);
 	const status = await captureHub(["status", "--json"]);
 	equal(refresh.code, 1, refresh.out);
 	equal(status.code, 0, status.out);
-	match(refresh.out, /no-root-key/u);
-	match(status.out, /"rootKey": false/u);
+	match(refresh.out, /"reason": "off"/u);
+	match(status.out, /"rootKey": true/u);
 });
 
 test("a dry run of an install plans its missing requirements first and says which pack requires them", async (t) => {

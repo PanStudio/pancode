@@ -32,11 +32,12 @@ export type ToolPlacement = "direct" | "gateway";
 /**
  * The coordinator's attached surface: the four basic coding tools a minimal
  * coding agent carries (read, bash, edit, write), grep and code_nav so finding
- * code never goes through the shell (row 145), gateway as the composition
- * wrapper, the three the orchestrator needs to do its own job (dispatch, verify,
- * ask_user), and consult, whose filter only pays off when the agent reaches for
- * it before reading. consult registers only when a route is named at startup, so
- * an unbound session attaches exactly the other ten. The set is fixed for the
+ * code never goes through the shell (row 145), context directly so skills,
+ * workspace, settings, budget and recall match workers without a gateway
+ * round-trip, gateway as the composition wrapper, the three the orchestrator
+ * needs to do its own job (dispatch, verify, ask_user), and consult, whose
+ * filter only pays off when the agent reaches for it before reading. consult
+ * registers only when a route is named at startup. The set is fixed for the
  * session (#423). Everything else is learned on demand; workers retain their
  * recipe surface.
  */
@@ -47,6 +48,7 @@ export const COORDINATOR_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 	ToolNames.Write,
 	ToolNames.Grep,
 	ToolNames.CodeNav,
+	ToolNames.Context,
 	ToolNames.Gateway,
 	ToolNames.Dispatch,
 	ToolNames.Verify,

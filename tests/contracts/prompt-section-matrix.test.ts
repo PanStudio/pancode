@@ -133,7 +133,7 @@ const localModel = (session: Partial<SessionPromptInputs> = {}): Partial<Session
 	...session,
 });
 
-const SETTINGS_ROUTE = 'gateway(op="call", capability="context", args={scope:"settings"})';
+const SETTINGS_ROUTE = 'context(scope="settings")';
 const SKILL_GUIDANCE = ["# Skills", "Load a matching ready skill", "only the operator activates skills"];
 const REPORT_RULE = "first line is the bottom line";
 const ATTENDED_STANDING = "what you expected and did not get";
@@ -451,7 +451,7 @@ const rows: Row[] = [
 			'capability="pancode_docs"',
 			"pancode_hub kind=playbook",
 		];
-		const contextAnchors = ["# Skills", 'args={scope:"skills",query:"<task>"}'];
+		const contextAnchors = ["# Skills", 'context(scope="skills", query="<task>")'];
 		return {
 			name: `gates documentation and skill catalog guidance for ${surface}`,
 			inputs: { ...docsSurface(), toolNames: [...toolNames], providerSupportsTools },

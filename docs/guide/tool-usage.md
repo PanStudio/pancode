@@ -211,7 +211,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `count` | direct, or gateway with `bash` | gateway | observe | read | parallel |
 | `code_nav` | direct | direct | observe | read | parallel |
 | `self_compact` | direct | gateway | orchestrate | read | sequential |
-| `context` | direct | gateway | observe | read | parallel |
+| `context` | direct | direct | observe | read | parallel |
 | `credential_present` | gateway | gateway | observe | read | parallel |
 | `pancode_docs` | gateway | gateway | observe | read | parallel |
 | `pancode_hub` | gateway | gateway | observe | read | parallel |
@@ -1368,9 +1368,9 @@ Arguments:
 - `limitations` (optional). `{what, why}` entries, `why` one of `blocked_by_policy`, `missing_access`, `needs_decision`, `out_of_scope`, `out_of_budget`, `not_reproducible`, `tool_unavailable` or `other`. A `why` written as prose is filed as `other`, and its text joins `what`.
 - `unverified`, `remaining` (optional). String arrays: what the turn left unchecked, and what is left to do.
 
-The model writes its final reply and calls `finish` alone in the same response. A `finish` beside other calls is refused while its siblings run, and the model declares once it has their results. Either refusal, a `finish` beside other calls or one in a response with no reply text, is the model's own retry: the session record and the model's context keep it, but the transcript shows no row for it, live or on replay, and the exit summary does not count it as a failed tool. The result reads `completion declared: <state>`, or `completion declared: <state> (<N> limitation(s))` when limitations are given, and ends the turn: no further model round runs. The declaration comes only from the call's arguments; PanCode never reads a completion state from the reply text.
+The model writes its final reply and calls `finish` alone in the same response. A `finish` beside other calls is refused while its siblings run, and the model declares once it has their results; that sibling refusal is the model's own retry, so the session record and the model's context keep it while the transcript shows no row for it and the exit summary does not count it as a failed tool. A `finish` called without any reply text in the current user turn is refused by `finish` itself (`refusal.kind: "no_reply"`), shown as a failed tool row in the transcript, and bounded by the loop guard's repeat detector across reworded summaries. The result reads `completion declared: <state>`, or `completion declared: <state> (<N> limitation(s))` when limitations are given, and ends the turn: no further model round runs. The declaration comes only from the call's arguments; PanCode never reads a completion state from the reply text.
 
-`finish` applies only to a turn that called another tool. A reply that called none (a greeting, an answer, a question back) is complete as text and never calls it; the tool description, the tool contract line and the unattended report rule state that same scope. An attended turn may leave `finish` out. An unattended turn (a headless `run`, a job, or a yolo continuation the host started, not a turn a middleware continuation request carries onward) that called a tool and ended without declaring gets one more round whose reminder asks for the declaration. That round runs at most once per operator prompt, and never when tools are locked or the turn ended on a turn-ending tool.
+`finish` applies only to a turn that called another tool. A reply that called none (a greeting, an answer, a question back) is complete as text and never calls it; the tool description, the tool contract line and the unattended report rule state that same scope. An attended turn may leave `finish` out. An unattended turn (a headless `run`, a job, or a yolo continuation the host started, not a turn a middleware continuation request carries onward) that called a tool, wrote a reply, and ended without declaring gets one more round whose reminder asks for the declaration. That round runs at most once per operator prompt, and never when tools are locked or the turn ended on a turn-ending tool.
 
 ### Completion states
 
@@ -1489,7 +1489,7 @@ A `bash` command that files a `gh` issue against PanStudio/pancode still runs, a
 
 ## artifact: plans, reviews, and reports
 
-Terminal document writers reached through `gateway(op="call", capability="artifact", args={...})`. Atomic publication uses the same publisher as write and reports any post-publication durability warning. Source: [artifact.ts](../../src/tools/artifact.ts).
+Named document writers reached through `gateway(op="call", capability="artifact", args={...})`. Atomic publication uses the same publisher as write and reports any post-publication durability warning. Source: [artifact.ts](../../src/tools/artifact.ts).
 
 Arguments:
 
@@ -1498,7 +1498,7 @@ Arguments:
 - `title` (optional). Document title.
 - `path` (optional). Override the default path under `.pancode/artifacts/`.
 
-`kind=plan|review|report` writes a Markdown document to `.pancode/artifacts/PLAN.md`, `REVIEW.md`, or `REPORT.md` by default, so a turn nobody asked a file from never litters the working tree; `path` may override the destination but must stay inside the workspace. See [artifact-placement.md](../architecture/artifact-placement.md) for the full contract. When `content` does not already start with `#`, a non-empty `title` is prepended as an H1. The gateway preserves `terminate`, `details.kind`, and `details.paths`. These kinds are TERMINAL: writing the artifact completes the turn and PanCode skips the follow-up model call, so the artifact body itself is the answer. Put everything the reader needs in `content`; there is no closing message after the write.
+`kind=plan|review|report` writes a Markdown document to `.pancode/artifacts/PLAN.md`, `REVIEW.md`, or `REPORT.md` by default, so a turn nobody asked a file from never litters the working tree; `path` may override the destination but must stay inside the workspace. See [artifact-placement.md](../architecture/artifact-placement.md) for the full contract. When `content` does not already start with `#`, a non-empty `title` is prepended as an H1. The gateway preserves `details.kind` and `details.paths`. Writing an artifact does not end the turn: the turn continues so the model writes a reply the operator can read (one line is enough).
 
 Skills are not artifacts. A skill is a `SKILL.md` folder, and the active skill trees (`.pancode/skills/`, `.pancode/plugins/`, `.pancode/extensions/`, and their user-scope counterparts) are operator-owned: model-side writes and deletes there are refused, reads are not. Draft a skill somewhere else in the workspace, check it with `pancode hub validate <path>`, and leave installation to the operator through `pancode hub install` or `/hub`. The `skill-authoring` shipped skill documents the format and craft rules.
 

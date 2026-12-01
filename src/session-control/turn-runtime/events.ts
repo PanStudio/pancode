@@ -16,6 +16,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
 import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
@@ -517,6 +518,20 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "tool_execution_end") {
 			persistence.appendToolResultTurn(enrichedEvent);
+			const resultDetails =
+				isRecord(enrichedEvent.result) && isRecord(enrichedEvent.result.details) ? enrichedEvent.result.details : null;
+			if (
+				enrichedEvent.toolName === ToolNames.Finish &&
+				enrichedEvent.isError &&
+				isRecord(resultDetails?.refusal) &&
+				resultDetails.refusal.kind === "no_reply"
+			) {
+				const active = state.activeUserTurnId;
+				// Keyed like turnCalls (bt-26 N2h): a refusal after a steer settles under the user turn the run started under.
+				const refusedTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
+				if (refusedTurn)
+					scope.rt.bareFinishRefusals.set(refusedTurn, (scope.rt.bareFinishRefusals.get(refusedTurn) ?? 0) + 1);
+			}
 			// The typed completion declaration (fleet design 4.3): read from the settled result, never from reply text.
 			const completion = enrichedEvent.isError
 				? null

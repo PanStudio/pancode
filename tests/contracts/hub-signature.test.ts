@@ -3,6 +3,8 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import type { KeyObject } from "node:crypto";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { HUB_ROOT_PUBLIC_KEYS } from "../../src/domains/hub/hub-keys.js";
 import type {
@@ -189,9 +191,15 @@ test("a certificate signed by a key that is not a root key refuses", () => {
 	);
 });
 
-test("with no root key, every certificate refuses", () => {
-	for (const keys of [[], HUB_ROOT_PUBLIC_KEYS])
-		refusedAs(verifyKeyCertificate({ envelope: certificateEnvelope(1), rootKeys: keys, minSequence: 0 }), "no-root-key");
+test("with no root key, every certificate refuses; the compiled root verifies only the shipped certificate", () => {
+	refusedAs(verifyKeyCertificate({ envelope: certificateEnvelope(1), rootKeys: [], minSequence: 0 }), "no-root-key");
+	refusedAs(
+		verifyKeyCertificate({ envelope: certificateEnvelope(1), rootKeys: HUB_ROOT_PUBLIC_KEYS, minSequence: 0 }),
+		"bad-root-signature",
+	);
+	const shipped = readFileSync(path.resolve("hub/keys/signing.json"));
+	const verified = verifyKeyCertificate({ envelope: shipped, rootKeys: HUB_ROOT_PUBLIC_KEYS, minSequence: 1 });
+	strictEqual(verified.ok, true);
 });
 
 test("malformed input refuses as malformed and never throws", () => {

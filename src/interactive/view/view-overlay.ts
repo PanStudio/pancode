@@ -18,7 +18,7 @@ import {
 	viewArtifactDisplayText,
 } from "../../session-control/view-artifacts.js";
 import { dockBodyRows } from "../dock.js";
-import { clockLocal } from "../format-time.js";
+import { clockLocal, relative } from "../format-time.js";
 import { localKey } from "../keyboard-owner.js";
 import { buildHint, fitRows, selectionMark, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { renderSummaryMarkdown } from "../renderers/branch-summary.js";
@@ -231,18 +231,6 @@ function formatArtifactSize(sizeBytes: number | undefined): string {
 	if (sizeBytes < 1024) return `${sizeBytes} B`;
 	if (sizeBytes < 1024 * 1024) return `${(sizeBytes / 1024).toFixed(1)} KB`;
 	return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatRelativeTime(timestamp: number, now = Date.now()): string {
-	if (!Number.isFinite(timestamp) || timestamp <= 0) return "";
-	const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m`;
-	const hours = Math.floor(minutes / 60);
-	if (hours < 24) return `${hours}h`;
-	const days = Math.floor(hours / 24);
-	return `${days}d`;
 }
 
 function formatLocalTime(timestamp: number): string {
@@ -881,7 +869,8 @@ export class ViewOverlayView implements Component {
 			const cursor = `${selectionMark(selected)} ${artifactToneMark(row.item.tone)}`;
 			const safeTitle = viewArtifactDisplayText(row.item.title);
 			const title = theme.fg("menuOption", safeTitle, selected ? "selected" : "normal");
-			const metaParts = [formatRelativeTime(row.item.timestamp), formatArtifactSize(row.item.sizeBytes)].filter(Boolean);
+			const age = row.item.timestamp > 0 ? relative(row.item.timestamp, undefined, { compact: true, fallback: "" }) : "";
+			const metaParts = [age, formatArtifactSize(row.item.sizeBytes)].filter(Boolean);
 			const meta = metaParts.length > 0 ? theme.fg("annotation", metaParts.join(" ")) : "";
 			const available = Math.max(1, width - visibleWidth(cursor));
 			const metaWidth = visibleWidth(meta);

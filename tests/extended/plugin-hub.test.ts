@@ -47,7 +47,7 @@ import { HUB_TABS } from "../../src/interactive/overlays/hub-tabs.js";
 import { createSlashCommandAutocompleteProvider } from "../../src/interactive/slash-autocomplete.js";
 import { parseSlashCommand } from "../../src/session-control/slash-commands.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { type IsolatedPancodeEnv, isolatePancodeEnv, writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
 
 let root: string;
 let previousConfig: string | undefined;
@@ -110,7 +110,7 @@ describe("plugin hub lifecycle", () => {
 		previousConfig = process.env.PANCODE_CONFIG_DIR;
 		previousCwd = process.cwd();
 		process.env.PANCODE_CONFIG_DIR = path.join(root, "config");
-		mkdirSync(path.join(root, "config"));
+		writeOfflineHubIndexSettings(path.join(root, "config"));
 		process.chdir(root);
 		resetXdgCache();
 	});

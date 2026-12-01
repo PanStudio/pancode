@@ -14,18 +14,16 @@ import { artifactToolLanding, hookLandingRefusal, publishTargetAdmission } from 
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
 /**
- * The artifact tool: terminal document writers. kind=plan|review|report writes
- * a Markdown artifact and terminates the turn: writing the artifact IS the
- * answer, so pi-agent-core skips the follow-up LLM call that would only
- * summarize it.
+ * The artifact tool: named document writers. kind=plan|review|report writes
+ * a Markdown artifact and leaves the turn open so the model writes a reply
+ * the operator can read (one line is enough).
  *
- * Placement: gateway. The terminal contract survives the indirection because
- * the gateway propagates `terminate`, `details.kind`, and `details.paths`
- * from this result unchanged, so the turn still ends and `/view` still lists
- * the document. The agent-tool adapter then sets an event's `details.kind` to
- * the result kind ("ok"), so a reader of tool events takes the artifact's kind
- * from the call's arguments. The write is an atomic publish (temp file, fsync,
- * rename) so a failed write never leaves a half-written artifact behind.
+ * Placement: gateway. The gateway propagates `details.kind` and `details.paths`
+ * from this result unchanged so `/view` still lists the document. The agent-tool
+ * adapter then sets an event's `details.kind` to the result kind ("ok"), so a
+ * reader of tool events takes the artifact's kind from the call's arguments.
+ * The write is an atomic publish (temp file, fsync, rename) so a failed write
+ * never leaves a half-written artifact behind.
  *
  * A pathless call lands under `.pancode/artifacts/`, not in the repo working
  * tree. A turn nobody asked for a file from used to drop REPORT.md into the
@@ -51,7 +49,7 @@ function cwdFromDeps(deps?: ArtifactToolDeps): string {
 	return deps?.getCwd?.() ?? process.cwd();
 }
 
-async function writeTerminalArtifact(
+async function writeArtifact(
 	kind: ArtifactKind,
 	args: Record<string, unknown>,
 	cwd: string,
@@ -92,16 +90,13 @@ async function writeTerminalArtifact(
 			observation: { shownBytes: bytes },
 			file: { before: published.before, after: published.after },
 		},
-		// Writing the artifact is the whole turn; terminate skips the follow-up
-		// LLM call that would only restate what was just written.
-		terminate: true,
 	};
 }
 
 export function createArtifactTool(deps: ArtifactToolDeps = {}): ToolSpec {
 	return {
 		name: ToolNames.Artifact,
-		description: `Write a named artifact: kind=plan|review|report writes a terminal Markdown document and completes the turn, so close the task board (tasks done/block/drop) before writing it. Without an explicit path it lands in ${PANCODE_ARTIFACT_DIR}/ (PLAN.md, REVIEW.md, REPORT.md); pass path only when the user asked for a file at a specific place.`,
+		description: `Write a named artifact: kind=plan|review|report writes a Markdown document and leaves the turn open so you can reply to the operator (one line is enough). Without an explicit path it lands in ${PANCODE_ARTIFACT_DIR}/ (PLAN.md, REVIEW.md, REPORT.md); pass path only when the user asked for a file at a specific place.`,
 		parameters: Type.Object({
 			kind: StringEnum(ARTIFACT_KINDS, { description: "Artifact kind." }),
 			content: Type.String({ description: "Full Markdown body." }),
@@ -118,7 +113,7 @@ export function createArtifactTool(deps: ArtifactToolDeps = {}): ToolSpec {
 			if (!(ARTIFACT_KINDS as ReadonlyArray<string>).includes(kind)) {
 				return { kind: "error", message: `artifact: kind must be plan, review, or report; got '${kind}'` };
 			}
-			return writeTerminalArtifact(kind as ArtifactKind, args, cwdFromDeps(deps), options);
+			return writeArtifact(kind as ArtifactKind, args, cwdFromDeps(deps), options);
 		},
 	};
 }
