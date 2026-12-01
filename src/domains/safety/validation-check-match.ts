@@ -210,17 +210,32 @@ function ecosystemCheckMatch(executable: string, args: ReadonlyArray<string>): b
 
 const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set(["check", "checks", "test", "tests", "verify", "verification"]);
 
-/** Stems holding any of these words can rewrite or regenerate files, so they never count as read-only check scripts. */
-const CHECK_SCRIPT_WRITE_WORDS: ReadonlySet<string> = new Set([
+/**
+ * Name-part prefixes whose scripts can rewrite, regenerate, build, clean, seed or migrate files (optionally
+ * preceded by `auto` or `re`, e.g. `autofix`, `reformat`, `rebuild`, `regenerate`), so they never count as
+ * read-only check scripts.
+ */
+const CHECK_SCRIPT_WRITE_PREFIXES: ReadonlyArray<string> = [
 	"fix",
 	"format",
-	"update",
-	"write",
 	"gen",
 	"regen",
+	"update",
+	"write",
+	"record",
+	"snapshot",
 	"bless",
 	"accept",
-]);
+	"build",
+	"clean",
+	"seed",
+	"migrate",
+];
+
+function isWriteScriptWord(word: string): boolean {
+	const base = word.replace(/^(?:auto|re)/u, "");
+	return CHECK_SCRIPT_WRITE_PREFIXES.some((prefix) => word.startsWith(prefix) || base.startsWith(prefix));
+}
 
 /** Shell options that only tighten execution or tracing (`bash -e`, `sh -eu`, `bash -euo pipefail`) without sourcing startup files or running inline code. */
 const PLAIN_SHELL_SHORT_FLAGS = /^-[euxv]+$/u;
@@ -269,8 +284,7 @@ function projectCheckScriptArgs(executable: string, args: ReadonlyArray<string>)
 	if (segments.includes("..")) return null;
 	const stem = (segments.at(-1) ?? "").replace(extensions, "");
 	const words = stem.toLowerCase().split(/[^a-z0-9]+/u);
-	const named =
-		words.some((word) => CHECK_SCRIPT_WORDS.has(word)) && !words.some((word) => CHECK_SCRIPT_WRITE_WORDS.has(word));
+	const named = words.some((word) => CHECK_SCRIPT_WORDS.has(word)) && !words.some(isWriteScriptWord);
 	return named ? args.slice(index) : null;
 }
 
