@@ -654,6 +654,33 @@ export function mapAcpStopReason(raw: unknown): string {
 }
 
 /** Applies a message's stop reason to the active prompt, tracking the error sentinel. */
+/**
+ * Resolve a turn's ACP `stopReason` and `pancode/turn` meta in one place for both live prompt responses and session
+ * replay. A no-answer turn returns `refusal` (so third-party ACP clients never treat it as complete) and carries
+ * `noAnswer` in turn `_meta` (so PanCode clients distinguish it from a provider refusal and render it failed).
+ */
+export function acpTurnEnding(input: {
+	stopReason?: string;
+	model?: string;
+	connection?: string;
+	ttftMs?: number;
+	outputTokensPerSecond?: number;
+	noAnswer?: TurnNoAnswerCause;
+}): { stopReason?: string; turnMeta?: Record<string, unknown> } {
+	const stopReason = input.noAnswer !== undefined ? "refusal" : input.stopReason;
+	const turnMeta: Record<string, unknown> = {
+		...(input.model ? { model: input.model } : {}),
+		...(input.connection ? { connection: input.connection } : {}),
+		...(input.ttftMs !== undefined ? { ttftMs: input.ttftMs } : {}),
+		...(input.outputTokensPerSecond !== undefined ? { outputTokensPerSecond: input.outputTokensPerSecond } : {}),
+		...(input.noAnswer !== undefined ? { noAnswer: input.noAnswer } : {}),
+	};
+	return {
+		...(stopReason !== undefined ? { stopReason } : {}),
+		...(Object.keys(turnMeta).length > 0 ? { turnMeta } : {}),
+	};
+}
+
 function applyStopReason(active: ActivePrompt, message: unknown): void {
 	const mapped = mapAcpStopReason(isRecord(message) ? message.stopReason : undefined);
 	if (mapped === "error") {
@@ -1295,7 +1322,8 @@ export function handleChatEvent(
 		const ending = classifyTurnEnding(messages as ReadonlyArray<AgentMessage>);
 		if (ending?.kind === "no_answer") {
 			active.noAnswer = ending.cause;
-			active.stopReason = "refusal";
+			const resolved = acpTurnEnding({ stopReason: active.stopReason, noAnswer: ending.cause });
+			if (resolved.stopReason !== undefined) active.stopReason = resolved.stopReason;
 		}
 		// The answer of a `call_not_run` turn already streamed and stands; the notice states only the calls it ended on.
 		const notice =

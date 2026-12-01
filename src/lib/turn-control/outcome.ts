@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { CallFailureRecord } from "../../core/call-failure.js";
+import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { isRecord } from "../../core/type-guards.js";
 import type { WorkflowDecision } from "./decide.js";
@@ -74,6 +75,7 @@ export interface TurnOutcomeRecord {
 		readonly workers: TurnTokens;
 	};
 	readonly failure?: TurnFailureRecord;
+	readonly noAnswer?: TurnNoAnswerCause;
 	readonly stopReason: string;
 	readonly durationMs: number;
 }
@@ -102,6 +104,7 @@ export interface TurnOutcomeInput {
 	readonly interviewDismissed?: boolean;
 	readonly tokens: TurnOutcomeRecord["tokens"];
 	readonly failure?: TurnFailureRecord;
+	readonly noAnswer?: TurnNoAnswerCause;
 	readonly stopReason: string;
 	readonly durationMs: number;
 }
@@ -197,6 +200,7 @@ export function reduceTurnOutcome(input: TurnOutcomeInput): TurnOutcomeRecord {
 			workers: { ...input.tokens.workers },
 		},
 		...(input.failure ? { failure: { ...input.failure } } : {}),
+		...(input.noAnswer !== undefined ? { noAnswer: input.noAnswer } : {}),
 		stopReason: input.stopReason,
 		durationMs: input.durationMs,
 	};
