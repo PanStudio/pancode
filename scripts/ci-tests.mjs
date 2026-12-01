@@ -35,30 +35,74 @@ function testFilesIn(dir) {
 		.map((name) => `${dir}/${name}`);
 }
 
+// Measured slowest files (>= 15 s in CI run 46533798386), scheduled first (LPT) so heavy
+// files never land at the tail of a 2-worker queue and round-robin sharding balances evenly.
+const SLOW_FIRST = [
+	"tests/smoke/installed-package.test.ts",
+	"tests/contracts/campaign-pack.test.ts",
+	"tests/session-controls.test.ts",
+	"tests/connections-http.test.ts",
+	"tests/contracts/read-only-user-files.test.ts",
+	"tests/artifact-window.test.ts",
+	"tests/evidence-http.test.ts",
+	"tests/contracts/bootstrap-grounding.test.ts",
+	"tests/contracts/receipt-verify-latest-outcome.test.ts",
+	"tests/contracts/cli-leaf-help.test.ts",
+	"tests/worker-rpc.test.ts",
+	"tests/hub-http.test.ts",
+	"tests/settings-inspection.test.ts",
+	"tests/idle-exit.test.ts",
+	"tests/sessions-http.test.ts",
+	"tests/kill-parent.test.ts",
+	"tests/extended/dogfood-doctor-readonly.test.ts",
+	"tests/contracts/copilot-sdk-route.test.ts",
+	"tests/contracts/mux-private-host.test.ts",
+	"tests/contracts/bash-exec-settlement.test.ts",
+	"tests/traces-pagination.test.ts",
+	"tests/review-http.test.ts",
+	"tests/smoke/native-call-timing.test.ts",
+	"tests/contracts/overflow-fit-pin.test.ts",
+	"tests/client-auth.test.ts",
+	"tests/telemetry-http.test.ts",
+	"tests/system-http.test.ts",
+];
+const SLOW_RANK = new Map(SLOW_FIRST.map((file, index) => [file, index]));
+
+/** Longest-first ordering using CI-measured weights, with deterministic alphabetical tie-breaking. */
+function orderTestFiles(files) {
+	return [...files].sort((left, right) => {
+		const a = SLOW_RANK.get(left) ?? Number.POSITIVE_INFINITY;
+		const b = SLOW_RANK.get(right) ?? Number.POSITIVE_INFINITY;
+		return a !== b ? a - b : left.localeCompare(right);
+	});
+}
+
 // The directory is the tier. tests/contracts is the development gate, small and
 // source-only; tests/extended (slower regressions) and tests/smoke (the built
 // CLI) run only in test:full. Package and platform checks keep their own commands.
-export const coreTests = [
+export const coreTests = orderTestFiles([
 	...testFilesIn("tests/contracts"),
 	// The issue labeler runs on untrusted report bodies in GitHub Actions.
 	".github/scripts/report-labels.test.mjs",
 	...packageTestFiles(),
-];
+]);
 
 // Every top-level GUI test file. tests/real drives a real browser or a live agent and keeps its own commands.
-export const guiTests = readdirSync(join(root, "apps/pancode-gui/tests"))
-	.filter((name) => /\.test\.tsx?$/u.test(name))
-	.sort()
-	.map((name) => `tests/${name}`);
+export const guiTests = orderTestFiles(
+	readdirSync(join(root, "apps/pancode-gui/tests"))
+		.filter((name) => /\.test\.tsx?$/u.test(name))
+		.sort()
+		.map((name) => `tests/${name}`),
+);
 
-export const packageTests = [
+export const packageTests = orderTestFiles([
 	"tests/smoke/installed-package.test.ts",
 	"tests/smoke/native-call-timing.test.ts",
 	"tests/extended/instant-shell-import-graph.test.ts",
 	"tests/extended/dogfood-doctor-readonly.test.ts",
-];
+]);
 
-export const fullTests = ["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn);
+export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn));
 
 // Qualification runs the core, GUI and package tiers at once. Core at four
 // (da71294f7) was measured alone on 24 CPUs; on a 4-vCPU hosted runner the
