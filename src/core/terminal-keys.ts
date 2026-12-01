@@ -54,6 +54,8 @@ export interface TerminalKeyHost {
 	readonly hint: string | null;
 }
 
+type TerminalEmulatorId = Exclude<TerminalKeyLayerId, "tmux" | "screen" | "zellij" | "herdr">;
+
 const ALL_ALT_LETTERS: ReadonlyArray<string> = "abcdefghijklmnopqrstuvwxyz".split("");
 const DEFAULT_LEADER_KEYS: ReadonlyArray<TerminalLeaderKey> = ["ctrl+g"];
 const ALT_LEADER_KEYS: ReadonlyArray<TerminalLeaderKey> = ["ctrl+\\", "ctrl+g"];
@@ -68,6 +70,16 @@ interface LayerSpec {
 	readonly hint?: string;
 }
 
+interface TerminalProfile {
+	readonly name: string;
+	readonly csiU?: boolean;
+	readonly takesCtrlG?: boolean;
+	readonly alwaysMac?: boolean;
+	readonly macHint?: string;
+	readonly otherMenu?: ReadonlyArray<string>;
+	readonly otherHint?: string;
+}
+
 function envVal(env: Readonly<Record<string, string | undefined>>, key: string): string {
 	return env[key]?.trim() ?? "";
 }
@@ -76,175 +88,108 @@ function hasEnv(env: Readonly<Record<string, string | undefined>>, key: string):
 	return envVal(env, key).length > 0;
 }
 
+const TERMINAL_PROFILES: Readonly<Record<TerminalEmulatorId, TerminalProfile>> = {
+	vscode: {
+		name: "VS Code",
+		takesCtrlG: true,
+		macHint: '"terminal.integrated.macOptionIsMeta": true',
+		otherHint: "Ctrl+\\ opens the menu",
+	},
+	jetbrains: {
+		name: "JetBrains",
+		macHint: "Settings › Tools › Terminal › Use Option as Meta key",
+		otherMenu: ["e", "u", "w", "g"],
+		otherHint: "Settings › Tools › Terminal › Override IDE shortcuts",
+	},
+	zed: { name: "Zed", csiU: true, macHint: '"terminal": { "option_as_meta": true }' },
+	"windows-terminal": { name: "Windows Terminal" },
+	conhost: { name: "conhost / PowerShell" },
+	"apple-terminal": {
+		name: "Terminal.app",
+		alwaysMac: true,
+		macHint: "Settings › Profiles › Keyboard › Use Option as Meta key",
+	},
+	iterm2: {
+		name: "iTerm2",
+		csiU: true,
+		alwaysMac: true,
+		macHint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
+	},
+	ghostty: { name: "Ghostty", csiU: true, macHint: "macos-option-as-alt = true" },
+	kitty: { name: "kitty", csiU: true, macHint: "macos_option_as_alt yes in kitty.conf" },
+	wezterm: { name: "WezTerm", csiU: true },
+	alacritty: { name: "Alacritty", csiU: true, macHint: '[window] option_as_alt = "Both"' },
+	warp: { name: "Warp", csiU: true, macHint: "Settings › Features › Keys › Left Option key is Meta" },
+	konsole: { name: "Konsole", otherMenu: ["e", "s"], otherHint: "hide the menu bar (Ctrl+Shift+M)" },
+	"gnome-terminal": {
+		name: "GNOME Terminal",
+		otherHint: "Preferences › General: turn off Enable mnemonics and the menu accelerator key",
+	},
+	vte: { name: "VTE" },
+};
+
+const EXPLICIT_TERM_PROGRAMS: Readonly<Record<string, readonly [TerminalEmulatorId, string]>> = {
+	apple_terminal: ["apple-terminal", "TERM_PROGRAM=Apple_Terminal"],
+	"iterm.app": ["iterm2", "TERM_PROGRAM=iTerm.app"],
+	ghostty: ["ghostty", "TERM_PROGRAM=ghostty"],
+	wezterm: ["wezterm", "TERM_PROGRAM=WezTerm"],
+	warpterminal: ["warp", "TERM_PROGRAM=WarpTerminal"],
+};
+
+function matchTerminal(
+	env: Readonly<Record<string, string | undefined>>,
+	platform: NodeJS.Platform,
+): readonly [TerminalEmulatorId, string] | null {
+	const editor = detectEditorTerminal(env);
+	if (editor !== null) return [editor.id, editor.signal];
+
+	const termProgram = envVal(env, "TERM_PROGRAM");
+	// Explicit TERM_PROGRAM matches take priority over inherited outer-terminal env vars.
+	const explicit = EXPLICIT_TERM_PROGRAMS[termProgram.toLowerCase()];
+	if (explicit !== undefined) return explicit;
+
+	// Inherited signals recover the outer terminal when tmux >= 3.2 or herdr overwrites TERM_PROGRAM.
+	if (hasEnv(env, "VSCODE_INJECTION")) return ["vscode", "VSCODE_INJECTION"];
+	if (hasEnv(env, "VSCODE_IPC_HOOK_CLI")) return ["vscode", "VSCODE_IPC_HOOK_CLI"];
+	if (hasEnv(env, "WT_SESSION")) return ["windows-terminal", "WT_SESSION"];
+	if (hasEnv(env, "WT_PROFILE_ID")) return ["windows-terminal", "WT_PROFILE_ID"];
+	const bundle = envVal(env, "__CFBundleIdentifier").toLowerCase();
+	if (bundle === "com.apple.terminal") return ["apple-terminal", "__CFBundleIdentifier=com.apple.Terminal"];
+	if (bundle === "com.googlecode.iterm2") return ["iterm2", "__CFBundleIdentifier=com.googlecode.iterm2"];
+	if (envVal(env, "LC_TERMINAL").toLowerCase() === "iterm2") return ["iterm2", "LC_TERMINAL=iTerm2"];
+	const term = envVal(env, "TERM");
+	const termLower = term.toLowerCase();
+	if (hasEnv(env, "GHOSTTY_RESOURCES_DIR")) return ["ghostty", "GHOSTTY_RESOURCES_DIR"];
+	if (termLower === "xterm-ghostty") return ["ghostty", `TERM=${term}`];
+	if (hasEnv(env, "KITTY_WINDOW_ID")) return ["kitty", "KITTY_WINDOW_ID"];
+	if (termLower.includes("kitty")) return ["kitty", `TERM=${term}`];
+	if (hasEnv(env, "ALACRITTY_WINDOW_ID")) return ["alacritty", "ALACRITTY_WINDOW_ID"];
+	if (termLower === "alacritty" || termLower.startsWith("alacritty-")) return ["alacritty", `TERM=${term}`];
+	if (hasEnv(env, "KONSOLE_VERSION")) return ["konsole", "KONSOLE_VERSION"];
+	if (hasEnv(env, "GNOME_TERMINAL_SCREEN")) return ["gnome-terminal", "GNOME_TERMINAL_SCREEN"];
+	if (hasEnv(env, "VTE_VERSION")) return ["vte", "VTE_VERSION"];
+	if (platform === "win32" && termProgram.length === 0) return ["conhost", "platform=win32"];
+	return null;
+}
+
 function detectTerminalLayer(
 	env: Readonly<Record<string, string | undefined>>,
 	platform: NodeJS.Platform,
 	isMac: boolean,
 ): LayerSpec | null {
-	const editor = detectEditorTerminal(env);
-	if (editor !== null) {
-		switch (editor.id) {
-			case "vscode":
-				return {
-					layer: { id: "vscode", name: editor.name, signal: editor.signal },
-					takesCtrlG: true,
-					optionTypesText: isMac,
-					...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-					supportsCsiU: false,
-					hint: isMac ? '"terminal.integrated.macOptionIsMeta": true' : "Ctrl+\\ opens the menu",
-				};
-			case "jetbrains":
-				return {
-					layer: { id: "jetbrains", name: editor.name, signal: editor.signal },
-					optionTypesText: isMac,
-					menuLetters: isMac ? ALL_ALT_LETTERS : ["e", "u", "w", "g"],
-					supportsCsiU: false,
-					hint: isMac
-						? "Settings › Tools › Terminal › Use Option as Meta key"
-						: "Settings › Tools › Terminal › Override IDE shortcuts",
-				};
-			case "zed":
-				return {
-					layer: { id: "zed", name: editor.name, signal: editor.signal },
-					optionTypesText: isMac,
-					...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-					supportsCsiU: true,
-					...(isMac ? { hint: '"terminal": { "option_as_meta": true }' } : {}),
-				};
-		}
-	}
-
-	const termProgram = envVal(env, "TERM_PROGRAM");
-	const termProgramLower = termProgram.toLowerCase();
-	const term = envVal(env, "TERM");
-	const termLower = term.toLowerCase();
-	const lcTerminal = envVal(env, "LC_TERMINAL").toLowerCase();
-
-	// Explicit TERM_PROGRAM matches take priority over inherited outer-terminal env vars (e.g. WT_PROFILE_ID).
-	if (termProgramLower === "apple_terminal") {
-		return {
-			layer: { id: "apple-terminal", name: "Terminal.app", signal: "TERM_PROGRAM=Apple_Terminal" },
-			optionTypesText: true,
-			menuLetters: ALL_ALT_LETTERS,
-			supportsCsiU: false,
-			hint: "Settings › Profiles › Keyboard › Use Option as Meta key",
-		};
-	}
-	if (termProgramLower === "iterm.app") {
-		return {
-			layer: { id: "iterm2", name: "iTerm2", signal: "TERM_PROGRAM=iTerm.app" },
-			optionTypesText: true,
-			menuLetters: ALL_ALT_LETTERS,
-			supportsCsiU: true,
-			hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
-		};
-	}
-	if (termProgramLower === "ghostty") {
-		return {
-			layer: { id: "ghostty", name: "Ghostty", signal: "TERM_PROGRAM=ghostty" },
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: "macos-option-as-alt = true" } : {}),
-		};
-	}
-	if (termProgramLower === "wezterm") {
-		return {
-			layer: { id: "wezterm", name: "WezTerm", signal: "TERM_PROGRAM=WezTerm" },
-			supportsCsiU: true,
-		};
-	}
-	if (termProgramLower === "warpterminal") {
-		return {
-			layer: { id: "warp", name: "Warp", signal: "TERM_PROGRAM=WarpTerminal" },
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: "Settings › Features › Keys › Left Option key is Meta" } : {}),
-		};
-	}
-	if (hasEnv(env, "WT_SESSION") || hasEnv(env, "WT_PROFILE_ID")) {
-		return {
-			layer: {
-				id: "windows-terminal",
-				name: "Windows Terminal",
-				signal: hasEnv(env, "WT_SESSION") ? "WT_SESSION" : "WT_PROFILE_ID",
-			},
-			supportsCsiU: false,
-		};
-	}
-	if (lcTerminal === "iterm2") {
-		return {
-			layer: { id: "iterm2", name: "iTerm2", signal: "LC_TERMINAL=iTerm2" },
-			optionTypesText: true,
-			menuLetters: ALL_ALT_LETTERS,
-			supportsCsiU: true,
-			hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
-		};
-	}
-	if (hasEnv(env, "GHOSTTY_RESOURCES_DIR")) {
-		return {
-			layer: { id: "ghostty", name: "Ghostty", signal: "GHOSTTY_RESOURCES_DIR" },
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: "macos-option-as-alt = true" } : {}),
-		};
-	}
-	if (hasEnv(env, "KITTY_WINDOW_ID") || termLower === "xterm-kitty" || termLower.includes("kitty")) {
-		return {
-			layer: {
-				id: "kitty",
-				name: "kitty",
-				signal: hasEnv(env, "KITTY_WINDOW_ID") ? "KITTY_WINDOW_ID" : `TERM=${term}`,
-			},
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: "macos_option_as_alt yes in kitty.conf" } : {}),
-		};
-	}
-	if (hasEnv(env, "ALACRITTY_WINDOW_ID") || termLower === "alacritty" || termLower.startsWith("alacritty-")) {
-		return {
-			layer: {
-				id: "alacritty",
-				name: "Alacritty",
-				signal: hasEnv(env, "ALACRITTY_WINDOW_ID") ? "ALACRITTY_WINDOW_ID" : `TERM=${term}`,
-			},
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: '[window] option_as_alt = "Both"' } : {}),
-		};
-	}
-	if (hasEnv(env, "KONSOLE_VERSION")) {
-		return {
-			layer: { id: "konsole", name: "Konsole", signal: "KONSOLE_VERSION" },
-			menuLetters: ["e", "s"],
-			supportsCsiU: false,
-			hint: "hide the menu bar (Ctrl+Shift+M)",
-		};
-	}
-	if (hasEnv(env, "GNOME_TERMINAL_SCREEN")) {
-		return {
-			layer: { id: "gnome-terminal", name: "GNOME Terminal", signal: "GNOME_TERMINAL_SCREEN" },
-			supportsCsiU: false,
-			hint: "Preferences › General: turn off Enable mnemonics and the menu accelerator key",
-		};
-	}
-	if (hasEnv(env, "VTE_VERSION")) {
-		return {
-			layer: { id: "vte", name: "VTE", signal: "VTE_VERSION" },
-			supportsCsiU: false,
-		};
-	}
-	if (platform === "win32" && termProgram.length === 0) {
-		return {
-			layer: { id: "conhost", name: "conhost / PowerShell", signal: "platform=win32" },
-			supportsCsiU: false,
-		};
-	}
-	return null;
+	const matched = matchTerminal(env, platform);
+	if (matched === null) return null;
+	const [id, signal] = matched;
+	const profile = TERMINAL_PROFILES[id];
+	const macOpt = profile.macHint !== undefined && (profile.alwaysMac === true || isMac);
+	return {
+		layer: { id, name: profile.name, signal },
+		supportsCsiU: profile.csiU === true,
+		...(profile.takesCtrlG ? { takesCtrlG: true } : {}),
+		...(macOpt ? { optionTypesText: true, menuLetters: ALL_ALT_LETTERS, hint: profile.macHint } : {}),
+		...(!macOpt && profile.otherMenu !== undefined ? { menuLetters: profile.otherMenu } : {}),
+		...(!macOpt && profile.otherHint !== undefined ? { hint: profile.otherHint } : {}),
+	};
 }
 
 function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined>>): LayerSpec[] {
@@ -288,11 +233,14 @@ export function detectTerminalKeyHost(
 	const termProgram = envVal(env, "TERM_PROGRAM");
 	const termProgramLower = termProgram.toLowerCase();
 	const lcTerminal = envVal(env, "LC_TERMINAL").toLowerCase();
+	const bundle = envVal(env, "__CFBundleIdentifier").toLowerCase();
 	const isMac =
 		platform === "darwin" ||
 		termProgramLower === "apple_terminal" ||
 		termProgramLower === "iterm.app" ||
-		lcTerminal === "iterm2";
+		lcTerminal === "iterm2" ||
+		bundle === "com.apple.terminal" ||
+		bundle === "com.googlecode.iterm2";
 
 	const terminal = detectTerminalLayer(env, platform, isMac);
 	const specs: LayerSpec[] = [...(terminal ? [terminal] : []), ...detectMultiplexerLayers(env)];
@@ -323,38 +271,17 @@ export function detectTerminalKeyHost(
 }
 
 /** Greek QWERTY layout letters mapped to their Latin QWERTY positions. `;` is only applied under a modifier or in the menu. */
-const GREEK_TO_LATIN: Readonly<Record<string, string>> = {
-	";": "q",
-	ς: "w",
-	ε: "e",
-	ρ: "r",
-	τ: "t",
-	υ: "y",
-	θ: "u",
-	ι: "i",
-	ο: "o",
-	π: "p",
-	α: "a",
-	σ: "s",
-	δ: "d",
-	φ: "f",
-	γ: "g",
-	η: "h",
-	ξ: "j",
-	κ: "k",
-	λ: "l",
-	ζ: "z",
-	χ: "x",
-	ψ: "c",
-	ω: "v",
-	β: "b",
-	ν: "n",
-	μ: "m",
-};
+const GREEK_KEYS = ";ςερτυθιοπασδφγηξκλζχψωβνμ";
+const LATIN_KEYS = "qwertyuiopasdfghjklzxcvbnm";
+const GREEK_TO_LATIN: Readonly<Record<string, string>> = Object.fromEntries(
+	[...GREEK_KEYS].map((greek, index) => [greek, LATIN_KEYS[index] ?? ""]),
+);
 
 /**
- * macOS US Option characters for letters bound to Alt shortcuts on the card and
- * permission prompt. Option+E and Option+U are dead keys and send nothing usable.
+ * macOS US Option characters for non-submitting, non-discarding Alt shortcuts
+ * on the card and permission prompt. Option+E and Option+U are dead keys; ß
+ * (Alt+S, Send now) and ≈ (Alt+X, Stop turn) are excluded so an Option alias
+ * never submits or discards.
  */
 const MACOS_OPTION_TO_LATIN: Readonly<Record<string, string>> = {
 	"\u00b5": "m", // µ (Option+M)
@@ -362,11 +289,9 @@ const MACOS_OPTION_TO_LATIN: Readonly<Record<string, string>> = {
 	"\u00ac": "l", // ¬ (Option+L)
 	"\u2211": "w", // ∑ (Option+W)
 	"\u02da": "k", // ˚ (Option+K)
-	"\u00df": "s", // ß (Option+S)
 	"\u0153": "q", // œ (Option+Q)
 	"\u00a9": "g", // © (Option+G)
 	"\u2020": "t", // † (Option+T, permission terms)
-	"\u2248": "x", // ≈ (Option+X, permission stop)
 	"\u221a": "v", // √ (Option+V, mutation preview)
 };
 
@@ -374,8 +299,8 @@ const MACOS_OPTION_TO_LATIN: Readonly<Record<string, string>> = {
 const MODIFY_OTHER_KEYS_RE = /^27;(\d+);(\d+)~$/u;
 // Matches kitty CSI u payload after CSI (`\x1b[`) with a modifier and no base-layout key (at most one colon before `;`).
 const KITTY_CSI_U_NO_BASE_RE = /^(\d+)(?::\d*)?;(\d+)(:\d+)?u$/u;
-// Shift=1, Alt=2, Ctrl=4, Super=8; excludes lock bits (CapsLock=64, NumLock=128).
-const ACTIVE_MODIFIER_MASK = 1 | 2 | 4 | 8;
+// Alt=2, Ctrl=4, Super=8; Shift alone is typed text (e.g. Greek uppercase Μ or :) and lock bits are excluded.
+const ACTIVE_MODIFIER_MASK = 2 | 4 | 8;
 
 /** Map a single Greek-layout letter (including `;` -> `q`, case-insensitive) to its Latin letter, or null. */
 export function mapGreekKeyLetter(char: string): string | null {
