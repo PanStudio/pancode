@@ -95,7 +95,7 @@ export function hostFramedTexts(messages: readonly { role: string; content: unkn
 	return framed;
 }
 
-const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n?([\s\S]*?)\n?<\/system-reminder>(?:\n\n|$)/u;
+const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n([\s\S]*?)\n<\/system-reminder>(?:\n\n|$)/u;
 
 /**
  * The host composes every reminder-carrying user message with its blocks
@@ -103,26 +103,30 @@ const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n?([\s\S]*?)\n?<\/system-rem
  * output after them. A block anywhere later came from that appended text, so
  * only the run of blocks opening the message counts.
  */
-function consumeLeadingSystemReminders(text: string): { bodies: string[]; rest: string } {
+function leadingSystemReminderBodies(text: string): string[] {
 	const bodies: string[] = [];
 	let rest = text;
 	for (let match = LEADING_SYSTEM_REMINDER.exec(rest); match; match = LEADING_SYSTEM_REMINDER.exec(rest)) {
 		bodies.push(match[1] ?? "");
 		rest = rest.slice(match[0].length);
 	}
-	return { bodies, rest };
+	return bodies;
 }
 
-function leadingSystemReminderBodies(text: string): string[] {
-	return consumeLeadingSystemReminders(text).bodies;
-}
+// Unlike LEADING_SYSTEM_REMINDER (which feeds hostFramedTexts for composed prompts), standalone host inserts such as
+// FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line <system-reminder>...</system-reminder>.
+const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
 
 /** True when `text` consists exclusively of host-framed `<system-reminder>` blocks, with no trailing operator text. */
 export function isHostReminderOnlyText(text: string): boolean {
-	const trimmed = text.trim();
-	if (trimmed.length === 0) return false;
-	const { bodies, rest } = consumeLeadingSystemReminders(trimmed);
-	return bodies.length > 0 && rest.length === 0;
+	let rest = text.trim();
+	if (rest.length === 0) return false;
+	let matched = false;
+	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
+		matched = true;
+		rest = rest.slice(match[0].length);
+	}
+	return matched && rest.length === 0;
 }
 
 /**
