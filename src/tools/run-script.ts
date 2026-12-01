@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, closeSync, constants, lstatSync, openSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, openSync, writeSync } from "node:fs";
 import { access, lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
@@ -244,60 +244,25 @@ function validateEnv(value: unknown): Record<string, string> | string {
 	return env;
 }
 
-function venvPythonCandidates(
-	workspaceRoot: string,
-	platform: NodeJS.Platform,
-): { venvDir: string; candidates: string[] } {
-	const venvDir = path.join(workspaceRoot, ".venv");
-	const candidates =
-		platform === "win32"
-			? [path.join(venvDir, "Scripts", "python.exe")]
-			: [path.join(venvDir, "bin", "python"), path.join(venvDir, "bin", "python3")];
-	return { venvDir, candidates };
-}
-
 /**
  * Workspace `.venv` Python, matching `src/tools/verify/toolchain.ts` so `run_script`
  * runs against a uv/venv project's dependencies instead of a bare system interpreter.
  * Keeps the `.venv` path unresolved so Python finds `pyvenv.cfg` beside `argv[0]`.
  */
-export function resolveWorkspaceVenvPython(
-	workspaceRoot: string,
-	platform: NodeJS.Platform = process.platform,
-): string | null {
-	const { venvDir, candidates } = venvPythonCandidates(workspaceRoot, platform);
-	try {
-		if (!lstatSync(venvDir).isDirectory()) return null;
-	} catch {
-		return null;
-	}
-	for (const candidate of candidates) {
-		try {
-			const info = statSync(candidate);
-			if (!info.isFile()) continue;
-			if (platform === "win32") {
-				if (info.size > 0) return candidate;
-			} else {
-				accessSync(candidate, constants.X_OK);
-				return candidate;
-			}
-		} catch {
-			// Missing or non-executable candidate falls through to the next entry or PATH.
-		}
-	}
-	return null;
-}
-
-async function resolveWorkspaceVenvPythonAsync(
+export async function resolveWorkspaceVenvPython(
 	workspaceRoot: string,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
-	const { venvDir, candidates } = venvPythonCandidates(workspaceRoot, platform);
+	const venvDir = path.join(workspaceRoot, ".venv");
 	try {
 		if (!(await lstat(venvDir)).isDirectory()) return null;
 	} catch {
 		return null;
 	}
+	const candidates =
+		platform === "win32"
+			? [path.join(venvDir, "Scripts", "python.exe")]
+			: [path.join(venvDir, "bin", "python"), path.join(venvDir, "bin", "python3")];
 	for (const candidate of candidates) {
 		try {
 			const info = await stat(candidate);
@@ -340,7 +305,7 @@ async function validateRequest(
 	const resolvedInterpreter =
 		interpreter === "python" || interpreter === "python3"
 			? await (async () => {
-					const venvPython = await resolveWorkspaceVenvPythonAsync(realRoot);
+					const venvPython = await resolveWorkspaceVenvPython(realRoot);
 					if (venvPython !== null) return { file: venvPython, prefixArgs: [] };
 					if (interpreter === "python3") return resolvePython3Command();
 					const found = findExecutableOnPath(interpreter);

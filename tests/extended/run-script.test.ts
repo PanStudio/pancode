@@ -157,14 +157,14 @@ class DeterministicScheduler implements RunScriptScheduler {
 describe("run_script: a successful observable run", () => {
 	it("resolves workspace .venv python before PATH for python and python3", async () => {
 		const root = workspace();
-		strictEqual(resolveWorkspaceVenvPython(root), null);
+		strictEqual(await resolveWorkspaceVenvPython(root), null);
 		const relative = script(root, "scripts/hello.py", "print('ignored')\n");
 		const venvBin = join(root, ".venv", "bin");
 		mkdirSync(venvBin, { recursive: true });
 		const fakePy = join(venvBin, "python");
 		writeFileSync(fakePy, '#!/bin/sh\necho "FROM_VENV:$1:$2"\n', "utf8");
 		chmodSync(fakePy, 0o755);
-		strictEqual(resolveWorkspaceVenvPython(root, "linux"), fakePy);
+		strictEqual(await resolveWorkspaceVenvPython(root, "linux"), fakePy);
 
 		for (const interpreter of ["python", "python3"] as const) {
 			const result = await tool(root).run({ interpreter, script: relative });
@@ -179,7 +179,7 @@ describe("run_script: a successful observable run", () => {
 		mkdirSync(winScripts, { recursive: true });
 		const winPy = join(winScripts, "python.exe");
 		writeFileSync(winPy, "MZ", "utf8");
-		strictEqual(resolveWorkspaceVenvPython(root, "win32"), winPy);
+		strictEqual(await resolveWorkspaceVenvPython(root, "win32"), winPy);
 	});
 
 	it("streams both outputs to logs, records the manifest, and reports declared inputs and outputs", async () => {
