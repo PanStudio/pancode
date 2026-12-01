@@ -441,26 +441,35 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 		});
 	};
 
-	const waitsOutRateLimitMessage = (errorMessage: string | null | undefined): boolean =>
-		deps.isYolo?.() === true && isRateLimitErrorMessage(errorMessage);
+	const waitsOutRateLimitMessage = (errorMessage: string | null | undefined, runtimeId: string | undefined): boolean =>
+		deps.isYolo?.() === true && isRateLimitErrorMessage(errorMessage, runtimeId);
 	const waitsOutRateLimit = (failure: RecoveryFailure): boolean =>
-		failure.kind === "terminal-provider" && waitsOutRateLimitMessage(failure.message);
+		failure.kind === "terminal-provider" && waitsOutRateLimitMessage(failure.message, failure.runtimeId);
 	// A stated wait is worth sitting out in every mode, whatever the failure's own class would have said about retrying.
 	const retryableFailure = (failure: RecoveryFailure, message?: unknown): boolean =>
 		isRetryableRecoveryFailure(failure) ||
 		waitsOutRateLimit(failure) ||
-		(failure.kind === "terminal-provider" && statedRetryWaitMs(message, failure.message) !== null);
+		(failure.kind === "terminal-provider" && statedRetryWaitMs(message, failure.message, failure.runtimeId) !== null);
 	/** Whether the next attempt can happen at all: a stated wait spends the chain's time, anything else its attempts. */
-	const mayAttempt = (attempt: number, errorMessage: string | null | undefined, message?: unknown): boolean => {
-		if (statedRetryWaitMs(message, errorMessage) !== null) return true;
-		return waitsOutRateLimitMessage(errorMessage)
+	const mayAttempt = (
+		attempt: number,
+		errorMessage: string | null | undefined,
+		runtimeId: string | undefined,
+		message?: unknown,
+	): boolean => {
+		if (statedRetryWaitMs(message, errorMessage, runtimeId) !== null) return true;
+		return waitsOutRateLimitMessage(errorMessage, runtimeId)
 			? scope.chainWaitedMs < RATE_LIMIT_WAIT_BUDGET_MS
 			: attempt <= deps.retrySettings().maxRetries;
 	};
 	const pastWaitBudget = (statedMs: number): boolean => scope.chainWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS;
 	/** Whether this failure's retry sits out a provider's wait instead of spending one of `maxRetries`. */
-	const isProviderWait = (message: unknown, errorMessage: string | null | undefined): boolean =>
-		statedRetryWaitMs(message, errorMessage) !== null || waitsOutRateLimitMessage(errorMessage);
+	const isProviderWait = (
+		message: unknown,
+		errorMessage: string | null | undefined,
+		runtimeId: string | undefined,
+	): boolean =>
+		statedRetryWaitMs(message, errorMessage, runtimeId) !== null || waitsOutRateLimitMessage(errorMessage, runtimeId);
 	/** The chain's retry limit as a status states it: never below what PanCode has spent of its own. */
 	const retryLimit = (attempt: number, waits: number): number =>
 		Math.max(attempt - waits, deps.retrySettings().maxRetries);
@@ -493,12 +502,12 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 			return openForecast;
 		}
 		const settings = deps.retrySettings();
-		const statedMs = statedRetryWaitMs(message, failure.errorMessage);
+		const statedMs = statedRetryWaitMs(message, failure.errorMessage, agentRuntime.runtimeId);
 		if (!settings.enabled || (settings.maxRetries <= 0 && statedMs === null) || !retryableFailure(classified, message))
 			return null;
 		if (statedMs !== null && (pastWaitBudget(statedMs) || scope.chainProviderWaits >= PROVIDER_WAIT_LIMIT)) return null;
-		if (!mayAttempt(scope.chainOwnRetries + 1, failure.errorMessage, message)) return null;
-		const onWait = isProviderWait(message, failure.errorMessage);
+		if (!mayAttempt(scope.chainOwnRetries + 1, failure.errorMessage, agentRuntime.runtimeId, message)) return null;
+		const onWait = isProviderWait(message, failure.errorMessage, agentRuntime.runtimeId);
 		const waits = scope.chainProviderWaits + (onWait ? 1 : 0);
 		openForecast = {
 			attempt: scope.chainAttempt + 1,
