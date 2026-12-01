@@ -653,7 +653,6 @@ export function mapAcpStopReason(raw: unknown): string {
 	}
 }
 
-/** Applies a message's stop reason to the active prompt, tracking the error sentinel. */
 /**
  * Resolve a turn's ACP `stopReason` and `pancode/turn` meta in one place for both live prompt responses and session
  * replay. A no-answer turn returns `refusal` (so third-party ACP clients never treat it as complete) and carries
@@ -681,6 +680,7 @@ export function acpTurnEnding(input: {
 	};
 }
 
+/** Applies a message's stop reason to the active prompt, tracking the error sentinel. */
 function applyStopReason(active: ActivePrompt, message: unknown): void {
 	const mapped = mapAcpStopReason(isRecord(message) ? message.stopReason : undefined);
 	if (mapped === "error") {
