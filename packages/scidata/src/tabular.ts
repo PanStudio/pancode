@@ -1411,22 +1411,17 @@ function splitProductColumn(column: string, has: (name: string) => boolean): [st
  * Column names explicitly referenced by a table query, parsed with the engine's own `where` and
  * `aggregates` parsers and product-column split rule.
  */
-export function tabularQueryColumns(options: TabularQueryOptions, knownColumns?: ReadonlyArray<string>): string[] {
+export function tabularQueryColumns(options: TabularQueryOptions, knownColumns: ReadonlyArray<string>): string[] {
 	const names: string[] = [];
 	for (const column of options.columns ?? []) if (typeof column === "string") names.push(column);
 	for (const clause of parseWhere(options.where)) names.push(clause.column);
 	for (const column of options.groupBy ?? []) names.push(column);
-	const known = knownColumns === undefined ? null : new Set(knownColumns);
+	const known = new Set(knownColumns);
 	for (const spec of parseAggregates(options.aggregates)) {
 		if (spec.column === undefined) continue;
-		const product = known !== null ? splitProductColumn(spec.column, (name) => known.has(name)) : null;
+		const product = splitProductColumn(spec.column, (name) => known.has(name));
 		if (product !== null) names.push(product[0], product[1]);
-		else {
-			names.push(spec.column);
-			if (known === null && spec.column.includes("*")) {
-				names.push(...spec.column.split("*").filter((part) => part.length > 0));
-			}
-		}
+		else names.push(spec.column);
 	}
 	if (typeof options.dateFormat === "object" && options.dateFormat !== null)
 		names.push(...Object.keys(options.dateFormat));

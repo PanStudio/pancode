@@ -805,12 +805,11 @@ export function xlsxTable(path: string, size: number, options: XlsxTableOptions 
 				else if ((rows & 1023) === 0 && performance.now() > limits.deadline) stoppedBy = "deadline";
 				if (stoppedBy !== null) return false;
 				rows += 1;
-				const rowCells: Array<TableCell | null> = new Array(indexes.length);
-				for (let slot = 0; slot < indexes.length; slot += 1) {
-					const cell = cells[indexes[slot] as number];
+				const rowCells = indexes.map((index) => {
+					const cell = cells[index];
 					if (cell?.error) errorCells += 1;
-					rowCells[slot] = value(cell, book);
-				}
+					return value(cell, book);
+				});
 				return sink.row(rowCells, () => indexes.map((index) => raw(cells[index], book)));
 			};
 			for await (const row of sheetRows(book, options.signal, (inflated) => (bytes += inflated))) {

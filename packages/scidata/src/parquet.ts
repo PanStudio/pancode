@@ -331,7 +331,7 @@ function encodeParquetField(value: unknown, codec: ParquetFieldCodec | undefined
 		return encodeValue(value);
 	}
 	const out: Record<string, EncodedValue> = {};
-	for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+	for (const [key, entry] of Object.entries(value)) {
 		out[key] = encodeParquetField(entry, codec.fields.get(key));
 	}
 	return out;
