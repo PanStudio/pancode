@@ -131,11 +131,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # GUI unit tier runs on Node 24 only (browser smoke and gui api smoke exercise GUI on Node 22).
         include:
           - { label: core-1, tier: core, shard: '1/2', packed: false }
           - { label: core-2, tier: core, shard: '2/2', packed: false }
-          - { label: gui-1, tier: gui, shard: '1/2', packed: false }
-          - { label: gui-2, tier: gui, shard: '2/2', packed: false }
           - { label: package, tier: package, shard: '', packed: true }
     steps:
       - name: Use runner scratch for temporary files
