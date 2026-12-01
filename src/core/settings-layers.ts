@@ -391,8 +391,6 @@ const PROJECT_LIMIT_RULES: ReadonlyMap<string, (typeof PROJECT_LIMIT_KEYS)[numbe
 	PROJECT_LIMIT_KEYS.map((rule) => [`${rule.block}.limits.${rule.key}`, rule]),
 );
 
-const RESOURCE_LIMIT_KEY_SET: ReadonlySet<string> = new Set(RESOURCE_LIMIT_KEYS);
-
 function isTighterOrEqualLimit(
 	rule: (typeof PROJECT_LIMIT_KEYS)[number],
 	baseline: unknown,
@@ -435,8 +433,7 @@ function rankLoosened(
 ): boolean {
 	const baseRank = ranks[String(baseline)];
 	const nextRank = ranks[String(candidate)];
-	if (baseRank === undefined) return false;
-	if (nextRank === undefined) return true;
+	if (baseRank === undefined || nextRank === undefined) return true;
 	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
 }
 
@@ -519,9 +516,10 @@ export function safetyLooseningReason(path: string, baseline: unknown, candidate
 		return limitRule.zeroIsOff && candidate === 0 ? "disables cap" : "raises cap";
 	}
 	const resourceMatch = /^safety\.resources\.(?:main|workers)\.(.+)$/u.exec(path);
-	if (resourceMatch?.[1] !== undefined && RESOURCE_LIMIT_KEY_SET.has(resourceMatch[1])) {
-		const key = resourceMatch[1] as (typeof RESOURCE_LIMIT_KEYS)[number];
-		if (isTighterOrEqualResource(key, baseline, candidate)) return null;
+	const resourceKey =
+		resourceMatch?.[1] === undefined ? undefined : RESOURCE_LIMIT_KEYS.find((key) => key === resourceMatch[1]);
+	if (resourceKey !== undefined) {
+		if (isTighterOrEqualResource(resourceKey, baseline, candidate)) return null;
 		return candidate === null ? "removes resource ceiling" : "raises resource ceiling";
 	}
 	return null;
