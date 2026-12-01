@@ -259,7 +259,7 @@ test("headless borrowing names the memory target when it was the only usable one
 	assert.deepEqual(await headlessChatRoute(readSettings()), { kind: "none", reservedForMemory: "litellm" });
 });
 
-test("first-run onboarding detects installed copilot, claude, codex and agy binaries and logins before SDK components are installed", async (t) => {
+test("first-run onboarding detects installed copilot, claude and codex binaries and logins before SDK components are installed, and never offers agy", async (t) => {
 	const home = await isolatePancodeEnv("pancode-route-cli-onboard-");
 	t.after(() => home.restore());
 	initializePancodeHome();
@@ -329,25 +329,26 @@ test("first-run onboarding detects installed copilot, claude, codex and agy bina
 		env,
 		inspectComponent: missingComponent,
 	});
-	const copilot = routes.find((r) => r.kind !== "acp-peer" && r.runtime.id === "copilot-sdk");
-	const claude = routes.find((r) => r.kind !== "acp-peer" && r.runtime.id === "claude-sdk");
-	const codex = routes.find((r) => r.kind !== "acp-peer" && r.runtime.id === "codex-cli");
-	const agy = routes.find((r) => r.kind === "acp-peer" && r.peerId === "antigravity");
+	const copilot = routes.find((r) => r.runtime.id === "copilot-sdk");
+	const claude = routes.find((r) => r.runtime.id === "claude-sdk");
+	const codex = routes.find((r) => r.runtime.id === "codex-cli");
 
-	assert.ok(copilot && copilot.kind !== "acp-peer", "copilot detected before SDK install");
+	assert.ok(copilot, "copilot detected before SDK install");
 	assert.equal(copilot.needsComponent, "copilot-sdk");
 	assert.equal(copilot.source, "copilot CLI login (octo)");
 
-	assert.ok(claude && claude.kind !== "acp-peer", "claude detected before SDK install");
+	assert.ok(claude, "claude detected before SDK install");
 	assert.equal(claude.needsComponent, "claude-sdk");
 	assert.equal(claude.detectedTier, "max-5x");
 
-	assert.ok(codex && codex.kind !== "acp-peer", "codex detected from auth.json");
+	assert.ok(codex, "codex detected from auth.json");
 	assert.equal(codex.needsComponent, undefined);
 
-	assert.ok(agy && agy.kind === "acp-peer", "antigravity detected as ACP peer only");
-	assert.equal(agy.accountLabel, "dev@example.test");
-	assert.equal(agy.acpEntry.command, "agy");
+	// agy cannot answer chat, so first run never offers it; it is added from Add a connection.
+	assert.equal(
+		routes.some((r) => r.runtime.id === "antigravity"),
+		false,
+	);
 
 	// Binaries without existing logins are not offered (never start a login flow during detection).
 	const bareEnv: NodeJS.ProcessEnv = {
