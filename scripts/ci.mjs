@@ -45,7 +45,6 @@ async function check() {
 }
 
 async function test(directory, { tier, shard, packedInstall } = {}) {
-	if (shard !== undefined && !tier) throw new Error("--shard requires --tier <tier>");
 	const manifestPath = existsSync(join(directory, "release.json"))
 		? join(directory, "release.json")
 		: join(directory, "npm-package.json");
@@ -62,7 +61,7 @@ async function test(directory, { tier, shard, packedInstall } = {}) {
 	const runPackedInstall = tier ? packedInstall === true : true;
 	const skipped = {};
 	const outcomes = await Promise.allSettled(
-		tiers.map((entry) => runTests(entry, { skipped, ...(tier && shard ? { shard } : {}) })),
+		tiers.map((entry) => runTests(entry, { skipped, ...(shard ? { shard } : {}) })),
 	);
 	for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
 	const counts = Object.fromEntries(outcomes.map((outcome, index) => [tiers[index], outcome.value]));
