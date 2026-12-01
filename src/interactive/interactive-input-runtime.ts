@@ -20,12 +20,7 @@ import type {
 	ApplicationIntervalHandle,
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
-import {
-	CLOSED_ACTION_ORDER,
-	createApplicationController,
-	GLOBAL_ACTION_ORDER,
-	SURFACE_ACTION_ORDER,
-} from "./application-controller.js";
+import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
@@ -216,11 +211,21 @@ export interface InteractiveInputRuntimeDeps {
 	intervals?: ApplicationIntervalCoordinator;
 }
 
-/** Option aliases on the composer never fire actions that submit or discard. */
+/** Explicit allow-list so a rebind of exit, suspend, autonomy, send, clear, dequeue, background or dismiss never fires via a macOS Option character. */
 const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
-	...CLOSED_ACTION_ORDER,
-	...GLOBAL_ACTION_ORDER,
-].filter((id) => id !== "pancode.message.interrupt" && id !== "pancode.editor.clear");
+	"pancode.model.select",
+	"pancode.output.cycle",
+	"pancode.hub.toggle",
+	"pancode.status.toggle",
+	"pancode.dispatchBoard.toggle",
+	"pancode.files.toggle",
+	"pancode.board.toggle",
+	"pancode.queue.open",
+	"pancode.editor.external",
+	"pancode.tasks.open",
+	"pancode.decisions.open",
+	"pancode.session.tree",
+];
 
 function dispatchComposerOptionAlias(
 	data: string,
