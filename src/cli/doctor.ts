@@ -577,14 +577,18 @@ function keysFinding(): DoctorFinding {
 			: host.menuLetters.size >= 26
 				? "menu for all"
 				: `menu for ${[...host.menuLetters].map((letter) => letter.toUpperCase()).join(", ")}`;
+	const hints = [
+		...(host.hint !== null ? [host.hint] : []),
+		...(host.layers.some((layer) => layer.id === "tmux") ? ["tmux: set -s extended-keys on"] : []),
+	];
 	const parts = [
 		host.name,
 		`leader ${leader}`,
 		`Alt ${alt}`,
 		`CSI-u ${host.supportsCsiU ? "yes" : "no"}`,
-		...(host.hint !== null ? [host.hint] : []),
+		...(hints.length > 0 ? [hints.join("; ")] : []),
 	];
-	const adjusted = host.leaderKeys[0] !== "ctrl+g" || host.menuLetters.size > 0 || host.hint !== null;
+	const adjusted = host.leaderKeys[0] !== "ctrl+g" || host.menuLetters.size > 0 || hints.length > 0;
 	return {
 		ok: true,
 		...(adjusted ? { level: "info" as const } : {}),
