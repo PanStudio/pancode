@@ -45,6 +45,7 @@ async function check() {
 }
 
 async function test(directory, { tier, shard, packedInstall } = {}) {
+	if (shard !== undefined && !tier) throw new Error("--shard requires --tier <tier>");
 	const manifestPath = existsSync(join(directory, "release.json"))
 		? join(directory, "release.json")
 		: join(directory, "npm-package.json");
@@ -118,6 +119,11 @@ try {
 		},
 	});
 	const [mode, directory] = positionals;
+	if (values.shard !== undefined) {
+		if (values.shard.length === 0 || values.shard.startsWith("-"))
+			throw new Error("--shard requires a value (e.g. --shard 1/2)");
+		if (!values.tier) throw new Error("--shard requires --tier <tier>");
+	}
 	if (mode === undefined) await all();
 	else if (mode === "check") await check();
 	else if (mode === "list") {
@@ -136,6 +142,6 @@ try {
 			"usage: ci.mjs [check | list [--tier <t>] [--shard i/n] | test <dir> [--tier <t>] [--shard i/n] [--packed-install]]",
 		);
 } catch (error) {
-	console.error(`ci: ${error.message}`);
+	console.error(`ci: ${error.message.split("\n")[0]}`);
 	process.exitCode = 1;
 }

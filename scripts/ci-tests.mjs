@@ -264,12 +264,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
 		const shardFlag = args.indexOf("--shard");
-		const shard = shardFlag >= 0 ? args[shardFlag + 1] : undefined;
+		let shard;
+		if (shardFlag >= 0) {
+			shard = args[shardFlag + 1];
+			if (!shard || shard.startsWith("-")) throw new Error("--shard requires a value (e.g. --shard 1/2)");
+		}
 		const positional = shardFlag >= 0 ? args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1) : args;
 		if (positional[0] === "list") {
 			if (positional[1]) {
 				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
 			} else {
+				if (shard !== undefined) throw new Error("--shard requires a tier (e.g. list core --shard 1/2)");
 				// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
 				for (const [tier, selected, candidates] of [
 					["core", coreTests, fullTests],
@@ -280,7 +285,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 					console.log(`\n${tier}: full investigation only\n${omitted.join("\n")}`);
 				}
 			}
-		} else await runTests(positional[0], { shard });
+		} else {
+			if (shard !== undefined && !positional[0]) throw new Error("--shard requires a tier");
+			await runTests(positional[0], { shard });
+		}
 	} catch (error) {
 		console.error(`ci-tests: ${error.message}`);
 		process.exitCode = 1;
