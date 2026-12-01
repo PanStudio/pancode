@@ -110,13 +110,8 @@ function readReleaseContext() {
 	return { commit, dirty, pkg };
 }
 
-/** Build only the clean dist/, packed npm tarball, check-release verification and metafile for downstream CI. */
-function buildNpmPackage({ out }) {
-	const { commit, dirty, pkg } = readReleaseContext();
-	const assets = join(out, "assets");
-	rmSync(out, { recursive: true, force: true });
-	mkdirSync(assets, { recursive: true });
-
+/** Build a clean dist/, pack and verify the npm tarball, and copy metafile-esm.json into `out`. */
+function packAndCheckNpm({ out, assets }) {
 	// A clean build, so no chunk a development build retained for a running process ships.
 	const [pnpm, buildArgs] = pnpmArgv(["run", "build:release"]);
 	run(pnpm, buildArgs);
@@ -126,17 +121,26 @@ function buildNpmPackage({ out }) {
 	writeFileSync(reportPath, JSON.stringify(report));
 	run(process.execPath, ["scripts/check-release.mjs", "--tarball", tarball, "--report", reportPath]);
 	rmSync(reportPath);
-
 	// Build metadata the Stage 0 budget test reads; it describes the tarball's chunks and is not published.
 	writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));
+	return { tarball: report.filename, integrity: report.integrity };
+}
+
+/** Build only the clean dist/, packed npm tarball, check-release verification and metafile for downstream CI. */
+function buildNpmPackage({ out }) {
+	const { commit, dirty, pkg } = readReleaseContext();
+	const assets = join(out, "assets");
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(assets, { recursive: true });
+	const { tarball, integrity } = packAndCheckNpm({ out, assets });
 	const record = {
 		schema: 1,
 		name: pkg.name,
 		version: pkg.version,
 		commit,
 		dirty,
-		tarball: report.filename,
-		integrity: report.integrity,
+		tarball,
+		integrity,
 	};
 	writeFileSync(join(out, "npm-package.json"), `${JSON.stringify(record, null, "\t")}\n`);
 	return record;
@@ -164,18 +168,7 @@ export async function buildRelease({ out, targets, site, fromNpm }) {
 		writeFileSync(join(assets, tarballName), bytes);
 		writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(fromNpm, "metafile-esm.json")));
 	} else {
-		// A clean build, so no chunk a development build retained for a running process ships.
-		const [pnpm, buildArgs] = pnpmArgv(["run", "build:release"]);
-		run(pnpm, buildArgs);
-		const [report] = JSON.parse(read("npm", ["pack", "--json", "--pack-destination", assets]));
-		tarballName = report.filename;
-		integrity = report.integrity;
-		const tarballPath = join(assets, tarballName);
-		const reportPath = join(out, "pack-report.json");
-		writeFileSync(reportPath, JSON.stringify(report));
-		run(process.execPath, ["scripts/check-release.mjs", "--tarball", tarballPath, "--report", reportPath]);
-		rmSync(reportPath);
-		writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));
+		({ tarball: tarballName, integrity } = packAndCheckNpm({ out, assets }));
 	}
 	const tarball = join(assets, tarballName);
 
