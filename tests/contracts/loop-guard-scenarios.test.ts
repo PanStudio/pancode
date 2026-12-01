@@ -456,13 +456,16 @@ test("loop guard block reasons restate a prior failure and name where the turn's
 				{ tool: "finish", args: { state: "done", remaining: ["a"] } },
 				{ tool: "finish", args: { state: "done", remaining: ["b"] } },
 			],
-			admitted: [true, true, false, false, false, false, false, true, false, true, false],
+			// All finish calls share one repeat identity ({}), so once batched + standalone + gateway finish hit 3 attempts,
+			// the repeat detector blocks further finish calls before the budget check.
+			admitted: [true, true, false, false, false, false, false, true, false, false, false],
 			reasons: [
 				[1, /passed the hard ceiling \(3\)/u],
 				[3, /passed the hard ceiling/u],
 				[4, /passed the hard ceiling/u],
-				[5, /passed the hard ceiling/u],
-				[6, /passed the hard ceiling/u],
+				[5, /loop detected: finish was called 3 times/u],
+				[6, /loop detected: finish was called 4 times/u],
+				[7, /loop detected: finish was called 5 times/u],
 			],
 		},
 	];

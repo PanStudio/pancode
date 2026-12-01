@@ -988,7 +988,7 @@ test("every reply of the final user turn reaches stdout, -o and the v2 answer in
 		},
 	];
 	for (const { name, before, last, expected, extra = { declared } } of scenarios) {
-		// M-6: a finish that ended the run with no reply text is not a success: exit 1, cause no_reply_text.
+		// A bare finish with no reply text is not a success: exit 1, cause no_answer.
 		const bare = expected.length === 0 && !("terminating" in extra);
 		rmSync(join(env.dir, "out.txt"), { force: true });
 		const text = await writtenCallRun(undefined, last, { path: "out.txt", cwd: env.dir }, { before, ...extra });
@@ -1006,7 +1006,7 @@ test("every reply of the final user turn reaches stdout, -o and the v2 answer in
 		strictEqual(envelope.result?.text, expected, `${name}: ${v2.stdout}`);
 		strictEqual(v2.code, bare ? 1 : 0, `${name}: ${v2.stdout}`);
 		strictEqual(envelope.outcome, bare ? "failed" : "succeeded", name);
-		strictEqual(envelope.causes?.[0]?.code, bare ? "no_reply_text" : undefined, name);
+		strictEqual(envelope.causes?.[0]?.code, bare ? "no_answer" : undefined, name);
 	}
 	// Tools ran and the closing message is empty: no answer anywhere, and the narration reaches only stderr.
 	const closingEmpty = assistant("stop", []);

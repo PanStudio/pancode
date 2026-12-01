@@ -4,26 +4,41 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { Context } from "@earendil-works/pi-ai";
 import type { ExtensionHookEvent } from "@pancode/sdk/extension";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
-import { telemetryHub } from "../../src/core/telemetry/hub.js";
+import { createTelemetryHub, telemetryHub } from "../../src/core/telemetry/hub.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { createExtensionRuntimeHookBridge } from "../../src/domains/extensions/runtime-hook-bridge.js";
 import { installExtension, listInstalledExtensions } from "../../src/domains/extensions/state.js";
+import { createMiddlewareBundle } from "../../src/domains/middleware/extension.js";
 import { createMiddlewareToolChoiceControl } from "../../src/domains/middleware/tool-choice-control.js";
 import { readServedPlugins } from "../../src/domains/plugins/index.js";
-import type { ProvidersContract } from "../../src/domains/providers/index.js";
+import type { PromptsContract } from "../../src/domains/prompts/contract.js";
+import type { ProvidersContract, RuntimeDescriptor } from "../../src/domains/providers/index.js";
 import type { SessionContract, TurnInput } from "../../src/domains/session/contract.js";
 import type { SessionEntry } from "../../src/domains/session/entries.js";
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
+import { createEngineAgent } from "../../src/engine/agent.js";
+import { registerEngineFauxProvider } from "../../src/engine/api-registry.js";
+import {
+	createLoopGuardRegistration,
+	INTERACTIVE_LOOP_BLOCK_BUDGET,
+	INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
+} from "../../src/engine/loop-guard.js";
 import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { buildExtensionPromptGate } from "../../src/entry/extension-runtime-hooks.js";
+import { classifyTurnEnding } from "../../src/session-control/chat-loop/messages.js";
 import type { CreateChatLoopDeps, PromptSubmitInput } from "../../src/session-control/chat-loop.js";
 import { createChatLoop } from "../../src/session-control/chat-loop.js";
+import { subscribeLoopGuardStop } from "../../src/session-control/loop-guard-interrupt.js";
 import { ContinuationState } from "../../src/session-control/turn-state.js";
-import { FINISH_WITHOUT_REPLY_REFUSAL, type SealedCompletion } from "../../src/tools/finish.js";
+import { FINISH_WITHOUT_REPLY_REFUSAL, finishTool, type SealedCompletion } from "../../src/tools/finish.js";
+import { createRegistry } from "../../src/tools/registry.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
+import { loopSafety } from "../harness/loop-guard.js";
 import { isolatePancodeEnv } from "../harness/scratch-env.js";
 
 const SECRET = "sk-ant-api03-continuationfixture0123456789abcdefghijklmnop";
@@ -83,9 +98,12 @@ async function stoppedTurn(
 	const decisions: unknown[] = [];
 	const gates: string[] = [];
 	const toolChoice = createMiddlewareToolChoiceControl();
+	const toolRegistry = createRegistry({ safety: createWorkerSafety() });
+	toolRegistry.register(finishTool);
 	let prompts = 0;
 	const loop = createChatLoop({
 		middlewareToolChoice: toolChoice,
+		toolRegistry,
 		// FX-41's shared finish round needs a chain nobody watches; an operator's chain in a session is attended (CLI-P46).
 		...(headless ? { headless: true } : {}),
 		telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
@@ -103,8 +121,15 @@ async function stoppedTurn(
 		createAgent: ((agentOptions: Parameters<NonNullable<CreateChatLoopDeps["createAgent"]>>[0]) => {
 			let listener: (event: AgentEvent) => unknown = () => {};
 			const state = { ...agentOptions?.initialState, messages: [] as AgentMessage[] };
-			// Pi's per-call gate as the turn runtime wired it: the refusal reason, or "ran".
+			// Execute a bare finish call through the real beforeToolCall + finish.run seam and emit its tool events.
 			const gate = async (call: { type: "toolCall"; id: string; name: string; arguments: unknown }) => {
+				const assistantMessage = {
+					role: "assistant",
+					content: [{ type: "thinking", thinking: "done" }, call],
+					stopReason: "toolUse",
+					timestamp: Date.now(),
+				} as unknown as AgentMessage;
+				state.messages.push(assistantMessage);
 				const beforeToolCall = (
 					agentOptions as unknown as {
 						beforeToolCall?: (context: {
@@ -113,8 +138,28 @@ async function stoppedTurn(
 						}) => Promise<{ reason?: string } | undefined>;
 					}
 				).beforeToolCall;
-				const assistantMessage = { role: "assistant", content: [{ type: "thinking", thinking: "done" }, call] };
-				gates.push((await beforeToolCall?.({ assistantMessage, toolCall: call }))?.reason ?? "ran");
+				const blocked = await beforeToolCall?.({ assistantMessage, toolCall: call });
+				if (blocked?.reason) {
+					gates.push(blocked.reason);
+					return;
+				}
+				const tool = state.tools?.find((candidate) => candidate.name === call.name);
+				if (!tool) {
+					gates.push("ran");
+					return;
+				}
+				await listener({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.arguments });
+				const result = await tool.execute(call.id, call.arguments as Record<string, unknown>);
+				const isError = (result as { isError?: boolean }).isError === true;
+				await listener({
+					type: "tool_execution_end",
+					toolCallId: call.id,
+					toolName: call.name,
+					result,
+					isError,
+				} as unknown as AgentEvent);
+				const text = result.content.find((block) => block.type === "text")?.text ?? "";
+				gates.push(isError ? text : "ran");
 			};
 			const push = async (message: AgentMessage) => {
 				state.messages.push(message);
@@ -243,74 +288,22 @@ async function stoppedTurn(
 						return;
 					}
 					if (prompts === 2 && mode === "bare") {
+						const text = typeof input === "string" ? input : "";
+						await push({ role: "user", content: [{ type: "text", text }], timestamp: Date.now() } as AgentMessage);
 						const finish = { type: "toolCall" as const, id: "call-b", name: "finish", arguments: { state: "done" } };
-						// The continuation rolls the operator's attended prompt, so its bare finish is refused (CLI-P46).
-						const refused = { ...finish, id: "call-r" };
-						await gate(refused);
-						// Pi settles the refused call as an error result, which the turn runtime marks a protocol retry (R2-F15).
-						await listener({ type: "tool_execution_start", toolCallId: "call-r", toolName: "finish", args: {} });
-						await listener({
-							type: "tool_execution_end",
-							toolCallId: "call-r",
-							toolName: "finish",
-							result: { content: [{ type: "text", text: FINISH_WITHOUT_REPLY_REFUSAL }], details: {} },
-							isError: true,
-						} as unknown as AgentEvent);
-						// An operator message handed into the run starts the operator's next user turn and its own refusal.
+						// Bare finish is refused by finish.run itself, shown as an ordinary failed row (never protocolRetry).
+						await gate({ ...finish, id: "call-r" });
+						// An operator message handed into the run starts a new user turn; bare finish is still refused every time.
 						await push({
 							role: "user",
 							content: [{ type: "text", text: "what changed?" }],
 							timestamp: Date.now(),
 						} as AgentMessage);
-						await gate({
-							type: "toolCall",
-							id: "call-g",
-							name: "gateway",
-							arguments: { op: "call", capability: "finish", args: { state: "done" } },
-						});
-						// Refused once in this user turn: the next bare finish runs and declares.
+						await gate({ ...finish, id: "call-g" });
 						await gate(finish);
-						const message = {
-							role: "assistant",
-							content: [finish],
-							stopReason: "toolUse",
-							timestamp: Date.now(),
-						} as unknown as AgentMessage;
-						await push(message);
-						const completion = { state: "done", limitations: [], unverified: [] };
-						const executed = {
-							content: [{ type: "text", text: "completion declared: done\n" }],
-							details: { completion, kind: "ok" },
-							terminate: true,
-						};
-						// Pi's afterToolCall override, merged field by field before tool_execution_end as the engine loop does.
-						const afterToolCall = (
-							agentOptions as unknown as {
-								afterToolCall?: (context: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
-							}
-						).afterToolCall;
-						const override = await afterToolCall?.({
-							assistantMessage: message,
-							toolCall: finish,
-							args: completion,
-							result: executed,
-							isError: false,
-						});
-						const result = {
-							...executed,
-							...(override?.content !== undefined ? { content: override.content } : {}),
-							...(override?.details !== undefined ? { details: override.details } : {}),
-						};
-						await listener({ type: "tool_execution_start", toolCallId: "call-b", toolName: "finish", args: completion });
-						await listener({
-							type: "tool_execution_end",
-							toolCallId: "call-b",
-							toolName: "finish",
-							result,
-							isError: false,
-						} as unknown as AgentEvent);
-						decisions.push(await agent.finishTurn?.({ message, toolResults: [] }));
-						await listener({ type: "agent_end", messages: [message] });
+						const last = state.messages.at(-1);
+						if (last) decisions.push(await agent.finishTurn?.({ message: last, toolResults: [] }));
+						await listener({ type: "agent_end", messages: state.messages });
 						return;
 					}
 					if (mode === "rounds" && (prompts === 2 || prompts === 3)) {
@@ -482,43 +475,228 @@ test("a turn declared through finish is never continued: no required-tool round,
 	ok(terminal >= 0 && followUp > terminal, `terminal row ${terminal}, follow-up row ${followUp}`);
 });
 
-test("an attended finish with no reply text is refused once per user turn, a roll of the operator's prompt included (FX-40, CLI-P46)", async (t) => {
+test("a bare finish is refused every time inside finish.run, counted on turn.settled, and shown as a failed row", async (t) => {
 	const scratch = await isolatePancodeEnv("pancode-continuation-bare-");
 	t.after(() => scratch.restore());
 	const { submitted, gates, sealed, entries, turns } = await stoppedTurn(scratch.dir, "bare");
 	strictEqual(submitted[1]?.origin.origin, "continuation");
-	deepStrictEqual(gates, [FINISH_WITHOUT_REPLY_REFUSAL, FINISH_WITHOUT_REPLY_REFUSAL, "ran"]);
-	// CLI-P50: both refusals journal on the turn.settled of the run that refused them, the one after the handed-in
-	// operator message (a steer) included, keyed like the run's calls.
+	deepStrictEqual(gates, [FINISH_WITHOUT_REPLY_REFUSAL, FINISH_WITHOUT_REPLY_REFUSAL, FINISH_WITHOUT_REPLY_REFUSAL]);
+	// CLI-P50: every refusal journals on the turn.settled of the run that refused them, keyed like the run's calls.
 	deepStrictEqual(
 		turns.map((turn) => turn.bareFinishRefusals ?? 0),
-		[0, 2],
+		[0, 3],
 		JSON.stringify(turns),
 	);
-	// The bare finish that ran still declares, and the seal records that its response carried no reply.
-	const noReply = { what: "the response that declared completion carried no reply text for the operator", why: "other" };
-	strictEqual(sealed?.claimed, "done");
-	deepStrictEqual(sealed?.limitations, [noReply]);
-	// The result the transcript shows and the session files carries it too, once (KNOWN FX-40).
-	const filed = entries.find(
-		(entry) =>
-			entry.kind === "message" &&
-			(entry as { payload?: { toolCallId?: string } }).payload?.toolCallId === "call-b" &&
-			entry.role === "tool_result",
-	) as
-		| { payload: { result: { content: Array<{ text: string }>; details: { completion: { limitations: unknown[] } } } } }
-		| undefined;
-	deepStrictEqual(filed?.payload.result.details.completion.limitations, [noReply]);
-	strictEqual(filed?.payload.result.content[0]?.text, "completion declared: done (1 limitation)\n");
-	// R2-F15: the session keeps the refused finish, marked as the protocol retry the transcript leaves out; the finish
-	// that ran is no retry.
+	// A bare finish never declares.
+	strictEqual(sealed?.declared, false);
+	// Refused bare finishes are ordinary failed rows, never hidden as protocolRetry.
 	const retries = entries.flatMap((entry) => {
 		const payload = (entry as { payload?: { toolCallId?: string; protocolRetry?: boolean } }).payload;
 		return entry.kind === "message" && entry.role === "tool_result" && payload?.protocolRetry === true
 			? [payload.toolCallId]
 			: [];
 	});
-	deepStrictEqual(retries, ["call-r"]);
+	deepStrictEqual(retries, []);
+});
+
+test("repeated bare finish with reworded summaries ends red finish_without_reply within the repeat-detector bound (attended and headless)", async (t) => {
+	for (const headless of [false, true] as const) {
+		const scratch = await isolatePancodeEnv(`pancode-bare-finish-bound-${headless ? "headless" : "attended"}-`);
+		const faux = registerEngineFauxProvider({
+			api: `bare-finish-bound-${headless ? "headless" : "attended"}`,
+			models: [{ id: "chat" }],
+			tokensPerSecond: 0,
+		});
+		try {
+			const journals = createSessionJournals(pancodeStateDir(), () => {
+				throw new Error("fixture journal unavailable");
+			});
+			const entries: SessionEntry[] = [];
+			let leaf: string | null = null;
+			const session = {
+				current: () => ({ id: `bare-finish-${headless ? "h" : "a"}`, cwd: scratch.dir, cwdHash: "bare-finish-repo" }),
+				tree: () => ({ leafId: leaf }),
+				leafId: () => leaf,
+				append(turn: TurnInput) {
+					const id = turn.id ?? `turn-${entries.length + 1}`;
+					leaf = id;
+					entries.push({
+						kind: "message",
+						turnId: id,
+						parentTurnId: turn.parentId,
+						timestamp: new Date().toISOString(),
+						role: turn.kind,
+						payload: turn.payload,
+					} as SessionEntry);
+					return { id };
+				},
+				appendEntry(entry: Parameters<SessionContract["appendEntry"]>[0]) {
+					const row = {
+						...entry,
+						turnId: `entry-${entries.length + 1}`,
+						timestamp: new Date().toISOString(),
+					} as SessionEntry;
+					entries.push(row);
+					return row;
+				},
+			} as unknown as SessionContract;
+
+			let requests = 0;
+			faux.setResponses(
+				Array.from({ length: 20 }, (_, index) => (_context: Context) => {
+					requests += 1;
+					return {
+						role: "assistant" as const,
+						content: [
+							{ type: "thinking" as const, thinking: `attempt ${index + 1}` },
+							{
+								type: "toolCall" as const,
+								id: `fin-${index + 1}`,
+								name: "finish",
+								arguments: { state: "done", unverified: [`reworded summary ${index + 1}`] },
+							},
+						],
+						api: faux.api,
+						provider: "fixture",
+						model: "chat",
+						stopReason: "toolUse" as const,
+						timestamp: Date.now(),
+						usage: {
+							input: 1,
+							output: 1,
+							cacheRead: 0,
+							cacheWrite: 0,
+							totalTokens: 2,
+							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+						},
+					};
+				}),
+			);
+
+			const capabilities = { chat: true, tools: true, reasoning: false, contextWindow: 131072, maxTokens: 8192 };
+			const runtime = {
+				id: "fixture",
+				displayName: "Fixture",
+				kind: "http",
+				tier: "cloud",
+				apiFamily: "openai-completions",
+				auth: "none",
+				defaultCapabilities: capabilities,
+				synthesizeModel: (_target: unknown, id: string) => faux.getModel(id),
+			} as unknown as RuntimeDescriptor;
+			const connection = {
+				id: "chat-target",
+				runtime: "fixture",
+				url: "https://chat.invalid/v1",
+				defaultModel: "chat",
+				capabilities: { contextWindow: 131072 },
+			};
+			const providers = {
+				list: () => [
+					{
+						connection,
+						runtime,
+						available: true,
+						capabilities,
+						discoveredModels: ["chat"],
+						discoveredModelsSource: "probe",
+						probeCapabilities: null,
+					},
+				],
+				getConnection: () => connection,
+				getRuntime: () => runtime,
+				getDetectedReasoning: () => false,
+			} as unknown as ProvidersContract;
+			const settings = structuredClone(DEFAULT_SETTINGS);
+			settings.chat.connection = connection.id;
+			settings.chat.model = "chat";
+			settings.chat.thinkingLevel = "off";
+			settings.chat.prewarm = false;
+
+			const bus = createTelemetryHub();
+			const guard = createLoopGuardRegistration({
+				safety: loopSafety(),
+				bus,
+				turnBlockBudget: INTERACTIVE_LOOP_BLOCK_BUDGET,
+				sameCallBlockLimit: INTERACTIVE_SAME_CALL_BLOCK_LIMIT,
+				turnSynthesisLockout: true,
+			});
+			const middleware = createMiddlewareBundle({ registrations: [guard] }).contract;
+			const toolRegistry = createRegistry({ safety: createWorkerSafety(), middleware });
+			toolRegistry.register(finishTool);
+
+			const settledTurns: Array<{
+				bareFinishRefusals?: number;
+				noAnswer?: string;
+				terminal?: { cause?: string };
+			}> = [];
+			const unsub = telemetryHub().subscribe("turn.settled", (payload: unknown) => {
+				settledTurns.push(payload as { bareFinishRefusals?: number; noAnswer?: string; terminal?: { cause?: string } });
+			});
+			let finalMessages: AgentMessage[] = [];
+			const loop = createChatLoop({
+				...(headless ? { headless: true } : {}),
+				getSettings: () => settings,
+				providers,
+				knownConnections: () => new Set([connection.id]),
+				session,
+				bus,
+				readSessionEntries: () => entries,
+				toolRegistry,
+				middleware,
+				telemetry: { acquireTelemetrySession: journals.acquire } as unknown as TelemetryContract,
+				createAgent: (options) => createEngineAgent(options),
+				prompts: {
+					inputEpoch: () => 0,
+					compileSessionPrompt: async () => ({
+						systemPrompt: "fixture prompt",
+						systemPromptHash: "fixture",
+						tokenEstimate: 1,
+						sections: [],
+						fragmentManifest: [],
+					}),
+				} as unknown as PromptsContract,
+			});
+			const unsubStop = subscribeLoopGuardStop(bus, loop);
+			loop.onEvent((event) => {
+				if (event.type === "agent_end") finalMessages = [...event.messages];
+			});
+			try {
+				await loop.submit("finish without replying");
+				await loop.whenSettled();
+				// Exact repeat-detector bound: 2 bare-finish refusals + 2 repeat blocks (entering synthesis lockout) +
+				// 2 lockout denials + 1 backstop stop = 7 requests, never the 60-call budget.
+				strictEqual(requests, 7, `headless=${headless}: expected 7 requests, got ${requests}`);
+				strictEqual(loop.lastTurnCompletion?.()?.declared, false, `headless=${headless}`);
+				strictEqual(settledTurns.at(-1)?.bareFinishRefusals, 2, `headless=${headless}: ${JSON.stringify(settledTurns)}`);
+				strictEqual(settledTurns.at(-1)?.terminal?.cause, "loop_guard", `headless=${headless}`);
+				// The last model response before the backstop abort classifies as finish_without_reply.
+				deepStrictEqual(
+					classifyTurnEnding(finalMessages.slice(0, -1)),
+					{ kind: "no_answer", cause: "finish_without_reply", toolsRan: 0 },
+					`headless=${headless}`,
+				);
+				// Refused bare finishes are visible failed rows, never marked protocolRetry.
+				const retries = entries.filter(
+					(entry) =>
+						entry.kind === "message" &&
+						entry.role === "tool_result" &&
+						(entry as { payload?: { protocolRetry?: boolean } }).payload?.protocolRetry === true,
+				);
+				deepStrictEqual(retries, [], `headless=${headless}`);
+			} finally {
+				unsubStop();
+				loop.dispose();
+				await loop.whenSettled();
+				unsub();
+				await journals.flush();
+			}
+		} finally {
+			faux.unregister();
+			scratch.restore();
+		}
+	}
+	void t;
 });
 
 test("a headless turn has replied only when its answer has a reply, read through the turn runtime (CLI-P49)", async (t) => {
