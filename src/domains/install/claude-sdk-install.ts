@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolveComponentNpmCommand, resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
+import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
 import {
 	componentInstallDir,
 	componentSearchDirs,
@@ -77,15 +77,6 @@ export class ClaudeAgentSdkUnavailableError extends Error {
 }
 
 const CLAUDE_PREPARED_PREFIX_HINT = ", or prepare a component prefix and set PANCODE_CLAUDE_SDK_DIR";
-
-/** Managed installations must use their paired npm; unmanaged Linux may supply npm elsewhere. */
-export function claudeSdkNpmCommand(
-	node: string,
-	managed: boolean,
-	preparedPrefixHint = CLAUDE_PREPARED_PREFIX_HINT,
-): { file: string; args: string[] } {
-	return resolveComponentNpmCommand(node, managed, preparedPrefixHint);
-}
 
 /** Explicit provisioning only. Versioned prefixes keep an SDK upgrade separate from active sessions. */
 export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOptions, "signal"> = {}): Promise<string> {
