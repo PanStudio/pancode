@@ -17,6 +17,7 @@ import { dockTop } from "../dock.js";
 import { expandInteractiveSubmitAsync, type InteractiveSubmitExpansion } from "../interactive-deps.js";
 import { createInteractiveEventProjection } from "../interactive-event-projection.js";
 import { createInteractiveRestart, interactiveRestartBusyReason } from "../interactive-restart.js";
+import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { ApplicationScope } from "./scope.js";
@@ -40,6 +41,11 @@ export function createAppProjection(scope: ApplicationScope) {
 		notifications,
 		busNoticeSink,
 	} = scope.appPresentation;
+	const platformWarnings = process.stdin.isTTY ? keybindings.platformWarnings() : [];
+	const initialNotices = [
+		...(deps.initialNotices ?? []),
+		...(platformWarnings.length > 0 ? [formatPlatformKeybindingNotice(platformWarnings)] : []),
+	];
 	const eventProjection = createInteractiveEventProjection({
 		heldQueueNotice: (count) =>
 			`${count === 1 ? "1 queued message is" : `${count} queued messages are`} held and nothing was sent. ${keybindings.actionLabel("pancode.message.interrupt")} sends the queue in order, ${keybindings.actionLabel("pancode.queue.open")} then a restores it to the composer, and a new prompt takes it at its first slot.`,
@@ -56,7 +62,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		bus: deps.bus,
 		chat: deps.chat,
 		status: statusController,
-		...(deps.initialNotices ? { initialNotices: deps.initialNotices } : {}),
+		...(initialNotices.length > 0 ? { initialNotices } : {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getTerminalColumns: () => terminal.columns,
 		onChatEventIngress: (event) => {
