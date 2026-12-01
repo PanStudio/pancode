@@ -27,6 +27,7 @@ const { values } = parseArgs({
 		// The desktop browser and installed app are the active product targets.
 		widths: { type: "string", default: "1600,1050" },
 		"zoom-only": { type: "boolean", default: false },
+		"no-zoom": { type: "boolean", default: false },
 		// A private build, so a concurrent `vite build` into dist/client cannot pull pages out from under a run.
 		client: { type: "string", default: fileURLToPath(new URL("../dist/client/", import.meta.url)) },
 		// Keep durable review captures separate from temporary browser profiles and fixture homes.
@@ -101,7 +102,11 @@ const failures: string[] = [],
 	}[] = [];
 // The last run uses Chrome's native 200% page zoom in a fresh profile. Its layout viewport
 // is 800 CSS pixels inside a 1600px window; neither CSS zoom nor pinch scaling is applied.
-const runs = [...(values["zoom-only"] ? [] : widths.map((width) => ({ width, zoom: 1 }))), { width: 800, zoom: 2 }];
+const runs = [
+	...(values["zoom-only"] ? [] : widths.map((width) => ({ width, zoom: 1 }))),
+	...(values["no-zoom"] ? [] : [{ width: 800, zoom: 2 }]),
+];
+assert.ok(runs.length > 0, "browser-smoke: --zoom-only and --no-zoom cannot both be set");
 const statuses: { method: string; path: string; status: number }[] = [];
 // The stale-token step: the shell's first reads (meta, the rail's workspaces and session overview, setup status)
 // start together and wait on one exchange of the launch token, which is refused once per width; the reads then

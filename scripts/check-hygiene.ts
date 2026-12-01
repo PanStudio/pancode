@@ -270,10 +270,11 @@ function checkCiScripts(): void {
 	// A release dispatch runs only these two: it publishes what the push run of its commit built and tested.
 	const releaseJobs = ["tested-run", "publish"];
 	const releaseOnly = `\${{ github.event_name == 'workflow_dispatch' && inputs.release }}`;
+	const nonReleaseIf = new Set([`\${{ !inputs.release }}`, `\${{ always() && !inputs.release }}`]);
 	for (const [name, job] of Object.entries(jobs)) {
 		if (!releaseJobs.includes(name) && job.permissions !== undefined)
 			fail("ci-scripts", `only the release jobs declare permissions; ${name} inherits read-only contents`);
-		if (!releaseJobs.includes(name) && job.if !== `\${{ !inputs.release }}`)
+		if (!releaseJobs.includes(name) && !nonReleaseIf.has(job.if ?? ""))
 			fail("ci-scripts", `a release dispatch builds and tests nothing; ${name} must skip it`);
 		if (name !== "publish" && job.environment !== undefined)
 			fail("ci-scripts", `only the publish job runs in an environment; ${name} names ${job.environment}`);

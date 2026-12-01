@@ -196,11 +196,18 @@ jobs:
             /bundle/bin/node /src/scripts/release/smoke.mjs /release/assets
           '
 
-  browser-smoke:
-    name: browser smoke
+  browser-smoke-shard:
+    name: browser smoke (${{ matrix.label }})
     if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: '1600', perf: true }
+          - { label: '1050', perf: false }
+          - { label: zoom-200, perf: false }
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -216,14 +223,25 @@ jobs:
       - run: pnpm --filter pancode-gui build
       # The fixture harness runs the checkout's CLI from source, so the smoke needs no root build.
       - name: Drive the GUI in the runner's Chrome
-        run: pnpm --filter pancode-gui smoke:browser --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/browser-smoke"
+        env:
+          SMOKE_SHARD: ${{ matrix.label }}
+        run: |
+          case "$SMOKE_SHARD" in
+            1600) flags=(--widths 1600 --no-zoom) ;;
+            1050) flags=(--widths 1050 --no-zoom) ;;
+            zoom-200) flags=(--zoom-only) ;;
+            *) echo "unknown browser smoke shard: $SMOKE_SHARD" >&2; exit 1 ;;
+          esac
+          pnpm --filter pancode-gui smoke:browser --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/browser-smoke" "${flags[@]}"
       # --check fails on a behavior that must hold (draft kept, scroll held, live edge, whole answer, no page error);
       # frame, input and paint timings vary by runner and are kept as figures in the uploaded report.
       - name: Stream turns while typing and scrolling, checking what must not regress
+        if: ${{ matrix.perf }}
         run: pnpm --filter pancode-gui perf --client dist/client --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/gui-perf" --label stream --check
       - name: Resume and page back through a 200-turn conversation
+        if: ${{ matrix.perf }}
         run: pnpm --filter pancode-gui perf --client dist/client --chrome /usr/bin/google-chrome --out "$RUNNER_TEMP/gui-perf" --label history --history 200 --page-back --check
-      - if: always()
+      - if: ${{ always() && matrix.perf }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gui-perf-output
@@ -233,10 +251,26 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-smoke-output
+          name: browser-smoke-output-${{ matrix.label }}
           path: ${{ runner.temp }}/browser-smoke
           if-no-files-found: ignore
           retention-days: 14
+
+  browser-smoke:
+    name: browser smoke
+    if: ${{ always() && !inputs.release }}
+    needs: browser-smoke-shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all browser smoke shards passed
+        env:
+          SHARD_RESULT: ${{ needs.browser-smoke-shard.result }}
+        run: |
+          if [ "$SHARD_RESULT" != "success" ]; then
+            echo "browser smoke shards did not succeed: $SHARD_RESULT" >&2
+            exit 1
+          fi
 
   gui-api-smoke:
     name: gui api smoke
