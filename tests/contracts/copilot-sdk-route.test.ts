@@ -56,6 +56,7 @@ import { callSettlementFromMessage, reportedModelFromMessage } from "../../src/d
 import { readCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { noteCallStarted, stampCallEconomics } from "../../src/domains/telemetry/economy-settlement.js";
 import { createSessionJournals } from "../../src/domains/telemetry/session-journals.js";
+import { createEngineAgent } from "../../src/engine/agent.js";
 import {
 	copilotSdkAccount,
 	copilotSdkRestartIdle,
@@ -142,7 +143,15 @@ class FakeSession {
 	emit(type, data) { for (const handler of [...this.handlers]) handler({ type, data, id: "e", parentId: null, timestamp: "" }); }
 	async setModel(model, options) { (this.switches ??= []).push({ model, ...options }); }
 	async setTools(tools) { this.tools = new Map(tools.map((tool) => [tool.name, tool])); }
-	async abort() { this.aborted = true; }
+	async abort() {
+		this.aborted = true;
+		const controller = this.pendingAbort;
+		this.pendingAbort = null;
+		if (controller) {
+			controller.abort();
+			setTimeout(() => this.emit("session.idle", { aborted: true }), 0);
+		}
+	}
 	async disconnect() { state.disconnected.push(this.sessionId); }
 	async send(options) {
 		if (this.markedDisconnected) throw new Error("Session disconnected");
@@ -378,6 +387,29 @@ class FakeSession {
 			state.toolResults.push({ ...result, injectedBefore: [] });
 			this.usage({ model: "fake-model", apiCallId: "scout-1", inputTokens: 50, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, initiator: "agent", cost: 1 });
 			this.emit("assistant.message", { messageId: "s1", apiCallId: "scout-1", content: JSON.stringify({ findings: [{ claim: "names the champions", path: "CHAMPIONS.md", line: 1 }], needsSplit: false, proposedSubtasks: [] }) });
+			this.emit("session.idle", {});
+			return;
+		}
+		if (prompt.includes("op:finish") && !prompt.includes("<conversation-history>")) {
+			this.usage({ model: "fake-model", apiCallId: "finish-1", inputTokens: 40, outputTokens: 8, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 1 });
+			this.emit("assistant.message_delta", { messageId: "f1", deltaContent: "Done." });
+			this.emit("assistant.message", { messageId: "f1", apiCallId: "finish-1", content: "Done.", toolRequests: [{ toolCallId: "call_finish", name: "finish", arguments: { state: "done" } }] });
+			const controller = new AbortController();
+			this.pendingAbort = controller;
+			let result;
+			try {
+				result = await this.tools.get("finish").handler({ state: "done" }, { toolCallId: "call_finish", sessionId: this.sessionId, toolName: "finish", arguments: { state: "done" }, signal: controller.signal });
+			} catch (error) {
+				state.rejected.push(String(error && error.message));
+				return;
+			} finally {
+				if (this.pendingAbort === controller) this.pendingAbort = null;
+			}
+			// Only reached when finish did not terminate PanCode's run (e.g. a refused finish call).
+			state.toolResults.push({ ...result, injectedBefore: [...(this.injected ?? [])] });
+			this.usage({ model: "fake-model", apiCallId: "finish-2", inputTokens: 60, outputTokens: 8, cacheReadTokens: 40, cacheWriteTokens: 0, initiator: "agent", cost: 1 });
+			this.emit("assistant.message_delta", { messageId: "f2", deltaContent: "Retried after " + result.textResultForLlm });
+			this.emit("assistant.message", { messageId: "f2", apiCallId: "finish-2", content: "Retried after " + result.textResultForLlm });
 			this.emit("session.idle", {});
 			return;
 		}
@@ -1962,6 +1994,108 @@ test("a continued PanCode session resumes its Copilot conversation in a new proc
 	strictEqual((turn3 as { copilotContinuation?: string }).copilotContinuation, "full");
 	strictEqual(existsSync(records), false, "the stale conversation's records were removed");
 	disposeCopilotConversations(key);
+});
+
+test("a finish-ended Copilot conversation settles idle, persists across processes, and keeps the diverged-transcript guard", async () => {
+	const key = "finish-resume-session";
+	disposeCopilotConversations(key);
+	const finishTool = {
+		name: "finish",
+		label: "finish",
+		description: "Declare completion",
+		parameters: { type: "object", properties: { state: { type: "string" } } },
+		async execute() {
+			return {
+				content: [{ type: "text" as const, text: "completion declared: done\n" }],
+				details: {},
+				terminate: true,
+			};
+		},
+	};
+	const makeAgent = (messages: ReturnType<typeof createEngineAgent>["agent"]["state"]["messages"] = []) =>
+		createEngineAgent({
+			sessionId: key,
+			initialState: {
+				systemPrompt: "You are PanCode.",
+				model,
+				thinkingLevel: "off",
+				tools: [finishTool as never],
+				messages,
+			},
+		}).agent;
+
+	const agent1 = makeAgent();
+	await agent1.prompt("op:finish");
+	const first = fake().sessions.at(-1) as (FakeSession & { aborted?: boolean }) | undefined;
+	ok(first);
+	strictEqual(first.aborted, true, "the parked finish turn was aborted instead of making an extra model call");
+	strictEqual(first.prompts.length, 1);
+
+	// The process ends: the finish-ended conversation is idle and persisted, so its records stay on disk.
+	disposeCopilotConversations(key);
+	const records = join(resolvePancodeDirs().cache, "copilot-sdk", "sessions", first.sessionId);
+	ok(await eventually(() => fake().disconnected.includes(first.sessionId), 60_000), "the session was disconnected");
+	ok(existsSync(join(records, "events.jsonl")), "a finish-ended conversation keeps its records for resume");
+
+	// The next process resumes the same SDK session with the exact transcript and sends only the new user turn.
+	const agent2 = makeAgent(agent1.state.messages);
+	await agent2.prompt("follow up");
+	const resumed = fake().sessions.at(-1);
+	strictEqual(resumed?.sessionId, first.sessionId);
+	strictEqual(resumed?.resumed, true);
+	deepStrictEqual(resumed?.prompts, ["follow up"]);
+	const secondReply = agent2.state.messages.at(-1) as AssistantMessage & { copilotContinuation?: string };
+	strictEqual(secondReply.copilotContinuation, "delta");
+	disposeCopilotConversations(key);
+	ok(
+		await eventually(() => fake().disconnected.filter((id) => id === first.sessionId).length === 2, 60_000),
+		"the resumed session was disconnected",
+	);
+
+	// A rewritten finish tool result triggers the diverged-transcript guard and reseeds in full.
+	const rewritten = agent1.state.messages.map((message) =>
+		message.role === "toolResult"
+			? { ...message, content: [{ type: "text" as const, text: "rewritten result" }] }
+			: message,
+	);
+	const agent3 = makeAgent(rewritten);
+	await agent3.prompt("after rewrite");
+	const reseeded = fake().sessions.at(-1);
+	ok(reseeded && reseeded.sessionId !== first.sessionId && reseeded.resumed !== true);
+	const thirdReply = agent3.state.messages.at(-1) as AssistantMessage & { copilotContinuation?: string };
+	strictEqual(thirdReply.copilotContinuation, "full");
+	strictEqual(existsSync(records), false, "the stale conversation's records were removed on divergence");
+	disposeCopilotConversations(key);
+
+	// A refused finish (no terminate: true) stays awaiting-tools and delivers the refusal on the next step.
+	const refusedKey = "finish-refused-session";
+	disposeCopilotConversations(refusedKey);
+	const refusedFinish = {
+		...finishTool,
+		async execute() {
+			return {
+				content: [{ type: "text" as const, text: "refused: write reply first" }],
+				details: {},
+				isError: true,
+			};
+		},
+	};
+	const refusedAgent = createEngineAgent({
+		sessionId: refusedKey,
+		initialState: {
+			systemPrompt: "You are PanCode.",
+			model,
+			thinkingLevel: "off",
+			tools: [refusedFinish as never],
+			messages: [],
+		},
+	}).agent;
+	await refusedAgent.prompt("op:finish");
+	const finalRefused = refusedAgent.state.messages.at(-1) as AssistantMessage;
+	strictEqual(finalRefused.stopReason, "stop");
+	const finalText = finalRefused.content.find((block) => block.type === "text");
+	match(finalText?.type === "text" ? finalText.text : "", /Retried after refused: write reply first/);
+	disposeCopilotConversations(refusedKey);
 });
 
 test("a reseed replays earlier tool output without letting it close the transcript or forge host policy", async () => {
