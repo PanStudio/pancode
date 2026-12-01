@@ -211,10 +211,12 @@ function isOwnedList(value: unknown): value is Owned[] {
 	);
 }
 
-async function readManifest(directory: string): Promise<Manifest | null> {
+type ManifestRead = { kind: "absent" } | { kind: "valid"; manifest: Manifest } | { kind: "invalid"; file: string };
+
+async function readManifestState(directory: string): Promise<ManifestRead> {
 	const file = join(directory, manifestName);
 	const text = await bytes(file);
-	if (text === null) return null;
+	if (text === null) return { kind: "absent" };
 	try {
 		const value = JSON.parse(text.toString("utf8")) as Record<string, unknown>;
 		if (
@@ -227,7 +229,7 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 			typeof value.appDirectory === "string" &&
 			isOwnedList(value.files)
 		) {
-			if (value.mode === "win32") return value as unknown as NativeManifest;
+			if (value.mode === "win32") return { kind: "valid", manifest: value as unknown as NativeManifest };
 			if (
 				value.mode === "wsl" &&
 				typeof value.distro === "string" &&
@@ -236,13 +238,20 @@ async function readManifest(directory: string): Promise<Manifest | null> {
 				Array.isArray(value.folders) &&
 				value.folders.length >= 3
 			)
-				return value as unknown as WslManifest;
+				return { kind: "valid", manifest: value as unknown as WslManifest };
 		}
 	} catch {
 		/* A malformed record never grants ownership. */
 	}
+	return { kind: "invalid", file };
+}
+
+async function readManifest(directory: string): Promise<Manifest | null> {
+	const state = await readManifestState(directory);
+	if (state.kind === "absent") return null;
+	if (state.kind === "valid") return state.manifest;
 	throw new Error(
-		`Windows launcher record at ${file} is invalid; no Windows files were changed. Delete ${file} or run pancode gui background install.`,
+		`Windows launcher record at ${state.file} is invalid; no Windows files were changed. Run pancode gui background install to repair it.`,
 	);
 }
 
@@ -277,11 +286,16 @@ function nativeWindowsFolders(folders: WindowsFolders | undefined, existing: Man
 	return { programs, local };
 }
 
-async function requireUnchangedManifest(directory: string): Promise<Manifest | null> {
-	const existing = await readManifest(directory);
-	if (existing && (await inspect(existing.files)).changed)
+type InstallManifest = { manifest: Manifest; repairing: false } | { manifest: null; repairing: boolean };
+
+/** An invalid record is repaired in place by gui background install instead of trapping upgrades in a refusal loop. */
+async function loadInstallManifest(directory: string): Promise<InstallManifest> {
+	const state = await readManifestState(directory);
+	if (state.kind === "invalid") return { manifest: null, repairing: true };
+	if (state.kind === "absent") return { manifest: null, repairing: false };
+	if ((await inspect(state.manifest.files)).changed)
 		throw new Error("Windows launcher files were changed; they will not be replaced. Remove them or restore them first.");
-	return existing;
+	return { manifest: state.manifest, repairing: false };
 }
 
 async function writeWindowsIcon(iconDir: string, iconPath: string | undefined) {
@@ -317,8 +331,8 @@ export async function assertWindowsLauncherInstallable(
 	folders?: WindowsFolders,
 	env: NodeJS.ProcessEnv = process.env,
 ) {
-	const existing = await requireUnchangedManifest(directory);
-	if (existing) return;
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
+	if (existing || repairing) return;
 	const { programs } = nativeWindowsFolders(folders, null, env);
 	if ((await bytes(join(programs, menuName))) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
@@ -331,11 +345,11 @@ async function installNativeWindowsLauncher(
 	runPs: RunWindowsPowerShell,
 	env: NodeJS.ProcessEnv,
 ) {
-	const existing = await requireUnchangedManifest(directory);
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const { programs, local } = nativeWindowsFolders(folders, existing, env);
 	const menu = join(programs, menuName);
 	await makeDirectory(dirname(menu));
-	if (!existing && (await bytes(menu)) !== null)
+	if (!existing && !repairing && (await bytes(menu)) !== null)
 		throw new Error(`A shortcut named ${menuName} already exists and is not PanCode's; it was left alone.`);
 	const appDirectory =
 		existing?.mode === "win32" && !folders?.[2]
@@ -383,7 +397,7 @@ export async function installWindowsLauncher(
 	const launcher = await resolveStableLauncher(launch.entry);
 	const rawMenuArgs = wslLaunchArguments(distro, user, launch, directory, "open", launcher),
 		rawStartupArgs = wslLaunchArguments(distro, user, launch, directory, "start", launcher);
-	const existing = await requireUnchangedManifest(directory);
+	const { manifest: existing, repairing } = await loadInstallManifest(directory);
 	const [programs, startup, local, pinFolder] =
 		folders ??
 		(existing?.mode === "wsl" ? existing.folders : undefined) ??
@@ -403,7 +417,7 @@ export async function installWindowsLauncher(
 		boot = join(windowsToWsl(startup), startupName);
 	await makeDirectory(dirname(menu));
 	await makeDirectory(dirname(boot));
-	if (!existing)
+	if (!existing && !repairing)
 		for (const path of [menu, boot])
 			if ((await bytes(path)) !== null)
 				throw new Error(

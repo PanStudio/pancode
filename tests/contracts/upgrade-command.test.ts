@@ -493,7 +493,7 @@ test("rollback refuses manager-owned installs before any child command", async (
 	assert.match(named.stdout, /npm install -g --prefix .* @panstudio\/pancode@0\.6\.9/);
 });
 
-test("a native rollback only runs the installer rollback without stamping downgradedFrom in home.json", {
+test("a native rollback only runs the installer rollback and leaves home.json unchanged", {
 	skip: process.platform === "win32",
 }, async (t) => {
 	const home = await isolatePancodeEnv("pancode-rollback-home-");
