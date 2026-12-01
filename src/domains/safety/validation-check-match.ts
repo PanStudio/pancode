@@ -208,13 +208,47 @@ function ecosystemCheckMatch(executable: string, args: ReadonlyArray<string>): b
 	return matched && !args.some(writesSnapshots) && !checkWritesTree([executable, ...args]);
 }
 
-const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set(["check", "checks", "test", "tests", "verify", "verification"]);
+const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set([
+	"check",
+	"checks",
+	"test",
+	"tests",
+	"verify",
+	"verification",
+	"lint",
+	"typecheck",
+	"validate",
+	"validation",
+]);
+
+/** Shell options that only tighten execution or tracing (`bash -e`, `sh -eu`, `bash -euo pipefail`) without sourcing startup files or running inline code. */
+const PLAIN_SHELL_SHORT_FLAGS = /^-[euxv]+$/u;
+const PLAIN_SHELL_O_OPTIONS: ReadonlySet<string> = new Set(["pipefail", "errexit", "nounset"]);
+
+function pastPlainShellFlags(args: ReadonlyArray<string>): number {
+	let index = 0;
+	while (index < args.length) {
+		const arg = args[index] ?? "";
+		if (arg === "--") return index + 1;
+		if (PLAIN_SHELL_SHORT_FLAGS.test(arg)) {
+			index += 1;
+			continue;
+		}
+		if (/^-[euxv]*o$/u.test(arg) && PLAIN_SHELL_O_OPTIONS.has(args[index + 1] ?? "")) {
+			index += 2;
+			continue;
+		}
+		break;
+	}
+	return index;
+}
 
 /**
  * The script and its arguments when a project check script runs under its interpreter (bt-r2 finding 2), else null:
- * `python3 check.py`, `python3 -u verify_stencil.py`, `node scripts/test.mjs` or `bash check.sh`. The script is a
- * relative path inside the tree whose file stem holds one of {@link CHECK_SCRIPT_WORDS} as a whole word. `python -c`,
- * `python -m`, `python3 app.py`, `node checkout.mjs` and a bare `./check.sh` stay outside it.
+ * `python3 check.py`, `python3 -u verify_stencil.py`, `node scripts/test.mjs`, `tsx scripts/check.ts`, or
+ * `bash check.sh`. The script is a relative path inside the tree whose file stem holds one of
+ * {@link CHECK_SCRIPT_WORDS} as a whole word. `python -c`, `python -m`, `python3 app.py`, `node checkout.mjs` and a
+ * bare `./check.sh` stay outside it.
  */
 function projectCheckScriptArgs(executable: string, args: ReadonlyArray<string>): ReadonlyArray<string> | null {
 	let index = 0;
@@ -222,9 +256,12 @@ function projectCheckScriptArgs(executable: string, args: ReadonlyArray<string>)
 	if (isPythonExecutable(executable)) {
 		while (PLAIN_PYTHON_FLAGS.has(args[index] ?? "")) index += 1;
 		extensions = /\.py$/u;
-	} else if (executable === "node") extensions = /\.(?:js|mjs|cjs)$/u;
-	else if (executable === "bash" || executable === "sh") extensions = /\.sh$/u;
-	else return null;
+	} else if (executable === "node") extensions = /\.(?:js|mjs|cjs|ts|mts|cts)$/u;
+	else if (executable === "tsx") extensions = /\.(?:ts|mts|cts|js|mjs|cjs)$/u;
+	else if (executable === "bash" || executable === "sh") {
+		index = pastPlainShellFlags(args);
+		extensions = /\.sh$/u;
+	} else return null;
 	const script = args[index] ?? "";
 	if (!extensions.test(script) || script.startsWith("/") || script.startsWith("~")) return null;
 	const segments = script.split(/[\\/]/u);
