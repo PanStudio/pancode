@@ -60,6 +60,7 @@ describe("tool-orchestrator seed", { concurrency: false }, () => {
 			deepStrictEqual(tools.map((tool) => tool.function.name).sort(), [
 				"bash",
 				"code_nav",
+				"context",
 				"dispatch",
 				"edit",
 				"finish",

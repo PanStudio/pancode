@@ -34,8 +34,8 @@ async function skillTurn(t: TestContext, autonomy: string, requestedName = name)
 	strictEqual(initialized.code, 0, initialized.stderr);
 	const fixture = await startOpenAICompatFixture("done", {
 		toolCall: {
-			name: "gateway",
-			arguments: { op: "call", capability: "context", args: { scope: "skills", name: requestedName } },
+			name: "context",
+			arguments: { scope: "skills", name: requestedName },
 		},
 	});
 	t.after(() => closeServer(fixture.server));
@@ -90,14 +90,14 @@ function projectedContext(events: Array<Record<string, unknown>>) {
 	ok(start && end);
 	for (const event of [start, end]) {
 		strictEqual(event.toolName, "context");
-		strictEqual(event.via, "gateway");
+		strictEqual(event.via, undefined);
 	}
 	deepStrictEqual(start.args, { scope: "skills", name: (start.args as { name: string }).name });
 	strictEqual(start.toolCallId, end.toolCallId);
 	return end;
 }
 
-function persistedGateway(entries: Array<Record<string, unknown>>) {
+function persistedContext(entries: Array<Record<string, unknown>>) {
 	const call = entries.find((entry) => entry.role === "tool_call")?.payload as
 		| { name: string; args: unknown; toolCallId: string }
 		| undefined;
@@ -105,8 +105,8 @@ function persistedGateway(entries: Array<Record<string, unknown>>) {
 		| { toolName: string; toolCallId: string; isError: boolean; result: { details?: Record<string, unknown> } }
 		| undefined;
 	ok(call && result);
-	strictEqual(call.name, "gateway");
-	strictEqual(result.toolName, "gateway");
+	strictEqual(call.name, "context");
+	strictEqual(result.toolName, "context");
 	strictEqual(result.toolCallId, call.toolCallId);
 	return { call, result };
 }
@@ -125,8 +125,8 @@ for (const autonomy of ["yolo", "default"]) {
 		ok(
 			events.some((event) => event.type === "notice" && String(event.text).includes(`Skill activated: ${name} (model)`)),
 		);
-		const { call, result } = persistedGateway(entries);
-		deepStrictEqual(call.args, { op: "call", capability: "context", args: { scope: "skills", name } });
+		const { call, result } = persistedContext(entries);
+		deepStrictEqual(call.args, { scope: "skills", name });
 		strictEqual(result.isError, false);
 		ok(textOf(result.result).includes(body.trim()), "durable wire evidence keeps the complete instructions");
 		const details = result.result.details;
@@ -158,7 +158,7 @@ for (const autonomy of ["yolo", "default"]) {
 		const replay = buildModelReplayAgentMessagesFromTurns(durableEntries);
 		const replayResult = replay.find((message) => message.role === "toolResult");
 		ok(replayResult && replayResult.role === "toolResult");
-		strictEqual(replayResult.toolName, "gateway");
+		strictEqual(replayResult.toolName, "context");
 		ok(
 			textOf(replayResult).includes(body.trim()),
 			`provider replay retains the full skill result (${textOf(replayResult).length} replayed characters)`,
@@ -189,7 +189,7 @@ test("headless gateway skill refusal preserves structured failure in display and
 	strictEqual(end.isError, true);
 	const refusal = { subject: "skill", name: "not-installed-anywhere", kind: "unknown" };
 	deepStrictEqual((end.result as { details: { refusal: unknown } }).details.refusal, refusal);
-	const { result } = persistedGateway(entries);
+	const { result } = persistedContext(entries);
 	strictEqual(result.isError, true);
 	deepStrictEqual(result.result.details?.refusal, refusal);
 	ok(!textOf(result.result).includes("FULL_SKILL_START"));
