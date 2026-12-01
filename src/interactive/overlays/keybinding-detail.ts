@@ -27,7 +27,7 @@ export function formatKeybindingDetailBodyLines(entry: KeybindingDetailEntry, co
 		{
 			label: "Change",
 			value:
-				"Edit settings.yaml under interface.keybindings; changes reload live. [] disables direct and leader access; commands remain. Fixed leader suffixes do not follow direct remaps.",
+				"Edit in /settings or settings.yaml under interface.keybindings; changes reload live. [] disables direct and leader access; commands remain. Fixed leader suffixes do not follow direct remaps.",
 		},
 	];
 	if (entry.id.startsWith("pancode.")) change.push({ label: "Example", value: `${entry.id}: "alt+<key>"` });

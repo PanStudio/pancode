@@ -30,13 +30,19 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import { GLYPH } from "../core/glyphs.js";
+import { detectTerminalKeyHost, rewriteTerminalKeyInput, type TerminalKeyHost } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import {
 	PANCODE_APP_KEYBINDING_IDS,
 	PANCODE_APP_KEYBINDINGS,
 	PANCODE_KEYBINDINGS,
 } from "../domains/config/keybindings.js";
-import { getKeybindings, KeybindingsManager, setKeybindings } from "../engine/keybinding-registry.js";
+import {
+	getKeybindings,
+	KeybindingsManager,
+	matchesKey as matchesPiKey,
+	setKeybindings,
+} from "../engine/keybinding-registry.js";
 import type { Keybinding, KeybindingConflict, KeybindingsConfig, KeyId } from "../engine/tui.js";
 import { keyName } from "./theme/labels.js";
 
@@ -53,6 +59,9 @@ export interface TerminalKeySupport {
 	reason: string;
 	altLetterMode?: "meta" | "text";
 	ideReservedKeys?: ReadonlyArray<string>;
+	menuLetters?: ReadonlySet<string>;
+	leaderKeys?: ReadonlyArray<KeyId>;
+	hint?: string | null;
 }
 
 export interface PlatformKeybindingWarning {
@@ -61,6 +70,8 @@ export interface PlatformKeybindingWarning {
 	terminal: string;
 	reason: string;
 	source: "default" | "user";
+	leader?: string;
+	hint?: string | null;
 }
 
 export interface LeaderTarget {
@@ -72,15 +83,18 @@ export interface LeaderTarget {
 
 export interface PancodeKeybindingManager {
 	matches(data: string, id: Keybinding): boolean;
+	matchesKey(data: string, keyId: KeyId): boolean;
 	getKeys(id: Keybinding): ReadonlyArray<KeyId>;
 	getDescription(id: Keybinding): string;
 	getLabel(id: Keybinding): string;
 	readonly generation: number;
+	readonly optionTypesText: boolean;
 	reload(overrides: Readonly<Record<string, string | string[]>>): void;
 	onReload(listener: () => void): () => void;
 	isDisabled(id: Keybinding): boolean;
 	actionLabel(id: Keybinding): string;
 	fullActionLabel(id: Keybinding): string;
+	hostHint(): string | null;
 	getConflicts(): ReadonlyArray<KeybindingConflict>;
 	overrideCount(): number;
 	invalidCount(): number;
@@ -256,62 +270,24 @@ export function formatInvalidKeybindingNotice(invalid: ReadonlyArray<InvalidKeyb
 	return `PanCode: ${count} invalid keybinding${count === 1 ? "" : "s"} in settings.yaml (defaults kept): ${detail}. Fix settings.yaml or run \`pancode doctor\`.\n`;
 }
 
-function envValue(env: NodeJS.ProcessEnv | Readonly<Record<string, string | undefined>>, key: string): string {
-	return env[key]?.trim() ?? "";
+function terminalKeySupportFromHost(host: TerminalKeyHost): TerminalKeySupport {
+	const isVscode = host.layers.some((layer) => layer.id === "vscode");
+	return {
+		name: host.name,
+		supportsCsiU: host.supportsCsiU,
+		reason: host.hint ?? (host.supportsCsiU ? "CSI-u capable terminal" : "CSI-u support not detected"),
+		altLetterMode: host.optionTypesText ? "text" : "meta",
+		...(isVscode ? { ideReservedKeys: ["ctrl+p", "shift+ctrl+p", "ctrl+l"] } : {}),
+		menuLetters: host.menuLetters,
+		leaderKeys: host.leaderKeys,
+		hint: host.hint,
+	};
 }
 
 export function detectTerminalKeySupport(
 	env: NodeJS.ProcessEnv | Readonly<Record<string, string | undefined>> = process.env,
 ): TerminalKeySupport {
-	const term = envValue(env, "TERM");
-	const termProgram = envValue(env, "TERM_PROGRAM");
-	const kittyWindow = envValue(env, "KITTY_WINDOW_ID");
-	const normalized = `${term} ${termProgram}`.toLowerCase();
-	if (kittyWindow.length > 0 || normalized.includes("xterm-kitty") || normalized.includes("kitty")) {
-		return { name: "kitty", supportsCsiU: true, reason: "Kitty keyboard protocol detected", altLetterMode: "meta" };
-	}
-	if (normalized.includes("wezterm") || normalized.includes("ghostty")) {
-		return {
-			name: termProgram || term || "modern terminal",
-			supportsCsiU: true,
-			reason: "CSI-u capable terminal",
-			altLetterMode: "meta",
-		};
-	}
-	if (termProgram === "Apple_Terminal") {
-		return {
-			name: termProgram,
-			supportsCsiU: false,
-			reason: "Terminal.app sends Option-letter as composed text unless Use Option as Meta key is enabled",
-			altLetterMode: "text",
-		};
-	}
-	if (termProgram === "iTerm.app") {
-		return {
-			name: termProgram,
-			supportsCsiU: true,
-			reason: "iTerm2 reports modified keys as Meta or CSI-u",
-			altLetterMode: "meta",
-		};
-	}
-	if (termProgram.toLowerCase() === "vscode") {
-		return {
-			name: "vscode",
-			supportsCsiU: false,
-			reason: "VS Code terminal does not reliably emit CSI-u",
-			altLetterMode: "meta",
-			ideReservedKeys: ["ctrl+p", "shift+ctrl+p", "ctrl+l"],
-		};
-	}
-	if (term.startsWith("screen") || term.startsWith("tmux")) {
-		return { name: term, supportsCsiU: false, reason: "terminal multiplexer may block CSI-u", altLetterMode: "meta" };
-	}
-	return {
-		name: termProgram || term || "legacy terminal",
-		supportsCsiU: false,
-		reason: "CSI-u support not detected",
-		altLetterMode: "meta",
-	};
+	return terminalKeySupportFromHost(detectTerminalKeyHost(env));
 }
 
 function keyRequiresCsiU(keyId: string): boolean {
@@ -348,8 +324,11 @@ function altLetterBase(keyId: string): string | null {
 	return base.length === 1 && base >= "a" && base <= "z" ? base : null;
 }
 
-function keyUsesAltLetter(keyId: string): boolean {
-	return altLetterBase(keyId) !== null;
+function altLetterUsesMenu(keyId: string, support: TerminalKeySupport): boolean {
+	const base = altLetterBase(keyId);
+	if (base === null) return false;
+	if (support.menuLetters !== undefined) return support.menuLetters.has(base);
+	return support.altLetterMode === "text";
 }
 
 function terminalReservedReason(keyId: string): string | null {
@@ -364,23 +343,29 @@ function terminalReservedReason(keyId: string): string | null {
 function keyRiskReason(keyId: string, support: TerminalKeySupport): string | null {
 	const key = normalizeKeyForRisk(keyId);
 	if (!support.supportsCsiU && keyRequiresCsiU(key)) return `needs CSI-u; ${support.reason}`;
-	if (support.altLetterMode === "text" && keyUsesAltLetter(key)) return support.reason;
+	if (altLetterUsesMenu(key, support)) return support.reason;
 	if (support.ideReservedKeys?.map(normalizeKeyForRisk).includes(key)) return `${support.name} may reserve this chord`;
 	return terminalReservedReason(key);
 }
 
-const MACOS_OPTION_DEFAULT_WARNING_ID = "pancode.macos.option-letter.defaults";
+const HOST_DEFAULT_WARNING_ID = "pancode.host.defaults";
 
 export function detectPlatformKeybindingWarnings(
 	userBindings: Readonly<KeybindingsConfig>,
 	support: TerminalKeySupport = detectTerminalKeySupport(),
 ): ReadonlyArray<PlatformKeybindingWarning> {
 	const warnings: PlatformKeybindingWarning[] = [];
-	const macosDefaultAltKeys: string[] = [];
+	const hostDefaultKeys: string[] = [];
+	const leaderMoved =
+		support.leaderKeys !== undefined && support.leaderKeys[0] !== undefined && support.leaderKeys[0] !== "ctrl+g";
 	for (const id of PANCODE_APP_KEYBINDING_IDS) {
 		const userValue = userBindings[id];
 		const source = userValue === undefined ? "default" : "user";
 		const keys = userValue === undefined ? defaultBindingValue(id) : normalizeBindingValue(userValue);
+		if (source === "default" && id === "pancode.leader" && leaderMoved) {
+			hostDefaultKeys.push("ctrl+g");
+			continue;
+		}
 		const risky = keys.filter((key) => {
 			// Intercepting Ctrl-Z still performs the suspend action (#413).
 			if (id === "pancode.suspend" && normalizeKeyForRisk(key) === "ctrl+z") return false;
@@ -388,38 +373,46 @@ export function detectPlatformKeybindingWarnings(
 		});
 		if (risky.length === 0) continue;
 		const firstReason = keyRiskReason(risky[0] ?? "", support) ?? support.reason;
-		if (source === "default" && support.name === "Apple_Terminal" && risky.every(keyUsesAltLetter)) {
-			macosDefaultAltKeys.push(...risky);
+		if (source === "default" && risky.every((key) => altLetterUsesMenu(key, support))) {
+			hostDefaultKeys.push(...risky);
 			continue;
 		}
 		warnings.push({ id, keys: risky, terminal: support.name, reason: firstReason, source });
 	}
-	if (macosDefaultAltKeys.length > 0) {
+	if (hostDefaultKeys.length > 0) {
 		warnings.unshift({
-			id: MACOS_OPTION_DEFAULT_WARNING_ID,
-			keys: [...new Set(macosDefaultAltKeys)],
+			id: HOST_DEFAULT_WARNING_ID,
+			keys: [...new Set(hostDefaultKeys)],
 			terminal: support.name,
-			reason: support.reason,
+			reason: support.hint ?? support.reason,
 			source: "default",
+			leader: support.leaderKeys?.[0] ?? "ctrl+g",
+			hint: support.hint ?? null,
 		});
 	}
 	return warnings;
 }
 
-function isMacosOptionDefaultWarning(warning: PlatformKeybindingWarning): boolean {
-	return warning.id === MACOS_OPTION_DEFAULT_WARNING_ID;
+function isHostDefaultWarning(warning: PlatformKeybindingWarning): boolean {
+	return warning.id === HOST_DEFAULT_WARNING_ID;
 }
 
 export function formatPlatformKeybindingNotice(warnings: ReadonlyArray<PlatformKeybindingWarning>): string {
-	const macosOption = warnings.find(isMacosOptionDefaultWarning);
-	if (macosOption && warnings.length === 1) {
-		const keys = macosOption.keys
-			.map((key) => {
-				const base = altLetterBase(key);
-				return base ? `Alt+${base.toUpperCase()}` : key;
-			})
-			.join(", ");
-		return `PanCode keybinding notice: Terminal.app may not send Option-letter shortcuts by default (${keys}). Enable Use Option as Meta key in Settings ${GLYPH.submenu} Profiles ${GLYPH.submenu} Keyboard for native Alt; until then Ctrl+G and the same letter does the same thing, and the hints say so.\n`;
+	const hostDefault = warnings.find(isHostDefaultWarning);
+	if (hostDefault && warnings.length === 1) {
+		const leaderTaken = hostDefault.keys.some((key) => normalizeKeyForRisk(key) === "ctrl+g");
+		const altKeys = hostDefault.keys.filter((key) => altLetterBase(key) !== null).map((key) => formatKeyLabel(key));
+		const leader = formatKeyLabel(hostDefault.leader ?? "ctrl+g");
+		const clauses: string[] = [];
+		if (leaderTaken) clauses.push(`${hostDefault.terminal} takes Ctrl+G, so ${leader} opens the actions menu.`);
+		if (altKeys.length > 0) {
+			const subject = leaderTaken ? "It also takes" : `${hostDefault.terminal} takes`;
+			const hintTail = hostDefault.hint ? ` ${hostDefault.hint}.` : "";
+			clauses.push(
+				`${subject} ${altKeys.join(", ")}; ${leader} and the same letter does the same thing, and the hints say so.${hintTail}`,
+			);
+		}
+		return `PanCode keybinding notice: ${clauses.join(" ")}\n`;
 	}
 	const count = warnings.reduce((sum, entry) => sum + entry.keys.length, 0);
 	const detail = warnings
@@ -515,12 +508,36 @@ function buildManager(
 	overrides: Readonly<Record<string, string | string[]>>,
 	env: Readonly<Record<string, string | undefined>>,
 	install: boolean,
+	host?: TerminalKeyHost,
 ): PancodeKeybindingManager {
 	let validated = validateKeybindings(overrides);
-	const inner = new KeybindingsManager(PANCODE_KEYBINDINGS, validated.valid);
+	// Only runtime host detection moves the leader; the shipped registry stays "ctrl+g".
+	const definitions = host
+		? {
+				...PANCODE_KEYBINDINGS,
+				"pancode.leader": { ...PANCODE_KEYBINDINGS["pancode.leader"], defaultKeys: [...host.leaderKeys] },
+			}
+		: PANCODE_KEYBINDINGS;
+	const inner = new KeybindingsManager(definitions, validated.valid);
 	if (install) setKeybindings(inner);
 	let generation = 0;
 	const listeners = new Set<() => void>();
+	const optionTypesText = host?.optionTypesText === true;
+	let memoInput: string | undefined;
+	let memoAliased: string | null = null;
+	// Manager matching applies Greek aliases only; macOS Option aliases stay scoped to composer and permission view keys.
+	const aliasedInput = (data: string): string | null => {
+		if (data !== memoInput) {
+			memoInput = data;
+			memoAliased = rewriteTerminalKeyInput(data);
+		}
+		return memoAliased;
+	};
+	const matchesWithAlias = <T>(data: string, target: T, check: (input: string, target: T) => boolean): boolean => {
+		if (check(data, target)) return true;
+		const aliased = aliasedInput(data);
+		return aliased !== null && check(aliased, target);
+	};
 	const isDisabled = (id: Keybinding): boolean => {
 		const value = inner.getUserBindings()[id];
 		return Array.isArray(value) && value.length === 0;
@@ -533,7 +550,7 @@ function buildManager(
 		});
 		return [...app, ...VIEWPORT_LEADER_TARGETS].filter(({ id }) => !isDisabled(id));
 	};
-	const support = detectTerminalKeySupport(env);
+	const support = host ? terminalKeySupportFromHost(host) : detectTerminalKeySupport(env);
 	const menuSpelling = (id: Keybinding): string | null => {
 		const suffix = leaderTargets().find((entry) => entry.id === id)?.key;
 		const leader = inner.getKeys("pancode.leader")[0];
@@ -554,7 +571,8 @@ function buildManager(
 			.filter(Boolean)
 			.join(` ${GLYPH.sep} `) || "unbound; see /help";
 	return {
-		matches: (data, id) => inner.matches(data, id),
+		matches: (data, id) => matchesWithAlias(data, id, (input, action) => inner.matches(input, action)),
+		matchesKey: (data, keyId) => matchesWithAlias(data, keyId, matchesPiKey),
 		getKeys: (id) => inner.getKeys(id),
 		getDescription: (id) => inner.getDefinition(id).description ?? "",
 		getLabel: (id) => labelOf(id, inner.getDefinition(id).description ?? ""),
@@ -562,6 +580,7 @@ function buildManager(
 		get generation() {
 			return generation;
 		},
+		optionTypesText,
 		reload(next) {
 			validated = validateKeybindings(next);
 			inner.setUserBindings(validated.valid);
@@ -578,10 +597,11 @@ function buildManager(
 		isDisabled,
 		actionLabel,
 		fullActionLabel,
+		hostHint: () => host?.hint ?? null,
 		overrideCount: () => Object.keys(validated.valid).length,
 		invalidCount: () => validated.invalid.reduce((sum, entry) => sum + entry.keys.length, 0),
 		invalidBindings: () => validated.invalid,
-		platformWarnings: () => detectPlatformKeybindingWarnings(validated.valid, detectTerminalKeySupport(env)),
+		platformWarnings: () => detectPlatformKeybindingWarnings(validated.valid, support),
 		leaderTargets,
 		hotkeyEntries: () =>
 			(Object.keys(PANCODE_KEYBINDINGS) as Keybinding[]).map((id) => ({
@@ -596,15 +616,17 @@ function buildManager(
 export function createKeybindingManager(
 	settings: Readonly<PancodeSettings>,
 	env: Readonly<Record<string, string | undefined>> = process.env,
+	host?: TerminalKeyHost,
 ): PancodeKeybindingManager {
-	return buildManager(settings.interface.keybindings ?? {}, env, true);
+	return buildManager(settings.interface.keybindings ?? {}, env, true, host);
 }
 
 export function createKeybindingManagerForTesting(
 	overrides: Readonly<Record<string, string | string[]>> = {},
 	env: Readonly<Record<string, string | undefined>> = {},
+	host?: TerminalKeyHost,
 ): PancodeKeybindingManager {
-	return buildManager(overrides, env, false);
+	return buildManager(overrides, env, false, host);
 }
 
 /** pi-tui describes its viewport actions in renderer terms ("primary scroll view"); menus show these. */
@@ -634,7 +656,7 @@ function preferredSpelling(
 	support: TerminalKeySupport,
 ): string | null {
 	const direct = keys[0];
-	if (direct && !(support.altLetterMode === "text" && menu && keyUsesAltLetter(direct))) return formatKeyLabel(direct);
+	if (direct && !(menu && altLetterUsesMenu(direct, support))) return formatKeyLabel(direct);
 	return menu;
 }
 

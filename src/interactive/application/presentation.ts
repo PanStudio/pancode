@@ -202,7 +202,18 @@ export function createAppPresentation(scope: ApplicationScope) {
 					},
 				});
 	const settingActions = {
-		...(yoloActivation ? { commitSetting: withSettingFeedback(yoloActivation.commit) } : {}),
+		...(yoloActivation
+			? {
+					commitSetting: withSettingFeedback((...args: Parameters<typeof yoloActivation.commit>) => {
+						const committed = yoloActivation.commit(...args);
+						const [id, next, settingScope] = args;
+						// Session overrides skip config.hot_reloaded, so a session keybinding change reloads here.
+						if (committed && id === "interface.keybindings" && settingScope === "session")
+							keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+						return committed;
+					}),
+				}
+			: {}),
 		...(deps.writeSettings ? { writeSettings: withSettingFeedback(deps.writeSettings) } : {}),
 		...(deps.onSetThinkingLevel ? { onSetThinkingLevel: withSettingFeedback(deps.onSetThinkingLevel) } : {}),
 		...(deps.onSelectModel ? { onSelectModel: withSettingFeedback(deps.onSelectModel) } : {}),

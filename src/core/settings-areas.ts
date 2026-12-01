@@ -65,7 +65,7 @@ export function resolveSettingsArea(name: string): SettingsAreaId | undefined {
 export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly string[]>> = {
 	recent: ["Pinned", "Recent", "Suggested"],
 	models: ["Connections", "Chat model", "Reasoning & length", "Speed", "Quick switch", "Model tiers", "Funding"],
-	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Guidance", "Updates", "Graphical app"],
+	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
 	workers: [
 		"Default worker",
 		"Profiles",
@@ -110,7 +110,6 @@ const RAW_COLLECTIONS: ReadonlySet<string> = new Set([
 	"fleet.profiles",
 	"fleet.agentProfiles",
 	"fleet.adaptiveRouting.agentRoles",
-	"interface.keybindings",
 	"integrations.externalAgents.entries",
 	"funding",
 ]);
@@ -160,6 +159,8 @@ export function settingsPlacementForRow(id: string, path: string): SettingsPlace
 		case "interface.exitSummary":
 		case "interface.fullscreenScrollbar":
 			return place("chat", "Transcript");
+		case "interface.keybindings":
+			return place("chat", "Keyboard");
 		case "interface.demo":
 			return place("chat", "Guidance");
 		case "interface.autoUpdate":

@@ -10,6 +10,7 @@ import {
 	type SafetySettings,
 } from "../core/defaults.js";
 import { parseDuration } from "../core/duration.js";
+import { GLYPH } from "../core/glyphs.js";
 import { canonicalizePath } from "../core/path-canonical.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { proxyEnvSummary } from "../core/proxy-env.js";
@@ -41,6 +42,7 @@ import {
 	readLayeredSettings,
 	settingsSourceFor,
 } from "../core/settings-layers.js";
+import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
 import { runDoctorModelChecks, runDoctorRuntimeChecks } from "../domains/install/doctor/connections.js";
@@ -566,6 +568,35 @@ function attentionReport(findings: ReadonlyArray<DoctorFinding>, fix = false): s
 	return `${formatDoctorReport([...shown])}\n${fixSummary}${setup}${summary}; \`pancode doctor --verbose\` prints every row\n`;
 }
 
+function keysFinding(): DoctorFinding {
+	const host = detectTerminalKeyHost();
+	const leader = host.leaderKeys[0] === "ctrl+\\" ? "Ctrl+\\" : "Ctrl+G";
+	const alt =
+		host.menuLetters.size === 0
+			? "native"
+			: host.menuLetters.size >= 26
+				? "menu for all"
+				: `menu for ${[...host.menuLetters].map((letter) => letter.toUpperCase()).join(", ")}`;
+	const hints = [
+		...(host.hint !== null ? [host.hint] : []),
+		...(host.layers.some((layer) => layer.id === "tmux") ? ["tmux: set -s extended-keys on"] : []),
+	];
+	const parts = [
+		host.name,
+		`leader ${leader}`,
+		`Alt ${alt}`,
+		`CSI-u ${host.supportsCsiU ? "yes" : "no"}`,
+		...(hints.length > 0 ? [hints.join("; ")] : []),
+	];
+	const adjusted = host.leaderKeys[0] !== "ctrl+g" || host.menuLetters.size > 0 || hints.length > 0;
+	return {
+		ok: true,
+		...(adjusted ? { level: "info" as const } : {}),
+		name: "keys",
+		detail: parts.join(` ${GLYPH.sep} `),
+	};
+}
+
 /**
  * Every doctor check in report order. The CLI prints these; the TUI's
  * `/doctor` renders the same list in-session and passes its own providers
@@ -646,6 +677,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.
 	const storeChecks = storeFindings(workspaceRoot);
+	const keyChecks = [keysFinding()];
 	// The pane sweep pings a socket and reads PATH; it creates nothing except the
 	// journal directory it is asked about, which is inside the state root doctor
 	// has already agreed not to build on an untouched home.
@@ -691,6 +723,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		...toolChecks,
 		...hpcChecks,
 		...storeChecks,
+		...keyChecks,
 		...paneChecks,
 		...contractChecks,
 		...scratchChecks,

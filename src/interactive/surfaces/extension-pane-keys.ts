@@ -18,7 +18,7 @@ import {
 } from "../../domains/extensions/services/keys.js";
 import { createExtensionPaneHost, type ExtensionPaneHost } from "../../domains/extensions/services/pane.js";
 import type { MuxContract } from "../../domains/panes/contract.js";
-import { type Keybinding, type KeyId, matchesKey } from "../../engine/tui.js";
+import type { Keybinding, KeyId } from "../../engine/tui.js";
 import { createDockKeyGate } from "../../lib/panes/dock-keys.js";
 import type { PancodeKeybindingManager } from "../keybinding-manager.js";
 import { createExtensionDockHost, type ExtensionDockHost } from "./extension-dock.js";
@@ -149,7 +149,7 @@ export function createExtensionPaneKeys(deps: ExtensionPaneKeysDeps): ExtensionP
 				];
 			},
 			extensionKey: (data) => {
-				const binding = bindings().find((candidate) => matchesKey(data, candidate.key as KeyId));
+				const binding = bindings().find((candidate) => deps.keybindings().matchesKey(data, candidate.key as KeyId));
 				if (binding) pressKey(binding);
 				return binding !== undefined;
 			},

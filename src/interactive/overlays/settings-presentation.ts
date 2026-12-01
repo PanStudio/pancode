@@ -118,7 +118,8 @@ export function formatSettingsValue(path: string, value: string): string {
 			if (path === "turnControl.hooks") return `${count} enabled`;
 			if (path === "fleet.rosters") return count === 0 ? "No rosters" : `${count} rosters`;
 			if (path === "fleet.nodes") return count === 0 ? "No remote nodes" : `${count} remote nodes`;
-			if (path === "interface.keybindings") return count === 0 ? "Default keys" : `${count} custom keys`;
+			if (path === "interface.keybindings")
+				return count === 0 ? "Default keys" : `${count} custom ${count === 1 ? "key" : "keys"}`;
 			if (path === "integrations.externalAgents.entries")
 				return count === 0 ? "No external agents" : `${count} external agents`;
 			if (path === "fleet.adaptiveRouting.agentRoles") return count === 0 ? "No active routes" : `${count} active routes`;

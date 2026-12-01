@@ -172,6 +172,8 @@ export function refreshSettingItemsInPlace(items: SettingsCenterItem[], next: re
 		else delete item.valueHelp;
 		if (updated.defaultValue !== undefined) item.defaultValue = updated.defaultValue;
 		else delete item.defaultValue;
+		if (updated.editValue !== undefined) item.editValue = updated.editValue;
+		else delete item.editValue;
 		if (updated.values) item.values = updated.values;
 		else delete item.values;
 		if (updated.submenu) item.submenu = updated.submenu;
