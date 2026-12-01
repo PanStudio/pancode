@@ -139,7 +139,6 @@ const MENU_ROWS = new Set([
 
 /** Hand-written rows that left the menu; their leaves stay valid in the file. */
 export const OFF_MENU_HAND_ROWS: ReadonlySet<string> = new Set([
-	"interface.keybindings",
 	"fleet.adaptiveRouting.agentRoles",
 	"context.memory.trajectorySteps",
 	"context.memory.maxOutputTokens",

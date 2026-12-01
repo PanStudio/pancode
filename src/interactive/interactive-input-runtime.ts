@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { optionAliasInput } from "../core/terminal-keys.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
-import type { Keybinding, TUI } from "../engine/tui.js";
+import type { Keybinding, KeyId, TUI } from "../engine/tui.js";
 import {
 	ApplicationInputTuiAltScreen,
 	decodePrintableKey,
@@ -19,7 +20,12 @@ import type {
 	ApplicationIntervalHandle,
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
-import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import {
+	CLOSED_ACTION_ORDER,
+	createApplicationController,
+	GLOBAL_ACTION_ORDER,
+	SURFACE_ACTION_ORDER,
+} from "./application-controller.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
@@ -77,11 +83,14 @@ export interface InteractiveInputRuntimeDeps {
 	noteDraftCleared?: (undoKey: string) => void;
 	keybindings: {
 		matches(data: string, id: Keybinding): boolean;
+		matchesKey?(data: string, keyId: KeyId): boolean;
+		readonly optionTypesText?: boolean;
 		leaderTargets(): ReadonlyArray<LeaderTarget>;
 		getKeys?(id: Keybinding): ReadonlyArray<string>;
 		getDescription?(id: Keybinding): string;
 		getLabel?(id: Keybinding): string;
 		actionLabel?(id: Keybinding): string;
+		hostHint?(): string | null;
 		onReload?(listener: () => void): () => void;
 	};
 	dispatchAction: (id: PancodeKeybinding, deps: InteractiveInputKeyActionDeps) => boolean;
@@ -205,6 +214,26 @@ export interface InteractiveInputRuntimeDeps {
 	clock?: ApplicationClock;
 	signals?: ApplicationSignalCoordinator;
 	intervals?: ApplicationIntervalCoordinator;
+}
+
+/** Option aliases on the composer never fire actions that submit or discard. */
+const COMPOSER_OPTION_ACTIONS: ReadonlyArray<PancodeKeybinding> = [
+	...CLOSED_ACTION_ORDER,
+	...GLOBAL_ACTION_ORDER,
+].filter((id) => id !== "pancode.message.interrupt" && id !== "pancode.editor.clear");
+
+function dispatchComposerOptionAlias(
+	data: string,
+	keybindings: InteractiveInputRuntimeDeps["keybindings"],
+	dispatch: (id: PancodeKeybinding) => boolean,
+): boolean {
+	if (keybindings.optionTypesText !== true) return false;
+	const aliased = optionAliasInput(data);
+	if (aliased === null) return false;
+	for (const id of COMPOSER_OPTION_ACTIONS) {
+		if (keybindings.matches(aliased, id)) return dispatch(id);
+	}
+	return false;
 }
 
 /** Compose the main-editor input boundary without booting a terminal or provider. */
@@ -419,6 +448,9 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.close();
 				return true;
 			}
+			// macOS Option characters apply only here (composer with no overlay or search active).
+			if (dispatchComposerOptionAlias(data, deps.keybindings, (id) => deps.dispatchAction(id, keyActionDeps())))
+				return true;
 			// Keys that mean something only on an empty composer. With a draft in
 			// the buffer they are text or cursor movement, as pi delivers them.
 			if (deps.editor.getText().length > 0 || (deps.editor.isShowingAutocomplete?.() ?? false)) return false;
@@ -640,6 +672,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					cancelAskUser: () => deps.overlay.cancelAskUser(),
 				},
 				(input, id) => deps.keybindings.matches(input, id),
+				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
+				deps.keybindings.optionTypesText === true,
 			),
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||

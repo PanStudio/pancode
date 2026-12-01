@@ -466,13 +466,14 @@ export function registerBootTools(input: BootToolsInput) {
 		if (interactive) initialNotices.push(notice);
 		else process.stderr.write(notice);
 	}
-	const platformWarnings = process.stdin.isTTY
-		? detectPlatformKeybindingWarnings(validatedKeybindings.valid, detectTerminalKeySupport(process.env))
-		: [];
-	if (platformWarnings.length > 0) {
-		const notice = formatPlatformKeybindingNotice(platformWarnings);
-		if (interactive) initialNotices.push(notice);
-		else process.stderr.write(notice);
+	// Interactive sessions emit the platform notice from their live keybinding manager in application/projection.ts
+	// so both instant-shell and PANCODE_INSTANT_SHELL=0 boots read the exact same manager and host.
+	if (!interactive && process.stdin.isTTY) {
+		const platformWarnings = detectPlatformKeybindingWarnings(
+			validatedKeybindings.valid,
+			detectTerminalKeySupport(process.env),
+		);
+		if (platformWarnings.length > 0) process.stderr.write(formatPlatformKeybindingNotice(platformWarnings));
 	}
 	// A headless `--session`/`--continue` resumed before the route was seeded;
 	// restore it now, letting an explicit --connection/--model/--thinking win.

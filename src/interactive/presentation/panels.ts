@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { probedSandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained, yoloShellState } from "../../core/sandbox/main-session.js";
 import { sandboxOutcome } from "../../core/sandbox/status.js";
+import { detectTerminalKeyHost } from "../../core/terminal-keys.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { renderEffectivePromptContext } from "../../domains/context/index.js";
 import { selectProjectPreload } from "../../domains/context/preload.js";
@@ -53,7 +54,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		const ms = (deps.getSettings?.() ?? settings).safety.limits.workerResponseTimeoutMs;
 		return Number.isFinite(ms) && ms > 0 ? ms : null;
 	});
-	const keybindings = deps.keybindings ?? factories.createKeybindings(settings);
+	const keybindings = deps.keybindings ?? factories.createKeybindings(settings, process.env, detectTerminalKeyHost());
 	const { getExtensionStats, getLiveWorkspaceSnapshot, refreshLiveWorkspaceGit } = deps.workspaceFacts;
 	/**
 	 * The submit binding as the operator has it, or null when it is unbound or

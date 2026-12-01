@@ -13,3 +13,4 @@ export {
 	setKeybindings,
 	TUI_KEYBINDINGS,
 } from "@earendil-works/pi-tui/dist/keybindings.js";
+export { matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
