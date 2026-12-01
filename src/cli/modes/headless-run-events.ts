@@ -39,7 +39,6 @@ import {
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { completionOfToolResult } from "../../tools/finish.js";
 import { TOOL_PLANES } from "../../tools/policy.js";
-import { toolResultText } from "../../tools/result-disposition.js";
 import type { HeadlessMainAgentResult, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import {
 	currentPlacementChangedPaths,
@@ -90,10 +89,7 @@ export function recordBlockedAttempt(
  * its own result (`completion declared: ...`) is never the answer (CLI-P49).
  */
 export function printedAnswer(result: HeadlessMainAgentResult): string {
-	if (result.noAnswer !== null && !result.sawTerminatingToolResult) return "";
-	if (!result.sawTerminatingToolResult) return result.text;
-	if (result.terminatedByFinish) return result.text;
-	return result.terminatingToolText.length > 0 ? result.terminatingToolText : result.text;
+	return result.noAnswer !== null && !result.sawTerminatingToolResult ? "" : result.text;
 }
 
 export function assistantError(message: AgentMessage | undefined): string | null {
@@ -184,14 +180,10 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 		const result = event.result as { terminate?: boolean; content?: unknown } | undefined;
 		const terminate = result?.terminate === true && !event.isError;
 		const completion = event.isError ? null : completionOfToolResult(event.toolName, event.result);
-		// `finish` closes the turn's replies, which stay the answer (CLI-P43); its own result stands only for a turn
-		// that wrote nothing.
 		return {
 			...current,
 			...(completion !== null ? { completion } : {}),
 			sawTerminatingToolResult: terminate,
-			terminatedByFinish: terminate && completion !== null,
-			terminatingToolText: terminate ? toolResultText(result?.content) : "",
 		};
 	}
 	if (event.type === "notice") {

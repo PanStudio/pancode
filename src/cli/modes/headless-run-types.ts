@@ -156,22 +156,14 @@ export interface HeadlessMainAgentResult {
 	narration: string;
 	/** The final user turn's settled assistant messages and citation checks, from which `text` is read (CLI-P43). */
 	answerEntries: TurnAnswerEntry[];
-	/** The terminating tool was `finish`, which closes the turn's replies instead of replacing them. */
-	terminatedByFinish: boolean;
 	error: string | null;
 	/**
 	 * True when the most recent tool result ended the turn via
-	 * `ToolResult.terminate` (`finish`, dismissed/unanswered `ask_user`, or a
-	 * worker result) with no error.
+	 * `ToolResult.terminate` (`finish` or an unanswered `ask_user`) with no error.
 	 */
 	sawTerminatingToolResult: boolean;
 	/** The completion the agent declared through `finish` (fleet design 4.3), from the tool's settled result. */
 	completion: CompletionDeclaration | null;
-	/**
-	 * Output text from a non-`finish` terminating tool result, used as a fallback
-	 * answer when no assistant reply followed it.
-	 */
-	terminatingToolText: string;
 	/**
 	 * The interrupt reason from a cancelled turn (`notice` event keyed
 	 * "turn.interrupted"). An interrupted turn always reports a nonzero exit

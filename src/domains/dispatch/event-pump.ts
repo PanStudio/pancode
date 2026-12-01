@@ -269,8 +269,8 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 	// its context exhausted: only then does that narration seal, as partial, in place of no text at all (CLI-H3).
 	let narration = "";
 	let contextExhausted = false;
-	// A terminal artifact (plan, review, report) ends the worker's turn, so no assistant message follows it: the
-	// document and the path it landed at are the run's answer, or the caller learns neither (row 295).
+	// An artifact (plan, review, report) written by a worker has its path and body captured beside any closing
+	// assistant reply, so the coordinator always receives the document and where it landed (row 295).
 	const pendingArtifacts = new Map<string, string>();
 	let artifactAnswer: string | null = null;
 

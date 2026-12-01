@@ -378,10 +378,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 			terminal = { exitCode: 1, outcome: "failed", status: "failed", failureMessage, outcomeDetail: "verify_failed" };
 			stderrMessage = failureMessage;
 		}
-		// A terminating tool ends the turn in place of an assistant message, so its
-		// result is the answer and any assistant text before it is mid-workflow
-		// chatter the model never offered as a reply. Printing that chatter instead
-		// hands the operator a dangling "let me try..." for a turn that succeeded.
+		// The printed answer is the turn's replies; `finish` closes them without replacing them.
 		const answer = printedAnswer(result);
 		answerMessage = answer.length > 0 ? settledAnswer(answer) : null;
 		// SPEC 6.8: an answer that still does not match outranks verify, noop and limitation (6.5 order); nothing
