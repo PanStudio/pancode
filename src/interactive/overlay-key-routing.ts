@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { rewriteTerminalKeyInput } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import { backOutOneLayer } from "./escape-layers.js";
@@ -178,11 +179,27 @@ function isScrollKey(data: string): boolean {
 	);
 }
 
+function matchesPermissionViewKey(
+	data: string,
+	keyId: KeyId,
+	matchesKeyId: (data: string, keyId: KeyId) => boolean,
+	optionAliases: boolean,
+): boolean {
+	if (matchesKeyId(data, keyId)) return true;
+	if (!optionAliases || data.length !== 1 || data.charCodeAt(0) < 0x80) return false;
+	const rewritten = rewriteTerminalKeyInput(data, true);
+	if (rewritten === null) return false;
+	const aliased =
+		rewritten.length === 2 && rewritten.charCodeAt(0) === 0x1b ? `\x1b[${rewritten.charCodeAt(1)};3u` : rewritten;
+	return matchesKeyId(aliased, keyId);
+}
+
 /** Pure permission overlay key router: returns true when the input was consumed. */
 function routePermissionOverlayKey(
 	data: string,
 	deps: PermissionOverlayKeyDeps,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean,
+	optionAliases: boolean,
 ): boolean {
 	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
 		// Consumed either way: with a draft the press changes nothing, and the
@@ -214,7 +231,7 @@ function routePermissionOverlayKey(
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
 	if (
-		matchesKeyId(data, MUTATION_PREVIEW_KEY) &&
+		matchesPermissionViewKey(data, MUTATION_PREVIEW_KEY, matchesKeyId, optionAliases) &&
 		!isKeyRelease(data) &&
 		(deps.canInspectMutation?.() ?? false) &&
 		deps.toggleMutationInspection
@@ -223,7 +240,7 @@ function routePermissionOverlayKey(
 		return true;
 	}
 	if (
-		matchesKeyId(data, PERMISSION_TERMS_KEY) &&
+		matchesPermissionViewKey(data, PERMISSION_TERMS_KEY, matchesKeyId, optionAliases) &&
 		deps.togglePermissionTerms &&
 		!(deps.isInspectingMutation?.() ?? false)
 	) {
@@ -357,6 +374,7 @@ export function routeOverlayKey(
 	deps: OverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
 	matchesKeyId: (data: string, keyId: KeyId) => boolean = matchesKey,
+	optionAliases = false,
 ): boolean {
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
@@ -385,7 +403,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps, matchesKeyId);
+		routePermissionOverlayKey(data, deps, matchesKeyId, optionAliases);
 		return true;
 	}
 	if (overlayState === "auth") return routeAuthOverlayKey(data, deps);

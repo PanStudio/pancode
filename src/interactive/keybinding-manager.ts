@@ -88,6 +88,7 @@ export interface PancodeKeybindingManager {
 	getDescription(id: Keybinding): string;
 	getLabel(id: Keybinding): string;
 	readonly generation: number;
+	readonly optionTypesText: boolean;
 	reload(overrides: Readonly<Record<string, string | string[]>>): void;
 	onReload(listener: () => void): () => void;
 	isDisabled(id: Keybinding): boolean;
@@ -521,13 +522,14 @@ function buildManager(
 	if (install) setKeybindings(inner);
 	let generation = 0;
 	const listeners = new Set<() => void>();
-	const optionAliases = host?.optionTypesText === true;
+	const optionTypesText = host?.optionTypesText === true;
 	let memoInput: string | undefined;
 	let memoAliased: string | null = null;
+	// Manager matching applies Greek aliases only; macOS Option aliases stay scoped to composer and permission view keys.
 	const aliasedInput = (data: string): string | null => {
 		if (data !== memoInput) {
 			memoInput = data;
-			memoAliased = rewriteTerminalKeyInput(data, optionAliases);
+			memoAliased = rewriteTerminalKeyInput(data, false);
 		}
 		return memoAliased;
 	};
@@ -585,6 +587,7 @@ function buildManager(
 		get generation() {
 			return generation;
 		},
+		optionTypesText,
 		reload(next) {
 			validated = validateKeybindings(next);
 			inner.setUserBindings(validated.valid);
