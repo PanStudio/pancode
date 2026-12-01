@@ -30,7 +30,7 @@
  * runner schedules them. `makeScratchHome()` never touches `process.env`, so
  * it does not need the lock.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SuiteContext, TestContext } from "node:test";
@@ -72,6 +72,12 @@ async function acquireEnvLock(): Promise<() => void> {
 export interface ScratchPancodeEnvOptions {
 	/** Set PANCODE_REQUIRE_HOME_PREFIX=1 (child-process/binary isolation wants this; in-process tests do not). */
 	requireHomePrefix?: boolean;
+}
+
+/** Disable remote hub index fetches in a scratch config dir for spawned CLI children that do not load tmp-root.ts. */
+export function writeOfflineHubIndexSettings(configDir: string): void {
+	mkdirSync(configDir, { recursive: true });
+	writeFileSync(join(configDir, "settings.yaml"), 'version: 2\nintegrations:\n  hub:\n    index: ""\n');
 }
 
 /** The PANCODE_* env vars that isolate all PanCode state under `dir`. */

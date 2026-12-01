@@ -42,7 +42,7 @@ import {
 } from "../../src/domains/plugins/index.js";
 import type { PluginScope } from "../../src/domains/plugins/types.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import { scratchPancodeEnvVars, writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
 
 let root: string;
 let previousEnv: NodeJS.ProcessEnv;
@@ -199,7 +199,7 @@ describe("The hub lifecycle plans", () => {
 		previousEnv = { ...process.env };
 		previousCwd = process.cwd();
 		Object.assign(process.env, scratchPancodeEnvVars(root));
-		mkdirSync(path.join(root, "config"));
+		writeOfflineHubIndexSettings(path.join(root, "config"));
 		process.chdir(root);
 		resetXdgCache();
 	});

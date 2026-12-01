@@ -57,7 +57,12 @@ import { dispatchSlashCommand } from "../../src/session-control/slash-dispatch.j
 import { registerHarnessExtensionTools } from "../../src/tools/harness-extensions.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { trustProjectPackages } from "../harness/project-trust.js";
-import { type IsolatedPancodeEnv, isolatePancodeEnv, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import {
+	type IsolatedPancodeEnv,
+	isolatePancodeEnv,
+	scratchPancodeEnvVars,
+	writeOfflineHubIndexSettings,
+} from "../harness/scratch-env.js";
 
 let env: IsolatedPancodeEnv;
 let cwd: string;
@@ -107,6 +112,7 @@ function claudeBundle(name = "claude-pack"): string {
 describe("hub import of foreign plugin packages", () => {
 	beforeEach(async () => {
 		env = await isolatePancodeEnv("pancode-hub-import-");
+		writeOfflineHubIndexSettings(path.join(env.dir, "config"));
 		cwd = path.join(env.dir, "project");
 		vendor = path.join(env.dir, "vendor");
 		mkdirSync(cwd);

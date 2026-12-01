@@ -14,6 +14,7 @@ import {
 	seedOpenAICompatToolOrchestrator,
 	startOpenAICompatFixture,
 } from "../harness/openai-compat-fixture.js";
+import { writeOfflineHubIndexSettings } from "../harness/scratch-env.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
 const CLI = join(ROOT, "dist", "cli", "index.js");
@@ -208,6 +209,7 @@ describe("headless skill activation by autonomy level", () => {
 			`${readFileSync(join(foreign, "SKILL.md"), "utf8")}\nFOREIGN_COPY_MUST_NOT_LOAD\n`,
 		);
 		initializeScratchHome(scratch.root);
+		writeOfflineHubIndexSettings(scratch.configDir);
 		const installed = await runCli(["hub", "install", "skill:find-skills", "--user", "--json"], { env, cwd });
 		strictEqual(installed.code, 0, installed.stderr);
 		const fixture = await startOpenAICompatFixture("done", {
