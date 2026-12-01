@@ -441,6 +441,16 @@ function rankLoosened(
 	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
 }
 
+const YOLO_CONFINEMENT_RANK: Record<string, number> = { contained: 0, unconfined: 1 };
+const UNIX_SOCKETS_RANK: Record<string, number> = { block: 0, owned: 1, allow: 2 };
+const WORKER_ISOLATION_RANK: Record<string, number> = { children: 0, process: 1 };
+
+function addedEntries(baseline: unknown, candidate: unknown): string[] {
+	if (!Array.isArray(candidate)) return [];
+	const current = new Set(Array.isArray(baseline) ? baseline.map(String) : []);
+	return candidate.map(String).filter((entry) => !current.has(entry));
+}
+
 /**
  * Why `candidate` loosens safety relative to `baseline` for one settings leaf,
  * or null when it is as strict or stricter (or when `path` carries no ordering
@@ -452,6 +462,9 @@ export function safetyLooseningReason(path: string, baseline: unknown, candidate
 		if (!isAutonomyLevel(baseline)) return null;
 		return !isAutonomyLevel(candidate) || autonomyRank(candidate) > autonomyRank(baseline) ? "loosens autonomy" : null;
 	}
+	if (path === "safety.yoloConfinement") {
+		return rankLoosened(YOLO_CONFINEMENT_RANK, baseline, candidate, "higher") ? "lifts yolo containment" : null;
+	}
 	if (path === "safety.sandbox") {
 		return rankLoosened(SANDBOX_RANK, baseline, candidate, "lower") ? "loosens OS sandbox" : null;
 	}
@@ -461,11 +474,30 @@ export function safetyLooseningReason(path: string, baseline: unknown, candidate
 	if (path === "safety.snapshots") {
 		return baseline === "auto" && candidate !== "auto" ? "disables workspace snapshots" : null;
 	}
+	if (path === "safety.sandboxUnixSockets") {
+		return rankLoosened(UNIX_SOCKETS_RANK, baseline, candidate, "higher") ? "widens sandbox unix-socket access" : null;
+	}
+	if (path === "safety.workerIsolation") {
+		return rankLoosened(WORKER_ISOLATION_RANK, baseline, candidate, "lower") ? "lowers worker isolation" : null;
+	}
+	if (path === "safety.unattendedAfterMs") {
+		if (typeof baseline !== "number" || typeof candidate !== "number") return null;
+		if (candidate > 0 && (baseline === 0 || candidate < baseline)) return "shortens unattended wait";
+		return null;
+	}
 	if (path === "safety.homeReads.main" || path === "safety.homeReads.workers") {
 		return baseline === "listed" && candidate !== "listed" ? "widens home directory reads" : null;
 	}
+	if (path === "safety.homeReads.toolchains") {
+		const added = addedEntries(baseline, candidate);
+		return added.length > 0 ? `adds home-read toolchain(s): ${added.join(", ")}` : null;
+	}
 	if (path === "safety.egress.main.mode" || path === "safety.egress.workers.mode") {
 		return rankLoosened(EGRESS_RANK, baseline, candidate, "higher") ? "widens shell network egress" : null;
+	}
+	if (path === "safety.egress.main.presets" || path === "safety.egress.workers.presets") {
+		const added = addedEntries(baseline, candidate);
+		return added.length > 0 ? `adds egress preset(s): ${added.join(", ")}` : null;
 	}
 	if (path === "safety.review.enabled") {
 		return baseline === true && candidate !== true ? "disables review watchdog" : null;
