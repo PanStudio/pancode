@@ -5,6 +5,7 @@ import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import { isHostReminderOnlyText } from "../../core/reminder-framing.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheReadField } from "../../core/token-split.js";
@@ -492,8 +493,6 @@ function ranRealTool(message: AgentMessage): boolean {
 	);
 }
 
-const HOST_REMINDER_ONLY = /^(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+$/u;
-
 /** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
 function isHostReminderUserMessage(message: AgentMessage): boolean {
 	if (message.role !== "user") return false;
@@ -501,7 +500,7 @@ function isHostReminderUserMessage(message: AgentMessage): boolean {
 		typeof message.content === "string"
 			? message.content
 			: message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-	return HOST_REMINDER_ONLY.test(text.trim());
+	return isHostReminderOnlyText(text);
 }
 
 /** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */

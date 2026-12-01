@@ -95,7 +95,7 @@ export function hostFramedTexts(messages: readonly { role: string; content: unkn
 	return framed;
 }
 
-const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n([\s\S]*?)\n<\/system-reminder>(?:\n\n|$)/u;
+const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n?([\s\S]*?)\n?<\/system-reminder>(?:\n\n|$)/u;
 
 /**
  * The host composes every reminder-carrying user message with its blocks
@@ -103,14 +103,26 @@ const LEADING_SYSTEM_REMINDER = /^<system-reminder>\n([\s\S]*?)\n<\/system-remin
  * output after them. A block anywhere later came from that appended text, so
  * only the run of blocks opening the message counts.
  */
-function leadingSystemReminderBodies(text: string): string[] {
+function consumeLeadingSystemReminders(text: string): { bodies: string[]; rest: string } {
 	const bodies: string[] = [];
 	let rest = text;
 	for (let match = LEADING_SYSTEM_REMINDER.exec(rest); match; match = LEADING_SYSTEM_REMINDER.exec(rest)) {
 		bodies.push(match[1] ?? "");
 		rest = rest.slice(match[0].length);
 	}
-	return bodies;
+	return { bodies, rest };
+}
+
+function leadingSystemReminderBodies(text: string): string[] {
+	return consumeLeadingSystemReminders(text).bodies;
+}
+
+/** True when `text` consists exclusively of host-framed `<system-reminder>` blocks, with no trailing operator text. */
+export function isHostReminderOnlyText(text: string): boolean {
+	const trimmed = text.trim();
+	if (trimmed.length === 0) return false;
+	const { bodies, rest } = consumeLeadingSystemReminders(trimmed);
+	return bodies.length > 0 && rest.length === 0;
 }
 
 /**
