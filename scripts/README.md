@@ -120,6 +120,9 @@ Release (see [release/README.md](release/README.md)):
 - `report-credits.mjs`: lists reporters who opted in to credit and regenerates `CHAMPIONS.md`.
 - `report-dataset.ts`: turns consented report bundles into a dataset release.
 
-CI builds the release once per run. The required `ci (22)` and `ci (24)` checks
-test that build, the `install` jobs install its bundles on each platform, and a
-release publishes the same files from the `publish` job.
+CI builds the npm tarball once in `build-npm` and assembles the platform bundles
+and website from it in `build`. Sharded `test-22` and `test-24` jobs test that
+tarball (Node 24 runs core, GUI, package and packed-install; Node 22 skips the
+GUI unit tier), `ci (22)` and `ci (24)` aggregate them as required checks, the
+`install` jobs test the bundles on each platform, and a release publishes the
+same files from the `publish` job.
