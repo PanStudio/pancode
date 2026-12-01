@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { tierRevision } from "../../core/presentation-tier.js";
 import type { DecisionPresentation } from "../../domains/safety/decision-presentation.js";
 import {
 	type Component,
@@ -20,6 +21,7 @@ import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../esc
 import { scrollTranscriptPage } from "../layout.js";
 import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
 import { GLYPH, type PancodeToken, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
+import { skinEpoch } from "../theme/tokens.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
 import { nextContentScrollOffset } from "../view/view-overlay.js";
 import { renderBody, textCaption } from "./ask-user/body-layout.js";
@@ -130,6 +132,7 @@ class AskUserOverlayView implements Component {
 	confirmation = false;
 	/** The round's unattended countdown, while one runs or until the operator holds it. */
 	countdown: UnattendedCountdown | null = null;
+	private memo: { key: string; lines: string[] } | null = null;
 
 	constructor(readonly deps: AskUserOverlayViewDeps) {}
 
@@ -141,6 +144,7 @@ class AskUserOverlayView implements Component {
 		if (this.phase === "closed") return Promise.resolve(cancelledAskUserResult());
 		// A round is already on screen; the caller is not the one being answered.
 		if (this.resolveCurrent) return Promise.resolve(unavailableAskUserResult());
+		this.memo = null;
 		this.phase = "asking";
 		this.inputGuardUntil = round?.inputGuardMs !== undefined ? performance.now() + round.inputGuardMs : 0;
 		this.index = 0;
@@ -214,6 +218,7 @@ class AskUserOverlayView implements Component {
 	}
 
 	invalidate(): void {
+		this.memo = null;
 		this.list?.invalidate();
 		this.text?.invalidate();
 	}
@@ -223,6 +228,7 @@ class AskUserOverlayView implements Component {
 	}
 	undoInput(): boolean {
 		if (this.currentState()?.mode !== "text") return false;
+		this.memo = null;
 		this.text?.applyEdit?.("undo");
 		return true;
 	}
@@ -232,10 +238,12 @@ class AskUserOverlayView implements Component {
 	 */
 	notePresence(): void {
 		if (this.phase !== "asking" || this.countdown?.state() !== "running") return;
+		this.memo = null;
 		this.countdown.hold();
 		this.deps.requestRender();
 	}
 	handleInput(data: string): void {
+		this.memo = null;
 		this.notePresence();
 		for (const key of this.deps.screenKeys?.(data) ?? [data]) this.actOnInput(key);
 	}
@@ -321,7 +329,22 @@ class AskUserOverlayView implements Component {
 	 * rows it needs.
 	 */
 	render(width: number): string[] {
-		const wide = width >= 120 && this.maxInnerRows() >= 24 && this.phase === "asking" && this.questions.length > 1;
+		const maxRows = this.maxInnerRows();
+		const countdownKey =
+			this.countdown === null
+				? ""
+				: this.countdown.state() === "held"
+					? "held"
+					: String(Math.ceil((this.countdown.remainingMs() ?? 0) / 1000));
+		const key = `${width}|${maxRows}|${this.railRoom}|${this.phase}|${countdownKey}|${skinEpoch()}|${tierRevision()}`;
+		if (this.memo?.key === key) return this.memo.lines;
+		const lines = this.renderFresh(width, maxRows);
+		this.memo = { key, lines };
+		return lines;
+	}
+
+	private renderFresh(width: number, maxRows: number): string[] {
+		const wide = width >= 120 && maxRows >= 24 && this.phase === "asking" && this.questions.length > 1;
 		const menuWidth = 28;
 		// The question reads as a callout: on a wide terminal it stops at the card width, not the dock's.
 		const bodyWidth = Math.min(CARD_CALLOUT_MAX_WIDTH, Math.max(1, width - (wide ? menuWidth + 5 : 0)));
@@ -344,7 +367,7 @@ class AskUserOverlayView implements Component {
 				}),
 			);
 		});
-		return Array.from({ length: Math.min(this.maxInnerRows(), Math.max(menu.length, body.length)) }, (_, index) => {
+		return Array.from({ length: Math.min(maxRows, Math.max(menu.length, body.length)) }, (_, index) => {
 			const left = menu[index] ?? "";
 			return `${left}${" ".repeat(Math.max(0, menuWidth - visibleWidth(left)))}  ${theme.fg("border", GLYPH.rail)}  ${body[index] ?? ""}`;
 		});
@@ -449,6 +472,7 @@ class AskUserOverlayView implements Component {
 	}
 
 	private finish(result: AskUserResult): void {
+		this.memo = null;
 		this.countdown?.cancel();
 		this.countdown = null;
 		const resolve = this.resolveCurrent;

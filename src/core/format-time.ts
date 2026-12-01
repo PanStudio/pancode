@@ -157,16 +157,35 @@ export function wallClockLocal(instant: Instant, now: number = Date.now()): stri
 	return `${zoneFormatter("day").format(ms)}${year} ${clock}`;
 }
 
+export interface RelativeTimeOptions {
+	/** Short unit without "ago" (`12s`, `5m`, `2h`, `3d`) for tight list rows. */
+	compact?: boolean;
+	/** Returned when the instant is absent or unparseable; defaults to `—`. */
+	fallback?: string;
+}
+
 /**
  * Coarse age ("3m ago", "yesterday"), falling back to `dateLocal` past 30 days.
- * The week branch resolves the divergence between the two existing copies:
- * session-selector had it, welcome-dashboard did not, so the same artifact read
- * "1w ago" in one surface and "10d ago" in the other.
+ * Compact mode renders unit-only ages ("12s", "5m", "2h", "3d") for dense rows.
  */
-export function relative(instant: Instant, now: number = Date.now()): string {
+export function relative(
+	instant: Instant | null | undefined,
+	now: number = Date.now(),
+	options?: RelativeTimeOptions,
+): string {
+	const fallback = options?.fallback ?? MISSING;
+	if (instant === null || instant === undefined) return fallback;
 	const ms = toEpochMs(instant);
-	if (ms === null) return MISSING;
-	const sec = Math.floor((now - ms) / 1000);
+	if (ms === null) return fallback;
+	const sec = Math.max(0, Math.floor((now - ms) / 1000));
+	if (options?.compact === true) {
+		if (sec < 60) return `${sec}s`;
+		const min = Math.floor(sec / 60);
+		if (min < 60) return `${min}m`;
+		const hr = Math.floor(min / 60);
+		if (hr < 24) return `${hr}h`;
+		return `${Math.floor(hr / 24)}d`;
+	}
 	if (sec < 5) return "just now";
 	if (sec < 60) return `${sec}s ago`;
 	const min = Math.floor(sec / 60);
