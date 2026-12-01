@@ -146,11 +146,6 @@ export async function settleSubmittedTurn(
 			egressOnly: true,
 			unasked: true,
 		});
-	} else if (generation === loop.submitGeneration) {
-		deps.toolRegistry?.cancelParkedCalls("turn settled before the operator decided", {
-			egressOnly: true,
-			unasked: true,
-		});
 	}
 	if (generation !== loop.submitGeneration) return true;
 	if (askUserPolicy) {
