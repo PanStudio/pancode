@@ -700,6 +700,28 @@ export async function startCurrentBackground(
 	return started;
 }
 
+/**
+ * Canonicalize the state root's existing prefix so symlinked homes (such as macOS /var -> /private/var)
+ * and Windows 8.3 short paths (such as RUNNER~1) resolve before joining gui/background, while still
+ * letting installBackground refuse a symlink planted at gui/background itself.
+ */
+export async function defaultBackgroundDir(stateDir: string = resolvePancodeDirs().state): Promise<string> {
+	let current = resolve(stateDir);
+	const tail: string[] = [];
+	for (;;) {
+		try {
+			const real = await realpath(current);
+			return join(real, ...tail.reverse(), "gui/background");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return join(stateDir, "gui/background");
+			const parent = dirname(current);
+			if (parent === current) return join(stateDir, "gui/background");
+			tail.push(basename(current));
+			current = parent;
+		}
+	}
+}
+
 export async function background(args: string[], launch: LaunchPaths, platform: string = process.platform) {
 	const { values, positionals } = parseArgs({
 		args,
@@ -743,7 +765,7 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		return;
 	}
 	const hostPlatform = platform as NodeJS.Platform;
-	const directory = values.directory ?? join(resolvePancodeDirs().state, "gui/background");
+	const directory = values.directory ?? (await defaultBackgroundDir());
 	if (!isAbsolute(directory) || resolve(directory) !== directory)
 		throw new Error("--directory must be an absolute normalized path.");
 	if (command === "status") {
