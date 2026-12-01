@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
-import { decodePrintableKey, isKeyRelease, isKeyRepeat, matchesKey } from "../engine/tui.js";
+import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { SCROLL_PAGE } from "./overlay-frame.js";
 import {
@@ -179,7 +179,11 @@ function isScrollKey(data: string): boolean {
 }
 
 /** Pure permission overlay key router: returns true when the input was consumed. */
-function routePermissionOverlayKey(data: string, deps: PermissionOverlayKeyDeps): boolean {
+function routePermissionOverlayKey(
+	data: string,
+	deps: PermissionOverlayKeyDeps,
+	matchesKeyId: (data: string, keyId: KeyId) => boolean,
+): boolean {
 	if (matchesKey(data, "enter") && !isKeyRelease(data)) {
 		// Consumed either way: with a draft the press changes nothing, and the
 		// composer rail says what clears it. Letting it fall through would hand
@@ -190,7 +194,7 @@ function routePermissionOverlayKey(data: string, deps: PermissionOverlayKeyDeps)
 	}
 	// The session option of a sandbox escape (M-7): held like Enter while a draft is in the composer.
 	if (
-		matchesKey(data, PERMISSION_SESSION_SCOPE_KEY) &&
+		matchesKeyId(data, PERMISSION_SESSION_SCOPE_KEY) &&
 		!isKeyRelease(data) &&
 		(deps.canConfirmPermissionForSession?.() ?? false)
 	) {
@@ -210,7 +214,7 @@ function routePermissionOverlayKey(data: string, deps: PermissionOverlayKeyDeps)
 	// means to go back, not to deny; the card is then as it was and a second Esc
 	// denies. A card with nothing local to inspect leaves the key inert.
 	if (
-		matchesKey(data, MUTATION_PREVIEW_KEY) &&
+		matchesKeyId(data, MUTATION_PREVIEW_KEY) &&
 		!isKeyRelease(data) &&
 		(deps.canInspectMutation?.() ?? false) &&
 		deps.toggleMutationInspection
@@ -219,7 +223,7 @@ function routePermissionOverlayKey(data: string, deps: PermissionOverlayKeyDeps)
 		return true;
 	}
 	if (
-		matchesKey(data, PERMISSION_TERMS_KEY) &&
+		matchesKeyId(data, PERMISSION_TERMS_KEY) &&
 		deps.togglePermissionTerms &&
 		!(deps.isInspectingMutation?.() ?? false)
 	) {
@@ -258,7 +262,7 @@ function routePermissionOverlayKey(data: string, deps: PermissionOverlayKeyDeps)
 	// Denying one call does not stop the model asking again, and it re-asked six
 	// times with the command mutated each time. Escape answers this call; Alt+X
 	// answers the turn.
-	if (matchesKey(data, PERMISSION_STOP_KEY) && !isKeyRelease(data)) {
+	if (matchesKeyId(data, PERMISSION_STOP_KEY) && !isKeyRelease(data)) {
 		deps.stopTurnFromPermission();
 		return true;
 	}
@@ -352,6 +356,7 @@ export function routeOverlayKey(
 	overlayState: OverlayState,
 	deps: OverlayKeyDeps,
 	matches: (data: string, id: PancodeKeybinding) => boolean,
+	matchesKeyId: (data: string, keyId: KeyId) => boolean = matchesKey,
 ): boolean {
 	if (overlayState === "closed") return false;
 	if (isKeyRelease(data)) return true;
@@ -380,7 +385,7 @@ export function routeOverlayKey(
 		return true;
 	}
 	if (overlayState === "permission-confirm") {
-		routePermissionOverlayKey(data, deps);
+		routePermissionOverlayKey(data, deps, matchesKeyId);
 		return true;
 	}
 	if (overlayState === "auth") return routeAuthOverlayKey(data, deps);

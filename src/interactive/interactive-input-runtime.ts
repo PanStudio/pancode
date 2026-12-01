@@ -3,7 +3,7 @@
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
-import type { Keybinding, TUI } from "../engine/tui.js";
+import type { Keybinding, KeyId, TUI } from "../engine/tui.js";
 import {
 	ApplicationInputTuiAltScreen,
 	decodePrintableKey,
@@ -77,11 +77,13 @@ export interface InteractiveInputRuntimeDeps {
 	noteDraftCleared?: (undoKey: string) => void;
 	keybindings: {
 		matches(data: string, id: Keybinding): boolean;
+		matchesKey?(data: string, keyId: KeyId): boolean;
 		leaderTargets(): ReadonlyArray<LeaderTarget>;
 		getKeys?(id: Keybinding): ReadonlyArray<string>;
 		getDescription?(id: Keybinding): string;
 		getLabel?(id: Keybinding): string;
 		actionLabel?(id: Keybinding): string;
+		hostHint?(): string | null;
 		onReload?(listener: () => void): () => void;
 	};
 	dispatchAction: (id: PancodeKeybinding, deps: InteractiveInputKeyActionDeps) => boolean;
@@ -640,6 +642,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					cancelAskUser: () => deps.overlay.cancelAskUser(),
 				},
 				(input, id) => deps.keybindings.matches(input, id),
+				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
 			),
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||

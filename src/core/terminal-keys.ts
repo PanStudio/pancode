@@ -120,6 +120,49 @@ function detectTerminalLayer(
 	const termLower = term.toLowerCase();
 	const lcTerminal = envVal(env, "LC_TERMINAL").toLowerCase();
 
+	// Explicit TERM_PROGRAM matches take priority over inherited outer-terminal env vars (e.g. WT_PROFILE_ID).
+	if (termProgramLower === "apple_terminal") {
+		return {
+			layer: { id: "apple-terminal", name: "Terminal.app", signal: "TERM_PROGRAM=Apple_Terminal" },
+			optionTypesText: true,
+			menuLetters: ALL_ALT_LETTERS,
+			supportsCsiU: false,
+			hint: "Settings › Profiles › Keyboard › Use Option as Meta key",
+		};
+	}
+	if (termProgramLower === "iterm.app") {
+		return {
+			layer: { id: "iterm2", name: "iTerm2", signal: "TERM_PROGRAM=iTerm.app" },
+			optionTypesText: true,
+			menuLetters: ALL_ALT_LETTERS,
+			supportsCsiU: true,
+			hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
+		};
+	}
+	if (termProgramLower === "ghostty") {
+		return {
+			layer: { id: "ghostty", name: "Ghostty", signal: "TERM_PROGRAM=ghostty" },
+			optionTypesText: isMac,
+			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
+			supportsCsiU: true,
+			...(isMac ? { hint: "macos-option-as-alt = true" } : {}),
+		};
+	}
+	if (termProgramLower === "wezterm") {
+		return {
+			layer: { id: "wezterm", name: "WezTerm", signal: "TERM_PROGRAM=WezTerm" },
+			supportsCsiU: true,
+		};
+	}
+	if (termProgramLower === "warpterminal") {
+		return {
+			layer: { id: "warp", name: "Warp", signal: "TERM_PROGRAM=WarpTerminal" },
+			optionTypesText: isMac,
+			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
+			supportsCsiU: true,
+			...(isMac ? { hint: "Settings › Features › Keys › Left Option key is Meta" } : {}),
+		};
+	}
 	if (hasEnv(env, "WT_SESSION") || hasEnv(env, "WT_PROFILE_ID")) {
 		return {
 			layer: {
@@ -130,35 +173,18 @@ function detectTerminalLayer(
 			supportsCsiU: false,
 		};
 	}
-	if (termProgramLower === "apple_terminal") {
+	if (lcTerminal === "iterm2") {
 		return {
-			layer: { id: "apple-terminal", name: "Terminal.app", signal: "TERM_PROGRAM=Apple_Terminal" },
-			optionTypesText: true,
-			menuLetters: ALL_ALT_LETTERS,
-			supportsCsiU: false,
-			hint: "Settings › Profiles › Keyboard › Use Option as Meta key",
-		};
-	}
-	if (termProgramLower === "iterm.app" || lcTerminal === "iterm2") {
-		return {
-			layer: {
-				id: "iterm2",
-				name: "iTerm2",
-				signal: termProgramLower === "iterm.app" ? "TERM_PROGRAM=iTerm.app" : "LC_TERMINAL=iTerm2",
-			},
+			layer: { id: "iterm2", name: "iTerm2", signal: "LC_TERMINAL=iTerm2" },
 			optionTypesText: true,
 			menuLetters: ALL_ALT_LETTERS,
 			supportsCsiU: true,
 			hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
 		};
 	}
-	if (termProgramLower === "ghostty" || hasEnv(env, "GHOSTTY_RESOURCES_DIR")) {
+	if (hasEnv(env, "GHOSTTY_RESOURCES_DIR")) {
 		return {
-			layer: {
-				id: "ghostty",
-				name: "Ghostty",
-				signal: termProgramLower === "ghostty" ? "TERM_PROGRAM=ghostty" : "GHOSTTY_RESOURCES_DIR",
-			},
+			layer: { id: "ghostty", name: "Ghostty", signal: "GHOSTTY_RESOURCES_DIR" },
 			optionTypesText: isMac,
 			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
 			supportsCsiU: true,
@@ -178,12 +204,6 @@ function detectTerminalLayer(
 			...(isMac ? { hint: "macos_option_as_alt yes in kitty.conf" } : {}),
 		};
 	}
-	if (termProgramLower === "wezterm") {
-		return {
-			layer: { id: "wezterm", name: "WezTerm", signal: "TERM_PROGRAM=WezTerm" },
-			supportsCsiU: true,
-		};
-	}
 	if (hasEnv(env, "ALACRITTY_WINDOW_ID") || termLower === "alacritty" || termLower.startsWith("alacritty-")) {
 		return {
 			layer: {
@@ -195,15 +215,6 @@ function detectTerminalLayer(
 			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
 			supportsCsiU: true,
 			...(isMac ? { hint: '[window] option_as_alt = "Both"' } : {}),
-		};
-	}
-	if (termProgramLower === "warpterminal") {
-		return {
-			layer: { id: "warp", name: "Warp", signal: "TERM_PROGRAM=WarpTerminal" },
-			optionTypesText: isMac,
-			...(isMac ? { menuLetters: ALL_ALT_LETTERS } : {}),
-			supportsCsiU: true,
-			...(isMac ? { hint: "Settings › Features › Keys › Left Option key is Meta" } : {}),
 		};
 	}
 	if (hasEnv(env, "KONSOLE_VERSION")) {
