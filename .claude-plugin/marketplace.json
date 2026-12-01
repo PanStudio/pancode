@@ -159,8 +159,8 @@
 		{
 			"name": "literature",
 			"source": "./hub/packs/plugins/literature",
-			"description": "Literature pack: plans traceable literature reviews, verifies citations and resolves DOIs and arXiv IDs through the PanCite MCP server from the pancite pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited evidence-table grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup.",
-			"version": "0.3.3",
+			"description": "Literature pack: verifies citations and resolves DOIs and arXiv IDs through the PanCite MCP server from the pancite pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup.",
+			"version": "0.3.2",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {
 				"name": "PanCode"

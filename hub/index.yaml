@@ -610,17 +610,16 @@ entries:
   - kind: plugin
     publisher: pancode
     name: literature
-    description: "Literature pack: plans traceable literature reviews, verifies
-      citations and resolves DOIs and arXiv IDs through the PanCite MCP server
-      from the pancite pack (key-free Crossref, DataCite, Europe PMC and arXiv),
-      with an offline extractor for BibTeX and Markdown and a web_fetch
-      fallback. Adds a hypothesis workflow: cited evidence-table grounding,
-      independent council proposals, a testability ranking and the smallest
-      experiment per hypothesis, ending at the operator's own choice. Extends
-      arxiv-literature. Needs network for every lookup."
-    version: 0.3.3
+    description: "Literature pack: verifies citations and resolves DOIs and arXiv
+      IDs through the PanCite MCP server from the pancite pack (key-free
+      Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for
+      BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow:
+      cited grounding, independent council proposals, a testability ranking and
+      the smallest experiment per hypothesis, ending at the operator's own
+      choice. Extends arxiv-literature. Needs network for every lookup."
+    version: 0.3.2
     sourceUrl: packs/plugins/literature
-    sha256: 02b04402e2477f42e4033c50c95bc6c488c5c6ad3a8e1bc3bef050327d76a1f2
+    sha256: 68aafebd166a440d226cd3a92b3861c8c283b6b3a1bbc95bf909d0e7eaa9510f
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -631,19 +630,13 @@ entries:
         description: "Checks every citation in a bibliography or draft against scholarly
           records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies
           each through the PanCite server (Crossref, DataCite, Europe PMC,
-          arXiv), and reports VERIFIED (identifier vs metadata…"
+          arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND…"
       - kind: skill
         name: hypothesis-workflow
         description: Turns a research question into ranked, testable hypotheses with
           cited grounding and the smallest experiment for each, then stops for
           the operator's choice. Intake through ask_user, literature through the
           researcher agent and citation-check, independent…
-      - kind: skill
-        name: literature-review
-        description: "Plans and runs a traceable literature search with PanCite: states
-          scope and inclusion criteria first, queries subject-appropriate
-          sources across several formulations with per-provider pagination,
-          resolves identifiers and citation graphs while separating…"
   - kind: extension
     publisher: pancode
     name: local-status
