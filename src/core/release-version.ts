@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { PACKAGE_NAME } from "../../core/package-root.js";
+import { PACKAGE_NAME } from "./package-root.js";
 
 /** Strict SemVer at the registry boundary; metadata never becomes a shell argument. */
 export function parseReleaseVersion(value: unknown): { core: number[]; pre: string[] } | null {

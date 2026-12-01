@@ -12,6 +12,7 @@ import { isDevVersion } from "./build-info.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "./defaults.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { readPancodeVersion } from "./package-root.js";
+import { compareReleaseVersions } from "./release-version.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import {
@@ -188,7 +189,8 @@ export function initializePancodeHome(): InitReport {
 			// A downward version move drops upgradedFrom/upgradedAt so notice, doctor and rollback never
 			// mistake a newer version for an upgrade source; a node or platform change alone keeps the earlier transition.
 			const movedDown =
-				installMetadata.version !== currentVersion && isDownwardVersionChange(installMetadata.version, currentVersion);
+				installMetadata.version !== currentVersion &&
+				compareReleaseVersions(currentVersion, installMetadata.version) === -1;
 			const upgradedFrom = movedDown
 				? undefined
 				: installMetadata.version !== currentVersion
@@ -219,32 +221,6 @@ export function initializePancodeHome(): InitReport {
 		createdPaths: created,
 		touchedSettings: touched,
 	};
-}
-
-/** True when SemVer `to` is strictly older than `from` (including a pre-release of the same release). */
-function isDownwardVersionChange(from: string, to: string): boolean {
-	const parse = (v: string) => {
-		const m = /^(\d+)\.(\d+)\.(\d+)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z.-]+)?$/.exec(v.trim());
-		return m ? { core: [Number(m[1]), Number(m[2]), Number(m[3])] as const, pre: m[4]?.split(".") ?? [] } : null;
-	};
-	const a = parse(to);
-	const b = parse(from);
-	if (!a || !b) return false;
-	for (let i = 0; i < 3; i++) {
-		if (a.core[i] !== b.core[i]) return (a.core[i] ?? 0) < (b.core[i] ?? 0);
-	}
-	if (!a.pre.length || !b.pre.length) return a.pre.length > 0 && b.pre.length === 0;
-	for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
-		const l = a.pre[i];
-		const r = b.pre[i];
-		if (l === r) continue;
-		if (l === undefined || r === undefined) return l === undefined;
-		const ln = /^\d+$/.test(l);
-		const rn = /^\d+$/.test(r);
-		if (ln && rn) return l.length === r.length ? l < r : l.length < r.length;
-		return ln !== rn ? ln : l < r;
-	}
-	return false;
 }
 
 function readInstallMetadata(path: string): InstallMetadata | null {
