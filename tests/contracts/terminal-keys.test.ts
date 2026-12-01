@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import {
+	detectTerminalKeyHost,
+	mapGreekKeyLetter,
+	rewriteTerminalKeyInput,
+	type TerminalKeyLayerId,
+	type TerminalLeaderKey,
+} from "../../src/core/terminal-keys.js";
+
+const ALL_LETTERS = "abcdefghijklmnopqrstuvwxyz".split("");
+
+interface HostCase {
+	readonly label: string;
+	readonly env: Readonly<Record<string, string | undefined>>;
+	readonly platform: NodeJS.Platform;
+	readonly layers: ReadonlyArray<TerminalKeyLayerId>;
+	readonly name: string;
+	readonly optionTypesText: boolean;
+	readonly leaderKeys: ReadonlyArray<TerminalLeaderKey>;
+	readonly menuLetters: ReadonlyArray<string>;
+	readonly supportsCsiU: boolean;
+	readonly hint: string | null;
+}
+
+const HOST_CASES: ReadonlyArray<HostCase> = [
+	{
+		label: "VS Code on Linux",
+		env: { TERM_PROGRAM: "vscode" },
+		platform: "linux",
+		layers: ["vscode"],
+		name: "VS Code",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+\\", "ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: "Ctrl+\\ opens the menu",
+	},
+	{
+		label: "VS Code on macOS",
+		env: { TERM_PROGRAM: "vscode" },
+		platform: "darwin",
+		layers: ["vscode"],
+		name: "VS Code",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+\\", "ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: false,
+		hint: '"terminal.integrated.macOptionIsMeta": true',
+	},
+	{
+		label: "JetBrains on Linux",
+		env: { TERMINAL_EMULATOR: "JetBrains-JediTerm" },
+		platform: "linux",
+		layers: ["jetbrains"],
+		name: "JetBrains",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ["e", "g", "u", "w"],
+		supportsCsiU: false,
+		hint: "Settings › Tools › Terminal › Override IDE shortcuts",
+	},
+	{
+		label: "JetBrains on macOS",
+		env: { TERMINAL_EMULATOR: "JetBrains-JediTerm" },
+		platform: "darwin",
+		layers: ["jetbrains"],
+		name: "JetBrains",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: false,
+		hint: "Settings › Tools › Terminal › Use Option as Meta key",
+	},
+	{
+		label: "Zed on Linux",
+		env: { ZED_TERM: "true" },
+		platform: "linux",
+		layers: ["zed"],
+		name: "Zed",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: true,
+		hint: null,
+	},
+	{
+		label: "Zed on macOS",
+		env: { ZED_TERM: "true" },
+		platform: "darwin",
+		layers: ["zed"],
+		name: "Zed",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: '"terminal": { "option_as_meta": true }',
+	},
+	{
+		label: "Windows Terminal",
+		env: { WT_SESSION: "abc-123" },
+		platform: "win32",
+		layers: ["windows-terminal"],
+		name: "Windows Terminal",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+	{
+		label: "conhost / PowerShell",
+		env: {},
+		platform: "win32",
+		layers: ["conhost"],
+		name: "conhost / PowerShell",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+	{
+		label: "Terminal.app (macOS signal even on linux)",
+		env: { TERM_PROGRAM: "Apple_Terminal" },
+		platform: "linux",
+		layers: ["apple-terminal"],
+		name: "Terminal.app",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: false,
+		hint: "Settings › Profiles › Keyboard › Use Option as Meta key",
+	},
+	{
+		label: "iTerm2 via TERM_PROGRAM",
+		env: { TERM_PROGRAM: "iTerm.app" },
+		platform: "linux",
+		layers: ["iterm2"],
+		name: "iTerm2",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
+	},
+	{
+		label: "iTerm2 forwarded over SSH via LC_TERMINAL",
+		env: { LC_TERMINAL: "iTerm2" },
+		platform: "linux",
+		layers: ["iterm2"],
+		name: "iTerm2",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
+	},
+	{
+		label: "Ghostty on Linux",
+		env: { TERM_PROGRAM: "ghostty" },
+		platform: "linux",
+		layers: ["ghostty"],
+		name: "Ghostty",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: true,
+		hint: null,
+	},
+	{
+		label: "Ghostty on macOS",
+		env: { TERM_PROGRAM: "ghostty" },
+		platform: "darwin",
+		layers: ["ghostty"],
+		name: "Ghostty",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: "macos-option-as-alt = true",
+	},
+	{
+		label: "kitty on Linux",
+		env: { KITTY_WINDOW_ID: "1" },
+		platform: "linux",
+		layers: ["kitty"],
+		name: "kitty",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: true,
+		hint: null,
+	},
+	{
+		label: "kitty on macOS",
+		env: { TERM: "xterm-kitty" },
+		platform: "darwin",
+		layers: ["kitty"],
+		name: "kitty",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: "macos_option_as_alt yes in kitty.conf",
+	},
+	{
+		label: "WezTerm on macOS (left Option is Alt by default)",
+		env: { TERM_PROGRAM: "WezTerm" },
+		platform: "darwin",
+		layers: ["wezterm"],
+		name: "WezTerm",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: true,
+		hint: null,
+	},
+	{
+		label: "Alacritty on macOS",
+		env: { ALACRITTY_WINDOW_ID: "42" },
+		platform: "darwin",
+		layers: ["alacritty"],
+		name: "Alacritty",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: '[window] option_as_alt = "Both"',
+	},
+	{
+		label: "GNOME Terminal",
+		env: { GNOME_TERMINAL_SCREEN: "/org/gnome/Terminal/screen/1", VTE_VERSION: "7600" },
+		platform: "linux",
+		layers: ["gnome-terminal"],
+		name: "GNOME Terminal",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: "Preferences › General: turn off Enable mnemonics and the menu accelerator key",
+	},
+	{
+		label: "Generic VTE",
+		env: { VTE_VERSION: "7600" },
+		platform: "linux",
+		layers: ["vte"],
+		name: "VTE",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+	{
+		label: "Konsole",
+		env: { KONSOLE_VERSION: "240800" },
+		platform: "linux",
+		layers: ["konsole"],
+		name: "Konsole",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ["e", "s"],
+		supportsCsiU: false,
+		hint: "hide the menu bar (Ctrl+Shift+M)",
+	},
+	{
+		label: "Warp on macOS",
+		env: { TERM_PROGRAM: "WarpTerminal" },
+		platform: "darwin",
+		layers: ["warp"],
+		name: "Warp",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: true,
+		hint: "Settings › Features › Keys › Left Option key is Meta",
+	},
+	{
+		label: "tmux",
+		env: { TMUX: "/tmp/tmux-1000/default,123,0" },
+		platform: "linux",
+		layers: ["tmux"],
+		name: "tmux",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: "set -s extended-keys on",
+	},
+	{
+		label: "screen",
+		env: { STY: "1234.pts-0.host" },
+		platform: "linux",
+		layers: ["screen"],
+		name: "screen",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+	{
+		label: "zellij (ZELLIJ=0)",
+		env: { ZELLIJ: "0" },
+		platform: "linux",
+		layers: ["zellij"],
+		name: "zellij",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+\\", "ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: "Ctrl+\\ opens the menu, or choose zellij's Unlock-First preset",
+	},
+	{
+		label: "Windows Terminal › herdr",
+		env: { WT_SESSION: "abc-123", HERDR_ENV: "1" },
+		platform: "win32",
+		layers: ["windows-terminal", "herdr"],
+		name: "Windows Terminal › herdr",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+	{
+		label: "nested tmux inside VS Code on Linux",
+		env: { TERM_PROGRAM: "vscode", TMUX: "/tmp/tmux-1000/default,42,0" },
+		platform: "linux",
+		layers: ["vscode", "tmux"],
+		name: "VS Code › tmux",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+\\", "ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: "Ctrl+\\ opens the menu; set -s extended-keys on",
+	},
+	{
+		label: "nested tmux inside kitty on macOS disables CSI-u and joins hints",
+		env: { KITTY_WINDOW_ID: "7", TMUX: "/tmp/tmux-501/default,42,0" },
+		platform: "darwin",
+		layers: ["kitty", "tmux"],
+		name: "kitty › tmux",
+		optionTypesText: true,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: ALL_LETTERS,
+		supportsCsiU: false,
+		hint: "macos_option_as_alt yes in kitty.conf; set -s extended-keys on",
+	},
+	{
+		label: "nested zellij inside Konsole merges leader and menuLetters",
+		env: { KONSOLE_VERSION: "240800", ZELLIJ: "0" },
+		platform: "linux",
+		layers: ["konsole", "zellij"],
+		name: "Konsole › zellij",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+\\", "ctrl+g"],
+		menuLetters: ["e", "s"],
+		supportsCsiU: false,
+		hint: "hide the menu bar (Ctrl+Shift+M); Ctrl+\\ opens the menu, or choose zellij's Unlock-First preset",
+	},
+	{
+		label: "unknown terminal",
+		env: {},
+		platform: "linux",
+		layers: [],
+		name: "terminal",
+		optionTypesText: false,
+		leaderKeys: ["ctrl+g"],
+		menuLetters: [],
+		supportsCsiU: false,
+		hint: null,
+	},
+];
+
+test("detectTerminalKeyHost classifies terminals, multiplexers and macOS signals", () => {
+	for (const row of HOST_CASES) {
+		const host = detectTerminalKeyHost(row.env, row.platform);
+		deepStrictEqual(
+			host.layers.map((layer) => layer.id),
+			row.layers,
+			`${row.label}: layers`,
+		);
+		strictEqual(host.name, row.name, `${row.label}: name`);
+		strictEqual(host.optionTypesText, row.optionTypesText, `${row.label}: optionTypesText`);
+		deepStrictEqual(host.leaderKeys, row.leaderKeys, `${row.label}: leaderKeys`);
+		deepStrictEqual([...host.menuLetters].sort(), row.menuLetters, `${row.label}: menuLetters`);
+		strictEqual(host.supportsCsiU, row.supportsCsiU, `${row.label}: supportsCsiU`);
+		strictEqual(host.hint, row.hint, `${row.label}: hint`);
+	}
+});
+
+const ALIAS_CASES: ReadonlyArray<
+	readonly [label: string, input: string, optionAliases: boolean, expected: string | null]
+> = [
+	// Legacy ESC + Greek
+	["legacy Alt+μ -> Alt+m", "\x1bμ", false, "\x1bm"],
+	["legacy Alt+Μ (uppercase) -> Alt+m", "\x1bΜ", false, "\x1bm"],
+	["legacy Alt+ς -> Alt+w", "\x1bς", false, "\x1bw"],
+	["legacy Alt+; -> Alt+q", "\x1b;", false, "\x1bq"],
+	["legacy Alt+χ -> Alt+x", "\x1bχ", false, "\x1bx"],
+	// modifyOtherKeys CSI 27;<mod>;<cp>~
+	["modifyOtherKeys Alt+μ", "\x1b[27;3;956~", false, "\x1b[27;3;109~"],
+	["modifyOtherKeys Ctrl+χ", "\x1b[27;5;967~", false, "\x1b[27;5;120~"],
+	["modifyOtherKeys Alt+;", "\x1b[27;3;59~", false, "\x1b[27;3;113~"],
+	["modifyOtherKeys unmodified ; stays null", "\x1b[27;1;59~", false, null],
+	["modifyOtherKeys Latin Alt+m stays null", "\x1b[27;3;109~", false, null],
+	// Kitty CSI <cp>;<mod>u (without base-layout key)
+	["kitty Alt+μ", "\x1b[956;3u", false, "\x1b[109;3u"],
+	["kitty Ctrl+χ", "\x1b[967;5u", false, "\x1b[120;5u"],
+	["kitty Ctrl+χ with event type", "\x1b[967;5:1u", false, "\x1b[120;5:1u"],
+	["kitty Alt+μ with shifted key but no base-layout key", "\x1b[956:924;3u", false, "\x1b[109;3u"],
+	["kitty Alt+;", "\x1b[59;3u", false, "\x1b[113;3u"],
+	["kitty with base-layout key passes through", "\x1b[956::109;3u", false, null],
+	["kitty with shifted and base-layout key passes through", "\x1b[956:924:109;3u", false, null],
+	["kitty unmodified Greek stays null", "\x1b[956;1u", false, null],
+	["kitty unmodified ; stays null", "\x1b[59;1u", false, null],
+	// macOS Option characters (enabled)
+	["Option µ -> ESC+m", "\u00b5", true, "\x1bm"],
+	["Option ø -> ESC+o", "\u00f8", true, "\x1bo"],
+	["Option ¬ -> ESC+l", "\u00ac", true, "\x1bl"],
+	["Option ∑ -> ESC+w", "\u2211", true, "\x1bw"],
+	["Option ˚ -> ESC+k", "\u02da", true, "\x1bk"],
+	["Option ß -> ESC+s", "\u00df", true, "\x1bs"],
+	["Option œ -> ESC+q", "\u0153", true, "\x1bq"],
+	["Option © -> ESC+g", "\u00a9", true, "\x1bg"],
+	["Option † -> ESC+t (permission terms)", "\u2020", true, "\x1bt"],
+	["Option ≈ -> ESC+x (permission stop)", "\u2248", true, "\x1bx"],
+	["Option √ -> ESC+v (mutation preview)", "\u221a", true, "\x1bv"],
+	["Option ∂ not mapped", "\u2202", true, null],
+	["Option ¥ not mapped", "\u00a5", true, null],
+	// macOS Option characters (disabled)
+	["Option µ disabled -> null", "\u00b5", false, null],
+	["Option √ disabled -> null", "\u221a", false, null],
+	// Plain ASCII & bare Greek passthrough
+	["plain ASCII letter -> null", "m", true, null],
+	["plain ASCII semicolon -> null", ";", true, null],
+	["plain ASCII Ctrl+G -> null", "\x07", true, null],
+	["plain legacy Alt+m -> null", "\x1bm", true, null],
+	["bare Greek μ (not Option µ) -> null", "μ", true, null],
+];
+
+test("rewriteTerminalKeyInput rewrites Greek sequences and optional macOS Option chars", () => {
+	for (const [label, input, optionAliases, expected] of ALIAS_CASES) {
+		strictEqual(rewriteTerminalKeyInput(input, { optionAliases }), expected, label);
+	}
+});
+
+test("mapGreekKeyLetter maps Greek layout letters and semicolon for leader lookup", () => {
+	const pairs: ReadonlyArray<readonly [string, string | null]> = [
+		[";", "q"],
+		["ς", "w"],
+		["ε", "e"],
+		["μ", "m"],
+		["Μ", "m"],
+		["χ", "x"],
+		["ω", "v"],
+		["m", null],
+		["ab", null],
+	];
+	for (const [input, expected] of pairs) {
+		strictEqual(mapGreekKeyLetter(input), expected, `mapGreekKeyLetter(${JSON.stringify(input)})`);
+	}
+});
