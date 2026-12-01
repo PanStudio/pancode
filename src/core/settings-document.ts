@@ -53,24 +53,28 @@ export function readSettingsDocument(path: string): SettingsDocumentRead {
 	return { kind: "parsed", document, text };
 }
 
+export interface YamlPathTarget {
+	node: unknown;
+	pair?: { parent: YAMLMap<unknown, unknown>; index: number; pair: Pair<unknown, unknown> };
+}
+
 /**
- * Walk a validator path (`fleet.default.node`, `connections[0].foo`, `models.llama-3.1-8b.bad`) to the YAML map pair
- * that defines its leaf key. Keys may contain dots, so every prefix matching an actual map key is tried.
+ * Walk a validator path (`fleet.default.node`, `connections[0].foo`, `turnControl.hooks[0]`,
+ * `models.llama-3.1-8b.bad`) in a parsed YAML Document, returning the target value node plus,
+ * for a map leaf, its owning map, index and Pair. Keys may contain dots, so every prefix
+ * matching an actual map key is tried.
  */
-export function findYamlPair(
-	node: unknown,
-	path: string,
-): { parent: YAMLMap<unknown, unknown>; index: number; pair: Pair<unknown, unknown> } | null {
-	if (path === "") return null;
+export function findYamlTarget(node: unknown, path: string): YamlPathTarget | null {
+	if (path === "") return { node };
 	if (isMap(node)) {
 		for (let index = 0; index < node.items.length; index += 1) {
 			const pair = node.items[index];
 			if (!pair) continue;
 			const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
-			if (path === key) return { parent: node, index, pair };
+			if (path === key) return { node: pair.value, pair: { parent: node, index, pair } };
 			for (const separator of [".", "["]) {
 				if (!path.startsWith(`${key}${separator}`)) continue;
-				const found = findYamlPair(pair.value, path.slice(separator === "." ? key.length + 1 : key.length));
+				const found = findYamlTarget(pair.value, path.slice(separator === "." ? key.length + 1 : key.length));
 				if (found !== null) return found;
 			}
 		}
@@ -78,42 +82,19 @@ export function findYamlPair(
 	}
 	if (isSeq(node)) {
 		const match = /^\[(\d+)\](?:\.(.*))?$/u.exec(path);
-		if (match === null || !match[2]) return null;
-		return findYamlPair(node.items[Number(match[1])], match[2]);
+		if (match === null) return null;
+		return findYamlTarget(node.items[Number(match[1])], match[2] ?? "");
 	}
 	return null;
 }
 
 function findYamlOffset(node: unknown, path: string): number | null {
-	const pairHit = findYamlPair(node, path);
-	if (pairHit !== null) {
-		if (isNode(pairHit.pair.key) && Array.isArray(pairHit.pair.key.range)) return pairHit.pair.key.range[0];
-		if (isNode(pairHit.pair.value) && Array.isArray(pairHit.pair.value.range)) return pairHit.pair.value.range[0];
-		return null;
+	const target = findYamlTarget(node, path);
+	if (target === null) return null;
+	if (target.pair && isNode(target.pair.pair.key) && Array.isArray(target.pair.pair.key.range)) {
+		return target.pair.pair.key.range[0];
 	}
-	// Fallback for sequence-item paths such as `turnControl.hooks[0]`.
-	const walk = (current: unknown, rest: string): number | null => {
-		if (rest === "") return isNode(current) && Array.isArray(current.range) ? current.range[0] : null;
-		if (isMap(current)) {
-			for (const pair of current.items) {
-				const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
-				if (rest === key) return walk(pair.value, "");
-				for (const separator of [".", "["]) {
-					if (!rest.startsWith(`${key}${separator}`)) continue;
-					const hit = walk(pair.value, rest.slice(separator === "." ? key.length + 1 : key.length));
-					if (hit !== null) return hit;
-				}
-			}
-			return null;
-		}
-		if (isSeq(current)) {
-			const match = /^\[(\d+)\](?:\.(.*))?$/u.exec(rest);
-			if (match === null) return null;
-			return walk(current.items[Number(match[1])], match[2] ?? "");
-		}
-		return null;
-	};
-	return walk(node, path);
+	return isNode(target.node) && Array.isArray(target.node.range) ? target.node.range[0] : null;
 }
 
 /**

@@ -7,11 +7,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import type { Pair, Scalar } from "yaml";
-import { isMap, isNode, isScalar, isSeq, parseDocument, parse as parseYaml, visit } from "yaml";
+import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
 import { settingsPath, settingsReadPath, validateSettingsFile, withSettingsLock } from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
-import { findYamlPair } from "./settings-document.js";
+import { findYamlTarget } from "./settings-document.js";
 import type { SettingsScalarRepair } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { detectIndentSeq } from "./yaml-preserve.js";
@@ -25,39 +25,11 @@ export interface SettingsRepairResult {
 export interface UnknownSettingsKeyEntry {
 	path: string;
 	line?: number;
-	preview?: string;
 }
 
 export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
 	skipped: string[];
-}
-
-/**
- * Walk a validator path (`fleet.profiles.fast.thinkingLevel`, `connections[0].x`) down
- * the parsed document. Keys may themselves contain dots, so every key that
- * prefixes the rest of the path is tried before giving up.
- */
-function findNode(node: unknown, path: string): unknown {
-	if (path === "") return node;
-	if (isMap(node)) {
-		for (const pair of node.items) {
-			const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
-			if (path === key) return findNode(pair.value, "");
-			for (const separator of [".", "["]) {
-				if (!path.startsWith(`${key}${separator}`)) continue;
-				const found = findNode(pair.value, path.slice(separator === "." ? key.length + 1 : key.length));
-				if (found !== null) return found;
-			}
-		}
-		return null;
-	}
-	if (isSeq(node)) {
-		const match = /^\[(\d+)\](?:\.(.*))?$/u.exec(path);
-		if (match === null) return null;
-		return findNode(node.items[Number(match[1])], match[2] ?? "");
-	}
-	return null;
 }
 
 function editableScalar(
@@ -91,7 +63,7 @@ export function repairSettingsCoercions(additional: SettingsScalarRepair[] = [])
 		const edits: Array<{ start: number; end: number; repair: SettingsScalarRepair }> = [];
 		const skipped: string[] = [];
 		for (const repair of repairs) {
-			const node = findNode(document.contents, repair.path);
+			const node = findYamlTarget(document.contents, repair.path)?.node ?? null;
 			if (!editableScalar(node, repair.from)) {
 				skipped.push(repair.path);
 				continue;
@@ -141,41 +113,19 @@ function pairHasAnchor(pair: Pair<unknown, unknown>): boolean {
 	return anchored;
 }
 
-function previewYamlValue(value: unknown): string | undefined {
-	if (!isNode(value)) return undefined;
-	try {
-		const text = JSON.stringify(value.toJSON());
-		if (text === undefined) return undefined;
-		return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Read-only list of unknown keys currently in user `settings.yaml`, with line numbers and value previews. */
+/** Read-only list of unknown keys currently in user `settings.yaml`, with 1-based line numbers. */
 export function listUnknownSettingsKeys(): { file: string; keys: UnknownSettingsKeyEntry[] } {
 	const file = settingsReadPath();
 	if (!existsSync(file)) return { file, keys: [] };
 	const validation = validateSettingsFile();
 	const unknowns = validation.issues.filter((issue) => issue.unknownKey === true);
 	if (unknowns.length === 0) return { file, keys: [] };
-	let contents: unknown = null;
-	try {
-		contents = parseDocument(readFileSync(file, "utf8")).contents;
-	} catch {
-		// Unparseable text yields no previews; line numbers from validation still apply.
-	}
 	return {
 		file,
-		keys: unknowns.map((issue) => {
-			const hit = contents !== null ? findYamlPair(contents, issue.path) : null;
-			const preview = hit ? previewYamlValue(hit.pair.value) : undefined;
-			return {
-				path: issue.path,
-				...(issue.line !== undefined ? { line: issue.line } : {}),
-				...(preview !== undefined ? { preview } : {}),
-			};
-		}),
+		keys: unknowns.map((issue) => ({
+			path: issue.path,
+			...(issue.line !== undefined ? { line: issue.line } : {}),
+		})),
 	};
 }
 
@@ -184,6 +134,7 @@ export function listUnknownSettingsKeys(): { file: string; keys: UnknownSettings
  * Re-validates before writing so an edit that breaks an alias or introduces a new schema issue writes nothing.
  */
 export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
+	if (!existsSync(settingsReadPath())) return { removed: [], skipped: [] };
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
@@ -196,7 +147,7 @@ export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
 		const removed: UnknownSettingsKeyEntry[] = [];
 		const skipped: string[] = [];
 		for (const issue of unknowns) {
-			const hit = findYamlPair(document.contents, issue.path);
+			const hit = findYamlTarget(document.contents, issue.path)?.pair ?? null;
 			if (hit === null || pairHasAnchor(hit.pair)) {
 				skipped.push(issue.path);
 				continue;
