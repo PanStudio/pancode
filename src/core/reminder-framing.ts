@@ -113,22 +113,6 @@ function leadingSystemReminderBodies(text: string): string[] {
 	return bodies;
 }
 
-// Unlike LEADING_SYSTEM_REMINDER (which feeds hostFramedTexts for composed prompts), standalone host inserts such as
-// FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line <system-reminder>...</system-reminder>.
-const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
-
-/** True when `text` consists exclusively of host-framed `<system-reminder>` blocks, with no trailing operator text. */
-export function isHostReminderOnlyText(text: string): boolean {
-	let rest = text.trim();
-	if (rest.length === 0) return false;
-	let matched = false;
-	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
-		matched = true;
-		rest = rest.slice(match[0].length);
-	}
-	return matched && rest.length === 0;
-}
-
 /**
  * The well-formed note lines a `details.hostNotes` value holds; anything else
  * there invalidates the whole record.

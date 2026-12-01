@@ -5,7 +5,6 @@ import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
-import { isHostReminderOnlyText } from "../../core/reminder-framing.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheReadField } from "../../core/token-split.js";
@@ -491,6 +490,21 @@ function ranRealTool(message: AgentMessage): boolean {
 		result.toolName !== ToolNames.AskUser &&
 		result.toolName !== ToolNames.Finish
 	);
+}
+
+// Standalone host inserts such as FINISH_DECLARATION_REMINDER and no-answer reprompts also use single-line
+// <system-reminder>...</system-reminder>, so this stays separate from the strict composed-prompt parser in reminder-framing.ts.
+const HOST_REMINDER_ONLY_BLOCK = /^<system-reminder>\n?[\s\S]*?\n?<\/system-reminder>(?:\n\n|$)/u;
+
+function isHostReminderOnlyText(text: string): boolean {
+	let rest = text.trim();
+	if (rest.length === 0) return false;
+	let matched = false;
+	for (let match = HOST_REMINDER_ONLY_BLOCK.exec(rest); match; match = HOST_REMINDER_ONLY_BLOCK.exec(rest)) {
+		matched = true;
+		rest = rest.slice(match[0].length);
+	}
+	return matched && rest.length === 0;
 }
 
 /** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
