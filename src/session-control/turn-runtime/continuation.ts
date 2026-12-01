@@ -136,12 +136,10 @@ export function createContinuation(scope: AgentBuildScope) {
 		// A call the model only wrote out never ran, and an empty reply answered nothing. One more round through normal
 		// admission lets it make the call or answer, and PanCode never parses or runs the markup itself. A guard's lock
 		// already told it tools are off, and an interview the operator dismissed is theirs to follow up.
+		const priorMessages = scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message);
 		const reprompt =
-			state.turnCompletion === null &&
-			!state.turnReplied &&
-			turn.message.stopReason === "stop" &&
-			!endedOnCancelledInterview(scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message))
-				? noAnswerReprompt(classifyTurnEnding([turn.message]), state.turnCallsDone)
+			state.turnCompletion === null && turn.message.stopReason === "stop" && !endedOnCancelledInterview(priorMessages)
+				? noAnswerReprompt(classifyTurnEnding([...priorMessages, turn.message]), state.turnCallsDone)
 				: null;
 		const repromptBudget: ToolMarkupRepromptBudget | null =
 			reprompt !== null &&
