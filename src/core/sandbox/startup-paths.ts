@@ -282,33 +282,37 @@ export function holdStartupMountPoints(
 	return () => {
 		if (released) return;
 		released = true;
-		withStateFileLockSync(recordPath, () => {
-			const holders = readStartupMountHolders(recordPath);
-			for (const point of heldPoints) {
-				const list = holders[point];
-				if (!list) continue;
-				const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
-				if (idx !== -1) list.splice(idx, 1);
-			}
-			const next: StartupMountHolders = {};
-			const toRemove = new Set<string>();
-			for (const [point, list] of Object.entries(holders)) {
-				const live = list.filter(isHolderLive);
-				if (live.length > 0) next[point] = live;
-				else toRemove.add(point);
-			}
-			for (const point of heldPoints) {
-				if (next[point] === undefined) toRemove.add(point);
-			}
-			writeStartupMountHolders(recordPath, next);
-			// Remove inside the lock so no concurrent launch can register a hold and spawn bwrap before rmdir runs.
-			for (const point of toRemove) {
-				try {
-					rmdirSync(point);
-				} catch {
-					// Runs from a child's exit listener; a missing or non-empty directory (operator created files) stays.
+		try {
+			withStateFileLockSync(recordPath, () => {
+				const holders = readStartupMountHolders(recordPath);
+				for (const point of heldPoints) {
+					const list = holders[point];
+					if (!list) continue;
+					const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
+					if (idx !== -1) list.splice(idx, 1);
 				}
-			}
-		});
+				const next: StartupMountHolders = {};
+				const toRemove = new Set<string>();
+				for (const [point, list] of Object.entries(holders)) {
+					const live = list.filter(isHolderLive);
+					if (live.length > 0) next[point] = live;
+					else toRemove.add(point);
+				}
+				for (const point of heldPoints) {
+					if (next[point] === undefined) toRemove.add(point);
+				}
+				writeStartupMountHolders(recordPath, next);
+				// Remove inside the lock so no concurrent launch can register a hold and spawn bwrap before rmdir runs.
+				for (const point of toRemove) {
+					try {
+						rmdirSync(point);
+					} catch {
+						// Runs from a child's exit listener; a missing or non-empty directory (operator created files) stays.
+					}
+				}
+			});
+		} catch {
+			// Release runs from child exit listeners; leave any unremoved mount point for the next sweep instead of throwing.
+		}
 	};
 }
