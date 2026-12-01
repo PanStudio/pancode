@@ -439,13 +439,13 @@ export function formatInactiveRequirementRefusal(
 		if (untrusted.some((entry) => entry.kind !== "extension")) commands.push("pancode config trust plugins");
 		if (untrusted.some((entry) => entry.kind === "extension")) commands.push("pancode config trust extensions");
 		clauses.push(
-			`trust ${untrusted.map(hubEntryRef).join(", ")} with \`${commands.join(" and ")}\` (or \`/trust\` in a session)`,
+			`${untrusted.map(hubEntryRef).join(", ")} ${untrusted.length === 1 ? "is" : "are"} not trusted for this workspace; run \`${commands.join(" and ")}\` (or \`/trust\` in a session)`,
 		);
 	}
 	if (other.length > 0) {
 		clauses.push(`enable or repair ${other.map(hubEntryRef).join(", ")} in ${scope} scope`);
 	}
-	return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; ${clauses.join(", and ")} first`;
+	return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; ${clauses.join("; and ")} first`;
 }
 
 export function planHubInstall(
