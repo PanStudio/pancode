@@ -369,18 +369,12 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 					truncated: bounded !== partialText.trim() || partialBytes > partialStored,
 				};
 			}
-			// Keep every artifact's receipt and body when all fit; when several artifacts exceed maxBytes, list every
-			// receipt first so every artifact's path survives the byte bound, followed by bodies within the remaining room.
+			// List every artifact's receipt first so every path survives the byte bound, followed by bodies and any reply.
 			if (artifacts.length > 0) {
-				const paired = artifacts.map(({ receipt, body }) => `${receipt}\n\n${body}`).join("\n\n");
-				const full = finalText === null ? paired : `${paired}\n\n${finalText}`;
-				if (artifacts.length === 1 || Buffer.byteLength(full, "utf8") <= maxBytes) {
-					return boundedOutput("final", full, maxBytes);
-				}
 				const receipts = artifacts.map(({ receipt }) => receipt).join("\n");
 				const bodies = artifacts.map(({ body }) => body).join("\n\n");
-				const compact = finalText === null ? `${receipts}\n\n${bodies}` : `${receipts}\n\n${bodies}\n\n${finalText}`;
-				return boundedOutput("final", compact, maxBytes);
+				const text = finalText === null ? `${receipts}\n\n${bodies}` : `${receipts}\n\n${bodies}\n\n${finalText}`;
+				return boundedOutput("final", text, maxBytes);
 			}
 			if (finalText !== null) return boundedOutput("final", finalText, maxBytes);
 			if (contextExhausted && narration.length > 0) return boundedOutput("partial", narration, maxBytes);
