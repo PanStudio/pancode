@@ -10,7 +10,8 @@ export function formatSettingsLayerIssue(layered: LayeredSettings, issue: Settin
 	const location = / at line (\d+), column (\d+):?$/.exec(firstLine);
 	const message = location ? firstLine.slice(0, location.index) : firstLine;
 	const key = issue.path === "(root)" || issue.path === file ? "" : `${issue.path}: `;
-	return `${file}${location ? `:${location[1]}:${location[2]}` : ""}: ${key}${message}`;
+	const suffix = location ? `:${location[1]}:${location[2]}` : issue.line !== undefined ? `:${issue.line}` : "";
+	return `${file}${suffix}: ${key}${message}`;
 }
 
 export function formatSettingsLayerWarning(layered: LayeredSettings): string | null {

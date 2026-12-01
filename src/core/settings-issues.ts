@@ -22,6 +22,12 @@ export interface SettingsIssue {
 	path: string;
 	message: string;
 	kind?: SettingsIssueKind;
+	/** Settings file that holds the offending key, when known from a file read. */
+	file?: string;
+	/** 1-based line number of the offending key in `file`, when known. */
+	line?: number;
+	/** True when reported by `Issues.unknownKeys`. */
+	unknownKey?: true;
 }
 
 /**
@@ -50,6 +56,11 @@ function settingsRemedyInline(kind: SettingsIssueKind, path: string): string {
 	return `edit the named keys in ${path}`;
 }
 
+function formatSchemaIssue(issue: SettingsIssue, fallbackFile: string): string {
+	const location = issue.line !== undefined ? `${issue.file ?? fallbackFile}:${issue.line}: ` : "";
+	return `${location}${issue.path}: ${issue.message}`;
+}
+
 export class SettingsValidationError extends Error {
 	readonly issues: ReadonlyArray<SettingsIssue>;
 
@@ -65,13 +76,13 @@ export class SettingsValidationError extends Error {
 		// their message already names what failed.
 		const lines =
 			kind === "schema"
-				? issues.map((issue) => `  ${issue.path}: ${issue.message}`)
+				? issues.map((issue) => `  ${formatSchemaIssue(issue, path)}`)
 				: issues.map((issue) => `  ${issue.message}`);
 		const headline = kind === "schema" ? "settings.yaml failed validation:" : "settings.yaml cannot be loaded:";
 		super(
 			`${headline}\n${lines.join("\n")}\n\n` +
 				`${settingsRemedy(kind, path)}\n` +
-				"Run `pancode doctor --fix` to repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
+				"Run `pancode doctor --fix` to remove unknown keys and repair YAML 1.1 on/off booleans, directories, and credential permissions without discarding your configuration.",
 		);
 		this.name = "SettingsValidationError";
 		this.issues = issues;
@@ -128,7 +139,7 @@ export function formatSettingsIssues(issues: ReadonlyArray<SettingsIssue>): stri
 	// error has no headline of its own. Here the headline says it already.
 	const detail =
 		kind === "schema"
-			? issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")
+			? issues.map((issue) => formatSchemaIssue(issue, path)).join("; ")
 			: issues.map((issue) => issue.message.replace(/^(?:invalid YAML|unreadable): /u, "")).join("; ");
 	const remedy = settingsRemedyInline(kind, path);
 	return foldToOneLine(
@@ -178,7 +189,8 @@ export class Issues {
 	unknownKeys(path: string, raw: Record<string, unknown>, known: ReadonlyArray<SettingsFieldName>): void {
 		const knownSet = new Set<string>(known);
 		for (const key of Object.keys(raw)) {
-			if (!knownSet.has(key)) this.add(path ? `${path}.${key}` : key, "unknown key");
+			if (!knownSet.has(key))
+				this.list.push({ path: path ? `${path}.${key}` : key, message: "unknown key", unknownKey: true });
 		}
 	}
 }

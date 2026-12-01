@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
-import { parse as parseYaml } from "yaml";
+import type { Pair, YAMLMap } from "yaml";
+import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, parse as parseYaml } from "yaml";
+import type { SettingsIssue } from "./settings-issues.js";
 
 /**
  * The parsed YAML of a settings file, parsed once per content.
@@ -13,7 +15,7 @@ import { parse as parseYaml } from "yaml";
  * read, because it also depends on what the process has registered by then.
  */
 export type SettingsDocumentRead =
-	| { kind: "parsed"; document: unknown }
+	| { kind: "parsed"; document: unknown; text: string }
 	| { kind: "unreadable"; error: unknown }
 	| { kind: "invalid"; error: unknown };
 
@@ -36,7 +38,7 @@ export function readSettingsDocument(path: string): SettingsDocumentRead {
 		return { kind: "unreadable", error };
 	}
 	const hit = kept.get(path);
-	if (hit?.text === text) return { kind: "parsed", document: structuredClone(hit.document) };
+	if (hit?.text === text) return { kind: "parsed", document: structuredClone(hit.document), text };
 	let document: unknown;
 	try {
 		// The hub default, stated because a settings file is untrusted input in a project layer.
@@ -48,5 +50,76 @@ export function readSettingsDocument(path: string): SettingsDocumentRead {
 	kept.set(path, { text, document: structuredClone(document) });
 	const oldest = kept.keys().next();
 	if (kept.size > MAX_KEPT && !oldest.done) kept.delete(oldest.value);
-	return { kind: "parsed", document };
+	return { kind: "parsed", document, text };
+}
+
+export interface YamlPathTarget {
+	node: unknown;
+	pair?: { parent: YAMLMap<unknown, unknown>; index: number; pair: Pair<unknown, unknown> };
+}
+
+/**
+ * Walk a validator path (`fleet.default.node`, `connections[0].foo`, `turnControl.hooks[0]`,
+ * `models.llama-3.1-8b.bad`) in a parsed YAML Document, returning the target value node plus,
+ * for a map leaf, its owning map, index and Pair. Keys may contain dots, so every prefix
+ * matching an actual map key is tried.
+ */
+export function findYamlTarget(node: unknown, path: string): YamlPathTarget | null {
+	if (path === "") return { node };
+	if (isMap(node)) {
+		for (let index = 0; index < node.items.length; index += 1) {
+			const pair = node.items[index];
+			if (!pair) continue;
+			const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
+			if (path === key) return { node: pair.value, pair: { parent: node, index, pair } };
+			for (const separator of [".", "["]) {
+				if (!path.startsWith(`${key}${separator}`)) continue;
+				const found = findYamlTarget(pair.value, path.slice(separator === "." ? key.length + 1 : key.length));
+				if (found !== null) return found;
+			}
+		}
+		return null;
+	}
+	if (isSeq(node)) {
+		const match = /^\[(\d+)\](?:\.(.*))?$/u.exec(path);
+		if (match === null) return null;
+		return findYamlTarget(node.items[Number(match[1])], match[2] ?? "");
+	}
+	return null;
+}
+
+function findYamlOffset(node: unknown, path: string): number | null {
+	const target = findYamlTarget(node, path);
+	if (target === null) return null;
+	if (target.pair && isNode(target.pair.pair.key) && Array.isArray(target.pair.pair.key.range)) {
+		return target.pair.pair.key.range[0];
+	}
+	return isNode(target.node) && Array.isArray(target.node.range) ? target.node.range[0] : null;
+}
+
+/**
+ * Attach 1-based line numbers from `text` to schema issues so startup errors name the exact file and line.
+ * Only parses the AST when there are issues to locate, keeping the valid read path untouched.
+ */
+export function attachSettingsIssueLocations<T extends Pick<SettingsIssue, "path" | "kind" | "file" | "line">>(
+	issues: ReadonlyArray<T>,
+	file: string,
+	text: string,
+): T[] {
+	if (issues.length === 0) return [];
+	const lineCounter = new LineCounter();
+	let contents: unknown;
+	try {
+		contents = parseDocument(text, { lineCounter }).contents;
+	} catch {
+		// Unparseable text already produces a syntax issue with its own line and column.
+		return [...issues];
+	}
+	return issues.map((issue) => {
+		if ((issue.kind ?? "schema") !== "schema" || issue.path === "(root)") return issue;
+		const offset = findYamlOffset(contents, issue.path);
+		if (offset === null) return issue;
+		const pos = lineCounter.linePos(offset);
+		return { ...issue, file, line: pos.line };
+	});
 }
