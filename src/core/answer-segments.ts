@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readTrailingWrittenCalls, stripDeadToolCallMarkup } from "./tool-call-markup.js";
+import { proseAnnouncesCall, readTrailingWrittenCalls, stripDeadToolCallMarkup } from "./tool-call-markup.js";
 import { ToolNames } from "./tool-names.js";
 
 /**
@@ -79,14 +79,19 @@ function readAssistantMessage(message: unknown): MessageReading | null {
 	const written = Array.isArray(record.pancodeWrittenCalls) ? (record.pancodeWrittenCalls as unknown[]) : [];
 	const text =
 		written.length === 0 ? raw : (readTrailingWrittenCalls(raw, (tool) => written.includes(tool))?.prose ?? raw);
-	const reply = !failed && !called && text.length > 0 && stripDeadToolCallMarkup(text).trim().length > 0 ? text : null;
+	// Prose that only announces a written-out call is not a reply, matching classifyTurnEnding's tool_call_announced.
+	const announcedCall = written.length > 0 && proseAnnouncesCall(text);
+	const reply =
+		!failed && !called && !announcedCall && text.length > 0 && stripDeadToolCallMarkup(text).trim().length > 0
+			? text
+			: null;
 	return { failed, reply, wrote: raw.length > 0, text };
 }
 
 /**
  * The reply one assistant message adds to the answer, or null when it adds none: a failed message, one that made a
- * tool call other than `finish` (the reply rides beside `finish`), one with no text, or text that is only a
- * written-out call.
+ * tool call other than `finish` (the reply rides beside `finish`), one with no text, text that is only a written-out
+ * call, or prose that only announces its written-out calls.
  */
 export function replySegment(message: unknown): string | null {
 	return readAssistantMessage(message)?.reply ?? null;
