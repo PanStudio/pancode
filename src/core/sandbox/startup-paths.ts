@@ -4,7 +4,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync
 import { homedir } from "node:os";
 import path from "node:path";
 import { makeDirectorySync } from "../make-directory.js";
-import { processAlive, processBirthToken } from "../process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerIsThisProcess, ownerState } from "../process-identity.js";
 import { safeResourceWrite } from "../safe-resource-write.js";
 import { withStateFileLockSync } from "../state-file-lock.js";
 import { pancodeStatePath } from "../xdg.js";
@@ -115,12 +115,7 @@ export interface StartupPathProtection {
 	candidates: string[];
 }
 
-interface StartupMountHolder {
-	pid: number;
-	birth: string | null;
-}
-
-type StartupMountHolders = Record<string, StartupMountHolder[]>;
+type StartupMountHolders = Record<string, OwnerIdentity[]>;
 
 /**
  * Shared holder record for PanCode-created bubblewrap startup-path mount points.
@@ -132,18 +127,28 @@ function startupMountsRecordPath(): string {
 	return path.join(pancodeStatePath(), "sandbox", "startup-mounts.json");
 }
 
-function isStartupMountHolder(value: unknown): value is StartupMountHolder {
-	if (typeof value !== "object" || value === null) return false;
-	if (!("pid" in value) || !("birth" in value)) return false;
-	return typeof value.pid === "number" && (typeof value.birth === "string" || value.birth === null);
+function isNullableString(value: unknown): value is string | null {
+	return typeof value === "string" || value === null;
 }
 
-function isHolderLive(holder: StartupMountHolder): boolean {
-	if (!Number.isInteger(holder.pid) || holder.pid <= 0) return false;
-	if (!processAlive(holder.pid)) return false;
-	if (holder.birth === null) return true;
-	const current = processBirthToken(holder.pid);
-	return current !== null && current === holder.birth;
+function isStartupMountHolder(value: unknown): value is OwnerIdentity {
+	if (typeof value !== "object" || value === null) return false;
+	if (!("host" in value) || !("pid" in value) || !("birthToken" in value) || !("pidNs" in value) || !("bootId" in value))
+		return false;
+	return (
+		typeof value.host === "string" &&
+		typeof value.pid === "number" &&
+		Number.isInteger(value.pid) &&
+		value.pid > 0 &&
+		isNullableString(value.birthToken) &&
+		isNullableString(value.pidNs) &&
+		isNullableString(value.bootId)
+	);
+}
+
+/** Unknown state (another host on shared NFS, or an invisible PID namespace) counts as live and is never reaped. */
+function isHolderLive(holder: OwnerIdentity): boolean {
+	return ownerState(holder) !== "gone";
 }
 
 function readStartupMountHolders(recordPath: string): StartupMountHolders {
@@ -252,10 +257,7 @@ export function holdStartupMountPoints(
 	const uniqueCandidates = [...new Set(candidates)].filter((entry) => !pointSet.has(entry));
 	if (uniquePoints.length === 0 && uniqueCandidates.length === 0) return () => {};
 	const recordPath = startupMountsRecordPath();
-	const self: StartupMountHolder = {
-		pid: process.pid,
-		birth: processBirthToken(process.pid),
-	};
+	const self = ownerIdentity();
 	makeDirectorySync(path.dirname(recordPath), 0o700);
 	const heldPoints: string[] = [];
 	withStateFileLockSync(recordPath, () => {
@@ -285,7 +287,7 @@ export function holdStartupMountPoints(
 			for (const point of heldPoints) {
 				const list = holders[point];
 				if (!list) continue;
-				const idx = list.findIndex((entry) => entry.pid === self.pid && entry.birth === self.birth);
+				const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
 				if (idx !== -1) list.splice(idx, 1);
 			}
 			const next: StartupMountHolders = {};
