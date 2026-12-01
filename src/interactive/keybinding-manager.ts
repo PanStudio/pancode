@@ -399,10 +399,19 @@ function isHostDefaultWarning(warning: PlatformKeybindingWarning): boolean {
 export function formatPlatformKeybindingNotice(warnings: ReadonlyArray<PlatformKeybindingWarning>): string {
 	const hostDefault = warnings.find(isHostDefaultWarning);
 	if (hostDefault && warnings.length === 1) {
-		const keys = hostDefault.keys.map((key) => formatKeyLabel(key)).join(", ");
+		const leaderTaken = hostDefault.keys.some((key) => normalizeKeyForRisk(key) === "ctrl+g");
+		const altKeys = hostDefault.keys.filter((key) => altLetterBase(key) !== null).map((key) => formatKeyLabel(key));
 		const leader = formatKeyLabel(hostDefault.leader ?? "ctrl+g");
-		const hintTail = hostDefault.hint ? ` To use them directly: ${hostDefault.hint}.` : "";
-		return `PanCode keybinding notice: ${hostDefault.terminal} takes ${keys}; ${leader} and the same letter does the same thing, and the hints say so.${hintTail}\n`;
+		const clauses: string[] = [];
+		if (leaderTaken) clauses.push(`${hostDefault.terminal} takes Ctrl+G, so ${leader} opens the actions menu.`);
+		if (altKeys.length > 0) {
+			const subject = leaderTaken ? "It also takes" : `${hostDefault.terminal} takes`;
+			const hintTail = hostDefault.hint ? ` ${hostDefault.hint}.` : "";
+			clauses.push(
+				`${subject} ${altKeys.join(", ")}; ${leader} and the same letter does the same thing, and the hints say so.${hintTail}`,
+			);
+		}
+		return `PanCode keybinding notice: ${clauses.join(" ")}\n`;
 	}
 	const count = warnings.reduce((sum, entry) => sum + entry.keys.length, 0);
 	const detail = warnings
