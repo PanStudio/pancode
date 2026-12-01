@@ -39,7 +39,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
  * it in others, and a document renders with a single choice. The majority of
  * the file's own lists decides it so the fewest lines move.
  */
-export function detectIndentSeq(text: string | null): boolean {
+function detectIndentSeq(text: string | null): boolean {
 	if (text === null) return true;
 	let indented = 0;
 	let flush = 0;

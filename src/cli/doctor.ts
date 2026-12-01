@@ -43,8 +43,11 @@ import {
 } from "../core/settings-layers.js";
 import {
 	listUnknownSettingsKeys,
+	projectSettingsFilePath,
+	removeUnknownProjectSettingsKeys,
 	removeUnknownSettingsKeys,
 	type UnknownSettingsKeyEntry,
+	type UnknownSettingsKeyRepairResult,
 } from "../core/settings-repair.js";
 import { withFrontmatterCacheReadOnly } from "../domains/agents/frontmatter-cache.js";
 import { reportInvalidInstallRecordsAsRows } from "../domains/extensions/index.js";
@@ -585,33 +588,34 @@ function formatUnknownKeyEntry(entry: UnknownSettingsKeyEntry): string {
 	return entry.line !== undefined ? `${entry.path} (line ${entry.line})` : entry.path;
 }
 
-async function repairUnknownKeysForDoctor(
-	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
+async function repairUnknownKeysInFile(
+	name: string,
+	listed: { file: string; keys: UnknownSettingsKeyEntry[] },
+	confirm: DoctorCollectOptions["confirm"],
+	apply: () => UnknownSettingsKeyRepairResult,
 ): Promise<DoctorFinding[]> {
-	if (options.fix !== true) return [];
-	const { file, keys } = listUnknownSettingsKeys();
-	if (keys.length === 0) return [];
-	const summary = keys.map(formatUnknownKeyEntry).join(", ");
-	if (!options.confirm) {
+	if (listed.keys.length === 0) return [];
+	const summary = listed.keys.map(formatUnknownKeyEntry).join(", ");
+	if (!confirm) {
 		return [
 			{
 				ok: true,
 				level: "warn",
-				name: "settings.yaml unknown keys",
-				detail: `confirmation required to remove ${summary} from ${file}; run \`pancode doctor --fix --yes\``,
+				name,
+				detail: `confirmation required to remove ${summary} from ${listed.file}; run \`pancode doctor --fix --yes\``,
 			},
 		];
 	}
-	const noun = keys.length === 1 ? "unknown key" : "unknown keys";
-	if (!(await options.confirm(`Remove ${noun} from ${file}: ${summary}?`))) {
+	const noun = listed.keys.length === 1 ? "unknown key" : "unknown keys";
+	if (!(await confirm(`Remove ${noun} from ${listed.file}: ${summary}?`))) {
 		return [];
 	}
-	const result = removeUnknownSettingsKeys();
+	const result = apply();
 	const out: DoctorFinding[] = [];
 	if (result.removed.length > 0) {
 		out.push({
 			ok: true,
-			name: "settings.yaml unknown keys",
+			name,
 			detail: `removed ${result.removed.map(formatUnknownKeyEntry).join(", ")}`,
 			repaired: true,
 		});
@@ -620,11 +624,32 @@ async function repairUnknownKeysForDoctor(
 		out.push({
 			ok: true,
 			level: "warn",
-			name: "settings.yaml unknown keys skipped",
-			detail: `could not safely remove ${result.skipped.join(", ")} from ${file}; edit the file directly`,
+			name: `${name} skipped`,
+			detail: `could not safely remove ${result.skipped.join(", ")} from ${listed.file}; edit the file directly`,
 		});
 	}
 	return out;
+}
+
+async function repairUnknownKeysForDoctor(
+	options: Pick<DoctorCollectOptions, "fix" | "confirm">,
+	workspaceRoot: string,
+): Promise<DoctorFinding[]> {
+	if (options.fix !== true) return [];
+	const userFindings = await repairUnknownKeysInFile(
+		"settings.yaml unknown keys",
+		listUnknownSettingsKeys(),
+		options.confirm,
+		removeUnknownSettingsKeys,
+	);
+	const projectFile = projectSettingsFilePath(workspaceRoot);
+	const projectFindings = await repairUnknownKeysInFile(
+		"project settings.yaml unknown keys",
+		listUnknownSettingsKeys(projectFile),
+		options.confirm,
+		() => removeUnknownProjectSettingsKeys(workspaceRoot),
+	);
+	return [...userFindings, ...projectFindings];
 }
 
 async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFinding[]> {
@@ -634,7 +659,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Decided before runDoctor so a --fix run, which initializes the home, still
 	// gets every check on the home it just built.
 	const untouched = !fix && isUninitializedHome();
-	const unknownKeyFindings = await repairUnknownKeysForDoctor(options);
+	const unknownKeyFindings = await repairUnknownKeysForDoctor(options, workspaceRoot);
 	const findings = runDoctor({ fix });
 	if (unknownKeyFindings.length > 0) {
 		const settingsRow = findings.findIndex((row) => row.name === "settings.yaml");
