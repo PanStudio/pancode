@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
-import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { PANCODE_APP_KEYBINDING_IDS, type PancodeKeybinding } from "../domains/config/keybindings.js";
 import { type Component, type Keybinding, type OverlayHandle, type TUI, visibleWidth } from "../engine/tui.js";
@@ -32,6 +31,7 @@ export interface QuickHelpKeys {
 	/** The one spelling hints use; absent, the card spells the first direct key. */
 	actionLabel?(id: Keybinding): string;
 	leaderTargets?(): ReadonlyArray<{ id?: Keybinding | undefined }>;
+	hostHint?(): string | null;
 }
 
 interface QuickHelpRow {
@@ -193,7 +193,7 @@ function quickHelpRows(
 	bindings: QuickHelpKeys,
 	omit: (id: PancodeKeybinding) => boolean,
 ): string[] {
-	const rawHint = detectTerminalKeyHost().hint;
+	const rawHint = bindings.hostHint?.() ?? null;
 	const hostHint = rawHint !== null ? fitRow(pancodeTheme().fg("annotation", rawHint), width) : null;
 	if (hostHint !== null && (bodyRows <= 0 || bodyRows > 2)) {
 		return [...quickHelpBodyRows(width, bodyRows > 0 ? bodyRows - 1 : 0, bindings, omit), hostHint];
