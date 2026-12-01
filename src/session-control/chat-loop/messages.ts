@@ -7,6 +7,7 @@ import { messageCallsForAccounting, messageUsageForAccounting } from "../../core
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheReadField } from "../../core/token-split.js";
+import { effectiveToolCall } from "../../core/tool-surface.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { callSettlementFromMessage, type InterruptedUsageEstimate } from "../../domains/telemetry/call-facts.js";
 import { addCallTotals, type CallTotals, emptyCallTotals } from "../../domains/telemetry/folds.js";
@@ -479,10 +480,31 @@ export function rebaseToolMarkupReprompt(budget: ToolMarkupRepromptBudget | null
 	return budget === null ? null : { ...budget, toolCallsAt: 0 };
 }
 
-/** A call that succeeded and was not a question to the operator, so it did work toward the request. */
+/** A call that succeeded and did work toward the request, excluding operator questions and the closing declaration. */
 function ranRealTool(message: AgentMessage): boolean {
 	const result = message as { role?: unknown; isError?: unknown; toolName?: unknown };
-	return result.role === "toolResult" && result.isError !== true && result.toolName !== ToolNames.AskUser;
+	return (
+		result.role === "toolResult" &&
+		result.isError !== true &&
+		result.toolName !== ToolNames.AskUser &&
+		result.toolName !== ToolNames.Finish
+	);
+}
+
+/** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
+function finishOnlyToolCall(message: AgentMessage): boolean {
+	if (!("content" in message) || !Array.isArray(message.content)) return false;
+	const calls = message.content.filter(
+		(block) => block !== null && typeof block === "object" && block.type === "toolCall",
+	);
+	const only = calls[0];
+	return (
+		calls.length === 1 &&
+		only !== undefined &&
+		"name" in only &&
+		typeof only.name === "string" &&
+		effectiveToolCall(only.name, "arguments" in only ? only.arguments : undefined).toolName === ToolNames.Finish
+	);
 }
 
 /**
@@ -543,9 +565,15 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	const last = [...messages].reverse().find((message) => message?.role === "assistant");
 	if (last === undefined) return null;
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
-	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) return null;
-	const toolsRan = messages.filter(ranRealTool).length;
 	const text = extractText(last).trim();
+	// A bare finish-only response wrote no reply, so it classifies like a text-free stop rather than a silent Done.
+	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
+	if (bareFinish) {
+		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
+	} else if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
+		return null;
+	}
+	const toolsRan = messages.filter(ranRealTool).length;
 	if (text.length > 0) {
 		if (stripDeadToolCallMarkup(text).length === 0) return { kind: "no_answer", cause: "tool_call_as_text", toolsRan };
 		const writtenTools = writtenCallsOf(last);

@@ -146,7 +146,7 @@ function hasReplyText(message: { content?: unknown }): boolean {
 }
 
 export const FINISH_WITHOUT_REPLY_REFUSAL =
-	"finish did not run: this response has no reply text. Write your reply to the user as text first; then, in that same response, call finish as the only tool call.";
+	"Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user as text first; then, in that same response, call finish as the only tool call.";
 
 /**
  * The declaration of a bare finish admitted after its turn's one refusal, with the missing reply on record (FX-40). A
