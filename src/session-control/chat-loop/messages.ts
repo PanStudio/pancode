@@ -580,15 +580,14 @@ export function writtenCallsFact(tools: ReadonlyArray<string>): string {
 	return tools.length === 1 ? `written ${tools[0]} call did not run` : `${tools.length} written calls did not run`;
 }
 
-/** Whether an earlier assistant message in the same user turn already carried reply text. */
-function earlierReplyInUserTurn(messages: ReadonlyArray<AgentMessage>, beforeIndex: number): boolean {
+/** Index of the first message in the user turn containing `beforeIndex`, crossing host-only `<system-reminder>` inserts. */
+function userTurnStartIndex(messages: ReadonlyArray<AgentMessage>, beforeIndex: number): number {
 	for (let index = beforeIndex - 1; index >= 0; index -= 1) {
 		const candidate = messages[index];
 		// Cross host-inserted `<system-reminder>` tails (such as FINISH_DECLARATION_REMINDER); stop at the operator's message.
-		if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) break;
-		if (replySegment(candidate) !== null) return true;
+		if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) return index;
 	}
-	return false;
+	return 0;
 }
 
 export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnEnding | null {
@@ -597,18 +596,23 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
 	const text = extractText(last).trim();
 	const lastIndex = messages.lastIndexOf(last);
+	const turnStart = userTurnStartIndex(messages, lastIndex);
 	// A text-free round after this user turn already replied (for example a declaration round) leaves that reply standing.
-	if (text.length === 0 && earlierReplyInUserTurn(messages, lastIndex)) return null;
+	if (text.length === 0) {
+		for (let index = lastIndex - 1; index >= turnStart; index -= 1) {
+			if (replySegment(messages[index]) !== null) return null;
+		}
+	}
+	const toolsRan = messages.slice(turnStart, lastIndex).filter(ranRealTool).length;
 	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done.
 	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
 	if (bareFinish) {
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
-		return { kind: "no_answer", cause: "finish_without_reply", toolsRan: messages.filter(ranRealTool).length };
+		return { kind: "no_answer", cause: "finish_without_reply", toolsRan };
 	}
 	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
 		return null;
 	}
-	const toolsRan = messages.filter(ranRealTool).length;
 	if (text.length > 0) {
 		if (stripDeadToolCallMarkup(text).length === 0) return { kind: "no_answer", cause: "tool_call_as_text", toolsRan };
 		const writtenTools = writtenCallsOf(last);
