@@ -76,7 +76,7 @@ export function createMiddlewareToolChoiceControl(): MiddlewareToolChoiceControl
 			}
 			followUpUsed = true;
 			record.enforcement = "follow-up";
-			return `<system-reminder>Call the ${toolName} tool now. This tool is required before answering.</system-reminder>`;
+			return `<system-reminder>Call the ${toolName} tool now.</system-reminder>`;
 		},
 		reset() {
 			choice = { kind: "auto" };

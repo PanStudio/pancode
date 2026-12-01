@@ -775,11 +775,12 @@ const COMPACT_CONTEXT_WINDOW_TOKENS = 48_000;
  * Headless yolo has its own row because it also carries the bash wait that replaces a job.
  */
 export const PROMPT_BUDGET_CHARS = {
-	attended: 26_000,
+	// Measured total once the single turn-ending rule sits in the shared Tool Contract (item 1).
+	attended: 26_090,
 	acp: 25_000,
-	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9) and the egress
-	// proxy with servers unreachable from outside (sandbox D2).
-	headless: 19_284,
+	// Measured total once the sandbox text states the escape reason and operator card (sandbox D9), the egress
+	// proxy with servers unreachable from outside (sandbox D2), and the unified turn-ending rule (item 1).
+	headless: 19_371,
 	headlessYolo: 21_000,
 	worker: 11_500,
 } as const;
@@ -885,7 +886,7 @@ function renderToolContractBlock(inputs: SessionPromptInputs, autonomyLevel: str
 		hasGateway
 			? "When asked what tools you have, copy the Direct tools line verbatim and add that gateway reaches the rest on demand; call nothing."
 			: "When asked what tools you have, copy the Direct tools line verbatim and call nothing.",
-		"Use attached schemas exactly. A greeting or an answer from supplied context calls no tool, not even finish.",
+		"Use attached schemas exactly. Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish in the same response as that reply; a text-only reply skips finish.",
 		...(map.length > 0
 			? [
 					"",

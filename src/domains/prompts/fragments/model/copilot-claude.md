@@ -6,4 +6,4 @@ description: Where content the operator must read goes when Claude runs on the C
 
 # Copilot Route
 
-On this route, prose in the same message as a tool call can reach the operator only as a short summary of it. Put content the operator must read (a draft, a list, findings) in a reply that makes no tool call. {ask_user} When you ask about that content, put the content itself in the `ask_user` question text.
+On this route, prose beside a work tool call can reach the operator only as a short summary of it. Put content the operator must read (a draft, a list, findings) in your closing reply, not beside earlier work tool calls. {finish} After tool work, that reply rides in the same response as `finish`. {ask_user} When you ask about that content, put the content itself in the `ask_user` question text.
