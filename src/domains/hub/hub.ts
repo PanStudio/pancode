@@ -407,7 +407,9 @@ export function classifyHubRequirements(
 			satisfied.push(requirement);
 		} else {
 			inactive.push(requirement);
-			if (copies.some((plugin) => plugin.trustBlocked)) untrusted.push(requirement);
+			if (copies.some((plugin) => plugin.valid && plugin.compatible && plugin.enabled && plugin.trustBlocked)) {
+				untrusted.push(requirement);
+			}
 		}
 	}
 	const satisfiedRefs = new Set(satisfied.map(hubEntryRef));
@@ -435,11 +437,8 @@ export function formatInactiveRequirementRefusal(
 	const other = inactive.filter((entry) => !untrustedRefs.has(hubEntryRef(entry)));
 	const clauses: string[] = [];
 	if (untrusted.length > 0) {
-		const commands: string[] = [];
-		if (untrusted.some((entry) => entry.kind !== "extension")) commands.push("pancode config trust plugins");
-		if (untrusted.some((entry) => entry.kind === "extension")) commands.push("pancode config trust extensions");
 		clauses.push(
-			`${untrusted.map(hubEntryRef).join(", ")} ${untrusted.length === 1 ? "is" : "are"} not trusted for this workspace; run \`${commands.join(" and ")}\` (or \`/trust\` in a session)`,
+			`${untrusted.map(hubEntryRef).join(", ")} ${untrusted.length === 1 ? "is" : "are"} not trusted for this workspace; run \`pancode config trust plugins\` (or \`/trust\` in a session)`,
 		);
 	}
 	if (other.length > 0) {
