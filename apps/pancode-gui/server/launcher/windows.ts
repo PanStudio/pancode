@@ -331,8 +331,8 @@ async function recordOwnedFiles(paths: readonly string[], existing: Manifest | n
 	return files;
 }
 
-function backgroundShortcutTail(verb: "open" | "start", directory: string): string {
-	return ` ${["background", verb, "--directory", directory].map(windowsArgument).join(" ")}`;
+function nativeBackgroundOpenTail(directory: string): string {
+	return ` ${["background", "open", "--directory", directory].map(windowsArgument).join(" ")}`;
 }
 
 function nativeWindowsHostTarget(env: NodeJS.ProcessEnv): string {
@@ -378,7 +378,7 @@ export async function assertWindowsLauncherInstallable(
 	const menu = join(programs, menuName);
 	if (repairing) {
 		const target = nativeWindowsHostTarget(env).toLowerCase();
-		const tail = backgroundShortcutTail("open", directory);
+		const tail = nativeBackgroundOpenTail(directory);
 		await assertRepairableShortcut(
 			menu,
 			menu,
@@ -410,7 +410,7 @@ async function installNativeWindowsLauncher(
 	if (menuArgs.length >= 1024) throw new Error("Windows shortcut arguments exceed the shell's 1023-character limit.");
 	if (repairing) {
 		const expectedTarget = target.toLowerCase();
-		const tail = backgroundShortcutTail("open", directory);
+		const tail = nativeBackgroundOpenTail(directory);
 		await assertRepairableShortcut(
 			menu,
 			menu,
@@ -487,19 +487,13 @@ export async function installWindowsLauncher(
 					`A shortcut named ${path.split("/").pop()} already exists and is not PanCode's; it was left alone.`,
 				);
 	if (repairing) {
-		const wslTarget = "c:\\windows\\system32\\wsl.exe";
 		const psTarget = target.toLowerCase();
 		const matchesWsl =
-			(verb: "open" | "start", psArgs: string): RepairShortcutMatcher =>
-			(actual) => {
-				const actualTarget = actual.target.toLowerCase();
-				return (
-					(actualTarget === psTarget && actual.args === psArgs) ||
-					(actualTarget === wslTarget && actual.args.endsWith(backgroundShortcutTail(verb, directory)))
-				);
-			};
-		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesWsl("open", menuArgs), runPs);
-		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesWsl("start", startupArgs), runPs);
+			(psArgs: string): RepairShortcutMatcher =>
+			(actual) =>
+				actual.target.toLowerCase() === psTarget && actual.args === psArgs;
+		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesWsl(menuArgs), runPs);
+		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesWsl(startupArgs), runPs);
 	}
 	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
 	const openScript = join(dirname(icon), "open.ps1"),
