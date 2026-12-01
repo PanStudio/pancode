@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { makeDirectorySync } from "../../core/make-directory.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
-import { pancodeDataDir } from "../../core/xdg.js";
-import { claudeSdkNpmCommand } from "./claude-sdk-install.js";
-import { componentInstallDir, componentNpmEnv, componentSearchDirs, usesOperatorComponents } from "./components.js";
-import { inspectInstallation } from "./install-method.js";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
+import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from "./components.js";
 
 /**
  * The browser tool's managed component: `playwright-core`, pinned exactly, and the Chromium headless shell its
@@ -51,8 +46,8 @@ function hasHeadlessShell(browsersPath: string): boolean {
 }
 
 function resolveInPrefix(prefix: string): BrowserComponent | null {
-	if (!existsSync(join(prefix, "node_modules", PLAYWRIGHT_CORE_PACKAGE))) return null;
-	const playwrightEntry = createRequire(join(prefix, "package.json")).resolve(PLAYWRIGHT_CORE_PACKAGE);
+	const playwrightEntry = resolvePackageInPrefix(prefix, PLAYWRIGHT_CORE_PACKAGE);
+	if (!playwrightEntry) return null;
 	const browsersPath = join(prefix, "browsers");
 	const channel = edgeChannel();
 	if (channel === undefined && !hasHeadlessShell(browsersPath)) return null;
@@ -93,82 +88,44 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 	options.signal?.throwIfAborted();
 	if (!browserComponentInstallable())
 		throw new BrowserComponentUnavailableError("this process reads the operator's components");
-	const target = componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION);
-	pancodeDataDir();
-	makeDirectorySync(dirname(target));
-	return withStateFileLock(
-		target,
-		async () => {
-			let existing: BrowserComponent | null = null;
-			try {
-				existing = resolveInPrefix(target);
-			} catch {
-				// A broken install in this user's own component prefix is replaced from clean staging below.
-			}
-			if (existing) return existing;
-			const installation = inspectInstallation();
-			const node = installation.installer?.node ?? process.execPath;
-			const npm = claudeSdkNpmCommand(node, installation.installer !== undefined, "");
-			const staging = mkdtempSync(join(dirname(target), `.${PLAYWRIGHT_CORE_VERSION}-`));
-			const env = {
-				...componentNpmEnv(node),
-				PLAYWRIGHT_BROWSERS_PATH: join(staging, "browsers"),
-				PLAYWRIGHT_SKIP_BROWSER_GC: "1",
-			};
-			try {
-				const { runCommandVector } = await import("../../core/safe-exec.js");
-				options.onProgress?.(`installing ${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION}`);
-				const npmResult = await runCommandVector(
-					npm.file,
-					[
-						...npm.args,
-						"install",
-						"--prefix",
-						staging,
-						"--save-exact",
-						"--omit=dev",
-						`${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION}`,
-					],
-					{
-						cwd: staging,
-						workspaceRoot: staging,
-						env,
-						timeoutMs: 10 * 60_000,
-						...(options.signal ? { signal: options.signal } : {}),
-					},
-				);
+	return stageNpmComponent({
+		target: componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION),
+		packageName: PLAYWRIGHT_CORE_PACKAGE,
+		version: PLAYWRIGHT_CORE_VERSION,
+		lockTimeoutMs: 20 * 60_000,
+		...(options.signal ? { signal: options.signal } : {}),
+		extraEnv: (staging) => ({
+			PLAYWRIGHT_BROWSERS_PATH: join(staging, "browsers"),
+			PLAYWRIGHT_SKIP_BROWSER_GC: "1",
+		}),
+		onBeforeNpm: () => options.onProgress?.(`installing ${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION}`),
+		resolveExisting: resolveInPrefix,
+		npmFailureMessage: (result) =>
+			`browser provisioning failed installing ${PLAYWRIGHT_CORE_PACKAGE}: ${result.stderr || result.stdout}. Retry: ${BROWSER_INSTALL_COMMAND}`,
+		afterNpm: async ({ staging, node, env, runCommandVector }) => {
+			if (edgeChannel() === undefined) {
+				options.onProgress?.("downloading the Chromium headless shell");
+				const cli = join(staging, "node_modules", PLAYWRIGHT_CORE_PACKAGE, "cli.js");
+				const shell = await runCommandVector(node, [cli, "install", "--only-shell", "chromium"], {
+					cwd: staging,
+					workspaceRoot: staging,
+					env,
+					timeoutMs: 15 * 60_000,
+					maxOutputBytes: 200_000,
+					...(options.signal ? { signal: options.signal } : {}),
+				});
 				options.signal?.throwIfAborted();
-				if (npmResult.exitCode !== 0)
+				if (shell.exitCode !== 0)
 					throw new Error(
-						`browser provisioning failed installing ${PLAYWRIGHT_CORE_PACKAGE}: ${npmResult.stderr || npmResult.stdout}. Retry: ${BROWSER_INSTALL_COMMAND}`,
+						`browser provisioning failed downloading the headless shell: ${(shell.stderr || shell.stdout).slice(-2000)}. Retry: ${BROWSER_INSTALL_COMMAND}`,
 					);
-				if (edgeChannel() === undefined) {
-					options.onProgress?.("downloading the Chromium headless shell");
-					const cli = join(staging, "node_modules", PLAYWRIGHT_CORE_PACKAGE, "cli.js");
-					const shell = await runCommandVector(node, [cli, "install", "--only-shell", "chromium"], {
-						cwd: staging,
-						workspaceRoot: staging,
-						env,
-						timeoutMs: 15 * 60_000,
-						maxOutputBytes: 200_000,
-						...(options.signal ? { signal: options.signal } : {}),
-					});
-					options.signal?.throwIfAborted();
-					if (shell.exitCode !== 0)
-						throw new Error(
-							`browser provisioning failed downloading the headless shell: ${(shell.stderr || shell.stdout).slice(-2000)}. Retry: ${BROWSER_INSTALL_COMMAND}`,
-						);
-				}
-				if (!resolveInPrefix(staging)) throw new Error("browser provisioning completed without a usable browser.");
-				rmSync(target, { recursive: true, force: true });
-				renameSync(staging, target);
-				const installed = resolveInPrefix(target);
-				if (!installed) throw new Error("browser provisioning could not resolve the installed component.");
-				return installed;
-			} finally {
-				rmSync(staging, { recursive: true, force: true });
 			}
+			if (!resolveInPrefix(staging)) throw new Error("browser provisioning completed without a usable browser.");
 		},
-		{ timeoutMs: 20 * 60_000, ...(options.signal ? { signal: options.signal } : {}) },
-	);
+		resolveInstalled: (target) => {
+			const installed = resolveInPrefix(target);
+			if (!installed) throw new Error("browser provisioning could not resolve the installed component.");
+			return installed;
+		},
+	});
 }

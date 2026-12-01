@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { makeDirectorySync } from "../../core/make-directory.js";
-import { withStateFileLock } from "../../core/state-file-lock.js";
-import { pancodeDataDir } from "../../core/xdg.js";
-import { claudeSdkNpmCommand, resolvePackageInPrefix } from "./claude-sdk-install.js";
+import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
 import {
 	componentInstallDir,
-	componentNpmEnv,
 	componentSearchDirs,
 	operatorComponentDir,
 	runtimeComponentInstallCommand,
@@ -70,70 +66,28 @@ export class CopilotSdkUnavailableError extends Error {
 
 /** Explicit provisioning into a versioned prefix, so an SDK upgrade never swaps files under a live session. */
 export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, "signal"> = {}): Promise<string> {
-	options.signal?.throwIfAborted();
-	const target = copilotSdkComponentDir();
-	pancodeDataDir();
-	makeDirectorySync(dirname(target));
-	return withStateFileLock(
-		target,
-		async () => {
-			let present = false;
-			try {
-				present = resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE) !== null;
-			} catch {
-				// A broken install in this user's own component prefix is replaced from clean staging below.
-			}
-			if (present) return target;
-			const installation = inspectInstallation();
-			const node = installation.installer?.node ?? process.execPath;
-			const npm = claudeSdkNpmCommand(node, installation.installer !== undefined, "");
-			const staging = mkdtempSync(join(dirname(target), `.${COPILOT_SDK_VERSION}-`));
-			try {
-				const { runCommandVector } = await import("../../core/safe-exec.js");
-				const result = await runCommandVector(
-					npm.file,
-					[
-						...npm.args,
-						"install",
-						"--prefix",
-						staging,
-						"--save-exact",
-						"--omit=dev",
-						// The platform runtime is an optional dependency; npm installs only the host's.
-						"--include=optional",
-						// Only koffi has an install script, and only the in-process FFI transport loads it. PanCode
-						// uses the stdio transport, so no native build runs on the user's machine.
-						"--ignore-scripts",
-						`${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}`,
-					],
-					{
-						cwd: staging,
-						workspaceRoot: staging,
-						env: componentNpmEnv(node),
-						timeoutMs: 10 * 60_000,
-						...(options.signal ? { signal: options.signal } : {}),
-					},
-				);
-				options.signal?.throwIfAborted();
-				if (result.exitCode !== 0)
-					throw new Error(
-						`Copilot SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${COPILOT_SDK_INSTALL_COMMAND}`,
-					);
-				const entry = resolvePackageInPrefix(staging, COPILOT_SDK_PACKAGE);
-				if (!entry) throw new Error("Copilot SDK provisioning completed without the SDK package.");
-				const sdk = await import(pathToFileURL(entry).href);
-				if (typeof sdk.CopilotClient !== "function")
-					throw new Error("Provisioned Copilot SDK does not export CopilotClient.");
-				options.signal?.throwIfAborted();
-				rmSync(target, { recursive: true, force: true });
-				renameSync(staging, target);
-				return target;
-			} finally {
-				rmSync(staging, { recursive: true, force: true });
-			}
+	return stageNpmComponent({
+		target: copilotSdkComponentDir(),
+		packageName: COPILOT_SDK_PACKAGE,
+		version: COPILOT_SDK_VERSION,
+		// The platform runtime is an optional dependency; npm installs only the host's.
+		// Only koffi has an install script, and only the in-process FFI transport loads it. PanCode
+		// uses the stdio transport, so no native build runs on the user's machine.
+		npmArgs: ["--include=optional", "--ignore-scripts"],
+		lockTimeoutMs: 10 * 60_000,
+		...(options.signal ? { signal: options.signal } : {}),
+		resolveExisting: (target) => (resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE) !== null ? target : null),
+		npmFailureMessage: (result) =>
+			`Copilot SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${COPILOT_SDK_INSTALL_COMMAND}`,
+		afterNpm: async ({ staging }) => {
+			const entry = resolvePackageInPrefix(staging, COPILOT_SDK_PACKAGE);
+			if (!entry) throw new Error("Copilot SDK provisioning completed without the SDK package.");
+			const sdk = await import(pathToFileURL(entry).href);
+			if (typeof sdk.CopilotClient !== "function")
+				throw new Error("Provisioned Copilot SDK does not export CopilotClient.");
 		},
-		{ timeoutMs: 10 * 60_000, ...(options.signal ? { signal: options.signal } : {}) },
-	);
+		resolveInstalled: (target) => target,
+	});
 }
 
 // Parallel callers share one decision, a declined or failed attempt included, so the offer is asked once.
