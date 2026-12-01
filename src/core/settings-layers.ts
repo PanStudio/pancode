@@ -431,8 +431,10 @@ function rankLoosened(
 	candidate: unknown,
 	direction: "higher" | "lower",
 ): boolean {
-	const baseRank = ranks[String(baseline)];
-	const nextRank = ranks[String(candidate)];
+	const baseKey = String(baseline);
+	const nextKey = String(candidate);
+	const baseRank = Object.hasOwn(ranks, baseKey) ? ranks[baseKey] : undefined;
+	const nextRank = Object.hasOwn(ranks, nextKey) ? ranks[nextKey] : undefined;
 	if (baseRank === undefined || nextRank === undefined) return true;
 	return direction === "higher" ? nextRank > baseRank : nextRank < baseRank;
 }
