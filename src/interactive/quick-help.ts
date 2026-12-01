@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
+import { detectTerminalKeyHost } from "../core/terminal-keys.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import { PANCODE_APP_KEYBINDING_IDS, type PancodeKeybinding } from "../domains/config/keybindings.js";
 import { type Component, type Keybinding, type OverlayHandle, type TUI, visibleWidth } from "../engine/tui.js";
@@ -186,12 +187,26 @@ function fitKeySection(
 	];
 }
 
+function quickHelpRows(
+	width: number,
+	bodyRows: number,
+	bindings: QuickHelpKeys,
+	omit: (id: PancodeKeybinding) => boolean,
+): string[] {
+	const rawHint = detectTerminalKeyHost().hint;
+	const hostHint = rawHint !== null ? fitRow(pancodeTheme().fg("annotation", rawHint), width) : null;
+	if (hostHint !== null && (bodyRows <= 0 || bodyRows > 2)) {
+		return [...quickHelpBodyRows(width, bodyRows > 0 ? bodyRows - 1 : 0, bindings, omit), hostHint];
+	}
+	return quickHelpBodyRows(width, bodyRows, bindings, omit);
+}
+
 /**
  * The two-column body with the Powers band, or one column below 84 cells, the documented stacking width.
  * Budget-aware: never orphans a Powers heading without its rows. When height is bounded, trims trailing key rows
  * first so the full Powers band renders whole; if still too tight, collapses Powers to one inline `/help` row.
  */
-function quickHelpRows(
+function quickHelpBodyRows(
 	width: number,
 	bodyRows: number,
 	bindings: QuickHelpKeys,
