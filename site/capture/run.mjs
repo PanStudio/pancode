@@ -19,7 +19,8 @@
 // prefix from `npm install -g --prefix <dir> @panstudio/pancode@beta` (or a packed
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
-// A scenario with `profile: "configured"` has one connection, spec.copilot: the
+// A scenario with `profile: "configured"` has one connection, spec.copilot (a
+// scenario's own `copilot` overrides its model and source for a model mix): the
 // copilot-sdk runtime on GitHub Copilot. A scenario with `login` starts with no
 // connection and finds that login itself. Both copy the operator's Copilot login
 // (copilot-login.mjs) into the scratch home and need --components, the PanCode
@@ -251,10 +252,15 @@ function prepareHome(dir, scenario) {
 // configured scenario adds the one copilot connection as chat and fleet default; a
 // `login` scenario starts from the login alone, so first launch or guided setup
 // finds it. Settings stay as the scenario lists them.
+// A scenario's own `copilot` (model and source) overrides the shared spec, so captures can show a model mix.
+function copilotOf(scenario) {
+	return { ...spec.copilot, ...scenario.copilot };
+}
+
 function writeCopilotHome(home, scenario) {
 	mkdirSync(join(home, ".copilot"), { recursive: true });
 	writeFileSync(join(home, ".copilot/config.json"), `${JSON.stringify(copilot.login, null, 2)}\n`, { mode: 0o600 });
-	const { connection, runtime, model } = spec.copilot;
+	const { connection, runtime, model } = copilotOf(scenario);
 	writeFileSync(
 		join(home, ".config/pancode/settings.yaml"),
 		[
@@ -801,7 +807,7 @@ async function render(take) {
 					.map(([key, value]) => `${key}=${value}`)
 					.join(", ")}.`
 			: ""
-	}${scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""}${scenario.live ? ` Chat: ${spec.copilot.source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
+	}${scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
 		scenario.privateNet ? " The sandbox has its own network namespace with only a loopback interface." : ""
 	}${scenario.peers ? ` Peer agent CLIs (${scenario.peers.join(", ")}) bound read-only${onCopilot(scenario) ? "; the only credential in the home is the Copilot login" : ", with no credentials"}.` : ""}${
 		scenario.hostTools ? ` Host tools (${scenario.hostTools.join(", ")}) bound read-only.` : ""
@@ -849,7 +855,7 @@ async function render(take) {
 function renderGui({ scenario, outDir, shots }) {
 	const source = `PanCode ${pancodeVersion}${values["build-note"] ? ` (${values["build-note"]})` : ""} ${installed} recorded by site/capture/run.mjs (scenario ${scenario.id}): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion.${
 		scenario.settings ? ` Settings: ${scenario.settings.join("; ")}.` : ""
-	}${scenario.live ? ` Chat: ${spec.copilot.source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
+	}${scenario.live ? ` Chat: ${copilotOf(scenario).source}${scenario.login ? `, ${scenario.loginSource}` : ""}.` : " No model."}${
 		scenario.sourceNote ? ` ${scenario.sourceNote}` : ""
 	}`;
 	const entries = {};
