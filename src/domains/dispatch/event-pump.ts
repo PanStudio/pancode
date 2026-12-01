@@ -205,13 +205,13 @@ export interface WorkerOutputCaptureOptions {
 	};
 }
 
-const TERMINAL_ARTIFACT_KINDS: ReadonlySet<string> = new Set(["plan", "review", "report"]);
+const ARTIFACT_KINDS: ReadonlySet<string> = new Set(["plan", "review", "report"]);
 
 /**
- * The document a terminal artifact call writes, from its start arguments:
+ * The document an artifact call writes, from its start arguments:
  * the direct `artifact` tool or a gateway `op=call` of it. Null for any other call.
  */
-function terminalArtifactBody(toolName: unknown, args: unknown): string | null {
+function artifactBody(toolName: unknown, args: unknown): string | null {
 	if (!isRecord(args)) return null;
 	const call =
 		toolName === ToolNames.Artifact
@@ -219,7 +219,7 @@ function terminalArtifactBody(toolName: unknown, args: unknown): string | null {
 			: toolName === ToolNames.Gateway && args.op === "call" && args.capability === ToolNames.Artifact
 				? args.args
 				: null;
-	if (!isRecord(call) || typeof call.kind !== "string" || !TERMINAL_ARTIFACT_KINDS.has(call.kind)) return null;
+	if (!isRecord(call) || typeof call.kind !== "string" || !ARTIFACT_KINDS.has(call.kind)) return null;
 	const content = typeof call.content === "string" ? call.content.trim() : "";
 	if (content.length === 0) return null;
 	const title = typeof call.title === "string" ? call.title.trim() : "";
@@ -231,7 +231,7 @@ function terminalArtifactBody(toolName: unknown, args: unknown): string | null {
  * start arguments already named an artifact call; a gateway call reports `details.kind` "ok", so only the written
  * `paths` mark the document as landed.
  */
-function terminalArtifactReceipt(result: unknown): string | null {
+function artifactReceipt(result: unknown): string | null {
 	if (!isRecord(result) || !isRecord(result.details) || !Array.isArray(result.details.paths)) return null;
 	const line = assistantTextFromContent(result.content).trim().split("\n")[0] ?? "";
 	return line.length > 0 ? line : null;
@@ -269,10 +269,10 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 	// its context exhausted: only then does that narration seal, as partial, in place of no text at all (CLI-H3).
 	let narration = "";
 	let contextExhausted = false;
-	// An artifact (plan, review, report) written by a worker has its path and body captured beside any closing
-	// assistant reply, so the coordinator always receives the document and where it landed (row 295).
+	// Artifacts (plan, review, report) written by a worker have every path and body captured beside any closing
+	// assistant reply, so the coordinator receives every document and where it landed (row 295).
 	const pendingArtifacts = new Map<string, string>();
-	let artifactAnswer: string | null = null;
+	const artifacts: Array<{ receipt: string; body: string }> = [];
 
 	return {
 		observe(event: unknown): void {
@@ -335,7 +335,7 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 				return;
 			}
 			if (event.type === "tool_execution_start") {
-				const body = terminalArtifactBody(event.toolName, event.args);
+				const body = artifactBody(event.toolName, event.args);
 				if (body !== null && typeof event.toolCallId === "string") pendingArtifacts.set(event.toolCallId, body);
 				return;
 			}
@@ -343,8 +343,8 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 				if (typeof event.toolCallId !== "string") return;
 				const body = pendingArtifacts.get(event.toolCallId);
 				pendingArtifacts.delete(event.toolCallId);
-				const receipt = body === undefined || event.isError === true ? null : terminalArtifactReceipt(event.result);
-				if (receipt !== null) artifactAnswer = `${receipt}\n\n${body}`;
+				const receipt = body === undefined || event.isError === true ? null : artifactReceipt(event.result);
+				if (receipt !== null && body !== undefined) artifacts.push({ receipt, body });
 				return;
 			}
 			if (event.type !== "message_update") return;
@@ -369,10 +369,18 @@ export function createWorkerOutputCapture(options: WorkerOutputCaptureOptions = 
 					truncated: bounded !== partialText.trim() || partialBytes > partialStored,
 				};
 			}
-			// The receipt line leads so the artifact's path survives the byte bound.
-			if (artifactAnswer !== null) {
-				const text = finalText === null ? artifactAnswer : `${artifactAnswer}\n\n${finalText}`;
-				return boundedOutput("final", text, maxBytes);
+			// Keep every artifact's receipt and body when all fit; when several artifacts exceed maxBytes, list every
+			// receipt first so every artifact's path survives the byte bound, followed by bodies within the remaining room.
+			if (artifacts.length > 0) {
+				const paired = artifacts.map(({ receipt, body }) => `${receipt}\n\n${body}`).join("\n\n");
+				const full = finalText === null ? paired : `${paired}\n\n${finalText}`;
+				if (artifacts.length === 1 || Buffer.byteLength(full, "utf8") <= maxBytes) {
+					return boundedOutput("final", full, maxBytes);
+				}
+				const receipts = artifacts.map(({ receipt }) => receipt).join("\n");
+				const bodies = artifacts.map(({ body }) => body).join("\n\n");
+				const compact = finalText === null ? `${receipts}\n\n${bodies}` : `${receipts}\n\n${bodies}\n\n${finalText}`;
+				return boundedOutput("final", compact, maxBytes);
 			}
 			if (finalText !== null) return boundedOutput("final", finalText, maxBytes);
 			if (contextExhausted && narration.length > 0) return boundedOutput("partial", narration, maxBytes);
