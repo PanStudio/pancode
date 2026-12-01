@@ -1,6 +1,6 @@
 ---
 name: citation-check
-description: "Checks every citation in a bibliography or draft against scholarly records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies each through the CiteNexus server (Crossref, DataCite, Europe PMC, arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE with the evidence. Also resolves a DOI or arXiv ID to BibTeX. Never edits the bibliography."
+description: "Checks every citation in a bibliography or draft against scholarly records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies each through the PanCite server (Crossref, DataCite, Europe PMC, arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE with the evidence. Also resolves a DOI or arXiv ID to BibTeX. Never edits the bibliography."
 triggers:
   - check the citations
   - verify the bibliography
@@ -34,18 +34,18 @@ and arXiv ID in other text files. Each candidate carries its `identifier` and a
 identifier and no title, and 2 means a file was unreadable or nothing was found.
 It needs no network and writes nothing.
 
-## Phase 2 - Verify through CiteNexus
+## Phase 2 - Verify through PanCite
 
-`gateway(op="find", query="cite-nexus")`. The server comes from the
-`cite-nexus` pack (`pancode hub install plugin:cite-nexus`) and needs the
-operator's `pancode mcp trust cite-nexus`; if it is missing or untrusted, use
+`gateway(op="find", query="pancite")`. The server comes from the
+`pancite` pack (`pancode hub install plugin:pancite`) and needs the
+operator's `pancode mcp trust pancite`; if it is missing or untrusted, use
 Phase 3.
 
-- For each candidate, `mcp_cite-nexus__verify-citation` with
+- For each candidate, `mcp_pancite__verify-citation` with
   `citation` = the candidate's `verify_input`, plus `expected_title` and
   `expected_year` from the BibTeX fields when present.
-- To resolve or export, use `mcp_cite-nexus__resolve-paper` (`identifier`:
-  a DOI, `arxiv:<id>`, `PMID:<n>`), or `mcp_cite-nexus__get-citation` with
+- To resolve or export, use `mcp_pancite__resolve-paper` (`identifier`:
+  a DOI, `arxiv:<id>`, `PMID:<n>`), or `mcp_pancite__get-citation` with
   `format` `bibtex`, `ris` or `csl-json`. `batch-citations` takes up to 20
   `identifiers`.
 
@@ -60,7 +60,7 @@ All of these tools only read, and they run without asking. Map each result's
 | `unavailable` | UNAVAILABLE | Every provider failed (offline, rate-limited); inconclusive |
 
 A candidate with no identifier and no title is UNVERIFIABLE. A candidate with
-only a title can be searched with `mcp_cite-nexus__search-papers`; a title
+only a title can be searched with `mcp_pancite__search-papers`; a title
 match is a lead, not a verification.
 
 ## Phase 3 - Fallback without the server
@@ -79,7 +79,7 @@ Fetch only the candidates that need it, at most one request per candidate.
 
 ## Offline
 
-Phase 1 always works. Without network, CiteNexus answers each lookup with
+Phase 1 always works. Without network, PanCite answers each lookup with
 status `unavailable` and names every provider's `network_error`, and
 `web_fetch` fails. Report those citations as UNAVAILABLE, offline. Never
 report them as NOT_FOUND, and never guess.

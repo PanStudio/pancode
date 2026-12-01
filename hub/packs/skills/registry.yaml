@@ -119,8 +119,8 @@ skills:
   # ── research ──
   - name: arxiv-literature
     path: research/arxiv-literature
-    version: 0.6.4
-    sha256: af69d61c6d91664e417b553ed5b59a204dee478d36ff36233028dc4d304edcf0
+    version: 0.6.5
+    sha256: 14b1d5d545516c48a95e2f74842741790ef226e077aef7bb4fc2e99ad4541147
   - name: experiment-protocol
     path: research/experiment-protocol
     version: 0.3.5

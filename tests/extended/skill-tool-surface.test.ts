@@ -193,8 +193,8 @@ it("lets a narrowed skill call the MCP capabilities its allowed-tools names", ()
 	const policy = agentSkillToolPolicy(["arxiv-literature"]);
 	ok(policy);
 	policy.loadedSkillPolicies.set(skill.name, skill);
-	strictEqual(evaluateSkillToolSurface(policy, "mcp_cite-nexus__get-citation"), null);
-	ok(evaluateSkillToolSurface(policy, "mcp_cite-nexus__search-papers"));
+	strictEqual(evaluateSkillToolSurface(policy, "mcp_pancite__get-citation"), null);
+	ok(evaluateSkillToolSurface(policy, "mcp_pancite__search-papers"));
 });
 
 it("keeps yolo skill allow lists advisory while honoring explicit denials", () => {

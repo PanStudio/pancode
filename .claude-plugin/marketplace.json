@@ -17,8 +17,8 @@
 		{
 			"name": "arxiv-literature",
 			"source": "./hub/packs/skills/research/arxiv-literature",
-			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
-			"version": "0.6.4",
+			"description": "Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.",
+			"version": "0.6.5",
 			"category": "research",
 			"license": "LicenseRef-PanCode-1.0"
 		},
@@ -159,8 +159,8 @@
 		{
 			"name": "literature",
 			"source": "./hub/packs/plugins/literature",
-			"description": "Literature pack: verifies citations and resolves DOIs and arXiv IDs through the CiteNexus MCP server from the cite-nexus pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup.",
-			"version": "0.3.1",
+			"description": "Literature pack: verifies citations and resolves DOIs and arXiv IDs through the PanCite MCP server from the pancite pack (key-free Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow: cited grounding, independent council proposals, a testability ranking and the smallest experiment per hypothesis, ending at the operator's own choice. Extends arxiv-literature. Needs network for every lookup.",
+			"version": "0.3.2",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {
 				"name": "PanCode"

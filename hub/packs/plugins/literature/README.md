@@ -4,21 +4,21 @@ Checks citations and turns paper identifiers into citation-ready entries. The
 pack adds the `citation-check` skill, plus an offline extractor for BibTeX and
 Markdown, and the `hypothesis-workflow` skill with its offline slate checker. It
 requires the `arxiv-literature` skill package. The pack declares no MCP server:
-its skills use the CiteNexus server from the `cite-nexus` pack, and
+its skills use the PanCite server from the `pancite` pack, and
 `arxiv-literature` uses the same server for BibTeX export and arXiv ID checks.
 
 ```bash
 pancode hub install plugin:literature --project --with-requirements
-pancode hub install plugin:cite-nexus --project
-pancode mcp list                 # shows cite-nexus from the cite-nexus pack
-pancode mcp trust cite-nexus     # if the gateway asks
+pancode hub install plugin:pancite --project
+pancode mcp list                 # shows pancite from the pancite pack
+pancode mcp trust pancite        # if the gateway asks
 ```
 
 | Skill | What it does |
 | --- | --- |
-| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline, verifies each through CiteNexus, and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE, with the evidence for each. It never edits a bibliography. |
+| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline, verifies each through PanCite, and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE, with the evidence for each. It never edits a bibliography. |
 | `hypothesis-workflow` | Turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding through the researcher agent and `citation-check` with every statement cited or marked unsourced, independent council proposals merged with disagreements kept, a testability ranking recorded with `decide` as advice, the smallest experiment for each top hypothesis (a `reproduce` or `numeric-compare` check where the work is computational), and a hazard checkpoint. It ends at the operator's own choice; a headless run ends with the ranked options. |
-| `arxiv-literature` (required package) | Searches arXiv and writes paper cards. With CiteNexus installed it exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. |
+| `arxiv-literature` (required package) | Searches arXiv and writes paper cards. With PanCite installed it exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. |
 
 ## The operator chooses
 
@@ -41,17 +41,17 @@ review every tool call.
 
 ## The server
 
-The CiteNexus server comes from the community `cite-nexus` pack, installed
-beside this one with `pancode hub install plugin:cite-nexus`. That pack pins
+The PanCite server comes from the community `pancite` pack, installed
+beside this one with `pancode hub install plugin:pancite`. That pack pins
 the server version and declares every tool it ships `read`, so lookups run
 without asking: the server writes no file, and it only queries scholarly
-services. Run `pancode mcp trust cite-nexus` if the gateway asks. `uvx` must be
+services. Run `pancode mcp trust pancite` if the gateway asks. `uvx` must be
 on `PATH`.
 
 The server uses only the free, key-free providers by default: Crossref,
 DataCite and Europe PMC for search, and arXiv when a request names it or an
 identifier is an arXiv ID. The pack sets no provider keys and stores no
-credential. CiteNexus can use keyed providers (OpenAlex, Semantic Scholar
+credential. PanCite can use keyed providers (OpenAlex, Semantic Scholar
 keys, SerpAPI, SearchApi, Scopus, Web of Science), but PanCode passes an MCP
 server only a safe allowlist of environment variables, so keys in your shell
 never reach this server. To use one, write your own user-scope `mcp.yaml`
@@ -64,11 +64,11 @@ GET requests against the Crossref, DataCite, doi.org and arXiv APIs.
 
 - The extractor (`assets/scripts/extract_citations.py`, stdlib Python 3.10+)
   needs no network and writes nothing.
-- Every verification or resolution needs network. Offline, CiteNexus answers
+- Every verification or resolution needs network. Offline, PanCite answers
   each lookup with status `unavailable` and names each provider's
   `network_error`. The skills report those citations as UNAVAILABLE, never as
   NOT_FOUND.
-- The CiteNexus server needs one online launch to install its environment.
+- The PanCite server needs one online launch to install its environment.
   After that it starts offline from uv's cache, and only its lookups fail.
 
 ## Data sources and their terms
@@ -81,5 +81,5 @@ GET requests against the Crossref, DataCite, doi.org and arXiv APIs.
 | arXiv API (`export.arxiv.org`) | arXiv IDs, metadata and arXiv BibTeX | arXiv's API terms of use: descriptive metadata is CC0; make no more than one request every three seconds, one connection at a time; do not store and serve e-prints; do not imply arXiv endorses your project. See https://info.arxiv.org/help/api/tou.html. |
 | doi.org handle API | Whether a DOI is registered at all (fallback only) | A public resolver lookup; the pack makes one request per DOI. |
 
-CiteNexus itself is MIT-licensed. The pack is under the PanCode License 1.0 and bundles no
+PanCite itself is Apache-2.0-licensed. The pack is under the PanCode License 1.0 and bundles no
 third-party code or data.

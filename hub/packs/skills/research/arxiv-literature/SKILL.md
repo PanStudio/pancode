@@ -1,6 +1,6 @@
 ---
 name: arxiv-literature
-description: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the CiteNexus server when the cite-nexus pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.
+description: Searches arXiv, summarizes or compares papers, and builds a compact literature survey as citation-ready, source-linked paper cards, with BibTeX export and ID verification through the PanCite server when the pancite pack is installed. Fetches arXiv directly by default and dispatches the researcher shadow agent only when the user asks for a deep or broad survey.
 triggers:
   - search arXiv
   - summarize an arXiv paper
@@ -8,14 +8,14 @@ triggers:
   - find recent research papers
   - build a literature survey
   - bibtex for this arxiv paper
-version: 0.6.4
+version: 0.6.5
 license: LicenseRef-PanCode-1.0
 allowed-tools:
   - web_fetch
   - gateway
-  - mcp_cite-nexus__get-citation
-  - mcp_cite-nexus__batch-citations
-  - mcp_cite-nexus__verify-citation
+  - mcp_pancite__get-citation
+  - mcp_pancite__batch-citations
+  - mcp_pancite__verify-citation
   - dispatch
   - read
   - grep

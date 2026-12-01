@@ -52,8 +52,8 @@ entries:
     name: arxiv-literature
     description: Searches arXiv, summarizes or compares papers, and builds a compact
       literature survey as citation-ready, source-linked paper cards, with
-      BibTeX export and ID verification through the CiteNexus server when the
-      cite-nexus pack is installed. Fetches arXiv directly by default and
+      BibTeX export and ID verification through the PanCite server when the
+      pancite pack is installed. Fetches arXiv directly by default and
       dispatches the researcher shadow agent only when the user asks for a deep
       or broad survey.
     category: research
@@ -65,9 +65,9 @@ entries:
       - find recent research papers
       - build a literature survey
       - bibtex for this arxiv paper
-    version: 0.6.4
+    version: 0.6.5
     sourceUrl: packs/skills/research/arxiv-literature
-    sha256: 74bfbc09732af13de62c5c14497fe9f7cfe9a16e4dbcf38aa666cddcdc8b24cf
+    sha256: 4746e059d9eb9f00a5cdee18cf5e47169dfde6fb111109c4196821b0acfcfd5e
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -75,8 +75,8 @@ entries:
         name: arxiv-literature
         description: Searches arXiv, summarizes or compares papers, and builds a compact
           literature survey as citation-ready, source-linked paper cards, with
-          BibTeX export and ID verification through the CiteNexus server when
-          the cite-nexus pack is installed. Fetches arXiv…
+          BibTeX export and ID verification through the PanCite server when the
+          pancite pack is installed. Fetches arXiv…
   - kind: skill
     publisher: pancode
     name: ast-grep
@@ -611,15 +611,15 @@ entries:
     publisher: pancode
     name: literature
     description: "Literature pack: verifies citations and resolves DOIs and arXiv
-      IDs through the CiteNexus MCP server from the cite-nexus pack (key-free
+      IDs through the PanCite MCP server from the pancite pack (key-free
       Crossref, DataCite, Europe PMC and arXiv), with an offline extractor for
       BibTeX and Markdown and a web_fetch fallback. Adds a hypothesis workflow:
       cited grounding, independent council proposals, a testability ranking and
       the smallest experiment per hypothesis, ending at the operator's own
       choice. Extends arxiv-literature. Needs network for every lookup."
-    version: 0.3.1
+    version: 0.3.2
     sourceUrl: packs/plugins/literature
-    sha256: e8235be849e8df58b2289b70b14718eed06a7f69f0cf7737b19b397f01749482
+    sha256: 68aafebd166a440d226cd3a92b3861c8c283b6b3a1bbc95bf909d0e7eaa9510f
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
@@ -629,7 +629,7 @@ entries:
         name: citation-check
         description: "Checks every citation in a bibliography or draft against scholarly
           records: extracts BibTeX entries, DOIs and arXiv IDs offline, verifies
-          each through the CiteNexus server (Crossref, DataCite, Europe PMC,
+          each through the PanCite server (Crossref, DataCite, Europe PMC,
           arXiv), and reports VERIFIED, MISMATCH, NOT_FOUND…"
       - kind: skill
         name: hypothesis-workflow

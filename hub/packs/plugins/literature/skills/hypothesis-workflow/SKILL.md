@@ -54,7 +54,7 @@ Collect what is known, with a source for every statement.
 1. Dispatch the `researcher` agent with the question and the constraints, and
    follow the `arxiv-literature` skill for arXiv search and paper cards. Ask
    for findings whose evidence names a DOI, `arxiv:<id>`, PMID or URL.
-2. Verify every identifier through the `citation-check` skill (CiteNexus
+2. Verify every identifier through the `citation-check` skill (PanCite
    `verify-citation`, or its `web_fetch` fallback). Record each source's
    verdict: VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE, or UNVERIFIED when no
    check ran.
