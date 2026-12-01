@@ -492,6 +492,18 @@ function ranRealTool(message: AgentMessage): boolean {
 	);
 }
 
+const HOST_REMINDER_ONLY = /^(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+$/u;
+
+/** True when a user message carries only host-framed `<system-reminder>` blocks (e.g. a pinned finish reminder). */
+function isHostReminderUserMessage(message: AgentMessage): boolean {
+	if (message.role !== "user") return false;
+	const text =
+		typeof message.content === "string"
+			? message.content
+			: message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+	return HOST_REMINDER_ONLY.test(text.trim());
+}
+
 /** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
 function finishOnlyToolCall(message: AgentMessage): boolean {
 	if (!("content" in message) || !Array.isArray(message.content)) return false;
@@ -572,7 +584,8 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
 		for (let index = messages.lastIndexOf(last) - 1; index >= 0; index -= 1) {
 			const candidate = messages[index];
-			if (candidate?.role === "user") break;
+			// Cross host-inserted `<system-reminder>` tails (such as FINISH_DECLARATION_REMINDER); stop at the operator's message.
+			if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) break;
 			if (replySegment(candidate) !== null) return null;
 		}
 	} else if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
