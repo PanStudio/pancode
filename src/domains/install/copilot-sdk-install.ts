@@ -76,7 +76,7 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 		npmArgs: ["--include=optional", "--ignore-scripts"],
 		lockTimeoutMs: 10 * 60_000,
 		...(options.signal ? { signal: options.signal } : {}),
-		resolveExisting: (target) => (resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE) !== null ? target : null),
+		isInstalled: (target) => resolvePackageInPrefix(target, COPILOT_SDK_PACKAGE) !== null,
 		npmFailureMessage: (result) =>
 			`Copilot SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${COPILOT_SDK_INSTALL_COMMAND}`,
 		afterNpm: async ({ staging }) => {
@@ -86,7 +86,6 @@ export async function installCopilotSdk(options: Pick<CopilotSdkInstallOptions, 
 			if (typeof sdk.CopilotClient !== "function")
 				throw new Error("Provisioned Copilot SDK does not export CopilotClient.");
 		},
-		resolveInstalled: (target) => target,
 	});
 }
 

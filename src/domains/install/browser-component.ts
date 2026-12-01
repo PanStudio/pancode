@@ -88,18 +88,21 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 	options.signal?.throwIfAborted();
 	if (!browserComponentInstallable())
 		throw new BrowserComponentUnavailableError("this process reads the operator's components");
-	return stageNpmComponent({
-		target: componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION),
+	const targetDir = componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION);
+	try {
+		const existing = resolveInPrefix(targetDir);
+		if (existing) return existing;
+	} catch {
+		// A broken install in this user's own component prefix is replaced from clean staging below.
+	}
+	options.onProgress?.(`installing ${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION}`);
+	const target = await stageNpmComponent({
+		target: targetDir,
 		packageName: PLAYWRIGHT_CORE_PACKAGE,
 		version: PLAYWRIGHT_CORE_VERSION,
 		lockTimeoutMs: 20 * 60_000,
 		...(options.signal ? { signal: options.signal } : {}),
-		extraEnv: (staging) => ({
-			PLAYWRIGHT_BROWSERS_PATH: join(staging, "browsers"),
-			PLAYWRIGHT_SKIP_BROWSER_GC: "1",
-		}),
-		onBeforeNpm: () => options.onProgress?.(`installing ${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION}`),
-		resolveExisting: resolveInPrefix,
+		isInstalled: (dir) => resolveInPrefix(dir) !== null,
 		npmFailureMessage: (result) =>
 			`browser provisioning failed installing ${PLAYWRIGHT_CORE_PACKAGE}: ${result.stderr || result.stdout}. Retry: ${BROWSER_INSTALL_COMMAND}`,
 		afterNpm: async ({ staging, node, env, runCommandVector }) => {
@@ -109,7 +112,11 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 				const shell = await runCommandVector(node, [cli, "install", "--only-shell", "chromium"], {
 					cwd: staging,
 					workspaceRoot: staging,
-					env,
+					env: {
+						...env,
+						PLAYWRIGHT_BROWSERS_PATH: join(staging, "browsers"),
+						PLAYWRIGHT_SKIP_BROWSER_GC: "1",
+					},
 					timeoutMs: 15 * 60_000,
 					maxOutputBytes: 200_000,
 					...(options.signal ? { signal: options.signal } : {}),
@@ -122,10 +129,8 @@ export async function installBrowserComponent(options: BrowserInstallOptions = {
 			}
 			if (!resolveInPrefix(staging)) throw new Error("browser provisioning completed without a usable browser.");
 		},
-		resolveInstalled: (target) => {
-			const installed = resolveInPrefix(target);
-			if (!installed) throw new Error("browser provisioning could not resolve the installed component.");
-			return installed;
-		},
 	});
+	const installed = resolveInPrefix(target);
+	if (!installed) throw new Error("browser provisioning could not resolve the installed component.");
+	return installed;
 }

@@ -104,7 +104,7 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 		preparedPrefixHint: CLAUDE_PREPARED_PREFIX_HINT,
 		lockTimeoutMs: 10 * 60_000,
 		...(options.signal ? { signal: options.signal } : {}),
-		resolveExisting: (target) => (resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE) !== null ? target : null),
+		isInstalled: (target) => resolvePackageInPrefix(target, CLAUDE_AGENT_SDK_PACKAGE) !== null,
 		npmFailureMessage: (result) =>
 			`Claude SDK provisioning failed: ${result.stderr || result.stdout}. Retry: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}`,
 		afterNpm: async ({ staging }) => {
@@ -113,7 +113,6 @@ export async function installClaudeAgentSdk(options: Pick<ClaudeSdkInstallOption
 			const sdk = await import(pathToFileURL(entry).href);
 			if (typeof sdk.query !== "function") throw new Error("Provisioned Claude SDK does not export query.");
 		},
-		resolveInstalled: (target) => target,
 	});
 }
 

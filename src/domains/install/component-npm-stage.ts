@@ -49,7 +49,7 @@ export interface StagedNpmContext {
 	runCommandVector: typeof RunCommandVector;
 }
 
-export interface StageNpmComponentOptions<T> {
+export interface StageNpmComponentOptions {
 	target: string;
 	packageName: string;
 	version: string;
@@ -57,12 +57,9 @@ export interface StageNpmComponentOptions<T> {
 	preparedPrefixHint?: string;
 	lockTimeoutMs: number;
 	signal?: AbortSignal;
-	extraEnv?: (staging: string) => Record<string, string>;
-	onBeforeNpm?: () => void;
-	resolveExisting: (target: string) => T | null;
+	isInstalled: (target: string) => boolean;
 	npmFailureMessage: (result: SafeCommandResult) => string;
 	afterNpm: (context: StagedNpmContext) => Promise<void>;
-	resolveInstalled: (target: string) => T;
 }
 
 /**
@@ -70,7 +67,7 @@ export interface StageNpmComponentOptions<T> {
  * there, install the pinned npm package into a sibling staging directory, run
  * component-specific verification/post-install steps, and swap atomically.
  */
-export async function stageNpmComponent<T>(options: StageNpmComponentOptions<T>): Promise<T> {
+export async function stageNpmComponent(options: StageNpmComponentOptions): Promise<string> {
 	options.signal?.throwIfAborted();
 	const { target } = options;
 	pancodeDataDir();
@@ -78,21 +75,20 @@ export async function stageNpmComponent<T>(options: StageNpmComponentOptions<T>)
 	return withStateFileLock(
 		target,
 		async () => {
-			let existing: T | null = null;
+			let present = false;
 			try {
-				existing = options.resolveExisting(target);
+				present = options.isInstalled(target);
 			} catch {
 				// A broken install in this user's own component prefix is replaced from clean staging below.
 			}
-			if (existing !== null) return existing;
+			if (present) return target;
 			const installation = inspectInstallation();
 			const node = installation.installer?.node ?? process.execPath;
 			const npm = resolveComponentNpmCommand(node, installation.installer !== undefined, options.preparedPrefixHint);
 			const staging = mkdtempSync(join(dirname(target), `.${options.version}-`));
-			const env = { ...componentNpmEnv(node), ...options.extraEnv?.(staging) };
+			const env = componentNpmEnv(node);
 			try {
 				const { runCommandVector } = await import("../../core/safe-exec.js");
-				options.onBeforeNpm?.();
 				const result = await runCommandVector(
 					npm.file,
 					[
@@ -119,7 +115,7 @@ export async function stageNpmComponent<T>(options: StageNpmComponentOptions<T>)
 				options.signal?.throwIfAborted();
 				rmSync(target, { recursive: true, force: true });
 				renameSync(staging, target);
-				return options.resolveInstalled(target);
+				return target;
 			} finally {
 				rmSync(staging, { recursive: true, force: true });
 			}
