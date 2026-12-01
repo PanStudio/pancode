@@ -52,7 +52,7 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { homeReadList } from "./sandbox/home-read-roots.js";
 import { type HomeReadList, RESOURCE_LIMIT_KEYS, RESOURCE_LIMIT_MAX, type SandboxMode } from "./sandbox/types.js";
 import type { SettingsDocumentRead } from "./settings-document.js";
-import { attachSettingsIssueLocations, readSettingsDocument } from "./settings-document.js";
+import { attachSettingsIssueLocations, createYamlLineLocator, readSettingsDocument } from "./settings-document.js";
 import { type SettingsIssue, SettingsValidationError } from "./settings-issues.js";
 import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
@@ -73,7 +73,6 @@ export interface SettingsLayerIssue {
 	message: string;
 	kind?: NonNullable<SettingsIssue["kind"]>;
 	line?: number;
-	unknownKey?: true;
 }
 
 interface SettingsLayerInfo {
@@ -1417,28 +1416,24 @@ function validateLayerStack(
 		["project", prepared.project],
 		["project.local", prepared.local],
 	]);
-	const unlocated = validation.issues
-		.filter((issue) => !downgraded.has(issue.path))
-		.map((issue) => ({ origin: settingsSourceFor(sources, issue.path), issue }));
-	const byOrigin = new Map<SettingsOrigin, SettingsIssue[]>();
-	for (const entry of unlocated) {
-		const list = byOrigin.get(entry.origin) ?? [];
-		list.push(entry.issue);
-		byOrigin.set(entry.origin, list);
-	}
-	for (const [origin, originIssues] of byOrigin) {
-		const layer = layersByOrigin.get(origin);
-		const located =
-			layer?.text !== undefined ? attachSettingsIssueLocations(originIssues, layer.path, layer.text) : originIssues;
-		for (const issue of located) {
-			issues.push({
-				origin,
-				path: issue.path,
-				message: issue.message,
-				...(issue.line !== undefined ? { line: issue.line } : {}),
-				...(issue.unknownKey ? { unknownKey: true as const } : {}),
-			});
+	const locators = new Map<SettingsOrigin, ((path: string) => number | undefined) | null>();
+	const lineFor = (origin: SettingsOrigin, path: string): number | undefined => {
+		if (!locators.has(origin)) {
+			const text = layersByOrigin.get(origin)?.text;
+			locators.set(origin, text === undefined ? null : createYamlLineLocator(text));
 		}
+		return locators.get(origin)?.(path);
+	};
+	for (const issue of validation.issues) {
+		if (downgraded.has(issue.path)) continue;
+		const origin = settingsSourceFor(sources, issue.path);
+		const line = (issue.kind ?? "schema") === "schema" ? lineFor(origin, issue.path) : undefined;
+		issues.push({
+			origin,
+			path: issue.path,
+			message: issue.message,
+			...(line !== undefined ? { line } : {}),
+		});
 	}
 	// AUD-2 finding 4: keep rejected input in diagnostics before attributing its fallback.
 	for (const path of Object.keys(sources)) {
@@ -1482,7 +1477,6 @@ export function readLayeredSettings(cwd: string | null, options: ReadLayeredSett
 					path: issue.path,
 					message: issue.message,
 					...(issue.kind ? { kind: issue.kind } : {}),
-					...(issue.unknownKey ? { unknownKey: true as const } : {}),
 				}));
 	const strictUserIssues =
 		user.text !== undefined && rawStrictUserIssues.length > 0
@@ -1521,12 +1515,11 @@ export function readStrictLayeredSettings(cwd: string, options: ReadLayeredSetti
 	const reportedUserIssues = layered.issues
 		.filter((issue) => issue.origin === "user")
 		.map(
-			({ path, message, kind, line, unknownKey }): SettingsIssue => ({
+			({ path, message, kind, line }): SettingsIssue => ({
 				path,
 				message,
 				...(kind ? { kind } : {}),
 				...(userFile !== undefined && line !== undefined ? { file: userFile, line } : {}),
-				...(unknownKey ? { unknownKey: true as const } : {}),
 			}),
 		);
 	const same = (a: SettingsIssue, b: SettingsIssue) => a.path === b.path && a.message === b.message && a.kind === b.kind;

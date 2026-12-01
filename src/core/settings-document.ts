@@ -98,6 +98,25 @@ function findYamlOffset(node: unknown, path: string): number | null {
 }
 
 /**
+ * Parse `text` once into a line-number lookup by validator path. Returns null when `text` cannot be parsed.
+ */
+export function createYamlLineLocator(text: string): ((path: string) => number | undefined) | null {
+	const lineCounter = new LineCounter();
+	let contents: unknown;
+	try {
+		contents = parseDocument(text, { lineCounter }).contents;
+	} catch {
+		// Unparseable text already produces a syntax issue with its own line and column.
+		return null;
+	}
+	return (path: string): number | undefined => {
+		if (path === "(root)") return undefined;
+		const offset = findYamlOffset(contents, path);
+		return offset === null ? undefined : lineCounter.linePos(offset).line;
+	};
+}
+
+/**
  * Attach 1-based line numbers from `text` to schema issues so startup errors name the exact file and line.
  * Only parses the AST when there are issues to locate, keeping the valid read path untouched.
  */
@@ -107,19 +126,11 @@ export function attachSettingsIssueLocations<T extends Pick<SettingsIssue, "path
 	text: string,
 ): T[] {
 	if (issues.length === 0) return [];
-	const lineCounter = new LineCounter();
-	let contents: unknown;
-	try {
-		contents = parseDocument(text, { lineCounter }).contents;
-	} catch {
-		// Unparseable text already produces a syntax issue with its own line and column.
-		return [...issues];
-	}
+	const locate = createYamlLineLocator(text);
+	if (locate === null) return [...issues];
 	return issues.map((issue) => {
-		if ((issue.kind ?? "schema") !== "schema" || issue.path === "(root)") return issue;
-		const offset = findYamlOffset(contents, issue.path);
-		if (offset === null) return issue;
-		const pos = lineCounter.linePos(offset);
-		return { ...issue, file, line: pos.line };
+		if ((issue.kind ?? "schema") !== "schema") return issue;
+		const line = locate(issue.path);
+		return line === undefined ? issue : { ...issue, file, line };
 	});
 }
