@@ -116,7 +116,9 @@ export function createAppProjection(scope: ApplicationScope) {
 		appendTranscriptNotice: (level, text, source) => appendNotice(level, text, busNoticeSink, source),
 		refreshSettingsOverlay: () => scope.overlayLifecycle.refreshSettingsOverlay(),
 		onConfigHotReload: (settings) => {
-			keybindings.reload(settings.interface.keybindings ?? {});
+			// Read the effective view so an unrelated hot reload keeps any session-scoped keybinding override.
+			const effective = deps.getSettings?.() ?? settings;
+			keybindings.reload(effective.interface.keybindings ?? {});
 			presentation.announceSettingChanges();
 			footer.refresh();
 			tui.requestRender();

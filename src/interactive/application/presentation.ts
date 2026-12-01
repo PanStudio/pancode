@@ -201,8 +201,21 @@ export function createAppPresentation(scope: ApplicationScope) {
 						tui.requestRender();
 					},
 				});
+	const commitSettingWithFeedback =
+		yoloActivation === undefined
+			? undefined
+			: (...args: Parameters<typeof yoloActivation.commit>): ReturnType<typeof yoloActivation.commit> => {
+					const [id, next, scope] = args;
+					const committed = yoloActivation.commit(...args);
+					// Session overrides skip config.hot_reloaded, so reload keybindings directly when one commits.
+					if (committed && id === "interface.keybindings" && scope === "session") {
+						keybindings.reload(deps.getSettings?.().interface.keybindings ?? next.interface.keybindings ?? {});
+					}
+					presentation.announceSettingChanges();
+					return committed;
+				};
 	const settingActions = {
-		...(yoloActivation ? { commitSetting: withSettingFeedback(yoloActivation.commit) } : {}),
+		...(commitSettingWithFeedback ? { commitSetting: commitSettingWithFeedback } : {}),
 		...(deps.writeSettings ? { writeSettings: withSettingFeedback(deps.writeSettings) } : {}),
 		...(deps.onSetThinkingLevel ? { onSetThinkingLevel: withSettingFeedback(deps.onSetThinkingLevel) } : {}),
 		...(deps.onSelectModel ? { onSelectModel: withSettingFeedback(deps.onSelectModel) } : {}),

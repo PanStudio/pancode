@@ -364,7 +364,8 @@ export function validateKeybindings(issues: Issues, path: string, value: unknown
 			if (parsed !== undefined) next[id] = parsed;
 		} else if (Array.isArray(rawValue)) {
 			const parsed = expectStringArray(issues, `${path}.${id}`, rawValue);
-			if (parsed !== undefined && parsed.length > 0) next[id] = parsed;
+			// An explicit empty list disables the binding rather than reverting to default.
+			if (parsed !== undefined && (parsed.length > 0 || rawValue.length === 0)) next[id] = parsed;
 		} else issues.add(`${path}.${id}`, `expected a string or list of strings, got ${describe(rawValue)}`);
 	}
 	return next;

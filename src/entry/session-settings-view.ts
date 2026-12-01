@@ -480,12 +480,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			}
 			return;
 		}
-		if (scope === "project") {
-			persistProjectMutation((saved) => setAtPath(saved, id, value), source);
-			sessionOverrides.delete(id);
-			bumpSessionState();
-			return;
-		}
 		// Same contract as a routing save: a refused write leaves the session
 		// override it would have replaced in place.
 		const hadOverride = sessionOverrides.has(id);
@@ -493,7 +487,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		sessionOverrides.delete(id);
 		bumpSessionState();
 		try {
-			persistSavedMutation((saved) => setAtPath(saved, id, value), source);
+			const persist = scope === "project" ? persistProjectMutation : persistSavedMutation;
+			persist((saved) => setAtPath(saved, id, value), source);
 		} catch (error) {
 			if (hadOverride) sessionOverrides.set(id, priorOverride);
 			bumpSessionState();

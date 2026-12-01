@@ -316,7 +316,7 @@ export const SETTINGS_HELP_BY_ID: Partial<Record<string, string>> = {
 	"safety.review.cadenceToolCalls":
 		"Set a tool count to check work during a long turn. Leave blank to review only when the turn ends.",
 	"interface.keybindings":
-		"Alt+O cycles output detail: compact, standard, detailed across terminal surfaces. Use /view for full reasoning and action details. Shift+Tab changes model thinking effort.",
+		'Map of action id to key or key list, e.g. {"pancode.leader": "ctrl+\\\\"}. Use [] to disable an action; /help lists all action ids.',
 };
 
 /** Per-value meaning, surfaced for the current value of an enum knob. */
