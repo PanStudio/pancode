@@ -1,23 +1,26 @@
 # Literature pack
 
-Checks citations and turns paper identifiers into citation-ready entries. The
-pack adds the `citation-check` skill, plus an offline extractor for BibTeX and
-Markdown, and the `hypothesis-workflow` skill with its offline slate checker. It
-requires the `arxiv-literature` skill package. The pack declares no MCP server:
-its skills use the PanCite server from the `pancite` pack, and
-`arxiv-literature` uses the same server for BibTeX export and arXiv ID checks.
+Pairs PanCode's offline scripts, subagents (`researcher` and multi-model
+councils), and operator-controlled workflows with the PanCite MCP server from
+the `pancite` pack. The pack adds the `citation-check` skill (with its offline
+BibTeX and Markdown extractor) and the `hypothesis-workflow` skill (with its
+offline slate checker), and requires the `arxiv-literature` skill package. It
+declares no MCP server and does not duplicate the scholarly workflows PanCite
+ships over MCP.
 
 ```bash
 pancode hub install plugin:literature --project --with-requirements
 pancode hub install plugin:pancite --project
 pancode mcp list                 # shows pancite from the pancite pack
-pancode mcp trust pancite        # if the gateway asks
+pancode mcp trust pancite        # launch and tool-surface trust
+pancode mcp trust pancite --network  # allow sandboxed researcher workers to query PanCite
+pancode mcp trust pancite --skill evidence-policy     # or research-workflows, literature-review, bibliography-audit
 ```
 
 | Skill | What it does |
 | --- | --- |
-| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline, verifies each through PanCite, and reports VERIFIED, MISMATCH, NOT_FOUND, UNAVAILABLE or UNVERIFIABLE, with the evidence for each. It never edits a bibliography. |
-| `hypothesis-workflow` | Turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding through the researcher agent and `citation-check` with every statement cited or marked unsourced, independent council proposals merged with disagreements kept, a testability ranking recorded with `decide` as advice, the smallest experiment for each top hypothesis (a `reproduce` or `numeric-compare` check where the work is computational), and a hazard checkpoint. It ends at the operator's own choice; a headless run ends with the ranked options. |
+| `citation-check` | Extracts BibTeX entries, DOIs and arXiv IDs from `.bib`, `.tex` or `.md` files offline with `run_script`, delegates verification to PanCite (following PanCite's `pancite:bibliography-audit` skill when approved) with a `web_fetch` fallback, and prints a verdict report without editing the bibliography. |
+| `hypothesis-workflow` | Turns a research question into ranked, testable hypotheses: intake through `ask_user`, literature grounding through the `researcher` subagent, PanCite's MCP skills and `citation-check`, independent council proposals merged with disagreements kept, a testability ranking recorded with `decide` as advice, the smallest experiment for each top hypothesis (a `reproduce` or `numeric-compare` check where the work is computational), and a hazard checkpoint. It ends at the operator's own choice; a headless run ends with the ranked options. |
 | `arxiv-literature` (required package) | Searches arXiv and writes paper cards. With PanCite installed it exports BibTeX, RIS or CSL-JSON and verifies arXiv IDs. |
 
 ## The operator chooses
@@ -45,8 +48,23 @@ The PanCite server comes from the community `pancite` pack, installed
 beside this one with `pancode hub install plugin:pancite`. That pack pins
 the server version and declares every tool it ships `read`, so lookups run
 without asking: the server writes no file, and it only queries scholarly
-services. Run `pancode mcp trust pancite` if the gateway asks. `uvx` must be
-on `PATH`.
+services. `uvx` must be on `PATH`.
+
+PanCite itself ships scholarly tools, resources (`pancite://methodology`,
+`pancite://providers`, `pancite://workflows`), prompts
+(`/pancite:literature-review` and `/pancite:bibliography-audit`), and MCP
+skills (`pancite:evidence-policy`, `pancite:research-workflows`,
+`pancite:literature-review`, `pancite:bibliography-audit`). Trust controls how
+each surface reaches PanCode:
+
+- `pancode mcp trust pancite` approves launching the server and its tool surface.
+- `pancode mcp trust pancite --network` grants the server network access inside
+  sandboxed fleet workers such as `researcher`.
+- `pancode mcp trust pancite --skill <name>` approves a PanCite MCP skill so
+  `/skill pancite:<name>` or `context(scope="skills", name="pancite:<name>")`
+  can load it.
+- Resources can be attached with `@pancite:pancite://methodology` (or read via
+  `mcp_pancite__:read_resource`).
 
 The server uses only the free, key-free providers by default: Crossref,
 DataCite and Europe PMC for search, and arXiv when a request names it or an
