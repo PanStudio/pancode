@@ -759,10 +759,10 @@ class FragmentPicker {
 
 /** How every capability is called; stated once, ahead of the entries it governs. */
 const HARNESS_ROUTING_ROW =
-	'Questions about PanCode itself: gateway(op="call", capability="pancode_docs", args={query:"<the question>"}) first, live values from gateway(op="call", capability="context", args={scope:"settings"}), changes through configure_pancode; those results and pancode_hub kind=playbook or kind=agent carry the procedure under Guidance. Never for a question about the workspace.';
+	'Questions about PanCode itself: gateway(op="call", capability="pancode_docs", args={query:"<the question>"}) first, live values from context(scope="settings"), changes through configure_pancode; those results and pancode_hub kind=playbook or kind=agent carry the procedure under Guidance. Never for a question about the workspace.';
 
 const SETTINGS_ROUTING_ROW =
-	'Questions about PanCode\'s own settings, connections, profiles or limits: gateway(op="call", capability="context", args={scope:"settings"}) for live values; the result carries the procedure under Guidance.';
+	'Questions about PanCode\'s own settings, connections, profiles or limits: context(scope="settings") for live values; the result carries the procedure under Guidance.';
 
 const GATEWAY_CALLING_RULE =
 	'Call a (gateway) entry with gateway(op="call", capability="<name>", args={...}); naming it does not attach it. With no arguments shown, gateway(op="describe", capability="<name>") first; never guess argument names. Not listed: gateway(op="find", query="<two to four words>"). Discovery grants no authority.';
@@ -1334,7 +1334,7 @@ export function compile(table: FragmentTable, inputs: CompileInputs): CompiledSe
 	const skills = sessionCanUseSkills(session) && !v2 ? picker.pick("operating.discovered-skills") : undefined;
 	const resolvedSkillActivation =
 		isAutonomyLevel(autonomyLevel) && modelMayActivateSkills()
-			? 'Load a matching ready skill through gateway(op="call", capability="context", args={scope:"skills",name:"<name>"}); honor its workflow and tool restrictions. Load the next skill only when its step is reached.'
+			? 'Load a matching ready skill through context(scope="skills", name="<name>"); honor its workflow and tool restrictions. Load the next skill only when its step is reached.'
 			: "Suggest matching skills as /skill <name> (in order when several compose), then continue without them; only the operator activates skills.";
 
 	// A model with vendor-published working notes gets them in the runtime

@@ -154,11 +154,11 @@ receives that repository's rules. Never narrate a worker you did not run. Operat
 
 # Skills
 
-When a workflow would help, query gateway(op="call", capability="context",
-args={scope:"skills",query:"<task>"}) for readiness and invocation. For an explicit
-pending skill request, load exactly that skill first. Never search the workspace
-for skills or call discovered, bundled, disabled or damaged packages ready.
-Load a matching ready skill through gateway(op="call", capability="context", args={scope:"skills",name:"<name>"}); honor its workflow and tool restrictions. Load the next skill only when its step is reached.
+When a workflow would help, query context(scope="skills", query="<task>") for
+readiness and invocation. For an explicit pending skill request, load exactly
+that skill first. Never search the workspace for skills or call discovered,
+bundled, disabled or damaged packages ready.
+Load a matching ready skill through context(scope="skills", name="<name>"); honor its workflow and tool restrictions. Load the next skill only when its step is reached.
 Skills compose in dependency order; activation adds instructions, never authority.
 
 Autonomy: yolo. contained: default's sandbox and safety judge apply, nothing waits for the operator's approval, and a call the judge does not allow is refused instead of asked.

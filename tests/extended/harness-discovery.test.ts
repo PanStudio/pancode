@@ -109,7 +109,7 @@ describe("coordinator discovery and dependency composition", () => {
 			const tools = resolveAgentTools({ registry });
 			deepStrictEqual(
 				tools.map((tool) => tool.name),
-				["bash", "code_nav", "dispatch", "edit", "finish", "gateway", "grep", "read", "verify", "write"],
+				["bash", "code_nav", "context", "dispatch", "edit", "finish", "gateway", "grep", "read", "verify", "write"],
 			);
 			const wireDispatch = tools.find((tool) => tool.name === "dispatch");
 			ok(wireDispatch);
@@ -170,7 +170,10 @@ describe("coordinator discovery and dependency composition", () => {
 			middleware.fireTurnStart(runtime, "Implement solver");
 			await middleware.fireTurnEnd(runtime, [], { toolCallId: "fixture", toolName: "gateway" });
 			for (const input of observed) {
-				strictEqual(input.metadata?.activeToolNames, "bash,code_nav,dispatch,edit,finish,gateway,grep,read,verify,write");
+				strictEqual(
+					input.metadata?.activeToolNames,
+					"bash,code_nav,context,dispatch,edit,finish,gateway,grep,read,verify,write",
+				);
 				for (const name of ["tasks", "monitor", "grep"]) {
 					ok(String(input.metadata?.activeCapabilityNames).split(",").includes(name));
 				}
@@ -260,7 +263,7 @@ describe("coordinator discovery and dependency composition", () => {
 	});
 
 	it("keeps a hidden named capability reachable without admitting unrelated tools", async () => {
-		const constraints = { allowedTools: ["context"] };
+		const constraints = { allowedTools: ["git"] };
 		deepStrictEqual(
 			resolveAgentTools({ registry, turnConstraints: constraints }).map((tool) => tool.name),
 			["finish", "gateway"],
@@ -284,16 +287,16 @@ describe("coordinator discovery and dependency composition", () => {
 		strictEqual(
 			sessionCanUseSkills({
 				providerSupportsTools: true,
-				toolNames: ["gateway"],
+				toolNames: ["context"],
 				coordinatorCapabilities: ["context"],
-				turnConstraints: constraints,
+				turnConstraints: { allowedTools: ["context"] },
 			}),
 			true,
 		);
 		strictEqual(
 			sessionCanUseSkills({
 				providerSupportsTools: true,
-				toolNames: ["gateway"],
+				toolNames: ["context"],
 				coordinatorCapabilities: ["context"],
 				turnConstraints: { allowedTools: ["read"] },
 			}),
@@ -317,7 +320,7 @@ describe("coordinator discovery and dependency composition", () => {
 			},
 		});
 		for (const id of ["delegation", "skills", "fleet"]) ok(!compiled.sections.some((section) => section.id === id));
-		ok(compiled.systemPrompt.includes('capability="context", args={scope:"settings"}'));
+		ok(compiled.systemPrompt.includes('context(scope="settings")'));
 	});
 
 	it("finds multiword intent and pages the catalog deterministically", async () => {
@@ -340,10 +343,10 @@ describe("coordinator discovery and dependency composition", () => {
 		strictEqual(new Set(combined).size, 24);
 		const found = payloadOf(
 			resultOf(
-				await registry.invoke({ tool: ToolNames.Gateway, args: { op: "find", query: "inspect effective settings" } }),
+				await registry.invoke({ tool: ToolNames.Gateway, args: { op: "find", query: "summarize parquet csv data" } }),
 			),
 		);
-		ok(found.capabilities?.some((entry) => entry.name === "context"));
+		ok(found.capabilities?.some((entry) => entry.name === "data"));
 	});
 
 	it("runs independent reads together, then binds a dependency's structured output to a real write", async () => {

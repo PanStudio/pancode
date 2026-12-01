@@ -75,7 +75,7 @@ for (const level of AUTONOMY_LEVELS) {
 		assert.match(text, /Install only when requested or approved/);
 		assert.doesNotMatch(text, /\{SKILL_ACTIVATION_POLICY\}/);
 		if (enabled) {
-			assert.match(text, /Load a matching ready skill through gateway/);
+			assert.match(text, /Load a matching ready skill through context/);
 			assert.doesNotMatch(text, /only the operator\s+activates|Skills are operator-activated/i);
 			assert.ok(evaluateSkillToolSurface(pendingSkillPolicy, "bash"));
 			assert.equal(evaluateSkillToolSurface(pendingSkillPolicy, "read"), null);

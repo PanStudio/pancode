@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "6414b88605785b8d8a9fe9f59798ac32561d2209d0e0860c6adf3cc71fe10043",
+		"sha256": "453acba4e396b4e778f554d261367b50a4edd42237680d877e15cf83aa934c01",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -533,7 +533,7 @@
 			"kind": "skill",
 			"name": "pancode-tour",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
 			"category": "meta",
 			"tier": "core",
@@ -541,7 +541,7 @@
 			"source": {
 				"path": "hub/packs/skills/meta/pancode-tour"
 			},
-			"sha256": "16cbb2b68bb3ecdeb4908a1cb7d1d00a7d2aedb3722bf3dc0dfe7f34250b5bed",
+			"sha256": "425be85132949798c2d3a38e2dcb2628c12e08ac3d948de5bfdddaf8c771c49b",
 			"install": "pancode hub install skill:pancode-tour"
 		},
 		{

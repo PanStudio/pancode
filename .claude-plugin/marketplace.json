@@ -194,7 +194,7 @@
 			"name": "pancode-tour",
 			"source": "./hub/packs/skills/meta/pancode-tour",
 			"description": "Runs a hands-on interactive tour of PanCode in the operator's workspace: workspace inspection, a read-only parallel scout dispatch, /view and /rewind, a configure_pancode preview, and how bundled specialist packs are suggested and installed.",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"category": "meta",
 			"license": "LicenseRef-PanCode-1.0"
 		},

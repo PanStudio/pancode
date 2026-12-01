@@ -109,6 +109,7 @@ describe("gateway in the session prompt", () => {
 				ToolNames.Grep,
 				ToolNames.CodeNav,
 				ToolNames.Dispatch,
+				ToolNames.Context,
 			]) {
 				ok(names.includes(present), `${present} is attached`);
 			}
@@ -120,7 +121,6 @@ describe("gateway in the session prompt", () => {
 				ToolNames.Git,
 				ToolNames.Data,
 				ToolNames.RunScript,
-				ToolNames.Context,
 			]) {
 				ok(!names.includes(absent), `${absent} is not attached`);
 			}
@@ -189,7 +189,8 @@ describe("gateway in the session prompt", () => {
 			// 13,962: bash and verify declare unsandboxed_reason, the operator-shown reason an escape now requires (sandbox D9).
 			// 13,966: dispatch names its route field connection, four bytes longer than target.
 			// 14,621: edit takes notebook cell operations (lead23 APPROVE 2026-11-29 18:17Z), instead of a new tool.
-			ok(total <= 14_621, `ten attached tools must stay within 14,621 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
+			// 15,945: context attaches directly on the coordinator (+1,324 bytes, full description kept; maintainer 2026-12-01).
+			ok(total <= 15_945, `eleven attached tools must stay within 15,945 bytes, down from ${ATTACHED_BUDGET_BYTES}`);
 			const gateway = sizes.find((entry) => entry.name === ToolNames.Gateway);
 			ok(gateway !== undefined && gateway.bytes < 2_048, `the gateway schema stays small: ${gateway?.bytes}`);
 			doesNotMatch(
