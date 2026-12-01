@@ -232,7 +232,7 @@ function receiptGlyph(outcome: string): string {
 	if (outcome === "Done") return `${GREEN_OK()}${GLYPH.ok}${RESET} `;
 	// Nothing went wrong, and the work is not done either: the dispatch mark says where it went.
 	if (outcome.startsWith(TURN_ENDED)) return `${SECONDARY()}${GLYPH.phaseDispatch}${RESET} `;
-	if (outcome === "Failed") return `${RED_CRIT()}${GLYPH.error}${RESET} `;
+	if (outcome === "Failed" || outcome === "No answer") return `${RED_CRIT()}${GLYPH.error}${RESET} `;
 	if (outcome === "Cancelled") return `${SECONDARY()}${GLYPH.cancelled}${RESET} `;
 	return `${AMBER_WARN()}${GLYPH.warn}${RESET} `;
 }

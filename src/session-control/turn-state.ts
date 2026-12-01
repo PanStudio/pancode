@@ -336,9 +336,9 @@ export interface ChatTurnState {
 	 */
 	finishOutputRefused: boolean;
 	/**
-	 * An assistant reply segment settled since the operator's prompt (`replySegment !== null`): `finish.run` accepts a
-	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on a
-	 * handed-over operator message; a yolo continuation of the prompt keeps it.
+	 * An assistant reply segment settled in the current user turn (`replySegment !== null`): `finish.run` accepts a
+	 * declaration once this turn has replied, and `finishRoundDue` pins a declaration round only after it. Reset on
+	 * every settled user message, including a yolo continuation prompt (`turn-runtime/events.ts`).
 	 */
 	turnReplied: boolean;
 	currentPendingSkillPolicy: PendingSkillToolPolicy | undefined;
