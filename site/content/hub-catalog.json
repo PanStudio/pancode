@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "ffd967ea4afbffe7eb6355a33420935df8660c111e8250c5273e9bcded1db89f",
+		"sha256": "def9859d0094ce0e22a540107cb1aee20d5162889cda649204e5383276e7b019",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -68,6 +68,23 @@
 		},
 		{
 			"kind": "extension",
+			"name": "panwrite",
+			"publisher": "panstudio",
+			"version": "1.2.0",
+			"description": "The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/panwrite",
+				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"path": "pancode/extension"
+			},
+			"sha256": "ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486",
+			"install": "pancode hub install extension:panwrite"
+		},
+		{
+			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
 			"version": "0.1.0",
@@ -80,23 +97,6 @@
 			},
 			"sha256": "84e60e024056e1ec9b3889e454bb1290d695bd49bd7933e54257b2759100c663",
 			"install": "pancode hub install extension:research"
-		},
-		{
-			"kind": "extension",
-			"name": "wtfp",
-			"publisher": "panstudio",
-			"version": "0.9.0",
-			"description": "The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/wtf-p",
-				"commit": "d227608f6a7b814b914c2bb2fabbee5611b846b8",
-				"path": "pancode/extension"
-			},
-			"sha256": "69ecae553e9f4858887692dab08bebbe12f2c8aec03cf936248ed8f8ee578e58",
-			"install": "pancode hub install extension:wtfp"
 		},
 		{
 			"kind": "plugin",
@@ -197,6 +197,23 @@
 		},
 		{
 			"kind": "plugin",
+			"name": "panwrite",
+			"publisher": "panstudio",
+			"version": "1.2.0",
+			"description": "Portable, evidence-grounded academic research and writing workflows.",
+			"category": null,
+			"tier": "verified",
+			"licence": "Apache-2.0",
+			"source": {
+				"repository": "https://github.com/PanStudio/panwrite",
+				"commit": "8079b37d765c5c82666717a69d2a8f4b098f9662",
+				"path": "pancode/plugin"
+			},
+			"sha256": "ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c",
+			"install": "pancode hub install plugin:panwrite"
+		},
+		{
+			"kind": "plugin",
 			"name": "science-data",
 			"publisher": "pancode",
 			"version": "0.5.1",
@@ -224,23 +241,6 @@
 			},
 			"sha256": "4865df3e97d8e8455da1b29293d7d34b1dc9c5990b7ac0a33ec7224b4245f3f2",
 			"install": "pancode hub install plugin:ts-simplify"
-		},
-		{
-			"kind": "plugin",
-			"name": "wtfp",
-			"publisher": "panstudio",
-			"version": "0.9.0",
-			"description": "Portable, evidence-grounded academic research and writing workflows.",
-			"category": null,
-			"tier": "verified",
-			"licence": "MIT",
-			"source": {
-				"repository": "https://github.com/akougkas/wtf-p",
-				"commit": "d227608f6a7b814b914c2bb2fabbee5611b846b8",
-				"path": "pancode/plugin"
-			},
-			"sha256": "c0a73ae539ba73838f7a37d363d99a6390e4b8c6d396b929ba8c1690676db2c1",
-			"install": "pancode hub install plugin:wtfp"
 		},
 		{
 			"kind": "plugin",

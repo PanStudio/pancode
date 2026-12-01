@@ -70,8 +70,8 @@ pancode hub install plugin:hpc --project
 pack                            version  state      origin   publisher
 extension:local-status          0.1.1    available  bundled  pancode core LicenseRef-PanCode-1.0
   A small local status command and ambient status example.
-extension:wtfp                  0.9.0    available  bundled  panstudio verified MIT
-  The WTF-P writing desk for PanCode; paper state, gates and the write guard run in code.
+extension:panwrite              1.2.0    available  bundled  panstudio verified Apache-2.0
+  The PanWrite writing desk for PanCode; paper state, gates and the write guard run in code.
 ```
 
 `inspect` reads a local pack directory, an installed copy (the project copy first) or an indexed pack staged without installing, and exits 1 when the manifest is invalid. The install review names the publisher, tier and licence, and the commit a remote source is fetched at. `--force` replaces an ordinary installed pack and keeps edited files in a reported recovery directory; it never overrides a source pin, identity or version mismatch. Without `--force`, installing over an existing copy is refused with ``<ref> is already installed in <scope> scope; update it instead, or reinstall it with `pancode hub install <ref> --force` ``.
@@ -347,8 +347,8 @@ The bundled index holds five community rows, all published by `panstudio` at tie
 
 | Pack | Licence | Provides | Source (repository at commit, subdirectory) |
 | --- | --- | --- | --- |
-| `plugin:wtfp` (0.9.0) | MIT | seven academic research and writing skills (`wtfp-start-project`, `wtfp-plan-section`, `wtfp-write-section`, `wtfp-review-manuscript`, `wtfp-research-literature`, `wtfp-deliver-research`, `wtfp-manage-project`), eleven agents, two playbooks and the `/wtfp:` prompts | `github.com/akougkas/wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/plugin` |
-| `extension:wtfp` (0.9.0) | MIT | the WTF-P writing desk for `plugin:wtfp`: paper state, gates and a write guard that run in code | `github.com/akougkas/wtf-p` at `d227608f6a7b814b914c2bb2fabbee5611b846b8`, `pancode/extension` |
+| `plugin:panwrite` (1.2.0) | Apache-2.0 | seven academic research and writing skills (`panwrite-start-project`, `panwrite-plan-section`, `panwrite-write-section`, `panwrite-review-manuscript`, `panwrite-research-literature`, `panwrite-deliver-research`, `panwrite-manage-project`), eleven agents (`argument-verifier`, `citation-expert`, `citation-formatter`, `coherence-checker`, `outliner`, `plan-checker`, `prose-polisher`, `research-synthesizer`, `section-planner`, `section-reviewer`, `section-writer`), two playbooks (`panwrite-plan-section`, `panwrite-draft-review`) and the `/panwrite:` prompts | `github.com/PanStudio/panwrite` at `8079b37d765c5c82666717a69d2a8f4b098f9662`, `pancode/plugin` |
+| `extension:panwrite` (1.2.0) | Apache-2.0 | the PanWrite writing desk for `plugin:panwrite`: paper state, gates and a write guard that run in code | `github.com/PanStudio/panwrite` at `8079b37d765c5c82666717a69d2a8f4b098f9662`, `pancode/extension` |
 | `plugin:zulipchat` (0.8.3) | MIT | an MCP server (`uvx zulipchat-mcp@0.8.3`) and the `zulipchat` skill: Zulip messaging and search, and hand-off to Zulip agent bots | `github.com/PanStudio/zulipchat-mcp` at `d70d96d30d9e14b16a7748a690fac161dea31411`, `pancode` |
 | `plugin:autotldr` (0.2.2) | Apache-2.0 | the AutoTLDR MCP server (`uvx --from autotldr==0.2.2`), which summarizes a source in the shape asked for | `github.com/PanStudio/autotldr` at `d4848816bfdc3149e2b2d83f2b4afe5db2d2d09c`, `pancode` |
 | `plugin:pancite` (0.4.0) | Apache-2.0 | the `pancite` MCP server (`uvx --from pancite==0.4.0`): scholarly metadata search, identifier resolution, reference checks and BibTeX, RIS or CSL-JSON export, key-free by default; the server the literature pack's skills call | `github.com/PanStudio/pancite` at `5c59af16cab408e4019edc573d472a1271dbef39`, `pancode` |
