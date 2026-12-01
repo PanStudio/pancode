@@ -97,20 +97,25 @@ function versionProblems(version) {
 		.map(([file, found]) => `${file} is ${found}, package.json is ${version}`);
 }
 
-export async function buildRelease({ out, targets, site }) {
+function readReleaseContext() {
 	const commit = read("git", ["rev-parse", "HEAD"]);
 	const dirty = read("git", ["status", "--porcelain", "--untracked-files=normal"]) !== "";
 	if (dirty && process.env.GITHUB_ACTIONS) throw new Error("the checkout has uncommitted changes; CI builds a commit");
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	const disagree = versionProblems(pkg.version);
 	if (disagree.length) throw new Error(`versions disagree:\n  ${disagree.join("\n  ")}`);
-	const assets = join(out, "assets");
-	rmSync(out, { recursive: true, force: true });
-	mkdirSync(assets, { recursive: true });
-
 	// The committed egress setup helpers ship as they are: a binary that is not its pinned bytes stops the release.
 	const helperProblems = egressSetupPinProblems();
 	if (helperProblems.length) throw new Error(`egress setup helpers:\n  ${helperProblems.join("\n  ")}`);
+	return { commit, dirty, pkg };
+}
+
+/** Build only the clean dist/, packed npm tarball, check-release verification and metafile for downstream CI. */
+function buildNpmPackage({ out }) {
+	const { commit, dirty, pkg } = readReleaseContext();
+	const assets = join(out, "assets");
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(assets, { recursive: true });
 
 	// A clean build, so no chunk a development build retained for a running process ships.
 	const [pnpm, buildArgs] = pnpmArgv(["run", "build:release"]);
@@ -124,6 +129,55 @@ export async function buildRelease({ out, targets, site }) {
 
 	// Build metadata the Stage 0 budget test reads; it describes the tarball's chunks and is not published.
 	writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));
+	const record = {
+		schema: 1,
+		name: pkg.name,
+		version: pkg.version,
+		commit,
+		dirty,
+		tarball: report.filename,
+		integrity: report.integrity,
+	};
+	writeFileSync(join(out, "npm-package.json"), `${JSON.stringify(record, null, "\t")}\n`);
+	return record;
+}
+
+export async function buildRelease({ out, targets, site, fromNpm }) {
+	const { commit, dirty, pkg } = readReleaseContext();
+	const assets = join(out, "assets");
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(assets, { recursive: true });
+
+	let tarballName;
+	let integrity;
+	if (fromNpm) {
+		const npmRecord = JSON.parse(readFileSync(join(fromNpm, "npm-package.json"), "utf8"));
+		if (npmRecord.commit !== commit) throw new Error(`npm-package.json is from ${npmRecord.commit}, not HEAD ${commit}`);
+		if (npmRecord.version !== pkg.version)
+			throw new Error(`npm-package.json version is ${npmRecord.version}, not ${pkg.version}`);
+		tarballName = npmRecord.tarball;
+		integrity = npmRecord.integrity;
+		const bytes = readFileSync(join(fromNpm, "assets", tarballName));
+		const actualIntegrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+		if (actualIntegrity !== integrity)
+			throw new Error(`tarball ${tarballName} integrity ${actualIntegrity} does not match ${integrity}`);
+		writeFileSync(join(assets, tarballName), bytes);
+		writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(fromNpm, "metafile-esm.json")));
+	} else {
+		// A clean build, so no chunk a development build retained for a running process ships.
+		const [pnpm, buildArgs] = pnpmArgv(["run", "build:release"]);
+		run(pnpm, buildArgs);
+		const [report] = JSON.parse(read("npm", ["pack", "--json", "--pack-destination", assets]));
+		tarballName = report.filename;
+		integrity = report.integrity;
+		const tarballPath = join(assets, tarballName);
+		const reportPath = join(out, "pack-report.json");
+		writeFileSync(reportPath, JSON.stringify(report));
+		run(process.execPath, ["scripts/check-release.mjs", "--tarball", tarballPath, "--report", reportPath]);
+		rmSync(reportPath);
+		writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(root, "dist", "metafile-esm.json")));
+	}
+	const tarball = join(assets, tarballName);
 
 	for (const name of INSTALLERS)
 		writeFileSync(
@@ -139,7 +193,7 @@ export async function buildRelease({ out, targets, site }) {
 		mtime,
 	});
 
-	const names = [report.filename, ...bundles, ...INSTALLERS].sort();
+	const names = [tarballName, ...bundles, ...INSTALLERS].sort();
 	writeFileSync(join(assets, "SHA256SUMS"), names.map((name) => `${sha256(join(assets, name))}  ${name}\n`).join(""));
 	writeFileSync(join(out, "release-notes.md"), releaseNotes());
 	if (site) {
@@ -155,8 +209,8 @@ export async function buildRelease({ out, targets, site }) {
 		dirty,
 		channel: releaseChannel(pkg.version),
 		node: runtime.version,
-		tarball: report.filename,
-		integrity: report.integrity,
+		tarball: tarballName,
+		integrity,
 		// The SHA-256 of assets/egress-setup/linux-<arch>/egress-setup inside the tarball and every bundle.
 		egressSetup: egressSetupPins(),
 		targets,
@@ -174,16 +228,32 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			out: { type: "string" },
 			targets: { type: "string", default: "host" },
 			"no-site": { type: "boolean", default: false },
+			"npm-only": { type: "boolean", default: false },
+			"from-npm": { type: "string" },
 		},
 	});
-	if (!values.out) {
-		console.error("usage: build.mjs --out <dir> [--targets host|all|<target>,<target>] [--no-site]");
+	if (!values.out || (values["npm-only"] && values["from-npm"])) {
+		console.error(
+			"usage: build.mjs --out <dir> [--npm-only | --from-npm <dir>] [--targets host|all|<target>,<target>] [--no-site]",
+		);
 		process.exit(2);
 	}
-	const targets =
-		values.targets === "all" ? TARGETS : values.targets === "host" ? [hostTarget()] : values.targets.split(",");
-	const release = await buildRelease({ out: resolve(values.out), targets, site: !values["no-site"] });
-	console.log(
-		`Built ${release.name}@${release.version} from ${release.commit.slice(0, 12)}${release.dirty ? " (uncommitted changes)" : ""}: ${release.assets.length} assets in ${join(resolve(values.out), "assets")}`,
-	);
+	if (values["npm-only"]) {
+		const record = buildNpmPackage({ out: resolve(values.out) });
+		console.log(
+			`Built npm package ${record.name}@${record.version} from ${record.commit.slice(0, 12)}${record.dirty ? " (uncommitted changes)" : ""}: ${record.tarball} in ${join(resolve(values.out), "assets")}`,
+		);
+	} else {
+		const targets =
+			values.targets === "all" ? TARGETS : values.targets === "host" ? [hostTarget()] : values.targets.split(",");
+		const release = await buildRelease({
+			out: resolve(values.out),
+			targets,
+			site: !values["no-site"],
+			fromNpm: values["from-npm"] ? resolve(values["from-npm"]) : undefined,
+		});
+		console.log(
+			`Built ${release.name}@${release.version} from ${release.commit.slice(0, 12)}${release.dirty ? " (uncommitted changes)" : ""}: ${release.assets.length} assets in ${join(resolve(values.out), "assets")}`,
+		);
+	}
 }

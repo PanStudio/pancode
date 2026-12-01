@@ -12,7 +12,7 @@
  * tarball, so what passes here is what gets published.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,7 +44,10 @@ async function check() {
 }
 
 async function test(directory) {
-	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
+	const manifestPath = existsSync(join(directory, "release.json"))
+		? join(directory, "release.json")
+		: join(directory, "npm-package.json");
+	const release = JSON.parse(readFileSync(manifestPath, "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
 	execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", root, "package/dist"]);
