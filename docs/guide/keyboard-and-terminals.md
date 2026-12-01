@@ -54,11 +54,11 @@ At interactive startup, PanCode inspects environment variables and the host plat
 | iTerm2 (macOS) | `TERM_PROGRAM=iTerm.app` or `LC_TERMINAL=iTerm2` | Left Option defaults to Normal (composes characters) | Negotiates CSI-u; uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keys › General › Left Option key: **Esc+** |
 | Ghostty | `TERM_PROGRAM=ghostty` | On macOS, Option composes characters by default | Negotiates kitty / CSI-u; uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos-option-as-alt = true` |
 | GNOME Terminal (and VTE) | `GNOME_TERMINAL_SCREEN` (`VTE_VERSION` for generic VTE) | `Alt` mnemonics and `F10` only when enabled | Uses `Ctrl+G`; native `Alt+<letter>` | Preferences › General: turn off **Enable mnemonics** and the menu accelerator key |
-| Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+E` (Edit) and `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G e` and `Ctrl+G s` for `e` and `s`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
+| Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+E` (Edit) and `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G E` and `Ctrl+G S`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
 | kitty | `KITTY_WINDOW_ID` or `TERM=xterm-kitty` | On macOS, Option composes characters by default | Negotiates kitty protocol (flags 7); uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos_option_as_alt yes` in `kitty.conf` |
 | WezTerm | `TERM_PROGRAM=WezTerm` | Nothing on the `?` card (left Option sends Alt by default on macOS) | Negotiates kitty / CSI-u; uses `Ctrl+G`; native `Alt+<letter>` | None needed |
 | Alacritty | `ALACRITTY_WINDOW_ID` or `TERM=alacritty` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `[window] option_as_alt = "Both"` |
-| JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+E`, `Alt+U`, `Alt+W`, and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G` hints for `e`, `u`, `w`, and `g` | Settings › Tools › Terminal › **Override IDE shortcuts** |
+| JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+E`, `Alt+U`, `Alt+W`, and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G E`, `Ctrl+G U`, `Ctrl+G W`, and `Ctrl+G G` | Settings › Tools › Terminal › **Override IDE shortcuts** |
 | JetBrains (macOS) | `TERMINAL_EMULATOR=JetBrains-JediTerm` on macOS | Option composes characters by default | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Tools › Terminal › **Use Option as Meta key** (and **Override IDE shortcuts**) |
 | Zed | `ZED_TERM` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `"terminal": { "option_as_meta": true }` |
 | Warp | `TERM_PROGRAM=WarpTerminal` | Own editor shortcuts; on macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: Settings › Features › Keys › **Left Option key is Meta** |
@@ -101,12 +101,11 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 | `Option+S` | `ß` | `Alt+S` (Send now) |
 | `Option+Q` | `œ` | `Alt+Q` (Queue) |
 | `Option+G` | `©` | `Alt+G` (External editor) |
-| `Option+T` | `†` | `Alt+T` |
-| `Option+D` | `∂` | `Alt+D` |
-| `Option+X` | `≈` | `Alt+X` |
-| `Option+Y` | `¥` | `Alt+Y` |
+| `Option+T` | `†` | `Alt+T` (permission prompt: terms) |
+| `Option+X` | `≈` | `Alt+X` (permission prompt: stop turn) |
+| `Option+V` | `√` | `Alt+V` (permission prompt: inspect details) |
 
-`Option+E` and `Option+U` are dead keys on the US macOS layout and emit no usable character on their own. Open Files and Details through the actions menu (`Ctrl+G e` and `Ctrl+G u`, or `Ctrl+\ e` and `Ctrl+\ u` in VS Code and zellij), or enable Option as Meta in your terminal.
+`Option+E` and `Option+U` are dead keys on the US macOS layout and emit no usable character on their own. Open Files and Details through the actions menu (`Ctrl+G E` and `Ctrl+G U`, or `Ctrl+\ E` and `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
 
 ## Known limits
 
