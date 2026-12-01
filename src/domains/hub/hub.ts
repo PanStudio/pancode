@@ -399,15 +399,15 @@ export function classifyHubRequirements(
 	const untrusted: HubEntry[] = [];
 	const satisfied: HubEntry[] = [];
 	for (const requirement of ordered) {
-		const copy = installed.find(
+		const copies = installed.filter(
 			(plugin) => plugin.id === requirement.name && (plugin.kind ?? "plugin") === requirement.kind,
 		);
-		if (!copy) continue;
-		if (copy.loadable) {
+		if (copies.length === 0) continue;
+		if (copies.some((plugin) => plugin.loadable)) {
 			satisfied.push(requirement);
 		} else {
 			inactive.push(requirement);
-			if (copy.trustBlocked) untrusted.push(requirement);
+			if (copies.some((plugin) => plugin.trustBlocked)) untrusted.push(requirement);
 		}
 	}
 	const satisfiedRefs = new Set(satisfied.map(hubEntryRef));
