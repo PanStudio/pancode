@@ -597,12 +597,12 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
 	const text = extractText(last).trim();
 	const lastIndex = messages.lastIndexOf(last);
-	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done,
-	// unless an earlier assistant message in this user turn already replied (for example before a pinned finish round).
+	// A text-free round after this user turn already replied (for example a declaration round) leaves that reply standing.
+	if (text.length === 0 && earlierReplyInUserTurn(messages, lastIndex)) return null;
+	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done.
 	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
 	if (bareFinish) {
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
-		if (earlierReplyInUserTurn(messages, lastIndex)) return null;
 		return { kind: "no_answer", cause: "finish_without_reply", toolsRan: messages.filter(ranRealTool).length };
 	}
 	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
@@ -617,9 +617,6 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 			? { kind: "no_answer", cause: "tool_call_announced", toolsRan, writtenTools }
 			: { kind: "call_not_run", toolsRan, writtenTools };
 	}
-	// An empty or reasoning-only round after this user turn already replied (for example a silent declaration round)
-	// leaves the earlier reply standing instead of failing the turn as no_answer.
-	if (earlierReplyInUserTurn(messages, lastIndex)) return null;
 	const thinking = extractThinking(last);
 	// A route that keeps no reasoning leaves the fact on the message once the text is gone.
 	const dropped = last as { pancodeReasoningNotRetained?: unknown; pancodeReasoningToolMarkup?: unknown };
