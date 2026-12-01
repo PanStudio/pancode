@@ -138,6 +138,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		// already told it tools are off, and an interview the operator dismissed is theirs to follow up.
 		const reprompt =
 			state.turnCompletion === null &&
+			!state.turnReplied &&
 			turn.message.stopReason === "stop" &&
 			!endedOnCancelledInterview(scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message))
 				? noAnswerReprompt(classifyTurnEnding([turn.message]), state.turnCallsDone)
