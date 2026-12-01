@@ -303,6 +303,8 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 					moveCorruptRecordAside(recordPath);
 					return;
 				}
+				// Only remove points whose entry actually lived in this record: if a corrupt record was moved aside
+				// after hold, a missing entry must leave the directory alone so another live mask is not detached.
 				for (const point of heldPoints) {
 					const list = holders[point];
 					if (!list) continue;
@@ -315,9 +317,6 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 					const live = list.filter(isHolderLive);
 					if (live.length > 0) next[point] = live;
 					else toRemove.add(point);
-				}
-				for (const point of heldPoints) {
-					if (next[point] === undefined) toRemove.add(point);
 				}
 				writeStartupMountHolders(recordPath, next);
 				// Remove inside the lock so no concurrent launch can register a hold and spawn bwrap before rmdir runs.
