@@ -718,11 +718,16 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.ConfigurePancode]: {
 		class: "mutate",
 		verbs: ["configuring", "configured"],
-		verbsFor: (args) => (args.action === "preview" ? ["previewing", "previewed"] : null),
+		verbsFor: (args) =>
+			args.action === "preview"
+				? ["previewing", "previewed"]
+				: args.action === "rollback"
+					? ["rolling back", "rolled back"]
+					: null,
 		object: shared(ToolNames.ConfigurePancode),
-		consumes: ["action", "path", "value", "proposalId"],
+		consumes: ["action", "path", "value", "changes", "proposalId", "changeId"],
 		dropsUnknownArgs: true,
-		// An apply carries only the proposal id; the saved path rides the result.
+		// Apply and rollback carry only an id; the affected path rides the result.
 		settledArgs: (args, details) =>
 			typeof args.path === "string" || typeof details.path !== "string" ? args : { ...args, path: details.path },
 		nouns: ["setting", "settings"],

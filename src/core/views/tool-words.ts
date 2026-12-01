@@ -224,7 +224,19 @@ export const TOOL_SUBJECTS = {
 	},
 	limitation: (args) => joinDefined("limitation:", argText(args, "scope")),
 	finish: (args) => joinDefined("completion", argText(args, "state")),
-	configure_pancode: (args) => joinDefined("setting", argText(args, "path")),
+	configure_pancode: (args) => {
+		const path = argText(args, "path");
+		if (path !== null) return /^\d+ settings\b/u.test(path) ? path : `setting ${path}`;
+		if (Array.isArray(args.changes)) {
+			const paths = args.changes
+				.map((entry) => (entry !== null && typeof entry === "object" ? argText(entry as SubjectArgs, "path") : null))
+				.filter((entry): entry is string => entry !== null);
+			if (paths.length === 1) return `setting ${paths[0]}`;
+			if (paths.length > 1) return countNoun(paths.length, "setting");
+		}
+		const changeId = argText(args, "changeId");
+		return changeId !== null ? `change ${changeId}` : "setting";
+	},
 	restart_session: (args) => argText(args, "continuation") ?? "session",
 } as const satisfies Partial<Record<BuiltinToolName, SubjectRule>>;
 
