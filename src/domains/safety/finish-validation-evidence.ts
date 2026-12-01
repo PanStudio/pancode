@@ -6,7 +6,6 @@ import { PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "../../tools/verify/catal
 import { trustVerdict } from "../evidence/trust-projection.js";
 import { validateTrustStatus } from "../evidence/trust-status.js";
 import type { ObservedCheck } from "../session/task-board.js";
-import { runScriptCommand } from "./check-classifier.js";
 import type { DeclaredVerifierCommand } from "./declared-checks.js";
 import { declaredCheckRuns, isWithinWorkspace } from "./declared-checks.js";
 import type {
@@ -25,6 +24,7 @@ import {
 	validationCheckFields,
 	validationCheckId,
 } from "./finish-entries.js";
+import { runScriptCommand } from "./run-script-command.js";
 import { scanShellLike } from "./shell-scan.js";
 
 /**

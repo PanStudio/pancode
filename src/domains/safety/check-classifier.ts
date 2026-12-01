@@ -34,6 +34,7 @@ import {
 	toolMutationPaths,
 	type ValidationCommandScope,
 } from "./protected-artifacts.js";
+import { runScriptCommand } from "./run-script-command.js";
 import {
 	type CheckCommandShape,
 	type CommandVerdict,
@@ -217,21 +218,6 @@ function verifyCommandOf(toolName: string, args: Record<string, unknown> | undef
 	} catch {
 		return null;
 	}
-}
-
-/** Shell-quoted command vector for a `run_script` tool call, or null when it lacks an interpreter or script. */
-export function runScriptCommand(args: Record<string, unknown> | undefined): string | null {
-	if (args === undefined) return null;
-	const interpreter = typeof args.interpreter === "string" ? args.interpreter.trim() : "";
-	const script = typeof args.script === "string" ? args.script.trim() : "";
-	if (interpreter.length === 0 || script.length === 0) return null;
-	const interpreterArgs = Array.isArray(args.interpreter_args)
-		? args.interpreter_args.filter((item): item is string => typeof item === "string")
-		: [];
-	const scriptArgs = Array.isArray(args.args)
-		? args.args.filter((item): item is string => typeof item === "string")
-		: [];
-	return shellJoin([interpreter, ...interpreterArgs, script, ...scriptArgs]);
 }
 
 function commandOf(args: Record<string, unknown> | undefined): string | null {
