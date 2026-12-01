@@ -5,7 +5,7 @@
  * stat only, so the launch, dispatch admission, the connection probe and doctor all read the same answer without
  * loading the ACP adapter.
  */
-import { realpathSync, type Stats, statSync } from "node:fs";
+import { lstatSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { DelegationAgentConfig } from "./defaults.js";
@@ -85,7 +85,12 @@ function entryHome(agent: DelegationAgentConfig): string | undefined {
 }
 
 /** Sign-in files agy keeps in `<gemini-dir>` and in its app-data dir; only their metadata is ever read. */
-const GEMINI_DIR_AUTH_MARKERS = ["oauth_creds.json", "google_accounts.json", "jetski-standalone-oauth-token"];
+const GEMINI_DIR_AUTH_MARKERS = [
+	"oauth_creds.json",
+	"google_accounts.json",
+	"jetski-standalone-oauth-token",
+	"mcp_oauth_tokens.json",
+];
 const PROFILE_AUTH_MARKERS = [
 	"antigravity-oauth-token",
 	"oauth_creds.json",
@@ -94,18 +99,25 @@ const PROFILE_AUTH_MARKERS = [
 	"credentials.json",
 	"state.vscdb",
 	"user_settings.pb",
+	"mcp_oauth_tokens.json",
 ];
 
 const POOLED = "an Antigravity login serves only the person it belongs to (Antigravity terms section 6(c))";
 
-/** Stat of `target` through every symlink, or null when nothing is there. */
-function resolvedStat(target: string): { real: string; stat: Stats } | null {
+/**
+ * The entry at `target` and what it resolves to, or null only when nothing is there. An entry that exists but does
+ * not resolve (a symlink loop, a dangling link, a target this user cannot reach) is refused, not taken as absent.
+ */
+function resolvedStat(target: string): { link: Stats; real: string; stat: Stats } | null {
 	try {
+		const link = lstatSync(target, { throwIfNoEntry: false });
+		if (link === undefined) return null;
 		const real = realpathSync(target);
-		return { real, stat: statSync(real) };
-	} catch {
-		// Absent: nothing of anyone's login is here to share.
-		return null;
+		return { link, real, stat: statSync(real) };
+	} catch (err) {
+		throw new Error(
+			`Antigravity profile entry ${target} exists but does not resolve (${err instanceof Error ? err.message : String(err)}); ${POOLED}, so PanCode launches agy only on a profile it can confirm is this user's own`,
+		);
 	}
 }
 
@@ -117,7 +129,9 @@ function resolvedStat(target: string): { real: string; stat: Stats } | null {
  * platform has no uid (Windows) ownership cannot be checked.
  */
 export function assertOwnerBoundAntigravity(agent: DelegationAgentConfig, cwd: string): void {
-	const { geminiDir, profileDir } = antigravityProfile(agent, entryHome(agent), cwd);
+	// agy starts in the entry's own cwd when it names one, and resolves a relative profile flag there.
+	const launchCwd = agent.cwd === undefined ? cwd : path.resolve(cwd, agent.cwd);
+	const { geminiDir, profileDir } = antigravityProfile(agent, entryHome(agent), launchCwd);
 	const uid = process.getuid?.();
 	const entries: Array<{ path: string; directory: boolean }> = [
 		{ path: geminiDir, directory: true },
@@ -128,13 +142,15 @@ export function assertOwnerBoundAntigravity(agent: DelegationAgentConfig, cwd: s
 	for (const entry of entries) {
 		const resolved = resolvedStat(entry.path);
 		if (resolved === null) continue;
-		const { real, stat } = resolved;
+		const { link, real, stat } = resolved;
 		if (entry.directory && !stat.isDirectory()) throw new Error(`Antigravity profile ${entry.path} is not a directory`);
 		if (uid === undefined) continue;
 		const shown = real === entry.path ? entry.path : `${entry.path} (${real})`;
-		if (stat.uid !== uid)
+		// The link itself and what it points at must both be this user's.
+		const owner = link.uid !== uid ? link.uid : stat.uid;
+		if (owner !== uid)
 			throw new Error(
-				`Antigravity profile entry ${shown} belongs to another account (uid ${stat.uid}, this process runs as uid ${uid}); ${POOLED}, so PanCode launches agy only on a profile this user owns`,
+				`Antigravity profile entry ${shown} belongs to another account (uid ${owner}, this process runs as uid ${uid}); ${POOLED}, so PanCode launches agy only on a profile this user owns`,
 			);
 		if ((stat.mode & 0o022) !== 0)
 			throw new Error(

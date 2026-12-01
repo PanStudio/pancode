@@ -320,8 +320,10 @@ section 6). Before it starts `agy`, PanCode resolves the profile the launch will
 use and refuses it unless the gemini dir, the app-data dir and every sign-in file
 present in them (`oauth_creds.json`, `google_accounts.json`,
 `antigravity-oauth-token` and the like) resolve, through any symlink, to entries
-this OS user owns that no group or other user can write. A profile not created
-yet holds no login, and `agy` then answers that a sign-in is needed. PanCode reads
+this OS user owns that no group or other user can write; an entry that exists
+but does not resolve (a symlink loop or a dangling link) is refused too. The
+profile is resolved from the entry's own `cwd` when it names one. A profile not
+created yet holds no login, and `agy` then answers that a sign-in is needed. PanCode reads
 only their metadata, never their contents. Windows has no uid to compare, so the
 ownership check does not run there. Headless runs, workers, scheduled jobs and
 runs PanCode starts on its own may use `agy`: the terms permit headless and
@@ -353,8 +355,10 @@ list and the profile check without starting `agy`.
 The connection serves fleet workers whose recipes edit the workspace: `coder`,
 `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master` and authored
 recipes of class `workspace-edit`. Bind them with a fleet profile; the role map
-in `pancode configure` writes `fleet.profiles.<connection id>` and binds only
-those agents, leaving `verifier` and `reviewer` where they were. Panos chat,
+in `pancode configure` writes `fleet.profiles.<connection id>` and binds the
+workers among them (`tester`, `coder`, `documenter`, `wiki-writer`,
+`git-master`), leaving `verifier` and `reviewer` where they were; bind
+`wiki-repair` or an authored recipe yourself in `fleet.agentProfiles`. Panos chat,
 memory and compaction need PanCode's own loop, and shadow, read-only,
 verification and artifact-write recipes need guarantees or tools that never
 reach `agy`'s loop, so each is refused before `agy` starts with a message naming

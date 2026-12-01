@@ -126,8 +126,9 @@ function antigravityConnectionRoute(req: DispatchRequest, settings: EffectiveSet
  * peer entry as its agent runs on that peer. A request whose native route is an Antigravity connection runs on that
  * connection's agy. A role an external agent entry lists under `roles` runs on that entry, taking the role's model and
  * thinking level where the request names none, unless the request names a native route (a connection, fleet profile
- * or runtime) or a fleet profile is bound to the role: the operator's native choice wins, except over an Antigravity
- * entry, where the two bindings disagree and the request is refused before anything starts. The dispatch plan pins the
+ * or runtime) or a fleet profile is bound to the role: the operator's native choice wins, except when the entry is
+ * Antigravity or the profile is an Antigravity connection, where the two bindings disagree and the request is refused
+ * before anything starts. The dispatch plan pins the
  * preview's `delegation:<id>` connection, which keeps a planned role on the same peer.
  */
 function acpDelegationRoute(
@@ -137,19 +138,25 @@ function acpDelegationRoute(
 	if (req.delegationAgentId) return null;
 	const entries = settings?.integrations.externalAgents?.entries ?? [];
 	if (entries.some((entry) => entry.id === req.agentId)) return { delegationAgentId: req.agentId };
-	const connectionRoute = antigravityConnectionRoute(req, settings);
-	if (connectionRoute !== null) return { ...connectionRoute, nativeRouteDropped: true };
-	if (req.workerProfile !== undefined || req.workerRuntime !== undefined) return null;
-	const entry = entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
+	const nativeNamed = req.workerProfile !== undefined || req.workerRuntime !== undefined;
+	const entry = nativeNamed ? undefined : entries.find((candidate) => candidate.roles?.[req.agentId] !== undefined);
 	const role = entry?.roles?.[req.agentId];
-	if (entry === undefined || role === undefined) return null;
 	const bound = settings?.fleet.agentProfiles[req.agentId];
-	if (bound !== undefined) {
-		if (!isAntigravityAcp(entry)) return null;
+	const connectionRoute = antigravityConnectionRoute(req, settings);
+	// Two bindings for one agent, either of them Antigravity, name different routes; neither is chosen silently.
+	if (
+		entry !== undefined &&
+		bound !== undefined &&
+		req.connection === undefined &&
+		(isAntigravityAcp(entry) || connectionRoute !== null)
+	) {
 		throw new Error(
-			`dispatch: '${req.agentId}' is routed to Antigravity by integrations.externalAgents entry '${entry.id}' roles and bound to fleet profile '${bound}' by fleet.agentProfiles; remove one binding so the route is not chosen silently`,
+			`dispatch: '${req.agentId}' is routed to ${isAntigravityAcp(entry) ? "Antigravity" : "an ACP peer"} by integrations.externalAgents entry '${entry.id}' roles and bound to fleet profile '${bound}' by fleet.agentProfiles${connectionRoute !== null ? ` (Antigravity connection '${connectionRoute.delegationAgentId}')` : ""}; remove one binding so the route is not chosen silently`,
 		);
 	}
+	if (connectionRoute !== null) return { ...connectionRoute, nativeRouteDropped: true };
+	if (nativeNamed || entry === undefined || role === undefined) return null;
+	if (bound !== undefined) return null;
 	if (req.connection !== undefined && req.connection !== `delegation:${entry.id}`) return null;
 	return {
 		delegationAgentId: entry.id,
@@ -226,7 +233,7 @@ export function resolveAcpDelegationLifecycle(
 			`dispatch: '${req.agentId}' is a ${spec.capabilityClass} recipe and cannot run on Antigravity '${agentId}', which serves workspace-edit recipes only: agy runs its own tools, so the PanCode tools a ${spec.capabilityClass} run relies on never reach it; bind '${req.agentId}' to a native fleet profile`,
 		);
 	}
-	if (antigravity) assertOwnerBoundAntigravity(configured, configured.cwd ?? req.cwd ?? process.cwd());
+	if (antigravity) assertOwnerBoundAntigravity(configured, req.cwd ?? process.cwd());
 	const toolGovernance = configured.toolGovernance ?? "pancode-policy";
 	// A peer asks only about the calls it chooses to, under every governance,
 	// so no ACP peer can keep a read-only run from changing user files.

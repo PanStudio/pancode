@@ -433,15 +433,9 @@ export async function runDoctorModelChecks(
 			}
 			// The project's URL gets no request until the variable it named is set, the passive check included.
 			const observation = projectKeyUnset !== null ? null : await probeAdvertisedModels(auth, connection, runtime);
+			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
 			const acpFinding =
-				runtime.kind === "acp"
-					? await acpAgentConnectionFinding(
-							settings,
-							connection,
-							active,
-							readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache }),
-						)
-					: null;
+				runtime.kind === "acp" ? await acpAgentConnectionFinding(settings, connection, active, snapshot) : null;
 			observations.set(connection.id, observation);
 			const where = connection.url ?? `${runtime.displayName} provider endpoint`;
 			const unmediatedDetail = runtimeEnforcement(runtime).perCallMediation
@@ -509,7 +503,6 @@ export async function runDoctorModelChecks(
 
 			const catalog = listKnownModelsForRuntime(runtime.id);
 			const live = observation?.probe.ok === true && observation.advertised.length > 0;
-			const snapshot = readConnectionModelSnapshot(connection, { cacheDir: resolvePancodeDirs().cache });
 			const cachedModels = snapshot?.models ?? [];
 			const catalogOnly = !runtimeListsModelsLive(runtime) && catalog.length > 0;
 			const advertised = live
