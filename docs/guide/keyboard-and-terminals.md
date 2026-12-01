@@ -1,0 +1,116 @@
+# Keyboard and Terminals
+
+This guide explains how PanCode's global shortcuts work across terminal emulators, integrated editor terminals, multiplexers, and US or Greek keyboard layouts. For the full keybinding inventory, editor keys, and `Ctrl+C` semantics, see [Commands and modes](commands-and-modes.md#keybindings).
+
+## Global shortcuts on the `?` card
+
+Press `?` on an empty composer to open the key card. Three rules govern every global shortcut:
+
+1. **`Alt+<letter>`** runs a PanCode action directly (with `Shift+Tab` for thinking effort and `Ctrl+X` to clear the draft).
+2. **The actions menu key** (`Ctrl+G`, or `Ctrl+\` in hosts that intercept `Ctrl+G`) followed by the same letter runs the action in any terminal, including hosts that do not pass `Alt` through.
+3. **Composer prefixes and empty-composer keys** stay single characters or arrows without `Alt`.
+
+| Direct key | Menu letter | Action | Slash command |
+| --- | --- | --- | --- |
+| `Alt+M` | `m` | Model picker | `/model` |
+| `Shift+Tab` | `t` | Cycle thinking effort | `/thinking` |
+| `Alt+O` | `o` | Cycle output detail (compact, standard, detailed) | |
+| `Alt+L` | `l` | Toggle the Hub | `/hub` |
+| `Alt+U` | `u` | Open or fold session Details | |
+| `Alt+W` | `w` | Workers dock or Fleet Runs board | `/fleet` |
+| `Alt+E` | `e` | Files pane | `/files` |
+| `Alt+K` | `k` | Board dock | `/board` |
+| `Alt+S` | `s` | Send now (interrupt with draft or flush queue) | |
+| `Alt+Q` | `q` | Queue navigator | |
+| `Alt+G` | `g` | Edit draft in `$VISUAL` or `$EDITOR` | |
+| `Ctrl+X` | | Clear draft (`Ctrl+_` undoes) | |
+| | `d` | Background newest attached worker | |
+| | `x` | Dismiss oldest notification | |
+| | `y` | Toggle default / YOLO autonomy for this session | |
+
+On an empty composer, `/` opens commands, `!` runs a shared shell command, `!!` runs a private shell command, `@` attaches a file, `←` opens workers, `↓` opens tasks, `Esc` stops a run, and `Ctrl+C` twice exits. Outside the card, `Ctrl+D` exits an empty idle composer (`/quit`), `Ctrl+Z` suspends PanCode on Unix (resume with `fg`; unavailable on Windows), and the actions menu also offers fullscreen viewport entries (`z` undo, `r` search, `p` and `n` page up and down, `Home` and `End` top and bottom).
+
+## The actions menu leader and host detection
+
+The default actions menu leader is `Ctrl+G`. Pressing it opens a visible menu with no timeout: type the action's letter, or pick an entry with arrow keys and `Enter`. Pressing the leader again, `Esc`, or `Ctrl+C` closes the menu without cancelling an active turn.
+
+At interactive startup, PanCode inspects environment variables and the host platform to identify the terminal layer and any multiplexer layer running above it (for example, `Windows Terminal › herdr` or `VS Code › tmux`).
+
+- **Hosts that take `Ctrl+G`:** In VS Code (`TERM_PROGRAM=vscode`) and zellij (`ZELLIJ`), PanCode binds `Ctrl+\` as the primary leader and keeps `Ctrl+G` bound as a secondary leader so hosts that deliver `Ctrl+G` still work. `Ctrl+\` (`0x1c`, kitty `CSI 92;5u`) does not collide with pi-tui defaults, VS Code's shell-skip list, zellij, tmux, screen, herdr, Windows Terminal, GNOME Terminal, or Konsole; raw mode disables `SIGQUIT`, and the key sits in the same physical position on US and Greek keyboards.
+- **Hosts that compose Option or steal `Alt` mnemonics:** For every `Alt+<letter>` chord the host intercepts by default, PanCode spells the leader route (`Ctrl+G <letter>` or `Ctrl+\ <letter>`) in hints and on the `?` card, shows a one-line host configuration hint at the bottom of the `?` card, and prints a startup notice when defaults collide.
+- **Stacked layers:** Terminal variables such as `WT_SESSION`, `KITTY_WINDOW_ID`, `KONSOLE_VERSION`, and `TERM_PROGRAM` often survive inside a multiplexer. When multiple layers are detected, `Ctrl+\` becomes the primary leader if any layer intercepts `Ctrl+G`, affected `Alt` letters are the union across layers, and host hints join with `; `.
+- **Customising bindings:** Open `/settings` › **Chat and display** › **Keyboard** (`interface.keybindings`) to edit the key map for the session, the project (`.pancode/settings.local.yaml`), or your user settings. Edits reload live. An explicit user binding for `pancode.leader` overrides the host default; setting `pancode.leader: []` disables the actions menu.
+- **Checking your current host:** Run `pancode doctor --verbose` (or `/doctor`; see [Doctor](doctor.md)) and read the `keys` row to see the detected host stack, active leader, whether `Alt` is native or routed through the menu, CSI-u support, and the setting hint for your terminal.
+
+## Per-terminal reference
+
+| Host | Detection signal | What the host takes | What PanCode does | Setting to change |
+| --- | --- | --- | --- | --- |
+| VS Code (Windows, Linux) | `TERM_PROGRAM=vscode` | May take `Ctrl+G` (`workbench.action.gotoLine`) and `Ctrl+K` chords depending on shell-skip and chord settings | Uses `Ctrl+\` first (`Ctrl+G` secondary); native `Alt+<letter>` | Use `Ctrl+\` for the actions menu |
+| VS Code (macOS) | `TERM_PROGRAM=vscode` on macOS | May take `Ctrl+G`; Option composes characters (`µ`, `ø`, `¬`, ...) and `Option+E`/`U` are dead keys | Uses `Ctrl+\` first (`Ctrl+G` secondary); spells `Ctrl+\ <letter>` hints for all `Alt` letters; accepts US Option aliases | `"terminal.integrated.macOptionIsMeta": true` |
+| Windows Terminal | `WT_SESSION` or `WT_PROFILE_ID` | `Alt+Enter`, `Alt+Space`, and `Ctrl+Shift` chords (none on the `?` card) | Uses `Ctrl+G`; native `Alt+<letter>`; `Ctrl+J` is the portable composer newline | None needed for card shortcuts |
+| PowerShell / conhost | Windows without `WT_*` or `TERM_PROGRAM` | `Ctrl+Z` suspend (unavailable on Windows) | Uses `Ctrl+G`; native `Alt+<letter>` | None needed for card shortcuts |
+| Terminal.app (macOS) | `TERM_PROGRAM=Apple_Terminal` | Option composes characters; `Option+E` and `Option+U` are dead keys | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keyboard › **Use Option as Meta key** |
+| iTerm2 (macOS) | `TERM_PROGRAM=iTerm.app` or `LC_TERMINAL=iTerm2` | Left Option defaults to Normal (composes characters) | Negotiates CSI-u; uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Profiles › Keys › General › Left Option key: **Esc+** |
+| Ghostty | `TERM_PROGRAM=ghostty` | On macOS, Option composes characters by default | Negotiates kitty / CSI-u; uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos-option-as-alt = true` |
+| GNOME Terminal (and VTE) | `GNOME_TERMINAL_SCREEN` (`VTE_VERSION` for generic VTE) | `Alt` mnemonics and `F10` only when enabled | Uses `Ctrl+G`; native `Alt+<letter>` | Preferences › General: turn off **Enable mnemonics** and the menu accelerator key |
+| Konsole | `KONSOLE_VERSION` | Menu bar takes `Alt+E` (Edit) and `Alt+S` (Settings) | Uses `Ctrl+G`; spells `Ctrl+G E` and `Ctrl+G S`, native `Alt` for other letters | Hide the menu bar (`Ctrl+Shift+M`) |
+| kitty | `KITTY_WINDOW_ID` or `TERM=xterm-kitty` | On macOS, Option composes characters by default | Negotiates kitty protocol (flags 7); uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `macos_option_as_alt yes` in `kitty.conf` |
+| WezTerm | `TERM_PROGRAM=WezTerm` | Nothing on the `?` card (left Option sends Alt by default on macOS) | Negotiates kitty / CSI-u; uses `Ctrl+G`; native `Alt+<letter>` | None needed |
+| Alacritty | `ALACRITTY_WINDOW_ID` or `TERM=alacritty` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `[window] option_as_alt = "Both"` |
+| JetBrains (Windows, Linux) | `TERMINAL_EMULATOR=JetBrains-JediTerm` | Main-menu mnemonics take `Alt+E`, `Alt+U`, `Alt+W`, and `Alt+G` | Uses `Ctrl+G`; spells `Ctrl+G E`, `Ctrl+G U`, `Ctrl+G W`, and `Ctrl+G G` | Settings › Tools › Terminal › **Override IDE shortcuts** |
+| JetBrains (macOS) | `TERMINAL_EMULATOR=JetBrains-JediTerm` on macOS | Option composes characters by default | Uses `Ctrl+G`; spells `Ctrl+G <letter>` hints for all `Alt` letters; accepts US Option aliases | Settings › Tools › Terminal › **Use Option as Meta key** (and **Override IDE shortcuts**) |
+| Zed | `ZED_TERM` | On macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: `"terminal": { "option_as_meta": true }` |
+| Warp | `TERM_PROGRAM=WarpTerminal` | Own editor shortcuts; on macOS, Option composes characters by default | Uses `Ctrl+G`; on macOS spells `Ctrl+G <letter>` hints and accepts US Option aliases | macOS: Settings › Features › Keys › **Left Option key is Meta** |
+| tmux | `TMUX` | Prefix `Ctrl+B` (not on the card); may block CSI-u by default | Uses `Ctrl+G`; combines with any detected outer terminal layer | For CSI-u passthrough: `set -s extended-keys on` |
+| screen | `STY` | Prefix `Ctrl+A` (editor line-start; use `Home` or `Ctrl+A a`) | Uses `Ctrl+G`; combines with any detected outer terminal layer | None needed for card shortcuts |
+| zellij | `ZELLIJ` | `Ctrl+G` (lock mode) | Uses `Ctrl+\` first (`Ctrl+G` secondary) | Use `Ctrl+\` for the actions menu, or choose zellij's **Unlock-First** preset |
+| herdr | `HERDR_ENV` or `TERM_PROGRAM=herdr` | Prefix `Ctrl+B` only (other pane commands use prefix plus key) | Uses `Ctrl+G`; no card collision | None needed |
+
+Stock VS Code does not list `workbench.action.gotoLine` in its default `commandsToSkipShell`, so an unmodified VS Code installation often delivers `Ctrl+G` as well. Spelling `Ctrl+\` first guarantees a working leader whether or not `Ctrl+G` is captured.
+
+## US and Greek keyboard layouts
+
+PanCode's key matching checks exact bindings first, so any explicit binding you put on a literal character always wins. When an exact match fails, PanCode applies two fallback tables.
+
+### Kitty protocol and CSI-u
+
+When the terminal advertises the kitty keyboard protocol, PanCode negotiates flags 7 (which includes alternate and base-layout keys) and falls back to `modifyOtherKeys`. In terminals that send a base-layout key, a non-Latin chord such as Greek `Alt+μ` matches `alt+m` natively.
+
+### Greek keyboard layout
+
+When the terminal sends legacy `ESC <char>`, `modifyOtherKeys` (`CSI 27;<mod>;<cp>~`), or a kitty `CSI <cp>;<mod>u` sequence without a base-layout key, PanCode maps Greek physical-key letters to their Latin QWERTY equivalents across all modifiers (`Alt+μ` matches `Alt+M`, `Ctrl+χ` matches `Ctrl+X`) and inside the actions menu:
+
+- **Top row:** `;` → `q` (only under a modifier or in the actions menu, so plain `;` types normally), `ς` → `w`, `ε` → `e`, `ρ` → `r`, `τ` → `t`, `υ` → `y`, `θ` → `u`, `ι` → `i`, `ο` → `o`, `π` → `p`
+- **Home row:** `α` → `a`, `σ` → `s`, `δ` → `d`, `φ` → `f`, `γ` → `g`, `η` → `h`, `ξ` → `j`, `κ` → `k`, `λ` → `l`
+- **Bottom row:** `ζ` → `z`, `χ` → `x`, `ψ` → `c`, `ω` → `v`, `β` → `b`, `ν` → `n`, `μ` → `m`
+
+Uppercase Greek letters fold to lowercase before lookup.
+
+### macOS Option characters (US layout)
+
+On macOS hosts where Option composes characters by default (Terminal.app, iTerm2, Ghostty, kitty, Alacritty, VS Code, JetBrains, Zed, and Warp), PanCode recognises the US-layout composed characters as `Alt+<letter>` aliases:
+
+| Option chord | Character | Action key |
+| --- | --- | --- |
+| `Option+M` | `µ` (U+00B5) | `Alt+M` (Model) |
+| `Option+O` | `ø` | `Alt+O` (Output detail) |
+| `Option+L` | `¬` | `Alt+L` (Hub) |
+| `Option+W` | `∑` | `Alt+W` (Workers) |
+| `Option+K` | `˚` | `Alt+K` (Board) |
+| `Option+S` | `ß` | `Alt+S` (Send now) |
+| `Option+Q` | `œ` | `Alt+Q` (Queue) |
+| `Option+G` | `©` | `Alt+G` (External editor) |
+| `Option+T` | `†` | `Alt+T` (permission prompt: terms) |
+| `Option+X` | `≈` | `Alt+X` (permission prompt: stop turn) |
+| `Option+V` | `√` | `Alt+V` (permission prompt: inspect details) |
+
+`Option+E` and `Option+U` are dead keys on the US macOS layout and emit no usable character on their own. Open Files and Details through the actions menu (`Ctrl+G E` and `Ctrl+G U`, or `Ctrl+\ E` and `Ctrl+\ U` in VS Code and zellij), or enable Option as Meta in your terminal.
+
+## Known limits
+
+- **macOS with a Greek layout and Option:** Pressing Option with a Greek layout active composes different characters than the US Option table. Use the actions menu (which accepts Greek letters directly) or configure Option as Meta in your terminal.
+- **macOS layouts where a US Option character is a plain letter:** On layouts such as German macOS where `ß` is typed without Option, the Option alias table interprets `ß` as `Alt+S` while Option-as-text detection is active. Rebind the affected action in `interface.keybindings` to free the character for typing.
+- **Reattached multiplexer sessions:** A tmux, screen, zellij, or herdr session reattached from another terminal inherits the environment variables of the terminal where the session started. Host detection reflects that original terminal until the multiplexer's environment is updated.
+- **`Cmd` shortcuts on macOS:** Command (`⌘`) chords are handled by macOS and the terminal emulator and never reach the TUI.
+- **Remote SSH sessions:** Most terminals do not forward `TERM_PROGRAM` over SSH (iTerm2 forwards `LC_TERMINAL=iTerm2`). When the outer terminal cannot be identified, PanCode falls back to `Ctrl+G` and native `Alt+<letter>`.

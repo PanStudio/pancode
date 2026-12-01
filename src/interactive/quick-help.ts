@@ -31,6 +31,7 @@ export interface QuickHelpKeys {
 	/** The one spelling hints use; absent, the card spells the first direct key. */
 	actionLabel?(id: Keybinding): string;
 	leaderTargets?(): ReadonlyArray<{ id?: Keybinding | undefined }>;
+	hostHint?(): string | null;
 }
 
 interface QuickHelpRow {
@@ -186,12 +187,26 @@ function fitKeySection(
 	];
 }
 
+function quickHelpRows(
+	width: number,
+	bodyRows: number,
+	bindings: QuickHelpKeys,
+	omit: (id: PancodeKeybinding) => boolean,
+): string[] {
+	const rawHint = bindings.hostHint?.() ?? null;
+	const hostHint = rawHint !== null ? fitRow(pancodeTheme().fg("annotation", rawHint), width) : null;
+	if (hostHint !== null && (bodyRows <= 0 || bodyRows > 2)) {
+		return [...quickHelpBodyRows(width, bodyRows > 0 ? bodyRows - 1 : 0, bindings, omit), hostHint];
+	}
+	return quickHelpBodyRows(width, bodyRows, bindings, omit);
+}
+
 /**
  * The two-column body with the Powers band, or one column below 84 cells, the documented stacking width.
  * Budget-aware: never orphans a Powers heading without its rows. When height is bounded, trims trailing key rows
  * first so the full Powers band renders whole; if still too tight, collapses Powers to one inline `/help` row.
  */
-function quickHelpRows(
+function quickHelpBodyRows(
 	width: number,
 	bodyRows: number,
 	bindings: QuickHelpKeys,
