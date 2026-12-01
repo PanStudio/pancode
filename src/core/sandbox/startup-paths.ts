@@ -103,16 +103,21 @@ export interface StartupPathProtection {
 	/**
 	 * Bubblewrap only: each absent startup path (or existing empty directory) as an empty read-only tmpfs. Its mount
 	 * point is an empty directory, which git does not list, so a command's `git add -A` stages nothing;
-	 * {@link holdStartupMountPoints} removes only paths in `mountPoints`.
+	 * {@link holdStartupMountPoints} removes only paths it holds.
 	 */
 	masks: SandboxMaskedPath[];
-	/** Bubblewrap only: mount points that were absent (or already held) when planned, owned for cleanup on exit. */
+	/** Bubblewrap only: mount points that were absent when planned, owned for cleanup on exit. */
 	mountPoints: string[];
+	/**
+	 * Bubblewrap only: present empty directories masked at plan time whose ownership is decided under the lock in
+	 * {@link holdStartupMountPoints} (PanCode-created mount points are held; operator empty directories stay untouched).
+	 */
+	candidates: string[];
 }
 
 interface StartupMountHolder {
 	pid: number;
-	birth: string;
+	birth: string | null;
 }
 
 type StartupMountHolders = Record<string, StartupMountHolder[]>;
@@ -127,9 +132,16 @@ function startupMountsRecordPath(): string {
 	return path.join(pancodeStatePath(), "sandbox", "startup-mounts.json");
 }
 
+function isStartupMountHolder(value: unknown): value is StartupMountHolder {
+	if (typeof value !== "object" || value === null) return false;
+	if (!("pid" in value) || !("birth" in value)) return false;
+	return typeof value.pid === "number" && (typeof value.birth === "string" || value.birth === null);
+}
+
 function isHolderLive(holder: StartupMountHolder): boolean {
-	if (!Number.isInteger(holder.pid) || holder.pid <= 0 || typeof holder.birth !== "string") return false;
+	if (!Number.isInteger(holder.pid) || holder.pid <= 0) return false;
 	if (!processAlive(holder.pid)) return false;
+	if (holder.birth === null) return true;
 	const current = processBirthToken(holder.pid);
 	return current !== null && current === holder.birth;
 }
@@ -141,13 +153,7 @@ function readStartupMountHolders(recordPath: string): StartupMountHolders {
 		const holders: StartupMountHolders = {};
 		for (const [mountPath, entries] of Object.entries(parsed)) {
 			if (!Array.isArray(entries)) continue;
-			const valid = entries.filter(
-				(entry): entry is StartupMountHolder =>
-					typeof entry === "object" &&
-					entry !== null &&
-					typeof (entry as Partial<StartupMountHolder>).pid === "number" &&
-					typeof (entry as Partial<StartupMountHolder>).birth === "string",
-			);
+			const valid = entries.filter(isStartupMountHolder);
 			if (valid.length > 0) holders[mountPath] = valid;
 		}
 		return holders;
@@ -201,13 +207,10 @@ export function startupPathProtection(
 	} catch {
 		realHome = home;
 	}
-	// Read the holder record before probing the filesystem so a concurrent release + rmdir either removes the
-	// directory before lstat (seen as absent) or still appears in `recorded` when lstat sees the empty dir.
-	const recorded =
-		backend === "bwrap" ? new Set(Object.keys(readStartupMountHolders(startupMountsRecordPath()))) : new Set<string>();
 	const readOnlyPaths: string[] = [];
 	const masks: SandboxMaskedPath[] = [];
 	const mountPoints: string[] = [];
+	const candidates: string[] = [];
 	for (const root of new Set(roots)) {
 		if (!isDirectory(root)) continue;
 		const names =
@@ -222,48 +225,64 @@ export function startupPathProtection(
 				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
 				mountPoints.push(entry);
 			} else if (isEmptyDirectory(entry)) {
-				// A PanCode-created mount point (listed in startup-mounts.json) stays owned for cleanup on exit.
-				// An empty directory not in the record is the operator's: masked read-only, never held or removed.
+				// Ownership of a present empty directory is decided under the lock in holdStartupMountPoints so
+				// a concurrent launch cannot create a mount point between an unlocked record read and lstat.
 				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
-				if (recorded.has(entry)) mountPoints.push(entry);
+				candidates.push(entry);
 			} else {
 				readOnlyPaths.push(entry);
 			}
 		}
 	}
-	return { readOnlyPaths, masks, mountPoints };
+	return { readOnlyPaths, masks, mountPoints, candidates };
 }
 
 /**
- * Record this process as a live holder of the mount points a launch's startup masks will create, under the state
- * file lock before bwrap spawns, and return the release callback that drops the hold and removes empty mount
- * points with no live holder left under the same lock.
+ * Record this process as a live holder of the mount points a launch's startup masks will create (and any planned
+ * empty-directory candidate the record lists with a live holder or whose directory was just removed before hold),
+ * under the state file lock before bwrap spawns. Returns the release callback that drops the hold and removes empty
+ * mount points with no live holder left under the same lock.
  */
-export function holdStartupMountPoints(points: ReadonlyArray<string>): () => void {
+export function holdStartupMountPoints(
+	points: ReadonlyArray<string>,
+	candidates: ReadonlyArray<string> = [],
+): () => void {
 	const uniquePoints = [...new Set(points)];
-	if (uniquePoints.length === 0) return () => {};
+	const pointSet = new Set(uniquePoints);
+	const uniqueCandidates = [...new Set(candidates)].filter((entry) => !pointSet.has(entry));
+	if (uniquePoints.length === 0 && uniqueCandidates.length === 0) return () => {};
 	const recordPath = startupMountsRecordPath();
 	const self: StartupMountHolder = {
 		pid: process.pid,
-		birth: processBirthToken(process.pid) ?? `pid-${process.pid}`,
+		birth: processBirthToken(process.pid),
 	};
 	makeDirectorySync(path.dirname(recordPath), 0o700);
+	const heldPoints: string[] = [];
 	withStateFileLockSync(recordPath, () => {
 		const holders = readStartupMountHolders(recordPath);
-		for (const point of uniquePoints) {
+		for (const point of uniquePoints) heldPoints.push(point);
+		for (const candidate of uniqueCandidates) {
+			// Hold when PanCode recorded this mount point (live or crashed holder) or when a concurrent release
+			// just rmdir'd it so this launch's bwrap (createIfAbsent) will recreate it. An operator's own empty
+			// directory is never in the record and stays untouched.
+			if (holders[candidate] !== undefined || !present(candidate)) heldPoints.push(candidate);
+		}
+		if (heldPoints.length === 0) return;
+		for (const point of heldPoints) {
 			const live = (holders[point] ?? []).filter(isHolderLive);
 			live.push(self);
 			holders[point] = live;
 		}
 		writeStartupMountHolders(recordPath, holders);
 	});
+	if (heldPoints.length === 0) return () => {};
 	let released = false;
 	return () => {
 		if (released) return;
 		released = true;
 		withStateFileLockSync(recordPath, () => {
 			const holders = readStartupMountHolders(recordPath);
-			for (const point of uniquePoints) {
+			for (const point of heldPoints) {
 				const list = holders[point];
 				if (!list) continue;
 				const idx = list.findIndex((entry) => entry.pid === self.pid && entry.birth === self.birth);
@@ -276,7 +295,7 @@ export function holdStartupMountPoints(points: ReadonlyArray<string>): () => voi
 				if (live.length > 0) next[point] = live;
 				else toRemove.add(point);
 			}
-			for (const point of uniquePoints) {
+			for (const point of heldPoints) {
 				if (next[point] === undefined) toRemove.add(point);
 			}
 			writeStartupMountHolders(recordPath, next);

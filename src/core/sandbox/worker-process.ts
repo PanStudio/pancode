@@ -714,7 +714,7 @@ export function planSandboxedSpawn(
 	// v060 review F1: only the typed Git seam supplies metadata writes, scoped
 	// to this invocation; ordinary commands cannot inherit them from a spec.
 	let invocation: SandboxInvocation | null;
-	let startup: StartupPathProtection = { readOnlyPaths: [], masks: [], mountPoints: [] };
+	let startup: StartupPathProtection = { readOnlyPaths: [], masks: [], mountPoints: [], candidates: [] };
 	try {
 		invocation = composeWorkerSandboxInvocation(
 			// An attested MCP network grant opens only this one process's network;
@@ -736,7 +736,7 @@ export function planSandboxedSpawn(
 	if (invocation !== null) {
 		reportSocketFallback(policy, availability);
 		// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
-		const releaseStartup = holdStartupMountPoints(startup.mountPoints);
+		const releaseStartup = holdStartupMountPoints(startup.mountPoints, startup.candidates);
 		return {
 			kind: "sandboxed",
 			launch,
