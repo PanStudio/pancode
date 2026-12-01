@@ -101,44 +101,8 @@ const EXTENSION_TYPES: Readonly<Record<string, BoardImageType>> = {
 	".svg": "image/svg+xml",
 };
 
-const LEADING_SPACE = /\s*/uy;
-const SVG_OPEN = /<svg[\s>/]/iuy;
-
-/** Linear-time check for an SVG root after an optional BOM, XML declaration, comments and doctype. */
-function hasSvgRoot(head: string): boolean {
-	let i = head.charCodeAt(0) === 0xfeff ? 1 : 0;
-	const skipSpace = (): void => {
-		LEADING_SPACE.lastIndex = i;
-		const match = LEADING_SPACE.exec(head);
-		if (match !== null) i += match[0].length;
-	};
-	skipSpace();
-	if (head.slice(i, i + 5).toLowerCase() === "<?xml") {
-		const close = head.indexOf(">", i + 5);
-		if (close < i + 6 || head.charCodeAt(close - 1) !== 0x3f) return false;
-		i = close + 1;
-		skipSpace();
-	}
-	while (i < head.length) {
-		if (head.startsWith("<!--", i)) {
-			const close = head.indexOf("-->", i + 4);
-			if (close === -1) return false;
-			i = close + 3;
-			skipSpace();
-			continue;
-		}
-		if (head.slice(i, i + 9).toLowerCase() === "<!doctype") {
-			const close = head.indexOf(">", i + 9);
-			if (close === -1) return false;
-			i = close + 1;
-			skipSpace();
-			continue;
-		}
-		break;
-	}
-	SVG_OPEN.lastIndex = i;
-	return SVG_OPEN.test(head);
-}
+// An SVG document may open with a byte order mark, an XML declaration, comments and a doctype before its root.
+const SVG_ROOT = /^\uFEFF?\s*(?:<\?xml[^>]*\?>\s*)?(?:(?:<!--(?:[^-]|-(?!->))*-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/iu;
 
 /** The image type the bytes themselves carry, from their signature; null when they are no image the board draws. */
 function sniffImage(bytes: Uint8Array): BoardImageType | null {
@@ -150,7 +114,7 @@ function sniffImage(bytes: Uint8Array): BoardImageType | null {
 		return "image/gif";
 	if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return "image/webp";
 	const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 4096));
-	return hasSvgRoot(head) ? "image/svg+xml" : null;
+	return SVG_ROOT.test(head) ? "image/svg+xml" : null;
 }
 
 function imageOf(path: string, mimeType: BoardImageType, bytes: Uint8Array): BoardImage {
