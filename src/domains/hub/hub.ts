@@ -431,19 +431,21 @@ export function formatInactiveRequirementRefusal(
 ): string {
 	const inactive = status.inactive ?? [];
 	const untrusted = status.untrusted ?? [];
-	if (untrusted.length === 0) {
-		return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; enable or repair those packs in ${scope} scope first`;
-	}
-	const commands: string[] = [];
-	if (untrusted.some((entry) => entry.kind !== "extension")) commands.push("pancode config trust plugins");
-	if (untrusted.some((entry) => entry.kind === "extension")) commands.push("pancode config trust extensions");
-	const trustCmd = commands.join(" and ");
 	const untrustedRefs = new Set(untrusted.map(hubEntryRef));
 	const other = inactive.filter((entry) => !untrustedRefs.has(hubEntryRef(entry)));
-	if (other.length === 0) {
-		return `hub_requirement_inactive: ${untrusted.map(hubEntryRef).join(", ")}; project packs are not trusted for this workspace. Run \`${trustCmd}\` (or \`/trust\` in a session) first`;
+	const clauses: string[] = [];
+	if (untrusted.length > 0) {
+		const commands: string[] = [];
+		if (untrusted.some((entry) => entry.kind !== "extension")) commands.push("pancode config trust plugins");
+		if (untrusted.some((entry) => entry.kind === "extension")) commands.push("pancode config trust extensions");
+		clauses.push(
+			`trust ${untrusted.map(hubEntryRef).join(", ")} with \`${commands.join(" and ")}\` (or \`/trust\` in a session)`,
+		);
 	}
-	return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; trust ${untrusted.map(hubEntryRef).join(", ")} with \`${trustCmd}\`, and enable or repair ${other.map(hubEntryRef).join(", ")} in ${scope} scope first`;
+	if (other.length > 0) {
+		clauses.push(`enable or repair ${other.map(hubEntryRef).join(", ")} in ${scope} scope`);
+	}
+	return `hub_requirement_inactive: ${inactive.map(hubEntryRef).join(", ")}; ${clauses.join(", and ")} first`;
 }
 
 export function planHubInstall(
