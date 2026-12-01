@@ -219,6 +219,21 @@ function verifyCommandOf(toolName: string, args: Record<string, unknown> | undef
 	}
 }
 
+/** Shell-quoted command vector for a `run_script` tool call, or null when it lacks an interpreter or script. */
+export function runScriptCommand(args: Record<string, unknown> | undefined): string | null {
+	if (args === undefined) return null;
+	const interpreter = typeof args.interpreter === "string" ? args.interpreter.trim() : "";
+	const script = typeof args.script === "string" ? args.script.trim() : "";
+	if (interpreter.length === 0 || script.length === 0) return null;
+	const interpreterArgs = Array.isArray(args.interpreter_args)
+		? args.interpreter_args.filter((item): item is string => typeof item === "string")
+		: [];
+	const scriptArgs = Array.isArray(args.args)
+		? args.args.filter((item): item is string => typeof item === "string")
+		: [];
+	return shellJoin([interpreter, ...interpreterArgs, script, ...scriptArgs]);
+}
+
 function commandOf(args: Record<string, unknown> | undefined): string | null {
 	const command = args?.command;
 	return typeof command === "string" && command.length > 0 ? command : null;
@@ -278,6 +293,11 @@ export function callVerdict(
 	gitHelpers = false,
 	recorderCwd?: string,
 ): CallVerdict {
+	if (toolName === ToolNames.RunScript) {
+		const projected = runScriptCommand(args);
+		if (projected !== null && shellCommandVerdict(projected, gitHelpers, recorderCwd) === "check") return "check";
+		return toolVerdict(toolName, args, toolMutationPaths(toolName, args).length);
+	}
 	if (toolName !== ToolNames.Bash) return toolVerdict(toolName, args, toolMutationPaths(toolName, args).length);
 	const command = commandOf(args);
 	return command === null ? "unknown" : shellCommandVerdict(command, gitHelpers, recorderCwd);
@@ -371,18 +391,23 @@ export function classifyCall(
 	const base = typeof rawArgs?.cwd === "string" && rawArgs.cwd.length > 0 ? path.resolve(cwd, rawArgs.cwd) : cwd;
 	// A leading `cd` into the directory the call already runs in moves nothing, so the call is read, named and settled
 	// as the command after it: `cd <root> && npm test` is `npm test` (XR-9). What ran is untouched.
-	const rawCommand = toolName === ToolNames.Bash ? commandOf(rawArgs) : null;
-	const command = rawCommand === null ? null : withoutLeadingCdTo(rawCommand, base);
-	const args = command === rawCommand ? rawArgs : { ...rawArgs, command };
+	const rawBashCommand = toolName === ToolNames.Bash ? commandOf(rawArgs) : null;
+	const bashCommand = rawBashCommand === null ? null : withoutLeadingCdTo(rawBashCommand, base);
+	const args = bashCommand === rawBashCommand ? rawArgs : { ...rawArgs, command: bashCommand };
+	const probeCommand = bashCommand ?? (toolName === ToolNames.RunScript ? runScriptCommand(rawArgs) : null);
 	// The helper probe only describes the recorder's repository, not a rebased bash call's.
 	const gitCwd = path.relative(cwd, base) === "" ? cwd : undefined;
-	const shellCommand = command ?? verifyCommandOf(toolName, args, base);
 	const targets = mutationTargets(toolName, args);
 	const paths = targets.map((target) => path.resolve(base, target));
 	// The steps that run a declared check are check steps, so the call is a check whose shape places them (x7-5).
-	const declaredRuns = command === null ? [] : declaredCheckRuns(command, base, declaredChecks);
+	const declaredRuns = probeCommand === null ? [] : declaredCheckRuns(probeCommand, base, declaredChecks);
 	const declaredSteps = new Set(declaredRuns.flatMap((run) => run.steps));
 	const verdict = declaredSteps.size > 0 ? "check" : callVerdict(toolName, args, gitHelpers, gitCwd);
+	// Only a check `run_script` projects as a shell command; a non-check `run_script` stays an opaque mutation.
+	const command = toolName === ToolNames.Bash || verdict === "check" ? probeCommand : null;
+	const shellCommand = command ?? verifyCommandOf(toolName, args, base);
+	const runScriptHasOutputs =
+		toolName === ToolNames.RunScript && Array.isArray(rawArgs?.outputs) && rawArgs.outputs.length > 0;
 	// A bash command has a shape exactly when it runs a check, so only a check reads where its output lands.
 	const isOutput =
 		command !== null && verdict === "check"
@@ -429,7 +454,8 @@ export function classifyCall(
 		changesTree:
 			(verdict === "mutation" &&
 				writesTree(toolName, command, targets, base, gitHelpers, outputTarget, command, gitCwd)) ||
-			(verdict === "check" && (changedPaths.length > 0 || shape === "after-change" || shape === "mixed")),
+			(verdict === "check" &&
+				(runScriptHasOutputs || changedPaths.length > 0 || shape === "after-change" || shape === "mixed")),
 		base,
 		paths,
 		changedPaths,

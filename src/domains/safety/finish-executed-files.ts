@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
 import { ToolNames } from "../../core/tool-names.js";
+import { runScriptCommand } from "./check-classifier.js";
 import { SHELL_ASSIGNMENT } from "./declared-checks.js";
 import { asRecord, capabilityEntries, stringFromFirst, successfulToolResultId, turnIdOf } from "./finish-entries.js";
 import { bashExecutionMutationPaths, mutatingToolCall } from "./finish-mutations.js";
@@ -50,11 +51,21 @@ export function changedFilesRunAfterEdit(
 		if (call !== null) edits.set(call.toolCallId, call.paths);
 		const record = asRecord(entry);
 		const payload = record?.kind === "message" && record.role === "tool_call" ? asRecord(record.payload) : null;
-		if (payload !== null && stringFromFirst(payload, ["name", "toolName", "tool"]) === ToolNames.Bash) {
+		const tool = payload === null ? null : stringFromFirst(payload, ["name", "toolName", "tool"]);
+		if (payload !== null && (tool === ToolNames.Bash || tool === ToolNames.RunScript)) {
 			const args = asRecord(payload.args ?? payload.arguments ?? payload.input);
 			const toolCallId = stringFromFirst(payload, ["toolCallId", "tool_call_id", "id"]) ?? turnIdOf(entry);
-			if (typeof args?.command === "string" && toolCallId !== null)
-				runs.set(toolCallId, { files: executedFiles(args.command, args.cwd, root), command: args.command });
+			if (toolCallId !== null) {
+				if (tool === ToolNames.Bash && typeof args?.command === "string") {
+					runs.set(toolCallId, { files: executedFiles(args.command, args.cwd, root), command: args.command });
+				} else if (tool === ToolNames.RunScript && typeof args?.script === "string" && args.script.trim().length > 0) {
+					const directory = resolve(root, typeof args.cwd === "string" ? args.cwd : ".");
+					runs.set(toolCallId, {
+						files: [resolve(directory, args.script.trim())],
+						command: runScriptCommand(args) ?? args.script.trim(),
+					});
+				}
+			}
 			continue;
 		}
 		const resultId = successfulToolResultId(entry);
