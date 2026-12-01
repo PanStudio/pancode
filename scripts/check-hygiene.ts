@@ -285,10 +285,17 @@ function checkCiScripts(): void {
 			if (step.uses && !/@[0-9a-f]{40}$/u.test(step.uses)) fail("ci-scripts", `ci.yml must pin ${step.uses}`);
 		}
 	}
-	if (jobs.test?.name !== `ci (\${{ matrix.node }})` || !isDeepStrictEqual(jobs.test?.strategy?.matrix?.node, [22, 24]))
+	if (jobs["ci-22"]?.name !== "ci (22)" || jobs["ci-24"]?.name !== "ci (24)")
 		fail("ci-scripts", "preserve the branch-protection check names ci (22) and ci (24)");
-	if (!jobs.test?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test")))
-		fail("ci-scripts", "ci (22) and ci (24) test the built release");
+	for (const major of ["22", "24"] as const) {
+		const aggregator = jobs[`ci-${major}`];
+		const shards = jobs[`test-${major}`];
+		const needed = Array.isArray(aggregator?.needs) ? aggregator.needs : aggregator?.needs ? [aggregator.needs] : [];
+		if (aggregator?.if !== `\${{ always() && !inputs.release }}` || !needed.includes(`test-${major}`))
+			fail("ci-scripts", `ci (${major}) must aggregate test-${major} with always() && !inputs.release`);
+		if (!shards?.steps?.some((step) => step.run?.includes("scripts/ci.mjs test")))
+			fail("ci-scripts", `test-${major} must test the built release`);
+	}
 	const tested = jobs["tested-run"];
 	const publish = jobs.publish;
 	if (tested?.name !== "tested run" || publish?.name !== "publish")

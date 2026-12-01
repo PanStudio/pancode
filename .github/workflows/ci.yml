@@ -122,17 +122,21 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-  test:
-    name: ci (${{ matrix.node }})
+  test-22:
+    name: ci (22) ${{ matrix.label }}
     if: ${{ !inputs.release }}
     needs: build-npm
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # Both supported majors run the same tests: 0.7.0 passed a Node 24-only check and failed on Node 22.
-        node: [22, 24]
+        include:
+          - { label: core-1, tier: core, shard: '1/2', packed: false }
+          - { label: core-2, tier: core, shard: '2/2', packed: false }
+          - { label: gui-1, tier: gui, shard: '1/2', packed: false }
+          - { label: gui-2, tier: gui, shard: '2/2', packed: false }
+          - { label: package, tier: package, shard: '', packed: true }
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -142,7 +146,7 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -163,8 +167,106 @@ jobs:
             if test -e "/proc/sys/${key//.//}"; then sudo sysctl -w "$setting"; fi
           done
           unshare -Urpf --kill-child --mount-proc true
-      - name: Contracts, GUI behavior and the installed npm package, against the built tarball
-        run: node scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball"
+      - name: Run shard against the built tarball
+        env:
+          TEST_TIER: ${{ matrix.tier }}
+          TEST_SHARD: ${{ matrix.shard }}
+          TEST_PACKED: ${{ matrix.packed }}
+        run: |
+          args=(scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier "$TEST_TIER")
+          if [ -n "$TEST_SHARD" ]; then args+=(--shard "$TEST_SHARD"); fi
+          if [ "$TEST_PACKED" = "true" ]; then args+=(--packed-install); fi
+          node "${args[@]}"
+
+  ci-22:
+    name: ci (22)
+    if: ${{ always() && !inputs.release }}
+    needs: [build-npm, test-22]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify Node 22 shards passed
+        env:
+          BUILD_RESULT: ${{ needs.build-npm.result }}
+          TEST_RESULT: ${{ needs.test-22.result }}
+        run: |
+          if [ "$BUILD_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "ci (22) failed: build-npm=$BUILD_RESULT test-22=$TEST_RESULT" >&2
+            exit 1
+          fi
+
+  test-24:
+    name: ci (24) ${{ matrix.label }}
+    if: ${{ !inputs.release }}
+    needs: build-npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: core-1, tier: core, shard: '1/2', packed: false }
+          - { label: core-2, tier: core, shard: '2/2', packed: false }
+          - { label: gui-1, tier: gui, shard: '1/2', packed: false }
+          - { label: gui-2, tier: gui, shard: '2/2', packed: false }
+          - { label: package, tier: package, shard: '', packed: true }
+    steps:
+      - name: Use runner scratch for temporary files
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-tarball
+      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci-tools.mjs, never from apt.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/pancode-search-tools
+          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-tools.mjs') }}
+      # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works; Ubuntu 24.04 blocks it through
+      # AppArmor. Each key is set only where the kernel has it, and the probe fails this step instead of a silent skip.
+      - name: Allow unprivileged user namespaces
+        run: |
+          for setting in kernel.unprivileged_userns_clone=1 kernel.apparmor_restrict_unprivileged_userns=0; do
+            key="${setting%%=*}"
+            if test -e "/proc/sys/${key//.//}"; then sudo sysctl -w "$setting"; fi
+          done
+          unshare -Urpf --kill-child --mount-proc true
+      - name: Run shard against the built tarball
+        env:
+          TEST_TIER: ${{ matrix.tier }}
+          TEST_SHARD: ${{ matrix.shard }}
+          TEST_PACKED: ${{ matrix.packed }}
+        run: |
+          args=(scripts/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier "$TEST_TIER")
+          if [ -n "$TEST_SHARD" ]; then args+=(--shard "$TEST_SHARD"); fi
+          if [ "$TEST_PACKED" = "true" ]; then args+=(--packed-install); fi
+          node "${args[@]}"
+
+  ci-24:
+    name: ci (24)
+    if: ${{ always() && !inputs.release }}
+    needs: [build-npm, test-24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify Node 24 shards passed
+        env:
+          BUILD_RESULT: ${{ needs.build-npm.result }}
+          TEST_RESULT: ${{ needs.test-24.result }}
+        run: |
+          if [ "$BUILD_RESULT" != "success" ] || [ "$TEST_RESULT" != "success" ]; then
+            echo "ci (24) failed: build-npm=$BUILD_RESULT test-24=$TEST_RESULT" >&2
+            exit 1
+          fi
 
   install:
     name: install (${{ matrix.target }})

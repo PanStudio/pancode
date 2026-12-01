@@ -104,6 +104,21 @@ export const packageTests = orderTestFiles([
 
 export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "tests/smoke"].flatMap(testFilesIn));
 
+const tierFiles = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests };
+
+/** Select all files for `tier`, or one round-robin shard (`"1/2"`, `"2/2"`, ...) over the LPT-ordered list. */
+export function selectTestFiles(tier, shard) {
+	const files = tierFiles[tier];
+	if (!files) throw new Error(`Unknown test tier: ${tier}`);
+	if (!shard) return files;
+	const match = /^(\d+)\/(\d+)$/u.exec(shard);
+	const index = Number(match?.[1]);
+	const total = Number(match?.[2]);
+	if (!match || total < 1 || index < 1 || index > total)
+		throw new Error(`Invalid shard "${shard}": expected <index>/<total> with 1 <= index <= total`);
+	return files.filter((_, position) => position % total === index - 1);
+}
+
 // Qualification runs the core, GUI and package tiers at once. Core at four
 // (da71294f7) was measured alone on 24 CPUs; on a 4-vCPU hosted runner the
 // combined eight test processes pushed timing-bound ACP, idle-exit and RPC
@@ -111,11 +126,10 @@ export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "t
 const rootConcurrency = availableParallelism() >= 8 ? 4 : 2;
 
 /** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
-export async function runTests(tier, { skipped } = {}) {
+export async function runTests(tier, { skipped, shard } = {}) {
 	const gui = tier === "gui";
 	const cwd = gui ? join(root, "apps/pancode-gui") : root;
-	const files = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests }[tier];
-	if (!files) throw new Error(`Unknown test tier: ${tier}`);
+	const files = selectTestFiles(tier, shard);
 	// Headless-run contracts spawn the built CLI and dispatched workers start dist/worker/entry.js, so a checkout that
 	// was never built fails them; qualification extracts dist/ from the candidate before it gets here. The code-map
 	// contracts do not need it: tree-sitter.ts falls back to the grammar devDependencies.
@@ -248,17 +262,25 @@ function runFile(file, { cwd, preloads }) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
-		if (process.argv[2] === "list") {
-			// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
-			for (const [tier, selected, candidates] of [
-				["core", coreTests, fullTests],
-				["gui", guiTests.map((path) => `apps/pancode-gui/${path}`), []],
-			]) {
-				console.log(`\n${tier}: default behavior checks\n${selected.join("\n")}`);
-				const omitted = candidates.filter((name) => !selected.includes(name));
-				console.log(`\n${tier}: full investigation only\n${omitted.join("\n")}`);
+		const args = process.argv.slice(2);
+		const shardFlag = args.indexOf("--shard");
+		const shard = shardFlag >= 0 ? args[shardFlag + 1] : undefined;
+		const positional = args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1);
+		if (positional[0] === "list") {
+			if (positional[1]) {
+				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
+			} else {
+				// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
+				for (const [tier, selected, candidates] of [
+					["core", coreTests, fullTests],
+					["gui", guiTests.map((path) => `apps/pancode-gui/${path}`), []],
+				]) {
+					console.log(`\n${tier}: default behavior checks\n${selected.join("\n")}`);
+					const omitted = candidates.filter((name) => !selected.includes(name));
+					console.log(`\n${tier}: full investigation only\n${omitted.join("\n")}`);
+				}
 			}
-		} else await runTests(process.argv[2]);
+		} else await runTests(positional[0], { shard });
 	} catch (error) {
 		console.error(`ci-tests: ${error.message}`);
 		process.exitCode = 1;
