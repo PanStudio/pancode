@@ -324,7 +324,13 @@ export async function installBackground(
 				`PanCode.app is already installed at ${app.appPath}. Uninstall it before moving it to ${targetApp}.`,
 			);
 	} else if (platform === "win32" && options.windowsLauncher !== false) {
-		await assertWindowsLauncherInstallable(directory, winFolders);
+		await assertWindowsLauncherInstallable(
+			directory,
+			winFolders,
+			process.env,
+			{ ...config.launch, background: directory },
+			options.runWindowsPowerShell,
+		);
 	}
 	if (launchMoved && hasLinuxDesktop) await uninstallLauncher(config.desktopPrefix, "linux");
 	if (state.status === "absent") await publishOwned(directory, config, files, false, true, platform);
