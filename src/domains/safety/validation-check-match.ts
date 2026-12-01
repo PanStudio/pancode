@@ -210,6 +210,18 @@ function ecosystemCheckMatch(executable: string, args: ReadonlyArray<string>): b
 
 const CHECK_SCRIPT_WORDS: ReadonlySet<string> = new Set(["check", "checks", "test", "tests", "verify", "verification"]);
 
+/** Stems holding any of these words can rewrite or regenerate files, so they never count as read-only check scripts. */
+const CHECK_SCRIPT_WRITE_WORDS: ReadonlySet<string> = new Set([
+	"fix",
+	"format",
+	"update",
+	"write",
+	"gen",
+	"regen",
+	"bless",
+	"accept",
+]);
+
 /** Shell options that only tighten execution or tracing (`bash -e`, `sh -eu`, `bash -euo pipefail`) without sourcing startup files or running inline code. */
 const PLAIN_SHELL_SHORT_FLAGS = /^-[euxv]+$/u;
 const PLAIN_SHELL_O_OPTIONS: ReadonlySet<string> = new Set(["pipefail", "errexit", "nounset"]);
@@ -256,10 +268,9 @@ function projectCheckScriptArgs(executable: string, args: ReadonlyArray<string>)
 	const segments = script.split(/[\\/]/u);
 	if (segments.includes("..")) return null;
 	const stem = (segments.at(-1) ?? "").replace(extensions, "");
-	const named = stem
-		.toLowerCase()
-		.split(/[^a-z0-9]+/u)
-		.some((word) => CHECK_SCRIPT_WORDS.has(word));
+	const words = stem.toLowerCase().split(/[^a-z0-9]+/u);
+	const named =
+		words.some((word) => CHECK_SCRIPT_WORDS.has(word)) && !words.some((word) => CHECK_SCRIPT_WRITE_WORDS.has(word));
 	return named ? args.slice(index) : null;
 }
 
