@@ -150,8 +150,8 @@ function listedMarketplaceNames(details: Readonly<Record<string, unknown>> | und
 	if (!Array.isArray(raw)) return [];
 	const names: string[] = [];
 	for (const item of raw) {
-		if (typeof item === "object" && item !== null && typeof (item as { name?: unknown }).name === "string") {
-			names.push((item as { name: string }).name);
+		if (typeof item === "object" && item !== null && "name" in item && typeof item.name === "string") {
+			names.push(item.name);
 		}
 	}
 	return names;
