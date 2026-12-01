@@ -53,9 +53,15 @@ export function createRegistryPark(reg: RegistryScope) {
 	};
 
 	const resolveParkedAsBlocked = (entry: ParkedCall, reason: string, options?: ParkCancelOptions): void => {
-		if (options?.unasked === true && entry.cancelUnasked !== undefined) {
-			cleanupParkedEntry(entry);
-			entry.cancelUnasked();
+		if (options?.unaskedEgress === true && entry.cancelUnasked !== undefined) {
+			withRegistryScope(entry.options, () => {
+				cleanupParkedEntry(entry);
+				reg.recordRegistryDisposition(entry.call, entry.decision, "blocked", {
+					requestId: entry.meta.requestId,
+					reasonCode: "egress_turn_settled",
+				});
+				entry.cancelUnasked?.();
+			});
 			return;
 		}
 		withRegistryScope(entry.options, () => {

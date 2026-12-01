@@ -347,7 +347,6 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 			return deny(origin, "private-literal", "a local or private address, reachable only through an explicit grant", true);
 		const admission = await admitted(origin);
 		if (!admission.admitted) return deny(origin, admission.code, EGRESS_UNGRANTED, true);
-		if (closed) throw new EgressRefusal(502, "PanCode egress proxy closed", "proxy-closed");
 		const source = admission.source;
 		const via = upstreamProxy !== null;
 		try {

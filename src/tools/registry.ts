@@ -335,8 +335,8 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 		cancelParkedCalls(reason, cancelOptions) {
 			if (parked.length === 0) return;
 			const turnId = cancelOptions?.turnId;
-			const egressOnly = cancelOptions?.egressOnly === true;
-			if (turnId === undefined && !egressOnly) {
+			const unaskedEgress = cancelOptions?.unaskedEgress === true;
+			if (turnId === undefined && !unaskedEgress) {
 				const pending = parked.splice(0, parked.length);
 				for (const entry of pending) {
 					resolveParkedAsBlocked(entry, reason, cancelOptions);
@@ -349,7 +349,7 @@ export function createRegistry(deps: RegistryDeps): ToolRegistry {
 			for (const entry of parked) {
 				const matchTurn = turnId === undefined || entry.meta.turnId === turnId;
 				const matchKind =
-					!egressOnly || (entry.decision.kind === "ask" && entry.decision.confirmationRuleId === SHELL_EGRESS_RULE_ID);
+					!unaskedEgress || (entry.decision.kind === "ask" && entry.decision.confirmationRuleId === SHELL_EGRESS_RULE_ID);
 				if (matchTurn && matchKind) matching.push(entry);
 				else remaining.push(entry);
 			}

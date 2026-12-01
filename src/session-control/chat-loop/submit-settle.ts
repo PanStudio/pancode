@@ -58,6 +58,7 @@ export interface SubmitSettleInput {
 	agentRuntime: AgentRuntime;
 	askUserPolicy: AskUserToolPolicy | undefined;
 	userTurnId: string | null;
+	startTurnId: string | null;
 	turnIndex: number;
 	priorPendingSkillPolicy: PendingSkillToolPolicy | undefined;
 	priorAskUserPolicy: AskUserToolPolicy | undefined;
@@ -107,6 +108,7 @@ export async function settleSubmittedTurn(
 		agentRuntime,
 		askUserPolicy,
 		userTurnId,
+		startTurnId,
 		turnIndex,
 		priorPendingSkillPolicy,
 		priorAskUserPolicy,
@@ -139,12 +141,10 @@ export async function settleSubmittedTurn(
 	turn.releaseForeground();
 	deps.autonomy?.turnSettled();
 	// An egress approval card never outlives its turn; cancel any still parked for it as unasked so the next command asks again.
-	const settledTurnId = userTurnId ?? state.lastTurnId;
-	if (settledTurnId !== null) {
+	if (startTurnId !== null) {
 		deps.toolRegistry?.cancelParkedCalls("turn settled before the operator decided", {
-			turnId: settledTurnId,
-			egressOnly: true,
-			unasked: true,
+			turnId: startTurnId,
+			unaskedEgress: true,
 		});
 	}
 	if (generation !== loop.submitGeneration) return true;

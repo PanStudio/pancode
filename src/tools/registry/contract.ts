@@ -821,10 +821,8 @@ export interface ParkCancelOptions {
 	unattended?: boolean;
 	/** Limit cancellation to parked calls carrying this turn id. */
 	turnId?: string;
-	/** Limit cancellation to shell-egress approval parks. */
-	egressOnly?: boolean;
-	/** Cancel as unanswered (`"unasked"`), leaving session denial memory untouched. */
-	unasked?: boolean;
+	/** Cancel only shell-egress approval parks as unanswered (`"unasked"`), leaving session denial memory untouched. */
+	unaskedEgress?: boolean;
 }
 
 export interface ExecutionProvenance {
