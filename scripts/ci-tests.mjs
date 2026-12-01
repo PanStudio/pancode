@@ -265,7 +265,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		const args = process.argv.slice(2);
 		const shardFlag = args.indexOf("--shard");
 		const shard = shardFlag >= 0 ? args[shardFlag + 1] : undefined;
-		const positional = args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1);
+		const positional = shardFlag >= 0 ? args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1) : args;
 		if (positional[0] === "list") {
 			if (positional[1]) {
 				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
