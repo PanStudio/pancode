@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "6915422630054569c4e84d3edc129b170d09ef16c30edb0c825434a2ee67932f",
+		"sha256": "42aa442a71bbc9ba429dda5cb5c32b913a32e0e1711fd6f63ddf8b2f4246c07b",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -175,7 +175,7 @@
 			"requires": [
 				"skill:arxiv-literature"
 			],
-			"sha256": "02b04402e2477f42e4033c50c95bc6c488c5c6ad3a8e1bc3bef050327d76a1f2",
+			"sha256": "40d0b3b6090dfd3c7d28e5e569413851c64c3664dca874a0960ae59165e0cb6d",
 			"install": "pancode hub install plugin:literature"
 		},
 		{
