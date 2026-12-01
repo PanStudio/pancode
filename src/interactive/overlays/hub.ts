@@ -126,6 +126,45 @@ function subjectEnabled(
 	return undefined;
 }
 
+function pickScopeFrom(scopes: Iterable<string>): PluginScope | null {
+	let hasUser = false;
+	let hasProject = false;
+	for (const scope of scopes) {
+		if (scope === "user") hasUser = true;
+		else if (scope === "project") hasProject = true;
+	}
+	if (hasProject && !hasUser) return "project";
+	if (hasUser) return "user";
+	return null;
+}
+
+/**
+ * Choose the initial scope when the caller did not pin one: if the opened
+ * category (or, failing that, the workspace's installed packs) only has copies
+ * in project scope, open on project instead of defaulting to an empty user scope.
+ */
+function defaultHubScope(inv: HubInventory, category: HubCategory): PluginScope {
+	const categoryPackages = selectForCategory(inv, { category, mode: "browse", scope: "user" }).packages;
+	const fromCategory = pickScopeFrom([
+		...categoryPackages.flatMap((record) => record.copies.map((copy) => copy.scope)),
+		...inv.copies.filter((copy) => copy.kind === category).map((copy) => copy.scope),
+		...inv.resources.flatMap((resource) => (resource.kind === category && resource.owner ? [resource.owner.scope] : [])),
+	]);
+	if (fromCategory !== null) return fromCategory;
+	const fromAllPacks = pickScopeFrom([
+		...inv.copies.map((copy) => copy.scope),
+		...inv.packages.flatMap((record) => record.copies.map((copy) => copy.scope)),
+	]);
+	if (fromAllPacks !== null) return fromAllPacks;
+	return (
+		pickScopeFrom(
+			inv.resources
+				.filter((resource) => resource.kind === category && resource.source.class !== "core")
+				.map((resource) => resource.source.scope),
+		) ?? "user"
+	);
+}
+
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const cwd = deps.cwd ?? process.cwd();
 	const read = deps.readInventory ?? readHubInventory;
@@ -188,6 +227,10 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		pairsCache = undefined;
 		inspectionCache = null;
 	};
+
+	if (deps.initialScope === undefined && deps.intent !== "install" && deps.importSource === undefined) {
+		view.scope = defaultHubScope(inventory(), view.category);
+	}
 
 	const inspection = (): HubCopyInspection | undefined => {
 		const member = view.member;
