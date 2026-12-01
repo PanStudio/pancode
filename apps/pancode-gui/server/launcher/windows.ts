@@ -488,12 +488,12 @@ export async function installWindowsLauncher(
 				);
 	if (repairing) {
 		const psTarget = target.toLowerCase();
-		const matchesWsl =
+		const matchesPsShortcut =
 			(psArgs: string): RepairShortcutMatcher =>
 			(actual) =>
 				actual.target.toLowerCase() === psTarget && actual.args === psArgs;
-		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesWsl(menuArgs), runPs);
-		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesWsl(startupArgs), runPs);
+		await assertRepairableShortcut(menu, `${programs}\\${menuName}`, matchesPsShortcut(menuArgs), runPs);
+		await assertRepairableShortcut(boot, `${startup}\\${startupName}`, matchesPsShortcut(startupArgs), runPs);
 	}
 	const { icon, iconName } = await writeWindowsIcon(windowsToWsl(windowsDirectory), launch.icon);
 	const openScript = join(dirname(icon), "open.ps1"),
