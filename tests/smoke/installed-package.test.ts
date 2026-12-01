@@ -1175,9 +1175,9 @@ describe("smoke/installed package", { concurrency: false }, () => {
 				"the installed marketplace must expose every bundled package",
 			);
 			strictEqual(
+				discovered.entries.filter((entry) => entry.source).length,
 				authored.entries.filter((entry) => entry.source).length,
-				5,
-				"catalog carries five remote packages; the bundled rows are proven by the comparison above",
+				"catalog carries every remote package the hub index lists",
 			);
 
 			const standaloneSkill = authored.entries.find((entry) => entry.kind === "skill");
