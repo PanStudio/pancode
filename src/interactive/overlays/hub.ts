@@ -137,21 +137,13 @@ function pickScopeFrom(scopes: Iterable<string>): PluginScope | null {
  * in project scope, open on project instead of defaulting to an empty user scope.
  */
 function defaultHubScope(inv: HubInventory, category: HubCategory): PluginScope {
-	const categoryPackages = selectForCategory(inv, { category, mode: "browse", scope: "user" }).packages;
+	const categoryPackages = selectForCategory(inv, { category, mode: "browse" }).packages;
 	const fromCategory = pickScopeFrom([
 		...categoryPackages.flatMap((record) => record.copies.map((copy) => copy.scope)),
 		...inv.resources.flatMap((resource) => (resource.kind === category && resource.owner ? [resource.owner.scope] : [])),
 	]);
 	if (fromCategory !== null) return fromCategory;
-	const fromAllPacks = pickScopeFrom(inv.packages.flatMap((record) => record.copies.map((copy) => copy.scope)));
-	if (fromAllPacks !== null) return fromAllPacks;
-	return (
-		pickScopeFrom(
-			inv.resources
-				.filter((resource) => resource.kind === category && resource.source.class !== "core")
-				.map((resource) => resource.source.scope),
-		) ?? "user"
-	);
+	return pickScopeFrom(inv.packages.flatMap((record) => record.copies.map((copy) => copy.scope))) ?? "user";
 }
 
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {

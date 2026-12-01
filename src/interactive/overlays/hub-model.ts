@@ -1096,7 +1096,7 @@ export function hubTruncationNotice(inventory: HubInventory): string | undefined
  * damaged package stays reachable for repair instead of vanishing with the
  * components it failed to provide.
  */
-export function selectForCategory(inventory: HubInventory, view: HubView): HubInventory {
+export function selectForCategory(inventory: HubInventory, view: Pick<HubView, "category" | "mode">): HubInventory {
 	if (view.mode === "browse")
 		return {
 			...inventory,

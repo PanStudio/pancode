@@ -8,7 +8,7 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
-import { isMap, isNode, isScalar, isSeq, parseDocument, parse as parseYaml, visit } from "yaml";
+import { isNode, isScalar, parseDocument, parse as parseYaml, visit } from "yaml";
 import {
 	settingsPath,
 	settingsReadPath,
@@ -124,13 +124,12 @@ function pairHasAnchor(pair: Pair<unknown, unknown>): boolean {
 	return anchored;
 }
 
-function validateFileUnknownKeys(file: string): { issues: SettingsIssue[]; unknowns: SettingsIssue[] } {
+function readIssuesForFile(file: string): SettingsIssue[] {
+	if (file === settingsReadPath()) return validateSettingsFile().issues;
 	const read = readSettingsDocument(file);
-	if (read.kind !== "parsed") return { issues: [], unknowns: [] };
+	if (read.kind !== "parsed") return [];
 	const validated = validateSettings(read.document ?? {});
-	if (validated.issues.length === 0) return { issues: [], unknowns: [] };
-	const located = attachSettingsIssueLocations(validated.issues, file, read.text);
-	return { issues: located, unknowns: located.filter((issue) => issue.unknownKey === true) };
+	return validated.issues.length === 0 ? [] : attachSettingsIssueLocations(validated.issues, file, read.text);
 }
 
 /** Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. */
@@ -139,10 +138,7 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	keys: UnknownSettingsKeyEntry[];
 } {
 	if (!existsSync(file)) return { file, keys: [] };
-	const unknowns =
-		file === settingsReadPath()
-			? validateSettingsFile().issues.filter((issue) => issue.unknownKey === true)
-			: validateFileUnknownKeys(file).unknowns;
+	const unknowns = readIssuesForFile(file).filter((issue) => issue.unknownKey === true);
 	return {
 		file,
 		keys: unknowns.map((issue) => ({
@@ -158,23 +154,9 @@ interface TextEdit {
 	replacement: string;
 }
 
-/** Find the Pair whose value is `target` inside `root`, so emptying a nested block map can place `{}` after its colon. */
-function findOwnerPair(root: unknown, target: YAMLMap<unknown, unknown>): Pair<unknown, unknown> | null {
-	if (isMap(root)) {
-		for (const pair of root.items) {
-			if (pair.value === target) return pair;
-			const nested = findOwnerPair(pair.value, target);
-			if (nested !== null) return nested;
-		}
-		return null;
-	}
-	if (isSeq(root)) {
-		for (const item of root.items) {
-			const nested = findOwnerPair(item, target);
-			if (nested !== null) return nested;
-		}
-	}
-	return null;
+function parentPathOf(path: string, pair: Pair<unknown, unknown>): string | null {
+	const leafKey = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
+	return path.endsWith(`.${leafKey}`) ? path.slice(0, -(leafKey.length + 1)) : null;
 }
 
 /** Byte range `[start, end)` of one block-map pair's own lines, excluding any preceding comments. */
@@ -237,7 +219,8 @@ function spliceUnknownKeyEdits(
 		if (groupRemoved.length === 0) continue;
 		// Emptying a nested block map would leave `key:\n` which YAML parses as null; insert `{}` after its colon.
 		if (parent !== document.contents && groupRemoved.length === parent.items.length) {
-			const owner = findOwnerPair(document.contents, parent);
+			const ownerPath = entries[0] ? parentPathOf(entries[0].issue.path, entries[0].pair) : null;
+			const owner = ownerPath === null ? null : (findYamlTarget(document.contents, ownerPath)?.pair?.pair ?? null);
 			const keyEnd = owner && isNode(owner.key) && Array.isArray(owner.key.range) ? owner.key.range[1] : null;
 			const colon = keyEnd === null ? -1 : text.indexOf(":", keyEnd);
 			if (keyEnd === null || colon === -1 || !/^[ \t]*$/u.test(text.slice(keyEnd, colon))) {
