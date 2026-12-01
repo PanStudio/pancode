@@ -623,7 +623,7 @@ async function repairUnknownKeysInFile(
 	name: string,
 	listed: { file: string; keys: UnknownSettingsKeyEntry[] },
 	confirm: DoctorCollectOptions["confirm"],
-	apply: () => UnknownSettingsKeyRepairResult,
+	apply: (paths: ReadonlySet<string>) => UnknownSettingsKeyRepairResult,
 ): Promise<DoctorFinding[]> {
 	if (listed.keys.length === 0) return [];
 	const summary = listed.keys.map(formatUnknownKeyEntry).join(", ");
@@ -641,7 +641,7 @@ async function repairUnknownKeysInFile(
 	if (!(await confirm(`Remove ${noun} from ${listed.file}: ${summary}?`))) {
 		return [];
 	}
-	const result = apply();
+	const result = apply(new Set(listed.keys.map((entry) => entry.path)));
 	const out: DoctorFinding[] = [];
 	if (result.removed.length > 0) {
 		out.push({
@@ -686,7 +686,7 @@ async function repairUnknownKeysForDoctor(
 		"project settings.yaml unknown keys",
 		listUnknownSettingsKeys(projectFile),
 		options.confirm,
-		() => removeUnknownProjectSettingsKeys(workspaceRoot),
+		(paths) => removeUnknownProjectSettingsKeys(workspaceRoot, paths),
 	);
 	return [...userFindings, ...projectFindings];
 }

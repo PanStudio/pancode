@@ -251,6 +251,7 @@ function removeUnknownKeysFromText(
 	text: string,
 	extraIssues: ReadonlyArray<SettingsIssue> = [],
 	mode?: number,
+	onlyPaths?: ReadonlySet<string>,
 ): UnknownSettingsKeyRepairResult & { written?: string } {
 	let parsedBefore: unknown;
 	try {
@@ -261,7 +262,9 @@ function removeUnknownKeysFromText(
 	const beforeValidation = validateSettings(parsedBefore);
 	const allBeforeIssues = [...beforeValidation.issues, ...extraIssues];
 	const located = attachSettingsIssueLocations(allBeforeIssues, file, text);
-	const unknowns = located.filter((issue) => issue.unknownKey === true);
+	const unknowns = located.filter(
+		(issue) => issue.unknownKey === true && (onlyPaths === undefined || onlyPaths.has(issue.path)),
+	);
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
 	const spliced = spliceUnknownKeyEdits(text, unknowns);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
@@ -295,13 +298,13 @@ function removeUnknownKeysFromText(
  * Re-validates before writing so an edit that breaks an alias, introduces a new schema issue, or alters
  * validated settings writes nothing.
  */
-export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
+export function removeUnknownSettingsKeys(onlyPaths?: ReadonlySet<string>): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
 	return withSettingsLock(() => {
 		const text = readFileSync(path, "utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
-		const { written: _written, ...result } = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE);
+		const { written: _written, ...result } = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths);
 		return result;
 	});
 }
@@ -312,19 +315,25 @@ export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
  * snapshot's own bytes when trusted, refuses symlinks, and re-records trust only when a fresh capture
  * confirms the exact written bytes and an unchanged `settings.local.yaml`.
  */
-export function removeUnknownProjectSettingsKeys(cwd: string): UnknownSettingsKeyRepairResult {
+export function removeUnknownProjectSettingsKeys(
+	cwd: string,
+	onlyPaths?: ReadonlySet<string>,
+): UnknownSettingsKeyRepairResult {
 	const file = projectSettingsPath(cwd);
 	if (!existsSync(file)) return { removed: [], skipped: [] };
 	for (const candidate of [dirname(file), file]) {
 		if (lstatSync(candidate, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-			return { removed: [], skipped: listUnknownSettingsKeys(file).keys.map((k) => k.path) };
+			const paths = listUnknownSettingsKeys(file)
+				.keys.map((k) => k.path)
+				.filter((path) => onlyPaths === undefined || onlyPaths.has(path));
+			return { removed: [], skipped: paths };
 		}
 	}
 	return withStateFileLockSync(file, () => {
 		const beforeSurface = captureProjectSurface(cwd, "settings");
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
-		const { written, ...result } = removeUnknownKeysFromText(file, beforeText);
+		const { written, ...result } = removeUnknownKeysFromText(file, beforeText, [], undefined, onlyPaths);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
 		const afterSurface = captureProjectSurface(cwd, "settings");
 		if (
