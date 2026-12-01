@@ -16,6 +16,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { normalizeTokenUsage } from "../../core/token-split.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { isRecord } from "../../core/type-guards.js";
 import { canonicalEndpointKey, recordEndpointThroughput } from "../../domains/providers/index.js";
 import { readDiffusionFrame } from "../../engine/apis/diffusion-frames.js";
 import { hasAssistantGenerationDelta } from "../../engine/generation-delta.js";
@@ -517,16 +518,13 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "tool_execution_end") {
 			persistence.appendToolResultTurn(enrichedEvent);
+			const resultDetails =
+				isRecord(enrichedEvent.result) && isRecord(enrichedEvent.result.details) ? enrichedEvent.result.details : null;
 			if (
 				enrichedEvent.toolName === ToolNames.Finish &&
 				enrichedEvent.isError &&
-				typeof enrichedEvent.result === "object" &&
-				enrichedEvent.result !== null &&
-				"details" in enrichedEvent.result &&
-				typeof enrichedEvent.result.details === "object" &&
-				enrichedEvent.result.details !== null &&
-				"refusal" in enrichedEvent.result.details &&
-				enrichedEvent.result.details.refusal === "no_reply"
+				isRecord(resultDetails?.refusal) &&
+				resultDetails.refusal.kind === "no_reply"
 			) {
 				const active = state.activeUserTurnId;
 				// Keyed like turnCalls (bt-26 N2h): a refusal after a steer settles under the user turn the run started under.

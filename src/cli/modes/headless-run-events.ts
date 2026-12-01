@@ -86,9 +86,8 @@ export function recordBlockedAttempt(
 
 /**
  * The run's one answer: what text mode prints, `-o` holds, `--output-schema` judges and the v2 envelope's `result.text`
- * carries (CLI-P43). A turn that ended with no answer has none. An artifact's terminating result is the whole answer,
- * so chatter before it is not; `finish` closes the turn's replies, which stand, and its own result (`completion
- * declared: ...`) is never the answer (CLI-P49).
+ * carries (CLI-P43). A turn that ended with no answer has none. `finish` closes the turn's replies, which stand, and
+ * its own result (`completion declared: ...`) is never the answer (CLI-P49).
  */
 export function printedAnswer(result: HeadlessMainAgentResult): string {
 	if (result.noAnswer !== null && !result.sawTerminatingToolResult) return "";

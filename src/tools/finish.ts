@@ -179,7 +179,7 @@ export const finishTool: ToolSpec = {
 	// tools": 10 of 18 headless "hi" runs called finish, and gemini-4-carbon spent 154 s and 10.7k reasoning
 	// tokens on "hi" deciding which rule won (lab 2026-11-22).
 	description:
-		"Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish in the same response as that reply as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
+		"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		limitations: Type.Optional(
@@ -202,7 +202,7 @@ export const finishTool: ToolSpec = {
 			};
 		// Fail closed when absent or false: finish never runs or declares without reply text in this user turn.
 		if (options?.finishReplied !== true)
-			return { kind: "error", message: FINISH_WITHOUT_REPLY_REFUSAL, details: { refusal: "no_reply" } };
+			return { kind: "error", message: FINISH_WITHOUT_REPLY_REFUSAL, details: { refusal: { kind: "no_reply" } } };
 		// M-37: a finish call that runs proves the tools are open, so a limitation saying they are gone is false.
 		if (completion.limitations.some((entry) => claimsToolsGone(entry.what)))
 			return { kind: "error", message: `finish: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
