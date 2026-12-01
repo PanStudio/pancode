@@ -921,8 +921,7 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 	const toolCount = counted.tools;
 	const ending = turnEnding(turn);
 	const early = ending !== null && isStoppedEarly(ending);
-	const failed = ending === "failed";
-	const shape = early ? STOPPED_EARLY : failed ? OUTCOME.failed : OUTCOME[turn.status];
+	const shape = early ? STOPPED_EARLY : OUTCOME[turn.status];
 	const facts: string[] = [];
 	const nerd: OutcomeFact[] = [];
 	const elapsed =
@@ -1033,7 +1032,7 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 	if (toolCount > 0) facts.push(`${toolCount} tool ${toolCount === 1 ? "call" : "calls"}`);
 	const notApplied = counted.notApplied;
 	// A turn that finished with a change left unapplied did what it could, but it is not a clean success.
-	const unapplied = turn.status === "succeeded" && !early && !failed && notApplied > 0;
+	const unapplied = turn.status === "succeeded" && !early && notApplied > 0;
 	if (unapplied) facts.push(`${notApplied} ${notApplied === 1 ? "change" : "changes"} not applied`);
 	return {
 		tone: unapplied ? "neutral" : shape.tone,
@@ -1042,12 +1041,10 @@ export function turnOutcome(turn: Turn, activity: TurnActivity | number): TurnOu
 		detail:
 			early && ending !== null
 				? endingSentence(ending, turn.stopReason)
-				: failed
-					? (turn.problem?.detail ?? null)
-					: turn.status === "succeeded"
-						? null
-						: (turn.problem?.detail ?? null),
-		stopReason: early || failed ? turn.stopReason : null,
+				: turn.status === "succeeded"
+					? null
+					: (turn.problem?.detail ?? null),
+		stopReason: early || turn.status === "failed" ? turn.stopReason : null,
 		facts,
 		usageLabel,
 		usage: turn.usage,

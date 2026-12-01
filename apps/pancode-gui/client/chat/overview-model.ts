@@ -90,9 +90,7 @@ export function taskStateWord(session: Pick<PaneSession, "state" | "contextWork"
 	if (last.queued) return "Waiting for a slot";
 	if (last.status === "failed") return "Failed";
 	if (last.status === "cancelled") return "Canceled";
-	const ending = turnEnding(last);
-	if (ending === "failed") return "Failed";
-	return isStoppedEarly(ending) ? "Stopped early" : "Complete";
+	return isStoppedEarly(turnEnding(last)) ? "Stopped early" : "Complete";
 }
 
 /** "3 turns · 2m 10s". The time shows once it reaches a second. */
