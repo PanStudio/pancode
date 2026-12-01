@@ -364,8 +364,15 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 				tagged.push({ entry, tag: pendingOffer.tag });
 				continue;
 			}
-			const tag = newOfferTag();
-			catalogOffers.set(tag, entry);
+			let liveTag: string | undefined;
+			for (const [existingTag, existingEntry] of catalogOffers) {
+				if (existingEntry.name === entry.name) {
+					liveTag = existingTag;
+					break;
+				}
+			}
+			const tag = liveTag ?? newOfferTag();
+			if (liveTag === undefined) catalogOffers.set(tag, entry);
 			tagged.push({ entry, tag });
 		}
 		if (tagged.length === 0) return NO_EFFECTS;
@@ -389,6 +396,7 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 
 	const evaluateAskUserAnswers = (input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> => {
 		if (!pendingOffer && catalogOffers.size === 0) return NO_EFFECTS;
+		if (offersBlockedByTurnConstraints()) return NO_EFFECTS;
 		if (input.toolResultDetails?.cancelled === true) {
 			// A cancelled interview carries no question text, so it cannot be
 			// attributed to this offer. Do not bind it: an unrelated cancel must
@@ -543,7 +551,7 @@ export function createMarketplaceOfferRegistration(deps: MarketplaceOfferDeps): 
 					{
 						kind: "inject_reminder",
 						severity: "info",
-						message: `[Marketplace] Skill "${match.entry.name}" matches this request; install with pancode hub install ${match.entry.name}.`,
+						message: `[Marketplace] Skill "${match.entry.name}" matches this request; ask the operator, and once approved install it with pancode hub install ${match.entry.name}.`,
 					},
 				];
 			}
