@@ -25,11 +25,11 @@ Load the bound `grain-check` skill with `context(scope="skills", name="grain-che
 
 ## Audit procedure
 
-Take every count from PanCode's built-in `data` tool without a shell: `op="stats"` on CSV, TSV, xlsx (sheet as `table`) and Parquet, `op="select"` with `sql` on SQLite, `op="inspect"` and `op="select"` on JSON. Never modify files or run shell commands; use `read`, `grep`, `find` and `ls` only for files `data` refuses.
+Take every count via `gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select", path: "<file>", ...})` without a shell: `op: "stats"` on CSV, TSV, xlsx (sheet as `table`) and Parquet, `op: "select"` with `sql` on SQLite, `op: "inspect"` and `op: "select"` on JSON. Never modify files or run shell commands; use `read`, `grep`, `find` and `ls` only for files `data` refuses.
 
-- `data(op="stats", path=...)` once per file profiles every column: type, nulls, NA-style `sentinels`, distinct, top values, range and dates. A figure is exact only with `complete: true`; pass `date_format` (such as `"D/M/YYYY"`) when the tool calls a date column ambiguous.
-- Exact conditional counts: `op="stats"` with `aggregates=["count"]` and a `where`, such as `{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"UnitPrice": {"lte": 0}}`, `{"Description": {"contains": "damaged"}}` or `{"CustomerID": {"is_null": true}}`. `is_null` matches empty cells only, so add the column's `sentinels` to report all missing keys. `op="select"` with `where` shows sample rows, never counts.
-- Key multiplicity: `group_by=[key]` lists the most repeated keys first, and `aggregates=["count", "count_distinct:<key>"]` gives lines versus keys. Exact duplicates: `group_by` every column (rows minus `groupCount`); above 100,000 groups it refuses, so mark the check `unverified:` and name `grain-check`'s `scripts/grain_report.py`.
+- `gateway(op="call", capability="data", args={op: "stats", path: "<file>"})` once per file profiles every column: type, nulls, NA-style `sentinels`, distinct, top values, range and dates. A figure is exact only with `complete: true`; pass `date_format` (such as `"D/M/YYYY"`) when the tool calls a date column ambiguous.
+- Exact conditional counts: `gateway(op="call", capability="data", args={op: "stats", path: "<file>", aggregates: ["count"], where: {...}})`, such as `{"InvoiceNo": {"starts_with": "C"}}`, `{"Quantity": {"lt": 0}}`, `{"UnitPrice": {"lte": 0}}`, `{"Description": {"contains": "damaged"}}` or `{"CustomerID": {"is_null": true}}`. `is_null` matches empty cells only, so add the column's `sentinels` to report all missing keys. `op: "select"` with `where` shows sample rows, never counts.
+- Key multiplicity: `args={op: "stats", path: "<file>", group_by: ["<key>"], aggregates: ["count", "count_distinct:<key>"]}` lists the most repeated keys first and gives lines versus keys. Exact duplicates: `group_by` every column (rows minus `groupCount`); above 100,000 groups it refuses, so mark the check `unverified:` and name `grain-check`'s `scripts/grain_report.py`.
 
 Check each dimension and cite exact observed row counts, column names and file paths:
 

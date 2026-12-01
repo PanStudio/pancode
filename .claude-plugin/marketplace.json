@@ -82,7 +82,7 @@
 			"name": "data-analytics",
 			"source": "./hub/packs/plugins/data-analytics",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
-			"version": "0.2.0",
+			"version": "0.2.1",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {
 				"name": "PanCode"
@@ -241,8 +241,8 @@
 		{
 			"name": "science-data",
 			"source": "./hub/packs/plugins/science-data",
-			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it.",
-			"version": "0.5.0",
+			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it.",
+			"version": "0.5.1",
 			"license": "LicenseRef-PanCode-1.0",
 			"author": {
 				"name": "PanCode"

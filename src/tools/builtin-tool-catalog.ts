@@ -183,7 +183,7 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 	},
 	[ToolNames.Data]: {
 		objective:
-			"Inspect, select, validate, or summarize tabular and scientific data (CSV/TSV, xlsx, JSON Lines, SQLite, HDF5, NetCDF, Parquet, Zarr, ADIOS2 BP) with bounded memory and honest counts: column profiles, exact filtered counts and group-by totals on tables.",
+			'Inspect, select, validate, or summarize tabular and scientific data via gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select"|"validate", path: "<file>", ...}): CSV/TSV, xlsx, JSON Lines, SQLite, HDF5, NetCDF, Parquet, Zarr, ADIOS2 BP with bounded memory and honest counts; use op="stats" with where, group_by and aggregates for exact filtered counts and group-by totals.',
 		uiLabel: "Data",
 		resultSizePolicy: observePolicy(
 			DATA_OBSERVATION_SELF_CAP_BYTES,

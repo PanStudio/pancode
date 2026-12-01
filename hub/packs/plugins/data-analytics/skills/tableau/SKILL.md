@@ -25,7 +25,7 @@ and **Compute Using direction**. Write outputs under `out/`; keep `data/` read-o
 
 ## 1. Pin down the view before writing code
 
-- **Data source:** profile each file with PanCode's built-in `data` tool (`op="inspect"` for `.xlsx` sheets; `op="stats"` for types, nulls and date span); for a simple view, `group_by` the view's dimensions with `sum:`, `sum:A*B`, `count` or `count_distinct:` aggregates under the same `where` reproduces its marks and grand total without Python when the result says `complete: true`. Confirm whether a multi-table workbook uses a Tableau **relationship** ("noodle", preserves each table's grain) or a physical **join** (repeats rows per match).
+- **Data source:** profile each file via `gateway(op="call", capability="data", args={op: "inspect"|"stats", path: "<file>", ...})` (`op: "inspect"` for `.xlsx` sheets; `op: "stats"` for types, nulls and date span); for a simple view, `args={op: "stats", path: "<file>", where: {...}, group_by: [...], aggregates: [...]}` with `sum:`, `sum:A*B`, `count` or `count_distinct:` reproduces its marks and grand total without Python when the result says `complete: true`. Confirm whether a multi-table workbook uses a Tableau **relationship** ("noodle", preserves each table's grain) or a physical **join** (repeats rows per match).
 - **Shelves, filters and dates:** every dimension on Rows, Columns, Marks and Filters is part of the view's grain. Mirror every filter (date range, Top N, context, exclude) in order, plus aggregations (`SUM`, `AVG`, `COUNT`, `COUNTD`, `MIN`, `MAX`), discrete (`YEAR`, `QUARTER`, `MONTH`) vs continuous (`DATETRUNC`) dates, sort key and Compute Using direction.
 
 ## 2. Translate each expression

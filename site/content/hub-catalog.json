@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "42aa442a71bbc9ba429dda5cb5c32b913a32e0e1711fd6f63ddf8b2f4246c07b",
+		"sha256": "6414b88605785b8d8a9fe9f59798ac32561d2209d0e0860c6adf3cc71fe10043",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -119,7 +119,7 @@
 			"kind": "plugin",
 			"name": "data-analytics",
 			"publisher": "pancode",
-			"version": "0.2.0",
+			"version": "0.2.1",
 			"description": "General data analytics pack: 9 skills for pandas, static matplotlib and interactive Plotly charts, AppTest-verified Streamlit dashboards, data grain, Tableau calculations and reconciliation, modelling (supervised baselines, customer clustering, time-series forecasts), customer analytics (cohort retention, Pareto, RFM), and local DuckDB SQL and Excel MCP servers, with four analytics agents and a skill that starts a pinned uv analysis project, checks its workspace and structures its notebook.",
 			"category": null,
 			"tier": "core",
@@ -127,7 +127,7 @@
 			"source": {
 				"path": "hub/packs/plugins/data-analytics"
 			},
-			"sha256": "47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee",
+			"sha256": "f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b",
 			"install": "pancode hub install plugin:data-analytics"
 		},
 		{
@@ -199,15 +199,15 @@
 			"kind": "plugin",
 			"name": "science-data",
 			"publisher": "pancode",
-			"version": "0.5.0",
-			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and writes a read-only Python script through run_script only for analysis beyond it.",
+			"version": "0.5.1",
+			"description": "Science data pack: a skill that finds datasets in the store and through the pack's own catalog MCP server, keeps results in the store, reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability first, and writes a read-only Python script through run_script only for analysis beyond it.",
 			"category": null,
 			"tier": "core",
 			"licence": "LicenseRef-PanCode-1.0",
 			"source": {
 				"path": "hub/packs/plugins/science-data"
 			},
-			"sha256": "a17d7bb7ddf1dae4c7219685085e0ce55314f13f9fc715add7dc9250aefa00ed",
+			"sha256": "e5f2edeb9921f1f77bc7d2744bf28a97b3bada4575b399b366a99e3b5350bfeb",
 			"install": "pancode hub install plugin:science-data"
 		},
 		{

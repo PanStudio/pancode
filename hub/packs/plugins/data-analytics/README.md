@@ -4,7 +4,7 @@ General-purpose tabular data analytics pack for PanCode.
 
 ## What this pack includes
 
-- **Data tool first**: every skill and agent takes its first look with PanCode's built-in `data` tool (`op="inspect"` for schema and `.xlsx` sheet names; `op="stats"` on CSV, TSV, xlsx and Parquet for column profiles, exact `where` counts, and reconciled `group_by` totals when `complete: true`; `op="select"` with `where` for sample rows, or with `sql` on SQLite) before moving to pandas, Plotly and Streamlit.
+- **Built-in `data` capability first**: every skill and agent takes its first look via `gateway(op="call", capability="data", args={op: ..., path: ...})` (`op: "inspect"` for schema and `.xlsx` sheet names; `op: "stats"` on CSV, TSV, xlsx and Parquet for column profiles, exact `where` counts, and reconciled `group_by` totals when `complete: true`; `op: "select"` with `where` for sample rows, or with `sql` on SQLite) before moving to pandas, Plotly and Streamlit.
 - **9 skills** (`skills/`):
   - `analysis-project`: start a new analysis project by copying a pinned uv project (`assets/`: `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md`, `data/README.md`) into a folder the user names, syncing it only with the user's go, check read-only that a workspace is ready (`scripts/check_workspace.py`: uv, pinned Python, `.venv` against `uv.lock`, Jupyter, `uvx`, pypi.org, with fixes per platform), and structure its decision-oriented, top-to-bottom re-runnable notebook with a prompt appendix.
   - `grain-check`: establish what one row represents and apply a decide, state, count pass on messy transactional rows before counting, summing, averaging or joining (`scripts/grain_report.py`).
@@ -14,7 +14,7 @@ General-purpose tabular data analytics pack for PanCode.
   - `tableau`: translate Tableau LOD expressions and table calculations into pandas, clean Tableau CSV/Excel exports, diagnose Table Across vs Table Down and reconcile a view number by number (`scripts/read_tableau_export.py`, `scripts/check_direction.py`, `references/patterns.md`).
   - `modelling`: supervised regression and classification against honest baselines with leakage checks, customer-level k-means clustering with silhouette and seed-stability checks, and monthly ETS forecasts on a chronological holdout with prediction intervals (`scripts/ets_holdout.py`).
   - `customer-analytics`: New vs Returning counts and acquisition cohort retention matrices, Profit and Sales Pareto concentration curves and RFM customer segments (`scripts/cohort_table.py`, `scripts/pareto_rfm.py`).
-  - `excel`: choose between PanCode's `data` tool (xlsx sheets included), DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
+  - `excel`: choose between PanCode's `data` capability (`gateway(op="call", capability="data", args={op: ..., path: ...})`, xlsx sheets included), DuckDB SQL MCP, Excel workbook MCP and pandas, translate Excel formulas/PivotTables to pandas, handle Excel/pandas traps and read/write `.xlsx` workbooks.
 - **4 PanCode agents** (`native/agents/`):
   - `data-analyst`: plans and executes reproducible analyses under `prompt -> code -> result -> check -> interpret`.
   - `dashboard-builder`: builds interactive Plotly charts and Streamlit dashboards, verifying every KPI headlessly through `AppTest` before shipping.

@@ -306,12 +306,12 @@ entries:
       and Excel MCP servers, with four analytics agents and a skill that starts
       a pinned uv analysis project, checks its workspace and structures its
       notebook."
-    version: 0.2.0
+    version: 0.2.1
     sourceUrl: packs/plugins/data-analytics
-    sha256: 47cbab445cb2d6beb7334ae4b4db5875434587be4593b93fab13b10a25dff9ee
+    sha256: f88071097f525effc540477ac13b4d6e6597e912451ca1cf7c80fe06fa748e4b
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 3361022874ab8af3a5efadf48545b1d44d14681a94754366cf22de29894258b9
+    mcpDigest: 599ca5ea3ee5dd3f14628a9002109baa397bbcbb2043aaa56858ef43d23048ef
     provides:
       - kind: agent
         name: dashboard-builder
@@ -956,22 +956,22 @@ entries:
     name: science-data
     description: "Science data pack: a skill that finds datasets in the store and
       through the pack's own catalog MCP server, keeps results in the store,
-      reads HDF5, NetCDF, Parquet and CSV with PanCode's data tool first, and
-      writes a read-only Python script through run_script only for analysis
-      beyond it."
-    version: 0.5.0
+      reads HDF5, NetCDF, Parquet and CSV via PanCode's gateway data capability
+      first, and writes a read-only Python script through run_script only for
+      analysis beyond it."
+    version: 0.5.1
     sourceUrl: packs/plugins/science-data
-    sha256: a17d7bb7ddf1dae4c7219685085e0ce55314f13f9fc715add7dc9250aefa00ed
+    sha256: e5f2edeb9921f1f77bc7d2744bf28a97b3bada4575b399b366a99e3b5350bfeb
     license: LicenseRef-PanCode-1.0
     tier: core
-    mcpDigest: 4be2d2ca207cf1cc009f75969c6389c88b42599e9fbc4bcca501727323aa2fa2
+    mcpDigest: e639d1c27f958e80089ca650f300e57d3015ebc2d84974b63b8a7d4a89960de1
     provides:
       - kind: skill
         name: science-data
         description: "Finds and explores scientific data: where is the data, which
           dataset a store tag holds or a data catalog lists, and how to keep
           results with provenance. Reads HDF5, NetCDF, Parquet and CSV read-only
-          with PanCode's data tool for structure, slices and…"
+          via PanCode's gateway data capability for structure…"
   - kind: skill
     publisher: pancode
     name: scientific-debugging

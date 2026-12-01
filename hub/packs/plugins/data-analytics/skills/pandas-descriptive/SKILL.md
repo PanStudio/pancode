@@ -21,9 +21,9 @@ triggers:
 
 Use for tabular summaries, group breakdowns, totals, ratios or margins, shares of total, per-entity averages, pivots and validated joins. Every reported number must come from observed tool output or executed code in the current session, with explicit grain and checks.
 
-## 1. Use the `data` tool first, then pandas
+## 1. Use `data` via `gateway` first, then pandas
 
-- PanCode's `data` tool gives most summaries exactly without Python on CSV, TSV, xlsx (sheet as `table`) and Parquet: `op="stats"` profiles columns; `where` filters; `group_by` with `aggregates` (`count`, `count_distinct:Order ID`, `sum:Sales`, `sum:Quantity*UnitPrice`) returns one row per group plus the grand `total` they reconcile to, exact only with `complete: true`. Margins and shares are ratios of those sums. `op="select"` with `where` shows sample rows, never counts.
+- Call PanCode's `data` capability through `gateway(op="call", capability="data", args={op: "inspect"|"stats"|"select", path: "<file>", ...})` (it gives most summaries exactly without Python on CSV, TSV, xlsx with sheet as `table`, and Parquet): `args={op: "stats", path: "<file>"}` profiles columns; `args={op: "stats", path: "<file>", where: {...}, group_by: ["<col>"], aggregates: ["count", "count_distinct:Order ID", "sum:Sales", "mean:Sales", "max:Sales", "sum:Quantity*UnitPrice"]}` filters and returns one row per group plus the grand `total` they reconcile to, exact only with `complete: true`. Margins and shares are ratios of those sums. `args={op: "select", path: "<file>", where: {...}}` shows sample rows, never counts.
 - Move to pandas (`uv run python ...`) for joins, running totals, derived columns, distributions, notebooks and exports. Never run `pip install`; keep `data/` read-only and write outputs under `out/`.
 - Establish grain and messy-row rules first (`grain-check`).
 
