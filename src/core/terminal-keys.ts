@@ -54,37 +54,7 @@ export interface TerminalKeyHost {
 	readonly hint: string | null;
 }
 
-const ALL_ALT_LETTERS: ReadonlyArray<string> = [
-	"a",
-	"b",
-	"c",
-	"d",
-	"e",
-	"f",
-	"g",
-	"h",
-	"i",
-	"j",
-	"k",
-	"l",
-	"m",
-	"n",
-	"o",
-	"p",
-	"q",
-	"r",
-	"s",
-	"t",
-	"u",
-	"v",
-	"w",
-	"x",
-	"y",
-	"z",
-];
-
-const EMPTY_LETTERS: ReadonlySet<string> = new Set();
-const ALL_LETTERS_SET: ReadonlySet<string> = new Set(ALL_ALT_LETTERS);
+const ALL_ALT_LETTERS: ReadonlyArray<string> = "abcdefghijklmnopqrstuvwxyz".split("");
 const DEFAULT_LEADER_KEYS: ReadonlyArray<TerminalLeaderKey> = ["ctrl+g"];
 const ALT_LEADER_KEYS: ReadonlyArray<TerminalLeaderKey> = ["ctrl+\\", "ctrl+g"];
 
@@ -104,12 +74,6 @@ function envVal(env: Readonly<Record<string, string | undefined>>, key: string):
 
 function hasEnv(env: Readonly<Record<string, string | undefined>>, key: string): boolean {
 	return envVal(env, key).length > 0;
-}
-
-function isTruthyEnv(value: string | undefined): boolean {
-	if (value === undefined) return false;
-	const trimmed = value.trim().toLowerCase();
-	return trimmed.length > 0 && trimmed !== "0" && trimmed !== "false";
 }
 
 function detectTerminalLayer(
@@ -282,7 +246,6 @@ function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined
 		specs.push({
 			layer: { id: "tmux", name: "tmux", signal: hasEnv(env, "TMUX") ? "TMUX" : `TERM=${term}` },
 			supportsCsiU: false,
-			hint: "set -s extended-keys on",
 		});
 	}
 	if (hasEnv(env, "STY") || (!hasEnv(env, "TMUX") && termLower.startsWith("screen"))) {
@@ -299,9 +262,9 @@ function detectMultiplexerLayers(env: Readonly<Record<string, string | undefined
 			hint: "Ctrl+\\ opens the menu, or choose zellij's Unlock-First preset",
 		});
 	}
-	if (isTruthyEnv(env.HERDR_ENV) || termProgramLower === "herdr") {
+	if (hasEnv(env, "HERDR_ENV") || termProgramLower === "herdr") {
 		specs.push({
-			layer: { id: "herdr", name: "herdr", signal: isTruthyEnv(env.HERDR_ENV) ? "HERDR_ENV" : "TERM_PROGRAM=herdr" },
+			layer: { id: "herdr", name: "herdr", signal: hasEnv(env, "HERDR_ENV") ? "HERDR_ENV" : "TERM_PROGRAM=herdr" },
 		});
 	}
 	return specs;
@@ -321,51 +284,28 @@ export function detectTerminalKeyHost(
 		lcTerminal === "iterm2";
 
 	const terminal = detectTerminalLayer(env, platform, isMac);
-	const muxes = detectMultiplexerLayers(env);
-	const specs: LayerSpec[] = [...(terminal ? [terminal] : []), ...muxes];
-
-	if (specs.length === 0) {
-		const fallbackName = termProgram || envVal(env, "TERM") || "terminal";
-		return {
-			layers: [],
-			name: fallbackName,
-			optionTypesText: false,
-			leaderKeys: DEFAULT_LEADER_KEYS,
-			menuLetters: EMPTY_LETTERS,
-			supportsCsiU: false,
-			hint: null,
-		};
-	}
+	const specs: LayerSpec[] = [...(terminal ? [terminal] : []), ...detectMultiplexerLayers(env)];
 
 	let takesCtrlG = false;
 	let optionTypesText = false;
 	let supportsCsiU = false;
-	let allMenuLetters = false;
-	let customMenuLetters: Set<string> | null = null;
 	const hints: string[] = [];
 
 	for (const spec of specs) {
 		if (spec.takesCtrlG) takesCtrlG = true;
 		if (spec.optionTypesText) optionTypesText = true;
 		if (spec.supportsCsiU !== undefined) supportsCsiU = spec.supportsCsiU;
-		if (spec.menuLetters !== undefined) {
-			if (spec.menuLetters === ALL_ALT_LETTERS) {
-				allMenuLetters = true;
-			} else if (!allMenuLetters) {
-				customMenuLetters ??= new Set();
-				for (const letter of spec.menuLetters) customMenuLetters.add(letter);
-			}
-		}
-		if (spec.hint !== undefined) hints.push(spec.hint);
+		if (spec.hint !== undefined) hints.push(`${spec.layer.name}: ${spec.hint}`);
 	}
 
 	const layers = specs.map((spec) => spec.layer);
 	return {
 		layers,
-		name: layers.map((layer) => layer.name).join(" › "),
+		name:
+			layers.length > 0 ? layers.map((layer) => layer.name).join(" › ") : termProgram || envVal(env, "TERM") || "terminal",
 		optionTypesText,
 		leaderKeys: takesCtrlG ? ALT_LEADER_KEYS : DEFAULT_LEADER_KEYS,
-		menuLetters: allMenuLetters ? ALL_LETTERS_SET : (customMenuLetters ?? EMPTY_LETTERS),
+		menuLetters: new Set(specs.flatMap((spec) => spec.menuLetters ?? [])),
 		supportsCsiU,
 		hint: hints.length > 0 ? hints.join("; ") : null,
 	};
@@ -444,7 +384,7 @@ function greekCodepointToLatinCodepoint(codepoint: number): number | null {
  * bare macOS US Option characters into their Latin key sequences. Returns null
  * when no alias applies, with an O(1) reject for plain ASCII non-CSI input.
  */
-export function rewriteTerminalKeyInput(data: string, options?: { readonly optionAliases?: boolean }): string | null {
+export function rewriteTerminalKeyInput(data: string, optionAliases = false): string | null {
 	if (data.length === 0) return null;
 	const first = data.charCodeAt(0);
 
@@ -484,7 +424,7 @@ export function rewriteTerminalKeyInput(data: string, options?: { readonly optio
 	// Fast reject for plain ASCII input (not ESC/CSI, and Option chars are all non-ASCII).
 	if (first < 0x80) return null;
 
-	if (options?.optionAliases === true && data.length === 1) {
+	if (optionAliases && data.length === 1) {
 		const latin = MACOS_OPTION_TO_LATIN[data];
 		return latin !== undefined ? `\x1b${latin}` : null;
 	}
