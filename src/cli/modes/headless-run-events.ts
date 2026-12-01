@@ -239,11 +239,8 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			// The written calls are stated on stderr; the answer already holds only the prose before them.
 			text: answer.text,
 			narration: answer.narration,
-			// A finish with no reply already has its own `no_reply_text` verdict in headless mode, and an earlier reply stands.
-			noAnswer:
-				ending?.kind === "no_answer" && !answer.replied && !current.terminatedByFinish
-					? turnNoAnswerSentence(ending)
-					: null,
+			// Headless finish-terminated runs keep their own reply or `no_reply_text` verdict (headless-run-verdict.ts).
+			noAnswer: ending?.kind === "no_answer" && !current.terminatedByFinish ? turnNoAnswerSentence(ending) : null,
 			endedQuietly: ending?.kind === "quiet" && !answer.replied,
 			callsNotRun: ending?.kind === "call_not_run" ? turnCallsNotRunSentence(ending) : null,
 		};

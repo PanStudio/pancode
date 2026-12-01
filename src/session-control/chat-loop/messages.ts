@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
@@ -494,17 +495,15 @@ function ranRealTool(message: AgentMessage): boolean {
 /** Whether `message`'s only structured tool call is `finish` (direct or via gateway). */
 function finishOnlyToolCall(message: AgentMessage): boolean {
 	if (!("content" in message) || !Array.isArray(message.content)) return false;
-	const calls = message.content.filter(
-		(block) => block !== null && typeof block === "object" && block.type === "toolCall",
-	);
-	const only = calls[0];
-	return (
-		calls.length === 1 &&
-		only !== undefined &&
-		"name" in only &&
-		typeof only.name === "string" &&
-		effectiveToolCall(only.name, "arguments" in only ? only.arguments : undefined).toolName === ToolNames.Finish
-	);
+	let count = 0;
+	let isFinish = false;
+	for (const block of message.content) {
+		if (block?.type !== "toolCall") continue;
+		count += 1;
+		if (count > 1) return false;
+		isFinish = effectiveToolCall(block.name, block.arguments).toolName === ToolNames.Finish;
+	}
+	return count === 1 && isFinish;
 }
 
 /**
@@ -566,10 +565,16 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (last === undefined) return null;
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
 	const text = extractText(last).trim();
-	// A bare finish-only response wrote no reply, so it classifies like a text-free stop rather than a silent Done.
+	// A bare finish-only response wrote no reply, so it classifies like a text-free stop rather than a silent Done,
+	// unless an earlier assistant message in this user turn already replied (for example before a pinned finish round).
 	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
 	if (bareFinish) {
 		if (stopReason !== undefined && stopReason !== "stop" && stopReason !== "toolUse") return null;
+		for (let index = messages.lastIndexOf(last) - 1; index >= 0; index -= 1) {
+			const candidate = messages[index];
+			if (candidate?.role === "user") break;
+			if (replySegment(candidate) !== null) return null;
+		}
 	} else if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
 		return null;
 	}
