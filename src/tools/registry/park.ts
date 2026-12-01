@@ -53,6 +53,11 @@ export function createRegistryPark(reg: RegistryScope) {
 	};
 
 	const resolveParkedAsBlocked = (entry: ParkedCall, reason: string, options?: ParkCancelOptions): void => {
+		if (options?.unasked === true && entry.cancelUnasked !== undefined) {
+			cleanupParkedEntry(entry);
+			entry.cancelUnasked();
+			return;
+		}
 		withRegistryScope(entry.options, () => {
 			cleanupParkedEntry(entry);
 			disposeAdmissionArgs(tools.get(entry.call.tool as ToolName), entry.call.args ?? {});

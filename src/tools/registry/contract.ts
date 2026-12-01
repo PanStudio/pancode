@@ -819,6 +819,12 @@ export interface ParkCancelOptions {
 	 * remembers it and refuses the repeat without parking it again.
 	 */
 	unattended?: boolean;
+	/** Limit cancellation to parked calls carrying this turn id. */
+	turnId?: string;
+	/** Limit cancellation to shell-egress approval parks. */
+	egressOnly?: boolean;
+	/** Cancel as unanswered (`"unasked"`), leaving session denial memory untouched. */
+	unasked?: boolean;
 }
 
 export interface ExecutionProvenance {

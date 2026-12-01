@@ -31,6 +31,8 @@ export interface OperatorAskEntry {
 	abortCleanup?: () => void;
 	/** Settles the ask once the operator approves it, in place of the registry's own resume. */
 	approve?(requestedBy: string | undefined): void;
+	/** Settles the ask as unasked (not remembered as a denial) when its turn ends. */
+	cancelUnasked?(): void;
 }
 
 /** The registry's approval queue, as the operator-only asks use it. */
@@ -76,7 +78,7 @@ export function createShellEgress(
 ) {
 	const sessions = new Map<string, { granted: Set<string>; denied: Set<string> }>();
 	/** One live ask per origin per session, shared by every launch waiting on it. */
-	const asks = new Map<string, Promise<boolean>>();
+	const asks = new Map<string, Promise<boolean | "unasked">>();
 	const sessionKey = (options: ToolInvokeOptions | undefined) => options?.sessionId ?? deps.currentSessionId?.() ?? "";
 	const session = (options: ToolInvokeOptions | undefined) => {
 		const key = sessionKey(options);
@@ -93,7 +95,7 @@ export function createShellEgress(
 		key: string,
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
-	): Promise<boolean> => {
+	): Promise<boolean | "unasked"> => {
 		const url =
 			origin.port === 443
 				? `https://${origin.host}/`
@@ -136,7 +138,7 @@ export function createShellEgress(
 			...(options?.toolCallId !== undefined ? { toolCallId: options.toolCallId } : {}),
 		};
 		const reasonCode = `confirmation:${SHELL_EGRESS_RULE_ID}`;
-		return new Promise<boolean>((resolve) => {
+		return new Promise<boolean | "unasked">((resolve) => {
 			const entry: OperatorAskEntry = {
 				call,
 				decision,
@@ -150,6 +152,9 @@ export function createShellEgress(
 					queue.record(call, decision, "allowed", { requestId: meta.requestId, reasonCode });
 					entry.resolve(egressApprovedVerdict(decision, meta.requestId, requestedBy));
 				},
+				cancelUnasked() {
+					resolve("unasked");
+				},
 			};
 			enqueueOperatorAsk(queue, entry, reasonCode);
 		});
@@ -161,9 +166,11 @@ export function createShellEgress(
 	 * surface already renders. Approving grants that exact origin to the
 	 * session's contained commands until the session ends; a denial, the
 	 * card's unattended window or a cancelled call is remembered as a denial
-	 * for the session. The card outlives a command that gives up waiting, and
-	 * its answer still holds for the session's next command. Workers,
-	 * headless runs and contained yolo, which nobody answers, are refused at once.
+	 * for the session, while cancelling as unasked when the turn settles leaves
+	 * denial memory untouched so the next command asks again. Within its turn,
+	 * the card outlives a command that gives up waiting, and its answer still
+	 * holds for the session's next command. Workers, headless runs and contained
+	 * yolo, which nobody answers, are refused at once.
 	 */
 	const requestApproval = async (
 		origin: EgressOrigin,
@@ -185,9 +192,10 @@ export function createShellEgress(
 		const askKey = `${sessionKey(options)}\u0000${key}`;
 		const pending = asks.get(askKey);
 		if (pending !== undefined) return await pending;
-		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks)).then((allowed) => {
-			(allowed ? state.granted : state.denied).add(key);
-			return allowed;
+		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks)).then((outcome) => {
+			if (outcome === true) state.granted.add(key);
+			else if (outcome === false) state.denied.add(key);
+			return outcome;
 		});
 		asks.set(askKey, asked);
 		try {

@@ -138,6 +138,20 @@ export async function settleSubmittedTurn(
 	const interviewDismissed = askUserPolicy?.status === "cancelled";
 	turn.releaseForeground();
 	deps.autonomy?.turnSettled();
+	// An egress approval card never outlives its turn; cancel any still parked for it as unasked so the next command asks again.
+	const settledTurnId = userTurnId ?? state.lastTurnId;
+	if (settledTurnId !== null) {
+		deps.toolRegistry?.cancelParkedCalls("turn settled before the operator decided", {
+			turnId: settledTurnId,
+			egressOnly: true,
+			unasked: true,
+		});
+	} else if (generation === loop.submitGeneration) {
+		deps.toolRegistry?.cancelParkedCalls("turn settled before the operator decided", {
+			egressOnly: true,
+			unasked: true,
+		});
+	}
 	if (generation !== loop.submitGeneration) return true;
 	if (askUserPolicy) {
 		try {
