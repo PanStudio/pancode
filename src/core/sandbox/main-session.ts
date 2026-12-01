@@ -1252,7 +1252,7 @@ function planMainSandboxLaunch(
 	// run writes only its own fresh scratch directory, which no editor opens.
 	const startup =
 		policy.readOnly === true
-			? { readOnlyPaths: [], masks: [], mountPoints: [], candidates: [] }
+			? { readOnlyPaths: [], masks: [], mountPoints: [] }
 			: startupPathProtection(
 					[policy.secretRoots.workspace, ...policy.secretRoots.scratchRoots].map(physicalSandboxPath),
 					availability.backend,
@@ -1279,7 +1279,7 @@ function planMainSandboxLaunch(
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
-	const releaseStartup = holdStartupMountPoints(startup.mountPoints, startup.candidates);
+	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
 		kind: "sandboxed",
 		file: invocation.file,

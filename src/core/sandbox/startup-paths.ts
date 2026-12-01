@@ -103,16 +103,11 @@ export interface StartupPathProtection {
 	/**
 	 * Bubblewrap only: each absent startup path (or existing empty directory) as an empty read-only tmpfs. Its mount
 	 * point is an empty directory, which git does not list, so a command's `git add -A` stages nothing;
-	 * {@link holdStartupMountPoints} removes only paths it holds.
+	 * {@link holdStartupMountPoints} removes only paths it owns under the holder lock.
 	 */
 	masks: SandboxMaskedPath[];
-	/** Bubblewrap only: mount points that were absent when planned, owned for cleanup on exit. */
+	/** Bubblewrap only: every masked startup path whose ownership is decided under the lock in holdStartupMountPoints. */
 	mountPoints: string[];
-	/**
-	 * Bubblewrap only: present empty directories masked at plan time whose ownership is decided under the lock in
-	 * {@link holdStartupMountPoints} (PanCode-created mount points are held; operator empty directories stay untouched).
-	 */
-	candidates: string[];
 }
 
 type StartupMountHolders = Record<string, OwnerIdentity[]>;
@@ -151,20 +146,31 @@ function isHolderLive(holder: OwnerIdentity): boolean {
 	return ownerState(holder) !== "gone";
 }
 
-function readStartupMountHolders(recordPath: string): StartupMountHolders {
+function isErrnoCode(error: unknown, code: string): boolean {
+	return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
+function readStartupMountHolders(recordPath: string): StartupMountHolders | "corrupt" {
+	let raw: string;
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(recordPath, "utf8"));
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+		raw = readFileSync(recordPath, "utf8");
+	} catch (error) {
+		if (isErrnoCode(error, "ENOENT")) return {};
+		// Present but unreadable record: fail closed so live holders are never overwritten or dropped.
+		return "corrupt";
+	}
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "corrupt";
 		const holders: StartupMountHolders = {};
 		for (const [mountPath, entries] of Object.entries(parsed)) {
-			if (!Array.isArray(entries)) continue;
-			const valid = entries.filter(isStartupMountHolder);
-			if (valid.length > 0) holders[mountPath] = valid;
+			if (!Array.isArray(entries) || !entries.every(isStartupMountHolder)) return "corrupt";
+			if (entries.length > 0) holders[mountPath] = entries;
 		}
 		return holders;
 	} catch {
-		// Missing or unreadable record starts empty; never block a sandboxed launch on corrupt bookkeeping.
-		return {};
+		// Present but unparseable record: fail closed so live holders are never overwritten or dropped.
+		return "corrupt";
 	}
 }
 
@@ -215,7 +221,6 @@ export function startupPathProtection(
 	const readOnlyPaths: string[] = [];
 	const masks: SandboxMaskedPath[] = [];
 	const mountPoints: string[] = [];
-	const candidates: string[] = [];
 	for (const root of new Set(roots)) {
 		if (!isDirectory(root)) continue;
 		const names =
@@ -226,48 +231,36 @@ export function startupPathProtection(
 				readOnlyPaths.push(entry);
 				continue;
 			}
-			if (!present(entry)) {
+			if (!present(entry) || isEmptyDirectory(entry)) {
+				// Ownership (PanCode-created vs operator's empty dir) is decided under the lock in holdStartupMountPoints.
 				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
 				mountPoints.push(entry);
-			} else if (isEmptyDirectory(entry)) {
-				// Ownership of a present empty directory is decided under the lock in holdStartupMountPoints so
-				// a concurrent launch cannot create a mount point between an unlocked record read and lstat.
-				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
-				candidates.push(entry);
 			} else {
 				readOnlyPaths.push(entry);
 			}
 		}
 	}
-	return { readOnlyPaths, masks, mountPoints, candidates };
+	return { readOnlyPaths, masks, mountPoints };
 }
 
 /**
- * Record this process as a live holder of the mount points a launch's startup masks will create (and any planned
- * empty-directory candidate the record lists with a live holder or whose directory was just removed before hold),
- * under the state file lock before bwrap spawns. Returns the release callback that drops the hold and removes empty
- * mount points with no live holder left under the same lock.
+ * Decide ownership of each masked startup path under the state file lock before bwrap spawns: absent paths (which
+ * bwrap's `createIfAbsent` will create) and present empty directories listed in the record are held; an operator's
+ * own empty directory (even one created between plan and hold) is never held or removed. Returns a non-throwing
+ * release callback that drops the hold and removes empty mount points with no live holder left under the same lock.
  */
-export function holdStartupMountPoints(
-	points: ReadonlyArray<string>,
-	candidates: ReadonlyArray<string> = [],
-): () => void {
+export function holdStartupMountPoints(points: ReadonlyArray<string>): () => void {
 	const uniquePoints = [...new Set(points)];
-	const pointSet = new Set(uniquePoints);
-	const uniqueCandidates = [...new Set(candidates)].filter((entry) => !pointSet.has(entry));
-	if (uniquePoints.length === 0 && uniqueCandidates.length === 0) return () => {};
+	if (uniquePoints.length === 0) return () => {};
 	const recordPath = startupMountsRecordPath();
 	const self = ownerIdentity();
 	makeDirectorySync(path.dirname(recordPath), 0o700);
 	const heldPoints: string[] = [];
 	withStateFileLockSync(recordPath, () => {
 		const holders = readStartupMountHolders(recordPath);
-		for (const point of uniquePoints) heldPoints.push(point);
-		for (const candidate of uniqueCandidates) {
-			// Hold when PanCode recorded this mount point (live or crashed holder) or when a concurrent release
-			// just rmdir'd it so this launch's bwrap (createIfAbsent) will recreate it. An operator's own empty
-			// directory is never in the record and stays untouched.
-			if (holders[candidate] !== undefined || !present(candidate)) heldPoints.push(candidate);
+		if (holders === "corrupt") return;
+		for (const point of uniquePoints) {
+			if (!present(point) || (holders[point] !== undefined && isEmptyDirectory(point))) heldPoints.push(point);
 		}
 		if (heldPoints.length === 0) return;
 		for (const point of heldPoints) {
@@ -285,6 +278,7 @@ export function holdStartupMountPoints(
 		try {
 			withStateFileLockSync(recordPath, () => {
 				const holders = readStartupMountHolders(recordPath);
+				if (holders === "corrupt") return;
 				for (const point of heldPoints) {
 					const list = holders[point];
 					if (!list) continue;
