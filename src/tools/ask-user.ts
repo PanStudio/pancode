@@ -7,7 +7,7 @@ import { Type } from "typebox";
 import { makeDirectory } from "../core/make-directory.js";
 import { isPlanCloseQuestion } from "../core/plan-request.js";
 import { safeResourceWriteAsync } from "../core/safe-resource-write.js";
-import { stripSkillInstallOfferTag } from "../core/skill-activation.js";
+import { hasSkillInstallOfferTag, stripSkillInstallOfferTag } from "../core/skill-activation.js";
 import { ToolNames } from "../core/tool-names.js";
 import { effectiveToolCall } from "../core/tool-surface.js";
 import { isRecord } from "../core/type-guards.js";
@@ -332,7 +332,9 @@ export function normalizeAskUserQuestions(args: Record<string, unknown>): {
 		if (options.error) return { error: options.error };
 		if (options.options) normalized.options = options.options;
 		if (raw.multi_select === true) normalized.multi_select = true;
-		if (raw.operator_only === true) normalized.operator_only = true;
+		// Install offers carry PanCode's binding tag and require real operator consent, so force operator_only
+		// regardless of whether the model set it; a timeout closes unanswered instead of auto-picking Install.
+		if (raw.operator_only === true || hasSkillInstallOfferTag(questionText)) normalized.operator_only = true;
 		questions.push(normalized);
 	}
 	return { questions };

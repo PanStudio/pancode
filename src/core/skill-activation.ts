@@ -48,6 +48,12 @@ export function skillInstallOfferTag(offerTag: string): string {
 }
 
 const SKILL_INSTALL_OFFER_TAG_PATTERN = /[ \t]*\[pancode-install:[^\]\s]*\][ \t]*/gu;
+const SKILL_INSTALL_OFFER_TAG_TEST = /\[pancode-install:[^\]\s]+\]/u;
+
+/** True when `text` carries PanCode's install-offer binding marker. */
+export function hasSkillInstallOfferTag(text: string): boolean {
+	return text.includes("[pancode-install:") && SKILL_INSTALL_OFFER_TAG_TEST.test(text);
+}
 
 /** The question as an operator should read it, without the binding marker. */
 export function stripSkillInstallOfferTag(text: string): string {
