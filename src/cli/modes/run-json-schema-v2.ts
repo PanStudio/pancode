@@ -34,9 +34,7 @@ export const RUN_RESULT_SCHEMA_VERSION = 3;
  * session is open in another process) and `io` (a path the run needs cannot be opened) are the pre-work refusals with a
  * narrower name of their own. `context_overflow` is a run the context window ended: the post-tool guard or overflow
  * recovery could not make the request fit. `exploration_stalled` is an unattended run the read-streak decision gate
- * ended: it kept reading after every note and two refused rounds. `no_reply_text` is a main run that `finish` ended
- * with no reply text after its one refusal of a bare finish (CLI-P49): its completion is `partly_done` and there is no
- * answer.
+ * ended: it kept reading after every note and two refused rounds.
  * `model_unavailable` is a turn refused before any request because the connection's live model list lacks the requested
  * model; `served_model_mismatch` is a response refused because the provider reported serving another model (row 384).
  * `missing_output` is a run whose session named an output (`output: <path>`, `--output`) that does not exist at the seal
@@ -70,7 +68,6 @@ const CAUSE_ORDER = [
 	"provider_error",
 	"context_overflow",
 	"no_answer",
-	"no_reply_text",
 	"missing_output",
 	"exploration_stalled",
 	"output_limit",

@@ -5,6 +5,7 @@ import { replySegment } from "../../core/answer-segments.js";
 import { classifyCallFailure, readCallFailure } from "../../core/call-failure.js";
 import { sha256Hex } from "../../core/hash.js";
 import { messageCallsForAccounting, messageUsageForAccounting } from "../../core/message-accounting.js";
+import type { TurnNoAnswerCause } from "../../core/telemetry/enums.js";
 import { isFreeRule, type Pricing, type PricingSum, sumPricing } from "../../core/telemetry/pricing.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { CacheReadField } from "../../core/token-split.js";
@@ -333,22 +334,15 @@ export function hasStructuredToolCall(message: AgentMessage | undefined): boolea
 }
 
 /** Why a run that stopped normally left the operator nothing to read. */
-export type TurnNoAnswerCause =
-	| "tool_call_in_reasoning"
-	| "tool_call_as_text"
-	| "tool_call_announced"
-	| "reasoning_only"
-	| "empty";
+export type { TurnNoAnswerCause };
 
 /**
  * How a normally stopped run closed when it wrote no answer. `no_answer` is a failed request: nothing answers it, and a
- * call the model only wrote out never ran. `quiet` did real tool work and simply wrote no closing message, which is a
- * finished turn missing its summary and not the same failure. `call_not_run` answered in prose and then wrote a call
- * that never ran, so the answer stands and the turn owes the operator that one fact.
+ * call the model only wrote out never ran. `call_not_run` answered in prose and then wrote a call that never ran, so
+ * the answer stands and the turn owes the operator that one fact.
  */
 export type TurnEnding =
 	| { kind: "no_answer"; cause: TurnNoAnswerCause; toolsRan: number; writtenTools?: ReadonlyArray<string> }
-	| { kind: "quiet"; toolsRan: number }
 	| { kind: "call_not_run"; toolsRan: number; writtenTools: ReadonlyArray<string> };
 
 /**
@@ -371,12 +365,12 @@ const TOOL_MARKUP_REPROMPT_NOTICE =
 const TOOL_MARKUP_REPROMPT =
 	"<system-reminder>Your last reply wrote a tool call as text, so it did not run and nothing happened. Calls written as text never run. If the work still needs a tool, make the call through the tool interface now. Otherwise answer in plain prose and say plainly what was not done.</system-reminder>";
 
-/** The notice key for the re-prompt after a reply that held neither an answer nor a tool call. */
+/** The notice key for the re-prompt after a reply that held no answer for the operator. */
 export const EMPTY_ANSWER_REPROMPT_NOTICE_KEY = "turn.empty-answer-reprompt";
 const EMPTY_ANSWER_REPROMPT_NOTICE =
-	"[PanCode] The model ended its reply with no answer and no tool call. PanCode asked it to continue.";
+	"[PanCode] The model ended its response with no reply. PanCode asked it to answer.";
 const EMPTY_ANSWER_REPROMPT =
-	"<system-reminder>Your last reply was empty: it held no answer and no tool call, so nothing happened and the operator saw nothing. Act now: if the work still needs a tool, make the call through the tool interface; otherwise write your answer in plain prose and say plainly what was not done.</system-reminder>";
+	"<system-reminder>Your last response carried no reply for the operator, so the operator saw nothing. Any tool work done in this turn is applied and does not need redoing. Act now: if the work still needs a tool, make the call through the tool interface; otherwise write your answer in plain prose and say plainly what was not done.</system-reminder>";
 
 /**
  * The re-prompt for a reply that answered nothing, or null when its ending is
@@ -400,6 +394,7 @@ export function noAnswerReprompt(
 			};
 		case "reasoning_only":
 		case "empty":
+		case "finish_without_reply":
 			return {
 				reminder: EMPTY_ANSWER_REPROMPT,
 				notice: EMPTY_ANSWER_REPROMPT_NOTICE,
@@ -590,7 +585,7 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (last === undefined) return null;
 	const stopReason = (last as { stopReason?: unknown }).stopReason;
 	const text = extractText(last).trim();
-	// A bare finish-only response wrote no reply, so it classifies like a text-free stop rather than a silent Done,
+	// A bare finish-only response wrote no reply, so it classifies as finish_without_reply rather than a silent Done,
 	// unless an earlier assistant message in this user turn already replied (for example before a pinned finish round).
 	const bareFinish = text.length === 0 && finishOnlyToolCall(last);
 	if (bareFinish) {
@@ -601,7 +596,9 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 			if (candidate?.role === "user" && !isHostReminderUserMessage(candidate)) break;
 			if (replySegment(candidate) !== null) return null;
 		}
-	} else if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
+		return { kind: "no_answer", cause: "finish_without_reply", toolsRan: messages.filter(ranRealTool).length };
+	}
+	if ((stopReason !== undefined && stopReason !== "stop") || hasStructuredToolCall(last)) {
 		return null;
 	}
 	const toolsRan = messages.filter(ranRealTool).length;
@@ -619,7 +616,6 @@ export function classifyTurnEnding(messages: ReadonlyArray<AgentMessage>): TurnE
 	if (stripDeadToolCallMarkup(thinking) !== thinking || dropped.pancodeReasoningToolMarkup === true) {
 		return { kind: "no_answer", cause: "tool_call_in_reasoning", toolsRan };
 	}
-	if (toolsRan > 0) return { kind: "quiet", toolsRan };
 	const reasoned = thinking.trim().length > 0 || dropped.pancodeReasoningNotRetained === true;
 	return { kind: "no_answer", cause: reasoned ? "reasoning_only" : "empty", toolsRan };
 }
@@ -641,9 +637,15 @@ export function turnNoAnswerSentence(ending: Extract<TurnEnding, { kind: "no_ans
 			return `The model said what it would do next and wrote ${named} as plain text instead of making ${tools.length === 1 ? "it" : "them"}, so nothing after that ran.${earlier}`;
 		}
 		case "reasoning_only":
-			return "The model reasoned but wrote no reply and made no tool call.";
+			return ending.toolsRan === 0
+				? "The model reasoned but wrote no reply and made no tool call."
+				: `The model reasoned but wrote no reply.${earlier}`;
 		case "empty":
-			return "The model returned nothing: no reply and no tool call.";
+			return ending.toolsRan === 0
+				? "The model returned nothing: no reply and no tool call."
+				: `The model returned no reply.${earlier}`;
+		case "finish_without_reply":
+			return `The model called finish without writing a reply.${earlier}`;
 	}
 }
 

@@ -75,7 +75,8 @@ export const FailureCause = vocabulary([
 export type FailureCause = Static<typeof FailureCause>;
 /**
  * Why a turn that stopped normally answered nothing (`classifyTurnEnding`): a call the model only wrote out as text or
- * into its reasoning, a reply that only announced one, reasoning with no reply, or nothing at all (bt-session-res J1).
+ * into its reasoning, a reply that only announced one, reasoning with no reply, a bare finish call with no reply, or
+ * nothing at all (bt-session-res J1).
  */
 export const TurnNoAnswerCause = vocabulary([
 	"tool_call_in_reasoning",
@@ -83,6 +84,7 @@ export const TurnNoAnswerCause = vocabulary([
 	"tool_call_announced",
 	"reasoning_only",
 	"empty",
+	"finish_without_reply",
 ]);
 export type TurnNoAnswerCause = Static<typeof TurnNoAnswerCause>;
 export const StopReason = vocabulary([...CALL_STOP_REASONS, "unknown"]);

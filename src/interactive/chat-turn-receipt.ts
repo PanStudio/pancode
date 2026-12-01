@@ -46,12 +46,7 @@ export function renderTurnUsageLine(
 	const endedFact = ended === null ? [] : [ended];
 	const glyph = receiptGlyph(outcome);
 	const room = Math.max(1, width - PROSE_GUTTER_WIDTH);
-	const quiet =
-		usage.ending?.kind === "quiet"
-			? "no closing message"
-			: usage.ending?.kind === "call_not_run"
-				? writtenCallsFact(usage.ending.writtenTools)
-				: null;
+	const callsNotRun = usage.ending?.kind === "call_not_run" ? writtenCallsFact(usage.ending.writtenTools) : null;
 	// A turn with no answer states why at every tier: compact drops the spend, not this.
 	const noAnswer =
 		usage.ending?.kind === "no_answer"
@@ -108,7 +103,7 @@ export function renderTurnUsageLine(
 		// A narrow row loses the least useful facts whole, so it never ends on half an amount.
 		const rowFacts = [
 			`${shownOutcome}${receiptDuration(usage)}`,
-			...(quiet === null ? [] : [quiet]),
+			...(callsNotRun === null ? [] : [callsNotRun]),
 			...(usage.promptRecall === true ? [PROMPT_RECALL_FACT] : []),
 		];
 		const callsFact =
@@ -152,7 +147,7 @@ export function renderTurnUsageLine(
 	}
 	const facts: string[] = [
 		shownOutcome,
-		...[quiet, retries, moved].filter((fact): fact is string => fact !== null),
+		...[callsNotRun, retries, moved].filter((fact): fact is string => fact !== null),
 		...receiptDuration(usage).split(RECEIPT_SEP).slice(1),
 	];
 	// Detailed states what the turn spent, one fact per field, as the read model

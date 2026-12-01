@@ -86,12 +86,12 @@ export function recordBlockedAttempt(
 
 /**
  * The run's one answer: what text mode prints, `-o` holds, `--output-schema` judges and the v2 envelope's `result.text`
- * carries (CLI-P43). A turn that ended quietly has none. An artifact's terminating result is the whole answer, so
- * chatter before it is not; `finish` closes the turn's replies, which stand, and its own result (`completion declared:
- * ...`) is never the answer (CLI-P49): a turn that wrote no reply has none, and its declaration carries that.
+ * carries (CLI-P43). A turn that ended with no answer has none. An artifact's terminating result is the whole answer,
+ * so chatter before it is not; `finish` closes the turn's replies, which stand, and its own result (`completion
+ * declared: ...`) is never the answer (CLI-P49).
  */
 export function printedAnswer(result: HeadlessMainAgentResult): string {
-	if (result.endedQuietly && !result.sawTerminatingToolResult) return "";
+	if (result.noAnswer !== null && !result.sawTerminatingToolResult) return "";
 	if (!result.sawTerminatingToolResult) return result.text;
 	if (result.terminatedByFinish) return result.text;
 	return result.terminatingToolText.length > 0 ? result.terminatingToolText : result.text;
@@ -239,9 +239,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			// The written calls are stated on stderr; the answer already holds only the prose before them.
 			text: answer.text,
 			narration: answer.narration,
-			// Headless finish-terminated runs keep their own reply or `no_reply_text` verdict (headless-run-verdict.ts).
-			noAnswer: ending?.kind === "no_answer" && !current.terminatedByFinish ? turnNoAnswerSentence(ending) : null,
-			endedQuietly: ending?.kind === "quiet" && !answer.replied,
+			noAnswer: ending?.kind === "no_answer" ? turnNoAnswerSentence(ending) : null,
 			callsNotRun: ending?.kind === "call_not_run" ? turnCallsNotRunSentence(ending) : null,
 		};
 	}
@@ -258,7 +256,6 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 	current = {
 		...current,
 		noAnswer: null,
-		endedQuietly: false,
 		callsNotRun: null,
 		outputExhausted: message.stopReason === "length",
 		sawTerminatingToolResult: false,

@@ -193,8 +193,6 @@ export interface HeadlessMainAgentResult {
 	operatorMemory: { refused: boolean; text: string } | null;
 	/** Why the last run ended without an answer, when it did. */
 	noAnswer: string | null;
-	/** The last run did real tool work and wrote no closing message, which is not a provider that went silent. */
-	endedQuietly: boolean;
 	/** The answer stands, but the calls it ended on were only written out and never ran. */
 	callsNotRun: string | null;
 	/**
