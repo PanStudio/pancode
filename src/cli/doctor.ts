@@ -628,6 +628,14 @@ async function repairUnknownKeysInFile(
 			detail: `could not safely remove ${result.skipped.join(", ")} from ${listed.file}; edit the file directly`,
 		});
 	}
+	if (result.trustNotice !== undefined) {
+		out.push({
+			ok: true,
+			level: "warn",
+			name: `${name} trust`,
+			detail: result.trustNotice,
+		});
+	}
 	return out;
 }
 

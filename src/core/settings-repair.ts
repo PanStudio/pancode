@@ -9,7 +9,13 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Pair, Scalar, YAMLMap } from "yaml";
 import { isMap, isNode, isScalar, isSeq, parseDocument, parse as parseYaml, visit } from "yaml";
-import { settingsPath, settingsReadPath, validateSettingsFile, withSettingsLock } from "./config.js";
+import {
+	settingsPath,
+	settingsReadPath,
+	settingsValuesEqual,
+	validateSettingsFile,
+	withSettingsLock,
+} from "./config.js";
 import { SETTINGS_FILE_MODE } from "./defaults.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
 import { attachSettingsIssueLocations, findYamlTarget, readSettingsDocument } from "./settings-document.js";
@@ -33,6 +39,8 @@ export interface UnknownSettingsKeyEntry {
 export interface UnknownSettingsKeyRepairResult {
 	removed: UnknownSettingsKeyEntry[];
 	skipped: string[];
+	/** Set when a previously trusted project surface changed concurrently and could not be re-trusted. */
+	trustNotice?: string;
 }
 
 function editableScalar(
@@ -255,14 +263,23 @@ function spliceUnknownKeyEdits(
 	return { next, removed, skipped };
 }
 
-function removeUnknownKeysInLockedFile(
+function removeUnknownKeysFromText(
 	file: string,
-	validate: () => { issues: SettingsIssue[]; unknowns: SettingsIssue[] },
+	text: string,
+	extraIssues: ReadonlyArray<SettingsIssue> = [],
 	mode?: number,
-): UnknownSettingsKeyRepairResult {
-	const { issues, unknowns } = validate();
+): UnknownSettingsKeyRepairResult & { written?: string } {
+	let parsedBefore: unknown;
+	try {
+		parsedBefore = parseYaml(text, { maxAliasCount: 100 }) ?? {};
+	} catch {
+		return { removed: [], skipped: [] };
+	}
+	const beforeValidation = validateSettings(parsedBefore);
+	const allBeforeIssues = [...beforeValidation.issues, ...extraIssues];
+	const located = attachSettingsIssueLocations(allBeforeIssues, file, text);
+	const unknowns = located.filter((issue) => issue.unknownKey === true);
 	if (unknowns.length === 0) return { removed: [], skipped: [] };
-	const text = readFileSync(file, "utf8");
 	const spliced = spliceUnknownKeyEdits(text, unknowns);
 	if (spliced === null) return { removed: [], skipped: unknowns.map((issue) => issue.path) };
 	const { next, removed, skipped } = spliced;
@@ -279,40 +296,38 @@ function removeUnknownKeysInLockedFile(
 	}
 	const checked = validateSettings(parsedNext);
 	const removedPaths = new Set(removed.map((entry) => entry.path));
-	const known = new Set(issues.map((issue) => issue.path));
-	if (checked.issues.some((issue) => removedPaths.has(issue.path) || !known.has(issue.path))) {
+	const known = new Set(located.map((issue) => issue.path));
+	if (
+		checked.issues.some((issue) => removedPaths.has(issue.path) || !known.has(issue.path)) ||
+		!settingsValuesEqual(beforeValidation.settings, checked.settings)
+	) {
 		return rejected;
 	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
-	return { removed, skipped };
+	return { removed, skipped, written: next };
 }
 
 /**
  * Remove every unknown key from user `settings.yaml` by splicing only the removed pairs' text ranges.
- * Re-validates before writing so an edit that breaks an alias or introduces a new schema issue writes nothing.
+ * Re-validates before writing so an edit that breaks an alias, introduces a new schema issue, or alters
+ * validated settings writes nothing.
  */
 export function removeUnknownSettingsKeys(): UnknownSettingsKeyRepairResult {
 	const path = settingsPath();
 	if (!existsSync(path)) return { removed: [], skipped: [] };
-	return withSettingsLock(() =>
-		removeUnknownKeysInLockedFile(
-			path,
-			() => {
-				const validation = validateSettingsFile();
-				return {
-					issues: validation.issues,
-					unknowns: validation.issues.filter((issue) => issue.unknownKey === true),
-				};
-			},
-			SETTINGS_FILE_MODE,
-		),
-	);
+	return withSettingsLock(() => {
+		const text = readFileSync(path, "utf8");
+		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
+		const { written: _written, ...result } = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE);
+		return result;
+	});
 }
 
 /**
  * Remove every unknown key from the workspace's tracked `.pancode/settings.yaml` (the same file
- * `prepareProjectLayers` reads) with text-range splicing. Refuses symlinks and preserves an
- * already-trusted settings surface without trusting an untrusted one.
+ * `prepareProjectLayers` reads) with text-range splicing. Captures the project surface once, splices the
+ * snapshot's own bytes when trusted, refuses symlinks, and re-records trust only when a fresh capture
+ * confirms the exact written bytes and an unchanged `settings.local.yaml`.
  */
 export function removeUnknownProjectSettingsKeys(cwd: string): UnknownSettingsKeyRepairResult {
 	const file = projectSettingsPath(cwd);
@@ -323,12 +338,23 @@ export function removeUnknownProjectSettingsKeys(cwd: string): UnknownSettingsKe
 		}
 	}
 	return withStateFileLockSync(file, () => {
-		const wasTrusted = captureProjectSurface(cwd, "settings").verdict === "trusted";
-		const result = removeUnknownKeysInLockedFile(file, () => validateFileUnknownKeys(file));
-		if (wasTrusted && result.removed.length > 0) {
-			const updated = captureProjectSurface(cwd, "settings");
-			if (updated.contentHash !== null) recordProjectSurfaceTrust(cwd, "settings", updated.contentHash);
+		const beforeSurface = captureProjectSurface(cwd, "settings");
+		const beforeText = beforeSurface.files[0]?.text;
+		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
+		const { written, ...result } = removeUnknownKeysFromText(file, beforeText);
+		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
+		const afterSurface = captureProjectSurface(cwd, "settings");
+		if (
+			afterSurface.files[0]?.text === written &&
+			afterSurface.files[1]?.hash === beforeSurface.files[1]?.hash &&
+			afterSurface.contentHash !== null
+		) {
+			recordProjectSurfaceTrust(cwd, "settings", afterSurface.contentHash);
+			return result;
 		}
-		return result;
+		return {
+			...result,
+			trustNotice: "project settings changed while repairing; review with pancode config trust settings",
+		};
 	});
 }
