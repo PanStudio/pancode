@@ -358,7 +358,6 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 				origin: origin === undefined ? "operator" : "peer",
 				...(template !== undefined ? { template } : {}),
 			};
-			state.finishReplyRefused = false;
 			state.finishOutputRefused = false;
 			state.turnReplied = false;
 			if (!deps.session) return;

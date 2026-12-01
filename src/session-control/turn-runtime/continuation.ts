@@ -137,6 +137,7 @@ export function createContinuation(scope: AgentBuildScope) {
 		// admission lets it make the call or answer, and PanCode never parses or runs the markup itself. A guard's lock
 		// already told it tools are off, and an interview the operator dismissed is theirs to follow up.
 		const reprompt =
+			state.turnCompletion === null &&
 			turn.message.stopReason === "stop" &&
 			!endedOnCancelledInterview(scope.localRuntime.agent.state.messages.filter((message) => message !== turn.message))
 				? noAnswerReprompt(classifyTurnEnding([turn.message]), state.turnCallsDone)
@@ -169,6 +170,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				headless: deps.headless === true,
 				origin: state.currentTurnOrigin?.origin,
 				promptOrigin: state.promptOrigin,
+				replied: state.turnReplied,
 				declared: state.turnCompletion !== null,
 				calledWork,
 				spent: state.finishRoundSpent,

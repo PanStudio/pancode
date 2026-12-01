@@ -517,6 +517,23 @@ export function createAgentEventHandler(
 		}
 		if (enrichedEvent.type === "tool_execution_end") {
 			persistence.appendToolResultTurn(enrichedEvent);
+			if (
+				enrichedEvent.toolName === ToolNames.Finish &&
+				enrichedEvent.isError &&
+				typeof enrichedEvent.result === "object" &&
+				enrichedEvent.result !== null &&
+				"details" in enrichedEvent.result &&
+				typeof enrichedEvent.result.details === "object" &&
+				enrichedEvent.result.details !== null &&
+				"refusal" in enrichedEvent.result.details &&
+				enrichedEvent.result.details.refusal === "no_reply"
+			) {
+				const active = state.activeUserTurnId;
+				// Keyed like turnCalls (bt-26 N2h): a refusal after a steer settles under the user turn the run started under.
+				const refusedTurn = active && (scope.rt.steeredTurns.get(active) ?? scope.runTurnId ?? active);
+				if (refusedTurn)
+					scope.rt.bareFinishRefusals.set(refusedTurn, (scope.rt.bareFinishRefusals.get(refusedTurn) ?? 0) + 1);
+			}
 			// The typed completion declaration (fleet design 4.3): read from the settled result, never from reply text.
 			const completion = enrichedEvent.isError
 				? null

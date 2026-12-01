@@ -86,7 +86,7 @@ export function completedLessonSource(ledger: readonly SessionEntry[], root: str
 /**
  * A turn `finish` ended closes on the host's synthesized row, which carries no text. It completes its task when the
  * turn wrote the reply the finish declares: a non-empty text block in the finish response or, for a pinned declaration
- * round, in a response before it (the host's own headless rule, `bareFinishVerdict`).
+ * round, in a response before it.
  */
 function declaredWithReply(terminal: Record<string, unknown>, task: readonly SessionEntry[]): boolean {
 	if (terminal.terminalToolResult !== true || terminal.toolName !== ToolNames.Finish) return false;

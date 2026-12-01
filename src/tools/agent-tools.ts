@@ -407,6 +407,8 @@ async function runValidatedToolCall(input: RunValidatedToolCallInput): Promise<W
 				(spec.name === ToolNames.Gateway && verdict.result.details?.op === "chain") ||
 				// A batch with a failed run keeps its run tally, so the row counts its runs instead of `✗ failed` alone.
 				(spec.name === ToolNames.Dispatch && typeof verdict.result.details?.runCount === "number") ||
+				// Bare finish refusal keeps its refusal tag so turn-runtime counts bareFinishRefusals on tool_execution_end.
+				(spec.name === ToolNames.Finish && verdict.result.details?.refusal === "no_reply") ||
 				// A cancelled extension interview keeps the checkpoints it put to the author on the ledger.
 				isRecord(verdict.result.details?.interview))
 		) {

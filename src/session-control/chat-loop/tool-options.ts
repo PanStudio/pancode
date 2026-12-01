@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { AsyncLocalStorage } from "node:async_hooks";
+import { replySegment } from "../../core/answer-segments.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { continuationCountsAgainstCap, TURN_CONTINUATION_CAP } from "../../core/job-types.js";
 import { resourceLimitsFromSettings } from "../../core/sandbox/resource-limits.js";
@@ -100,6 +101,28 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 	};
 }
 
+/** Find the assistant message that emitted `toolCallId`, without casts. */
+function assistantMessageForToolCall(messages: readonly unknown[], toolCallId: string | undefined): unknown {
+	if (!toolCallId) return undefined;
+	for (let index = messages.length - 1; index >= 0; index -= 1) {
+		const message = messages[index];
+		if (typeof message !== "object" || message === null) continue;
+		if (!("role" in message) || message.role !== "assistant") continue;
+		if (!("content" in message) || !Array.isArray(message.content)) continue;
+		const matched = message.content.some(
+			(block) =>
+				typeof block === "object" &&
+				block !== null &&
+				"type" in block &&
+				block.type === "toolCall" &&
+				"id" in block &&
+				block.id === toolCallId,
+		);
+		if (matched) return message;
+	}
+	return undefined;
+}
+
 /** The options one tool call is invoked with, read from the running turn when the call starts. */
 export function toolInvokeOptions(
 	loop: Pick<
@@ -110,14 +133,17 @@ export function toolInvokeOptions(
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
 	const { deps, steerInterrupter, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
+	const messages = state.runtime?.agent.state.messages ?? [];
+	const callMessage = assistantMessageForToolCall(messages, toolCallId);
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		steerInterrupt: steerInterrupter,
+		finishReplied: state.turnReplied || (callMessage !== undefined && replySegment(callMessage) !== null),
 		...toolLimitOptions(deps.getSettings().safety),
-		...observedToolCallOrigin(state.runtime?.agent.state.messages ?? [], toolCallId),
+		...observedToolCallOrigin(messages, toolCallId),
 	};
-	const batch = toolCallBatch(state.runtime?.agent.state.messages ?? [], toolCallId);
+	const batch = toolCallBatch(messages, toolCallId);
 	if (batch !== undefined) {
 		options.correlationId = batch.id;
 		options.batchSize = batch.size;

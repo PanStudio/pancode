@@ -299,6 +299,11 @@ export interface ToolInvokeOptions {
 	};
 	/** Host-owned task scope, preserved on nested gateway calls. */
 	turnConstraints?: TurnConstraints;
+	/**
+	 * Host-owned, finish only: whether this user turn already carries reply text (`state.turnReplied` or the call's own
+	 * assistant message via `replySegment`). Absent refuses fail-closed so no other caller can admit a bare finish.
+	 */
+	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
 	/**

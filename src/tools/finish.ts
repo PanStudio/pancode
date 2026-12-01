@@ -106,68 +106,8 @@ function unattendedTurn(turn: {
 	return turn.promptOrigin !== "operator" && turn.promptOrigin !== "peer";
 }
 
-/**
- * On an attended turn `finish` closes the reply the operator reads, so a response that carries no assistant text is
- * refused before it runs and declares nothing (FX-40). The refusal runs before the registry, where no loop guard or
- * turn budget sees it, so it happens at most once per user turn: a later bare finish in that turn runs, and its
- * declaration records the missing reply as a limitation. The check is typed: a non-empty text block in that response,
- * never its wording. A headless main run is held to the same rule over its whole user turn (CLI-P49): its first bare
- * finish is refused only when no response since the prompt carried text, so the pinned declaration round after a
- * written reply still declares. Any other unattended turn (a job, a continuation nobody watches) keeps a bare finish.
- */
-export function bareFinishVerdict(
-	toolCall: { name: string; arguments: unknown },
-	assistantMessage: { content: ReadonlyArray<{ type: string; text?: unknown }> },
-	turn: {
-		headless: boolean;
-		origin: string | undefined;
-		promptOrigin?: string | null;
-		refusedThisTurn: boolean;
-		repliedThisTurn?: boolean;
-	},
-): "refuse" | "admit" | null {
-	if (turn.headless) {
-		if (turn.repliedThisTurn === true) return null;
-	} else if (unattendedTurn(turn)) return null;
-	if (effectiveToolCall(toolCall.name, toolCall.arguments).toolName !== ToolNames.Finish) return null;
-	if (hasReplyText(assistantMessage)) return null;
-	return turn.refusedThisTurn ? "admit" : "refuse";
-}
-
-/** Whether an assistant response carries a non-empty text block: the typed reply fact, never its wording. */
-function hasReplyText(message: { content?: unknown }): boolean {
-	return (
-		Array.isArray(message.content) &&
-		message.content.some(
-			(block: { type?: unknown; text?: unknown } | null) =>
-				block?.type === "text" && typeof block.text === "string" && block.text.trim().length > 0,
-		)
-	);
-}
-
 export const FINISH_WITHOUT_REPLY_REFUSAL =
 	"Nothing was recorded: finish did not run because this response carried no reply text. Write your reply to the user as text first; then, in that same response, call finish as the only tool call.";
-
-/**
- * The declaration of a bare finish admitted after its turn's one refusal, with the missing reply on record (FX-40). A
- * headless run has no operator to read anything else (CLI-P49), so its claim drops from done to partly_done and the
- * reply is listed unverified.
- */
-export function withoutReplyLimitation(completion: CompletionDeclaration, headless = false): CompletionDeclaration {
-	const limited: CompletionDeclaration = {
-		...completion,
-		limitations: [
-			...completion.limitations,
-			{ what: "the response that declared completion carried no reply text for the operator", why: "other" },
-		],
-	};
-	if (!headless) return limited;
-	return {
-		...limited,
-		state: completion.state === "done" ? "partly_done" : completion.state,
-		unverified: [...completion.unverified, "no reply text: the run wrote no answer for the request"],
-	};
-}
 
 /** What a declaration's result says: its state and how many limitations it records. */
 function declarationText(completion: CompletionDeclaration): string {
@@ -176,36 +116,21 @@ function declarationText(completion: CompletionDeclaration): string {
 	return `completion declared: ${completion.state}${suffix}\n`;
 }
 
-/**
- * The settled result of an admitted bare finish with the missing reply in the declaration it carries (FX-40). The
- * host amends the result itself, so the transcript, the session ledger and every reader of the declaration see the
- * limitation, not only the turn's seal. Undefined for a result that carries no declaration.
- */
-export function withoutReplyResult(
-	result: unknown,
-	headless = false,
-): { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> } | undefined {
-	const completion = completionOfToolResult(ToolNames.Finish, result);
-	if (completion === null) return undefined;
-	const amended = withoutReplyLimitation(completion, headless);
-	const details = (result as { details?: Record<string, unknown> }).details;
-	return { content: [{ type: "text", text: declarationText(amended) }], details: { ...details, completion: amended } };
-}
-
 /** The host's note on the one round an unattended turn spends to declare; it rides the request tail, never the prefix. */
 export const FINISH_DECLARATION_REMINDER =
 	"<system-reminder>Nobody is watching this turn and it ended without a completion declaration. Call finish now with the state the work is in (done, partly_done or not_done), its limitations and anything left unverified. Do not repeat your reply.</system-reminder>";
 
 /**
  * Whether a turn that just ended gets the one round pinned to `finish` (fleet design 4.3, ruling 11): only an unattended
- * turn (a headless run, a job, a yolo continuation of a prompt nobody watches) that did work and ended without
- * declaring, once per operator prompt, while tools are not locked and `finish` is attached. An attended turn may leave
- * its declaration out.
+ * turn (a headless run, a job, a yolo continuation of a prompt nobody watches) that did work, already wrote a reply,
+ * and ended without declaring, once per operator prompt, while tools are not locked and `finish` is attached. Requiring
+ * `replied` ensures a forced declaration round never precedes a reply; an attended turn may leave its declaration out.
  */
 export function finishRoundDue(turn: {
 	headless: boolean;
 	origin: string | undefined;
 	promptOrigin?: string | null;
+	replied: boolean;
 	declared: boolean;
 	calledWork: boolean;
 	spent: boolean;
@@ -216,6 +141,7 @@ export function finishRoundDue(turn: {
 	return (
 		unattendedTurn(turn) &&
 		turn.calledWork &&
+		turn.replied &&
 		!turn.declared &&
 		!turn.spent &&
 		!turn.toolsLocked &&
@@ -253,7 +179,7 @@ export const finishTool: ToolSpec = {
 	// tools": 10 of 18 headless "hi" runs called finish, and gemini-4-carbon spent 154 s and 10.7k reasoning
 	// tokens on "hi" deciding which rule won (lab 2026-11-22).
 	description:
-		"finish is only for a turn in which you called another tool: a reply that called none (a greeting, an answer, a question back) is complete as text and never calls finish. After such work, declare how the turn ended. Write your reply to the user as text first; then, in that same response, call finish as the only tool call. finish adds no text of its own and ends the turn.",
+		"Every turn ends with a reply the operator can read; one line is enough. After tool work, call finish in the same response as that reply as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
 	parameters: Type.Object({
 		state: StringEnum(COMPLETION_STATES),
 		limitations: Type.Optional(
@@ -267,13 +193,16 @@ export const finishTool: ToolSpec = {
 	prepareArguments(args) {
 		return args.limitations === undefined ? args : { ...args, limitations: normalizeLimitations(args.limitations) };
 	},
-	async run(args): Promise<ToolResult> {
+	async run(args, options): Promise<ToolResult> {
 		const completion = parseCompletion(args);
 		if (completion === null)
 			return {
 				kind: "error",
 				message: `finish: state must be one of ${COMPLETION_STATES.join(", ")}, each limitation needs what and why (${COMPLETION_LIMITATION_REASONS.join(", ")}), and unverified and remaining are string arrays`,
 			};
+		// Fail closed when absent or false: finish never runs or declares without reply text in this user turn.
+		if (options?.finishReplied !== true)
+			return { kind: "error", message: FINISH_WITHOUT_REPLY_REFUSAL, details: { refusal: "no_reply" } };
 		// M-37: a finish call that runs proves the tools are open, so a limitation saying they are gone is false.
 		if (completion.limitations.some((entry) => claimsToolsGone(entry.what)))
 			return { kind: "error", message: `finish: ${TOOLS_OPEN_REFUSAL}`, details: { refusal: "tools_open" } };
