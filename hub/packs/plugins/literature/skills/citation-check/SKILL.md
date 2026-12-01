@@ -18,7 +18,7 @@ shows only that the work exists and the metadata agrees. It does not show that
 the paper supports the sentence that cites it. Never edit or delete a citation
 yourself; report, and let the author decide.
 
-## Phase 1. Extract, offline
+## Phase 1 - Extract, offline
 
 Run the bundled extractor with `run_script` (or with `bash` and `python3` when
 the pack is installed outside the workspace):
@@ -68,7 +68,7 @@ report for human review. A candidate with no identifier and no title is
 UNVERIFIABLE. A candidate with only a title can be searched with
 `mcp_pancite__search-papers`; a title match is a lead, not a verification.
 
-## Phase 3. Fallback without the server
+## Phase 3 - Fallback without the server
 
 Use `web_fetch` with GET requests:
 

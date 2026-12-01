@@ -620,7 +620,7 @@ entries:
       arxiv-literature. Needs network for every lookup."
     version: 0.3.3
     sourceUrl: packs/plugins/literature
-    sha256: 40d0b3b6090dfd3c7d28e5e569413851c64c3664dca874a0960ae59165e0cb6d
+    sha256: 02b04402e2477f42e4033c50c95bc6c488c5c6ad3a8e1bc3bef050327d76a1f2
     license: LicenseRef-PanCode-1.0
     tier: core
     requires:
