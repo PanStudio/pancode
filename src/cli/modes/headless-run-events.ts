@@ -239,7 +239,7 @@ export function resultFromEvent(event: ChatLoopEvent, current: HeadlessMainAgent
 			// The written calls are stated on stderr; the answer already holds only the prose before them.
 			text: answer.text,
 			narration: answer.narration,
-			noAnswer: ending?.kind === "no_answer" ? turnNoAnswerSentence(ending) : null,
+			noAnswer: ending?.kind === "no_answer" && !answer.replied ? turnNoAnswerSentence(ending) : null,
 			callsNotRun: ending?.kind === "call_not_run" ? turnCallsNotRunSentence(ending) : null,
 		};
 	}
