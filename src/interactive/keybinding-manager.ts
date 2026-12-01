@@ -529,21 +529,14 @@ function buildManager(
 	const aliasedInput = (data: string): string | null => {
 		if (data !== memoInput) {
 			memoInput = data;
-			memoAliased = rewriteTerminalKeyInput(data, false);
+			memoAliased = rewriteTerminalKeyInput(data);
 		}
 		return memoAliased;
 	};
 	const matchesWithAlias = <T>(data: string, target: T, check: (input: string, target: T) => boolean): boolean => {
 		if (check(data, target)) return true;
 		const aliased = aliasedInput(data);
-		if (aliased === null) return false;
-		if (check(aliased, target)) return true;
-		// Under Kitty protocol (macOS Ghostty/kitty/iTerm2/Alacritty with Option composing text),
-		// pi-tui ignores legacy ESC+<letter>, so also check the CSI-u Alt form for rewritten ESC+<latin>.
-		if (aliased.length === 2 && aliased.charCodeAt(0) === 0x1b) {
-			return check(`\x1b[${aliased.charCodeAt(1)};3u`, target);
-		}
-		return false;
+		return aliased !== null && check(aliased, target);
 	};
 	const isDisabled = (id: Keybinding): boolean => {
 		const value = inner.getUserBindings()[id];

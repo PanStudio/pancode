@@ -74,7 +74,6 @@ interface TerminalProfile {
 	readonly name: string;
 	readonly csiU?: boolean;
 	readonly takesCtrlG?: boolean;
-	readonly alwaysMac?: boolean;
 	readonly macHint?: string;
 	readonly otherMenu?: ReadonlyArray<string>;
 	readonly otherHint?: string;
@@ -106,13 +105,11 @@ const TERMINAL_PROFILES: Readonly<Record<TerminalEmulatorId, TerminalProfile>> =
 	conhost: { name: "conhost / PowerShell" },
 	"apple-terminal": {
 		name: "Terminal.app",
-		alwaysMac: true,
 		macHint: "Settings › Profiles › Keyboard › Use Option as Meta key",
 	},
 	iterm2: {
 		name: "iTerm2",
 		csiU: true,
-		alwaysMac: true,
 		macHint: "Settings › Profiles › Keys › General › Left Option key: Esc+",
 	},
 	ghostty: { name: "Ghostty", csiU: true, macHint: "macos-option-as-alt = true" },
@@ -181,7 +178,7 @@ function detectTerminalLayer(
 	if (matched === null) return null;
 	const [id, signal] = matched;
 	const profile = TERMINAL_PROFILES[id];
-	const macOpt = profile.macHint !== undefined && (profile.alwaysMac === true || isMac);
+	const macOpt = profile.macHint !== undefined && isMac;
 	return {
 		layer: { id, name: profile.name, signal },
 		supportsCsiU: profile.csiU === true,
@@ -316,53 +313,51 @@ function greekCodepointToLatinCodepoint(codepoint: number): number | null {
 }
 
 /**
- * Rewrite non-Latin (Greek) modified sequences and, when `optionAliases` is set,
- * bare macOS US Option characters into their Latin key sequences. Returns null
- * when no alias applies, with an O(1) reject for plain ASCII non-CSI input.
+ * Rewrite a bare macOS US Option character into its CSI-u Alt form (`CSI <latin>;3u`),
+ * which matches `alt+<latin>` in both legacy and Kitty protocol modes. Returns null
+ * for ASCII, multi-char input, and unmapped characters.
  */
-export function rewriteTerminalKeyInput(data: string, optionAliases = false): string | null {
-	if (data.length === 0) return null;
-	const first = data.charCodeAt(0);
+export function optionAliasInput(data: string): string | null {
+	if (data.length !== 1 || data.charCodeAt(0) < 0x80) return null;
+	const latin = MACOS_OPTION_TO_LATIN[data];
+	return latin !== undefined ? `\x1b[${latin.charCodeAt(0)};3u` : null;
+}
 
-	if (first === 0x1b) {
-		// Legacy ESC + <greek> (or ESC + `;` -> ESC + q).
-		if (data.length === 2) {
-			const second = data.charCodeAt(1);
-			if (second === 59) return "\x1bq";
-			if (second < 0x80) return null;
-			const ch = data[1];
-			const latin = ch !== undefined ? GREEK_TO_LATIN[ch.toLowerCase()] : undefined;
-			return latin !== undefined ? `\x1b${latin}` : null;
-		}
-		if (data.charCodeAt(1) !== 0x5b) return null;
-		const last = data.charCodeAt(data.length - 1);
-		if (last === 0x7e) {
-			// modifyOtherKeys: CSI 27 ; <mod> ; <cp> ~
-			const match = MODIFY_OTHER_KEYS_RE.exec(data.slice(2));
-			if (!match) return null;
-			const mod = Number(match[1]);
-			if (((mod - 1) & ACTIVE_MODIFIER_MASK) === 0) return null;
-			const latinCp = greekCodepointToLatinCodepoint(Number(match[2]));
-			return latinCp !== null ? `\x1b[27;${match[1]};${latinCp}~` : null;
-		}
-		if (last === 0x75) {
-			// Kitty CSI <cp>[:<shifted>];<mod>[:<event>]u (no base-layout key).
-			const match = KITTY_CSI_U_NO_BASE_RE.exec(data.slice(2));
-			if (!match) return null;
-			const mod = Number(match[2]);
-			if (((mod - 1) & ACTIVE_MODIFIER_MASK) === 0) return null;
-			const latinCp = greekCodepointToLatinCodepoint(Number(match[1]));
-			return latinCp !== null ? `\x1b[${latinCp};${match[2]}${match[3] ?? ""}u` : null;
-		}
-		return null;
-	}
+/**
+ * Rewrite non-Latin (Greek) modified sequences into their Latin equivalents.
+ * Returns null when no alias applies, with an O(1) reject for non-ESC input.
+ */
+export function rewriteTerminalKeyInput(data: string): string | null {
+	if (data.length === 0 || data.charCodeAt(0) !== 0x1b) return null;
 
-	// Fast reject for plain ASCII input (not ESC/CSI, and Option chars are all non-ASCII).
-	if (first < 0x80) return null;
-
-	if (optionAliases && data.length === 1) {
-		const latin = MACOS_OPTION_TO_LATIN[data];
+	// Legacy ESC + <greek> (or ESC + `;` -> ESC + q).
+	if (data.length === 2) {
+		const second = data.charCodeAt(1);
+		if (second === 59) return "\x1bq";
+		if (second < 0x80) return null;
+		const ch = data[1];
+		const latin = ch !== undefined ? GREEK_TO_LATIN[ch.toLowerCase()] : undefined;
 		return latin !== undefined ? `\x1b${latin}` : null;
+	}
+	if (data.charCodeAt(1) !== 0x5b) return null;
+	const last = data.charCodeAt(data.length - 1);
+	if (last === 0x7e) {
+		// modifyOtherKeys: CSI 27 ; <mod> ; <cp> ~
+		const match = MODIFY_OTHER_KEYS_RE.exec(data.slice(2));
+		if (!match) return null;
+		const mod = Number(match[1]);
+		if (((mod - 1) & ACTIVE_MODIFIER_MASK) === 0) return null;
+		const latinCp = greekCodepointToLatinCodepoint(Number(match[2]));
+		return latinCp !== null ? `\x1b[27;${match[1]};${latinCp}~` : null;
+	}
+	if (last === 0x75) {
+		// Kitty CSI <cp>[:<shifted>];<mod>[:<event>]u (no base-layout key).
+		const match = KITTY_CSI_U_NO_BASE_RE.exec(data.slice(2));
+		if (!match) return null;
+		const mod = Number(match[2]);
+		if (((mod - 1) & ACTIVE_MODIFIER_MASK) === 0) return null;
+		const latinCp = greekCodepointToLatinCodepoint(Number(match[1]));
+		return latinCp !== null ? `\x1b[${latinCp};${match[2]}${match[3] ?? ""}u` : null;
 	}
 	return null;
 }

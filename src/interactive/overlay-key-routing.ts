@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { rewriteTerminalKeyInput } from "../core/terminal-keys.js";
+import { optionAliasInput } from "../core/terminal-keys.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { decodePrintableKey, isKeyRelease, isKeyRepeat, type KeyId, matchesKey } from "../engine/tui.js";
 import { backOutOneLayer } from "./escape-layers.js";
@@ -186,12 +186,9 @@ function matchesPermissionViewKey(
 	optionAliases: boolean,
 ): boolean {
 	if (matchesKeyId(data, keyId)) return true;
-	if (!optionAliases || data.length !== 1 || data.charCodeAt(0) < 0x80) return false;
-	const rewritten = rewriteTerminalKeyInput(data, true);
-	if (rewritten === null) return false;
-	const aliased =
-		rewritten.length === 2 && rewritten.charCodeAt(0) === 0x1b ? `\x1b[${rewritten.charCodeAt(1)};3u` : rewritten;
-	return matchesKeyId(aliased, keyId);
+	if (!optionAliases) return false;
+	const aliased = optionAliasInput(data);
+	return aliased !== null && matchesKeyId(aliased, keyId);
 }
 
 /** Pure permission overlay key router: returns true when the input was consumed. */

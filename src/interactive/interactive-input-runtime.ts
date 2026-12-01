@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { rewriteTerminalKeyInput } from "../core/terminal-keys.js";
+import { optionAliasInput } from "../core/terminal-keys.js";
 import { getTerminationCoordinator } from "../core/termination.js";
 import type { PancodeKeybinding } from "../domains/config/keybindings.js";
 import { PANCODE_APP_KEYBINDING_IDS } from "../domains/config/keybindings.js";
@@ -227,12 +227,9 @@ function dispatchComposerOptionAlias(
 	keybindings: InteractiveInputRuntimeDeps["keybindings"],
 	dispatch: (id: PancodeKeybinding) => boolean,
 ): boolean {
-	if (keybindings.optionTypesText !== true || data.length !== 1 || data.charCodeAt(0) < 0x80) return false;
-	const rewritten = rewriteTerminalKeyInput(data, true);
-	if (rewritten === null) return false;
-	// CSI-u matches alt+<latin> in both legacy and Kitty protocol modes.
-	const aliased =
-		rewritten.length === 2 && rewritten.charCodeAt(0) === 0x1b ? `\x1b[${rewritten.charCodeAt(1)};3u` : rewritten;
+	if (keybindings.optionTypesText !== true) return false;
+	const aliased = optionAliasInput(data);
+	if (aliased === null) return false;
 	for (const id of COMPOSER_OPTION_ACTIONS) {
 		if (keybindings.matches(aliased, id)) return dispatch(id);
 	}

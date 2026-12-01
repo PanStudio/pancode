@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
 	detectTerminalKeyHost,
 	mapGreekKeyLetter,
+	optionAliasInput,
 	rewriteTerminalKeyInput,
 	type TerminalKeyLayerId,
 	type TerminalLeaderKey,
@@ -207,62 +208,76 @@ test("detectTerminalKeyHost classifies terminals, multiplexers and macOS signals
 	}
 });
 
-const ALIAS_CASES: ReadonlyArray<readonly [input: string, optionAliases: boolean, expected: string | null]> = [
+const GREEK_ALIAS_CASES: ReadonlyArray<readonly [input: string, expected: string | null]> = [
 	// Legacy ESC + Greek
-	["\x1bμ", false, "\x1bm"],
-	["\x1bΜ", false, "\x1bm"],
-	["\x1bς", false, "\x1bw"],
-	["\x1b;", false, "\x1bq"],
-	["\x1bχ", false, "\x1bx"],
+	["\x1bμ", "\x1bm"],
+	["\x1bΜ", "\x1bm"],
+	["\x1bς", "\x1bw"],
+	["\x1b;", "\x1bq"],
+	["\x1bχ", "\x1bx"],
 	// modifyOtherKeys CSI 27;<mod>;<cp>~
-	["\x1b[27;3;956~", false, "\x1b[27;3;109~"],
-	["\x1b[27;5;967~", false, "\x1b[27;5;120~"],
-	["\x1b[27;3;59~", false, "\x1b[27;3;113~"],
-	["\x1b[27;2;956~", false, null],
-	["\x1b[27;2;59~", false, null],
-	["\x1b[27;1;59~", false, null],
-	["\x1b[27;3;109~", false, null],
+	["\x1b[27;3;956~", "\x1b[27;3;109~"],
+	["\x1b[27;5;967~", "\x1b[27;5;120~"],
+	["\x1b[27;3;59~", "\x1b[27;3;113~"],
+	["\x1b[27;2;956~", null],
+	["\x1b[27;2;59~", null],
+	["\x1b[27;1;59~", null],
+	["\x1b[27;3;109~", null],
 	// Kitty CSI <cp>;<mod>u without base-layout key
-	["\x1b[956;3u", false, "\x1b[109;3u"],
-	["\x1b[956;4u", false, "\x1b[109;4u"],
-	["\x1b[967;5u", false, "\x1b[120;5u"],
-	["\x1b[967;6u", false, "\x1b[120;6u"],
-	["\x1b[967;5:1u", false, "\x1b[120;5:1u"],
-	["\x1b[956:924;3u", false, "\x1b[109;3u"],
-	["\x1b[59;3u", false, "\x1b[113;3u"],
-	["\x1b[956;2u", false, null],
-	["\x1b[59:58;2u", false, null],
-	["\x1b[956::109;3u", false, null],
-	["\x1b[956:924:109;3u", false, null],
-	["\x1b[956;1u", false, null],
-	["\x1b[59;1u", false, null],
-	// macOS Option chars (on and off; ß and ≈ excluded as submit/discard)
-	["\u00b5", true, "\x1bm"],
-	["\u00f8", true, "\x1bo"],
-	["\u00ac", true, "\x1bl"],
-	["\u2211", true, "\x1bw"],
-	["\u02da", true, "\x1bk"],
-	["\u0153", true, "\x1bq"],
-	["\u00a9", true, "\x1bg"],
-	["\u2020", true, "\x1bt"],
-	["\u221a", true, "\x1bv"],
-	["\u00df", true, null],
-	["\u2248", true, null],
-	["\u2202", true, null],
-	["\u00a5", true, null],
-	["\u00b5", false, null],
-	["\u221a", false, null],
-	// ASCII and bare Greek passthrough
-	["m", true, null],
-	[";", true, null],
-	["\x07", true, null],
-	["\x1bm", true, null],
-	["μ", true, null],
+	["\x1b[956;3u", "\x1b[109;3u"],
+	["\x1b[956;4u", "\x1b[109;4u"],
+	["\x1b[967;5u", "\x1b[120;5u"],
+	["\x1b[967;6u", "\x1b[120;6u"],
+	["\x1b[967;5:1u", "\x1b[120;5:1u"],
+	["\x1b[956:924;3u", "\x1b[109;3u"],
+	["\x1b[59;3u", "\x1b[113;3u"],
+	["\x1b[956;2u", null],
+	["\x1b[59:58;2u", null],
+	["\x1b[956::109;3u", null],
+	["\x1b[956:924:109;3u", null],
+	["\x1b[956;1u", null],
+	["\x1b[59;1u", null],
+	// ASCII, bare Greek and Option chars pass through untouched
+	["\u00b5", null],
+	["\u221a", null],
+	["m", null],
+	[";", null],
+	["\x07", null],
+	["\x1bm", null],
+	["μ", null],
 ];
 
-test("rewriteTerminalKeyInput rewrites Greek sequences and optional macOS Option chars", () => {
-	for (const [input, optionAliases, expected] of ALIAS_CASES) {
-		strictEqual(rewriteTerminalKeyInput(input, optionAliases), expected, `${JSON.stringify(input)} (${optionAliases})`);
+const OPTION_ALIAS_CASES: ReadonlyArray<readonly [input: string, expected: string | null]> = [
+	// macOS Option chars (ß and ≈ excluded as submit/discard)
+	["\u00b5", "\x1b[109;3u"],
+	["\u00f8", "\x1b[111;3u"],
+	["\u00ac", "\x1b[108;3u"],
+	["\u2211", "\x1b[119;3u"],
+	["\u02da", "\x1b[107;3u"],
+	["\u0153", "\x1b[113;3u"],
+	["\u00a9", "\x1b[103;3u"],
+	["\u2020", "\x1b[116;3u"],
+	["\u221a", "\x1b[118;3u"],
+	["\u00df", null],
+	["\u2248", null],
+	["\u2202", null],
+	["\u00a5", null],
+	["m", null],
+	[";", null],
+	["\x07", null],
+	["\x1bm", null],
+	["μ", null],
+];
+
+test("rewriteTerminalKeyInput rewrites Greek sequences and passes ASCII/bare input through", () => {
+	for (const [input, expected] of GREEK_ALIAS_CASES) {
+		strictEqual(rewriteTerminalKeyInput(input), expected, JSON.stringify(input));
+	}
+});
+
+test("optionAliasInput rewrites macOS Option chars to CSI-u Alt form", () => {
+	for (const [input, expected] of OPTION_ALIAS_CASES) {
+		strictEqual(optionAliasInput(input), expected, JSON.stringify(input));
 	}
 });
 
