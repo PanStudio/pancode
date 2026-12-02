@@ -34,7 +34,6 @@ const HOT_RELOAD_FIELDS = new Set<string>([
 	"interface.smoothStreaming",
 	// The update monitor reads it before each background install (#436).
 	"interface.autoUpdate",
-	"interface.panes.notifications",
 	"integrations.git.commitAttribution",
 	"integrations.git.commitAuthor",
 	// The bridge reads these on every explicit open; no mux re-detection is

@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import type { OutputStyle } from "../../../core/defaults.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { renderHerdrThemeBlock } from "../yazi/theme.js";
-import { hostedInWorkspace, pancodeHostSessionOf } from "./exit-marker.js";
+import { pancodeHostSessionOf } from "./exit-marker.js";
 import { type MuxHostPlatform, muxHostPlatform, type PaneShellSettings } from "./platform.js";
 
 export interface WorkspaceConfigInput {
@@ -121,16 +121,16 @@ pane_gaps = ${chrome.gaps}
 show_agent_labels_on_pane_borders = ${chrome.labels}
 pane_scrollbars = ${chrome.scrollbars}
 
+[ui.toast]
+delivery = "off"
+
 [ui.sound]
 enabled = false
 
 [theme]
 name = "terminal"
 
-${renderHerdrThemeBlock()
-	.split("\n")
-	.filter((line) => !line.startsWith("#"))
-	.join("\n")}`;
+${renderHerdrThemeBlock()}`;
 }
 
 function launchInputsPath(configPath: string): string {
@@ -185,7 +185,7 @@ export async function reloadHostChrome(
 	platform: MuxHostPlatform = muxHostPlatform(),
 ): Promise<boolean> {
 	const session = pancodeHostSessionOf(env.HERDR_SOCKET_PATH);
-	if (session === null || !hostedInWorkspace(env)) return false;
+	if (session === null) return false;
 	const layout = platform.hostLayout({ session, env });
 	// The layout must name the socket this pane is on, or the config it points
 	// at belongs to some other host.

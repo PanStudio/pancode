@@ -1258,22 +1258,22 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 	{
 		module: "src/interactive/mux-bridge.ts",
 		reason:
-			"the panes composition root (src/entry/with-panes.ts) supplies the dispatch-to-pane bridge factory; it loads only behind the --with-panes dynamic import.",
+			"the panes composition root (src/entry/with-panes.ts) supplies the dispatch-to-pane bridge factory; it loads only behind the panes dynamic import.",
 	},
 	{
 		module: "src/interactive/yazi-bridge.ts",
 		reason:
-			"the panes composition root (src/entry/with-panes.ts) supplies the file-pane bridge factory; it loads only behind the --with-panes dynamic import.",
+			"the panes composition root (src/entry/with-panes.ts) supplies the file-pane bridge factory; it loads only behind the panes dynamic import.",
 	},
 	{
 		module: "src/interactive/watch-pane.ts",
 		reason:
-			"the panes composition root (src/entry/with-panes.ts) supplies the workers-view watch-pane factory; it loads only behind the --with-panes dynamic import.",
+			"the panes composition root (src/entry/with-panes.ts) supplies the workers-view watch-pane factory; it loads only behind the panes dynamic import.",
 	},
 	{
 		module: "src/interactive/board-dock.ts",
 		reason:
-			"the panes composition root (src/entry/with-panes.ts) supplies the board-dock factory; it loads only behind the --with-panes dynamic import.",
+			"the panes composition root (src/entry/with-panes.ts) supplies the board-dock factory; it loads only behind the panes dynamic import.",
 	},
 	{
 		module: "src/interactive/tool-prose-registration.ts",

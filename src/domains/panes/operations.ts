@@ -84,7 +84,6 @@ export interface PanesInventoryEntry {
 
 /** Effective pane settings, as `/panes` prints them. */
 export interface PanesEffectiveSettings {
-	notifications: string;
 	/** Boot composition: off, workers, or cockpit. */
 	layout: string;
 	journal: boolean;
@@ -128,12 +127,9 @@ export interface PanesYaziStatus {
 
 /** What `/panes` with no subcommand answers. */
 export interface PanesStatus {
-	mode: "embedded" | "guest" | "none";
 	available: boolean;
 	/** Why the mux resolved the way it did, straight from detection. */
 	reason: string;
-	socketPath: string | null;
-	server: { version: string; protocol: number } | null;
 	settings: PanesEffectiveSettings;
 	yazi: PanesYaziStatus;
 	/** Managed docks with live geometry; empty below the layout tier. */

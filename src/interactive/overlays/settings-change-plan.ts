@@ -113,9 +113,6 @@ function applySettingChange(settings: PancodeSettings, id: string, value: string
 		case "fleet.staggerSharedPrefix":
 			if (value === "true" || value === "false") settings.fleet.staggerSharedPrefix = value === "true";
 			return;
-		case "interface.panes.notifications":
-			if (value === "failures" || value === "all" || value === "off") settings.interface.panes.notifications = value;
-			return;
 		case "interface.panes.layout":
 			if (value === "off" || value === "workers" || value === "board" || value === "cockpit")
 				settings.interface.panes.layout = value;

@@ -63,6 +63,8 @@ export interface ProgramInstallOptions {
 	onProgress?: (message: string) => void;
 }
 
+export type ProgramInstallFailureKind = "offline" | "checksum" | "disk" | "unsupported" | "other";
+
 export interface ProgramInstallResult {
 	ok: boolean;
 	id: string;
@@ -77,7 +79,33 @@ export interface ProgramInstallResult {
 	skipped: boolean;
 	/** Superseded versions of the same tool this install deleted. */
 	pruned: string[];
+	/** Path-free failure category for callers that do not display raw program details. */
+	failureKind?: ProgramInstallFailureKind;
 	message: string;
+}
+
+/** Path-free wording for a failed pane-host installation, paired with the command that shows full detail. */
+export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind | undefined): string {
+	switch (kind) {
+		case "offline":
+			return "download failed (offline, unreachable, or timed out)";
+		case "checksum":
+			return "download verification failed (checksum mismatch)";
+		case "disk":
+			return "disk is full or the install directory is not writable";
+		case "unsupported":
+			return "no pane host build is available for this platform";
+		default:
+			return "pane host setup failed";
+	}
+}
+
+function classifyDiskError(error: unknown): ProgramInstallFailureKind {
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	if (code && ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "ENOTDIR"].includes(code)) {
+		return "disk";
+	}
+	return "other";
 }
 
 /** How long one asset download may take. */
@@ -106,17 +134,34 @@ export async function installPinnedProgram(
 	entry: PinnedProgram,
 	options: ProgramInstallOptions = {},
 ): Promise<ProgramInstallResult> {
-	const root = options.root ?? ensureProgramsRoot();
+	let root: string;
+	try {
+		root = options.root ?? ensureProgramsRoot();
+	} catch (error) {
+		return failure(
+			entry.id,
+			entry.version,
+			"",
+			`could not prepare install directory: ${messageOf(error)}`,
+			classifyDiskError(error),
+		);
+	}
 	const dir = join(root, entry.id, entry.version);
 	const platform = options.platform ?? currentProgramPlatform();
 	const progress = options.onProgress ?? (() => undefined);
 
 	if (platform === null) {
-		return failure(entry.id, entry.version, dir, `no pinned asset for ${process.platform}-${process.arch}`);
+		return failure(
+			entry.id,
+			entry.version,
+			dir,
+			`no pinned asset for ${process.platform}-${process.arch}`,
+			"unsupported",
+		);
 	}
 	const download = entry.downloads[platform];
 	if (download === undefined) {
-		return failure(entry.id, entry.version, dir, `no pinned asset for ${platform}`);
+		return failure(entry.id, entry.version, dir, `no pinned asset for ${platform}`, "unsupported");
 	}
 
 	const installedBinaries = Object.keys(download.binaryMembers).map((name) => join(dir, executableName(name, platform)));
@@ -143,7 +188,7 @@ export async function installPinnedProgram(
 	const asset = await fetchVerified(sources(download.url), download.sha256, fetcher, progress);
 	if (!asset.ok) {
 		const message = asset.mismatch ? asset.message : `download failed: ${asset.message}`;
-		return failure(entry.id, entry.version, dir, message);
+		return failure(entry.id, entry.version, dir, message, asset.mismatch ? "checksum" : "offline");
 	}
 	const assetBytes = asset.bytes;
 	progress(`checksum verified (${download.sha256})`);
@@ -153,7 +198,7 @@ export async function installPinnedProgram(
 		const fetched = await fetchVerified(sources(doc.url), doc.sha256, fetcher, progress);
 		if (!fetched.ok) {
 			const message = fetched.mismatch ? fetched.message : `download failed for ${doc.name}: ${fetched.message}`;
-			return failure(entry.id, entry.version, dir, message);
+			return failure(entry.id, entry.version, dir, message, fetched.mismatch ? "checksum" : "offline");
 		}
 		documentBytes.set(doc.name, fetched.bytes);
 	}
@@ -252,7 +297,8 @@ export async function installPinnedProgram(
 			retiredOld = false;
 		}
 	} catch (error) {
-		await rm(staging, { recursive: true, force: true });
+		// A read-only or inaccessible root can also refuse cleanup. Report the original install failure.
+		await rm(staging, { recursive: true, force: true }).catch(() => undefined);
 		// The new version never landed, so put the copy the operator had back.
 		if (retiredOld && !(await pathExists(dir))) {
 			try {
@@ -264,7 +310,7 @@ export async function installPinnedProgram(
 		}
 		// A rename losing to a concurrent installer is not a failure: the version
 		// directory the caller asked for exists and holds the same pinned bytes.
-		if (!options.force && (await pathExists(dir))) {
+		if (!options.force && (await Promise.all(installedBinaries.map(pathExists))).every(Boolean)) {
 			const swept = prune(root, entry);
 			return {
 				ok: true,
@@ -278,7 +324,7 @@ export async function installPinnedProgram(
 				message: `${entry.id} ${entry.version} was installed concurrently at ${dir}${swept.note}`,
 			};
 		}
-		return failure(entry.id, entry.version, dir, `install failed: ${messageOf(error)}`);
+		return failure(entry.id, entry.version, dir, `install failed: ${messageOf(error)}`, classifyDiskError(error));
 	}
 
 	const swept = prune(root, entry);
@@ -404,8 +450,14 @@ function executableName(name: string, platform: ProgramPlatform): string {
 	return platform.startsWith("win32") ? `${name}.exe` : name;
 }
 
-function failure(id: string, version: string, dir: string, message: string): ProgramInstallResult {
-	return { ok: false, id, version, dir, binaries: [], documents: [], skipped: false, pruned: [], message };
+function failure(
+	id: string,
+	version: string,
+	dir: string,
+	message: string,
+	failureKind: ProgramInstallFailureKind = "other",
+): ProgramInstallResult {
+	return { ok: false, id, version, dir, binaries: [], documents: [], skipped: false, pruned: [], failureKind, message };
 }
 
 function messageOf(error: unknown): string {

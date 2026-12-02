@@ -43,7 +43,6 @@ import {
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
 import { logsViewerCommand } from "../domains/panes/viewer-command.js";
-import { isPancodeHostSocket } from "../domains/panes/workspace/platform.js";
 import { resolveBinary } from "../tools/executables.js";
 import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
 import { createPanesPeerOperations } from "./panes-runtime/peers.js";
@@ -64,15 +63,10 @@ export interface PanesRuntimeDeps {
 	newestFeedRunId?: () => string | null;
 }
 
-/**
- * Why there is no pane layer, in the operator's terms. Detection already
- * knows (no `HERDR_ENV`, no socket, a refused rung); repeating that reason
- * beside the refusal is what turns "unavailable" into a next step, and the
- * `--with-panes` hint covers the session that never asked for panes.
- */
+/** Why there is no pane layer, in the operator's terms. */
 function unavailableReason(mux: MuxContract): string {
 	const reason = mux.detection().reason;
-	return `the pane layer is not available in this session: ${reason}. Start PanCode inside a herdr session with \`pancode --with-panes\` to get panes`;
+	return `terminal panes are not available in this session: ${reason}. Start \`pancode\` in a terminal to open its pane host`;
 }
 
 /** Fuzzy operator addressing shared by `close` and `zoom`: id, label, purpose; newest first. */
@@ -95,31 +89,6 @@ function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesIn
 		label: record.label,
 		adopted: record.adopted === true,
 	}));
-}
-
-/**
- * The sentence `/quit` prints about the panes it did not close, or null when
- * there are none.
- *
- * Policy (#272): docks close with the session and utility panes stay. A dock
- * is a PanCode surface (the files pane, the workers watch pane), so it goes the
- * way a native application's windows go. A pane opened with `/panes open
- * shell|logs|<argv>` is a terminal the operator may be typing in, and killing
- * it on quit is the one thing a pane host must never do behind the operator's
- * back. The next session does not adopt it either, so without this line the
- * pane simply sat there with nothing naming it. Computed before the mux
- * domain stops, because shutdown forgets its registry.
- *
- * PanCode's own private host is the exception: nobody can reach it after quit, so
- * the launcher closes the whole workspace and there is nothing to name.
- */
-export function describePanesLeftBehind(mux: Pick<MuxContract, "list" | "docks" | "detection">): string | null {
-	if (isPancodeHostSocket(mux.detection().socketPath ?? undefined)) return null;
-	const dockIds = new Set(mux.docks().map((dock) => dock.paneId));
-	const left = mux.list().filter((record) => !dockIds.has(record.ref.paneId));
-	if (left.length === 0) return null;
-	const named = left.map((record) => `${record.label} (${record.ref.paneId})`).join(", ");
-	return `PanCode left ${left.length} ${left.length === 1 ? "pane" : "panes"} open in herdr: ${named}. Utility panes stay when a session ends; the docks closed with it. Next time run \`/panes close all\` before \`/quit\` to take them with you, or close ${left.length === 1 ? "it" : "them"} now with \`herdr pane close <paneId>\`.`;
 }
 
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
@@ -333,13 +302,9 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			const settings = deps.getSettings();
 			const panes = settings.interface.panes;
 			return {
-				mode: deps.mux.mode,
 				available: deps.mux.available(),
 				reason: detection.reason,
-				socketPath: detection.socketPath,
-				server: detection.server,
 				settings: {
-					notifications: panes.notifications,
 					layout: panes.layout,
 					journal: settings.fleet.history.journal,
 					yazi: { ...panes.files },
@@ -448,7 +413,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			if (!match) return { status: "not-found", target: target.trim().length === 0 ? "watch" : target };
 			const changed = await deps.mux.zoomPane(match.ref.paneId, "toggle");
 			if (!changed) {
-				return { status: "unavailable", reason: "the pane host does not support zoom (protocol below pane.zoom)" };
+				return { status: "unavailable", reason: "could not change zoom on that pane" };
 			}
 			return { status: "zoomed", paneId: match.ref.paneId, label: match.label };
 		},

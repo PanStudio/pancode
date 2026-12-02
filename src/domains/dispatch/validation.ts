@@ -767,8 +767,6 @@ function isValidProtectedArtifactRemap(value: unknown): value is ProtectedArtifa
 
 const VALID_GATE_ROLES = new Set(["builder", "reviewer", "candidate", "judge", "member", "synthesis"]);
 const VALID_GATE_VERDICTS = new Set(["pass", "fail", "revise"]);
-const VALID_WORKTREE_BACKENDS = new Set(["herdr", "native"]);
-const VALID_WORKTREE_FALLBACKS = new Set(["mux-unavailable", "mux-operation-failed"]);
 const VALID_PLAN_TOPOLOGIES: ReadonlySet<string> = new Set(DISPATCH_PLAN_TOPOLOGIES);
 const VALID_PLAN_APPROVALS = new Set(["operator", "yolo", "read-only"]);
 
@@ -790,17 +788,8 @@ function isValidGate(value: unknown): value is RunGateProvenance {
 	}
 	if (value.worktree !== undefined) {
 		if (!isRecord(value.worktree)) return false;
-		if (typeof value.worktree.backend !== "string" || !VALID_WORKTREE_BACKENDS.has(value.worktree.backend)) return false;
 		if (typeof value.worktree.path !== "string" || !path.isAbsolute(value.worktree.path)) return false;
 		if (typeof value.worktree.branch !== "string" || value.worktree.branch.length === 0) return false;
-		if (value.worktree.workspaceId !== undefined && typeof value.worktree.workspaceId !== "string") return false;
-		if (
-			value.worktree.fallback !== undefined &&
-			(typeof value.worktree.fallback !== "string" || !VALID_WORKTREE_FALLBACKS.has(value.worktree.fallback))
-		) {
-			return false;
-		}
-		if (value.worktree.backend === "herdr" && typeof value.worktree.workspaceId !== "string") return false;
 	}
 	if (value.packet !== undefined) {
 		if (!isRecord(value.packet)) return false;

@@ -20,7 +20,6 @@ import {
 	turnDelegatesTool,
 	workerTurnConstraints,
 } from "../../src/core/turn-constraints.js";
-import { resolvePanesEnablement } from "../../src/entry/panes-activation.js";
 import { type HeadlessScratch, headlessScratch, runCli } from "../harness/headless-run.js";
 import {
 	closeServer,
@@ -51,8 +50,6 @@ describe("global startup flags before a subcommand", () => {
 		[["--api-key", "k-123", "doctor"], "--api-key", "doctor"],
 		[["-nc", "fleet", "status"], "-nc", "fleet"],
 		[["--skill", "skill-dir", "archive", "inspect", "x.json"], "--skill", "archive"],
-		[["--with-panes", "run", "hello"], "--with-panes", "run"],
-		[["--with-panes", "acp"], "--with-panes", "acp"],
 	] as const) {
 		it(`refuses ${args.join(" ")} and names ${flag} and ${command}`, () => {
 			const result = cli(args);
@@ -105,13 +102,6 @@ describe("global startup flags before a subcommand", () => {
 		const parsed = parseRunCliArgs(["--bogus", "hello"]);
 		const message = parsed.diagnostics.map((entry) => entry.message).join(" ");
 		equal(message, "unknown option: --bogus");
-	});
-
-	it("never tells run to take a panes flag before the subcommand", () => {
-		const parsed = parseRunCliArgs(["--with-panes", "hello"]);
-		const message = parsed.diagnostics.map((entry) => entry.message).join(" ");
-		match(message, /--with-panes applies only to the interactive session/u);
-		doesNotMatch(message, /--with-panes run/u);
 	});
 
 	it("reads -v and --version as the version only before the subcommand", () => {
@@ -321,16 +311,6 @@ describe("run --max-context-tokens", () => {
 		deepStrictEqual(parseRunCliArgs(["--max-context-tokens=0", "task"]).diagnostics, [
 			{ type: "error", message: "--max-context-tokens must be a positive integer" },
 		]);
-	});
-});
-
-describe("--with-panes", () => {
-	it("activates guest detection; without it, panes follow whether PanCode runs in a pane host", () => {
-		equal(resolvePanesEnablement("with", {}), "auto");
-		// Hosting is the launcher's job, so a boot reaching here is a guest inside
-		// a pane host and a plain session outside one.
-		equal(resolvePanesEnablement(undefined, { HERDR_ENV: "1" }), "auto");
-		equal(resolvePanesEnablement(undefined, {}), "off");
 	});
 });
 

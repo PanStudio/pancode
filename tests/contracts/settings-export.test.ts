@@ -386,7 +386,6 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 			"context.memory.enabled": false,
 			"context.memory.surfaces.delivery": "off",
 			"context.memory.surfaces.lessons": "off",
-			"interface.panes.notifications": "off",
 		}),
 		everyday: DEFAULT_SETTINGS,
 		fleet: fromDefaults({
@@ -395,7 +394,6 @@ test("bundled minimal, everyday and fleet presets validate, match their contract
 			"fleet.worktrees.root": "auto",
 			"interface.desktopNotifications": true,
 			"interface.guiTurnCapacity": 8,
-			"interface.panes.notifications": "all",
 			"interface.panes.layout": "workers",
 		}),
 	} satisfies Record<(typeof BUNDLED_SETTINGS_PRESETS)[number], PancodeSettings>;

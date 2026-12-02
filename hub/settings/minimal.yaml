@@ -146,7 +146,6 @@ settings:
     autoUpdate: true
     guiTurnCapacity: 4
     panes:
-      notifications: 'off'
       layout: 'off'
       inEditorTerminal: false
       workers:

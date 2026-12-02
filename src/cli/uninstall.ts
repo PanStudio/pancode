@@ -801,7 +801,7 @@ function planUninstall(args: ParsedUninstallArgs, dirs: PancodeDirs, installatio
 			label: "Pane host",
 			path: socket,
 			status: "remove",
-			detail: "PanCode's private herdr host; stopped first",
+			detail: "PanCode's private pane host; stopped first",
 		});
 	if (npmPrefix !== null)
 		items.push({
