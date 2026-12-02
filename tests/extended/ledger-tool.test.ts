@@ -521,6 +521,7 @@ describe("ledger tool", () => {
 					node: "local",
 					route: { connection: "copilot", model: "claude-haiku-5.5" },
 					capabilities: { ...NATIVE_WORKER_CAPABILITIES },
+					worktree: true,
 				}),
 			);
 			ok(
