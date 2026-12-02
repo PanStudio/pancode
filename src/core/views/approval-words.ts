@@ -59,6 +59,13 @@ interface DispatchPlanHeadlineFacts {
 	/** `label` is the council label or role the plan gives a worker, when it has one. */
 	members: ReadonlyArray<{ label: string | null; agent: string }>;
 	sharedTask: string | null;
+	winnerConfirmation?: {
+		branch: string;
+		candidate: number;
+		destination: string | null;
+		mergeMode: string | null;
+		subject: string | null;
+	};
 }
 
 /**
@@ -67,6 +74,13 @@ interface DispatchPlanHeadlineFacts {
  * pins this sentence beside the answer keys and a council card must say what the council would be asked.
  */
 export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
+	if (plan.winnerConfirmation !== undefined) {
+		const c = plan.winnerConfirmation;
+		const dest = c.destination ?? "current branch";
+		const how = c.mergeMode ?? "merge";
+		const subject = c.subject ? `: ${c.subject}` : "";
+		return `Land ${c.branch} onto ${dest} (${how})${subject}`;
+	}
 	const count = plan.members.length;
 	const workers = `${count} ${count === 1 ? "worker" : "workers"}`;
 	const labels = plan.members.map((member) => member.label ?? member.agent).join(", ");

@@ -38,6 +38,15 @@ export interface PlanMember {
 	route: string | null;
 }
 
+export interface WinnerConfirmationSummary {
+	group: string;
+	candidate: number;
+	branch: string;
+	destination: string | null;
+	mergeMode: string | null;
+	subject: string | null;
+}
+
 export interface PlanSummary {
 	topology: string;
 	members: PlanMember[];
@@ -47,6 +56,8 @@ export interface PlanSummary {
 	cost: string | null;
 	/** The deadline line, in words; null when the plan has none. */
 	deadline: string | null;
+	/** Present when this plan is a `dispatch apply_winner` confirmation rather than starting workers. */
+	winnerConfirmation?: WinnerConfirmationSummary;
 }
 
 const HEAD = /^dispatch plan: topology=(\S+) tasks=(\d+)/u;
@@ -59,6 +70,8 @@ const WRITES = /^\s+writes: (.+)$/u;
 const ROUTE = /^\s+route: (.+)$/u;
 const COST = /^advisory session cost baseline: (.+)$/u;
 const DEADLINE = /^deadline: (.+)$/u;
+const WINNER_CONFIRM =
+	/^winner confirmation: group=(\S+) candidate=(\d+) branch=(\S+)(?: cwd=\S+)?(?: destination=(\S+) mode=(\S+) subject=("(?:[^"\\]|\\.)*"))?/u;
 
 function preview(quoted: string): string | null {
 	try {
@@ -76,6 +89,7 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 	let topology: string | null = null;
 	let cost: string | null = null;
 	let deadline: string | null = null;
+	let winnerConfirmation: WinnerConfirmationSummary | null = null;
 	const members: PlanMember[] = [];
 	for (const line of lines) {
 		const head = HEAD.exec(line);
@@ -146,9 +160,25 @@ export function readDispatchPlan(text: string): PlanSummary | null {
 				: ms !== undefined
 					? `${formatLimit(Number(ms))} for the whole plan`
 					: value;
+			continue;
+		}
+		const confirmLine = WINNER_CONFIRM.exec(line);
+		if (confirmLine) {
+			winnerConfirmation = {
+				group: confirmLine[1] ?? "",
+				candidate: Number(confirmLine[2] ?? "0"),
+				branch: confirmLine[3] ?? "",
+				destination: confirmLine[4] ?? null,
+				mergeMode: confirmLine[5] ?? null,
+				subject: confirmLine[6] !== undefined ? preview(confirmLine[6]) : null,
+			};
 		}
 	}
-	if (topology === null || members.length === 0 || members.some((member) => member.agent.length === 0)) return null;
+	if (topology === null) return null;
+	if (winnerConfirmation !== null && members.length === 0) {
+		return { topology, members: [], sharedTask: null, cost: null, deadline, winnerConfirmation };
+	}
+	if (members.length === 0 || members.some((member) => member.agent.length === 0)) return null;
 	const first = members[0]?.task ?? null;
 	const sharedTask = first !== null && members.every((member) => member.task === first) ? first : null;
 	// An unpriced route is exempt from the session cost limit, so a plan of only unpriced routes has nothing to count.

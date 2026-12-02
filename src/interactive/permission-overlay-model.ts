@@ -294,6 +294,27 @@ export function permissionChoices(
 	}
 	if (view.artifact !== undefined) {
 		const plan = view.artifact.kind === "dispatch-plan" ? readDispatchPlan(view.artifact.text) : null;
+		if (plan?.winnerConfirmation !== undefined) {
+			const c = plan.winnerConfirmation;
+			const dest = c.destination ?? "the current branch";
+			const how = c.mergeMode ?? "merge";
+			return [
+				{
+					key: "Enter",
+					verb: "allow",
+					consequence: hasDraft
+						? `lands ${c.branch} onto ${dest} (${how}) after you clear the draft`
+						: `lands ${c.branch} onto ${dest} (${how})`,
+				},
+				{ key: "Esc", verb: "deny", consequence: `keeps ${c.branch} unmerged` },
+				{
+					key: permissionKeyLabel(PERMISSION_STOP_KEY),
+					verb: "deny and stop",
+					consequence: "denies this land and ends the turn",
+					tone: "error",
+				},
+			];
+		}
 		const count = plan?.members.length ?? 0;
 		const firstAgent = plan?.members[0]?.agent;
 		const workers =
