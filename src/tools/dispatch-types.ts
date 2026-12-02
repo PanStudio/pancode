@@ -64,6 +64,18 @@ export interface DispatchCompeteSettings {
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
 
+export interface DispatchEnvelopeSettings {
+	deadlineMs?: number;
+	tokens?: number;
+	runs?: number;
+}
+
+export interface DispatchEnvelopeSummary {
+	limits: { deadlineMs?: number; deadlineAt?: number; tokens?: number; runs?: number };
+	spend: { elapsedMs?: number; tokens?: number; runs?: number; seatCreditsNanoAiu?: number };
+	endedBy?: "deadline" | "tokens" | "runs";
+}
+
 /** Immutable execution authority captured before an ordinary call can be parked. */
 export interface DispatchRunExecutionSnapshot {
 	readonly kind: "dispatch";
@@ -75,6 +87,7 @@ export interface DispatchRunExecutionSnapshot {
 	readonly notices?: ReadonlyArray<string>;
 	readonly mode: DispatchMode;
 	readonly writers: 1 | undefined;
+	readonly envelope?: DispatchEnvelopeSettings;
 	readonly review: DispatchReviewSettings | undefined;
 	readonly compete: DispatchCompeteSettings | undefined;
 	readonly council: DispatchCouncilSettings | undefined;

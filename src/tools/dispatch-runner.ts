@@ -53,7 +53,10 @@ import { dependencyPlanAuthorityGranted, runDependencyPlan } from "./dispatch-sc
 import type {
 	DispatchAddToCollectiveExecutionSnapshot,
 	DispatchApplyWinnerExecutionSnapshot,
+	DispatchEnvelopeSettings,
+	DispatchEnvelopeSummary,
 	DispatchLandExecutionSnapshot,
+	DispatchResultForm,
 	DispatchToolDeps,
 } from "./dispatch-types.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -775,73 +778,129 @@ export async function runDispatchTool(
 			}
 		}
 
-		try {
-			let runs: CompletedRun[];
-			// Only the concurrent fan-out has peers, so only it has a board.
-			let board: string | null = null;
-			if (mode === "pipeline" && requests.length > 1) {
-				runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
-					explicitPreserve: args.apply === "preserve",
-				});
-			} else if (mode === "sequential" || mode === "pipeline" || requests.length === 1) {
-				// A single-task pipeline has nothing to thread, so it degrades to
-				// plain sequential and no pipeline-input message is sent.
-				runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
-			} else {
-				const batch =
-					snapshot.writers === 1
-						? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId)
-						: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId);
-				runs = batch.runs;
-				board = batch.board;
-			}
-			runs = await withNotRetried(deps, runs);
-			const output = [
-				externalFailures,
-				formatDispatchOutput(
-					mode,
-					runs,
-					maxOutputBytes,
-					board,
-					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
-					approvedExternal,
-				),
-			]
-				.filter(Boolean)
-				.join("\n\n");
-			const details = {
-				...dispatchDetails(deps, mode, runs, board),
-				...(rejectedExternal.length > 0 ? { rejectedTasks: rejectedExternal } : {}),
-			};
-			const failed = runs.filter((run) => run.receipt.exitCode !== 0);
-			if (failed.length > 0 || rejectedExternal.length > 0) return { kind: "error", message: output, details };
-			return { kind: "ok", output, details };
-		} catch (err) {
-			if (err instanceof DispatchBackgroundedError) {
-				return await backgroundedDispatchResult(deps, err, mode, options?.sessionId ?? null);
-			}
-			if (err instanceof PipelineHaltError) {
-				const haltMessage = `dispatch: ${err.message}`;
-				const haltRuns = await withNotRetried(deps, err.runs);
-				const output = formatDispatchOutput(
-					mode,
-					haltRuns,
-					maxOutputBytes,
-					null,
-					resultForm,
-					deps.dispatch.agentTraits?.bind(deps.dispatch),
-					approvedExternal,
-				);
-				return {
-					kind: "error",
-					message: `${haltMessage}\n\n${output}`,
-					details: dispatchDetails(deps, "pipeline", haltRuns),
-				};
-			}
-			return { kind: "error", message: dispatchErrorMessage(err) };
-		}
+		return await runStandardDispatch({
+			deps,
+			args,
+			mode,
+			requests,
+			writers: snapshot.writers,
+			envelope: snapshot.envelope,
+			timeoutMs,
+			maxOutputBytes,
+			resultForm,
+			background,
+			sessionId,
+			externalFailures,
+			rejectedExternal,
+			approvedExternal,
+			options,
+		});
 	} finally {
 		releaseBackground();
+	}
+}
+
+async function runStandardDispatch(input: {
+	deps: RegisteredDispatchToolDeps;
+	args: Record<string, unknown>;
+	mode: string;
+	requests: ReadonlyArray<DispatchRequest>;
+	writers: 1 | undefined;
+	envelope: DispatchEnvelopeSettings | undefined;
+	timeoutMs: number | undefined;
+	maxOutputBytes: number;
+	resultForm: DispatchResultForm;
+	background: ReturnType<typeof createBackgroundSwitch>;
+	sessionId: string | null | undefined;
+	externalFailures: string;
+	rejectedExternal: ReadonlyArray<{ position: number; reason: string; message: string }>;
+	approvedExternal: ReadonlyArray<ApprovedExternalReadRoot>;
+	options: ToolInvokeOptions | undefined;
+}): Promise<ToolResult> {
+	const {
+		deps,
+		args,
+		mode,
+		requests,
+		writers,
+		envelope,
+		timeoutMs,
+		maxOutputBytes,
+		resultForm,
+		background,
+		sessionId,
+		externalFailures,
+		rejectedExternal,
+		approvedExternal,
+		options,
+	} = input;
+	try {
+		let runs: CompletedRun[];
+		// Only the concurrent fan-out has peers, so only it has a board.
+		let board: string | null = null;
+		let envelopeSummary: DispatchEnvelopeSummary | undefined;
+		if (mode === "pipeline" && requests.length > 1) {
+			runs = await runPipeline(deps, requests, timeoutMs, options?.signal, sessionId, {
+				explicitPreserve: args.apply === "preserve",
+			});
+		} else if (mode === "sequential" || mode === "pipeline" || (requests.length === 1 && envelope === undefined)) {
+			// A single-task pipeline has nothing to thread, so it degrades to
+			// plain sequential and no pipeline-input message is sent.
+			runs = await runSequential(deps, requests, mode, timeoutMs, options?.signal, background, sessionId);
+		} else {
+			const batch =
+				writers === 1
+					? await runWriterLimitedBatch(deps, requests, timeoutMs, options?.signal, sessionId, envelope)
+					: await runBatch(deps, requests, timeoutMs, options?.signal, background, sessionId, envelope);
+			runs = batch.runs;
+			board = batch.board;
+			envelopeSummary = batch.envelope;
+		}
+		runs = await withNotRetried(deps, runs);
+		const output = [
+			externalFailures,
+			formatDispatchOutput(
+				mode,
+				runs,
+				maxOutputBytes,
+				board,
+				resultForm,
+				deps.dispatch.agentTraits?.bind(deps.dispatch),
+				approvedExternal,
+				envelopeSummary,
+			),
+		]
+			.filter(Boolean)
+			.join("\n\n");
+		const details = {
+			...dispatchDetails(deps, mode, runs, board, envelopeSummary),
+			...(rejectedExternal.length > 0 ? { rejectedTasks: rejectedExternal } : {}),
+		};
+		const failed = runs.filter((run) => run.receipt.exitCode !== 0);
+		if (failed.length > 0 || rejectedExternal.length > 0) return { kind: "error", message: output, details };
+		return { kind: "ok", output, details };
+	} catch (err) {
+		if (err instanceof DispatchBackgroundedError) {
+			return await backgroundedDispatchResult(deps, err, mode, options?.sessionId ?? null);
+		}
+		if (err instanceof PipelineHaltError) {
+			const haltMessage = `dispatch: ${err.message}`;
+			const haltRuns = await withNotRetried(deps, err.runs);
+			const output = formatDispatchOutput(
+				mode,
+				haltRuns,
+				maxOutputBytes,
+				null,
+				resultForm,
+				deps.dispatch.agentTraits?.bind(deps.dispatch),
+				approvedExternal,
+			);
+			return {
+				kind: "error",
+				message: `${haltMessage}\n\n${output}`,
+				details: dispatchDetails(deps, "pipeline", haltRuns),
+			};
+		}
+		return { kind: "error", message: dispatchErrorMessage(err) };
 	}
 }

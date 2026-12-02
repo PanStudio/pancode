@@ -21,7 +21,7 @@ import { APPROVAL_NOTE_PREFIX, isOperatorApprovalSource, OPERATOR_APPROVAL_NOTE_
 import { mentionedMcpTools } from "./dispatch-normalize.js";
 import type { DispatchEventSummary } from "./dispatch-run-events.js";
 import { scoutTransitionDetail } from "./dispatch-scout.js";
-import type { DispatchResultForm, DispatchToolDeps } from "./dispatch-types.js";
+import type { DispatchEnvelopeSummary, DispatchResultForm, DispatchToolDeps } from "./dispatch-types.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "./registry/verdicts.js";
 import type { ToolResultDetails } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
@@ -450,6 +450,24 @@ export function dispatchApprovalLines(
 	return lines;
 }
 
+function envelopeSummaryLine(envelope: DispatchEnvelopeSummary): string {
+	const parts: string[] = [];
+	if (envelope.limits.tokens !== undefined) {
+		const credits =
+			envelope.spend.seatCreditsNanoAiu !== undefined
+				? ` (seat_credits=${envelope.spend.seatCreditsNanoAiu} nano-aiu)`
+				: "";
+		parts.push(`tokens=${envelope.spend.tokens ?? 0}/${envelope.limits.tokens}${credits}`);
+	} else if (envelope.spend.seatCreditsNanoAiu !== undefined) {
+		parts.push(`seat_credits=${envelope.spend.seatCreditsNanoAiu} nano-aiu`);
+	}
+	if (envelope.limits.runs !== undefined) parts.push(`runs=${envelope.spend.runs ?? 0}/${envelope.limits.runs}`);
+	if (envelope.limits.deadlineMs !== undefined)
+		parts.push(`elapsed=${envelope.spend.elapsedMs ?? 0}ms/${envelope.limits.deadlineMs}ms`);
+	parts.push(`ended_by=${envelope.endedBy ?? "none"}`);
+	return `envelope ${parts.join(" ")}`;
+}
+
 /**
  * The model-facing dispatch result. `compact` (the default) keeps each run's key facts, its trust or verdict line and
  * evidence notices, and an excerpt of its answer, pointing at `monitor(mode="record")` for the rest; `full` returns
@@ -463,6 +481,7 @@ export function formatDispatchOutput(
 	form: DispatchResultForm = "compact",
 	agentTraits?: DispatchContract["agentTraits"],
 	approvedExternalReads?: ReadonlyArray<ApprovedExternalReadRoot>,
+	envelope?: DispatchEnvelopeSummary,
 ): string {
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
 	const recovered = runs.filter((run) => (run.failedAttempts?.length ?? 0) > 0);
@@ -505,6 +524,7 @@ export function formatDispatchOutput(
 		...recovered.flatMap((run) => recoveredAttemptLines(run.receipt.runId, run.failedAttempts ?? [])),
 		...runs.flatMap((run) => (run.notRetried ? [`not_retried ${run.receipt.runId}: ${run.notRetried}`] : [])),
 		`batch observed_tool_calls=${batch.observedToolCalls} cost=${batch.cost}${batch.unobservableToolRuns > 0 ? ` unobservable_tool_runs=${batch.unobservableToolRuns}` : ""}`,
+		...(envelope !== undefined ? [envelopeSummaryLine(envelope)] : []),
 		...approvalLines,
 		...hostActions,
 		...(needsSpotCheck ? [SPOT_CHECK_GUIDANCE] : []),
@@ -706,6 +726,7 @@ export function dispatchDetails(
 	mode: string,
 	runs: ReadonlyArray<CompletedRun>,
 	board: string | null = null,
+	envelope?: DispatchEnvelopeSummary,
 ): ToolResultDetails {
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
 	const failedAttempts = runs.flatMap((run) =>
@@ -751,6 +772,7 @@ export function dispatchDetails(
 			? { recoveredCount: new Set(failedAttempts.map((entry) => entry.recoveredBy)).size, failedAttempts }
 			: {}),
 		batchSummary: batch,
+		...(envelope !== undefined ? { envelope } : {}),
 		// Same text the output carries, under a stable key, so a surface that
 		// renders details can show the board without re-reading the store.
 		...(board !== null ? { agentLedgerBoard: board } : {}),
