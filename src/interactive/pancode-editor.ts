@@ -750,7 +750,7 @@ export class PancodeEditor extends Editor {
 		const hint = draft.focused
 			? fitHintEntries(
 					[
-						{ key: "Enter", verb: "send steer", short: "send", critical: true },
+						{ key: this.chrome.getSubmitKeyLabel?.() ?? "Enter", verb: "send steer", short: "send", critical: true },
 						{ key: "Esc", verb: "back to card", short: "card", critical: true },
 					],
 					keysRoom,
