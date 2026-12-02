@@ -712,13 +712,7 @@ function renderStatusBar(
 	let chosenLeft = "";
 	let chosenRight = "";
 	for (const plan of plans) {
-		const right = buildRight({
-			ctx: plan.ctx,
-			think: plan.think,
-			connection: plan.connection,
-			modelMax: plan.modelMax,
-			...(plan.feedbackMax !== undefined ? { feedbackMax: plan.feedbackMax } : {}),
-		});
+		const right = buildRight(plan);
 		const rightWidth = visibleWidth(right);
 		const leftWithoutPhase = buildLeft({
 			autonomy: plan.autonomy,
