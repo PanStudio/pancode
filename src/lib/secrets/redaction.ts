@@ -20,12 +20,12 @@ import {
 	eitherCase,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
-	isDigitBearingSkKey,
 	PASS_KEY_WORDS,
 	PROVIDER_KEY_SHAPE,
 	replaceCredentialShapes,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
+	skHasDigit,
 } from "../../core/secret-shapes.js";
 import { isRecord } from "../../core/type-guards.js";
 
@@ -132,39 +132,38 @@ function commandSubstitutionEnd(t: string, s: number): number {
 }
 
 /** Ranges of `SECRET=$(...)` and `SECRET="$(...)"` assignment values through their quote- and depth-matched closing `)`. */
-export function subshellAssignmentRanges(text: string): Array<{ start: number; end: number }> {
-	if (!text.includes("$(") || !text.includes("=")) return [];
+export function subshellAssignmentRanges(t: string): Array<{ start: number; end: number }> {
+	if (!t.includes("$(") || !t.includes("=")) return [];
 	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
-	const ranges: Array<{ start: number; end: number }> = [];
-	for (let m = scan.exec(text); m !== null; m = scan.exec(text)) {
-		const prefix = m[1] ?? "";
-		const val = m[2] ?? "";
-		const leadQuote = val.startsWith('"$(') ? 1 : 0;
-		if (!val.startsWith("$(") && leadQuote === 0) continue;
-		const valStart = m.index + prefix.length + leadQuote;
-		let end = commandSubstitutionEnd(text, valStart);
+	const r: Array<{ start: number; end: number }> = [];
+	for (let m = scan.exec(t); m !== null; m = scan.exec(t)) {
+		const v = m[2] ?? "";
+		const q = v.startsWith('"$(') ? 1 : 0;
+		if (!v.startsWith("$(") && !q) continue;
+		const start = m.index + (m[1]?.length ?? 0) + q;
+		let end = commandSubstitutionEnd(t, start);
 		if (end < 0) {
-			const nl = text.indexOf("\n", valStart);
-			end = nl === -1 ? text.length : nl > valStart && text[nl - 1] === "\r" ? nl - 1 : nl;
+			const nl = t.indexOf("\n", start);
+			end = nl < 0 ? t.length : t[nl - 1] === "\r" ? nl - 1 : nl;
 		}
-		ranges.push({ start: valStart, end });
+		r.push({ start, end });
 		scan.lastIndex = end;
 	}
-	return ranges;
+	return r;
 }
 
 /** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
-export function redactSubshellAssignments(text: string, marker: string, onHit?: () => void): string {
-	const ranges = subshellAssignmentRanges(text);
-	if (ranges.length === 0) return text;
+export function redactSubshellAssignments(t: string, marker: string, onHit?: () => void): string {
+	const r = subshellAssignmentRanges(t);
+	if (!r.length) return t;
 	const out: string[] = [];
-	let copied = 0;
-	for (const { start, end } of ranges) {
-		out.push(text.slice(copied, start), marker);
-		copied = end;
+	let c = 0;
+	for (const { start, end } of r) {
+		out.push(t.slice(c, start), marker);
+		c = end;
 		onHit?.();
 	}
-	return `${out.join("")}${text.slice(copied)}`;
+	return `${out.join("")}${t.slice(c)}`;
 }
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
@@ -292,7 +291,7 @@ const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 
 function redactTokenShapes(value: string): string {
 	return replaceCredentialShapes(value, DISPLAY_TOKEN_SHAPES, (kind, match) =>
-		!isDigitBearingSkKey(kind, match) ? match : "[redacted]",
+		skHasDigit(kind, match) ? "[redacted]" : match,
 	);
 }
 
@@ -334,6 +333,9 @@ function redactSecretFlags(value: string): string {
 		}
 		const dash = secretFlagStart(w[0]);
 		if (dash === null) continue;
+		// A value after whitespace belongs to a shell flag: a dash that opens the word, or a `--` run glued to text
+		// before it. One dash inside a word joins prose, as in "the 5M-token cap", whose next word is no secret;
+		// only `=` hands such a word its value (F-C15).
 		if (value[end] !== "=" && dash > 0 && w[0][dash - 1] !== "-" && w[0][dash + 1] !== "-") continue;
 		arg.lastIndex = vs;
 		if (arg.exec(value) === null || ENV_REFERENCE_RE.test(value.slice(vs, arg.lastIndex))) continue;
@@ -410,6 +412,7 @@ function redactStyledString(value: string): string {
 		copied = m.index + m[0].length;
 		let seq = m[0];
 		if (m[1] !== undefined && m[2] !== undefined) {
+			// A visible name can lead into a value held here, and the patterns reading the visible text never see it.
 			const shown = headGuardAfter(plain) === null ? redactPlainSecretString(m[2]) : "[redacted]";
 			seq = `\u001b${m[1]}${shown}${m[0].slice(m[2].length + 2)}`;
 		}
@@ -534,6 +537,7 @@ function openQuotedSecret(text: string): { lead: number; value: number } | null 
 	if (!QUOTED_SECRET_WORD_RE.test(text)) return null;
 	let ls = text.length;
 	while (ls > 0 && !LINE_BREAK_RE.test(text.charAt(ls - 1))) ls -= 1;
+	// An open value sits on the last line, but its lead may start up to QUOTED_LEAD_WORDS words before it.
 	let ss = ls;
 	for (let w = 0; w < QUOTED_LEAD_WORDS; w += 1) {
 		while (ss > 0 && /\s/u.test(text.charAt(ss - 1))) ss -= 1;
@@ -654,7 +658,9 @@ function lastClosingQuote(value: string, tokenStart: number): number {
 export function holdUnresolvedUserinfo(value: string): string {
 	let ts = value.length;
 	while (ts > 0 && !/\s/u.test(value.charAt(ts - 1))) ts -= 1;
+	// One scan for every URL in the token: a token of 80,000 of them took 9.5 s per frame when each looked for itself.
 	const lastAt = value.lastIndexOf("@");
+	// `from` is one past the token's start or a closing quote, and a `//` or `jdbc:` can open the token itself.
 	const scanFrom = Math.max(0, Math.max(ts, lastClosingQuote(value, ts)));
 	let keep = value.length;
 	const opener = new RegExp(AUTHORITY_OPENER_RE);
@@ -666,6 +672,7 @@ export function holdUnresolvedUserinfo(value: string): string {
 			break;
 		}
 	}
+	// A percent-encoded or Oracle password has no literal `@` to show through, so all of it stays back until it resolves (#448).
 	for (const open of OPEN_USERINFO_RES) {
 		open.lastIndex = scanFrom;
 		const m = open.exec(value);
@@ -810,6 +817,7 @@ export function dropCutHead(text: string, guard: CutHeadGuard): string {
 			guard.token = `${guard.token}${text.slice(start, at).slice(-NAME_TAIL_CHARS)}`.slice(-NAME_TAIL_CHARS);
 		if (at === text.length) break;
 		if (guard.inToken) {
+			// The next token is already covered for the cut token, whatever piece of a name it holds.
 			if (guard.tokens === CUT_TOKENS || !namesSecret(guard.token)) guard.tokens -= 1;
 			guard.token = "";
 		}

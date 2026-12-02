@@ -13,9 +13,9 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
-	isDigitBearingSkKey,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
+	skHasDigit,
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
@@ -206,7 +206,7 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 	let out = redactWholeQuotedSecrets(text, tally);
 	for (const { kind, re } of COMMAND_OUTPUT_SECRET_PATTERNS) {
 		out = out.replace(re, (...m: unknown[]) =>
-			!isDigitBearingSkKey(kind, String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
+			!skHasDigit(kind, String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
 		);
 	}
 	return replaceSecretUrlParams(out, (secret) => {
