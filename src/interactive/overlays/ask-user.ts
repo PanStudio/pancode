@@ -261,10 +261,16 @@ class AskUserOverlayView implements Component {
 		if (!question || !state) return;
 		const now = performance.now();
 		if (now < this.inputGuardUntil && !matchesKey(data, "escape")) {
-			// A typing burst already in flight when the interview opened keeps extending the settle
-			// guard briefly so its trailing Enter never picks an option unread.
+			// A typing burst already in flight when the interview opened keeps extending the
+			// commit guard briefly so its trailing Enter never picks or submits an answer unread,
+			// while navigation and text editing still respond immediately.
 			this.inputGuardUntil = Math.max(this.inputGuardUntil, now + 250);
-			return;
+			const isCommitKey =
+				matchesKey(data, "enter") ||
+				data === "\n" ||
+				data === "\r" ||
+				(state.mode === "select" && question.multi_select === true && data === " ");
+			if (isCommitKey) return;
 		}
 		// One layer per press, by the shared rule: the rail word is read from the same list.
 		if (matchesKey(data, "escape")) {
