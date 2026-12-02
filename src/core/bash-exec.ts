@@ -809,7 +809,6 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			detached: process.platform !== "win32",
 			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
-		contained.attach(child);
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.add(groupId);
@@ -851,6 +850,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				detachedPipeTimer.unref?.();
 			}
 		});
+		contained.attach(child);
 		let exitedBeforeTimeout: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
 
 		output.start();
