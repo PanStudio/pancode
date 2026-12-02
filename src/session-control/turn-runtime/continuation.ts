@@ -82,7 +82,7 @@ export function createContinuation(scope: AgentBuildScope) {
 				);
 			const tail = pinned || hostMessages.length > 0;
 			// Preparation can be long (compaction). A message typed during it is
-			// handed over now so Pi's poll right after this hook takes it.
+			// handed over now so the loop's poll right after this hook takes it.
 			deps.queueHandOver?.afterPrepareNextTurn();
 			// Compaction owns any replacement snapshot. Without one, publish the
 			// already-accounted reminder through context, not message events that

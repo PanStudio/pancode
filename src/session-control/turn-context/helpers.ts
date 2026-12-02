@@ -113,7 +113,7 @@ export const tokenCount = (value: number): number => (Number.isFinite(value) ? M
 
 /**
  * The error name of the post-tool guard's clean stops: one tool result alone still overflows after compaction, the
- * compacted request with its tool results still does not fit the window, or the compaction a fit needed failed. Pi keeps only the message, so the turn runtime reads the name off the throw to journal the harness's own cause.
+ * compacted request with its tool results still does not fit the window, or the compaction a fit needed failed. The loop keeps only the message, so the turn runtime reads the name off the throw to journal the harness's own cause.
  */
 export const OVERSIZED_RESULT_STOP = "PancodeOversizedResultStop";
 

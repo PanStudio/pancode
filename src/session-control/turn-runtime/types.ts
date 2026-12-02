@@ -80,8 +80,8 @@ export interface TurnRuntimeDeps {
 	hasQueuedSteering?: () => boolean;
 	/**
 	 * PanCode's steering queue hands operator messages to the engine only at a
-	 * slot: the top of `finishTurn`, before Pi's poll, and the end of
-	 * `prepareNextTurn`, before Pi's second poll. Host messages (X6) never take
+	 * slot: the top of `finishTurn`, before the loop's poll, and the end of
+	 * `prepareNextTurn`, before the loop's second poll. Host messages (X6) never take
 	 * that path: `takeHostMessages` hands them to `prepareNextTurn`, which appends
 	 * them as host inserts in its context update.
 	 */
