@@ -44,6 +44,8 @@ export interface UnattendedPark {
 
 export interface WorkerEscalationEntry {
 	runId: string;
+	sessionId?: string;
+	foreign?: true;
 	requestId: string;
 	agentId: string;
 	tool: string;
