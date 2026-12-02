@@ -31,6 +31,7 @@ import {
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
+import { withWorktreeLandingOutcome } from "./task-worktree.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -330,10 +331,7 @@ export async function runPipeline(
 					...preservedRun,
 					receipt: {
 						...preservedRun.receipt,
-						worktree:
-							landing.outcome === "landed"
-								? { ...preservedWorktree, apply: "merge", applied: true, detail: landing.detail }
-								: { ...preservedWorktree, detail: landing.detail },
+						worktree: withWorktreeLandingOutcome(preservedWorktree, landing),
 					},
 				};
 			}

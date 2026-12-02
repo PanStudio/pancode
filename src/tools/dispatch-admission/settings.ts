@@ -51,12 +51,6 @@ export function councilSettingsFromArgs(
 				message: `council_member_invalid: members must be an array of ${COUNCIL_MIN_MEMBERS} to ${COUNCIL_MAX_MEMBERS} seat objects`,
 			};
 		}
-		if (args.members.length < COUNCIL_MIN_MEMBERS || args.members.length > COUNCIL_MAX_MEMBERS) {
-			return {
-				ok: false,
-				message: `council_members_out_of_range: got ${args.members.length}, expected ${COUNCIL_MIN_MEMBERS} to ${COUNCIL_MAX_MEMBERS}`,
-			};
-		}
 		members = [];
 		for (const [index, raw] of args.members.entries()) {
 			if (!isRecord(raw)) {

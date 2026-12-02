@@ -95,15 +95,7 @@ function resumedModelWarning(
 		}
 		if (entry.kind !== "message" || entry.role !== "assistant") continue;
 		const payload =
-			entry.payload !== null && typeof entry.payload === "object"
-				? (entry.payload as {
-						errorMessage?: unknown;
-						model?: unknown;
-						stopReason?: unknown;
-						failure?: { invoked?: unknown; stage?: unknown };
-						failureRoute?: { connectionId?: unknown };
-					})
-				: null;
+			entry.payload !== null && typeof entry.payload === "object" ? (entry.payload as { errorMessage?: unknown }) : null;
 		const refusal = modelRouteRefusalOf(entry.payload);
 		if (refusal !== null) {
 			if (refusal.code === "model_unavailable" && refusal.connection === connection && refusal.requested === model) {
@@ -113,22 +105,6 @@ function resumedModelWarning(
 				return `resumed session kept model '${model}' on connection '${connection}', which previously failed (provider served ${refusal.served} instead of ${refusal.requested}); ${fix}.`;
 			}
 			continue;
-		}
-		if (
-			payload !== null &&
-			payload.stopReason === "error" &&
-			payload.model === model &&
-			(payload.failureRoute?.connectionId === undefined || payload.failureRoute.connectionId === connection) &&
-			typeof payload.errorMessage === "string"
-		) {
-			const noModelPrefix = `no model ${model} on connection ${connection}`;
-			if (payload.errorMessage.startsWith(noModelPrefix)) {
-				return `resumed session kept model '${model}' on connection '${connection}', which previously failed (${noModelPrefix}); ${fix}.`;
-			}
-			const mismatch = /^requested ([^,]+), provider served ([^;.]+)/u.exec(payload.errorMessage);
-			if (mismatch !== null && mismatch[1] === model) {
-				return `resumed session kept model '${model}' on connection '${connection}', which previously failed (provider served ${mismatch[2]} instead of ${model}); ${fix}.`;
-			}
 		}
 		if (payload !== null && (typeof payload.errorMessage !== "string" || payload.errorMessage.length === 0)) break;
 	}

@@ -410,6 +410,15 @@ function committedReceipt(worktree: TaskWorktree, commit: string, apply: TaskWor
 	};
 }
 
+export function withWorktreeLandingOutcome<T extends TaskWorktreeReceipt>(
+	worktree: T,
+	landing: { outcome: "landed" | "kept" | "refused"; detail: string },
+): T {
+	return landing.outcome === "landed"
+		? { ...worktree, apply: "merge", applied: true, detail: landing.detail }
+		: { ...worktree, detail: landing.detail };
+}
+
 export function applyTaskWorktree(input: {
 	worktree: TaskWorktree;
 	apply: TaskWorktreeApply;

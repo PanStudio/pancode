@@ -1160,6 +1160,17 @@ export class OperatorExtensionRuntimeV2 {
 	 * declares one. `argv` reaches the handler as `ctx.argv`; `interrupt` aborts its `ctx.signal` and still awaits
 	 * the answer, where `signal` abandons it.
 	 */
+	private notifyBehindBundled(entry: Pick<InstalledExtension, "id" | "version" | "scope">): void {
+		const behind = this.options.behindBundledNotice?.({
+			kind: "extension",
+			name: entry.id,
+			version: entry.version,
+			...(entry.scope === "user" || entry.scope === "project" ? { scope: entry.scope } : {}),
+			cwd: this.context().workspace,
+		});
+		if (behind) this.report(behind);
+	}
+
 	async invoke(
 		invocation: string,
 		args: string,
@@ -1187,14 +1198,7 @@ export class OperatorExtensionRuntimeV2 {
 			(candidate): candidate is ApiV2Extension => isApiV2(candidate) && candidate.id === row.extensionId,
 		);
 		if (!entry) throw new Error("extension command unavailable");
-		const behind = this.options.behindBundledNotice?.({
-			kind: "extension",
-			name: entry.id,
-			version: entry.version,
-			...(entry.scope === "user" || entry.scope === "project" ? { scope: entry.scope } : {}),
-			cwd: this.context().workspace,
-		});
-		if (behind) this.report(behind);
+		this.notifyBehindBundled(entry);
 		const name = row.alias?.command ?? invocation.slice(invocation.lastIndexOf(":") + 1);
 		const details = { invocation, plugin: entry.plugin ?? null, takeover: row.replaces === "prompt" };
 		this.activity(entry, "command", "started", details);
@@ -1264,16 +1268,7 @@ export class OperatorExtensionRuntimeV2 {
 		this.refuseFenced(extensionId);
 		let process = this.processes.get(extensionId);
 		if (!process || !this.current(process)) throw new Error(`extension ${extensionId} has no running runtime`);
-		const behind = this.options.behindBundledNotice?.({
-			kind: "extension",
-			name: process.extension.id,
-			version: process.extension.version,
-			...(process.extension.scope === "user" || process.extension.scope === "project"
-				? { scope: process.extension.scope }
-				: {}),
-			cwd: this.context().workspace,
-		});
-		if (behind) this.report(behind);
+		this.notifyBehindBundled(process.extension);
 		const declared = process.declaration.tools.find((candidate) => candidate.name === name);
 		const isReadOnlyTool = declared?.readOnly === true || declared?.actionClass === "read";
 		if (!isReadOnlyTool && process.hasUnboundWriteRoots()) {

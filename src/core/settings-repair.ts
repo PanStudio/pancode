@@ -140,6 +140,25 @@ function readIssuesForFile(file: string): SettingsIssue[] {
 	return validated.issues.length === 0 ? [] : attachSettingsIssueLocations(validated.issues, file, read.text);
 }
 
+function claimRenameTarget(
+	issuePath: string,
+	suggestedKey: string | undefined,
+	doc: ReturnType<typeof parseDocument>,
+	claimed: Set<string>,
+): string | undefined {
+	if (
+		suggestedKey === undefined ||
+		!sameParentPath(issuePath, suggestedKey) ||
+		doc.errors.length > 0 ||
+		findYamlTarget(doc.contents, suggestedKey) !== null ||
+		claimed.has(suggestedKey)
+	) {
+		return undefined;
+	}
+	claimed.add(suggestedKey);
+	return suggestedKey;
+}
+
 /** Read-only list of unknown keys in `file` (defaults to user `settings.yaml`), with 1-based line numbers. */
 export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	file: string;
@@ -153,17 +172,11 @@ export function listUnknownSettingsKeys(file: string = settingsReadPath()): {
 	return {
 		file,
 		keys: unknowns.map((issue) => {
-			const canSuggest =
-				issue.suggestedKey !== undefined &&
-				sameParentPath(issue.path, issue.suggestedKey) &&
-				doc.errors.length === 0 &&
-				findYamlTarget(doc.contents, issue.suggestedKey) === null &&
-				!claimed.has(issue.suggestedKey);
-			if (canSuggest && issue.suggestedKey !== undefined) claimed.add(issue.suggestedKey);
+			const suggestedKey = claimRenameTarget(issue.path, issue.suggestedKey, doc, claimed);
 			return {
 				path: issue.path,
 				...(issue.line !== undefined ? { line: issue.line } : {}),
-				...(canSuggest && issue.suggestedKey !== undefined ? { suggestedKey: issue.suggestedKey } : {}),
+				...(suggestedKey !== undefined ? { suggestedKey } : {}),
 			};
 		}),
 	};
@@ -223,10 +236,6 @@ function flowMapWithoutPairs(
  * Splice unknown keys out of `text` by editing only the removed pairs' own text ranges so top comments,
  * unrelated formatting, and trailing comments stay byte-identical.
  */
-function mapHasKey(parent: YAMLMap<unknown, unknown>, keyName: string): boolean {
-	return parent.items.some((item) => isScalar(item.key) && String(item.key.value) === keyName);
-}
-
 function keyLeafName(dottedPath: string): string {
 	const dot = dottedPath.lastIndexOf(".");
 	return dot === -1 ? dottedPath : dottedPath.slice(dot + 1);
@@ -260,25 +269,18 @@ function spliceUnknownKeyEdits(
 	const edits: TextEdit[] = [];
 	const removed: UnknownSettingsKeyEntry[] = [];
 	const renamed: UnknownSettingsKeyRename[] = [];
+	const claimed = new Set<string>();
 	for (const [parent, entries] of byParent) {
 		const renameEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown>; targetLeaf: string }> = [];
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
-		const claimedTargets = new Set<string>();
 		for (const entry of entries) {
-			const suggested = renameSuggested ? entry.issue.suggestedKey : undefined;
-			if (suggested !== undefined && sameParentPath(entry.issue.path, suggested)) {
-				const targetLeaf = keyLeafName(suggested);
-				const keyNode = entry.pair.key;
-				if (
-					isScalar(keyNode) &&
-					Array.isArray(keyNode.range) &&
-					!mapHasKey(parent, targetLeaf) &&
-					!claimedTargets.has(targetLeaf)
-				) {
-					claimedTargets.add(targetLeaf);
-					renameEntries.push({ ...entry, targetLeaf });
-					continue;
-				}
+			const target = renameSuggested
+				? claimRenameTarget(entry.issue.path, entry.issue.suggestedKey, document, claimed)
+				: undefined;
+			const keyNode = entry.pair.key;
+			if (target !== undefined && isScalar(keyNode) && Array.isArray(keyNode.range)) {
+				renameEntries.push({ ...entry, targetLeaf: keyLeafName(target) });
+				continue;
 			}
 			removeEntries.push(entry);
 		}

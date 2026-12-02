@@ -70,6 +70,11 @@ export const SK_KEY_SHAPE: CredentialShape = {
 	kind: "sk-key",
 	re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g,
 };
+
+/** A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not. */
+export function isDigitBearingSkKey(kind: string, value: string): boolean {
+	return kind !== "sk-key" || /\d/u.test(value);
+}
 export const PROVIDER_KEY_SHAPE: CredentialShape = {
 	kind: "provider-key",
 	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,

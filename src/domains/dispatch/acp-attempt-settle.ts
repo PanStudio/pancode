@@ -6,7 +6,12 @@ import { boundedExternalDiagnostic } from "../../core/external-diagnostic.js";
 import { readPancodeVersion } from "../../core/package-root.js";
 import { spendSumsOf } from "../../core/telemetry/pricing.js";
 import { readPiMonoVersion } from "../../engine/pi-mono-names.js";
-import { applyTaskWorktree, discardIdleTaskWorktree, settleTaskWorktree } from "../../tools/task-worktree.js";
+import {
+	applyTaskWorktree,
+	discardIdleTaskWorktree,
+	settleTaskWorktree,
+	withWorktreeLandingOutcome,
+} from "../../tools/task-worktree.js";
 import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { recordOnlyAcpPermit } from "../safety/worker-permit.js";
 import type { RunningDelegation } from "./acp-attempt-state.js";
@@ -14,9 +19,9 @@ import { acpToolActionClass } from "./admission-scope.js";
 import { endAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
+	attendedMergeNeedsLandCard,
 	awaitEventDrain,
 	LOCAL_RUN_NODE,
-	operatorContainedYolo,
 	runSettlementReceiptFields,
 	sealRouteDecision,
 } from "./bundle-support.js";
@@ -394,10 +399,11 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			let worktreeReceipt: RunResultDraft["worktree"];
 			let accounted: TaskWorktreePreview | undefined;
 			if (req.taskWorktree !== undefined && finalOutcome === "succeeded") {
-				const attendedMergeNeedsCard =
-					(req.apply ?? "merge") === "merge" &&
-					rt.options?.operatorAsk?.available() === true &&
-					!operatorContainedYolo(rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()));
+				const attendedMergeNeedsCard = attendedMergeNeedsLandCard(
+					req.apply,
+					rt.options?.operatorAsk?.available() === true,
+					rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
+				);
 				worktreeReceipt = applyTaskWorktree({
 					worktree: req.taskWorktree,
 					apply: attendedMergeNeedsCard ? "preserve" : (req.apply ?? "merge"),
@@ -420,14 +426,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 						ref: req.taskWorktree.branch,
 						cwd: req.taskWorktree.root,
 					});
-					if (landing.outcome === "landed") {
-						worktreeReceipt = {
-							...worktreeReceipt,
-							apply: "merge",
-							applied: true,
-							detail: landing.detail,
-						};
-					}
+					worktreeReceipt = withWorktreeLandingOutcome(worktreeReceipt, landing);
 				}
 				gradeFacts.landing = {
 					failure:

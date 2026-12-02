@@ -13,6 +13,7 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
+	isDigitBearingSkKey,
 	SECRET_KEY_WORDS,
 	SK_KEY_SHAPE,
 } from "../../core/secret-shapes.js";
@@ -192,8 +193,6 @@ export function headForRedaction(text: string, maxChars: number): string {
 const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter(
 	(pattern) => pattern !== AWS_SECRET_KEY_PATTERN && pattern !== ASSIGNMENT_PATTERN,
 );
-// A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not.
-const HAS_DIGIT_RE = /\d/u;
 // A query value in printed source is often code, as in `"?token=" + value`, whose quote the URL rule would take. Only a
 // plain value long enough to be a credential is masked in output.
 const COMMAND_OUTPUT_URL_PARAM_VALUE_RE = /^[A-Za-z0-9._~%+/=-]{8,}$/u;
@@ -207,7 +206,7 @@ export function redactCommandOutputSecrets(text: string, tally?: RedactionTally)
 	let out = redactWholeQuotedSecrets(text, tally);
 	for (const { kind, re } of COMMAND_OUTPUT_SECRET_PATTERNS) {
 		out = out.replace(re, (...m: unknown[]) =>
-			kind === "sk-key" && !HAS_DIGIT_RE.test(String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
+			!isDigitBearingSkKey(kind, String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
 		);
 	}
 	return replaceSecretUrlParams(out, (secret) => {

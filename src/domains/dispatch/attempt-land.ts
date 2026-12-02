@@ -14,7 +14,7 @@ import { protectedPathsChangedByWorktreeBranch } from "../../tools/worktree-bran
 import { mutationReportFailures, resultContractAuthorship } from "../agents/result-contract-builder-report.js";
 import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { operatorContainedYolo } from "./bundle-support.js";
+import { attendedMergeNeedsLandCard } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
 import { grade } from "./grading.js";
@@ -83,9 +83,11 @@ export async function landAttemptWorktree(
 			!hostRejectedMerge &&
 			!cappedPartial &&
 			!assuranceHeld &&
-			(req.apply ?? "merge") === "merge" &&
-			options?.operatorAsk?.available() === true &&
-			!operatorContainedYolo(rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()));
+			attendedMergeNeedsLandCard(
+				req.apply,
+				options?.operatorAsk?.available() === true,
+				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
+			);
 		worktreeReceipt = applyTaskWorktree({
 			worktree: req.taskWorktree,
 			apply:
@@ -226,13 +228,15 @@ export async function landAttemptWorktree(
 					});
 					settling.accounted = preview;
 					operatorMerged = true;
+					const mergeSummary =
+						landed.landed !== null
+							? `merged ${landed.landed.slice(0, 7)} onto ${landed.destination}`
+							: `nothing merged: ${landed.destination} already holds it`;
 					worktreeReceipt = {
 						...worktreeReceipt,
 						apply: "merge",
 						applied: true,
-						detail: mergeWithheld
-							? `${landed.landed !== null ? `merged ${landed.landed.slice(0, 7)} onto ${landed.destination}` : `nothing merged: ${landed.destination} already holds it`}; operator land accepted after the gate held it because ${heldReason}`
-							: `${landed.landed !== null ? `merged ${landed.landed.slice(0, 7)} onto ${landed.destination}` : `nothing merged: ${landed.destination} already holds it`}; operator approved on Land card`,
+						detail: `${mergeSummary}; ${mergeWithheld ? `operator land accepted after the gate held it because ${heldReason}` : "operator approved on Land card"}`,
 					};
 				} catch (landError) {
 					const refused = landError instanceof Error ? landError.message : String(landError);

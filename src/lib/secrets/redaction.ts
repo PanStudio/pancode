@@ -20,6 +20,7 @@ import {
 	eitherCase,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
+	isDigitBearingSkKey,
 	PASS_KEY_WORDS,
 	PROVIDER_KEY_SHAPE,
 	replaceCredentialShapes,
@@ -291,7 +292,7 @@ const DISPLAY_TOKEN_SHAPES: ReadonlyArray<CredentialShape> = [
 
 function redactTokenShapes(value: string): string {
 	return replaceCredentialShapes(value, DISPLAY_TOKEN_SHAPES, (kind, match) =>
-		kind === "sk-key" && !/\d/u.test(match) ? match : "[redacted]",
+		!isDigitBearingSkKey(kind, match) ? match : "[redacted]",
 	);
 }
 
