@@ -137,7 +137,7 @@ export interface MuxContract extends DomainContract {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
+	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */

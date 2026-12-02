@@ -3,12 +3,12 @@
 import { bashSecretValues } from "../core/bash-exec.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { PanesOperations, PanesViewId } from "../domains/panes/operations.js";
+import type { PanesOperations, PanesShareCapReason, PanesViewId } from "../domains/panes/operations.js";
 import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PaneInterruptKey } from "../domains/panes/operations.js";
 import { type MuxPanePlacement, type MuxTabLayout, PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
-import { panesKeyboardConfirmation, panesToolSurface } from "./panes-surface.js";
+import { consumeBoundKeyboardAdmission, createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
@@ -57,10 +57,17 @@ function handoffMiss(
 		: result.reason;
 }
 
+function shareCapNote(capped: boolean | undefined, reason: PanesShareCapReason | undefined): string {
+	if (!capped) return "";
+	return reason === "dock-column"
+		? " (stacked under the dock, capped to half the dock column)"
+		: " (capped to keep PanCode at least 60 columns)";
+}
+
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 	return {
 		...panesToolSurface,
-		confirmationFor: panesKeyboardConfirmation(deps.panes),
+		...createPanesAdmissionHooks(deps.panes),
 		async run(args, options): Promise<ToolResult> {
 			const action = typeof args.action === "string" ? args.action : "";
 			// An argv field never reaches the operations layer. Refusing loudly is
@@ -131,7 +138,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
 					const shareNote =
 						result.share !== undefined
-							? ` at share ${result.share}${result.shareCapped ? " (capped to keep PanCode at least 60 columns)" : ""}`
+							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason)}`
 							: "";
 					return {
 						kind: "ok",
@@ -162,8 +169,15 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "focus") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=focus requires target" };
-				const result = await deps.panes.focus(target);
+				const bound = consumeBoundKeyboardAdmission(args);
+				if (bound === undefined) {
+					return { kind: "error", message: "panes: action=focus requires an admitted pane target" };
+				}
+				if (bound.kind === "refused") return { kind: "error", message: bound.message };
+				if (bound.target.action !== "focus" || !deps.panes.executeKeyboardTarget) {
+					return { kind: "error", message: "panes: action=focus target binding mismatch" };
+				}
+				const result = await deps.panes.executeKeyboardTarget(bound.target);
 				if (result.status === "focused") {
 					return {
 						kind: "ok",
@@ -174,7 +188,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "not-found") {
 					return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
 				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not focus target"}` };
 			}
 			if (action === "rename") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=rename requires target" };
@@ -217,10 +231,17 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
 			if (action === "zoom") {
-				if (target.length === 0) return { kind: "error", message: "panes: action=zoom requires target" };
+				const bound = consumeBoundKeyboardAdmission(args);
+				if (bound === undefined) {
+					return { kind: "error", message: "panes: action=zoom requires an admitted pane target" };
+				}
+				if (bound.kind === "refused") return { kind: "error", message: bound.message };
 				const zoomMode = args.zoom === "on" || args.zoom === "off" ? args.zoom : null;
 				if (zoomMode === null) return { kind: "error", message: "panes: action=zoom requires zoom ('on' or 'off')" };
-				const result = await deps.panes.zoom(target, zoomMode);
+				if (bound.target.action !== "zoom" || !deps.panes.executeKeyboardTarget) {
+					return { kind: "error", message: "panes: action=zoom target binding mismatch" };
+				}
+				const result = await deps.panes.executeKeyboardTarget(bound.target, zoomMode);
 				if (result.status === "zoomed") {
 					const name = result.name ?? result.label;
 					return {
@@ -232,7 +253,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "not-found") {
 					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
 				}
-				return { kind: "error", message: `panes: ${result.reason}` };
+				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not change zoom"}` };
 			}
 			if (action === "park") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=park requires target" };
@@ -255,7 +276,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (result.status === "woken") {
 					const shareNote =
 						result.shareCapped && result.share !== undefined
-							? ` at share ${result.share} (capped to keep PanCode at least 60 columns)`
+							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason)}`
 							: "";
 					return {
 						kind: "ok",

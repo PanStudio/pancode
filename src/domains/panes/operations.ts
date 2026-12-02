@@ -245,6 +245,23 @@ export interface PanesBoardController {
 	dispose(): void;
 }
 
+export type PanesShareCapReason = "anchor-floor" | "dock-column";
+
+/**
+ * Authoritative, snapshot-verified target for one model-initiated `focus` or `zoom` call,
+ * bound to a concrete host identity (`paneId` / `tabId`) at admission so execution acts
+ * only on that exact target and refuses if it moved, closed, parked, or was replaced.
+ */
+export type ResolvedKeyboardTarget =
+	| { status: "resolved"; action: "focus" | "zoom"; kind: "self"; name: "PanCode"; paneId: string }
+	| { status: "resolved"; action: "focus" | "zoom"; kind: "pane"; name: string; paneId: string }
+	| { status: "resolved"; action: "focus"; kind: "tab"; name: string; tabId: string; ownedPaneId: string }
+	| { status: "refused"; reason: string }
+	| { status: "not-found"; target: string }
+	| { status: "unavailable"; reason: string };
+
+export type BoundKeyboardTarget = Extract<ResolvedKeyboardTarget, { status: "resolved" }>;
+
 export type PanesOpenResult =
 	/** `existing` is true when the preset already had a live pane and it was focused instead of split again. */
 	| {
@@ -255,6 +272,7 @@ export type PanesOpenResult =
 			where?: MuxPanePlacement;
 			share?: number;
 			shareCapped?: boolean;
+			shareCapReason?: PanesShareCapReason;
 			paneId: string | null;
 			existing?: boolean;
 			revealed?: boolean;
@@ -295,7 +313,7 @@ export type PanesParkResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesWakeResult =
-	| { status: "woken"; name: string; share?: number; shareCapped?: boolean }
+	| { status: "woken"; name: string; share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -407,11 +425,18 @@ export interface PanesOperations {
 	peers?(): ReadonlyArray<{ peer: PanePeerId; binary: string; found: boolean }>;
 	focus(target: string): Promise<PanesFocusResult>;
 	/**
-	 * Synchronously resolve the canonical display name for a model-initiated
-	 * focus or zoom target before showing an approval card, or null when the
-	 * target is missing, foreign, parked, unavailable, or inapplicable.
+	 * Authoritatively resolve the live, owned target for a focus or zoom call
+	 * using a fresh host snapshot before showing an approval card.
 	 */
-	resolveKeyboardTarget?(action: "focus" | "zoom", target: string): string | null;
+	resolveKeyboardTarget?(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
+	/**
+	 * Execute a previously admitted keyboard target binding, re-verifying against
+	 * a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
+	 */
+	executeKeyboardTarget?(
+		target: BoundKeyboardTarget,
+		mode?: "on" | "off" | "toggle",
+	): Promise<PanesFocusResult | PanesZoomResult>;
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;

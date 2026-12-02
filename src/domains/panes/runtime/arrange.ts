@@ -9,7 +9,7 @@
  * target tab with exact split directions and ratios, so every PID survives.
  */
 
-import { clampPaneShare, PARKING_TAB_LABEL } from "../dock-controller.js";
+import { clampPaneShare } from "../dock-controller.js";
 import type { MuxClient } from "../socket-client.js";
 import {
 	findOwnedTabByName,
@@ -217,7 +217,7 @@ export interface MuxTabLayoutOps {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
+	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -264,33 +264,13 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		async parkPane(paneId: string): Promise<boolean> {
 			if (!registry.owns(paneId)) return false;
-			if (docks) {
-				return await attempt(
-					"parkPane",
-					async () => {
-						const ref = await docks.parkPane(paneId);
-						if (ref === null) return false;
-						followMove(paneId, ref);
-						return true;
-					},
-					false,
-				);
-			}
-			if (anchorlessParked.has(paneId)) return true;
+			if (!docks) return anchorlessParked.has(paneId);
 			return await attempt(
 				"parkPane",
-				async (live) => {
-					const existing = anchorlessParked.values().next().value;
-					const moved = await live.paneMove({
-						paneId,
-						destination: existing
-							? { type: "tab", tabId: existing.tabId, split: "down" }
-							: { type: "new_tab", label: PARKING_TAB_LABEL },
-						focus: false,
-					});
-					if (!moved.changed) return false;
-					anchorlessParked.set(moved.pane.paneId, { tabId: moved.pane.tabId, share: 0.5 });
-					followMove(paneId, moved.pane);
+				async () => {
+					const ref = await docks.parkPane(paneId);
+					if (ref === null) return false;
+					followMove(paneId, ref);
 					return true;
 				},
 				false,
@@ -300,7 +280,9 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		async wakePane(
 			paneId: string,
 			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }> {
+		): Promise<
+			{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }
+		> {
 			if (!registry.owns(paneId)) return { ok: false };
 			if (docks) {
 				return await attempt(
@@ -313,6 +295,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 							ok: true,
 							...(result.share !== undefined ? { share: result.share } : {}),
 							...(result.capped === true ? { capped: true } : {}),
+							...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
 						};
 					},
 					{ ok: false },
@@ -476,7 +459,8 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 					}
 					// The host removes an empty tab. Never close it wholesale: another pane can arrive during the loop.
 					const after = await live.snapshot();
-					const closedTab = !after.tabs.some((tab) => tab.tabId === tabId);
+					const remainingParked = (docks?.parkedPaneIdsForTab(tabId, owned.name).length ?? 0) > 0;
+					const closedTab = !after.tabs.some((tab) => tab.tabId === tabId) && !remainingParked;
 					const remaining = after.panes.filter((pane) => pane.tabId === tabId);
 					if (!remaining.some((pane) => registry.owns(pane.paneId))) ownedTabs.delete(tabId);
 					return {

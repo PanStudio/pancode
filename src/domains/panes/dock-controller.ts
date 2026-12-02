@@ -400,7 +400,7 @@ export interface DockController {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean } | null>;
+	): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null>;
 	/** True while `paneId` waits in the parking tab, whether dock or named pane. */
 	isParked(paneId: string): boolean;
 	/** Set any owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
@@ -592,7 +592,7 @@ async function wakeParkedNamedPane(
 	paneId: string,
 	parked: ParkedPane,
 	wakeOptions: { onRefused?: (reason: string) => void },
-): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean } | null> {
+): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null> {
 	const { client, anchorPaneId, isUsableTarget, move, resyncTab, liveTabIdForName, onTabRecreated, parkedByPane } = deps;
 	const anchorGeo = await client.paneLayout(anchorPaneId);
 	const panes = await client.paneList(anchorGeo.workspaceId);
@@ -641,6 +641,7 @@ async function wakeParkedNamedPane(
 	let splitDirection: "right" | "down" = parked.direction;
 	let appliedShare = parked.share;
 	let capped = false;
+	let capReason: "anchor-floor" | "dock-column" | undefined;
 	let swappedSide = !parked.paneIsSecond;
 	// Protect PanCode's 60-column floor whenever waking horizontally beside PanCode's own anchor pane.
 	if (targetPaneId === anchorPaneId && splitDirection === "right") {
@@ -650,6 +651,7 @@ async function wakeParkedNamedPane(
 			if (fitted.ok) {
 				appliedShare = fitted.share;
 				capped = fitted.capped;
+				if (capped) capReason = "anchor-floor";
 			} else {
 				const dockCol = deps.dockColumnPaneId(anchorGeo);
 				if (dockCol !== null) {
@@ -659,6 +661,7 @@ async function wakeParkedNamedPane(
 					const stacked = fitDockColumnStackShare(parked.share);
 					appliedShare = stacked.share;
 					capped = stacked.capped;
+					if (capped) capReason = "dock-column";
 				} else {
 					wakeOptions.onRefused?.(
 						`waking the pane needs ${fitted.needed} more columns: it would leave PanCode ${fitted.kept} columns, and it keeps at least ${TUI_MIN_COLUMNS}.`,
@@ -698,7 +701,11 @@ async function wakeParkedNamedPane(
 		}
 	}
 	await resyncTab(targetPaneId);
-	return { ref: moved.pane, ...(capped ? { share: appliedShare, capped: true } : { share: appliedShare }) };
+	return {
+		ref: moved.pane,
+		share: appliedShare,
+		...(capped ? { capped: true, ...(capReason !== undefined ? { capReason } : {}) } : {}),
+	};
 }
 
 /** Capture live split context and move one non-dock pane into the shared parking tab without recording foreign neighbors. */
@@ -1090,7 +1097,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 		async wakePane(
 			paneId: string,
 			wakeOptions = {},
-		): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean } | null> {
+		): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null> {
 			const slot = slotForPane(paneId);
 			if (slot !== null) {
 				const ref = await this.show(slot, wakeOptions);

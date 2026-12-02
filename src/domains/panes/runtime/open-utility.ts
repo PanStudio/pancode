@@ -284,14 +284,22 @@ export async function openUtilityPaneImpl(
 								const fitted = fitAnchorRightShare(anchorRect.width, request.share);
 								if (fitted.ok) {
 									splitRatio = 1 - fitted.share;
-									request.onShareApplied?.({ share: fitted.share, capped: fitted.capped });
+									request.onShareApplied?.({
+										share: fitted.share,
+										capped: fitted.capped,
+										...(fitted.capped ? { capReason: "anchor-floor" } : {}),
+									});
 								} else {
 									const dockCol = docks?.columnPaneId(geometry) ?? null;
 									if (dockCol !== null) {
 										const stacked = fitDockColumnStackShare(request.share);
 										split = { direction: "down", targetPaneId: dockCol };
 										splitRatio = 1 - stacked.share;
-										request.onShareApplied?.({ share: stacked.share, capped: stacked.capped });
+										request.onShareApplied?.({
+											share: stacked.share,
+											capped: stacked.capped,
+											...(stacked.capped ? { capReason: "dock-column" } : {}),
+										});
 									} else {
 										return refusePlacement(
 											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,
