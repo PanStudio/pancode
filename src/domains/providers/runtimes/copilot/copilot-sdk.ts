@@ -4,14 +4,13 @@ import { listCopilotSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import {
-	type CachedContextWindows,
 	type ConnectionModelSnapshot,
 	readConnectionModelSnapshot,
 	recordConnectionModelSnapshot,
 } from "../../connection-model-cache.js";
 import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
-import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
+import type { ConnectionDescriptor, CopilotModelContextWindows } from "../../types/connection-descriptor.js";
 import { copilotContextTierOf } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
@@ -156,7 +155,7 @@ async function probeCopilotSdk(
 		const models = rows.map((row) => row.id);
 		const modelLabels = Object.fromEntries(rows.map((row) => [row.id, row.label]));
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
-		const modelContextWindows: Record<string, CachedContextWindows> = {};
+		const modelContextWindows: CopilotModelContextWindows = {};
 		for (const row of rows) {
 			modelCapabilities[row.id] = copilotTierCapabilities(row, connection);
 			modelContextWindows[row.id] = {

@@ -58,7 +58,7 @@ export interface ConnectionStatus {
 	/** Probe-only capabilities keyed by wire model id for selected-model resolution. */
 	probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
 	/** Probe-only per-model context windows by tier, when a runtime lists context tiers (e.g. copilot-sdk). */
-	probeModelContextWindows?: CopilotModelContextWindows | null;
+	probeModelContextWindows?: Readonly<CopilotModelContextWindows> | null;
 	/** Wire model id the probe-only capabilities were read from, when known. */
 	probeModelId?: string | null;
 	/** Diagnostic notes from the last probe (e.g. wire-model mismatch warnings). */
