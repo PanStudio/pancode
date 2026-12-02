@@ -209,7 +209,7 @@
 			"width": 2880,
 			"height": 1920,
 			"label": "Approval",
-			"alt": "PanCode desktop app approval card for git push origin main 2>&1 | tail -15: an Approval needed banner with the time left and a Needs your approval badge, the exact command, and rows for authorization, consequence, the effect Publishes to origin, reversibility not guaranteed, why it asked, the task, who requested it and the target, above Deny, Deny and stop, and Approve once.",
+			"alt": "PanCode desktop app approval card for git push origin main 2>&1: an Approval needed banner with the time left and a Needs your approval badge, the exact command, and rows for authorization, consequence, the effect Publishes to origin, reversibility not guaranteed, why it asked, the task, who requested it and the target, above Deny, Deny and stop, and Approve once.",
 			"caption": "An outward command waits for you; the card says what it would change and nothing runs until you answer.",
 			"interface": "Desktop (alpha)",
 			"version": "0.9.6",
