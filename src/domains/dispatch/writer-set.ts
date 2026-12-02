@@ -88,8 +88,16 @@ export function overlappingWriteRootsWarning(
 	return `warning: parallel tasks declare overlapping intent.write_roots; their changes may conflict:\n${list}`;
 }
 
-function isWriter(request: DispatchRequest, classes: ReadonlyMap<string, AgentSpec["capabilityClass"]>): boolean {
-	return request.worktree !== true && request.readOnly !== true && classes.get(request.agentId) !== "read-only";
+function isReadOnlyReviewRecipe(spec: AgentSpec | undefined): boolean {
+	return spec?.capabilityClass === "verification" && spec.resultContract?.kind === "review-verdict";
+}
+
+function isWriter(request: DispatchRequest, specsById: ReadonlyMap<string, AgentSpec>): boolean {
+	if (request.worktree === true || request.readOnly === true) return false;
+	const spec = specsById.get(request.agentId);
+	if (spec?.capabilityClass === "read-only") return false;
+	if (isReadOnlyReviewRecipe(spec) && canonicalWriteRoots(request).length === 0) return false;
+	return true;
 }
 
 /**
@@ -101,10 +109,10 @@ function isWriter(request: DispatchRequest, classes: ReadonlyMap<string, AgentSp
  * stands. Returns true when the batch was confined.
  */
 export function confineGrantOnlyWriters(requests: DispatchRequest[], specs: ReadonlyArray<AgentSpec>): boolean {
-	const classes = new Map(specs.map((spec) => [spec.id, spec.capabilityClass]));
+	const specsById = new Map(specs.map((spec) => [spec.id, spec]));
 	const confined = requests.map((request): DispatchRequest => {
 		const tags = request.storeTags ?? [];
-		if (!isWriter(request, classes) || tags.length === 0 || canonicalWriteRoots(request).length > 0) return request;
+		if (!isWriter(request, specsById) || tags.length === 0 || canonicalWriteRoots(request).length > 0) return request;
 		const roots = storeGrantBoundaries(request.cwd ?? process.cwd(), tags);
 		return request.intent !== undefined
 			? { ...request, intent: withDispatchIntentWriteRoots(request.intent, roots) }
@@ -116,6 +124,12 @@ export function confineGrantOnlyWriters(requests: DispatchRequest[], specs: Read
 	return true;
 }
 
+function describeWriterRole(agentId: string, specsById: ReadonlyMap<string, AgentSpec>): string {
+	const cls = specsById.get(agentId)?.capabilityClass;
+	if (cls === "verification") return `${agentId} (verification: checks may write build or test output in the workspace)`;
+	return `${agentId} (${cls ?? "writer"})`;
+}
+
 /**
  * The members one dispatch call puts in its writer set must have disjoint declared write roots or their own
  * worktrees; null when they do. This is the one writer refusal left: a set that can never be valid.
@@ -124,7 +138,7 @@ export function writerSetConflict(
 	requests: ReadonlyArray<DispatchRequest>,
 	specs: ReadonlyArray<AgentSpec>,
 ): string | null {
-	const classes = new Map(specs.map((spec) => [spec.id, spec.capabilityClass]));
+	const specsById = new Map(specs.map((spec) => [spec.id, spec]));
 	const readOnlyIds = specs
 		.filter((spec) => spec.capabilityClass === "read-only" && spec.audience !== "internal")
 		.map((spec) => spec.id);
@@ -132,14 +146,16 @@ export function writerSetConflict(
 		readOnlyIds.length > 0
 			? `For inspection or review, dispatch read-only recipes instead: ${readOnlyIds.join(", ")}.`
 			: "For inspection, choose read-only recipes from dispatch(list: true).";
-	const writers = requests.filter((request) => isWriter(request, classes));
+	const writers = requests.filter((request) => isWriter(request, specsById));
 	const roots = writers.map(canonicalWriteRoots);
 	for (let i = 0; i < writers.length; i++)
 		for (let j = i + 1; j < writers.length; j++) {
 			const left = roots[i] ?? [];
 			const right = roots[j] ?? [];
 			if (!left.length || !right.length || writeRootsOverlap(left, right)) {
-				return `writer_set_conflict: ${writers[i]?.agentId} and ${writers[j]?.agentId} have overlapping or undeclared write roots, and members of one writer set need disjoint roots or their own worktrees. ${inspection} For authorized writes, use worktree: true, declare disjoint intent.write_roots, or serialize writers with writers: 1. Declared write roots withhold bash and verify from a writer unless a bwrap sandbox confines its writes; worktree: true keeps both.`;
+				const leftId = writers[i]?.agentId ?? "worker";
+				const rightId = writers[j]?.agentId ?? "worker";
+				return `writer_set_conflict: ${leftId} and ${rightId} have overlapping or undeclared write roots (${describeWriterRole(leftId, specsById)}; ${describeWriterRole(rightId, specsById)}), and members of one writer set need disjoint roots or their own worktrees. ${inspection} For authorized writes, use worktree: true, declare disjoint intent.write_roots, or serialize writers with writers: 1. Declared write roots withhold bash and verify from a writer unless a bwrap sandbox confines its writes; worktree: true keeps both.`;
 			}
 		}
 	return null;

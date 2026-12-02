@@ -150,6 +150,21 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	}
 
 	for (const [index, request] of requests.entries()) {
+		const spec = specs.find((entry) => entry.id === request.agentId);
+		if (
+			request.readOnly === true ||
+			request.worktree === true ||
+			spec?.capabilityClass !== "verification" ||
+			spec.resultContract?.kind !== "review-verdict" ||
+			canonicalWriteRoots(request).length > 0
+		)
+			continue;
+		const itemArgs = memberArgs(index);
+		if (itemArgs !== null && declaresWriteRoots(itemArgs)) continue;
+		requests[index] = { ...request, readOnly: true };
+	}
+
+	for (const [index, request] of requests.entries()) {
 		const itemArgs = memberArgs(index);
 		const capabilityClass = classes.get(request.agentId);
 		if (!mayRunReadOnly(request, itemArgs, capabilityClass) || !declaresEmptyWriteRoots(itemArgs)) continue;
