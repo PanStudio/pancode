@@ -29,7 +29,7 @@ Since 0.9.6 `agy` is also a fleet connection, beside Copilot, Claude and Codex. 
 
 Only workers that edit the workspace run on it: the role map binds tester, coder, documenter, wiki-writer and git-master, and you can bind wiki-repair or your own workspace-edit recipe by hand. Panos chat on `agy` comes in a later release, so set up a chat connection first. The connection is never the fleet default and never runs on a fleet node.
 
-Before it starts `agy`, PanCode checks that the profile folders and every sign-in file in them belong to you and that no one else can write them. The check reads metadata only and has been verified on Linux. `agy` keeps its own loop and tools; PanCode never reads its credentials.
+Before it starts `agy`, PanCode resolves the profile folders and the sign-in files `agy` keeps in them. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
 
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
