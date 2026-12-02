@@ -143,7 +143,7 @@ export async function runSequential(
 	}
 }
 
-const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer", "debugger"]);
+const VERIFICATION_OR_REVIEW_AGENTS = new Set(["tester", "verifier", "reviewer"]);
 
 function isVerificationOrReviewStep(req: DispatchRequest): boolean {
 	return (
