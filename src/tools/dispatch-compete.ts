@@ -334,20 +334,17 @@ function competeJudgeTieInputs(
 	judgePacket: ReturnType<typeof buildCompeteJudgePacket>,
 ) {
 	const judgedPositions = scoreEval !== null ? scoreEval.bestPositions : worktrees.map((_, p) => p);
+	const judged = judgedPositions.map((p) => worktrees[p] as CandidateWorktree);
 	// Re-index judged candidates 1..K so `gate.subjects` lists only the candidates the judge actually ranks
 	// and `gateVerdictContract`'s `1..subjects.length` winner range matches the packet ordinals.
-	const judgeWorktrees = judgedPositions.map((p, idx) => ({ ...(worktrees[p] as CandidateWorktree), index: idx + 1 }));
+	const judgeWorktrees = judged.map((worktree, idx) => ({ ...worktree, index: idx + 1 }));
 	const judgeEvidence = judgedPositions.map((p) => candidateEvidence[p] as (typeof candidateEvidence)[number]);
 	const judgeSubjects = judgedPositions.map((p) => decisionSubjects[p] as RunGateSubjectRef);
 	const activeJudgePacket = scoreEval !== null ? buildCompeteJudgePacket(judgeWorktrees, judgeEvidence) : judgePacket;
+	const tiedTags = judged.map((worktree) => competeCandidateTag(worktree.index, worktree.member)).join(", ");
 	const tiePrefix =
 		scoreEval !== null
-			? `tied on ${scoreEval.select.check}.${scoreEval.select.metric}=${scoreEval.bestValue} (candidates ${judgedPositions
-					.map((p) => {
-						const wt = worktrees[p] as CandidateWorktree;
-						return competeCandidateTag(wt.index, wt.member);
-					})
-					.join(", ")}); `
+			? `tied on ${scoreEval.select.check}.${scoreEval.select.metric}=${scoreEval.bestValue} (candidates ${tiedTags}); `
 			: "";
 	return { judgedPositions, judgeWorktrees, judgeEvidence, judgeSubjects, activeJudgePacket, tiePrefix };
 }
