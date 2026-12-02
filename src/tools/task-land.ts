@@ -21,6 +21,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
+import { pruneCompeteCheckpointRefs } from "./compete-worktrees.js";
 import {
 	cleanupAccountedTaskWorktree,
 	discardTaskWorktree,
@@ -30,7 +31,7 @@ import {
 	type TaskWorktree,
 	type TaskWorktreeState,
 } from "./task-worktree.js";
-import { listPreservedTaskWorktrees, loadKeptTaskWorktree } from "./task-worktree-claims.js";
+import { listPreservedTaskWorktrees, loadKeptTaskWorktree, pruneMergedTaskWorktrees } from "./task-worktree-claims.js";
 import {
 	destinationRefusal,
 	keptTaskWorktreeDetail,
@@ -377,6 +378,13 @@ export function executeTaskLand(
 				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
 			);
 		landed = landing;
+	}
+	try {
+		// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
+		pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId });
+		pruneCompeteCheckpointRefs(plan.root);
+	} catch {
+		// Best-effort pruning of already-merged task worktrees and expired compete checkpoints.
 	}
 	if (options.keep) {
 		return { landed, cleaned: false, detail: `kept ${plan.branch}${plan.worktree !== null ? " and its worktree" : ""}` };

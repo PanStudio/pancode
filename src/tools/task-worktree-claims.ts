@@ -220,6 +220,69 @@ export function recoverTaskWorktrees(
 }
 
 /**
+ * Prune settled task worktrees whose branches are already merged into HEAD (or deleted) and whose
+ * working trees hold no uncommitted changes (#80, #93). Active and abandoned crash worktrees are
+ * never touched.
+ */
+export function pruneMergedTaskWorktrees(
+	root: string,
+	options: { allowedParents?: ReadonlyArray<string>; excludeRunId?: string } = {},
+): { removed: string[]; failed: Array<{ runId: string; message: string }> } {
+	const result: { removed: string[]; failed: Array<{ runId: string; message: string }> } = {
+		removed: [],
+		failed: [],
+	};
+	let canonical: string;
+	try {
+		canonical = realpathSync(root);
+	} catch {
+		return result;
+	}
+	try {
+		git(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+	} catch {
+		return result;
+	}
+	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
+	for (const claim of readTaskClaims(canonical, parents)) {
+		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
+		let branchExists = true;
+		try {
+			git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]);
+		} catch (error) {
+			if ((error as { status?: unknown }).status === 1) branchExists = false;
+			else continue;
+		}
+		if (branchExists) {
+			try {
+				git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
+			} catch {
+				// Branch still holds commits not on HEAD: keep it.
+				continue;
+			}
+		}
+		if (existsSync(claim.path)) {
+			try {
+				const dirty = git(claim.path, ["status", "--porcelain", "--untracked-files=all"]);
+				if (dirty.length > 0) continue;
+			} catch {
+				continue;
+			}
+		}
+		try {
+			if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
+			else git(canonical, ["worktree", "prune"]);
+			if (branchExists) git(canonical, ["branch", "-D", claim.branch]);
+			rmSync(claim.ownerPath, { force: true });
+			result.removed.push(claim.runId);
+		} catch (error) {
+			result.failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	return result;
+}
+
+/**
  * A finished run's task worktree as `fleet land` needs it, ownership token
  * included so landing can release the claim. A claim whose owner is alive is a
  * run in flight whose worker may still write, so it is reported as running.
