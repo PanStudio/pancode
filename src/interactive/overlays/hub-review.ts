@@ -358,9 +358,7 @@ export function formatHubPlanReview(
 		...chipRows(
 			theme,
 			[
-				plan.applicable
-					? statusChip(theme, "pending", "ready to apply")
-					: statusChip(theme, "error", "cannot be applied as reviewed"),
+				plan.applicable ? chip(theme, "ready to apply") : statusChip(theme, "error", "cannot be applied as reviewed"),
 				plan.steps.length > 1 ? chip(theme, `${plan.steps.length} steps, requirements first`, "muted") : null,
 			],
 			width,
@@ -714,9 +712,7 @@ function formatHubImportReview(rawPlan: HubImportPlan, width: number, options: {
 		...chipRows(
 			theme,
 			[
-				install
-					? statusChip(theme, "pending", "ready to import")
-					: statusChip(theme, "error", "cannot be imported as reviewed"),
+				install ? chip(theme, "ready to import") : statusChip(theme, "error", "cannot be imported as reviewed"),
 				plan.format ? chip(theme, importFormatWords(plan.format), "muted") : null,
 			],
 			width,
