@@ -7,7 +7,7 @@ import { applyActiveRouteSelection, asAssignmentId } from "./assignment.js";
 import type { AssignmentAttemptStartEvent } from "./assignment-events.js";
 import { type AttemptLedgerSeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { RetryRoutesRefusedError, routeRefusalWords } from "./bundle-support.js";
+import { activeRunEventIdentity, RetryRoutesRefusedError, routeRefusalWords } from "./bundle-support.js";
 import type { ActiveRun, NextRetryRoute } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -266,15 +266,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 			};
 			assignments.attachAttempt(asAssignmentId(run.lineage.rootRunId), handle.events, marker);
 			context.bus.emit("run.progressed", {
-				runId: run.lineage.rootRunId,
-				agentId: run.agentId,
-				task: run.task,
-				...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-				...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-				connectionId: run.connectionId,
-				wireModelId: run.wireModelId,
-				runtimeId: run.runtimeId,
-				runtimeKind: run.runtimeKind,
+				...activeRunEventIdentity(run, run.lineage.rootRunId),
 				event: marker,
 			});
 			terminal = handle.finalPromise;
@@ -359,15 +351,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				const words = routeRefusalWords(connection === run.connectionId ? `${connection}/${model}` : connection, error);
 				refused.push({ connection, model, words });
 				context.bus.emit("run.progressed", {
-					runId: run.lineage.rootRunId,
-					agentId: run.agentId,
-					task: run.task,
-					...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-					...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-					connectionId: run.connectionId,
-					wireModelId: run.wireModelId,
-					runtimeId: run.runtimeId,
-					runtimeKind: run.runtimeKind,
+					...activeRunEventIdentity(run, run.lineage.rootRunId),
 					event: {
 						type: "route_refused",
 						connectionId: connection,

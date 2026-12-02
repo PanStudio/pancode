@@ -18,7 +18,7 @@ import { normalizeAgentSpec } from "../agents/spec.js";
 import { withStoreGrantBoundaries } from "./admission-scope.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { ProbeClaim } from "./bundle-types.js";
-import { readWorkerConnections, resolveDispatchConnection } from "./connection-resolution.js";
+import { resolveDispatchConnection } from "./connection-resolution.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { placedInWorktree } from "./envelope.js";
@@ -50,16 +50,7 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => previewNode(req).node);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
-			const connections = readWorkerConnections(settings);
-			const connection = resolveDispatchConnection(
-				req,
-				recipe,
-				connections.workerDefault,
-				connections.workerProfiles,
-				connections.agentBindings,
-				connections.connectionOrder,
-				providers,
-			);
+			const connection = resolveDispatchConnection(req, recipe, settings, providers);
 			return placedInWorktree(
 				writeModeInput({
 					req,

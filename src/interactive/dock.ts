@@ -62,6 +62,8 @@ export interface DockEntry {
 	ownsStatus?: boolean;
 	/** Stable surface marker id when mounted through `showPancodeOverlayFrame`. */
 	markerId?: string;
+	/** A decision island draws its own frame and its own wait, so the dock adds no rule above it. */
+	island?: boolean;
 }
 
 /** Every open menu shares this body height while the terminal has room. */
@@ -92,6 +94,7 @@ export function dockMount(
 	approval = false,
 	ownsStatus = false,
 	markerId?: string,
+	island = false,
 ): DockEntry {
 	const entry: DockEntry = {
 		frame,
@@ -102,6 +105,7 @@ export function dockMount(
 		...(approval ? { approval } : {}),
 		...(ownsStatus ? { ownsStatus } : {}),
 		...(markerId ? { markerId } : {}),
+		...(island ? { island } : {}),
 	};
 	entriesFor(tui).push(entry);
 	return entry;

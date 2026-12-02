@@ -9,14 +9,17 @@ import type { ConfigContract } from "../config/contract.js";
 import { calculatePricingCostUsd, type EffectivePricing } from "../providers/catalog.js";
 import type { CapabilityFlags } from "../providers/index.js";
 import { ceilChars } from "../session/context-accounting.js";
-import type { DispatchLifecycleStage } from "./bundle-types.js";
+import type { ActiveRun, DispatchLifecycleStage } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./drain-allowance.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
+import { recordRunTimingBestEffort } from "./phase-timing.js";
 import type { RouteDecisionV1 } from "./route-decision.js";
 import { type RunCallUsage, unobservedRunUsageFacts } from "./run-call-usage.js";
-import type { DispatchRequestOrigin, RunNodeIdentity, RunResultDraft } from "./types.js";
+import type { RunRegistry } from "./state.js";
+import type { DispatchRequestOrigin, RunNodeIdentity, RunPhaseMarks, RunResultDraft } from "./types.js";
 import { buildDynamicPromptMessages } from "./worker-dynamic-prompt.js";
 
 /** How long after a long-lived surface asks for it route history warming begins. */
@@ -133,6 +136,98 @@ export function conservativeRouteAdmissionEstimateUsd(
 
 export function rootOriginFields(req: DispatchRequest): { rootRequestOrigin?: DispatchRequestOrigin } {
 	return req.rootRequestOrigin !== undefined ? { rootRequestOrigin: req.rootRequestOrigin } : {};
+}
+
+export function attemptEventIdentity(
+	runId: string,
+	req: Pick<DispatchRequest, "agentId" | "task">,
+	lifecycle: Pick<DispatchLifecycleStage, "agentAudience" | "requestOrigin" | "connection" | "runtimeKind">,
+) {
+	return {
+		runId,
+		agentId: req.agentId,
+		task: req.task,
+		agentAudience: lifecycle.agentAudience,
+		requestOrigin: lifecycle.requestOrigin,
+		connectionId: lifecycle.connection.connection.id,
+		wireModelId: lifecycle.connection.wireModelId,
+		runtimeId: lifecycle.connection.runtime.id,
+		runtimeKind: lifecycle.runtimeKind,
+	};
+}
+
+export function fleetBoardFields(
+	req: Pick<DispatchRequest, "gate" | "council" | "reroutes">,
+	lifecycle: Pick<DispatchLifecycleStage, "budgetEnvelope" | "connection">,
+	endpoint: { key: string; label: string; limit: number } | null,
+	placement: { node: { id: string } } | null | undefined,
+) {
+	return {
+		budget: lifecycle.budgetEnvelope,
+		...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
+		...(placement !== undefined && placement !== null ? { node: placement.node.id } : {}),
+		...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
+		...(req.council !== undefined ? { council: req.council } : {}),
+		...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
+		...(lifecycle.connection.modelCapabilities !== undefined &&
+		lifecycle.connection.modelCapabilities !== null &&
+		lifecycle.connection.modelCapabilities.contextWindow > 0
+			? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
+			: {}),
+	};
+}
+
+export function activeRunEventIdentity(run: ActiveRun, runId = run.runId) {
+	return {
+		runId,
+		agentId: run.agentId,
+		task: run.task,
+		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
+		...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
+		connectionId: run.connectionId,
+		wireModelId: run.wireModelId,
+		runtimeId: run.runtimeId,
+		runtimeKind: run.runtimeKind,
+	};
+}
+
+export function runProvenanceFields<S extends object>(
+	req: Pick<DispatchRequest, "contextSeed" | "gate" | "council" | "plan">,
+	lifecycle: Pick<DispatchLifecycleStage, "pipeline" | "briefing" | "personaOverride" | "decisionRefs">,
+	steering?: ReadonlyArray<S>,
+) {
+	return {
+		...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
+		...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
+		...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
+		...(steering !== undefined && steering.length > 0 ? { steering: steering.map((entry) => ({ ...entry })) } : {}),
+		...(req.gate !== undefined ? { gate: req.gate } : {}),
+		...(req.council !== undefined ? { council: req.council } : {}),
+		...(req.plan !== undefined ? { plan: req.plan } : {}),
+		...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
+		...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
+	};
+}
+
+export function recordFinalRunTimingAndDrops(
+	runId: string,
+	eventPump: { droppedEvents: () => number },
+	timing: RunPhaseMarks,
+	runRegistryRef: Pick<RunRegistry, "update">,
+): string {
+	if (eventPump.droppedEvents() > 0) {
+		reportDispatchDiagnostic(
+			`run ${runId}`,
+			new Error(`${eventPump.droppedEvents()} event(s) dropped from the bounded consumer tee`),
+		);
+	}
+	const endedAt = new Date().toISOString();
+	timing.endedAt = endedAt;
+	recordRunTimingBestEffort(
+		() => runRegistryRef.update(runId, { timing: { ...timing } }),
+		(error) => reportDispatchDiagnostic(`record final timing for run ${runId}`, error),
+	);
+	return endedAt;
 }
 
 /** The move a start event names: only one that actually left the route it came from. */

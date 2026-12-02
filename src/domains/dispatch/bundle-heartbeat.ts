@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import { cancelDetail, FLEET_CANCEL_DETAIL, takeRunCancelRequest } from "./cancel-requests.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -65,15 +66,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 
 	function emitHeartbeatStatus(run: ActiveRun, status: HeartbeatStatus): void {
 		context.bus.emit("run.progressed", {
-			runId: run.runId,
-			agentId: run.agentId,
-			task: run.task,
-			connectionId: run.connectionId,
-			wireModelId: run.wireModelId,
-			runtimeId: run.runtimeId,
-			runtimeKind: run.runtimeKind,
-			...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-			...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
+			...activeRunEventIdentity(run),
 			event: {
 				type: "heartbeat_status",
 				status,

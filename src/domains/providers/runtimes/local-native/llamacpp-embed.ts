@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Api, Model } from "../../../../engine/types.js";
-
-import { probeHttp, probeJson } from "../../probe/http.js";
+import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { EmbedResult } from "../../types/inference.js";
-import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
-import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
-import { probeLlamaCppProps, probeOpenAIModels } from "../common/probe-helpers.js";
+import type { ProbeContext, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
+import { connectionRootUrl } from "../common/local-synth.js";
+import { llamaCppRuntimeBase, probeLlamaCppMetadataOnly } from "./llamacpp.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: false,
@@ -23,10 +20,6 @@ const defaultCapabilities: CapabilityFlags = {
 	contextWindow: 8192,
 	maxTokens: 0,
 };
-
-function connectionUrl(connection: ConnectionDescriptor): string | null {
-	return connectionRootUrl(connection);
-}
 
 interface NativeEmbeddingItem {
 	index?: number;
@@ -59,48 +52,17 @@ function flattenNativeEmbedding(entry: NativeEmbeddingItem): number[] {
 const llamacppEmbedRuntime: RuntimeDescriptor = {
 	id: "llamacpp-embed",
 	displayName: "llama.cpp (embeddings)",
-	kind: "http",
-	tier: "local-native",
-	apiFamily: "openai-completions",
-	auth: "api-key",
-	defaultCapabilities,
+	...llamaCppRuntimeBase(defaultCapabilities),
 	hidden: true,
-	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionUrl(connection);
-		if (!base) return { ok: false, error: "connection has no url" };
-		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
-		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
-		if (!health.ok) return health;
-		// Inference POSTs can load a model. Even /props?model=<id> can load a
-		// router worker, so ordinary discovery reads only the root metadata.
-		const props = await probeLlamaCppProps(base, ctx);
-		const result: ProbeResult = {
-			ok: true,
-			notes: ["Embedding inference not qualified: discovery read health and metadata only."],
-		};
-		if (health.latencyMs !== undefined) result.latencyMs = health.latencyMs;
-		if (props.discoveredCapabilities) result.discoveredCapabilities = props.discoveredCapabilities;
-		if (props.serverVersion) result.serverVersion = props.serverVersion;
-		return result;
-	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionUrl(connection);
-		if (!base) return [];
-		return probeOpenAIModels(base, ctx);
-	},
-	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		return synthLocalModel({
+	probe(connection: ConnectionDescriptor, ctx: ProbeContext) {
+		return probeLlamaCppMetadataOnly(
 			connection,
-			wireModelId,
-			kb,
-			defaultCapabilities,
-			apiFamily: "openai-completions",
-			provider: "llamacpp",
-			baseUrlForConnection: withV1,
-		});
+			ctx,
+			"Embedding inference not qualified: discovery read health and metadata only.",
+		);
 	},
 	async embed(connection: ConnectionDescriptor, input: string | string[], ctx: ProbeContext): Promise<EmbedResult> {
-		const base = connectionUrl(connection);
+		const base = connectionRootUrl(connection);
 		if (!base) throw new Error("connection has no url");
 		const modelId = connection.defaultModel ?? "default";
 		const inputs = Array.isArray(input) ? input : [input];
@@ -133,21 +95,14 @@ const llamacppEmbedRuntime: RuntimeDescriptor = {
 			throw new Error(`llama.cpp embedding failed: ${oai.error ?? "invalid OAI embedding response"}`);
 		}
 		if (ctx.signal?.aborted) throw new Error("llama.cpp embedding failed: aborted by caller");
-		const probeOpts = { url: `${base}/embedding`, timeoutMs: ctx.httpTimeoutMs } as const;
-		const native = await (ctx.signal
-			? probeJson<NativeEmbeddingItem[]>({
-					...probeOpts,
-					method: "POST",
-					body: JSON.stringify({ content: inputs }),
-					headers: { "content-type": "application/json" },
-					signal: ctx.signal,
-				})
-			: probeJson<NativeEmbeddingItem[]>({
-					...probeOpts,
-					method: "POST",
-					body: JSON.stringify({ content: inputs }),
-					headers: { "content-type": "application/json" },
-				}));
+		const native = await probeJson<NativeEmbeddingItem[]>({
+			url: `${base}/embedding`,
+			method: "POST",
+			timeoutMs: ctx.httpTimeoutMs,
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ content: inputs }),
+			...(ctx.signal ? { signal: ctx.signal } : {}),
+		});
 		if (!native.ok || !native.data) {
 			throw new Error(`llama.cpp embedding failed: ${native.error ?? "unknown"}`);
 		}

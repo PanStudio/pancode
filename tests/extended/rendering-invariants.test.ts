@@ -37,7 +37,6 @@ import {
 	visibleWidth,
 } from "../../src/engine/tui.js";
 import {
-	approvalParkedNotice,
 	budgetAlertNotice,
 	middlewareHookFailedSessionNotice,
 	safetyBlockedNotice,
@@ -3207,11 +3206,6 @@ describe("transcript block grammar", () => {
 	// The emitter names the source, so a two-sentence bus notice is a titled callout and a
 	// one-line event keeps its gutter row at every width.
 	it("renders multi-sentence bus notices as titled callouts and leaves one-line events in the gutter", () => {
-		const parked = approvalParkedNotice(
-			"bash",
-			{ classification: { actionClass: "execute" }, kind: "ask", ruleId: "rail-7" } as never,
-			"default",
-		);
 		const escalation = workerEscalationNotice({
 			requestId: "req-1",
 			tool: "bash",
@@ -3221,7 +3215,6 @@ describe("transcript block grammar", () => {
 			axis: "autonomy:default",
 		});
 		const notices = [
-			[parked, "Approval"],
 			[budgetAlertNotice({ level: "over", currentUsd: 5.12, ceilingUsd: 5 }), "Budget"],
 			[
 				safetyBlockedNotice({

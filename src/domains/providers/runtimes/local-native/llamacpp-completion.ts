@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { writeDiagnostic } from "../../../../core/diagnostics.js";
-import type { Api, Model } from "../../../../engine/types.js";
-
-import { probeHttp } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { CompleteOptions, CompletionChunk, InfillOptions } from "../../types/inference.js";
-import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
-import { connectionRootUrl, synthLocalModel, withV1 } from "../common/local-synth.js";
-import {
-	detectModelMismatch,
-	probeLlamaCppModelStatus,
-	probeLlamaCppProps,
-	probeOpenAIModels,
-} from "../common/probe-helpers.js";
+import { connectionRootUrl } from "../common/local-synth.js";
+import { detectModelMismatch, probeLlamaCppModelStatus, probeLlamaCppProps } from "../common/probe-helpers.js";
+import { llamaCppRuntimeBase, probeLlamaCppHealth } from "./llamacpp.js";
 
 const defaultCapabilities: CapabilityFlags = {
 	chat: false,
@@ -30,10 +22,6 @@ const defaultCapabilities: CapabilityFlags = {
 	contextWindow: 8192,
 	maxTokens: 4096,
 };
-
-function connectionUrl(connection: ConnectionDescriptor): string | null {
-	return connectionRootUrl(connection);
-}
 
 interface RawCompletionChunk {
 	content?: unknown;
@@ -148,18 +136,12 @@ function buildInfillBody(opts: InfillOptions): Record<string, unknown> {
 const llamacppCompletionRuntime: RuntimeDescriptor = {
 	id: "llamacpp-completion",
 	displayName: "llama.cpp (completion / infill)",
-	kind: "http",
-	tier: "local-native",
-	apiFamily: "openai-completions",
-	auth: "api-key",
-	defaultCapabilities,
+	...llamaCppRuntimeBase(defaultCapabilities),
 	hidden: true,
 	async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
-		const base = connectionUrl(connection);
-		if (!base) return { ok: false, error: "connection has no url" };
-		const healthOpts = { url: `${base}/health`, timeoutMs: ctx.httpTimeoutMs } as const;
-		const health = await (ctx.signal ? probeHttp({ ...healthOpts, signal: ctx.signal }) : probeHttp(healthOpts));
-		if (!health.ok) return health;
+		const check = await probeLlamaCppHealth(connection, ctx);
+		if (!check.ok) return check.result;
+		const { base, health } = check;
 		const props = await probeLlamaCppProps(base, ctx, connection.defaultModel);
 		const status = await probeLlamaCppModelStatus(base, connection, ctx);
 		const enriched: ProbeResult = { ...health };
@@ -178,30 +160,14 @@ const llamacppCompletionRuntime: RuntimeDescriptor = {
 		if (status.cacheAdvisories && status.cacheAdvisories.length > 0) enriched.cacheAdvisories = status.cacheAdvisories;
 		return enriched;
 	},
-	async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
-		const base = connectionUrl(connection);
-		if (!base) return [];
-		return probeOpenAIModels(base, ctx);
-	},
-	synthesizeModel(connection: ConnectionDescriptor, wireModelId: string, kb: KnowledgeBaseHit | null): Model<Api> {
-		return synthLocalModel({
-			connection,
-			wireModelId,
-			kb,
-			defaultCapabilities,
-			apiFamily: "openai-completions",
-			provider: "llamacpp",
-			baseUrlForConnection: withV1,
-		});
-	},
 	async *complete(connection: ConnectionDescriptor, opts: CompleteOptions): AsyncIterable<CompletionChunk> {
-		const base = connectionUrl(connection);
+		const base = connectionRootUrl(connection);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/completion`, buildCompleteBody(opts), opts.signal);
 		for await (const chunk of streamSse(body)) yield chunk;
 	},
 	async *infill(connection: ConnectionDescriptor, opts: InfillOptions): AsyncIterable<CompletionChunk> {
-		const base = connectionUrl(connection);
+		const base = connectionRootUrl(connection);
 		if (!base) throw new Error("connection has no url");
 		const body = await postStream(`${base}/infill`, buildInfillBody(opts), opts.signal);
 		for await (const chunk of streamSse(body)) yield chunk;

@@ -3,49 +3,25 @@
 /**
  * `/handoff` review: the document, before anything is written anywhere.
  *
- * The box opens as soon as the command is admitted and names the extraction
- * while it runs, so the wait has an owner, an elapsed clock and a way out. The
- * operator then reads the rendered Markdown here and chooses. Enter accepts the
- * document as it stands, `e` hands it to `$EDITOR` through the same external
- * editor flow the composer uses and comes back with whatever was saved, and Esc
- * cancels the whole handoff. Cancel is the important one: nothing has been
- * written at the point this overlay opens, so leaving it costs the extraction
- * round and nothing else.
+ * The island first shows extraction progress, then opens the exact Markdown for review.
+ * Nothing is written before Enter accepts it; editing round-trips through $EDITOR.
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
-import {
-	isKeyRelease,
-	matchesKey,
-	type OverlayHandle,
-	type TUI,
-	truncateToWidth,
-	wrapTextWithAnsi,
-} from "../../engine/tui.js";
+import { isKeyRelease, matchesKey, type OverlayHandle, type TUI } from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
+import type { IslandWindow } from "../decision-island.js";
 import {
-	buildResponsiveHint,
-	createCachedBody,
-	FocusBox,
-	fitHintEntries,
-	fitHintEntryList,
-	type HintEntry,
-	showPancodeOverlayFrame,
-	windowRows,
-} from "../overlay-frame.js";
-import {
-	animationStep,
-	chipRows,
-	choiceRows,
-	factRows,
-	GLYPH,
-	keyCap,
-	markdownTheme,
-	pancodeTheme,
-	positionRow,
-	sectionRule,
-	spinnerFrame,
-} from "../theme/index.js";
+	ISLAND_FRAME,
+	ISLAND_MAX_WIDTH,
+	islandButtons,
+	islandFace,
+	islandFrame,
+	islandVerdict,
+	wordCut,
+} from "../decision-island.js";
+import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { animationStep, GLYPH, markdownTheme, pancodeTheme, spinnerFrame } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { scrollJump } from "./confirm-once.js";
 
@@ -94,117 +70,17 @@ export interface HandoffReviewOverlaySession extends OverlayHandle {
 }
 
 const CHOICES = [
-	{
-		key: "Enter",
-		verb: "accept",
-		consequence: "opens a new session seeded with this text; this one stays in /resume",
-		tone: "action",
-	},
-	{ key: "e", verb: "edit", consequence: "opens it in $EDITOR; what you save comes back here" },
-	{ key: "Esc", verb: "cancel", consequence: "stays in this session; nothing is written" },
+	{ key: "Enter", label: ["Accept", "Accept"] },
+	{ key: "e", label: ["Edit in editor", "Edit"] },
+	{ key: "Esc", label: ["Stay here", "Stay"] },
 ] as const;
 
-const PREPARING_CHOICES = [
-	{ key: "Esc", verb: "cancel", consequence: "stops the extraction; nothing is written" },
-] as const;
+const PREPARING_CHOICES = [{ key: "Esc", label: ["Cancel", "Cancel"] }] as const;
 
 const PREPARATION_WORDS: Readonly<Record<HandoffPreparationStage, string>> = {
 	reading: "Reading this session for what the next one needs",
 	repairing: "The first answer could not be read, so asking once more",
 };
-
-/** The goal, what the box is waiting on and for how long, and the one key that applies. */
-function formatPreparingBody(
-	goal: string,
-	stage: HandoffPreparationStage,
-	route: string | null,
-	elapsedMs: number,
-	spinner: string,
-	width: number,
-): string[] {
-	const theme = pancodeTheme();
-	const contentWidth = Math.max(1, Math.floor(width));
-	return [
-		...factRows(theme, [{ label: "goal", value: goal }], contentWidth),
-		sectionRule(theme, contentWidth, "Preparing", { meta: formatWaitClock(elapsedMs) }),
-		...wrapTextWithAnsi(theme.fg("activity", `${spinner} ${PREPARATION_WORDS[stage]}${GLYPH.ellipsis}`), contentWidth),
-		...(route === null
-			? []
-			: [truncateToWidth(theme.fg("annotation", `asking ${route}`), contentWidth, GLYPH.ellipsis, false)]),
-		...wrapTextWithAnsi(
-			theme.fg("annotation", "The document opens here for review. Nothing is written until you accept it."),
-			contentWidth,
-		),
-		...choiceRows(theme, [...PREPARING_CHOICES], contentWidth),
-	];
-}
-
-/**
- * Render the body. Pure so the layout is testable without a TUI: the goal, the
- * document as rendered Markdown windowed to `rows`, and the three keys with
- * what each one does, pinned beneath. Zero rows means the frame has not said.
- */
-/** The review's rail, in the order it gives keys up. */
-const REVIEW_RAIL: ReadonlyArray<HintEntry> = [
-	{ key: "Enter", verb: "accept" },
-	{ key: GLYPH.upDown, verb: "scroll" },
-	{ key: "e", verb: "edit" },
-	{ key: "Esc", verb: "cancel" },
-];
-
-function formatHandoffReviewBody(
-	goal: string,
-	document: string,
-	width: number,
-	scroll: number,
-	rows = 0,
-	railRoom = 0,
-	renderedMarkdown?: readonly string[],
-): { lines: string[]; maxScroll: number } {
-	const theme = pancodeTheme();
-	const contentWidth = Math.max(1, Math.floor(width));
-	const rendered =
-		renderedMarkdown ??
-		new Markdown(document, 0, 0, markdownTheme(theme))
-			.render(contentWidth)
-			.map((line) => theme.base("decisionExplanation", line));
-	let choices = choiceRows(theme, [...CHOICES], contentWidth);
-	let head = factRows(theme, [{ label: "goal", value: goal }], contentWidth);
-	// A short dock gives up, in order, the goal (the document's own Goal line says
-	// it) and then each key's consequence, so the document keeps four rows and all
-	// three keys stay on screen. The frame's cut at 40x15 hid the keys behind
-	// `… 10 more rows` under a second position row.
-	const MIN_DOCUMENT_ROWS = 4;
-	const roomFor = (): number => rows - head.length - 1 - choices.length;
-	if (rows > 0 && roomFor() < MIN_DOCUMENT_ROWS) head = [];
-	if (rows > 0 && roomFor() < MIN_DOCUMENT_ROWS) {
-		// The bare keys name only what the rail could not keep: at 40x15 the body
-		// repeated the rail's accept and cancel and spent a third of the dock on them.
-		const kept = railRoom > 0 ? fitHintEntryList(REVIEW_RAIL, railRoom).kept : [];
-		const missing = CHOICES.filter((choice) => !kept.some((entry) => entry.key === choice.key));
-		choices = chipRows(
-			theme,
-			missing.map((choice) => `${keyCap(theme, choice.key)} ${theme.fg("menuDescription", choice.verb)}`),
-			contentWidth,
-		);
-	}
-	const budget = rows > 0 ? Math.max(1, roomFor()) : HANDOFF_REVIEW_VISIBLE_ROWS;
-	const fits = rendered.length <= budget;
-	const pane = windowRows(rendered, scroll, fits ? budget : budget - 1);
-	const count = `${rendered.length} line${rendered.length === 1 ? "" : "s"}`;
-	return {
-		lines: [
-			...head,
-			sectionRule(theme, contentWidth, "Document", { meta: fits ? count : "" }),
-			...pane.window,
-			...(pane.position === null
-				? []
-				: [positionRow(theme, { ...pane.position, unit: "lines", keys: [`${GLYPH.upDown} scroll`] }, contentWidth)]),
-			...choices,
-		],
-		maxScroll: pane.maxScroll,
-	};
-}
 
 export function openHandoffReviewOverlay(
 	tui: TUI,
@@ -216,52 +92,62 @@ export function openHandoffReviewOverlay(
 	let route: string | null = null;
 	const now = options.now ?? Date.now;
 	const openedAt = now();
-	let scroll = 0;
-	let maxScroll = 0;
+	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
 	let settled = false;
 	// One Markdown render per (document, width, skin): the review is read for
 	// a while and the document changes only through the editor. Scrolling slices
 	// the cached Markdown rows instead of re-parsing the whole document.
 	let markdownMemo: { text: string; width: number; epoch: number; lines: string[] } | null = null;
-	let memo: { key: string; lines: string[]; maxScroll: number } | null = null;
-	let railRoom = 0;
-	const cached = createCachedBody((width, rows) => {
+	const body = createCachedBody((width, rows) => {
+		const theme = pancodeTheme();
+		const island = Math.min(width, ISLAND_MAX_WIDTH);
+		const inner = Math.max(1, island - ISLAND_FRAME);
+		const budget = rows > 0 ? Math.max(1, rows - 2) : HANDOFF_REVIEW_VISIBLE_ROWS;
+		const goal = theme.fg("annotation", wordCut(`Goal: ${options.goal}`, inner));
+		const { rows: buttons } = islandButtons(theme, preparing ? PREPARING_CHOICES : CHOICES, "info", [], inner);
 		if (preparing) {
-			return formatPreparingBody(options.goal, stage, route, now() - openedAt, spinnerFrame(animationStep(now())), width);
+			const stamp = now();
+			const elapsed = formatWaitClock(stamp - openedAt);
+			const status = theme.fg(
+				"activity",
+				wordCut(`${spinnerFrame(animationStep(stamp), true)} ${elapsed} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`, inner),
+			);
+			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
+			window.buttonsShown = budget > 1;
+			const face = [
+				status,
+				...facts.slice(0, Math.max(0, budget - 1 - buttons.length)),
+				...(window.buttonsShown ? buttons : []),
+			];
+			return islandFrame(theme, face, island, null);
 		}
-		const contentWidth = Math.max(1, Math.floor(width));
 		const epoch = skinEpoch();
 		if (
 			markdownMemo === null ||
 			markdownMemo.text !== text ||
-			markdownMemo.width !== contentWidth ||
+			markdownMemo.width !== inner ||
 			markdownMemo.epoch !== epoch
 		) {
-			const theme = pancodeTheme();
 			markdownMemo = {
 				text,
-				width: contentWidth,
+				width: inner,
 				epoch,
 				lines: new Markdown(text, 0, 0, markdownTheme(theme))
-					.render(contentWidth)
+					.render(inner)
 					.map((line) => theme.base("decisionExplanation", line)),
 			};
 		}
-		const key = `${width}|${rows}|${railRoom}|${scroll}|${epoch}|${text}`;
-		if (memo?.key !== key) {
-			const built = formatHandoffReviewBody(options.goal, text, width, scroll, rows, railRoom, markdownMemo.lines);
-			memo = { key, lines: built.lines, maxScroll: built.maxScroll };
-		}
-		maxScroll = memo.maxScroll;
-		return memo.lines;
-	});
-	const body = Object.assign(cached, {
-		setRailRoom(cells: number): void {
-			const next = Math.max(0, Math.floor(cells));
-			if (next === railRoom) return;
-			railRoom = next;
-			cached.touch();
-		},
+		const verdict = [
+			...islandVerdict(
+				theme,
+				theme.fg("heading", "Handoff opens a new seeded session and keeps this one."),
+				"info",
+				inner,
+			),
+			goal,
+		];
+		const face = islandFace(theme, { verdict, body: markdownMemo.lines, buttons }, inner, budget, window);
+		return islandFrame(theme, face, island, null);
 	});
 
 	// Nothing else redraws an idle screen, so the wait's clock keeps its own time.
@@ -278,7 +164,7 @@ export function openHandoffReviewOverlay(
 	};
 
 	const accept = (): void => {
-		if (settled) return;
+		if (settled || !window.buttonsShown) return;
 		settled = true;
 		stopClock();
 		options.onAccept(text);
@@ -290,12 +176,13 @@ export function openHandoffReviewOverlay(
 		options.onCancel();
 	};
 	const scrollBy = (delta: number): void => {
-		scroll = Math.max(0, Math.min(maxScroll, scroll + delta));
+		window.scroll = Math.max(0, Math.min(window.maxScroll, window.scroll + delta));
 		body.touch();
 		tui.requestRender();
 	};
 
 	const focus = new FocusBox(body, {
+		x: 0,
 		// Keys are matched by name, never by raw bytes: under the kitty keyboard
 		// protocol Esc arrives as CSI 27 u, and a byte comparison against "\x1b"
 		// left the overlay unanswerable. Everything unmatched is swallowed.
@@ -305,9 +192,9 @@ export function openHandoffReviewOverlay(
 				if (matchesKey(data, "escape")) cancel();
 				return;
 			}
-			const jump = scrollJump(data, scroll, maxScroll);
+			const jump = scrollJump(data, window.scroll, window.maxScroll);
 			if (jump !== null) {
-				scrollBy(jump - scroll);
+				scrollBy(jump - window.scroll);
 				return;
 			}
 			if (matchesKey(data, "up")) {
@@ -330,7 +217,8 @@ export function openHandoffReviewOverlay(
 				const edited = options.onEdit(text);
 				if (edited !== null) {
 					text = edited;
-					scroll = 0;
+					window.scroll = 0;
+					window.buttonsShown = false;
 					body.touch();
 				}
 				tui.requestRender(true);
@@ -338,15 +226,20 @@ export function openHandoffReviewOverlay(
 		},
 	});
 
+	const cancelPreparing = buildResponsiveHint([], { key: "Esc", verb: "cancel" });
+	const cancelReview = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], {
+		key: "Esc",
+		verb: "stay here",
+	});
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		anchor: "center",
 		width: handoffReviewOverlayWidth(options.columns),
 		markerId: "handoff-review",
+		adaptiveHeight: true,
+		island: true,
+		awaitingInput: () => !preparing,
 		title: () => (preparing ? HANDOFF_PREPARING_OVERLAY_TITLE : HANDOFF_REVIEW_OVERLAY_TITLE),
-		footerHint: (innerWidth) =>
-			(preparing
-				? buildResponsiveHint([], { key: "Esc", verb: "cancel" })
-				: (room: number) => fitHintEntries(REVIEW_RAIL, room - 3))(innerWidth),
+		footerHint: (innerWidth) => (window.buttonsShown ? "" : (preparing ? cancelPreparing : cancelReview)(innerWidth)),
 	});
 
 	return {
@@ -356,6 +249,7 @@ export function openHandoffReviewOverlay(
 			if (settled) return;
 			text = document;
 			preparing = false;
+			window.buttonsShown = false;
 			stopClock();
 			body.touch();
 			tui.requestRender();

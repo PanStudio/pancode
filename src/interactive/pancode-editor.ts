@@ -486,26 +486,6 @@ export class PancodeEditor extends Editor {
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
 	}
 
-	/**
-	 * The draft's own units for the bottom rail: which shell a `!` line runs in, and how tall a draft is that overflows.
-	 * Both read `submitted`, the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
-	 * `!echo 1[paste #1 +31 lines]` reads as the 31-line prompt Enter sends, not as a shell line (FX-11b).
-	 */
-	private draftRailLead(
-		submitted: string,
-		hidden: number,
-		theme: PancodeTheme,
-	): { shell: readonly string[]; lines: string | null } {
-		const forms = this.chrome.isShellDraftLearned?.() === true ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
-		const shell =
-			this.chrome.getDraftOperator?.(submitted) === "shell"
-				? forms[submitted.trimStart().startsWith("!!") ? "private" : "shared"]
-				: [];
-		const count = submitted.split("\n").length;
-		const taller = hidden > 0 || count > this.getLines().length;
-		return { shell, lines: taller ? theme.fg("positionCount", `${count} lines`) : null };
-	}
-
 	/** An approval's title and keys take the rail to a three-column stretch: at 60 columns the shared room cut the queue count. */
 	private approvalLabelRoom(width: number): number {
 		return Math.max(1, width - 6);
@@ -531,14 +511,15 @@ export class PancodeEditor extends Editor {
 		let leadShellKind: "" | "shared" | "private" = "";
 		let leadShellLearned = false;
 		let leadLineCount = 0;
-		let submittedForLead: string | null = null;
 		if (needsLead) {
-			submittedForLead = this.getTextForSubmit();
-			if (this.chrome.getDraftOperator?.(submittedForLead) === "shell") {
-				leadShellKind = submittedForLead.trimStart().startsWith("!!") ? "private" : "shared";
+			// The lead reads the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
+			// `!echo 1[paste #1 +31 lines]` reads as the 31-line prompt Enter sends, not as a shell line (FX-11b).
+			const submitted = this.getTextForSubmit();
+			if (this.chrome.getDraftOperator?.(submitted) === "shell") {
+				leadShellKind = submitted.trimStart().startsWith("!!") ? "private" : "shared";
 				leadShellLearned = this.chrome.isShellDraftLearned?.() === true;
 			}
-			const count = submittedForLead.split("\n").length;
+			const count = submitted.split("\n").length;
 			if (hiddenTotal > 0 || count > this.getLines().length) leadLineCount = count;
 		}
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
@@ -558,13 +539,7 @@ export class PancodeEditor extends Editor {
 		const room = this.approvalLabelRoom(width);
 		const hint =
 			mode === "CONFIRM"
-				? confirmRailHint(
-						theme,
-						Math.max(1, room - (scroll ? visibleWidth(scroll) + 3 : 0)) + 3,
-						text.length > 0,
-						inspection,
-						terms,
-					)
+				? confirmRailHint(theme, Math.max(1, room - (scroll ? visibleWidth(scroll) + 3 : 0)) + 3, inspection, terms)
 				: steer
 					? fitHintEntries(
 							[
@@ -605,12 +580,14 @@ export class PancodeEditor extends Editor {
 		const right = [scroll ? theme.fg("positionCount", scroll) : "", theme.base("keyboardHint", hint)]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
+		const shellForms = leadShellLearned ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
 		const lead =
 			mode === "CONFIRM"
 				? undefined
-				: submittedForLead !== null
-					? this.draftRailLead(submittedForLead, hiddenTotal, theme)
-					: { shell: [] as readonly string[], lines: null };
+				: {
+						shell: leadShellKind === "" ? [] : shellForms[leadShellKind],
+						lines: leadLineCount > 0 ? theme.fg("positionCount", `${leadLineCount} lines`) : null,
+					};
 		this.renderedBottomRail = this.bottomRail(
 			width,
 			theme,
@@ -704,7 +681,9 @@ export class PancodeEditor extends Editor {
 		}
 		entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
 		// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-		body = body.slice(0, adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows));
+		const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
+		// An island is framed, so it takes the rows it uses and no compact floor.
+		body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		const pad = " ".repeat(gutter);
 		// A title that can shorten itself is told the room it may take.
 		const tone = entry.frame.dockTone() ?? "sectionHeading";
@@ -733,74 +712,97 @@ export class PancodeEditor extends Editor {
 			// foreground, which a light scheme such as Solarized sets below 4.5:1.
 			this.bottomRail(width, theme, rail, hint?.trim().length ? theme.base("keyboardHint", hint) : "", room),
 		];
-		// The run's state rides on the top rule, so nothing joins the dock under its key rail.
-		return { lines, bodyEnd: lines.length - 1 };
+		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
+		// and says its own wait, so it has no rule.
+		const shownLines = entry.island ? lines.slice(1) : lines;
+		return { lines: shownLines, bodyEnd: shownLines.length - 1 };
 	}
 
 	/**
-	 * A permission card inside the editor's own rails, decisions first (7.4). The top rule is titled `Approval` and its
-	 * right end says what waits and its clock (`‖ needs approval · 3:32 · <actor>`); the bottom rail carries the card's
-	 * keys once. The card gets every row the rails, the footer and a sliver of transcript leave, with no shared ceiling.
-	 * The operator's draft stays editable under it, at most 2 rows and its divider, because Enter is inert while it
-	 * exists (#186).
+	 * A permission card as an island in the dock, decisions first (7.4). The island draws its own frame, so no rule sits
+	 * above it; the bottom rail holds still and carries what the island cannot see (its place in the queue) and any key
+	 * the island has no room for. While the operator steers explicitly, focus moves to the composer below (reading as a
+	 * steer to the asking agent) and the island stays visible but dimmed; pressing Esc returns focus to the island and
+	 * keeps the text without blocking Enter.
 	 */
 	private renderApproval(
 		entry: DockEntry,
 		width: number,
 		theme: PancodeTheme,
-		draft: { rows: string[]; hiddenAbove: number; hiddenBelow: number },
-	): { card: string[]; composer: string[] } {
+		draft: { rows: string[]; hiddenAbove: number; hiddenBelow: number; focused: boolean },
+	): { card: string[]; cardBodyEnd: number; composer: string[] } {
 		const gutter = PancodeEditor.DOCK_GUTTER;
 		const contentWidth = Math.max(1, width - gutter * 2);
 		const pad = " ".repeat(gutter);
-		const rail: EditorRailState = { ...this.railState("CONFIRM"), tone: "attentionRail" };
+		// The timer on the island's edge is the one thing that moves while the card waits.
+		const rail: EditorRailState = { ...this.railState("CONFIRM"), animate: false, tone: "composerRail" };
 		const room = this.approvalLabelRoom(width);
-		const cue = GLYPH.phaseBlocked;
-		const tone = entry.frame.dockTone() ?? "decisionCue";
 		const actor = this.chrome.getApprovalActor?.() ?? "";
-		// The draft's rows and its divider come out of the card's budget, so the whole surface keeps its height.
+		const steerTarget = this.chrome.getApprovalSteerTarget?.();
+		const targetName = steerTarget?.kind === "worker" ? steerTarget.agentId : actor.length > 0 ? actor : "Panos";
+		// The draft's rows and its divider come out of the island's budget, so the whole surface keeps its height; the
+		// row a top rule took is the island's.
 		const draftRows = draft.rows.length > 0 ? draft.rows.length + 1 : 0;
 		const down = draft.hiddenBelow > 0 ? theme.fg("positionCount", `${GLYPH.down}${draft.hiddenBelow}`) : "";
 		entry.frame.setRailRoom?.(room - (down ? visibleWidth(down) + 3 : 0));
-		// The body renders before the rule reads its title, so the rule states the clock this frame draws.
-		const rendered = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) - draftRows));
-		// The frame pads every body to its budget; a card owes no blank rows above its keys.
+		const rendered = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 1 - draftRows));
+		// The frame pads every body to its budget; a card owes no blank rows below its edge.
 		let bodyEnd = rendered.length;
 		while (bodyEnd > 1 && stripTerminalSequences(rendered[bodyEnd - 1] ?? "").trim() === "") bodyEnd -= 1;
-		const title = "Approval";
-		const label = {
-			plain: (titleRoom: number) =>
-				visibleWidth(title) <= titleRoom ? title : truncateToWidth(title, titleRoom, GLYPH.ellipsis, false),
-			paint: (text: string) => theme.style(tone, text, { bold: true }),
-		};
-		// The decision keeps its unit on the rule: it shortens to the clock alone before the title gives way.
-		const decisionRoom = Math.max(1, width - OVERLAY_RULE_CHROME - visibleWidth(title) - visibleWidth(cue) - 1);
-		const decision = entry.frame.dockTitle({ room: decisionRoom, actor });
-		const pending: RuleUnit = {
-			text: `${cue} ${decision}`,
-			paint: (text) =>
-				`${theme.fg("attentionRail", cue)} ${theme.style(tone, text.slice(cue.length + 1), { bold: true })}`,
-		};
-		const hint = entry.frame.dockHint(room - (down ? visibleWidth(down) + 3 : 0) + 4);
-		const keys = [down, hint?.trim().length ? theme.fg("decisionKey", hint) : ""]
+		const queue = entry.frame.dockTitle({ room: Math.max(1, Math.floor(room / 3)), actor: "" });
+		const left = queue.length > 0 ? theme.fg("annotation", queue) : "";
+		const keysRoom = Math.max(1, room - (left ? visibleWidth(left) + 3 : 0) - (down ? visibleWidth(down) + 3 : 0));
+		const hint = draft.focused
+			? fitHintEntries(
+					[
+						{ key: "Enter", verb: "send steer", short: "send", critical: true },
+						{ key: "Esc", verb: "back to card", short: "card", critical: true },
+					],
+					keysRoom,
+				)
+			: (entry.frame.dockHint(keysRoom + 4) ?? "");
+		const keys = [down, hint.trim().length ? theme.base("keyboardHint", hint) : ""]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
 		// Draft rows hidden above the two shown are the divider's own position.
 		const up = draft.hiddenAbove > 0 ? `${GLYPH.up}${draft.hiddenAbove}` : "";
+		// While explicit steer owns focus, dim the island frame, verdict and buttons so focus reads clearly on the steer.
+		const islandRows = rendered
+			.slice(0, bodyEnd)
+			.map((row) =>
+				padAnsi(`${pad}${draft.focused ? theme.fg("annotation", stripTerminalSequences(row)) : row}${pad}`, width),
+			);
+		const divider = draft.focused
+			? padAnsi(
+					`${pad}${rule(theme, contentWidth, {
+						left: `STEER ${GLYPH.next} ${targetName}`,
+						leftToken: "draftState",
+						fillToken: "composerRail",
+						...(up ? { right: up } : {}),
+					})}`,
+					width,
+				)
+			: draft.rows.length > 0
+				? padAnsi(
+						`${pad}${rule(theme, contentWidth, { left: `Steer kept ${GLYPH.sep} type to resume`, leftToken: "annotation", ...(up ? { right: up } : {}) })}`,
+						width,
+					)
+				: null;
 		return {
-			card: [
-				this.overlayRule(width, theme, rail, label, pending),
-				...rendered.slice(0, bodyEnd).map((row) => padAnsi(`${pad}${row}${pad}`, width)),
-				...(draft.rows.length > 0
-					? [
-							padAnsi(
-								`${pad}${rule(theme, contentWidth, { left: "Your draft", leftToken: "annotation", ...(up ? { right: up } : {}) })}`,
-								width,
-							),
-						]
-					: []),
+			card: [...islandRows, ...(divider !== null ? [divider] : [])],
+			cardBodyEnd: islandRows.length,
+			composer: [
+				...draft.rows.map((row) => padAnsi(`${pad}${row}`, width)),
+				renderEditorRail(
+					theme,
+					width,
+					{
+						...(left ? { left, leftRaw: true, leftLead: 1 } : {}),
+						...(keys ? { right: truncateToWidth(keys, keysRoom, GLYPH.ellipsis, false), rightRaw: true } : {}),
+					},
+					rail,
+				),
 			],
-			composer: [...draft.rows, this.bottomRail(width, theme, rail, keys, room)],
 		};
 	}
 
@@ -1083,7 +1085,7 @@ export class PancodeEditor extends Editor {
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				animate: false,
 				now: this.railAnimationTime,
-				...(docked.approval ? { tone: "attentionRail" as const } : {}),
+				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
 			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);
 			this.autocompleteRowMap = lines.map(() => -1);
@@ -1097,21 +1099,29 @@ export class PancodeEditor extends Editor {
 		if (list !== undefined) list.selectedIndex = -1;
 		let lines: string[];
 		try {
-			lines = super.render(width);
+			// Under an approval the draft sits in the dock's gutters, so it wraps at the width it is drawn in.
+			lines = super.render(docked?.approval === true ? Math.max(1, safeWidth - PancodeEditor.DOCK_GUTTER * 2) : width);
 		} finally {
 			if (list !== undefined && keptIndex !== undefined) list.selectedIndex = keptIndex;
 		}
 		if (lines.length === 0) return lines;
 
+		const steerFocused =
+			(mode === "CONFIRM" || docked?.approval === true) && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && lines[1]) {
 			const addressed = mode === "CONFIRM" ? null : this.steerTarget(text);
-			const prompt = addressed
-				? !addressed.live
-					? `${addressed.agentId} ended. Esc returns this composer to PanCode.`
-					: addressed.queued
-						? `${addressed.agentId} is queued and can take a message once it starts.`
-						: `Message for ${addressed.agentId}${GLYPH.ellipsis}`
-				: emptyPromptFor(mode);
+			const steerTarget = steerFocused ? this.chrome.getApprovalSteerTarget?.() : null;
+			const steerLabel =
+				steerTarget?.kind === "worker" ? steerTarget.agentId : (this.chrome.getApprovalActor?.() ?? "") || "Panos";
+			const prompt = steerFocused
+				? `Steer ${steerLabel}${GLYPH.ellipsis}`
+				: addressed
+					? !addressed.live
+						? `${addressed.agentId} ended. Esc returns this composer to PanCode.`
+						: addressed.queued
+							? `${addressed.agentId} is queued and can take a message once it starts.`
+							: `Message for ${addressed.agentId}${GLYPH.ellipsis}`
+					: emptyPromptFor(mode);
 			const compactDoor = mode === "MESSAGE" && prompt === EMPTY_PROMPT && this.chrome.showCompactKeysDoor?.() === true;
 			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
 			const next = lines.slice();
@@ -1127,13 +1137,13 @@ export class PancodeEditor extends Editor {
 				0,
 				input.findIndex((line) => line.includes(FAKE_CURSOR_START)),
 			);
-			// The draft under a decision card shows at most 2 rows (7.4); the rest is counted on its divider and rail.
 			const [start, end] = centeredWindow(input.length, cursor, APPROVAL_DRAFT_ROWS);
-			// An empty composer has nothing to show under the card; its draft returns with the normal rails.
-			const { card, composer } = this.renderApproval(docked, safeWidth, theme, {
-				rows: text.length > 0 ? input.slice(start, end) : [],
-				hiddenAbove: text.length > 0 ? this.renderedTopHidden + start : 0,
-				hiddenBelow: text.length > 0 ? this.renderedBottomHidden + input.length - end : 0,
+			const showComposer = steerFocused || text.length > 0;
+			const { card, cardBodyEnd, composer } = this.renderApproval(docked, safeWidth, theme, {
+				rows: showComposer ? input.slice(start, end) : [],
+				hiddenAbove: showComposer ? this.renderedTopHidden + start : 0,
+				hiddenBelow: showComposer ? this.renderedBottomHidden + input.length - end : 0,
+				focused: steerFocused,
 			});
 			this.autocompleteSourceStart = Number.POSITIVE_INFINITY;
 			this.autocompleteRowMap = [
@@ -1142,7 +1152,7 @@ export class PancodeEditor extends Editor {
 				border,
 			];
 			return [
-				...this.paintComposerBody(card, safeWidth, card.length, "menuOption"),
+				...this.paintComposerBody(card, safeWidth, cardBodyEnd, "menuOption"),
 				...this.paintComposerBody(composer, safeWidth, composer.length - 1, "inputText", 0),
 			];
 		}

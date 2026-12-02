@@ -14,20 +14,21 @@
  * `codex` adapter for PanCode's own login.
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { isRecord } from "../../core/type-guards.js";
-import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
 import type { CodexAccountToken } from "./codex-usage.js";
 import { fetchCodexUsage } from "./codex-usage.js";
-import { readJsonCredentials, snapshotFactory } from "./provider-common.js";
+import {
+	DEFAULT_QUOTA_TIMEOUT_MS,
+	interopCredentialsPath,
+	readJsonCredentials,
+	snapshotFactory,
+	tokenCredentialMethods,
+} from "./provider-common.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
-import { credentialFingerprint } from "./types.js";
 
 export const CODEX_CLI_QUOTA_PROVIDER_ID = "codex-cli";
 
 const DISPLAY_NAME = "Codex CLI";
-const REQUEST_TIMEOUT_MS = 15_000;
 
 export interface CodexCliQuotaOptions {
 	/** Override the credential file location; defaults to `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. */
@@ -37,13 +38,6 @@ export interface CodexCliQuotaOptions {
 	fetch?: typeof globalThis.fetch;
 	timeoutMs?: number;
 	now?: () => Date;
-}
-
-/** Codex's default credential file path, or null when interop rules exclude it. */
-function defaultCodexCredentialsPath(): string | null {
-	const home = explicitAgentHome("CODEX_HOME");
-	if (home) return join(home, "auth.json");
-	return isPancodeHomeRelocated() || interopDisabled() ? null : join(homedir(), ".codex", "auth.json");
 }
 
 /** Extract the access token and account id from a parsed credential document. */
@@ -62,13 +56,13 @@ function parseCodexCliCredentials(raw: unknown): CodexAccountToken | null {
 
 /** Build the read-only `codex-cli` quota adapter. */
 export function createCodexCliQuotaProvider(options: CodexCliQuotaOptions = {}): QuotaProvider {
-	const credentialsPath = options.credentialsPath ?? defaultCodexCredentialsPath();
+	const credentialsPath = options.credentialsPath ?? interopCredentialsPath("CODEX_HOME", ".codex", "auth.json");
 	const readCredentials =
 		options.readCredentials ??
 		(() =>
 			credentialsPath === null ? Promise.resolve(null) : readJsonCredentials(credentialsPath, parseCodexCliCredentials));
 	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 	const now = options.now ?? (() => new Date());
 
 	const snapshot = snapshotFactory(CODEX_CLI_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
@@ -76,15 +70,7 @@ export function createCodexCliQuotaProvider(options: CodexCliQuotaOptions = {}):
 	return {
 		id: CODEX_CLI_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
-
-		async credentialScope(): Promise<string | null> {
-			const credentials = await readCredentials();
-			return credentials === null ? null : credentialFingerprint(CODEX_CLI_QUOTA_PROVIDER_ID, credentials.accessToken);
-		},
-
-		async detect(): Promise<boolean> {
-			return (await readCredentials()) !== null;
-		},
+		...tokenCredentialMethods(CODEX_CLI_QUOTA_PROVIDER_ID, readCredentials),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();

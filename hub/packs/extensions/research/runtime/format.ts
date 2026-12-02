@@ -21,11 +21,6 @@ function stripAnsi(text: string): string {
 	return text.replace(ANSI_ESCAPE, "");
 }
 
-function matchCount(clause: string, pattern: RegExp): number | undefined {
-	const match = pattern.exec(clause);
-	return match?.[1] === undefined ? undefined : Number.parseInt(match[1], 10);
-}
-
 function parseNodeTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
 	let current: Record<string, number> = {};
 	let last: Record<string, number> | undefined;
@@ -52,138 +47,6 @@ function parseNodeTestTally(lines: ReadonlyArray<string>): ResearchGateTally | u
 	return { passed, failed, ...(skipped > 0 ? { skipped } : {}), total, runner: "node:test" };
 }
 
-function parseVitestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
-	for (let index = lines.length - 1; index >= 0; index -= 1) {
-		const match = /^Tests\s+(.+?)\s*\((\d+)\)$/u.exec(lines[index] as string);
-		if (match === null) continue;
-		const clause = match[1] as string;
-		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
-		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
-		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
-		const t = matchCount(clause, /\b(\d+)\s+todo\b/u);
-		if (p === undefined && f === undefined && s === undefined && t === undefined) continue;
-		const passed = p ?? 0;
-		const failed = f ?? 0;
-		const skipped = (s ?? 0) + (t ?? 0);
-		return {
-			passed,
-			failed,
-			...(skipped > 0 ? { skipped } : {}),
-			total: Number.parseInt(match[2] as string, 10),
-			runner: "vitest",
-		};
-	}
-	return undefined;
-}
-
-function parseJestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
-	for (let index = lines.length - 1; index >= 0; index -= 1) {
-		const match = /^Tests:\s+(.+?),\s*(\d+)\s+total$/u.exec(lines[index] as string);
-		if (match === null) continue;
-		const clause = match[1] as string;
-		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
-		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
-		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
-		const pending = matchCount(clause, /\b(\d+)\s+pending\b/u);
-		const todo = matchCount(clause, /\b(\d+)\s+todo\b/u);
-		if (p === undefined && f === undefined && s === undefined && pending === undefined && todo === undefined) continue;
-		const passed = p ?? 0;
-		const failed = f ?? 0;
-		const skipped = (s ?? 0) + (pending ?? 0) + (todo ?? 0);
-		return {
-			passed,
-			failed,
-			...(skipped > 0 ? { skipped } : {}),
-			total: Number.parseInt(match[2] as string, 10),
-			runner: "jest",
-		};
-	}
-	return undefined;
-}
-
-function parseCargoTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
-	let matched = false;
-	let passed = 0;
-	let failed = 0;
-	let ignored = 0;
-	for (const line of lines) {
-		const match = /^test result:\s+(?:ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored\b/u.exec(line);
-		if (match === null) continue;
-		matched = true;
-		passed += Number.parseInt(match[1] as string, 10);
-		failed += Number.parseInt(match[2] as string, 10);
-		ignored += Number.parseInt(match[3] as string, 10);
-	}
-	if (!matched) return undefined;
-	return {
-		passed,
-		failed,
-		...(ignored > 0 ? { skipped: ignored } : {}),
-		total: passed + failed + ignored,
-		runner: "cargo test",
-	};
-}
-
-function parsePytestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
-	for (let index = lines.length - 1; index >= 0; index -= 1) {
-		const match = /^=*\s*(.+?)\s+in\s+\d+(?:\.\d+)?s(?:\s+\([^)]*\))?\s*=*$/u.exec(lines[index] as string);
-		if (match === null) continue;
-		const clause = match[1] as string;
-		const p = matchCount(clause, /\b(\d+)\s+passed\b/u);
-		const f = matchCount(clause, /\b(\d+)\s+failed\b/u);
-		const err = matchCount(clause, /\b(\d+)\s+errors?\b/u);
-		const s = matchCount(clause, /\b(\d+)\s+skipped\b/u);
-		const xf = matchCount(clause, /\b(\d+)\s+xfailed\b/u);
-		const xp = matchCount(clause, /\b(\d+)\s+xpassed\b/u);
-		if (p === undefined && f === undefined && err === undefined && s === undefined) continue;
-		const passed = (p ?? 0) + (xp ?? 0);
-		const failed = (f ?? 0) + (err ?? 0);
-		const skipped = (s ?? 0) + (xf ?? 0);
-		return {
-			passed,
-			failed,
-			...(skipped > 0 ? { skipped } : {}),
-			total: passed + failed + skipped,
-			runner: "pytest",
-		};
-	}
-	return undefined;
-}
-
-function parseGoTestTally(lines: ReadonlyArray<string>): ResearchGateTally | undefined {
-	let passed = 0;
-	let failed = 0;
-	let skipped = 0;
-	for (const line of lines) {
-		const match = /^---\s+(PASS|FAIL|SKIP):\s+\S+/u.exec(line);
-		if (match === null) continue;
-		if (match[1] === "PASS") passed += 1;
-		else if (match[1] === "FAIL") failed += 1;
-		else skipped += 1;
-	}
-	if (passed + failed + skipped > 0) {
-		return {
-			passed,
-			failed,
-			...(skipped > 0 ? { skipped } : {}),
-			total: passed + failed + skipped,
-			runner: "go test",
-		};
-	}
-	let pkgOk = 0;
-	let pkgFail = 0;
-	for (const line of lines) {
-		const match = /^(ok|FAIL)\s+\S+\s+(?:\d+(?:\.\d+)?s|\(cached\))/u.exec(line);
-		if (match === null) continue;
-		if (match[1] === "ok") pkgOk += 1;
-		else pkgFail += 1;
-	}
-	if (pkgOk + pkgFail > 0) {
-		return { passed: pkgOk, failed: pkgFail, total: pkgOk + pkgFail, runner: "go test" };
-	}
-	return undefined;
-}
-
 function formatGateTally(tally: ResearchGateTally): string {
 	const parts: string[] = [];
 	if (tally.passed > 0 || tally.failed === 0) parts.push(`${tally.passed} passed`);
@@ -197,20 +60,14 @@ function clipText(text: string, max: number): string {
 }
 
 /**
- * Summarize a gate check's output into a parsed test-runner tally when recognized (node:test, vitest, jest,
- * pytest, cargo test, go test) or the last meaningful non-empty lines otherwise.
+ * Summarize a gate check's output into a parsed `node:test` tally when recognized, or the last meaningful
+ * non-empty lines otherwise.
  */
 export function summarizeGateOutput(text: string): { tally?: ResearchGateTally; summary: string } {
 	const lines = stripAnsi(text)
 		.split(/\r?\n/u)
 		.map((line) => line.trim());
-	const tally =
-		parseNodeTestTally(lines) ??
-		parseVitestTally(lines) ??
-		parseJestTally(lines) ??
-		parseCargoTestTally(lines) ??
-		parsePytestTally(lines) ??
-		parseGoTestTally(lines);
+	const tally = parseNodeTestTally(lines);
 	if (tally !== undefined) return { tally, summary: formatGateTally(tally) };
 	const meaningful = lines.filter((line) => line.length > 0 && !SEPARATOR_LINE.test(line));
 	const summary = clipText(meaningful.slice(-2).join(" | "), GATE_SUMMARY_MAX_CHARS);

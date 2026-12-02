@@ -46,7 +46,7 @@ import {
 	renderKeyLegend,
 	scrollIndicator,
 } from "./hints.js";
-import { renderCountdown, renderDecisionContext } from "./presentation.js";
+import { renderDecisionContext } from "./presentation.js";
 import type { TextControl } from "./text-controls.js";
 
 /** The question region keeps at least this many rows before the options window shrinks. */
@@ -167,7 +167,6 @@ function composeBody(
 ): { rows: string[]; fits: boolean } {
 	const theme = pancodeTheme();
 	const gap = fit.spacing ? [""] : [];
-	const countdown = renderCountdown(ctx, width, fit.headers);
 	const legend = fit.legend ? renderKeyLegend(ctx, width, fit.headers ? 2 : 1) : [];
 	// A key neither the rail nor the legend could keep is named where it acts.
 	const named = keysOnScreen(ctx, legend);
@@ -175,7 +174,7 @@ function composeBody(
 	const pointToMove = move !== null && !named.includes(move);
 	const otherPointer = named.includes("[t]")
 		? null
-		: !named.includes("[n]") && !named.includes("[?]") && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
+		: !named.includes("[n]") && !named.includes("[?]") && ctx.countdown === null && width >= OTHER_ROW_ALL_KEYS_MIN_WIDTH
 			? OTHER_POINTER_ALL_KEYS
 			: OTHER_POINTER;
 	const position = ctx.harnessInterview
@@ -187,33 +186,29 @@ function composeBody(
 	const strip = fit.headers
 		? [
 				...(position.length === 0 ? [] : [fitRow(theme.style("positionCount", position, { bold: true }), width), ...gap]),
-				...countdown,
 				...(hasMenu ? [] : renderQuestionStrip(ctx, width, fit.spacing)),
 			]
 		: [
 				// In a text field `a` types a letter, so the ledger key is not offered there.
 				...renderCompactPosition(
 					ctx,
-					question,
 					width,
 					pointToMove ? move : null,
 					!named.includes("[a]") && ctx.currentState()?.mode !== "text",
 				),
-				...countdown,
 			];
-	const header = fit.headers ? renderQuestionHeader(ctx, question, width, !hasMenu && ctx.questions.length > 1) : [];
-	const details = renderDecisionContext(ctx.presentation, ctx.detailsToggled, width);
+	const details = renderDecisionContext(ctx, width);
 	const status = ctx.status.length > 0 ? wrapTextWithAnsi(statusChip(theme, "warning", ctx.status), width) : [];
 	const body = [
 		...(ctx.harnessInterview?.intro?.(width) ?? []),
 		...formatAskUserQuestion(question.question, width).map((line) => theme.fg("decisionQuestion", line)),
 	];
-	const fixedTop = [...strip, ...header, ...details];
+	const fixedTop = [...strip, ...details];
 	// The question is what the options answer, so it is sized first: it keeps up
-	// to two thirds of the rows the chrome leaves before the options are laid
+	// to three fifths of the rows the chrome leaves before the options are laid
 	// out, and a short option list hands back what it does not use.
 	const freeRows = maxRows - fixedTop.length - gap.length - legend.length - status.length;
-	const questionFloor = Math.min(body.length, Math.max(MIN_QUESTION_ROWS, Math.floor((freeRows * 2) / 3)));
+	const questionFloor = Math.min(body.length, Math.max(MIN_QUESTION_ROWS, Math.floor((freeRows * 3) / 5)));
 	// The control is sized after the question has claimed its share, so a
 	// long option list cannot push the question off the box.
 	const controlBudget = Math.max(fit.headers ? 4 : 2, freeRows - questionFloor);
@@ -266,7 +261,6 @@ function harnessPosition(ctx: AskUserBodyLayoutState): string {
 /** Where the round stands on one row, for a body that has given up its header rows. */
 function renderCompactPosition(
 	ctx: AskUserBodyLayoutState,
-	question: AskUserQuestion,
 	width: number,
 	moveKey: string | null = null,
 	pointToLedger = false,
@@ -314,10 +308,7 @@ function renderCompactPosition(
 					: [...narrow, keepsCounted]
 				: full;
 		// What the question under the row already explains fits whole or gives way.
-		const optional = [
-			...(ctx.roundsAnswered > 0 ? [`Round ${ctx.roundsAnswered + 1}`] : []),
-			...(question.header ? [escapeTerminalControls(question.header)] : []),
-		];
+		const optional = [...(ctx.roundsAnswered > 0 ? [`Round ${ctx.roundsAnswered + 1}`] : [])];
 		for (const part of optional) if (fits([...parts, part])) parts.push(part);
 	}
 	if (parts.length === 0) return [];
@@ -336,26 +327,20 @@ function renderWaiting(ctx: AskUserBodyLayoutState, width: number, maxRows: numb
 }
 
 /**
- * The row above the question: its header, and the round for a phased
- * interview. `Question 1/1` was a counter over a set of one, printed on every
- * confirmation; a round of several questions names them in the strip instead.
+ * What the island's verdict says after who asks: the question's header, and the round for a phased interview.
+ * `Question 1/1` was a counter over a set of one, printed on every confirmation; a round of several questions names
+ * them in the strip instead, which already carries the active question's name with the cursor on it.
  */
-function renderQuestionHeader(
-	ctx: AskUserBodyLayoutState,
-	question: AskUserQuestion,
-	width: number,
-	stripNamesIt = false,
-): string[] {
+export function verdictFacts(ctx: AskUserBodyLayoutState, stripNamesIt: boolean): string[] {
 	const theme = pancodeTheme();
-	const parts: string[] = [theme.fg("pendingAnswer", ctx.confirmation ? "Confirm" : "Panos asks you")];
-	// The strip above already carries the active question's name with the
-	// cursor on it; the header repeats it only when there is no strip.
-	if (question.header && !stripNamesIt) parts.push(screenTitle(theme, escapeTerminalControls(question.header)));
+	const header = ctx.currentQuestion()?.header;
+	const parts: string[] = [];
+	if (header && !stripNamesIt) parts.push(screenTitle(theme, escapeTerminalControls(header)));
 	if (ctx.questions.length <= 1 && ctx.roundsAnswered > 0) {
 		parts.push(theme.fg("annotation", `Round ${ctx.roundsAnswered + 1}`));
 	}
 	if (ctx.currentState()?.answer.trim()) parts.push(theme.fg("menuDescription", "answered"));
-	return parts.length > 0 ? wrapTextWithAnsi(parts.join(dotSep(theme)), width) : [];
+	return parts;
 }
 
 /**

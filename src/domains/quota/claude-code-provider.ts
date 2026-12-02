@@ -13,19 +13,22 @@
  * Anthropic subscription through the same endpoint.
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { isRecord } from "../../core/type-guards.js";
-import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
 import { ANTHROPIC_USAGE_URL, fetchAnthropicUsage } from "./anthropic-usage.js";
-import { asNumber, readJsonCredentials, snapshotFactory } from "./provider-common.js";
+import {
+	asNumber,
+	DEFAULT_QUOTA_TIMEOUT_MS,
+	interopCredentialsPath,
+	readJsonCredentials,
+	snapshotFactory,
+	tokenCredentialMethods,
+} from "./provider-common.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
-import { credentialFingerprint, formatPlan } from "./types.js";
+import { formatPlan } from "./types.js";
 
 export const CLAUDE_CODE_QUOTA_PROVIDER_ID = "claude-code";
 
 const DISPLAY_NAME = "Claude Code";
-const REQUEST_TIMEOUT_MS = 15_000;
 
 /** The subset of Claude Code's stored OAuth record this adapter needs. */
 export interface ClaudeCodeCredentials {
@@ -47,12 +50,6 @@ export interface ClaudeCodeQuotaOptions {
 	fetch?: typeof globalThis.fetch;
 	timeoutMs?: number;
 	now?: () => Date;
-}
-
-function defaultClaudeCredentialsPath(): string | null {
-	const home = explicitAgentHome("CLAUDE_CONFIG_DIR");
-	if (home) return join(home, ".credentials.json");
-	return isPancodeHomeRelocated() || interopDisabled() ? null : join(homedir(), ".claude", ".credentials.json");
 }
 
 /** Extract the OAuth access token from a parsed credential document. */
@@ -92,13 +89,14 @@ function expiryMessage(credentials: ClaudeCodeCredentials, nowMs: number): strin
 
 /** Build the read-only `claude-code` quota adapter. */
 export function createClaudeCodeQuotaProvider(options: ClaudeCodeQuotaOptions = {}): QuotaProvider {
-	const credentialsPath = options.credentialsPath ?? defaultClaudeCredentialsPath();
+	const credentialsPath =
+		options.credentialsPath ?? interopCredentialsPath("CLAUDE_CONFIG_DIR", ".claude", ".credentials.json");
 	const readCredentials =
 		options.readCredentials ??
 		(() =>
 			credentialsPath === null ? Promise.resolve(null) : readJsonCredentials(credentialsPath, parseClaudeCredentials));
 	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 	const now = options.now ?? (() => new Date());
 
 	const snapshot = snapshotFactory(CLAUDE_CODE_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
@@ -107,15 +105,7 @@ export function createClaudeCodeQuotaProvider(options: ClaudeCodeQuotaOptions = 
 		id: CLAUDE_CODE_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
 		endpoint: ANTHROPIC_USAGE_URL,
-
-		async credentialScope(): Promise<string | null> {
-			const credentials = await readCredentials();
-			return credentials === null ? null : credentialFingerprint(CLAUDE_CODE_QUOTA_PROVIDER_ID, credentials.accessToken);
-		},
-
-		async detect(): Promise<boolean> {
-			return (await readCredentials()) !== null;
-		},
+		...tokenCredentialMethods(CLAUDE_CODE_QUOTA_PROVIDER_ID, readCredentials),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();
