@@ -38,10 +38,28 @@ function fakeMux(available = true) {
 			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
-		async openUtilityPane(request: { argv: ReadonlyArray<string>; cwd: string; label: string }) {
+		isParked: () => false,
+		ownedTabs: () => [],
+		exitedPanes: () => [],
+		forgetExited: () => false,
+		liveSnapshot: async () => null,
+		async openUtilityPane(request: {
+			argv: ReadonlyArray<string>;
+			cwd: string;
+			label: string;
+			name?: string;
+			kind?: "view" | "command" | "peer" | "utility";
+		}) {
 			next += 1;
 			const ref = { paneId: `p${next}`, tabId: "t1", workspaceId: "w1" };
-			records.push({ ref, purpose: "utility", label: request.label, openedAt: next });
+			records.push({
+				ref,
+				purpose: "utility",
+				label: request.label,
+				name: request.name ?? request.label,
+				kind: request.kind ?? "utility",
+				openedAt: next,
+			});
 			calls.push(`open:${request.label}:${request.argv.join(" ")}:${request.cwd}`);
 			return ref;
 		},
@@ -113,36 +131,39 @@ function errorMessage(result: ToolResult): string {
 }
 
 describe("panes tool", () => {
-	it("opens one pane per preset, focuses it on a second open, lists it, and closes it by label", async () => {
+	it("opens one pane per view, focuses it on a second open, lists it, and closes it by name", async () => {
 		const f = fixture();
 		match(
 			output(await f.call({ action: "list" })),
 			/^panes available\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
 		);
-		strictEqual(output(await f.call({ action: "open", preset: "shell" })), "opened the shell pane (p1).");
+		strictEqual(output(await f.call({ action: "open", view: "shell" })), "opened pane 'shell'.");
 		strictEqual(
-			output(await f.call({ action: "open", preset: "shell" })),
-			"the shell pane was already open and is now focused (p1).",
+			output(await f.call({ action: "open", view: "shell" })),
+			"the shell pane was already open and is now focused.",
 		);
-		match(output(await f.call({ action: "list" })), /\n- p1 utility shell$/);
+		match(output(await f.call({ action: "list" })), /\n- shell \(view, tab main, visible, running\)$/);
 		const closed = await f.call({ action: "close", target: "shell" });
 		strictEqual(output(closed), "closed 1 pane(s): shell.");
-		match(errorMessage(await f.call({ action: "close", target: "shell" })), /no PanCode-owned pane matches 'shell'/);
+		match(
+			errorMessage(await f.call({ action: "close", target: "shell" })),
+			/no PanCode-owned pane or tab matches 'shell'/,
+		);
 		deepStrictEqual(f.calls, ["open:shell:/bin/bash -l:/workspace", "focus:p1", "close:p1"]);
 	});
 
-	it("refuses argv, unknown presets, missing fields, and unknown actions before the pane host sees them", async () => {
+	it("refuses argv, unknown views, missing fields, and unknown actions before the pane host sees them", async () => {
 		const f = fixture();
 		const cases: Array<[Record<string, unknown>, RegExp]> = [
-			[{ action: "open", preset: "shell", argv: ["rm", "-rf", "/"] }, /argv panes are operator-only/],
+			[{ action: "open", view: "shell", argv: ["rm", "-rf", "/"] }, /argv panes are operator-only/],
 			[{ action: "list", argv: [] }, /argv panes are operator-only/],
-			[{ action: "open", preset: "vim" }, /action=open requires preset, one of files, logs, shell/],
-			[{ action: "open" }, /action=open requires preset/],
+			[{ action: "open", view: "vim" }, /action=open requires view, one of files, workers, board, logs, shell/],
+			[{ action: "open" }, /action=open requires view/],
 			[{ action: "show" }, /action=show requires target/],
 			[{ action: "close", target: "  " }, /action=close requires target/],
 			[
-				{ action: "zoom", target: "p1" },
-				/action must be show, open, handoff, send, wait, read, close, or list; got 'zoom'/,
+				{ action: "bogus", target: "shell" },
+				/action must be list, open, focus, rename, resize, zoom, park, wake, arrange, close, show, handoff, send, wait, or read; got 'bogus'/,
 			],
 		];
 		for (const [args, expected] of cases) match(errorMessage(await f.call(args)), expected, JSON.stringify(args));
@@ -152,11 +173,11 @@ describe("panes tool", () => {
 	it("names the missing binary and the empty display feed instead of opening a broken pane", async () => {
 		const f = fixture({ bash: null });
 		match(
-			errorMessage(await f.call({ action: "open", preset: "shell" })),
+			errorMessage(await f.call({ action: "open", view: "shell" })),
 			/bash was not found \(install with `install bash/,
 		);
 		match(
-			errorMessage(await fixture().call({ action: "open", preset: "logs" })),
+			errorMessage(await fixture().call({ action: "open", view: "logs" })),
 			/no dispatched run has written a display feed under .* yet/,
 		);
 		deepStrictEqual(f.calls, []);
@@ -166,7 +187,7 @@ describe("panes tool", () => {
 		const f = fixture({ available: false });
 		match(output(await f.call({ action: "list" })), /^panes unavailable/);
 		for (const args of [
-			{ action: "open", preset: "shell" },
+			{ action: "open", view: "shell" },
 			{ action: "show", target: "tester" },
 			{ action: "close", target: "all" },
 		]) {

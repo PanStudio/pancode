@@ -63,8 +63,8 @@ export function createAppStartup(scope: ApplicationScope) {
 			editorChrome: presentation.editorChrome,
 			admitSubmission: (submission) => editorSubmit.admitCapturedText(submission.rawText, lease.abortSignal),
 			undeliveredMessages,
-			notice: (text) => {
-				notifications.add({ level: "warning", text, key: "build:missing-module" });
+			notice: (text, key) => {
+				notifications.add({ level: "warning", text, ...(key ? { key } : {}) });
 				tui.requestRender();
 			},
 			onHydratedFrame: (frameId, interactivity) => {

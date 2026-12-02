@@ -265,7 +265,7 @@ export interface InteractiveSlashRuntime {
 	notice: SlashCommandContext["notice"];
 	dispatchCommand(text: string, draft?: ChatDraft): SlashCommandDispatchResult;
 	/** Admit captured Stage 0 input without waiting for the model turn to finish. */
-	admitCommand(text: string, signal?: AbortSignal): Promise<void>;
+	admitCommand(text: string, signal?: AbortSignal): Promise<SlashCommandDispatchResult>;
 }
 
 /** Owns slash-command context construction and its asynchronous command state. */
@@ -382,8 +382,9 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 			scope.activeOperatorText = command.kind === "unknown" ? text : undefined;
 			scope.activeAdmissionSignal = signal;
 			scope.activeAdmissionCaptured = true;
+			let result: SlashCommandDispatchResult;
 			try {
-				dispatchSlashCommand(command, context);
+				result = dispatchSlashCommand(command, context);
 			} finally {
 				scope.activeAdmissionSignal = previousSignal;
 				scope.activeAdmissionCaptured = previousCaptured;
@@ -391,6 +392,7 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 			}
 			if (scope.latestAdmission !== before) await scope.latestAdmission;
 			if (scope.latestLocalOperation !== localBefore) await scope.latestLocalOperation;
+			return result;
 		},
 	};
 }

@@ -33,10 +33,7 @@ export function createMuxBundle(
 	{ detection, client }: MuxDetectionResult,
 ): DomainBundle<MuxContract> {
 	const log = options.log ?? ((): void => undefined);
-	log(
-		detection.socketPath === null ? "debug" : "info",
-		`mux ${detection.socketPath === null ? "inactive" : "active"}: ${detection.reason}`,
-	);
+	log(detection.socketPath === null ? "debug" : "info", detection.reason);
 
 	const runtime = createMuxRuntime({ detection, client, log });
 

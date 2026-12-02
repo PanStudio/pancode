@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { readSettings, settingsPath } from "../core/config.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { isRecord } from "../core/type-guards.js";
@@ -19,7 +20,6 @@ import {
 	PORTABLE_SETTING_LEAVES,
 	type TextSink,
 } from "./config-portable.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";

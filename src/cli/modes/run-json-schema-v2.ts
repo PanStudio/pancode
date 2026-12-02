@@ -15,6 +15,7 @@
  * name, not the version number.
  */
 
+import { EXIT_CODES, EXPLORATION_STALLED_EXIT_CODE } from "../../core/exit-codes.js";
 import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import type { RunSettled } from "../../core/telemetry/run-schemas.js";
@@ -22,7 +23,6 @@ import { isRecord } from "../../core/type-guards.js";
 import { failsTheSameOnBase } from "../../domains/dispatch/host-verification-note.js";
 import type { RunCallUsage, RunUsageFacts } from "../../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
-import { EXIT_CODES, EXPLORATION_STALLED_EXIT_CODE } from "../lib/exit-codes.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
 import type { RunJsonDispatchedRunOutcome, RunJsonVerifyResult } from "./run-json-schema.js";
 

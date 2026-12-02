@@ -11,8 +11,7 @@
  *
  * Two ownership rules run through the whole file. PanCode acts only on panes it
  * created, tracked in `pane-registry.ts` and tagged with the `pancode_owner`
- * metadata token so `pancode doctor` can find orphans. PanCode can also focus,
- * zoom or report its own hosting pane.
+ * metadata token so `pancode doctor` can find orphans. PanCode can also focus, zoom or report its own hosting pane.
  *
  * Runs are viewed through the workers-view watch pane
  * (src/interactive/watch-pane.ts). This single utility pane follows a selection
@@ -24,6 +23,7 @@ import type { DomainContract } from "../../core/domain-loader.js";
 import type { MuxDetection } from "./detect.js";
 import { createDockController, type DockController, type DockSlot, type DockState } from "./dock-controller.js";
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
+import { type ArrangeTabResult, createTabLayoutOps, type MuxCloseTabResult } from "./runtime/arrange.js";
 import {
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
@@ -39,10 +39,14 @@ import {
 	MuxError,
 	type MuxEvent,
 	type MuxLog,
+	type MuxOwnedTab,
+	type MuxPaneKind,
 	type MuxPanePurpose,
 	type MuxPaneRecord,
 	type MuxPaneRef,
 	type MuxSelfReport,
+	type MuxSnapshot,
+	type MuxTabLayout,
 } from "./types.js";
 
 export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
@@ -64,7 +68,10 @@ export type MuxPromptOutcome =
 export interface MuxContract extends DomainContract {
 	/** Connected to PanCode's pane host and the socket is currently healthy. */
 	available(): boolean;
-	/** The host detection result, with the socket it answered on. `/panes` and `pancode doctor` read it. */
+	/**
+	 * The host detection result, with the socket it answered on. `/panes` and
+	 * `pancode doctor` read it.
+	 */
 	detection(): Readonly<MuxDetection>;
 	openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null>;
 	/** Close one PanCode-created pane by pane id. Refuses a pane PanCode did not create. */
@@ -115,11 +122,43 @@ export interface MuxContract extends DomainContract {
 	focusPane(paneId: string): Promise<boolean>;
 	/** Zoom one PanCode-created pane on, off, or toggled. Zooming steals focus; same rule as focusPane. */
 	zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean>;
+	/** Zoom or unzoom PanCode's own anchor pane. */
+	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
+	/** Set an owned pane's share of its split (or its remembered share while parked); returns the applied clamped share. */
+	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
+	/** Park any owned pane into the shared parking tab with its process alive. */
+	parkPane(paneId: string): Promise<boolean>;
+	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
+	wakePane(
+		paneId: string,
+		options?: { onRefused?: (reason: string) => void },
+	): Promise<{ ok: true; share?: number; capped?: boolean } | { ok: false }>;
+	/** True while an owned pane is parked (dock or named pane). */
+	isParked(paneId: string): boolean;
+	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */
+	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
+	/** Tabs PanCode created in this workspace, reconciled on live reads. */
+	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
+	/** Logical owned tab names remembered by parked panes whose tab may have closed while empty. */
+	parkedTabNames(): ReadonlyArray<string>;
+	/** Focus an owned tab by id. Refuses unowned tabs. */
+	focusTab(tabId: string): Promise<boolean>;
+	/** Rename an owned tab by id. Refuses unowned tabs. */
+	renameTab(tabId: string, name: string): Promise<boolean>;
+	/** Rename an owned pane by id. Refuses unowned panes. */
+	renamePane(paneId: string, name: string): Promise<boolean>;
+	/** Close owned panes in an owned tab; never closes foreign panes or self. */
+	closeTab(tabId: string): Promise<MuxCloseTabResult>;
+	/** Fresh snapshot of the host's live tabs and panes, or null when unreachable. */
+	liveSnapshot(): Promise<MuxSnapshot | null>;
+	/** Named panes whose process exited and that have not been reopened or closed yet. */
+	exitedPanes(): ReadonlyArray<{ name: string; kind: MuxPaneKind; tabName: string }>;
+	/** Clear one exited pane entry by name; true when an entry was removed. */
+	forgetExited(name: string): boolean;
 	/**
 	 * Bring keyboard focus back to PanCode's own hosting pane. This is the return
 	 * half of every explicit pane interaction: a pick in the files pane, a
-	 * toggle that closed a pane the operator was looking at. False when the
-	 * anchor is absent or cannot be focused.
+	 * toggle that closed a pane the operator was looking at. False when the anchor is absent or cannot be focused.
 	 */
 	focusSelf(): Promise<boolean>;
 	/**
@@ -193,6 +232,9 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const now = options.now ?? Date.now;
 	const registry = createPaneRegistry();
 	const anchorPaneId = detection.self.paneId;
+	const ownedTabs = new Map<string, MuxOwnedTab>();
+	const exitedPanes = new Map<string, { name: string; kind: MuxPaneKind; tabName: string }>();
+	const failedUtilityPanes = new Set<string>();
 	/** The managed dock tier needs an anchor pane to split from. */
 	const docks: DockController | null =
 		client !== null && anchorPaneId !== null
@@ -203,6 +245,18 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					leaveZoom: async () => {
 						await client.paneZoom(anchorPaneId, "off");
 					},
+					isOwnedPane: (paneId) => registry.owns(paneId),
+					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
+					liveTabIdForName: (name) => {
+						const lower = name.trim().toLowerCase();
+						for (const tab of ownedTabs.values()) {
+							if (tab.name.toLowerCase() === lower) return tab.tabId;
+						}
+						return null;
+					},
+					onTabRecreated: (tabId, workspaceId, name) => {
+						ownedTabs.set(tabId, { tabId, workspaceId, name });
+					},
 				})
 			: null;
 
@@ -211,7 +265,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	let stopped = false;
 	let subscription: MuxSubscription | null = null;
 	const paneGoneHandlers = new Set<(record: MuxPaneRecord) => void>();
-	const failedUtilityPanes = new Set<string>();
 
 	const degrade = (what: string, error: unknown): void => {
 		const message = error instanceof Error ? error.message : String(error);
@@ -253,12 +306,14 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	};
 
 	/**
-	 * Carries a registry record to the pane's post-move identity. Idempotent: the
-	 * `pane.moved` push and the move's own response both land here, in either order.
+	 * Carries a registry record and dock controller state to the pane's post-move
+	 * identity. Idempotent: the `pane.moved` push and the move's own response
+	 * both land here, in either order.
 	 */
 	const followMove = (previousPaneId: string, ref: MuxPaneRef): void => {
 		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
 		if (held) registry.record({ ...held, ref: { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId } });
+		docks?.notePaneMoved(previousPaneId, ref.paneId, ref.tabId);
 	};
 
 	const closePane = async (paneId: string): Promise<boolean> => {
@@ -289,6 +344,8 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		registry,
 		anchorPaneId,
 		docks,
+		ownedTabs,
+		exitedPanes,
 		failedUtilityPanes,
 		attempt,
 		followMove,
@@ -314,6 +371,16 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		failedUtilityPanes.delete(event.paneId);
 		const dropped = registry.forget(event.paneId);
 		if (dropped) {
+			const name = dropped.name ?? dropped.label;
+			if (event.kind === "pane.exited") {
+				exitedPanes.set(name.toLowerCase(), {
+					name,
+					kind: dropped.kind ?? (dropped.purpose === "utility" ? "utility" : "view"),
+					tabName: ownedTabs.get(dropped.ref.tabId)?.name ?? "main",
+				});
+			} else {
+				exitedPanes.delete(name.toLowerCase());
+			}
 			log("debug", `mux pane ${event.paneId} left on ${event.kind}; dropped from the registry`);
 			for (const handler of paneGoneHandlers) {
 				try {
@@ -449,6 +516,8 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				false,
 			);
 		},
+
+		...createTabLayoutOps(runtimeCtx),
 
 		async focusSelf(): Promise<boolean> {
 			if (anchorPaneId === null) return false;

@@ -84,8 +84,8 @@ export interface TerminalLeaseAdoption {
 	admitSubmission: (submission: BootSubmission) => Promise<void>;
 	/** The operator's queued messages still waiting for a slot, which exiting abandons. */
 	undeliveredMessages?: () => readonly string[];
-	/** Shows a warning notice; a missing lazy chunk after a rebuild lands here instead of ending the session. */
-	notice?: (text: string) => void;
+	/** Shows a warning notice; a missing lazy chunk or failed boot replay lands here instead of waiting for close. */
+	notice?: (text: string, key?: string) => void;
 	onHydratedFrame?: (frameId: number | null, interactivity: BootInteractivity) => void;
 }
 
@@ -195,6 +195,11 @@ class DirectRootHost implements RootHost {
 	}
 }
 
+function clipOneLine(text: string, max: number): string {
+	const s = text.replace(/\s+/gu, " ").trim();
+	return s.length > max ? `${s.slice(0, Math.max(0, max - GLYPH.ellipsis.length))}${GLYPH.ellipsis}` : s;
+}
+
 class BootSubmissionPanel implements Component {
 	private records: BootSubmission[] = [];
 
@@ -205,13 +210,11 @@ class BootSubmissionPanel implements Component {
 	render(width: number): string[] {
 		if (this.records.length === 0) return [];
 		const theme = pancodeTheme();
-		return this.records.map((record) => {
-			const oneLine = record.rawText.replace(/\s+/gu, " ").trim();
-			const room = Math.max(0, width - 11);
-			const preview =
-				oneLine.length > room ? `${oneLine.slice(0, Math.max(0, room - GLYPH.ellipsis.length))}${GLYPH.ellipsis}` : oneLine;
-			return `${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", preview)}`;
-		});
+		const room = Math.max(0, width - 11);
+		return this.records.map(
+			(record) =>
+				`${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", clipOneLine(record.rawText, room))}`,
+		);
 	}
 
 	invalidate(): void {}
@@ -349,12 +352,9 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const bootAbort = new AbortController();
 	let sequence = 0;
 	const submissions: BootSubmission[] = [];
-	const diagnostics: BootDiagnostic[] = [];
-	const deferredDiagnostics: BootDiagnostic[] = [];
-	let diagnosticBytes = 0;
-	let deferredDiagnosticBytes = 0;
-	let diagnosticsTruncated = false;
-	let deferredDiagnosticsTruncated = false;
+	const makeDiagBuf = () => ({ list: [] as BootDiagnostic[], bytes: 0, truncated: false });
+	const diagBuf = makeDiagBuf();
+	const deferredBuf = makeDiagBuf();
 	let inputDelegate: TuiInputDelegate;
 	let applicationInput: TuiInputDelegate | null = null;
 	let applicationSignal: (() => void) | null = null;
@@ -394,13 +394,13 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	});
 	// A throw in a render or event handler, or a stray rejection, still runs the
 	// shutdown hooks: the drain hook restores the terminal and the draft is recovered.
-	let faultNotice: ((text: string) => void) | undefined;
+	let faultNotice: ((text: string, key?: string) => void) | undefined;
 	const onProcessFault = (error: unknown, origin?: unknown): void => {
 		// A lazy chunk a rebuild deleted under this session gets the reinstall advice, not a stack.
 		const advice = incompleteInstallationAdvice(error);
 		// A rejected lazy import broke one feature, not the loaded session: say so and keep running.
 		if (advice && origin !== "uncaughtException" && faultNotice) {
-			faultNotice(advice);
+			faultNotice(advice, "build:missing-module");
 			return;
 		}
 		// Never throws: a crash the next session can offer to report, written before shutdown.
@@ -416,6 +416,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	signals.on("uncaughtException", onProcessFault);
 	signals.on("unhandledRejection", onProcessFault);
 
+	const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 	const requestShutdown = (): void => {
 		void (async () => {
 			let cleanupError: unknown;
@@ -429,7 +430,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			if (cleanupError) throw cleanupError;
 		})().catch((error) => {
 			try {
-				write("stderr", `PanCode: terminal shutdown failed: ${error instanceof Error ? error.message : String(error)}\n`);
+				write("stderr", `PanCode: terminal shutdown failed: ${errMsg(error)}\n`);
 			} catch {
 				// Every restoration path was already attempted; there is no safer sink.
 			}
@@ -511,25 +512,21 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	};
 
 	const flushDiagnostics = (): void => {
-		for (const diagnostic of [...diagnostics.splice(0), ...deferredDiagnostics.splice(0)]) {
-			write(diagnostic.stream, diagnostic.text);
-		}
+		for (const d of [...diagBuf.list.splice(0), ...deferredBuf.list.splice(0)]) write(d.stream, d.text);
 	};
-	const enqueueDiagnostic = (stream: "stdout" | "stderr", text: string, deferred: boolean): void => {
-		const target = deferred ? deferredDiagnostics : diagnostics;
-		const bytes = Buffer.byteLength(text, "utf8");
-		const used = deferred ? deferredDiagnosticBytes : diagnosticBytes;
-		if (used + bytes <= DIAGNOSTIC_LIMIT_BYTES) {
-			target.push(Object.freeze({ stream, text }));
-			if (deferred) deferredDiagnosticBytes += bytes;
-			else diagnosticBytes += bytes;
+	const emitDiagnostic = (stream: "stdout" | "stderr", text: string, buf: typeof diagBuf): void => {
+		if (state === "closed") {
+			write(stream, text);
 			return;
 		}
-		const alreadyTruncated = deferred ? deferredDiagnosticsTruncated : diagnosticsTruncated;
-		if (alreadyTruncated) return;
-		if (deferred) deferredDiagnosticsTruncated = true;
-		else diagnosticsTruncated = true;
-		target.push({ stream: "stderr", text: "PanCode: additional boot diagnostics were truncated.\n" });
+		const bytes = Buffer.byteLength(text, "utf8");
+		if (buf.bytes + bytes <= DIAGNOSTIC_LIMIT_BYTES) {
+			buf.list.push(Object.freeze({ stream, text }));
+			buf.bytes += bytes;
+		} else if (!buf.truncated) {
+			buf.truncated = true;
+			buf.list.push({ stream: "stderr", text: "PanCode: additional boot diagnostics were truncated.\n" });
+		}
 	};
 
 	const lease: TerminalLease = {
@@ -549,23 +546,14 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			return bootAbort.signal;
 		},
 		writeDiagnostic(stream, text): void {
-			if (state === "closed") {
-				write(stream, text);
-				return;
-			}
-			enqueueDiagnostic(stream, text, false);
+			emitDiagnostic(stream, text, diagBuf);
 		},
 		deferDiagnostic(stream, text): void {
-			if (state === "closed") {
-				write(stream, text);
-				return;
-			}
-			enqueueDiagnostic(stream, text, true);
+			emitDiagnostic(stream, text, deferredBuf);
 		},
 		takeDiagnostics(): BootDiagnostic[] {
-			const taken = diagnostics.splice(0);
-			diagnosticBytes = 0;
-			return taken;
+			diagBuf.bytes = 0;
+			return diagBuf.list.splice(0);
 		},
 		registerApplicationInput(delegate): () => void {
 			applicationInput = delegate;
@@ -595,6 +583,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			host.replace(adoption.root);
 			tui.setFocus(editor);
 			state = "adopted";
+			const active = (): boolean => epoch === adoptedEpoch && state === "adopted";
 			const hydratedFrame = shell.nextCommittedFrame();
 			tui.requestRender();
 			void hydratedFrame.then((frameId) => {
@@ -603,24 +592,31 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 					hydratedMs: performance.now(),
 					inputBlockedMaxMs: finishInputBlock(),
 				};
-				if (epoch === adoptedEpoch && state === "adopted") adoption.onHydratedFrame?.(frameId, interactivity);
+				if (active()) adoption.onHydratedFrame?.(frameId, interactivity);
 			});
 			void (async () => {
 				for (const record of [...submissions]) {
-					if (epoch !== adoptedEpoch || state !== "adopted") return;
-					await adoption.admitSubmission(record);
-					if (epoch !== adoptedEpoch || state !== "adopted") return;
-					const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
-					if (index >= 0) submissions.splice(index, 1);
+					if (!active()) return;
+					let kept = false;
+					try {
+						await adoption.admitSubmission(record);
+					} catch (error) {
+						if (bootAbort.signal.aborted || !active()) return;
+						kept = editor.getText() !== record.rawText;
+						const msg = `queued boot submission failed: ${errMsg(error)} (${clipOneLine(record.rawText, 80)})`;
+						if (adoption.notice) adoption.notice(msg);
+						else lease.writeDiagnostic("stderr", `PanCode: ${msg}\n`);
+					}
+					if (!active()) return;
+					if (!kept) {
+						const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
+						if (index >= 0) submissions.splice(index, 1);
+					}
 					pendingPanel.set(submissions);
 					tui.requestRender();
 				}
 			})().catch((error) => {
-				if (bootAbort.signal.aborted) return;
-				lease.writeDiagnostic(
-					"stderr",
-					`PanCode: queued boot submission failed: ${error instanceof Error ? error.message : String(error)}\n`,
-				);
+				if (!bootAbort.signal.aborted) lease.writeDiagnostic("stderr", `PanCode: ${errMsg(error)}\n`);
 			});
 			return true;
 		},

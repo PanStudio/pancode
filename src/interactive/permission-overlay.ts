@@ -23,7 +23,6 @@ import {
 	islandBackRows,
 	islandCallRows,
 	islandParts,
-	markContinued,
 	planTextRows,
 	verdictRows,
 } from "./permission-card-rows.js";
@@ -315,10 +314,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const content = Math.max(8, Math.floor(width));
 		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
 		const target = islandCallRows(theme, this.view, content, this.invocation);
-		const call = (count: number): string[] =>
-			target
-				.slice(0, count)
-				.map((row, index) => (index === count - 1 && target.length > count ? markContinued(row, content) : row));
 		const verdict = verdictRows(theme, this.view, content);
 		const rule = sectionRule(theme, content, "Terms", {
 			meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides`,
@@ -329,18 +324,22 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		];
 		this.face.maxScroll = 0;
 		const budget = this.innerRows();
-		// Pinned rows shed into the scrolling window so a short frame still reaches every term without losing header rows.
-		const heads = [
-			[...verdict, ...call(2), rule],
-			[...verdict.slice(0, 1), ...call(2), rule],
-			[...verdict.slice(0, 1), ...call(1), rule],
-			[...verdict.slice(0, 1), rule],
-			verdict.slice(0, 1),
-			[],
+		// The whole command stays pinned when it fits; otherwise it heads the scrolling window, so Enter never follows a cut.
+		const call = [...target, rule];
+		const pins: Array<[verdictRows: number, pinsCall: boolean]> = [
+			[verdict.length, true],
+			[1, true],
+			[verdict.length, false],
+			[1, false],
+			[0, false],
 		];
-		const whole = heads[0] ?? [];
-		const head = budget <= 0 ? whole : (heads.find((pinned) => budget - pinned.length >= Math.min(rows.length, 2)) ?? []);
-		rows.unshift(...whole.filter((row) => !head.includes(row)));
+		const pinned = ([shown, withCall]: [number, boolean]) => [...verdict.slice(0, shown), ...(withCall ? call : [])];
+		const [shown, withCall] =
+			budget <= 0
+				? [verdict.length, true]
+				: (pins.find((pin) => budget - pinned(pin).length >= Math.min(rows.length, 2)) ?? [0, false]);
+		const head = pinned([shown, withCall]);
+		rows.unshift(...verdict.slice(shown), ...(withCall ? [] : call));
 		const room = budget <= 0 ? rows.length : Math.max(1, budget - head.length);
 		const visible = rows.length <= room ? rows.length : room >= 2 ? room - 1 : room;
 		const pane = windowRows(rows, this.termsScroll, visible);

@@ -11,6 +11,7 @@ import {
 	actionClassWords,
 	dispatchPlanHeadline,
 	MCP_SKILL_APPROVAL_RULE_ID,
+	PANES_KEYBOARD_FOCUS_RULE_ID,
 	reversibilityWords,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
@@ -66,13 +67,6 @@ function cachedDispatchPlan(
 	const scope = plan === null ? null : planScope(plan, cwd);
 	dispatchPlanCache.set(view, { text, cwd, plan, scope });
 	return { plan, scope };
-}
-
-/** A target row whose next row is out of view, marked so it cannot be read as the end of the command. */
-export function markContinued(row: string, width: number): string {
-	return visibleWidth(row) + 1 + visibleWidth(GLYPH.ellipsis) <= width
-		? `${row} ${GLYPH.ellipsis}`
-		: truncateToWidth(row, width, GLYPH.ellipsis, false);
 }
 
 /** The sealed plan text as rows, each field line wrapped on its own. */
@@ -190,6 +184,9 @@ function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string
 		return "to run a command outside the sandbox";
 	if (ruleId === SHELL_EGRESS_RULE_ID) return "network access for this session";
 	if (ruleId === SESSION_CODE_CONSENT_RULE_ID) return "to run project test code this session";
+	if (ruleId === PANES_KEYBOARD_FOCUS_RULE_ID) {
+		return view.netReason?.startsWith("Panos wants ") ? view.netReason.slice(12) : "to move your keyboard";
+	}
 	if (view.artifact?.kind === "mcp-skill" || ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
 		return "to approve and load an MCP skill";
 	}
@@ -286,13 +283,24 @@ export function islandParts(
 	const body = islandCallRows(theme, view, inner, invocation);
 	// The agent's own account quoted directly in its voice; PanCode's net reason when the agent gave none.
 	const hasEscapeReason = view.escapeReason !== undefined && view.escapeReason.length > 0;
+	const focusInVerdict =
+		view.axis.kind === "net" &&
+		view.axis.ruleId === PANES_KEYBOARD_FOCUS_RULE_ID &&
+		view.netReason?.startsWith("Panos wants ") === true;
 	const reasonLine = hasEscapeReason
 		? theme.style("annotation", wordCut(view.escapeReason ?? "", inner, true), { italic: true })
-		: view.netReason !== undefined && view.netReason.length > 0
+		: !focusInVerdict && view.netReason !== undefined && view.netReason.length > 0
 			? theme.style("annotation", wordCut(view.netReason, inner))
 			: "";
 	const facts: Fact[] = [];
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
+	else if (view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
+		facts.push({
+			label: "mutation",
+			value:
+				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
+		});
+	}
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (plan !== null) {
@@ -391,13 +399,6 @@ export function islandBackRows(
 	});
 	if (presentation.reversibility === "limited" || presentation.reversibility === "unknown") {
 		facts.push({ label: "undo", value: reversibilityWords(presentation.reversibility) });
-	}
-	if (view.mutation === undefined && view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
-		facts.push({
-			label: "mutation",
-			value:
-				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
-		});
 	}
 	if (view.origin.kind === "worker") {
 		facts.push({ label: "asked by", value: `worker ${view.origin.agentId} (run ${view.origin.runId})` });

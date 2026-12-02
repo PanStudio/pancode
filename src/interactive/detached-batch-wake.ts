@@ -99,6 +99,7 @@ function buildDetachedBatchWakeMessage(
 	ready: ReadonlyArray<DetachedBatchNudgeView>,
 	running: ReadonlyArray<DetachedBatchNudgeView>,
 	decisions: ReadonlyArray<DetachedBatchDecision> = [],
+	unsaved: ReadonlyArray<DetachedBatchNudgeView> = [],
 ): string {
 	const parts = ["[PanCode] Detached dispatch work changed while this session was idle."];
 	if (ready.length > 0)
@@ -106,6 +107,12 @@ function buildDetachedBatchWakeMessage(
 			`${ready.length} batch(es) settled:\n` +
 				ready.map((view) => `  - batch ${view.id}: ${view.terminal}/${view.total} run(s) finished`).join("\n") +
 				`\nTheir results are collected into this turn. Any batch that is not, collect with monitor mode="collect" batch_id=<id>. Act on the results and continue the work they were dispatched for.`,
+		);
+	if (unsaved.length > 0)
+		parts.push(
+			`Warning: ${unsaved.length} fleet root(s) finished with result not saved:\n` +
+				unsaved.map((view) => `  - fleet root ${view.id}: ${view.resultNotSaved || "result not saved"}`).join("\n") +
+				`\nDo not wait for them as running; inspect with monitor mode="collect" or report the persistence failure.`,
 		);
 	if (decisions.length > 0)
 		parts.push(
@@ -174,22 +181,25 @@ export function createDetachedBatchWake(deps: DetachedBatchWakeDeps): DetachedBa
 		} catch {
 			return;
 		}
-		const open = new Set(views.filter((view) => view.resultNotSaved === undefined).map((view) => view.id));
-		// A collected or failed-save root leaves the watched set; an answered request leaves the pending list.
+		const open = new Set(views.map((view) => view.id));
+		// A collected batch leaves the open list, whoever collected it; an answered request leaves the pending list.
 		for (const id of [...watching]) if (!open.has(id)) watching.delete(id);
 		const pending = new Set(decisions.map((decision) => decision.id));
 		for (const id of [...raised]) if (!pending.has(id)) raised.delete(id);
 		for (const view of views) if (view.resultNotSaved === undefined && !finished(view)) watching.add(view.id);
 		const ready = views.filter((view) => view.resultNotSaved === undefined && finished(view) && watching.has(view.id));
+		const unsaved = views.filter((view) => view.resultNotSaved !== undefined && watching.has(view.id));
 		const fresh = decisions.filter((decision) => watching.has(decision.batchId) && !raised.has(decision.id));
-		if ((ready.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
+		if ((ready.length > 0 || unsaved.length > 0 || fresh.length > 0) && sessionIdle() && deps.operatorIdle()) {
 			for (const view of ready) watching.delete(view.id);
+			for (const view of unsaved) watching.delete(view.id);
 			for (const decision of fresh) raised.add(decision.id);
 			wake(
 				buildDetachedBatchWakeMessage(
 					ready,
 					views.filter((view) => view.resultNotSaved === undefined && !finished(view)),
 					fresh,
+					unsaved,
 				),
 			);
 		}

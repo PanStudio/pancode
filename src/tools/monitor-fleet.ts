@@ -6,6 +6,7 @@ import { fleetEndLines, fleetEndStepRuns } from "../domains/dispatch/fleet-end-d
 import {
 	type FleetRootRecord,
 	type FleetRootState,
+	fleetRootResultNotSavedMessage,
 	fleetRootState,
 	readFleetResult,
 	readFleetRootRecord,
@@ -60,12 +61,16 @@ function stepProgressLines(rootId: string): { summary: string; lines: string[] }
 function runningLines(view: FleetRootView): string[] {
 	const { record } = view;
 	const progress = stepProgressLines(record.rootId);
+	if (view.state === "result_not_saved") {
+		return [
+			`fleet ${record.playbook}: ${fleetRootResultNotSavedMessage(record.rootId, record.resultError)}${progress.summary}`,
+			...progress.lines,
+		];
+	}
 	const status =
 		view.state === "orphaned"
 			? `orphaned: its owner (pid ${record.pid} on ${record.host}) is gone and the root never sealed`
-			: view.state === "result_not_saved"
-				? `result not saved${record.resultError ? ` (${record.resultError})` : ""}`
-				: "running";
+			: "running";
 	return [`fleet ${record.playbook} root=${record.rootId}: ${status}${progress.summary}`, ...progress.lines];
 }
 

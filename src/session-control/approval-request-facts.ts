@@ -11,7 +11,7 @@
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { ToolNames } from "../core/tool-names.js";
-import { MCP_SKILL_APPROVAL_RULE_ID } from "../core/views/approval-words.js";
+import { MCP_SKILL_APPROVAL_RULE_ID, PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
@@ -106,6 +106,10 @@ export function axisViewFromId(axisId: string | undefined, fallbackLevel: string
  */
 function netReasonOf(decision: SafetyDecision): string | undefined {
 	if (decision.kind !== "ask") return undefined;
+	if (decision.confirmationRuleId === PANES_KEYBOARD_FOCUS_RULE_ID) {
+		const detail = reasonSentence(decision.rejection.detail);
+		if (detail !== null) return sanitizeCallTargetText(detail);
+	}
 	const reasons = [
 		...(decision.policy?.kind === "ask" ? decision.policy.reasons : []),
 		...(decision.match?.reason !== undefined ? [decision.match.reason] : []),
@@ -167,7 +171,7 @@ const APPROVAL_TASK_MAX_CHARS = 240;
 
 const APPROVAL_TASK_VIA_MAX_CHARS = 80;
 
-function redactApprovalText(text: string): string {
+export function redactApprovalText(text: string): string {
 	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
 }
 

@@ -9,6 +9,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { PancodeSettings } from "../../core/config.js";
+import { EXIT_CODES } from "../../core/exit-codes.js";
 import { ownerTelemetryContext, withTelemetryContext } from "../../core/telemetry/context.js";
 import type { FactSum } from "../../core/telemetry/fact.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
@@ -45,8 +46,6 @@ import { WriterSetBusyError } from "./writer-set.js";
 const ROOT_STOP_POLL_MS = 250;
 /** A first step that waits on proposals or endpoint capacity is running, not failed; admission stops waiting here. */
 const ADMISSION_CAP_MS = 30_000;
-/** Matches CLI EXIT_CODES.limitReached (4) for a fleet stopped at its spend cap. */
-const EXIT_LIMIT_REACHED = 4;
 
 /** Who started the run: the operator approved it on a surface, or the main agent asked for it and the operator approved. */
 export type FleetRunOrigin = "operator" | "model";
@@ -355,7 +354,8 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 					const message = fleetRunFailedMessage(failures, notRunStepIds);
 					causes.push({ code: "run_failed", ...(message !== null ? { message } : {}) });
 				}
-				exitCode = stopCause === "max_cost_usd" ? EXIT_LIMIT_REACHED : cleanRun ? 0 : 1;
+				exitCode =
+					stopCause === "max_cost_usd" ? EXIT_CODES.limitReached : cleanRun ? EXIT_CODES.success : EXIT_CODES.failed;
 			} else {
 				const message = errorText(settledRun.error);
 				causes.push({ code: started && !refusedBeforeStep ? "run_failed" : "not_started", message });

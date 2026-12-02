@@ -116,7 +116,7 @@ export function launchTrustNotices(
 	settings: Readonly<PancodeSettings> | undefined,
 ): string[] | undefined {
 	if (outcome === "skipped") return [];
-	if (typeof outcome === "object") {
+	if (typeof outcome === "object" && outcome.kind === "partial") {
 		const notices: string[] = [];
 		const summary = formatTrustProjectCardFailure(outcome.result);
 		if (summary !== null) notices.push(summary);
@@ -434,10 +434,11 @@ export async function runProjectTrustCard(cwd: string = process.cwd()): Promise<
 		if (choice === "skip") return "skipped";
 		if (choice === "trust") {
 			const recorded = trustProjectCard(model);
+			if (recorded.failed.length === 0) return "trusted";
+			if (recorded.trusted.length > 0) return { kind: "partial", result: recorded };
 			const summary = formatTrustProjectCardFailure(recorded);
 			if (summary !== null) process.stderr.write(`${summary}\n`);
-			if (recorded.failed.length === 0) return "trusted";
-			return recorded.trusted.length > 0 ? { kind: "partial", result: recorded } : "none";
+			return "none";
 		}
 		reviewed = true;
 		for (const file of projectTrustCardReviewFiles(model)) {

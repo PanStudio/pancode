@@ -15,7 +15,7 @@ import type {
 } from "../../middleware/index.js";
 import type { DispatchContract } from "../contract.js";
 import { refusedCallsWords } from "../failure-headline.js";
-import { fleetRootState, readFleetResult, readFleetRootRecord } from "../fleet-root-record.js";
+import { fleetRootResultNotSavedMessage } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
 import { readRunResultFacts } from "../run-result-facts.js";
@@ -389,14 +389,6 @@ export function openDetachedBatchViews(
 	});
 }
 
-function unsavedFleetRootError(rootId: string): string | undefined {
-	const record = readFleetRootRecord(rootId);
-	if (record === null || fleetRootState(record, readFleetResult(rootId) !== null) !== "result_not_saved") {
-		return undefined;
-	}
-	return record.resultError ?? "result not saved";
-}
-
 /**
  * A model-started detached fleet root reads as a one-run batch: open while it runs, ready to collect once its durable
  * result seals, and marked `resultNotSaved` (never terminal-without-result) if persisting that result failed.
@@ -406,12 +398,11 @@ export function uncollectedFleetRootViews(
 ): DetachedBatchNudgeView[] {
 	return (fleetRuns?.uncollected() ?? []).map((root) => {
 		if (root.sealed) return { id: root.rootId, total: 1, terminal: 1 };
-		const resultNotSaved = root.resultError ?? unsavedFleetRootError(root.rootId);
 		return {
 			id: root.rootId,
 			total: 1,
 			terminal: 0,
-			...(resultNotSaved !== undefined ? { resultNotSaved } : {}),
+			...(root.resultError !== undefined ? { resultNotSaved: root.resultError } : {}),
 		};
 	});
 }
@@ -542,12 +533,12 @@ export function createDetachedDispatchNudgeRegistration(
 			const running = views.filter((view) => view.resultNotSaved === undefined && view.terminal < view.total);
 			const effects: MiddlewareEffect[] = [];
 			if (unsaved.length > 0) {
-				const listed = unsaved.map((view) => `${view.id} (${view.resultNotSaved})`).join(", ");
+				const listed = unsaved.map((view) => fleetRootResultNotSavedMessage(view.id, view.resultNotSaved)).join("; ");
 				effects.push({
 					kind: "inject_reminder",
 					audience: "model",
 					severity: "warn",
-					message: `[PanCode] Fleet root result not saved: ${listed}. Do not wait for it as running; inspect with monitor mode="collect" or report the persistence failure.`,
+					message: `[PanCode] ${listed}. Do not wait for it as running; inspect with monitor mode="collect" or report the persistence failure.`,
 					fact: "uncollected_run",
 				});
 			}

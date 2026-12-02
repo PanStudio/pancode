@@ -5,7 +5,15 @@ import type { MuxDetection } from "../detect.js";
 import type { DockController, DockSlot } from "../dock-controller.js";
 import type { MuxPaneRegistry } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import { MuxError, type MuxLog, type MuxPanePurpose, type MuxPaneRef } from "../types.js";
+import {
+	MuxError,
+	type MuxLog,
+	type MuxOwnedTab,
+	type MuxPaneKind,
+	type MuxPanePlacement,
+	type MuxPanePurpose,
+	type MuxPaneRef,
+} from "../types.js";
 
 /** Metadata source for everything PanCode's pane layer writes. */
 export const METADATA_SOURCE = "pancode:mux";
@@ -25,6 +33,10 @@ export interface MuxOpenUtilityPaneRequest {
 	argv: ReadonlyArray<string>;
 	cwd: string;
 	label: string;
+	/** Unique PanCode-owned name for this pane; defaults to `label`. */
+	name?: string;
+	/** Category reported by `panes list`. */
+	kind?: MuxPaneKind;
 	/** Operator-facing pane title. Omitted when the caller wants the shell default. */
 	title?: string;
 	purpose?: MuxPanePurpose;
@@ -35,8 +47,16 @@ export interface MuxOpenUtilityPaneRequest {
 	 * dock column, else refuses through `onRefused`; `down` takes rows, never columns, and always splits the anchor.
 	 */
 	direction?: "right" | "down";
+	/** High-level placement (`beside`, `below`, `tab`, `background`); overrides `direction` when set. */
+	where?: MuxPanePlacement;
+	/** Target tab name for `where: "tab"`, or an existing owned tab to split inside. */
+	tab?: string;
+	/** Requested split share (0.1..0.9) for a non-dock split, or return share for a background pane. */
+	share?: number;
 	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
 	onRefused?: (reason: string) => void;
+	/** Reports the actual applied split share when an explicit `share` was clamped or capped to PanCode's 60-column floor. */
+	onShareApplied?: (applied: { share: number; capped: boolean }) => void;
 	env?: Readonly<Record<string, string>>;
 	/**
 	 * Free text appended as the last argument. It travels in the pane's
@@ -68,6 +88,8 @@ export interface MuxRuntimeContext {
 	registry: MuxPaneRegistry;
 	anchorPaneId: string | null;
 	docks: DockController | null;
+	ownedTabs: Map<string, MuxOwnedTab>;
+	exitedPanes: Map<string, { name: string; kind: MuxPaneKind; tabName: string }>;
 	failedUtilityPanes: Set<string>;
 	attempt: <T>(
 		what: string,

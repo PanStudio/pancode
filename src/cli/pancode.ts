@@ -292,7 +292,7 @@ export async function runPancodeCommand(
 		const outcome = await runProjectTrustCard(process.cwd());
 		// Quitting the card opens no session, like declining the workspace check.
 		if (outcome === "quit") return 1;
-		if (outcome === "trusted" || typeof outcome === "object") {
+		if (outcome === "trusted" || (typeof outcome === "object" && outcome.kind === "partial")) {
 			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 			const trustedSettings = readStartupSettings();
 			const trustedVerdict = classifyDefaultConnection(

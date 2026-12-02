@@ -52,6 +52,7 @@ export function createDockAndAdoptOps(
 						registry.record(
 							paneRecord(ref, {
 								purpose: request.purpose,
+								name: request.dock ?? request.label,
 								label: request.label,
 								openedAt: now(),
 								adopted: true,

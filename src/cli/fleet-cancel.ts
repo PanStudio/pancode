@@ -19,6 +19,7 @@
  */
 
 import { hostname } from "node:os";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { type OwnerState, ownerState, processAlive, processStartedAtMs } from "../core/process-identity.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -30,6 +31,7 @@ import {
 } from "../domains/dispatch/cancel-requests.js";
 import {
 	FLEET_ROOT_PREFIX,
+	fleetRootResultNotSavedMessage,
 	fleetRootState,
 	matchFleetRootIds,
 	readFleetResult,
@@ -44,7 +46,6 @@ import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import { liveSessionView, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
@@ -463,8 +464,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	}
 	const initialState = fleetRootState(record, false);
 	if (initialState === "result_not_saved") {
-		const detail = record.resultError ? ` (${record.resultError})` : "";
-		return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+		return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, record.resultError), json);
 	}
 	if (initialState === "orphaned") {
 		return refuse(
@@ -482,8 +482,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 		const current = readFleetRootRecord(rootId);
 		const currentState = current !== null ? fleetRootState(current, false) : null;
 		if (currentState === "result_not_saved") {
-			const detail = current?.resultError ? ` (${current.resultError})` : "";
-			return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+			return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, current?.resultError), json);
 		}
 		if (currentState === "orphaned") {
 			// The owner died after the request and before sealing: nothing will apply it, so the stop failed.
