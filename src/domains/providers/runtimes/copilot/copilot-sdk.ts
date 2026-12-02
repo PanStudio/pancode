@@ -67,8 +67,8 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
 }
 
 /**
- * The capabilities a listed model has on a connection's tier: the long-context window when the connection opts into
- * `contextTier: long_context` and the listing publishes that tier, else the default window.
+ * The capabilities a listed model has on a connection's tier: the long-context window when the connection runs on
+ * `long_context` (the default for `copilot-sdk`) and the listing publishes that tier, else the default window.
  */
 export function copilotTierCapabilities(
 	row: ListedRow,
@@ -233,7 +233,9 @@ const copilotSdkRuntime = {
 				...(discovered.reasoningDefaultLevel ? { reasoningDefaultLevel: discovered.reasoningDefaultLevel } : {}),
 			});
 		// The engine reads the tier off the model it streams with: session create and model switch pass it on.
-		return copilotContextTierOf(connection) === "long_context"
+		// A model whose listing publishes no longContext tier stays on the standard wire tier.
+		const entry = listed.get(wireModelId);
+		return copilotContextTierOf(connection) === "long_context" && (entry === undefined || entry.longContext !== undefined)
 			? (Object.assign(model, { copilotContextTier: "long_context" }) as Model<Api>)
 			: model;
 	},

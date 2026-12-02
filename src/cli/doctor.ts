@@ -160,8 +160,8 @@ function readUserSettings(): PancodeSettings | null {
 }
 
 /**
- * One info row per copilot-sdk connection that opted into the long-context tier, so the larger prompt budget and
- * its prices are visible. The default tier, the common case, adds no row.
+ * One info row per copilot-sdk connection running on the long-context tier, so the larger prompt budget and
+ * its prices are visible. Connections that opt out with `contextTier: default` add no row.
  */
 function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] {
 	if (settings === null) return [];
@@ -173,7 +173,7 @@ function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] 
 						ok: true,
 						level: "info" as const,
 						name: `copilot tier ${connection.id}`,
-						detail: `${label} (contextTier: long_context): the model's long-context prompt budget and prices apply`,
+						detail: `${label} (default for copilot-sdk; set contextTier: default to opt out): the model's long-context prompt budget and prices apply`,
 					},
 				]
 			: [];
