@@ -3,6 +3,7 @@
 import { bashSearchPath } from "../../../core/bash-exec.js";
 import { canonicalizePath, createPathWalkMemo } from "../../../core/path-canonical.js";
 import { mainSandboxWritableRoots } from "../../../core/sandbox/main-session.js";
+import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { effectiveScratchRoots } from "../../../lib/scratch-roots/scratch-roots.js";
 import type { ClassifierCall } from "../action-classifier.js";
@@ -317,7 +318,12 @@ export function createEngineScoped(deps: EngineScopedDeps) {
 		if (decision.kind !== "allow" || scope?.scriptSandbox !== "sandboxed") return decision;
 		const call = normalizeCallPaths(rawCall);
 		const { callCwd, judgedCommand } = commandUnderJudgment(call);
-		if (decision.ruleId === HUB_CONFIRM_RULE_ID && judgedCommand !== null && isStandaloneHubStateMutation(judgedCommand))
+		if (
+			decision.ruleId === HUB_CONFIRM_RULE_ID &&
+			judgedCommand !== null &&
+			selfPancodeBinDir(false) !== null &&
+			isStandaloneHubStateMutation(judgedCommand)
+		)
 			return decision;
 		const places = () => outwardPlaces(scope, callCwd);
 		if (yoloRequiredSandbox(rawCall, call, classify(call), judgedCommand, scope, places) !== "sandboxed") return decision;

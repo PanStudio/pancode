@@ -12,54 +12,28 @@ import {
 } from "./shell-scan.js";
 import { expandedShellSegments, INNER_SHELL_MAX_DEPTH, segmentShellScript } from "./shell-segments.js";
 
-type PancodeResource = "skills" | "hub" | "plugins" | "extensions" | "interop" | "archive";
+/** Hub verbs that write `.pancode/` or PanCode's state/config dirs and cannot succeed inside the sandbox. */
+const UNCONTAINED_HUB_STATE_VERBS: ReadonlySet<string> = new Set([
+	"install",
+	"update",
+	"remove",
+	"enable",
+	"disable",
+	"pin",
+	"import",
+]);
 
-function parsePancodeResourceArgs(
-	argv: ReadonlyArray<string>,
-	allowWrappers: boolean,
-): { resource: PancodeResource; args: string[] } | null {
-	const index = commandTokenIndex(argv);
-	if (index === null || (!allowWrappers && index !== 0)) return null;
-	let args = argv.slice(index);
-	const executable = basenameToken(args[0]);
-	if (allowWrappers && (executable === "npx" || (executable === "npm" && args[1] === "exec"))) {
-		args = args.slice(executable === "npm" ? 2 : 1);
-		while (args[0]?.startsWith("-")) args = args.slice(1);
+function firstPositionalVerb(args: ReadonlyArray<string>, valueOptions: ReadonlyArray<string>): string | undefined {
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+		if (valueOptions.includes(arg)) {
+			index += 1;
+			continue;
+		}
+		if (!arg.startsWith("-")) return arg;
 	}
-	const program = args[0] ?? "";
-	if (allowWrappers && (basenameToken(program) === "node" || basenameToken(program) === "tsx")) {
-		// The checked-in and built entry points are also operator CLIs.
-		if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(args[1] ?? "")) return null;
-		args = args.slice(2);
-	} else if (
-		allowWrappers ? /^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode" : program === "pancode"
-	) {
-		args = args.slice(1);
-	} else return null;
-	if (args.includes("--version") || args.includes("-v")) return null;
-	let rootHelp = false;
-	let firstRootFlag: string | undefined;
-	while (args[0]?.startsWith("-")) {
-		const flag = args[0];
-		// Startup flags are consumed before dispatch. Help is terminal only
-		// when it is the first flag left in the root dispatcher's argv.
-		if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
-		rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
-		args = args.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
-	}
-	if (rootHelp) return null;
-	// `pancode dev archive` dispatches to `pancode archive`.
-	if (args[0] === "dev" && args[1] === "archive") args = args.slice(1);
-	if (
-		args[0] !== "skills" &&
-		args[0] !== "hub" &&
-		args[0] !== "plugins" &&
-		args[0] !== "extensions" &&
-		args[0] !== "interop" &&
-		args[0] !== "archive"
-	)
-		return null;
-	return { resource: args[0], args: args.slice(1) };
+	return undefined;
 }
 
 function hasFileWriteRedirection(tokens: ReadonlyArray<ShellToken>): boolean {
@@ -76,13 +50,13 @@ function hasFileWriteRedirection(tokens: ReadonlyArray<ShellToken>): boolean {
 }
 
 /**
- * True when `command` is one bare `pancode hub` or `pancode archive import`
- * mutation with no chaining, command substitution, hidden quoting, leading env
- * assignments or file write redirections. Such commands write `.pancode/` and
- * PanCode's state/config dirs, which the main sandbox binds read-only.
+ * True when `command` is one literal `pancode hub <install|update|remove|enable|disable|pin|import>`
+ * or `pancode archive import` mutation with no `$`, backtick, newline, chaining,
+ * hidden quoting, root flags, wrappers, leading env assignments or file write
+ * redirections.
  */
 export function isStandaloneHubStateMutation(command: string): boolean {
-	if (/[\r\n]/u.test(command)) return false;
+	if (/[$`\r\n]/u.test(command)) return false;
 	const tokens = scanShellLike(command);
 	if (tokens.length === 0) return false;
 	for (const token of tokens) {
@@ -90,9 +64,17 @@ export function isStandaloneHubStateMutation(command: string): boolean {
 		if (token.operator && COMMAND_SEPARATORS.has(token.value)) return false;
 	}
 	if (hasFileWriteRedirection(tokens)) return false;
-	const parsed = parsePancodeResourceArgs(shellCommandArguments(tokens), false);
-	if (parsed === null || (parsed.resource !== "hub" && parsed.resource !== "archive")) return false;
-	return resourceCliMutatesSkills(parsed.resource, parsed.args, true);
+	const argv = shellCommandArguments(tokens);
+	if (argv[0] !== "pancode") return false;
+	if (argv[1] === "hub") {
+		const verb = firstPositionalVerb(argv.slice(2), ["--kind", "--from"]);
+		if (verb === undefined || !UNCONTAINED_HUB_STATE_VERBS.has(verb)) return false;
+	} else if (argv[1] === "archive") {
+		if (firstPositionalVerb(argv.slice(2), ["--out"]) !== "import") return false;
+	} else {
+		return false;
+	}
+	return invokesPancodeSkillMutation(command);
 }
 
 /**
@@ -123,10 +105,48 @@ export function hasChainedHubOperators(command: string, depth = 0): boolean {
  */
 export function invokesPancodeSkillMutation(command: string, excludeHub = false): boolean {
 	for (const segment of expandedShellSegments(command)) {
-		const parsed = parsePancodeResourceArgs(shellCommandArguments(segment), true);
-		if (parsed === null) continue;
-		if (excludeHub && parsed.resource === "hub") continue;
-		if (resourceCliMutatesSkills(parsed.resource, parsed.args, !excludeHub)) return true;
+		const argv = shellCommandArguments(segment);
+		const index = commandTokenIndex(argv);
+		if (index === null) continue;
+		let args = argv.slice(index);
+		const executable = basenameToken(args[0]);
+		if (executable === "npx" || (executable === "npm" && args[1] === "exec")) {
+			args = args.slice(executable === "npm" ? 2 : 1);
+			while (args[0]?.startsWith("-")) args = args.slice(1);
+		}
+		const program = args[0] ?? "";
+		if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
+			// The checked-in and built entry points are also operator CLIs.
+			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(args[1] ?? "")) continue;
+			args = args.slice(2);
+		} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
+			args = args.slice(1);
+		} else continue;
+		if (args.includes("--version") || args.includes("-v")) continue;
+		let rootHelp = false;
+		let firstRootFlag: string | undefined;
+		while (args[0]?.startsWith("-")) {
+			const flag = args[0];
+			// Startup flags are consumed before dispatch. Help is terminal only
+			// when it is the first flag left in the root dispatcher's argv.
+			if (flag === "--all" || flag === "--help" || flag === "-h") firstRootFlag ??= flag;
+			rootHelp = firstRootFlag === "--help" || firstRootFlag === "-h";
+			args = args.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
+		}
+		if (rootHelp) continue;
+		// `pancode dev archive` dispatches to `pancode archive`.
+		if (args[0] === "dev" && args[1] === "archive") args = args.slice(1);
+		if (
+			args[0] !== "skills" &&
+			args[0] !== "hub" &&
+			args[0] !== "plugins" &&
+			args[0] !== "extensions" &&
+			args[0] !== "interop" &&
+			args[0] !== "archive"
+		)
+			continue;
+		if (excludeHub && args[0] === "hub") continue;
+		if (resourceCliMutatesSkills(args[0], args.slice(1), !excludeHub)) return true;
 	}
 	return false;
 }

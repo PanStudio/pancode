@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { canonicalizePath } from "../../../core/path-canonical.js";
+import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "../action-classifier.js";
 import { cleansIgnoredFiles, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
@@ -168,6 +169,7 @@ export function createEngineResort(
 			deferred === null &&
 			out.ruleId === HUB_CONFIRM_RULE_ID &&
 			base.command !== undefined &&
+			selfPancodeBinDir(false) !== null &&
 			isStandaloneHubStateMutation(base.command);
 		if (resort.contained && !uncontainedHubMutation) {
 			out = {
