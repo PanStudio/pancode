@@ -18,16 +18,14 @@ import { isRecord } from "../../core/type-guards.js";
 import { openAuthStorage } from "../providers/auth/index.js";
 import type { CodexAccountToken } from "./codex-usage.js";
 import { fetchCodexUsage } from "./codex-usage.js";
-import { asNumber, snapshotFactory } from "./provider-common.js";
+import { asNumber, DEFAULT_QUOTA_TIMEOUT_MS, snapshotFactory, tokenCredentialMethods } from "./provider-common.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
-import { credentialFingerprint } from "./types.js";
 
 export const CODEX_QUOTA_PROVIDER_ID = "codex";
 
 /** The provider id PanCode's auth storage files an OpenAI Codex OAuth credential under. */
 const AUTH_PROVIDER_ID = "openai-codex";
 const DISPLAY_NAME = "OpenAI Codex";
-const REQUEST_TIMEOUT_MS = 15_000;
 const LOGIN_AGAIN = "Run pancode auth login openai-codex again";
 
 /** The subset of PanCode's stored OAuth credential this adapter needs. */
@@ -79,7 +77,7 @@ async function readStoredCredential(): Promise<CodexCredentials | null> {
 export function createCodexQuotaProvider(options: CodexQuotaOptions = {}): QuotaProvider {
 	const readCredentials = options.readCredentials ?? readStoredCredential;
 	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
 	const now = options.now ?? (() => new Date());
 
 	const snapshot = snapshotFactory(CODEX_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
@@ -87,15 +85,7 @@ export function createCodexQuotaProvider(options: CodexQuotaOptions = {}): Quota
 	return {
 		id: CODEX_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
-
-		async credentialScope(): Promise<string | null> {
-			const credentials = await readCredentials();
-			return credentials === null ? null : credentialFingerprint(CODEX_QUOTA_PROVIDER_ID, credentials.accessToken);
-		},
-
-		async detect(): Promise<boolean> {
-			return (await readCredentials()) !== null;
-		},
+		...tokenCredentialMethods(CODEX_QUOTA_PROVIDER_ID, readCredentials),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();
