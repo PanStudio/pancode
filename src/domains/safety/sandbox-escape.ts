@@ -20,9 +20,9 @@ export const SANDBOX_ESCAPE_REASON =
 export const SANDBOX_ESCAPE_LONG_RUNNING_WARNING =
 	"A process started outside the sandbox runs in the host network and PID namespace: later sandboxed commands cannot reach its loopback port or see or stop its PID (each probe or stop needs its own escape).";
 
-// Backgrounded shell operators (single `&`, never `&&`, `>&`, `&>`, `2>&1`) or common long-running server/daemon invocations.
+// Backgrounded shell operators (single `&` not part of `&&`, `>&`, `&>`, `|&`, or a URL query) or common long-running server/daemon invocations.
 const LONG_RUNNING_COMMAND_RE =
-	/(?:^|[;\n|])\s*(?:nohup|setsid)\b|\bdisown\b|(?:^|[^&>])&\s*(?:$|#|[;\n]|echo\b|printf\b|sleep\b|disown\b)|--foreground\b|--watch\b|\bpancode\s+(?:gui|acp)\b|\b(?:uvicorn|gunicorn|vite)\b|\bnext\s+dev\b|\bhttp\.server\b|\bmanage\.py\s+runserver\b/u;
+	/(?:^|[;\n|])\s*(?:nohup|setsid)\b|\bdisown\b|(?<![&>|])&(?!&|>)(?=\s|$|;|\)|#)|--foreground\b|--watch\b|\bpancode\s+(?:gui|acp)\b|\b(?:uvicorn|gunicorn|vite)\b|\bnext\s+dev\b|\bhttp\.server\b|\bmanage\.py\s+runserver\b/u;
 
 /**
  * Warning for a sandbox-escape card that starts a backgrounded or long-running
