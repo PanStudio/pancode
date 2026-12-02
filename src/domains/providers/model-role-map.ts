@@ -7,7 +7,7 @@ import { formatControlValue } from "../../core/settings-controls.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 
 /** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
-export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-11-30";
+export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
 
 export const SUBSCRIPTION_VENDORS = ["claude", "codex", "copilot", "antigravity"] as const;
 export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];
@@ -228,7 +228,7 @@ const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels(
 const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
 
 // Google Antigravity: https://antigravity.google/docs/plans, https://antigravity.google/docs/models,
-// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-11-30).
+// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-12-02).
 const ANTIGRAVITY_FREE_MODELS = tierModels("gemini-4-hydrogen");
 const ANTIGRAVITY_PAID_GEMINI_MODELS = tierModels("gemini-4-carbon gemini-4-neon gemini-4-hydrogen");
 const ANTIGRAVITY_PARTNER_CLAUDE_IDS = "claude-opus-5-5 claude-sonnet-5-5";
@@ -438,8 +438,8 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"Gemini Enterprise",
 				[
 					...ANTIGRAVITY_PAID_GEMINI_MODELS,
-					...tierModels("gemini-3.1-pro-preview gemini-3.7-flash gemini-3.6-flash"),
-					...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS, "admin-opt-in"),
+					...tierModels("gemini-4-argon gemini-3.8-flash gemini-3.7-flash gemini-3.6-flash gemini-3.1-pro-preview"),
+					...tierModels("claude-opus-5-5-medium claude-sonnet-5-5-medium", "admin-opt-in"),
 				],
 				"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in.",
 			],
