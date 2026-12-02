@@ -108,25 +108,25 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 function commandSubstitutionEnd(t: string, s: number): number {
 	const bt = t[s] === "`";
 	const q: string[] = [""];
-	for (let i = s + (bt ? 1 : 2); i < t.length; i += 1) {
+	for (let i = s + (bt ? 1 : 2); i < t.length; i++) {
 		const c = t[i];
 		if (c === "\n" || c === "\r") return i;
 		if (bt) {
-			if (c === "\\") i += 1;
+			if (c === "\\") i++;
 			else if (c === "`") return i + 1;
 			continue;
 		}
-		const top = q[q.length - 1];
+		const top = q.at(-1);
 		if (top === "'") {
 			if (c === "'") q[q.length - 1] = "";
 		} else if (top === '"') {
-			if (c === "\\") i += 1;
+			if (c === "\\") i++;
 			else if (c === '"') q[q.length - 1] = "";
 			else if (c === "$" && t[i + 1] === "(") {
 				q.push("");
-				i += 1;
+				i++;
 			}
-		} else if (c === "\\") i += 1;
+		} else if (c === "\\") i++;
 		else if (c === "'" || c === '"') q[q.length - 1] = c;
 		else if (c === "(") q.push("");
 		else if (c === ")") {
@@ -155,17 +155,17 @@ export function subshellAssignmentRanges(t: string): Array<{ start: number; end:
 }
 
 /** Mask `SECRET=$(...)` and backtick assignment values through their closing delimiter. */
-export function redactSubshellAssignments(t: string, m: string, hit?: () => void): string {
+export function redactSubshellAssignments(t: string, marker: string, onHit?: () => void): string {
 	const r = subshellAssignmentRanges(t);
 	if (!r.length) return t;
-	const o: string[] = [];
+	let out = "";
 	let c = 0;
 	for (const { start, end } of r) {
-		o.push(t.slice(c, start), m);
+		out += t.slice(c, start) + marker;
 		c = end;
-		hit?.();
+		onHit?.();
 	}
-	return o.join("") + t.slice(c);
+	return out + t.slice(c);
 }
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was
@@ -181,18 +181,18 @@ const SUBSHELL_READER_RE =
 const PATH_OPERAND_RE = /^(?:[/~.]|[a-z][a-z0-9+.-]*:\/\/)/iu;
 const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
 
-function isAuthHeaderShellReference(q: string, n: string, v: string): boolean {
-	if (q !== '"' || !/^authorization$/iu.test(n)) return false;
-	if (AUTH_HEADER_VAR_RE.test(v)) return true;
-	const s = AUTH_HEADER_SUBSHELL_RE.exec(v)?.[1]?.trim();
+function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
+	if (quote !== '"' || !/^authorization$/iu.test(name)) return false;
+	if (AUTH_HEADER_VAR_RE.test(value)) return true;
+	const body = AUTH_HEADER_SUBSHELL_RE.exec(value)?.[1]?.trim();
 	return (
-		!!s &&
-		SUBSHELL_READER_RE.test(s) &&
-		redactSecretString(s) === s &&
-		!s
+		!!body &&
+		SUBSHELL_READER_RE.test(body) &&
+		redactSecretString(body) === body &&
+		!body
 			.split(/\s+/u)
 			.slice(1)
-			.some((p) => p.length >= 16 && !PATH_OPERAND_RE.test(p))
+			.some((op) => op.length >= 16 && !PATH_OPERAND_RE.test(op))
 	);
 }
 
