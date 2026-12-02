@@ -6,6 +6,7 @@ import { extractCommandPathWalks, shellCommandSteps } from "./command-path-walks
 import type { DamageControlRule } from "./damage-control.js";
 import { withoutDataHeredocBodies } from "./heredoc-scan.js";
 import { withPrintedArgumentsBlanked } from "./literal-exemption.js";
+import { parseShellScript, staticCommandName } from "./shell-syntax.js";
 
 /**
  * The yolo floor (#407, #419, #421). Yolo is the operator's
@@ -374,12 +375,66 @@ function rawCdOperand(words: ReadonlyArray<string>, at: number): string | null {
  * `printf` ({@link withPrintedArgumentsBlanked}). Null when the line has no such shape; `overflow` when its
  * candidates hold more text than the floor reads.
  */
+/** Commands whose stdin may execute shell syntax directly; their quoted heredocs stay in the raw-text check. */
+const HEREDOC_SHELL_CONSUMERS: ReadonlySet<string> = new Set([
+	...SCRIPT_SHELLS,
+	"eval",
+	"source",
+	".",
+	"env",
+	"exec",
+	"command",
+	"builtin",
+	"sudo",
+	"doas",
+	"su",
+	"xargs",
+	"nohup",
+	"timeout",
+	"nice",
+]);
+
+/**
+ * Remove top-level quoted here-document bodies fed to a known non-shell command
+ * (e.g. `python3 - <<'PY'`). Bash performs no expansion or command substitution
+ * inside a quoted heredoc, so backticks or `$(...)` in its body are literal
+ * data, not shell substitutions. Unquoted heredocs, shell consumers, unclosed
+ * heredocs and heredocs nested inside `$(...)` stay intact (fail-closed).
+ */
+function withoutNonShellQuotedHeredocs(command: string): string {
+	if (!command.includes("<<")) return command;
+	const script = parseShellScript(command);
+	if (script === null || script.heredocs.length === 0) return command;
+	const spans: Array<{ start: number; end: number }> = [];
+	for (const item of script.items) {
+		for (const pipeline of item.andOr.pipelines) {
+			for (const step of pipeline.commands) {
+				const name = staticCommandName(step);
+				const base = name === null ? null : path.posix.basename(name);
+				if (base === null || HEREDOC_SHELL_CONSUMERS.has(base)) continue;
+				for (const redirect of step.redirects) {
+					const doc = redirect.heredoc;
+					if (doc?.quoted !== true) continue;
+					spans.push({ start: doc.bodyStart, end: doc.bodyEnd });
+				}
+			}
+		}
+	}
+	if (spans.length === 0) return command;
+	let text = command;
+	for (const span of spans.sort((left, right) => right.start - left.start)) {
+		text = `${text.slice(0, span.start)}${text.slice(span.end)}`;
+	}
+	return text;
+}
+
 export function yoloFloorRawCandidates(command: string): { candidates: string[]; overflow: boolean } | null {
-	const substitution = /\$\(/u.test(command);
+	const effective = withoutNonShellQuotedHeredocs(command);
+	const substitution = /\$\(/u.test(effective);
 	const beside =
-		(substitution || command.includes("`")) && (command.includes("<<") || (substitution && command.includes("#")));
-	if (!beside && !holdsSubstitution(command)) return null;
-	const decoded = (beside ? command : withPrintedArgumentsBlanked(command))
+		(substitution || effective.includes("`")) && (effective.includes("<<") || (substitution && effective.includes("#")));
+	if (!beside && !holdsSubstitution(effective)) return null;
+	const decoded = (beside ? effective : withPrintedArgumentsBlanked(effective))
 		.replace(/\\\r?\n/gu, "")
 		.replace(/\$\$|\$'((?:[^'\\]|\\[\s\S])*)'/gu, (all, body?: string) =>
 			body === undefined ? all : decodeAnsiCBody(body),
