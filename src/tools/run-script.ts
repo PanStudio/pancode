@@ -699,7 +699,7 @@ export interface RunScriptToolDeps {
 }
 
 /** Backpressure ceiling per run_script log stream: pauses the child pipe once this many bytes await disk. */
-const LOG_STREAM_HIGH_WATER_MARK = 4 * 1024 * 1024;
+const LOG_STREAM_HIGH_WATER_MARK = 256 * 1024;
 
 /**
  * Buffered async writer for one run log backed by a WriteStream. Returns a

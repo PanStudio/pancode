@@ -127,9 +127,10 @@ export interface SafeCommandResult {
  * runner forwards every chunk in arrival order and keeps only a bounded head
  * and tail of each stream for the result. Returning a Promise from `onStdout`
  * or `onStderr` pauses that pipe until the Promise settles, applying
- * backpressure to the child. With a sink present the output cap does not apply:
- * the sink is the unbounded destination and the retained windows are the memory
- * bound.
+ * backpressure to the child; backpressure is best-effort after leader exit
+ * because the post-exit pipe drain bound still applies. With a sink present the
+ * output cap does not apply: the sink is the unbounded destination and the
+ * retained windows are the memory bound.
  */
 interface SafeCommandOutputSink {
 	onStdout?(chunk: Buffer): void | Promise<void>;
@@ -1014,6 +1015,7 @@ export function runCommandVector(
 				} catch (error) {
 					sinkError = error instanceof Error ? error.message : String(error);
 					killChild();
+					if (leaderExit !== null) stopDraining();
 				}
 				return;
 			}
