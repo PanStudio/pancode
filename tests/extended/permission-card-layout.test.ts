@@ -194,10 +194,7 @@ test("a fresh card shows allow dimmed while Enter cannot answer it yet, in the s
 		settling = false;
 		const live = body.render(76);
 		ok(allowRow(live).includes(lit), `allow becomes the lit default (rows ${rows})`);
-		deepStrictEqual(
-			content(held).map((line) => line.trim().replace(/\s+/gu, " ")),
-			content(live).map((line) => line.trim().replace(/\s+/gu, " ")),
-		);
+		deepStrictEqual(plain(held), plain(live));
 	}
 });
 

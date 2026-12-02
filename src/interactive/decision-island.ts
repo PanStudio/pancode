@@ -164,13 +164,18 @@ function button(theme: PancodeTheme, entry: IslandButton, risk: IslandRisk, shor
 	const label = entry.label[short ? 1 : 0];
 	const key = compactKeyLabel(entry.key);
 	const lit = entry.key === "Enter" && entry.dimmed !== true;
-	if (lit) {
-		if (theme.depth === "none") return theme.style("body", `[${GLYPH.cursor}${key} ${label}]`, { bold: true });
-		return theme.paint(` ${key} ${label} `, { fg: toneRole(risk), inverse: true, bold: true });
+	const text = `${key} ${label}`;
+	if (entry.key === "Enter") {
+		if (theme.depth === "none") {
+			const mark = lit ? GLYPH.cursor : " ".repeat(visibleWidth(GLYPH.cursor));
+			return theme.style(lit ? "body" : "annotation", `[${mark}${text}]`, { bold: lit });
+		}
+		return lit
+			? theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true })
+			: ` ${theme.fg("annotation", text)} `;
 	}
-	if (entry.dimmed === true) return theme.fg("annotation", `${key} ${label}`);
-	const verbRole = entry.tone === "error" ? "error" : "body";
-	return `${theme.fg("annotation", key)} ${theme.fg(verbRole, label)}`;
+	const verbRole = entry.dimmed === true ? "annotation" : entry.tone === "error" ? "error" : "body";
+	return ` ${theme.fg("annotation", key)} ${theme.fg(verbRole, label)} `;
 }
 
 /** Single answer bar on as few rows as it takes, short words only when needed, quiet reading keys at the right. */
@@ -181,7 +186,7 @@ export function islandButtons(
 	reading: ReadonlyArray<{ key: string; verb: string }>,
 	width: number,
 ): { rows: string[]; readingOnCard: boolean } {
-	const spacer = width >= 90 ? "   " : "  ";
+	const spacer = width >= 90 ? " " : "";
 	const long = entries.map((entry) => button(theme, entry, risk, false));
 	const parts =
 		visibleWidth(long.join(spacer)) <= width ? long : entries.map((entry) => button(theme, entry, risk, true));
