@@ -45,6 +45,91 @@ const SNAPSHOT_TIMEOUT_MS = 20_000;
 const SNAPSHOT_KEEP = 50;
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const LOG_FILE = "log.json";
+const PENDING_REWIND_NOTES_FILE = "pending-rewind-notes.json";
+const PENDING_REWIND_MAX_ENTRIES = 10;
+const PENDING_REWIND_MAX_PATHS = 20;
+
+interface PendingRewindNote {
+	n: number;
+	restored: string[];
+	removed: string[];
+}
+
+function recordPendingRewindNote(dir: string, outcome: Extract<RewindOutcome, { kind: "restored" }>): void {
+	if (outcome.restored.length === 0 && outcome.removed.length === 0) return;
+	const file = path.join(dir, PENDING_REWIND_NOTES_FILE);
+	let existing: PendingRewindNote[] = [];
+	try {
+		if (existsSync(file)) {
+			const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+			if (Array.isArray(parsed)) {
+				existing = parsed.filter(
+					(entry): entry is PendingRewindNote =>
+						entry !== null &&
+						typeof entry === "object" &&
+						typeof (entry as PendingRewindNote).n === "number" &&
+						Array.isArray((entry as PendingRewindNote).restored) &&
+						Array.isArray((entry as PendingRewindNote).removed),
+				);
+			}
+		}
+	} catch {
+		existing = [];
+	}
+	existing.push({ n: outcome.n, restored: [...outcome.restored], removed: [...outcome.removed] });
+	if (existing.length > PENDING_REWIND_MAX_ENTRIES) existing.splice(0, existing.length - PENDING_REWIND_MAX_ENTRIES);
+	try {
+		safeResourceWrite(file, `${JSON.stringify(existing, null, 2)}\n`);
+	} catch {
+		// Best-effort agent context note; never fail a completed rewind.
+	}
+}
+
+function formatPathSample(paths: ReadonlyArray<string>): string {
+	const shown = paths.slice(0, PENDING_REWIND_MAX_PATHS);
+	const extra = paths.length - shown.length;
+	return extra > 0 ? `${shown.join(", ")} (+${extra} more)` : shown.join(", ");
+}
+
+/**
+ * Consume any pending `/rewind` restore notes recorded for `sessionId` since the previous turn,
+ * returning a model-facing context note naming each snapshot and restored/removed files, or null.
+ */
+export function consumePendingRewindNote(stateDir: string, sessionId: string): string | null {
+	if (sessionIdProblem(sessionId) !== null) return null;
+	const file = path.join(snapshotsRoot(stateDir), sessionId, PENDING_REWIND_NOTES_FILE);
+	if (!existsSync(file)) return null;
+	let entries: PendingRewindNote[] = [];
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+		if (Array.isArray(parsed)) {
+			entries = parsed.filter(
+				(entry): entry is PendingRewindNote =>
+					entry !== null &&
+					typeof entry === "object" &&
+					typeof (entry as PendingRewindNote).n === "number" &&
+					Array.isArray((entry as PendingRewindNote).restored) &&
+					Array.isArray((entry as PendingRewindNote).removed),
+			);
+		}
+	} catch {
+		entries = [];
+	} finally {
+		try {
+			rmSync(file, { force: true });
+		} catch {
+			// Best-effort cleanup.
+		}
+	}
+	if (entries.length === 0) return null;
+	const lines = entries.map((entry) => {
+		const parts: string[] = [];
+		if (entry.restored.length > 0) parts.push(`restored ${formatPathSample(entry.restored)}`);
+		if (entry.removed.length > 0) parts.push(`removed ${formatPathSample(entry.removed)}`);
+		return `snapshot #${entry.n}: ${parts.join("; ")}`;
+	});
+	return `[Rewind] The operator restored workspace files with /rewind (${lines.join(" | ")}). Re-read those files before assuming their earlier contents are still on disk.`;
+}
 /** A fixed identity, so a snapshot needs no Git identity from the operator. */
 const SNAPSHOT_IDENTITY: Readonly<Record<string, string>> = {
 	GIT_AUTHOR_NAME: "PanCode snapshot",
@@ -490,7 +575,9 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 		try {
 			const deadline = performance.now() + timeoutMs;
 			const repo = await resolveRepository(cwd, deadline);
-			return await applyRewind({ dir, privateObjects, repo, target, pre, deadline });
+			const outcome = await applyRewind({ dir, privateObjects, repo, target, pre, deadline });
+			if (outcome.kind === "restored") recordPendingRewindNote(dir, outcome);
+			return outcome;
 		} catch (error) {
 			return { kind: "failed", reason: errorText(error), preRewind: pre };
 		}
