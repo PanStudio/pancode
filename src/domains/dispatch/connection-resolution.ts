@@ -76,7 +76,7 @@ type WorkerProfileMap = Record<string, WorkerConnectionConfig>;
 
 type WorkerAgentBindingMap = Record<string, string>;
 
-interface WorkerConnections {
+export interface WorkerConnections {
 	workerDefault: WorkerConnectionConfig | null;
 	workerProfiles: WorkerProfileMap;
 	agentBindings: WorkerAgentBindingMap;
@@ -243,7 +243,7 @@ function readWorkerConnectionConfig(entry: {
 	};
 }
 
-function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
+export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
 	const workerDefault = settings?.fleet?.default ? readWorkerConnectionConfig(settings.fleet.default) : null;
 	const workerProfiles: WorkerProfileMap = {};
 	for (const [name, profile] of Object.entries(settings?.fleet?.profiles ?? {})) {
@@ -502,8 +502,9 @@ export function resolveDispatchConnection(
 	recipe: AgentRecipe,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
+	workerConnections: WorkerConnections = readWorkerConnections(settings),
 ): ResolvedConnection {
-	const { workerDefault, workerProfiles, agentBindings, connectionOrder } = readWorkerConnections(settings);
+	const { workerDefault, workerProfiles, agentBindings, connectionOrder } = workerConnections;
 	const explicitConnection = req.connection ?? null;
 	if (explicitConnection) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by

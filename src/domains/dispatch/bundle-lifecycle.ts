@@ -37,6 +37,7 @@ import {
 	connectionToolCapability,
 	enforceCapabilityGate,
 	type ResolvedConnection,
+	readWorkerConnections,
 	resolveDispatchConnection,
 } from "./connection-resolution.js";
 import type { DispatchRequest } from "./contract.js";
@@ -195,7 +196,8 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.node);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const resolveConnection = () => resolveDispatchConnection(req, recipe, settings, providers);
+		const workerConnections = readWorkerConnections(settings);
+		const resolveConnection = () => resolveDispatchConnection(req, recipe, settings, providers, workerConnections);
 		// The route the listing serves is the one resolution would pick now, else the named connection.
 		const listingConnectionId = (): string | null => {
 			try {
