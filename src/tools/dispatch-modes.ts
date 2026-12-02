@@ -551,13 +551,12 @@ export async function runBatch(
 	// other. The ledger opens before admission and every request carries it, so
 	// no worker spawns into a dispatch whose board it cannot reach.
 	const startedAtMs = Date.now();
-	const envelopeLimits = envelopeLimitsFor(envelope, startedAtMs);
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		requests,
 		"dispatch parallel batch",
 		undefined,
-		envelopeLimits,
+		envelopeLimitsFor(envelope, startedAtMs),
 	);
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const ledgered = seatRequests(collective, requests);
@@ -655,13 +654,12 @@ export async function runWriterLimitedBatch(
 	const writers = requests.filter((request) => specs.get(request.agentId)?.capabilityClass !== "read-only");
 	const ordered = [...readers, ...writers];
 	const startedAtMs = Date.now();
-	const envelopeLimits = envelopeLimitsFor(envelope, startedAtMs);
 	const collective = await openPeerLedger(
 		sessionLedgerId(deps.dispatch, sessionId),
 		ordered,
 		"dispatch writer-limited batch",
 		1,
-		envelopeLimits,
+		envelopeLimitsFor(envelope, startedAtMs),
 	);
 	const withSeats = seatRequests(collective, ordered);
 	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
