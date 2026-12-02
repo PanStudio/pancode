@@ -388,7 +388,7 @@ function validateForSerialization(input: SerializePancodeMdInput): void {
 
 /** The handbook's one header comment: how fleet workers receive its sections. */
 const WORKER_SCOPE_NOTE =
-	"<!-- Bounded-context workers (coder, tester, reviewer, verifier, debugger, architect, documenter, git-master) receive Hard invariants, Conventions, and role-matching sections (Tests, Gotchas, Git/release, Docs); path-scoped rules reach workers touching cited paths. Read-only shadow recipes (scout, oracle, researcher) receive no handbook. -->";
+	"<!-- Workers whose recipe uses projectContextTier: bounded (or reading this repo as a sister root) receive Hard invariants, Conventions, and audience-budgeted sections; recipes with projectContextTier: none receive no handbook unless reading a sister root. -->";
 
 function renderWithoutParse(input: SerializePancodeMdInput): string {
 	const lines: string[] = [
