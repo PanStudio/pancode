@@ -43,6 +43,7 @@ import {
 	COMPACTION_SUMMARY_SUFFIX,
 } from "../engine/messages.js";
 import type { AgentMessage } from "../engine/types.js";
+import { interruptedTurnNotice, unrecordedToolResult } from "../engine/unrecorded-tool-call.js";
 import { type AgentStateView, isSelfExplainingAbort } from "./chat-loop/messages.js";
 import { readPostureGeneration, readPostureUpdate } from "./posture-policy.js";
 import type { WorkerRunResultReader } from "./worker-stream.js";
@@ -317,18 +318,26 @@ export function richMessageFromEntry(entry: MessageEntry, maxTextChars?: number)
 	return message as unknown as AgentMessage;
 }
 
-function toolCallIdsFromMessage(message: AgentMessage): string[] {
+function toolCallsFromMessage(message: AgentMessage): Array<{ id: string; name: string }> {
 	const content = (message as { content?: unknown }).content;
 	if (!Array.isArray(content)) return [];
-	const ids: string[] = [];
+	const calls: Array<{ id: string; name: string }> = [];
 	for (const block of content) {
 		if (!block || typeof block !== "object") continue;
 		const b = block as Record<string, unknown>;
 		if (b.type !== "toolCall") continue;
-		if (typeof b.id === "string" && b.id.length > 0) ids.push(b.id);
+		if (typeof b.id === "string" && b.id.length > 0)
+			calls.push({ id: b.id, name: typeof b.name === "string" ? b.name : "" });
 	}
-	return ids;
+	return calls;
 }
+
+function toolCallIdsFromMessage(message: AgentMessage): string[] {
+	return toolCallsFromMessage(message).map((call) => call.id);
+}
+
+/** Assistant messages rebuilt from standalone tool_call rows; each continues the batch before it. */
+const standaloneToolCalls = new WeakSet<object>();
 
 function recordToolCallsFromMessage(message: AgentMessage, seen: Set<string>): void {
 	for (const id of toolCallIdsFromMessage(message)) seen.add(id);
@@ -347,18 +356,26 @@ function recordToolCallsFromMessage(message: AgentMessage, seen: Set<string>): v
  * Results are staged until the next non-result message and released in call
  * order; an id the staged assistant turn never issued keeps its ledger order
  * after the known ones.
+ *
+ * A call with no result, neither among the `recorded` rows nor pushed beside it, was running when PanCode stopped
+ * (GAP 1). When its batch ends it is answered in its place in call order as possibly partly run, and the turn gets
+ * one resume notice after its results. An aborted or failed assistant opens no batch: the provider history drops it
+ * with its calls, and an aborted one already carries the lifecycle note that says its tools may not have finished.
  */
-function createOrderedReplaySink(): {
+function createOrderedReplaySink(recorded: ReadonlySet<string>): {
 	messages: AgentMessage[];
 	sourceIds: Array<string | null>;
 	push(message: AgentMessage, sourceId: string | null): void;
 	stageToolResult(message: AgentMessage, sourceId: string): void;
-	flush(): void;
+	finish(): void;
 } {
 	const messages: AgentMessage[] = [];
 	const sourceIds: Array<string | null> = [];
 	let callOrder: string[] = [];
-	let staged: Array<{ message: AgentMessage; sourceId: string }> = [];
+	let staged: Array<{ message: AgentMessage; sourceId: string | null }> = [];
+	// The calls of the open batch, and the time of the turn that issued them.
+	let batch: { calls: Array<{ id: string; name: string }>; timestamp: number } | null = null;
+	const answered = new Set(recorded);
 	const rank = (message: AgentMessage): number => {
 		const id = (message as { toolCallId?: unknown }).toolCallId;
 		const index = typeof id === "string" ? callOrder.indexOf(id) : -1;
@@ -374,18 +391,40 @@ function createOrderedReplaySink(): {
 		staged = [];
 		callOrder = [];
 	};
+	const closeBatch = (): void => {
+		const open = batch;
+		batch = null;
+		if (open === null) return;
+		const unrecorded = open.calls.filter((call) => !answered.has(call.id));
+		if (unrecorded.length === 0) return;
+		for (const call of unrecorded) staged.push({ message: unrecordedToolResult(call, open.timestamp), sourceId: null });
+		flush();
+		messages.push(interruptedTurnNotice(open.timestamp));
+		sourceIds.push(null);
+	};
 	return {
 		messages,
 		sourceIds,
-		flush,
+		finish() {
+			closeBatch();
+			flush();
+		},
 		push(message, sourceId) {
+			// A recovery exchange pushes its result beside its call instead of staging a tool_result row.
+			if (message.role === "toolResult") answered.add(message.toolCallId);
+			const continuesBatch = batch !== null && (standaloneToolCalls.has(message) || message.role === "toolResult");
+			if (!continuesBatch) closeBatch();
 			flush();
 			messages.push(message);
 			sourceIds.push(sourceId);
 			// Consecutive assistant messages (one standalone tool_call entry per
 			// call) share one batch; anything else starts a new one.
-			if (message.role === "assistant") callOrder.push(...toolCallIdsFromMessage(message));
-			else callOrder = [];
+			if (message.role === "assistant") {
+				const calls = toolCallsFromMessage(message);
+				callOrder.push(...calls.map((call) => call.id));
+				if (calls.length > 0 && message.stopReason !== "aborted" && message.stopReason !== "error")
+					batch = batch ? { ...batch, calls: [...batch.calls, ...calls] } : { calls, timestamp: message.timestamp };
+			} else callOrder = [];
 		},
 		stageToolResult(message, sourceId) {
 			staged.push({ message, sourceId });
@@ -397,12 +436,14 @@ function toolCallMessageFromEntry(entry: MessageEntry): AgentMessage {
 	const call = extractToolCall(entry);
 	const block: Record<string, unknown> = { type: "toolCall", id: call.id, name: call.name };
 	if (call.args !== undefined) block.arguments = call.args;
-	return {
+	const message = {
 		role: "assistant",
 		content: [block],
 		stopReason: "toolUse",
 		timestamp: timestampMillis(entry.timestamp),
 	} as unknown as AgentMessage;
+	standaloneToolCalls.add(message);
+	return message;
 }
 
 export function toolResultContent(result: unknown, unbounded = false): unknown[] {
@@ -966,7 +1007,6 @@ export function renderReplayElements(
 	turns: ReadonlyArray<SessionEntry>,
 	options: RehydrateChatPanelOptions = {},
 ): ReplayRender {
-	const out = createOrderedReplaySink();
 	const seenToolCalls = new Set<string>();
 	const failedToolCalls = new Set<string>();
 	const { activeEntries, skillState, verified } = replaySkillContext(turns, options);
@@ -993,6 +1033,14 @@ export function renderReplayElements(
 		for (const block of options.continuityBlocks ?? []) out.push(makeTextMessage("user", block, timestamp), null);
 	};
 	const replayEntries = selectReplayEntries(turns, options);
+	// Every call the replayed path holds a result for; any other was running when PanCode stopped.
+	const out = createOrderedReplaySink(
+		new Set(
+			replayEntries.flatMap((entry) =>
+				entry.kind === "message" && entry.role === "tool_result" ? [extractToolResult(entry).id ?? entry.turnId] : [],
+			),
+		),
+	);
 	const refusedPrompts = refusedPromptTurns(replayEntries);
 	// Without a summary in the window, the note goes right after the newest commit there: that is where the live
 	// process installed it (`installReplay` follows the persisted commit), and a later row cannot move it. At the end of
@@ -1180,6 +1228,6 @@ export function renderReplayElements(
 	// still has to be carried, so it lands at the end of the replayed history
 	// rather than being dropped.
 	emitContinuity(activeEntries[activeEntries.length - 1]?.timestamp ?? new Date(0).toISOString());
-	out.flush();
+	out.finish();
 	return { messages: out.messages, sourceIds: out.sourceIds };
 }

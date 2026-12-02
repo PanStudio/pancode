@@ -442,7 +442,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 }
 
 /**
- * Messages peers addressed to this run, at a boundary of the running loop only: Pi calls this between turns, never
+ * Messages peers addressed to this run, at a boundary of the running loop only: the loop calls this between turns, never
  * after the loop ended, so peer data cannot wake an idle run. Only the work phase takes them; a handback or sealed
  * round is answering for the run, and what waits stays on the board.
  */

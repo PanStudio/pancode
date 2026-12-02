@@ -273,8 +273,6 @@ export interface EngineAgent {
 	abort(): void;
 	/** Resolves once the current run and its awaited listeners have finished. */
 	waitForIdle(): Promise<void>;
-	/** Clears the transcript and queues, keeping the prompt and tool baseline. */
-	reset(): void;
 	prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
 	prompt(input: string, images?: ImageContent[]): Promise<void>;
 	/** Continues from the transcript; after an assistant message a queued steer or follow-up goes first. */

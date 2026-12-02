@@ -7,11 +7,11 @@
  * where the operator can still reorder, relabel or remove it. The engine's own
  * queues receive a message only at a steering slot: the top of `finishTurn`
  * (after a tool batch, before the next model call), the end of
- * `prepareNextTurn` (so a message typed during compaction rides Pi's second
- * poll), or just before a fresh prompt when the queue is flushed. Pi drains
+ * `prepareNextTurn` (so a message typed during compaction rides the loop's second
+ * poll), or just before a fresh prompt when the queue is flushed. The loop drains
  * everything it was handed in one poll (`steeringMode = "all"`), so N messages
  * land as N user messages before one model call. The transcript renders a
- * message when Pi injects it (message_end), never at enqueue, so the chat
+ * message when the loop injects it (message_end), never at enqueue, so the chat
  * order matches what the model saw.
  */
 
@@ -216,10 +216,10 @@ interface TurnQueues {
 	/**
 	 * Hand next-slot entries to the engine after a tool batch, before Pi polls.
 	 * At the run's final turn with nothing left to steer, end-of-turn entries
-	 * go to the follow-up queue instead, so Pi carries the run on with them.
+	 * go to the follow-up queue instead, so the loop carries the run on with them.
 	 */
 	handOverAtFinishTurn(final: boolean): void;
-	/** Hand next-slot entries typed during a long preparation to Pi's second poll. */
+	/** Hand next-slot entries typed during a long preparation to the loop's second poll. */
 	handOverAfterPrepareNextTurn(): void;
 	/**
 	 * Just before `agent.prompt`: a flush hands everything over so it lands with

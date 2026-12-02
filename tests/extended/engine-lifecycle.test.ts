@@ -863,30 +863,6 @@ describe("engine lifecycle: transcript resets wait for the run to settle", () =>
 		const replay = await agent.convertToLlm(agent.state.messages);
 		strictEqual(userTexts(replay).filter((text) => text.includes("response lifecycle")).length, 1);
 	});
-
-	it("refuses Agent.reset() while a run is active and accepts it once idle", async () => {
-		const timeline: string[] = [];
-		const provider = scriptedProvider([finalTurn()], timeline);
-		const handle = createEngineAgent({
-			streamFn: (async (model: Model<"openai-completions">, context: Context, options?: SimpleStreamOptions) => {
-				await new Promise((resolve) => setTimeout(resolve, 20));
-				return provider.streamFn(model, context, options);
-			}) as unknown as StreamFn,
-			initialState: { systemPrompt: "system", model: MODEL, thinkingLevel: "off", tools: [], messages: [] },
-		});
-		const run = handle.agent.prompt("go");
-		throws(() => handle.agent.reset(), /already processing/, "0.84.1+: reset is rejected mid-run");
-		strictEqual(handle.agent.state.isStreaming, true, "the rejected reset left the run untouched");
-
-		// PanCode's resetForSession callers cancel and await settlement first
-		// (session-switch-settlement.ts). After that the same reset is accepted.
-		handle.agent.abort();
-		await handle.agent.waitForIdle();
-		await run;
-		handle.agent.reset();
-		deepStrictEqual(handle.agent.state.messages, [{ role: "system", content: "system", timestamp: 0 }]);
-		strictEqual(handle.agent.state.isStreaming, false);
-	});
 });
 
 describe("engine tool boundary: inherited argument normalization", () => {

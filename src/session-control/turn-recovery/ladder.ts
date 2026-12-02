@@ -67,6 +67,22 @@ export const waitFacts = (waits: number, onWait: boolean): Pick<RetryForecast, "
 	...(onWait ? { onProviderWait: true } : {}),
 });
 
+/**
+ * Continues the failed round. A tail that is still an answer, an assistant message that asked for no tool, with no
+ * steer or follow-up queued, ends the ladder as the refusal of Pi's continue() did: PanCode's loop would send a
+ * context-only request and the model would answer twice.
+ */
+function continueFailedRound(agent: AgentRuntime["agent"]): Promise<void> {
+	const tail = agent.state.messages.at(-1);
+	if (
+		tail?.role === "assistant" &&
+		!tail.content.some((block) => block.type === "toolCall") &&
+		!agent.hasQueuedMessages()
+	)
+		return Promise.reject(new Error("Cannot continue from message role: assistant"));
+	return agent.continue();
+}
+
 /** The transient retry ladder: re-sends a failed request, refreshes a rejected OAuth credential, follows a route move. */
 export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, steps: LadderSteps) {
 	const { state } = deps;
@@ -166,7 +182,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 			agentRuntime.agent.state.errorMessage = undefined;
 			try {
 				// Continue the failed round with its existing user and tool messages (#427).
-				await agentRuntime.agent.continue();
+				await continueFailedRound(agentRuntime.agent);
 			} catch (error) {
 				if (!cancelled()) persistFailure(error instanceof Error ? error.message : String(error));
 				return true;
@@ -363,7 +379,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					});
 			try {
 				state.routeMoveSeat = true;
-				await agentRuntime.agent.continue();
+				await continueFailedRound(agentRuntime.agent);
 			} catch (err) {
 				if (cancelled()) return true;
 				const message = err instanceof Error ? err.message : String(err);
