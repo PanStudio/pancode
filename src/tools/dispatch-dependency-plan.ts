@@ -11,7 +11,7 @@ import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../
 import type { DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/writer-set.js";
-import { type DispatchRejectedTask, timeoutMsArg } from "./dispatch-arguments.js";
+import { type DispatchRejectedTask, taskForbidsWritesRefusal, timeoutMsArg } from "./dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "./dispatch-normalize.js";
 import type { ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchExecutionSnapshot, DispatchToolDeps } from "./dispatch-types.js";
@@ -183,6 +183,18 @@ export function admitDependencyPlan(
 			mode: "parallel",
 			specs,
 		});
+		const writesArtifact = (agentId: string): boolean =>
+			specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
+		for (const [index, request] of parsed.requests.entries()) {
+			const refusal = taskForbidsWritesRefusal(request, writesArtifact);
+			if (refusal !== null) {
+				const pos = parsed.positions[index] ?? index + 1;
+				return admission.fail(
+					args,
+					parsed.requests.length > 1 ? `dispatch: task ${pos}: ${refusal}` : `dispatch: ${refusal}`,
+				);
+			}
+		}
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
 		const resolved = parsed.requests.map((request, index) => {
 			const ref = refs[(parsed.positions[index] ?? index + 1) - 1];

@@ -26,7 +26,13 @@ import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requir
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
-import { councilVoterPersona, type dispatchRequestsFromArgs, stringArg, timeoutMsArg } from "../dispatch-arguments.js";
+import {
+	councilVoterPersona,
+	type dispatchRequestsFromArgs,
+	stringArg,
+	taskForbidsWritesRefusal,
+	timeoutMsArg,
+} from "../dispatch-arguments.js";
 import {
 	admitCollectiveAddition,
 	admitDependencyPlan,
@@ -229,15 +235,27 @@ export function prepareStrippedArguments(
 			"dispatch: writers: 1 cannot combine with detach: true; a detached batch starts every task at once. Dispatch serialized writers attached, or detach writers that use worktree: true or disjoint intent.write_roots.",
 		);
 	}
+	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
 		requests: parsed.requests,
 		positions: parsed.positions,
 		mode,
-		specs: deps.getAgentSpecs(),
+		specs,
 	});
+	const writesArtifact = (agentId: string): boolean =>
+		specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
+	for (const [index, request] of parsed.requests.entries()) {
+		const refusal = taskForbidsWritesRefusal(request, writesArtifact);
+		if (refusal !== null) {
+			const pos = parsed.positions[index] ?? index + 1;
+			return shapeRejection(
+				args,
+				parsed.requests.length > 1 ? `dispatch: task ${pos}: ${refusal}` : `dispatch: ${refusal}`,
+			);
+		}
+	}
 	if (mode === "parallel" && args.writers !== 1) {
-		const specs = deps.getAgentSpecs();
 		const conflict = writerSetConflict(parsed.requests, specs);
 		if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
 		announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);

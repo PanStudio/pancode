@@ -425,23 +425,39 @@ function dispatchRequestFromArgs(
 		request.readOnly = true;
 	}
 	// An agent whose deliverable is a written artifact cannot honor a task that forbids writing any file (D-C),
-	// except inside a council, explicit readOnly, or explicit intent.write_roots: [] dispatch where it runs read-only
-	// and answers inline without writing artifacts.
-	const explicitEmptyWriteRoots =
-		isRecord(rawIntent) && Array.isArray(rawIntent.write_roots) && rawIntent.write_roots.length === 0;
-	if (
-		forbidsFileWrites(task) &&
-		options.writesArtifact?.(agentId) === true &&
-		args.mode !== "council" &&
-		request.readOnly !== true &&
-		!explicitEmptyWriteRoots
-	)
-		return {
-			ok: false,
-			reason: "task_forbids_writes",
-			message: `task_forbids_writes: the task forbids writing any file, but ${agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope — never drop or reword an operator's read-only constraint to get a task admitted.`,
-		};
+	// unless the request is readOnly (or qualifies for normalizeDispatchAdmission's write_roots:[] read-only
+	// narrowing; post-normalization enforcement in prepare/dependency-plan still rejects any un-narrowed seat).
+	const eligibleForEmptyWriteRootsReadOnly =
+		isRecord(rawIntent) &&
+		Array.isArray(rawIntent.write_roots) &&
+		rawIntent.write_roots.length === 0 &&
+		request.worktree !== true &&
+		request.storeTags === undefined &&
+		request.externalReadRoot === undefined &&
+		(request.resolvedVerification?.length ?? 0) === 0 &&
+		!(
+			(Array.isArray(rawIntent.verification) && rawIntent.verification.length > 0) ||
+			(typeof args.gate === "string" && args.gate.trim().length > 0)
+		);
+	const forbidsRefusal = taskForbidsWritesRefusal(request, options.writesArtifact);
+	if (forbidsRefusal !== null && !eligibleForEmptyWriteRootsReadOnly) {
+		return { ok: false, reason: "task_forbids_writes", message: forbidsRefusal };
+	}
 	return { ok: true, request: withRunRole(request, options.resolveFacts) };
+}
+
+/**
+ * Post-normalization enforcement of `task_forbids_writes`: exempts ONLY `request.readOnly === true`.
+ * Must run after `normalizeDispatchAdmission` so an artifact-writing agent that was NOT narrowed to
+ * read-only (e.g. because of verification, attached checks, worktree:true, or storeTags) can never slip through.
+ */
+export function taskForbidsWritesRefusal(
+	request: Pick<DispatchRequest, "agentId" | "task" | "readOnly">,
+	writesArtifact: ((agentId: string) => boolean) | undefined,
+): string | null {
+	if (request.readOnly === true) return null;
+	if (!forbidsFileWrites(request.task) || writesArtifact?.(request.agentId) !== true) return null;
+	return `task_forbids_writes: the task forbids writing any file, but ${request.agentId} delivers a written artifact. Dispatch a read-only agent (scout, oracle, researcher) or ask the operator before widening scope — never drop or reword an operator's read-only constraint to get a task admitted.`;
 }
 
 export function dispatchRequestsFromArgs(
