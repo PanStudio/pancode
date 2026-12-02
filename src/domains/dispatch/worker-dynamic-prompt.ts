@@ -88,7 +88,7 @@ function boundSkillPurpose(description: string | undefined): string {
 	return stop > 40 ? cut.slice(0, stop + 1) : `${cut.trimEnd()}…`;
 }
 
-function renderBoundSkillBlock(recipe: AgentRecipe): string {
+function renderBoundSkillBlock(recipe: AgentRecipe, readOnly = false): string {
 	const skills = recipe.skills ?? [];
 	if (skills.length === 0) return "";
 	// A T3 coder loaded fix-issue (6.5 KB, resent on every later request) for a
@@ -102,7 +102,7 @@ function renderBoundSkillBlock(recipe: AgentRecipe): string {
 			return `- \`${skill}\`${purpose.length > 0 ? `: ${purpose}` : ""}`;
 		}),
 		'Load one with `context` (scope="skills", name=<skill>) only when the assigned task is the workflow it describes, then follow it. A skill adds know-how, never tool authority. If one fails to load, continue the assigned task and report the missing skill.',
-		...(recipe.resultContract?.kind === "architect-plan"
+		...(recipe.resultContract?.kind === "architect-plan" && !readOnly
 			? [
 					"For a narrative design, do not load sprint-plan. Load it only to slice an existing plan into an executable sprint.",
 					'For both design and sprint tasks, deliver the required plan with artifact(kind="plan") and no path argument. The result contract reserves the already admitted artifact tool under skill allow-lists; explicit denials and safety gates still apply. In this role, put sprint-plan\'s sprint content in that plan artifact rather than using write for SPRINT.md. Artifact delivery does not end the run: write the plan artifact, then close with a short reply.',
@@ -126,7 +126,8 @@ export function canonicalContextAttached(
 
 export function workerPersonaBody(req: DispatchRequest, recipe: AgentRecipe | null, contextAttached: boolean): string {
 	const base = req.systemPrompt && req.systemPrompt.length > 0 ? req.systemPrompt : (recipe?.body ?? "");
-	const skillBlock = recipe && req.noSkills !== true && contextAttached ? renderBoundSkillBlock(recipe) : "";
+	const skillBlock =
+		recipe && req.noSkills !== true && contextAttached ? renderBoundSkillBlock(recipe, req.readOnly === true) : "";
 	return [base, skillBlock].filter((part) => part.trim().length > 0).join("\n\n");
 }
 

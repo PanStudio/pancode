@@ -98,6 +98,7 @@ function mayRunReadOnly(
 	request: DispatchRequest,
 	itemArgs: Record<string, unknown> | null,
 	capabilityClass: AgentSpec["capabilityClass"] | undefined,
+	allowArtifactWrite = false,
 ): itemArgs is Record<string, unknown> {
 	return (
 		itemArgs !== null &&
@@ -105,7 +106,7 @@ function mayRunReadOnly(
 		request.worktree !== true &&
 		request.storeTags === undefined &&
 		request.externalReadRoot === undefined &&
-		capabilityClass !== "artifact-write" &&
+		(allowArtifactWrite || capabilityClass !== "artifact-write") &&
 		!declaresVerification(itemArgs)
 	);
 }
@@ -167,7 +168,7 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 	for (const [index, request] of requests.entries()) {
 		const itemArgs = memberArgs(index);
 		const capabilityClass = classes.get(request.agentId);
-		if (!mayRunReadOnly(request, itemArgs, capabilityClass) || !declaresEmptyWriteRoots(itemArgs)) continue;
+		if (!mayRunReadOnly(request, itemArgs, capabilityClass, true) || !declaresEmptyWriteRoots(itemArgs)) continue;
 		// Normalization never removes a check the operator required: the request stays as parsed and admission
 		// decides, or refuses, with the check in place.
 		if (attachedChecks(request).length > 0) continue;

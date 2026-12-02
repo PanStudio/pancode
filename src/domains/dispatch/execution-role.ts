@@ -248,6 +248,7 @@ export interface DispatchResultContractRequest {
 		| undefined;
 	resultContractOverride?: ResultContract;
 	resultSummary?: DispatchResultSummaryAllowance;
+	readOnly?: boolean;
 }
 
 /**
@@ -270,11 +271,14 @@ export function dispatchResultContract(
 ): ResultContract | undefined {
 	const gateContract = gateVerdictContract(req.gate);
 	if (gateContract !== undefined) return gateContract;
-	// A council member answers the council's question under a read-only
+	// A council member or explicitly read-only run answers inline under a read-only
 	// profile, whatever recipe it is seated as, so a recipe contract that needs
 	// a write (an architect's plan file, a coder's mutation report) can never
 	// hold there. Only the topology's own override (the vote ballot) applies.
 	if (req.gate?.role === "member") return req.resultContractOverride;
+	if (req.readOnly === true && recipe?.resultContract?.kind === "architect-plan") {
+		return req.resultContractOverride;
+	}
 	const base = req.resultContractOverride ?? recipe?.resultContract;
 	const allowance = req.resultSummary;
 	if (allowance === undefined) return base;

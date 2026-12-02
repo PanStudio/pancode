@@ -419,13 +419,22 @@ function dispatchRequestFromArgs(
 			return { ok: false, message: error instanceof Error ? error.message : String(error) };
 		}
 	}
+	// Council seats always run read-only; marking readOnly here ensures both admission preview
+	// (the plan card's scope line) and execution drop any write/artifact grant.
+	if (args.mode === "council" && !declaresWrites(args)) {
+		request.readOnly = true;
+	}
 	// An agent whose deliverable is a written artifact cannot honor a task that forbids writing any file (D-C),
-	// except inside a council or explicit readOnly dispatch where seats answer inline without writing artifacts.
+	// except inside a council, explicit readOnly, or explicit intent.write_roots: [] dispatch where it runs read-only
+	// and answers inline without writing artifacts.
+	const explicitEmptyWriteRoots =
+		isRecord(rawIntent) && Array.isArray(rawIntent.write_roots) && rawIntent.write_roots.length === 0;
 	if (
 		forbidsFileWrites(task) &&
 		options.writesArtifact?.(agentId) === true &&
 		args.mode !== "council" &&
-		request.readOnly !== true
+		request.readOnly !== true &&
+		!explicitEmptyWriteRoots
 	)
 		return {
 			ok: false,
