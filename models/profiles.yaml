@@ -81,7 +81,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/openai/gpt-oss-20b
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/openai/gpt-oss-20b/blob/main/config.json
       generationConfig: https://huggingface.co/openai/gpt-oss-20b/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/openai/gpt-oss-20b/blob/main/chat_template.jinja
