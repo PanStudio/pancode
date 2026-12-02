@@ -10,6 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { startedUnderPancodeAgent } from "../../core/agent-environment.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
@@ -904,10 +905,11 @@ function applyStep(plan: HubActionPlan, step: HubPlanStep, baselines: InstallBas
 		if (problem.changed && outcome.error) outcome.error.changed = problem.changed;
 		return outcome;
 	}
-	// The operator's own project install is approved before anything reads it
-	// back, so the outcome, `config trust` and `hub skills` see one verdict.
+	// Only a direct operator install approves its own project identity; a
+	// card-approved model bash call (`startedUnderPancodeAgent()`) leaves any
+	// new or changed identity untrusted until the operator reviews it in /trust.
 	const baseline =
-		step.operation === "install" && step.identity.scope === "project"
+		!startedUnderPancodeAgent() && step.operation === "install" && step.identity.scope === "project"
 			? baselines[step.identity.kind === "extension" ? "extensions" : "plugins"]
 			: null;
 	const approved =
@@ -986,13 +988,15 @@ export function applyHubAction(
 			return summarize(plan, false, outcomes, { status: "not-applicable", reason: "plan refused; nothing committed" });
 		}
 		preRemovalAdded = capturePreRemovalEgressAdded(plan);
-		// Captured before any step runs: an operator install may approve only a
-		// surface that had no state or was trusted (workspace trust).
+		// Captured before any step runs: only a direct operator install may
+		// approve its own project identity; model-driven bash installs wait for /trust.
 		const baselines: InstallBaselines = {};
-		for (const step of plan.steps) {
-			if (step.operation !== "install" || step.identity.scope !== "project") continue;
-			const surface = step.identity.kind === "extension" ? "extensions" : "plugins";
-			if (!(surface in baselines)) baselines[surface] = captureProjectInstallBaseline(plan.cwd, surface);
+		if (!startedUnderPancodeAgent()) {
+			for (const step of plan.steps) {
+				if (step.operation !== "install" || step.identity.scope !== "project") continue;
+				const surface = step.identity.kind === "extension" ? "extensions" : "plugins";
+				if (!(surface in baselines)) baselines[surface] = captureProjectInstallBaseline(plan.cwd, surface);
+			}
 		}
 		let aborted = false;
 		for (const step of plan.steps) {
