@@ -11,12 +11,14 @@
  * way.
  */
 
-import type { MuxPanePurpose, MuxPaneRecord, MuxPaneRef } from "./types.js";
+import type { MuxPaneKind, MuxPanePurpose, MuxPaneRecord, MuxPaneRef } from "./types.js";
 
 export interface MuxPaneRegistry {
 	/** Record a pane PanCode just created. Replaces any record with the same pane id. */
 	record(entry: MuxPaneRecord): void;
 	byPaneId(paneId: string): MuxPaneRecord | null;
+	/** Match one owned pane by its name (exact, then case-insensitive). */
+	byName(name: string): MuxPaneRecord | null;
 	/** Newest pane of one purpose, e.g. the watch pane. */
 	byPurpose(purpose: MuxPanePurpose): MuxPaneRecord | null;
 	/** Whether PanCode created this pane, and therefore may act on it. */
@@ -42,6 +44,18 @@ export function createPaneRegistry(): MuxPaneRegistry {
 		},
 		byPaneId(paneId: string): MuxPaneRecord | null {
 			return byPane.get(paneId) ?? null;
+		},
+		byName(name: string): MuxPaneRecord | null {
+			const trimmed = name.trim();
+			if (trimmed.length === 0) return null;
+			const lower = trimmed.toLowerCase();
+			let insensitive: MuxPaneRecord | null = null;
+			for (const entry of byPane.values()) {
+				const candidate = entry.name ?? entry.label;
+				if (candidate === trimmed) return entry;
+				if (candidate.toLowerCase() === lower) insensitive = entry;
+			}
+			return insensitive;
 		},
 		byPurpose(purpose: MuxPanePurpose): MuxPaneRecord | null {
 			let newest: MuxPaneRecord | null = null;
@@ -80,11 +94,23 @@ export function createPaneRegistry(): MuxPaneRegistry {
 /** Convenience for building a registry entry from a freshly created pane. */
 export function paneRecord(
 	ref: MuxPaneRef,
-	fields: { purpose: MuxPanePurpose; label: string; openedAt: number; adopted?: boolean; dockKey?: string },
+	fields: {
+		purpose: MuxPanePurpose;
+		label: string;
+		name?: string;
+		kind?: MuxPaneKind;
+		openedAt: number;
+		adopted?: boolean;
+		dockKey?: string;
+	},
 ): MuxPaneRecord {
+	const name = fields.name ?? fields.label;
+	const kind = fields.kind ?? (fields.purpose === "utility" ? "utility" : "view");
 	return {
 		ref,
 		purpose: fields.purpose,
+		name,
+		kind,
 		label: fields.label,
 		openedAt: fields.openedAt,
 		...(fields.dockKey === undefined ? {} : { dockKey: fields.dockKey }),

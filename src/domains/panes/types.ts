@@ -247,10 +247,30 @@ export interface MuxSelfReport {
  */
 export type MuxPanePurpose = "watch" | "board" | "utility" | "extension";
 
+/** High-level pane category reported by `panes list`. */
+export type MuxPaneKind = "view" | "command" | "peer" | "utility";
+
+/** Where a newly opened pane is placed. */
+export type MuxPanePlacement = "beside" | "below" | "tab" | "background";
+
+/** Whole-tab arrangements applied by `panes arrange`. */
+export const PANE_LAYOUTS = ["columns", "rows", "grid", "main-left", "main-top"] as const;
+export type MuxTabLayout = (typeof PANE_LAYOUTS)[number];
+
+/** One tab PanCode created and therefore owns. */
+export interface MuxOwnedTab {
+	tabId: string;
+	workspaceId: string;
+	name: string;
+}
+
 /** One pane PanCode created and therefore may act on. */
 export interface MuxPaneRecord {
 	ref: MuxPaneRef;
 	purpose: MuxPanePurpose;
+	/** Unique PanCode-owned name for addressing this pane. */
+	name?: string;
+	kind?: MuxPaneKind;
 	label: string;
 	openedAt: number;
 	/** Opaque identity of a dock viewer's files, retained across restart adoption. */

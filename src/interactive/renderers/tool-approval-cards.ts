@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { actionClassWords, safetyNetRailText } from "../../core/views/approval-words.js";
+import {
+	actionClassWords,
+	PANES_KEYBOARD_FOCUS_EFFECT_TEXT,
+	PANES_KEYBOARD_FOCUS_RULE_ID,
+	safetyNetRailText,
+} from "../../core/views/approval-words.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
 import type { ApprovalRequestView } from "../../session-control/approval-request-view.js";
 /** The approval and judge cards a held tool call shows, and the approval receipt rows it keeps afterwards. */
@@ -67,7 +72,10 @@ export function renderToolAwaitingApproval(
 	const leadShowsTarget = target !== undefined && stripTerminalSequences(lines[0] ?? "").includes(target);
 	// The axis is a level or a rule, not a requester, so the row says why the call stopped as a sentence.
 	// What the call does in words (`runs a command`), not its class name (`execute action`).
-	const actionWords = actionClassWords(view.actionClass, approvedWorkers(view));
+	const actionWords =
+		view.axis.kind === "net" && view.axis.ruleId === PANES_KEYBOARD_FOCUS_RULE_ID
+			? PANES_KEYBOARD_FOCUS_EFFECT_TEXT
+			: actionClassWords(view.actionClass, approvedWorkers(view));
 	const why =
 		view.axis.kind === "autonomy"
 			? `At ${approvalAxisText(view)}, PanCode asks you before a call that ${actionWords}`

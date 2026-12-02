@@ -22,13 +22,14 @@ import type { PancodeSettings } from "../core/config.js";
 import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
-import { DOCK_SLOTS } from "../domains/panes/dock-controller.js";
+import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
 import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
+	PANE_PLACEMENTS,
 	PANES_PRESETS,
+	PANES_VIEWS,
 	type PanesBoardController,
 	type PanesBoardResult,
-	type PanesCloseResult,
 	type PanesDockReport,
 	type PanesFilesResult,
 	type PanesInventoryEntry,
@@ -39,12 +40,19 @@ import {
 	type PanesWatchController,
 	type PanesYaziController,
 	type PanesYaziStatus,
-	type PanesZoomResult,
 	resolvePanesPresetId,
 } from "../domains/panes/operations.js";
 import { logsViewerCommand } from "../domains/panes/viewer-command.js";
 import { resolveBinary } from "../tools/executables.js";
 import { type PaneWatchSource, paneWatchDecision } from "./pane-policy.js";
+import {
+	checkOpenNames,
+	createPanesLayoutOperations,
+	matchFuzzyPeerPane,
+	paneDisplayName,
+	resolvePaneCwd,
+	validatePaneName,
+} from "./panes-runtime/layout.js";
 import { createPanesPeerOperations } from "./panes-runtime/peers.js";
 
 export interface PanesRuntimeDeps {
@@ -69,26 +77,107 @@ function unavailableReason(mux: MuxContract): string {
 	return `terminal panes are not available in this session: ${reason}. Start \`pancode\` in a terminal to open its pane host`;
 }
 
-/** Fuzzy operator addressing shared by `close` and `zoom`: id, label, purpose; newest first. */
-function matchOwnedPane(owned: ReadonlyArray<MuxPaneRecord>, target: string): MuxPaneRecord | null {
-	const needle = target.trim().toLowerCase();
-	const newestFirst = [...owned].reverse();
-	return (
-		newestFirst.find((record) => record.ref.paneId.toLowerCase() === needle) ??
-		newestFirst.find((record) => record.label.toLowerCase().includes(needle)) ??
-		newestFirst.find((record) => record.purpose === needle) ??
-		null
-	);
-}
-
 function inventory(records: ReadonlyArray<MuxPaneRecord>): ReadonlyArray<PanesInventoryEntry> {
 	return records.map((record) => ({
 		paneId: record.ref.paneId,
 		tabId: record.ref.tabId,
 		purpose: record.purpose,
-		label: record.label,
+		label: paneDisplayName(record),
 		adopted: record.adopted === true,
 	}));
+}
+
+type SingletonDockView = "files" | "workers" | "board";
+
+/** Validate and open one of the three singleton dock views (`files`, `workers`, `board`), honoring background & share. */
+async function openSingletonDockView(
+	view: SingletonDockView,
+	request: Parameters<PanesOperations["open"]>[0],
+	resolvedCwd: string,
+	deps: {
+		mux: MuxContract;
+		baseCwd: string;
+		unavailableReason: () => string;
+		openFiles: (
+			once: boolean,
+			options?: { hidden?: boolean; share?: number },
+		) => Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>>;
+		watchController: PanesWatchController | null;
+		boardController: PanesBoardController | null;
+	},
+): Promise<PanesOpenResult> {
+	if (request.name !== undefined && request.name.trim().toLowerCase() !== view) {
+		return { status: "refused", reason: `the ${view} view is a singleton dock named '${view}'` };
+	}
+	if (request.tab !== undefined) {
+		return { status: "refused", reason: `the ${view} dock cannot be placed in a named tab` };
+	}
+	if (request.cwd !== undefined) {
+		const baseResolved = resolvePaneCwd(".", deps.baseCwd);
+		if (baseResolved.ok && resolvedCwd !== baseResolved.cwd) {
+			return {
+				status: "refused",
+				reason: `the ${view} dock follows the session workspace and does not accept cwd`,
+			};
+		}
+	}
+	const nativeWhere = view === "files" ? "below" : "beside";
+	if (request.where !== undefined && request.where !== nativeWhere && request.where !== "background") {
+		return {
+			status: "refused",
+			reason: `the ${view} dock opens ${nativeWhere} PanCode or in background (where=${nativeWhere}|background)`,
+		};
+	}
+	const hidden = request.where === "background";
+	const clampedDockShare = request.share !== undefined ? clampDockShare(request.share) : undefined;
+	const dockShareAfter = (): number | undefined =>
+		clampedDockShare !== undefined
+			? (deps.mux.docks().find((d) => d.slot === view)?.targetShare ?? clampedDockShare)
+			: undefined;
+	if (view === "files") {
+		const result = await deps.openFiles(request.once === true, {
+			...(hidden ? { hidden: true } : {}),
+			...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
+		});
+		if (result.status === "opened") {
+			const actualShare = dockShareAfter();
+			return {
+				status: "opened",
+				label: "files",
+				...(hidden ? { where: "background" } : {}),
+				...(actualShare !== undefined ? { share: actualShare } : {}),
+				paneId: result.paneId,
+				existing: result.existing,
+				...(result.revealed ? { revealed: true } : {}),
+			};
+		}
+		if (result.status === "missing-binary") return { ...result, preset: "files" };
+		return result;
+	}
+	if (!deps.mux.available()) return { status: "unavailable", reason: deps.unavailableReason() };
+	const controller = view === "workers" ? deps.watchController : deps.boardController;
+	if (controller === null) {
+		return {
+			status: "unavailable",
+			reason:
+				view === "workers"
+					? "the workers pane is not wired in this session"
+					: "the board dock is not wired in this session",
+		};
+	}
+	const opened = await controller.ensureOpen({
+		...(hidden ? { hidden: true } : {}),
+		...(clampedDockShare !== undefined ? { share: clampedDockShare } : {}),
+	});
+	if (!opened) return { status: "unavailable", reason: `could not open the ${view} pane` };
+	const actualShare = dockShareAfter();
+	return {
+		status: "opened",
+		label: view,
+		...(hidden ? { where: "background" } : {}),
+		...(actualShare !== undefined ? { share: actualShare } : {}),
+		paneId: null,
+	};
 }
 
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
@@ -215,6 +304,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	 */
 	const openFiles = async (
 		once: boolean,
+		options: { hidden?: boolean; share?: number } = {},
 	): Promise<Exclude<PanesFilesResult, { status: "closed" } | { status: "hidden" }>> => {
 		const preset = PANES_PRESETS[0];
 		if (!deps.getSettings().interface.panes.files.enabled) {
@@ -225,7 +315,12 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		}
 		const pendingId = beginPendingOpen(preset.id);
 		try {
-			const result = await yaziController.open(once ? { once: true } : undefined);
+			const openArgs = {
+				...(once ? { once: true } : {}),
+				...(options.hidden ? { hidden: true } : {}),
+				...(options.share !== undefined ? { share: options.share } : {}),
+			};
+			const result = await yaziController.open(Object.keys(openArgs).length > 0 ? openArgs : undefined);
 			if (result.status === "opened") {
 				return {
 					status: "opened",
@@ -254,6 +349,18 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		}
 	};
 
+	// Single FIFO mutex serializing every namespace mutation (open, rename, park, wake, close)
+	// so concurrent opens, renames, or tab recreations can never race into duplicate names or tabs.
+	let namespaceQueue: Promise<unknown> = Promise.resolve();
+	const serializeNamespace = <T>(task: () => Promise<T>): Promise<T> => {
+		const run = namespaceQueue.then(task, task);
+		namespaceQueue = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	};
+
 	const peerOps = createPanesPeerOperations({
 		mux: deps.mux,
 		getSettings: deps.getSettings,
@@ -261,7 +368,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		...(deps.agentRefusal ? { agentRefusal: deps.agentRefusal } : {}),
 		probe,
 		unavailableReason: () => unavailableReason(deps.mux),
-		matchOwnedPane,
+		matchOwnedPane: matchFuzzyPeerPane,
 		beginPendingOpen,
 		endPendingOpen: (id) => {
 			pendingOpens.delete(id);
@@ -269,7 +376,33 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		openUtility,
 	});
 
+	const docks = async (): Promise<ReadonlyArray<PanesDockReport>> => {
+		const settings = deps.getSettings();
+		const reports: PanesDockReport[] = [];
+		for (const slot of DOCK_SLOTS) {
+			const state = deps.mux.dockVisibility(slot);
+			let detail: string | undefined;
+			if (slot === "files" && state === "closed" && !settings.interface.panes.files.enabled) {
+				detail = "interface.panes.files.enabled is false";
+			}
+			reports.push({ slot, state, ...(detail === undefined ? {} : { detail }) });
+		}
+		return reports;
+	};
+
+	const layoutOps = createPanesLayoutOperations({
+		mux: deps.mux,
+		unavailableReason: () => unavailableReason(deps.mux),
+		docks,
+		serializeNamespace,
+		getYazi: () => yaziController,
+		getWatch: () => watchController,
+		getBoard: () => boardController,
+	});
+
 	return {
+		...layoutOps,
+
 		async files(action): Promise<PanesFilesResult> {
 			if (action === "close") {
 				await yaziController?.close();
@@ -283,19 +416,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			return openFiles(action === "pick");
 		},
 
-		async docks(): Promise<ReadonlyArray<PanesDockReport>> {
-			const settings = deps.getSettings();
-			const reports: PanesDockReport[] = [];
-			for (const slot of DOCK_SLOTS) {
-				const state = deps.mux.dockVisibility(slot);
-				let detail: string | undefined;
-				if (slot === "files" && state === "closed" && !settings.interface.panes.files.enabled) {
-					detail = "interface.panes.files.enabled is false";
-				}
-				reports.push({ slot, state, ...(detail === undefined ? {} : { detail }) });
-			}
-			return reports;
-		},
+		docks,
 
 		status(): PanesStatus {
 			const detection = deps.mux.detection();
@@ -326,114 +447,173 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 			return show(target, "slash");
 		},
 
-		async open(request: { preset?: string; argv?: ReadonlyArray<string>; once?: boolean }): Promise<PanesOpenResult> {
-			const cwd = deps.getCwd();
-			if (request.preset !== undefined) {
-				const presetId = resolvePanesPresetId(request.preset);
-				const preset = presetId === null ? undefined : PANES_PRESETS.find((entry) => entry.id === presetId);
-				if (!preset) {
-					return { status: "refused", reason: `unknown preset: ${request.preset}` };
+		open(request): Promise<PanesOpenResult> {
+			return serializeNamespace(async () => {
+				const baseCwd = deps.getCwd();
+				const cwdResolved = resolvePaneCwd(request.cwd, baseCwd);
+				if (!cwdResolved.ok) return { status: "refused", reason: cwdResolved.reason };
+				const cwd = cwdResolved.cwd;
+				if (request.where !== undefined && !(PANE_PLACEMENTS as ReadonlyArray<string>).includes(request.where)) {
+					return { status: "refused", reason: `where must be one of ${PANE_PLACEMENTS.join(", ")}` };
 				}
-				if (preset.id === "files") {
-					const result = await openFiles(request.once === true);
-					if (result.status === "opened") {
+				if (
+					request.share !== undefined &&
+					(!Number.isFinite(request.share) || request.share <= 0.05 || request.share >= 0.95)
+				) {
+					return { status: "refused", reason: "share must be a number between 0.05 and 0.95" };
+				}
+				const requestedView = request.view ?? request.preset;
+				if (requestedView === "files" || requestedView === "workers" || requestedView === "board") {
+					return await openSingletonDockView(requestedView, request, cwd, {
+						mux: deps.mux,
+						baseCwd,
+						unavailableReason: () => unavailableReason(deps.mux),
+						openFiles,
+						watchController,
+						boardController,
+					});
+				}
+
+				let resolvedTab: string | undefined;
+				if (request.tab !== undefined) {
+					const checked = validatePaneName(request.tab);
+					if (!checked.ok) return { status: "refused", reason: `invalid tab: ${checked.reason}` };
+					resolvedTab = checked.name;
+				}
+				if (request.where === "tab" && resolvedTab === undefined) {
+					return { status: "refused", reason: "where=tab requires tab" };
+				}
+				if (request.where === "background" && resolvedTab !== undefined) {
+					return { status: "refused", reason: "tab cannot be combined with where=background" };
+				}
+				let validatedName: string | undefined;
+				if (request.name !== undefined) {
+					const checked = validatePaneName(request.name);
+					if (!checked.ok) return { status: "refused", reason: checked.reason };
+					validatedName = checked.name;
+				}
+				const appliedShare = request.share !== undefined ? clampPaneShare(request.share) : undefined;
+				if (requestedView !== undefined) {
+					const presetId = resolvePanesPresetId(requestedView);
+					const preset = presetId === null ? undefined : PANES_PRESETS.find((entry) => entry.id === presetId);
+					if (!preset) {
+						return { status: "refused", reason: `unknown view: ${requestedView} (use one of ${PANES_VIEWS.join(", ")})` };
+					}
+					if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
+					const effectiveName = validatedName ?? preset.id;
+					if (
+						validatedName === undefined &&
+						request.where === undefined &&
+						resolvedTab === undefined &&
+						appliedShare === undefined
+					) {
+						// Unnamed singleton preset open: focus the existing live pane of the same default name if present.
+						const live = deps.mux
+							.list()
+							.find((record) => record.purpose === "utility" && paneDisplayName(record).toLowerCase() === preset.id);
+						if (live) {
+							await deps.mux.unzoomSelf();
+							await deps.mux.focusPane(live.ref.paneId);
+							return { status: "opened", label: preset.id, paneId: live.ref.paneId, existing: true };
+						}
+					}
+					const collision = await checkOpenNames(deps.mux, effectiveName, resolvedTab);
+					if (collision !== null) return { status: "refused", reason: collision };
+					const binary = presetBinary(preset.id, preset.binary);
+					const binaryPath = binary === null ? "" : probe(binary);
+					if (binaryPath === null) {
+						const missing = binary ?? preset.binary;
+						return {
+							status: "missing-binary",
+							preset: preset.id,
+							binary: missing,
+							installHint: preset.installHint,
+							detail: `${missing} was not found (install with \`${preset.installHint}\`)`,
+						};
+					}
+					const argv = presetArgv(preset.id, binaryPath);
+					if (argv === null) {
+						return {
+							status: "refused",
+							reason: `no dispatched run has written a display feed under ${stateDir()}/runs yet; the logs pane follows the newest run once one starts`,
+						};
+					}
+					const pendingId = beginPendingOpen(effectiveName);
+					let effectiveShare = appliedShare;
+					let shareCapped = false;
+					try {
+						const ref = await openUtility({
+							argv,
+							cwd,
+							label: preset.id,
+							name: effectiveName,
+							title: effectiveName,
+							kind: "view",
+							...(request.where !== undefined ? { where: request.where } : {}),
+							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+							...(appliedShare !== undefined ? { share: appliedShare } : {}),
+							onShareApplied: (applied) => {
+								effectiveShare = applied.share;
+								shareCapped = applied.capped;
+							},
+						});
+						if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
+						if ("refused" in ref) return { status: "refused", reason: ref.refused };
 						return {
 							status: "opened",
 							label: preset.id,
-							paneId: result.paneId,
-							existing: result.existing,
-							...(result.revealed ? { revealed: true } : {}),
+							...(validatedName !== undefined ? { name: effectiveName } : {}),
+							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+							...(request.where !== undefined ? { where: request.where } : {}),
+							...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
+							...(shareCapped ? { shareCapped: true } : {}),
+							paneId: ref.paneId,
 						};
+					} finally {
+						pendingOpens.delete(pendingId);
 					}
-					if (result.status === "missing-binary") {
-						return { ...result, preset: preset.id };
-					}
-					return result;
 				}
 				if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-				// One pane per preset. A second `/panes open shell` is a request to
-				// see the shell that is already there, not to split the screen again;
-				// the pane host is asked for focus so the operator lands in it.
-				const live = deps.mux.list().find((record) => record.purpose === "utility" && record.label === preset.id);
-				if (live) {
-					await deps.mux.unzoomSelf();
-					await deps.mux.focusPane(live.ref.paneId);
-					return { status: "opened", label: preset.id, paneId: live.ref.paneId, existing: true };
-				}
-				const binary = presetBinary(preset.id, preset.binary);
-				const binaryPath = binary === null ? "" : probe(binary);
-				if (binaryPath === null) {
-					const missing = binary ?? preset.binary;
-					return {
-						status: "missing-binary",
-						preset: preset.id,
-						binary: missing,
-						installHint: preset.installHint,
-						detail: `${missing} was not found (install with \`${preset.installHint}\`)`,
-					};
-				}
-				const argv = presetArgv(preset.id, binaryPath);
-				if (argv === null) {
-					return {
-						status: "refused",
-						reason: `no dispatched run has written a display feed under ${stateDir()}/runs yet; the logs pane follows the newest run once one starts`,
-					};
-				}
-				const pendingId = beginPendingOpen(preset.id);
+				const argv = request.argv ?? [];
+				if (argv.length === 0) return { status: "refused", reason: "nothing to run" };
+				const label = validatedName ?? argv[0] ?? "pane";
+				const collision = await checkOpenNames(deps.mux, label, resolvedTab);
+				if (collision !== null) return { status: "refused", reason: collision };
+				const pendingId = beginPendingOpen(label);
+				let effectiveShare = appliedShare;
+				let shareCapped = false;
 				try {
-					const ref = await openUtility({ argv, cwd, label: preset.id });
-					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${preset.id}` };
+					const ref = await openUtility({
+						argv,
+						cwd,
+						label,
+						...(validatedName !== undefined ? { name: validatedName, title: validatedName } : {}),
+						...(request.where !== undefined ? { where: request.where } : {}),
+						...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
+						...(appliedShare !== undefined ? { share: appliedShare } : {}),
+						onShareApplied: (applied) => {
+							effectiveShare = applied.share;
+							shareCapped = applied.capped;
+						},
+					});
+					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 					if ("refused" in ref) return { status: "refused", reason: ref.refused };
-					return { status: "opened", label: preset.id, paneId: ref.paneId };
+					return {
+						status: "opened",
+						label,
+						name: label,
+						...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
+						...(shareCapped ? { shareCapped: true } : {}),
+						paneId: ref.paneId,
+					};
 				} finally {
 					pendingOpens.delete(pendingId);
 				}
-			}
-			if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-			const argv = request.argv ?? [];
-			if (argv.length === 0) return { status: "refused", reason: "nothing to run" };
-			const label = argv[0] ?? "pane";
-			const pendingId = beginPendingOpen(label);
-			try {
-				const ref = await openUtility({ argv, cwd, label });
-				if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
-				if ("refused" in ref) return { status: "refused", reason: ref.refused };
-				return { status: "opened", label, paneId: ref.paneId };
-			} finally {
-				pendingOpens.delete(pendingId);
-			}
+			});
 		},
 
 		peers: peerOps.peers,
 		handoff: peerOps.handoff,
-
-		async zoom(target: string): Promise<PanesZoomResult> {
-			if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-			const match = matchOwnedPane(deps.mux.list(), target.trim().length === 0 ? "watch" : target);
-			if (!match) return { status: "not-found", target: target.trim().length === 0 ? "watch" : target };
-			const changed = await deps.mux.zoomPane(match.ref.paneId, "toggle");
-			if (!changed) {
-				return { status: "unavailable", reason: "could not change zoom on that pane" };
-			}
-			return { status: "zoomed", paneId: match.ref.paneId, label: match.label };
-		},
-
-		async close(target: string): Promise<PanesCloseResult> {
-			if (!deps.mux.available()) return { status: "unavailable", reason: unavailableReason(deps.mux) };
-			const owned = deps.mux.list();
-			if (target === "all") {
-				const labels: string[] = [];
-				// Snapshot first: closing mutates the registry the list came from.
-				for (const record of [...owned]) {
-					if (await deps.mux.closePane(record.ref.paneId)) labels.push(record.label);
-				}
-				return { status: "closed", closed: labels.length, labels };
-			}
-			const match = matchOwnedPane(owned, target);
-			if (!match) return { status: "not-found", target };
-			const closed = await deps.mux.closePane(match.ref.paneId);
-			return closed ? { status: "closed", closed: 1, labels: [match.label] } : { status: "not-found", target };
-		},
 
 		read: peerOps.read,
 		send: peerOps.send,

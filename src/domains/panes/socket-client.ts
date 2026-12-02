@@ -188,6 +188,12 @@ export interface MuxClient {
 	paneMove(request: MuxPaneMoveRequest): Promise<MuxPaneMoveResult>;
 	/** Create a tab holding one fresh shell pane. The tab does not take focus unless asked. */
 	tabCreate(request: MuxTabCreateRequest): Promise<{ tab: MuxTab; rootPane: MuxPane }>;
+	tabList(workspaceId?: string): Promise<ReadonlyArray<MuxTab>>;
+	tabFocus(tabId: string): Promise<void>;
+	paneSwap(request: {
+		sourcePaneId: string;
+		targetPaneId: string;
+	}): Promise<{ changed: boolean; reason: string | null }>;
 	/**
 	 * Cell-precise geometry of the tab holding `paneId` (the server's focused
 	 * pane when omitted): outer area, pane rects, and live split ratios.
@@ -638,6 +644,24 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 				}),
 			);
 			return { tab: readTab(result.tab), rootPane: readPane(result.root_pane) };
+		},
+		async tabList(workspaceId?: string): Promise<ReadonlyArray<MuxTab>> {
+			const result = await callObject("tab.list", params({ workspace_id: workspaceId }));
+			return readArray(result, "tabs").map(readTab);
+		},
+		async tabFocus(tabId: string): Promise<void> {
+			await call("tab.focus", { tab_id: tabId });
+		},
+		async paneSwap(request: {
+			sourcePaneId: string;
+			targetPaneId: string;
+		}): Promise<{ changed: boolean; reason: string | null }> {
+			const result = await callObject("pane.swap", {
+				source_pane_id: request.sourcePaneId,
+				target_pane_id: request.targetPaneId,
+			});
+			const swap = asRecord(result.swap) ?? result;
+			return { changed: swap.changed === true, reason: optionalString(swap, "reason") };
 		},
 		async paneLayout(paneId?: string): Promise<MuxTabGeometry> {
 			const result = await callObject("pane.layout", params({ pane_id: paneId }));

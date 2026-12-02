@@ -8,7 +8,7 @@ import { canonicalizePath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { STORE_REPLACES_ARG } from "../../core/store-paths.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { PANES_KEYBOARD_FOCUS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import { redactSecretString, redactToolArgs } from "../../lib/secrets/redaction.js";
 import type { ClassifierCall } from "./action-classifier.js";
@@ -95,6 +95,7 @@ const REASON_MAX_CHARS = 300;
 const SAFETY_JUDGE_OPERATOR_ONLY_RULES: ReadonlySet<string> = new Set([
 	SESSION_CODE_CONSENT_RULE_ID,
 	...SETTINGS_CONFIRMATION_RULE_IDS,
+	PANES_KEYBOARD_FOCUS_RULE_ID,
 	"pancode-owned-state",
 	GIT_HOOKS_CHANGED_RULE_ID,
 	STARTUP_PATH_RULE_ID,
