@@ -101,9 +101,13 @@ export function permissionRailTitle(
 	if (waiting.length <= 1) return "";
 	const theme = pancodeTheme();
 	const row = (short: boolean, shown: number): string => {
-		const chips = waiting.slice(0, shown).map((entry) => {
+		const texts = waiting.map((entry) => `${RISK_MARK[permissionRiskTone(entry)].glyph} ${chipWords(entry, short)}`);
+		const chips = waiting.slice(0, shown).map((entry, index) => {
 			const risk = permissionRiskTone(entry);
-			const text = `${RISK_MARK[risk].glyph} ${chipWords(entry, short)}`;
+			// Twin chips are numbered in queue order so each names one decision.
+			const twins = texts.filter((text) => text === texts[index]).length;
+			const nth = texts.slice(0, index + 1).filter((text) => text === texts[index]).length;
+			const text = twins > 1 ? `${texts[index]} ${nth}` : (texts[index] ?? "");
 			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
 			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
 			return theme.depth === "none"
@@ -137,12 +141,22 @@ export function permissionOverlayHint(
 	choicesShown = true,
 	stopVerb?: string | null,
 	readingKeysShown = false,
+	commandUnread = false,
 ): string {
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
+	// Terms hold Enter until the whole command has been on screen, so the rail offers the way down instead.
+	const unread = terms === "open" && commandUnread;
 	// With no main turn a worker card's stop key only denies, as Esc does, so the rail names deny once.
-	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).filter(
-		(entry) => stopVerb !== null || entry.key !== permissionKeyLabel(PERMISSION_STOP_KEY),
+	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).flatMap(
+		(entry) =>
+			stopVerb === null && entry.key === permissionKeyLabel(PERMISSION_STOP_KEY)
+				? []
+				: unread && entry.key === "Enter"
+					? [{ key: GLYPH.down, verb: "read command", critical: true }]
+					: unread && entry.key === GLYPH.upDown
+						? []
+						: [entry],
 	);
 	const onCard = new Set<string>([
 		// The island's bottom edge names the terms key on the card face in every form, the reading form included.

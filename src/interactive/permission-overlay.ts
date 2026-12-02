@@ -102,6 +102,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	/** The card face's window; kept across inspect and terms toggles so closing inspect never eats Enter before the next paint. */
 	private readonly face: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
 	private termsScroll = 0;
+	/** Terms rows shown since terms opened: Enter answers from terms only once every row of the command was among them. */
+	private readonly termsSeen = new Set<string>();
+	private termsCallSeen = true;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
 	private readingOnCard = false;
@@ -160,6 +163,9 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	toggleTerms(): void {
 		this.terms = !this.terms;
 		this.termsScroll = 0;
+		this.termsSeen.clear();
+		// Enter waits for the first terms render, so Alt+T and Enter in one read never allow an unseen command.
+		this.termsCallSeen = false;
 	}
 
 	setBodyRows(rows: number): void {
@@ -175,7 +181,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	choicesOutOfView(): boolean {
-		return !this.terms && !this.isInspecting() && !this.face.buttonsShown;
+		return !this.isInspecting() && (this.terms ? !this.termsCallSeen : !this.face.buttonsShown);
 	}
 
 	isCardScrollable(): boolean {
@@ -346,6 +352,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		this.termsPageRows = visible;
 		this.termsScroll = pane.start;
 		this.termsMaxScroll = pane.maxScroll;
+		for (const row of [...head, ...pane.window]) this.termsSeen.add(row);
+		this.termsCallSeen = target.every((row) => this.termsSeen.has(row));
 		const footer =
 			pane.position === null || room < 2
 				? []
