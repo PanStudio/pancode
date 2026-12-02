@@ -141,21 +141,35 @@ function preservedView(
 	};
 }
 
+/** Whether `refs/heads/<branch>` exists, is provably absent (`rev-parse --verify --quiet` exit 1), or could not be checked. */
+function branchState(canonical: string, branch: string): "exists" | "missing" | "unknown" {
+	try {
+		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+		return "exists";
+	} catch (error) {
+		// `--verify --quiet` exits 1 with no output for a missing ref; any other failure leaves the question open.
+		return (error as { status?: unknown }).status === 1 ? "missing" : "unknown";
+	}
+}
+
 /**
  * A claim whose branch and working tree are both gone. Either one surviving
  * may hold the run's only copy of its work, and a git failure is not proof of
  * absence, so both count as not stale.
  */
 function claimIsStale(canonical: string, claim: Pick<TaskClaim, "branch" | "path">): boolean {
-	if (existsSync(claim.path)) return false;
-	try {
-		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]);
-		return false;
-	} catch (error) {
-		// `--verify --quiet` exits 1 with no output for a missing ref; any other
-		// failure leaves the question open.
-		return (error as { status?: unknown }).status === 1;
-	}
+	return !existsSync(claim.path) && branchState(canonical, claim.branch) === "missing";
+}
+
+function removeTaskClaim(
+	canonical: string,
+	claim: Pick<TaskClaim, "branch" | "ownerPath" | "path">,
+	deleteBranch: boolean,
+): void {
+	if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
+	else git(canonical, ["worktree", "prune"]);
+	if (deleteBranch) git(canonical, ["branch", "-D", claim.branch]);
+	rmSync(claim.ownerPath, { force: true });
 }
 
 /**
@@ -207,10 +221,7 @@ export function recoverTaskWorktrees(
 				result.preserved.push(preservedView(claim, "abandoned", held, canonical));
 				continue;
 			}
-			if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
-			else git(canonical, ["worktree", "prune"]);
-			git(canonical, ["branch", "-D", claim.branch]);
-			rmSync(claim.ownerPath, { force: true });
+			removeTaskClaim(canonical, claim, true);
 			result.removed.push(claim.runId);
 		} catch (error) {
 			result.failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
@@ -246,14 +257,9 @@ export function pruneMergedTaskWorktrees(
 	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
 	for (const claim of readTaskClaims(canonical, parents)) {
 		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
-		let branchExists = true;
-		try {
-			git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]);
-		} catch (error) {
-			if ((error as { status?: unknown }).status === 1) branchExists = false;
-			else continue;
-		}
-		if (branchExists) {
+		const branch = branchState(canonical, claim.branch);
+		if (branch === "unknown") continue;
+		if (branch === "exists") {
 			try {
 				git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
 			} catch {
@@ -270,10 +276,7 @@ export function pruneMergedTaskWorktrees(
 			}
 		}
 		try {
-			if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
-			else git(canonical, ["worktree", "prune"]);
-			if (branchExists) git(canonical, ["branch", "-D", claim.branch]);
-			rmSync(claim.ownerPath, { force: true });
+			removeTaskClaim(canonical, claim, branch === "exists");
 			result.removed.push(claim.runId);
 		} catch (error) {
 			result.failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
