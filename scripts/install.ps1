@@ -415,7 +415,7 @@ function Install-Pancode {
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
 		$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
 		if ($panes -and $panes.ok) {
-			Ok "terminal panes ready"
+			if ($panes.message) { Ok $panes.message } else { Ok "terminal panes ready" }
 		} elseif ($panes -and $panes.message) {
 			Warn "$($panes.message). PanCode runs in the plain terminal until it is installed"
 		} else {

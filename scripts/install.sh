@@ -603,15 +603,13 @@ finish_install() {
 # plain terminal, says so once, and never downloads on first launch; `pancode panes install` retries.
 provision_workspace() {
 	# Same command as install.ps1, so both installers provision the pane host identically.
-	if "$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err"; then
-		ok "terminal panes ready"
+	pane_rc=0
+	"$node_bin" "$entry" panes install --json </dev/null >"$work/workspace.out" 2>"$work/workspace.err" || pane_rc=$?
+	pane_message="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string") process.stdout.write(m); } catch {}' "$work/workspace.out")" || pane_message=""
+	if [ "$pane_rc" -eq 0 ]; then
+		ok "${pane_message:-terminal panes ready}"
 	else
-		pane_why="$("$node_bin" -e 'try { const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).message; if (typeof m === "string" && m.length > 0) process.stdout.write(m); } catch {}' "$work/workspace.out")"
-		if [ -n "$pane_why" ]; then
-			warn "$pane_why; PanCode runs in the plain terminal until it is installed"
-		else
-			warn "terminal panes were not set up; PanCode runs in the plain terminal until you run: pancode panes install"
-		fi
+		warn "${pane_message:-terminal panes were not set up; retry with: pancode panes install}. PanCode runs in the plain terminal until the pane host is installed"
 	fi
 }
 
