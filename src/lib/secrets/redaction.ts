@@ -107,11 +107,11 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 // single-quoted values are never shell references, so a literal secret that
 // happens to start with `$` (or `'...'`) still redacts.
 const ENV_REFERENCE_RE = /^"?\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"?$/u;
-// Lowercase `$name` or `$(...)` reference allowed ONLY inside a double-quoted Authorization header.
+// Lowercase `$name` or reader `$(...)` allowed ONLY inside a double-quoted Authorization header.
 const AUTH_HEADER_VAR_RE = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/u;
-const AUTH_HEADER_SUBSHELL_RE = /^\$\(([^()\n\r"']+)\)$/u;
-const SUBSHELL_SECRET_RE =
-	/\b(?:sk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}|(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY/u;
+const AUTH_HEADER_SUBSHELL_RE = /^\$\(([^()\n\r"';&|]+)\)$/u;
+const SUBSHELL_READER_RE =
+	/^(?:cat|head|tail|tr|cut|sed|awk|base64|jq|gpg|sops|age|pass|op|bw|vault|secret-tool|security|gh\s+auth|aws\s+secretsmanager|gcloud\s+secrets|az\s+keyvault|kubectl\s+get|doppler\s+secrets)\b/u;
 const JSON_KEY_LEAD_RE = /["']\s*:\s*$/u;
 
 function isAuthHeaderShellReference(quote: string, name: string, value: string): boolean {
@@ -119,8 +119,10 @@ function isAuthHeaderShellReference(quote: string, name: string, value: string):
 	if (AUTH_HEADER_VAR_RE.test(value)) return true;
 	const subshell = AUTH_HEADER_SUBSHELL_RE.exec(value);
 	if (subshell === null) return false;
-	const body = subshell[1] ?? "";
-	return redactSecretString(body) === body && !SUBSHELL_SECRET_RE.test(body);
+	const body = (subshell[1] ?? "").trim();
+	if (!SUBSHELL_READER_RE.test(body) || redactSecretString(body) !== body) return false;
+	const operands = body.split(/\s+/u).slice(1);
+	return !operands.some((operand) => operand.length >= 16 && !operand.includes("/") && !operand.includes("~"));
 }
 
 /** Whether a whole value names a variable rather than holding a credential. */
