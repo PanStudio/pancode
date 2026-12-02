@@ -25,7 +25,7 @@ import type {
 } from "pancode/sdk/extension";
 import { type AgentRunner, hypothesisFromSummary, iterationPrompt } from "./agent.ts";
 import { budgetStop, nextRunLimits } from "./budget.ts";
-import { describeGrade } from "./format.ts";
+import { describeGrade, summarizeGateOutput } from "./format.ts";
 import { inScope } from "./glob.ts";
 import { aaIsNoisy, aaLabel, grade } from "./grader.ts";
 import {
@@ -876,16 +876,19 @@ async function runCampaignLoop(
 				const isObjective = check.id === objectiveCheck.id && objectiveJudged !== undefined;
 				if (!isObjective && aborted()) {
 					outcomes.push({ check: check.id, execution: "aborted" });
-					gates.push({ check: check.id, passed: false, execution: "aborted", summary: "aborted" });
+					gates.push({ check: check.id, passed: false, execution: "aborted", exitCode: null, summary: "aborted" });
 					continue;
 				}
 				const judged = isObjective ? (objectiveJudged as ExtensionCheckResult) : await gate(worktree, check);
 				if (!isObjective) outcomes.push({ check: check.id, receipt: judged.receipt });
+				const gateSummary = summarizeGateOutput(judged.text);
 				gates.push({
 					check: check.id,
 					passed: judged.ok,
 					execution: judged.execution,
-					summary: firstLine(judged.text),
+					exitCode: judged.exitCode,
+					...(gateSummary.tally !== undefined ? { tally: gateSummary.tally } : {}),
+					summary: gateSummary.summary,
 				});
 			}
 
