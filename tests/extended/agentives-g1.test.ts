@@ -11,6 +11,7 @@ import {
 	AgentLedger,
 	AgentLedgerError,
 	assignSeat,
+	classifySubmissions,
 	closeCollective,
 	contestIsolationOf,
 	foldLedger,
@@ -24,6 +25,7 @@ import {
 	openPeerCollective,
 	openReviewBoard,
 	readLedgerSource,
+	type SubmissionRecord,
 	visibleEntries,
 } from "../../src/domains/agentives/index.js";
 import { COUNCIL_SEAT_NOT_RUN_ID } from "../../src/domains/agents/result-contract-council.js";
@@ -1265,6 +1267,115 @@ describe("G1 peer data for main", () => {
 		} finally {
 			detach();
 			env.restore();
+		}
+	});
+});
+
+describe("S3a submission derivation classifier", () => {
+	it("classifies reuse, derived, independent reproduction, and distinct from attempt.end exposure", () => {
+		const baseCommit = "0".repeat(40);
+		const sharedHunk = "b".repeat(32);
+		const earlier: SubmissionRecord = {
+			id: "e21",
+			seq: 21,
+			member: "m1",
+			commit: "1".repeat(40),
+			tree: "2".repeat(40),
+			base: baseCommit,
+			run: "run-1",
+			end: "e6",
+			seen: 2,
+			patch: "a".repeat(40),
+			hunks: [sharedHunk],
+			check: { id: "test", status: "passed" },
+		};
+		const rows: ReadonlyArray<{
+			label: string;
+			candidate: SubmissionRecord;
+			expected: "reuse" | "derived" | "independent reproduction" | "distinct";
+			sourceId: string | undefined;
+			discoveries: number;
+		}> = [
+			{
+				label: "reuse",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "3".repeat(40),
+					run: "run-2",
+					end: "e10",
+					seen: 8,
+				},
+				expected: "reuse",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "derived",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "4".repeat(40),
+					tree: "5".repeat(40),
+					patch: "c".repeat(40),
+					hunks: [sharedHunk, "d".repeat(32)],
+					run: "run-2",
+					end: "e10",
+					seen: 6,
+				},
+				expected: "derived",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "independent reproduction",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "6".repeat(40),
+					run: "run-2",
+					end: "e10",
+					seen: 5,
+				},
+				expected: "independent reproduction",
+				sourceId: earlier.id,
+				discoveries: 1,
+			},
+			{
+				label: "distinct",
+				candidate: {
+					...earlier,
+					id: "e20",
+					seq: 20,
+					member: "m2",
+					commit: "7".repeat(40),
+					tree: "8".repeat(40),
+					patch: "e".repeat(40),
+					hunks: ["f".repeat(32)],
+					run: "run-2",
+					end: "e10",
+					seen: 9,
+				},
+				expected: "distinct",
+				sourceId: undefined,
+				discoveries: 2,
+			},
+		];
+		for (const row of rows) {
+			const summary = classifySubmissions([row.candidate, earlier]);
+			assert.equal(summary.total, 2, row.label);
+			assert.equal(summary.discoveries, row.discoveries, row.label);
+			assert.equal(summary.items[0]?.submission.id, earlier.id, row.label);
+			assert.equal(summary.items[0]?.classification, "distinct", row.label);
+			assert.equal(summary.items[1]?.submission.id, row.candidate.id, row.label);
+			assert.equal(summary.items[1]?.classification, row.expected, row.label);
+			assert.equal(summary.items[1]?.source?.id, row.sourceId, row.label);
 		}
 	});
 });
