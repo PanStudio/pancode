@@ -32,3 +32,16 @@ export function dropInheritedTerminalHandles(env: NodeJS.ProcessEnv = process.en
 export function startedUnderPancodeAgent(env: NodeJS.ProcessEnv = process.env): boolean {
 	return (inherited ? inherited.value : env.AI_AGENT) === AI_AGENT_NAME;
 }
+
+/**
+ * Environment for relaunching this same PanCode process (/restart, /trust restart, upgrade):
+ * restores `AI_AGENT` to the value this process inherited (or deletes it when it was unset)
+ * so the new image does not read our own `markPancodeAgentProcess()` marker as an agent parent.
+ */
+export function relaunchPancodeProcessEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...source };
+	const prior = inherited ? inherited.value : source.AI_AGENT;
+	if (prior === undefined) delete env.AI_AGENT;
+	else env.AI_AGENT = prior;
+	return env;
+}

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { markPancodeAgentProcess } from "../../src/core/agent-environment.js";
 import { armRestartHandoff, restartFallbackAdvice } from "../../src/core/restart-handoff.js";
 import {
 	consumeRestartContinuation,
@@ -41,11 +42,20 @@ test("/restart replaces the process instead of nesting a child under it", async 
 	armRestartHandoff("/nonexistent-state", termination, execve);
 	assert.ok(handoff);
 	if (process.platform === "win32") return;
-	assert.equal(await handoff(), 0);
+	const priorAiAgent = process.env.AI_AGENT;
+	delete process.env.AI_AGENT;
+	markPancodeAgentProcess();
+	try {
+		assert.equal(await handoff(), 0);
+	} finally {
+		if (priorAiAgent === undefined) delete process.env.AI_AGENT;
+		else process.env.AI_AGENT = priorAiAgent;
+	}
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0]?.file, process.execPath);
 	assert.equal(calls[0]?.args[0], process.execPath);
 	assert.equal(calls[0]?.env[RESTART_EXEC_ENV], String(process.pid));
+	assert.equal(calls[0]?.env.AI_AGENT, undefined);
 	// The exec'd image keeps the pid, so it consumes the intent its own pid wrote.
 	assert.equal(restartWriterPid({ [RESTART_EXEC_ENV]: "41" }, 41, 7), 41);
 	assert.equal(restartWriterPid({}, 41, 7), 7);
