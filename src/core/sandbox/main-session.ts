@@ -575,7 +575,11 @@ export function mainSandboxGitLayout(
 			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
 				if (!entry.isDirectory()) continue;
 				const child = path.join(worktrees, entry.name);
-				if (!isRemovableWorktreeEntry(child)) addGitDir(child);
+				// Only the current workspace's own linked-worktree admin dir needs write access (HEAD/index).
+				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
+				// or config files cannot be created inside them under bwrap.
+				if (realDir(child) === gitDir) addGitDir(child);
+				else if (!isRemovableWorktreeEntry(child)) readOnlyPaths.push(child);
 			}
 		}
 		addModules(path.join(commonDir, "modules"), depth);
@@ -1343,6 +1347,11 @@ function planMainSandboxLaunch(
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
+	// Under bwrap, create 0-byte 0444 placeholders for absent git config / config.worktree files before launch
+	// so their existing `--ro-bind-try` mounts take effect and prevent creation inside the sandbox.
+	// `commondir` cannot be an empty file (git rejects empty commondir), so it stays swept on exit.
+	const releaseGitConfigPlaceholders =
+		availability.backend === "bwrap" ? holdAbsentGitConfigFiles(absentFiles) : () => {};
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
 	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
 	return {
@@ -1350,6 +1359,7 @@ function planMainSandboxLaunch(
 		file: invocation.file,
 		args: invocation.args,
 		afterExit: () => {
+			releaseGitConfigPlaceholders();
 			sweepMainSandboxGitFiles(absentFiles);
 			releaseStartup();
 		},
@@ -1576,6 +1586,38 @@ export function mainSandboxModuleCacheMasks(
 		}
 	}
 	return masks;
+}
+
+/**
+ * Create 0-byte read-only (0444) placeholders for absent git config files (`config`, `config.worktree`)
+ * before spawning bwrap so `--ro-bind-try` binds them read-only and a sandboxed command cannot create
+ * them on the host. Returns a cleanup that removes only the empty 0444 placeholders created here.
+ */
+function holdAbsentGitConfigFiles(absent: ReadonlyArray<string>): () => void {
+	const created: string[] = [];
+	for (const file of absent) {
+		const name = path.basename(file);
+		if (name !== "config" && name !== "config.worktree") continue;
+		try {
+			writeFileSync(file, "", { flag: "wx", mode: 0o444 });
+			chmodSync(file, 0o444);
+			created.push(file);
+		} catch {
+			// Already exists or parent unwritable; never overwrite an existing file.
+		}
+	}
+	return () => {
+		for (const file of created) {
+			try {
+				const stat = lstatSync(file, { throwIfNoEntry: false });
+				if (stat?.isFile() === true && stat.size === 0 && (stat.mode & 0o777) === 0o444) {
+					rmSync(file, { force: true });
+				}
+			} catch {
+				// Best-effort cleanup on exit.
+			}
+		}
+	};
 }
 
 /** Removes the git files in `absent` that exist now, and returns them. */
