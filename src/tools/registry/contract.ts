@@ -559,6 +559,8 @@ interface AskUserTranscriptRound {
 	round: number;
 	requestedAt: string;
 	answeredAt?: string;
+	timedOutAt?: string;
+	timedOut?: true;
 	questions: AskUserTranscriptQuestion[];
 	answers: AskUserTranscriptAnswer[];
 	cancelled?: boolean;
