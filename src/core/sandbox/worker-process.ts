@@ -96,9 +96,13 @@ export function workerReadOnlyTargetViolation(
 	for (const entry of active.readOnlyPaths) {
 		const root = physicalSandboxPath(entry);
 		if (root === artifactPolicyRoot) continue;
+		const containedByOuterWritable = writableRoots.some(
+			(writable) => !isSameOrDescendant(writable, root) && isStrictDescendant(root, writable),
+		);
 		if (
 			isSameOrDescendant(candidate, root) &&
-			!writableRoots.some((writable) => isStrictDescendant(writable, root) && isSameOrDescendant(candidate, writable))
+			(containedByOuterWritable ||
+				!writableRoots.some((writable) => isStrictDescendant(writable, root) && isSameOrDescendant(candidate, writable)))
 		) {
 			return `sandbox: ${target} is read-only`;
 		}

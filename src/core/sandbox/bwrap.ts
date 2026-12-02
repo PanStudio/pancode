@@ -159,12 +159,16 @@ export function buildBwrapInvocation(
 	const writableRoots = uniquePaths(spec.writableRoots);
 	const readOnlyPaths = uniquePaths(spec.readOnlyPaths);
 	// A read-only parent checkout (such as a dependency root) that strictly contains a writable task
-	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only;
-	// protected subpaths inside the worktree (.git, .pancode, hooks, startup paths) still bind AFTER.
-	const ancestorReadOnly = readOnlyPaths.filter((entry) =>
-		writableRoots.some((root) => isStrictDescendant(root, entry)),
-	);
-	const innerReadOnly = readOnlyPaths.filter((entry) => !writableRoots.some((root) => isStrictDescendant(root, entry)));
+	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only —
+	// EXCEPT when another writable root (such as TMPDIR or HOME) contains that read-only path itself
+	// (e.g. PanCode's cache dir under TMPDIR containing sandbox-cache): in that case the read-only path
+	// must bind AFTER the outer writable root, and any nested late-writable subtree (sandbox-cache)
+	// re-binds through gitWritablePaths afterwards.
+	const isAncestorReadOnly = (entry: string): boolean =>
+		writableRoots.some((root) => isStrictDescendant(root, entry)) &&
+		!writableRoots.some((root) => !isSameOrDescendant(root, entry) && isStrictDescendant(entry, root));
+	const ancestorReadOnly = readOnlyPaths.filter(isAncestorReadOnly);
+	const innerReadOnly = readOnlyPaths.filter((entry) => !isAncestorReadOnly(entry));
 	for (const entry of ancestorReadOnly) {
 		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
 		const aliased = aliasUnderTmp(entry);
