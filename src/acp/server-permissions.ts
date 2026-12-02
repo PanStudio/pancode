@@ -757,7 +757,7 @@ export function installPermissionBridge(input: {
 										),
 										ACP_MAX_TOOL_TITLE_BYTES,
 									),
-									kind: toolKind(call.tool),
+									kind: toolKind(call.tool, decision.classification.actionClass),
 									status: "pending",
 									rawInput: snapshot.rawInput,
 									...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),

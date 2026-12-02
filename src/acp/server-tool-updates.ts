@@ -314,9 +314,16 @@ function admissionReason(raw: string): string {
 	return ACP_ADMISSION_REASON_SET.has(raw) ? raw : ACP_ADMISSION_FALLBACK_REASON;
 }
 
-export function toolKind(name: string | undefined): AcpToolKind {
-	if (!name) return "other";
-	return TOOL_KIND_BY_NAME[name] ?? "other";
+export function toolKind(name: string | undefined, actionClass?: string): AcpToolKind {
+	if (name !== undefined) {
+		const known = TOOL_KIND_BY_NAME[name];
+		if (known !== undefined) return known;
+	}
+	if (actionClass === "read") return "read";
+	if (actionClass === "write") return "edit";
+	if (actionClass === "execute" || actionClass === "destructive" || actionClass === "git_destructive") return "execute";
+	if (actionClass === "network") return "fetch";
+	return "other";
 }
 
 /** ACP `ToolCallContent[]`. The `content` variant wraps a regular ContentBlock. */
@@ -476,6 +483,7 @@ export function toolCallPresentation(
 	toolName: string | undefined,
 	args: unknown,
 	cwd: string,
+	resolveActionClass?: (name: string) => string | undefined,
 ): Pick<AcpToolCallSnapshot, "title" | "kind" | "locations"> {
 	const call = toolName === undefined ? undefined : effectiveToolCall(toolName, args);
 	const chainSteps = toolName === undefined ? [] : gatewayChainPlan(toolName, args);
@@ -490,10 +498,11 @@ export function toolCallPresentation(
 		chainSteps.length > 0 || call === undefined
 			? (capability ?? "tool")
 			: permissionTitle(call.toolName, clippedArgsCommand(call.toolName, call.args));
+	const kindTarget = chainSteps.length > 0 ? toolName : capability;
 	return {
 		...(locations !== null ? { locations } : {}),
 		title: boundString(redactUrlCredentials(named), ACP_MAX_TOOL_TITLE_BYTES),
-		kind: toolKind(chainSteps.length > 0 ? toolName : capability),
+		kind: toolKind(kindTarget, kindTarget !== undefined ? resolveActionClass?.(kindTarget) : undefined),
 	};
 }
 
@@ -1023,13 +1032,21 @@ function sendToolProgress(
 /** Kinds that only look; any other settled call may have moved the branch or the worktree. */
 const READ_ONLY_TOOL_KINDS: ReadonlySet<AcpToolKind> = new Set<AcpToolKind>(["read", "search", "fetch"]);
 
-export function observeTelemetry(telemetry: AcpLiveTelemetry, rawEvent: AcpServerEvent, active: ActivePrompt): void {
+export function observeTelemetry(
+	telemetry: AcpLiveTelemetry,
+	rawEvent: AcpServerEvent,
+	active: ActivePrompt,
+	resolveActionClass?: (name: string) => string | undefined,
+): void {
 	if (active.permissionExpired || active.toolCallLimitReached) return;
 	const event = eventRecord(rawEvent);
 	if (event.type === "message_end" && isRecord(event.message) && event.message.role === "assistant") {
 		telemetry.modelResponded();
 	} else if (event.type === "tool_execution_end" && event.protocolRetry !== true) {
-		telemetry.toolSettled(!READ_ONLY_TOOL_KINDS.has(toolKind(eventString(event, "toolName"))));
+		const toolName = eventString(event, "toolName");
+		telemetry.toolSettled(
+			!READ_ONLY_TOOL_KINDS.has(toolKind(toolName, toolName !== undefined ? resolveActionClass?.(toolName) : undefined)),
+		);
 	}
 }
 
@@ -1041,6 +1058,7 @@ function projectToolStart(
 	active: ActivePrompt,
 	cwd: string,
 	onToolCallLimitReached: () => void,
+	resolveActionClass?: (name: string) => string | undefined,
 ): boolean {
 	// Tool starts are emitted before registry validation/admission, so PanCode's
 	// configurable execution guard is not a wire-cardinality guarantee. Stop
@@ -1065,7 +1083,7 @@ function projectToolStart(
 	// may since have been normalized.
 	const snapshot: AcpToolCallSnapshot = {
 		rawInput: boundRawInput(event.args),
-		...toolCallPresentation(toolName, event.args, cwd),
+		...toolCallPresentation(toolName, event.args, cwd, resolveActionClass),
 	};
 	active.toolCallSnapshots.set(toolCallId, snapshot);
 	sendUpdate(transport, sessionId, active, {
@@ -1089,6 +1107,7 @@ export function handleChatEvent(
 	cwd: string,
 	diagnostics: ((line: string) => void) | undefined,
 	onToolCallLimitReached: () => void,
+	resolveActionClass?: (name: string) => string | undefined,
 ): void {
 	const event = eventRecord(rawEvent);
 	// Once the approval ceiling wins, the prompt is terminal. Registry
@@ -1181,7 +1200,7 @@ export function handleChatEvent(
 			active.heldFinishStarts.set(engineId, event);
 			return;
 		}
-		projectToolStart(event, transport, sessionId, active, cwd, onToolCallLimitReached);
+		projectToolStart(event, transport, sessionId, active, cwd, onToolCallLimitReached, resolveActionClass);
 		return;
 	}
 	if (event.type === "tool_execution_update") {
@@ -1195,7 +1214,7 @@ export function handleChatEvent(
 		if (engineId !== undefined && held !== undefined) {
 			active.heldFinishStarts.delete(engineId);
 			if (event.protocolRetry === true) return;
-			if (!projectToolStart(held, transport, sessionId, active, cwd, onToolCallLimitReached)) return;
+			if (!projectToolStart(held, transport, sessionId, active, cwd, onToolCallLimitReached, resolveActionClass)) return;
 		}
 		const toolCallId = endToolCallId(active, engineId);
 		// This turn put no `tool_call` on the wire, so there is no call an update
@@ -1225,7 +1244,7 @@ export function handleChatEvent(
 				sessionUpdate: "tool_call_update",
 				toolCallId,
 				title: started?.title ?? boundString(redactUrlCredentials(toolName ?? "tool"), ACP_MAX_TOOL_TITLE_BYTES),
-				kind: started?.kind ?? toolKind(toolName),
+				kind: started?.kind ?? toolKind(toolName, toolName !== undefined ? resolveActionClass?.(toolName) : undefined),
 				status: toolStatus(event),
 				...(content.length > 0 ? { content } : {}),
 				rawOutput: boundRawRecord({

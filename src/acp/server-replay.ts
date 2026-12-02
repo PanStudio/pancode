@@ -210,6 +210,7 @@ export function prepareAcpReplay(
 	sessionId: string,
 	cwd: string,
 	createdConnection: string | null = null,
+	resolveActionClass?: (name: string) => string | undefined,
 ): PreparedAcpReplay {
 	const branch = filterEntriesToActivePath(entries, leafTurnId ?? undefined);
 	// The header names the connection the session was created on; each `modelChange` on the branch moves it.
@@ -371,7 +372,7 @@ export function prepareAcpReplay(
 			const toolCallId = startToolCallId(ids, call.engineId);
 			ids.openToolCalls.add(toolCallId);
 			ids.lastEmittedToolCallId = toolCallId;
-			const presentation = toolCallPresentation(call.name, call.args, cwd);
+			const presentation = toolCallPresentation(call.name, call.args, cwd, resolveActionClass);
 			presented.set(toolCallId, presentation);
 			current.frames.push({
 				update: {
@@ -407,7 +408,7 @@ export function prepareAcpReplay(
 					sessionUpdate: "tool_call_update",
 					toolCallId,
 					title: started?.title ?? name,
-					kind: started?.kind ?? toolKind(name),
+					kind: started?.kind ?? toolKind(name, resolveActionClass?.(name)),
 					status: (failed ? "failed" : "completed") satisfies AcpToolCallStatus,
 					...(content.length > 0 ? { content } : {}),
 					rawOutput: boundRawRecord({

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's chat observer and the lease that shows a scheduled main turn in the bound session as a prompt would. */
 
+import { isHarnessExtensionToolName, isMcpToolName } from "../core/tool-names.js";
 import type {
 	MachineTurnProjectionAdmission,
 	MachineTurnProjectionRequest,
@@ -21,15 +22,28 @@ import {
 
 export function createAcpServerMachine(scope: AcpServerScope) {
 	const { options } = scope;
+	const resolveToolActionClass = (name: string): string | undefined => {
+		if (!isHarnessExtensionToolName(name) && !isMcpToolName(name)) return undefined;
+		return options.toolRegistry?.get(name)?.baseActionClass;
+	};
 	/** Streams a turn's chat events as frames. A prompt and a scheduled main turn share it, so neither forks the projection. */
 	const attachTurnObserver = (sessionId: string, active: ActivePrompt): (() => void) => {
 		const onTurnEvent = (event: AcpServerEvent) => {
-			handleChatEvent(event, options.transport, sessionId, active, scope.canonicalCwd, options.diagnostics, () => {
-				scope.permission.cancelPending("tool call limit exceeded");
-				options.toolRegistry?.cancelParkedCalls("tool call limit exceeded");
-				options.chat.cancel();
-			});
-			observeTelemetry(scope.telemetry, event, active);
+			handleChatEvent(
+				event,
+				options.transport,
+				sessionId,
+				active,
+				scope.canonicalCwd,
+				options.diagnostics,
+				() => {
+					scope.permission.cancelPending("tool call limit exceeded");
+					options.toolRegistry?.cancelParkedCalls("tool call limit exceeded");
+					options.chat.cancel();
+				},
+				resolveToolActionClass,
+			);
+			observeTelemetry(scope.telemetry, event, active, resolveToolActionClass);
 		};
 		const unsubscribeChat = options.chat.onEvent(onTurnEvent);
 		const unsubscribeHost = options.hostToolEvents?.onEvent(onTurnEvent);
