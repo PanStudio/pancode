@@ -139,9 +139,7 @@ export interface ConnectionDescriptor {
 export type CopilotContextTier = "default" | "long_context";
 
 /** Per-model context windows by Copilot context tier, from the runtime's listing or model cache. */
-export type CopilotModelContextWindows = Readonly<
-	Record<string, Readonly<Partial<Record<CopilotContextTier, number>>>>
->;
+export type CopilotModelContextWindows = Record<string, Partial<Record<CopilotContextTier, number>>>;
 
 /**
  * The tier a connection's Copilot sessions run on: `long_context` by default for a copilot-sdk connection unless
@@ -155,18 +153,15 @@ export function copilotContextTierOf(
 
 /**
  * Short label for surfaces (footer, /model, doctor), or null on the default tier or when the active model's listing
- * publishes no `long_context` tier. When `model` is provided, the label appears only if `model.modelId` has a listed
- * `long_context` window; when omitted, returns the connection-level tier label.
+ * publishes no `long_context` tier.
  */
 export function copilotContextTierLabel(
 	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
-	model?: {
+	model: {
 		modelId?: string | null | undefined;
-		modelContextWindows?: CopilotModelContextWindows | null | undefined;
+		modelContextWindows?: Readonly<CopilotModelContextWindows> | null | undefined;
 	},
 ): string | null {
-	if (copilotContextTierOf(connection) !== "long_context") return null;
-	if (model === undefined) return "long context";
-	if (!model.modelId) return null;
+	if (copilotContextTierOf(connection) !== "long_context" || !model.modelId) return null;
 	return model.modelContextWindows?.[model.modelId]?.long_context !== undefined ? "long context" : null;
 }

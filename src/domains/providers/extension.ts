@@ -38,7 +38,7 @@ import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
-import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -203,7 +203,7 @@ export function mergeProbeResult(
 	cachedModelLabels: Readonly<Record<string, string>> = {},
 	cachedModelCreatedAt?: Readonly<Record<string, string>>,
 	cachedModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>,
-	cachedModelContextWindows?: NonNullable<ConnectionStatus["probeModelContextWindows"]>,
+	cachedModelContextWindows?: Readonly<CopilotModelContextWindows>,
 ): ProbeMerge {
 	const probeSucceeded = probe?.ok ?? false;
 	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
