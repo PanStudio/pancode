@@ -189,6 +189,9 @@ async function openSingletonDockView(
 	};
 }
 
+/** Strip mux-internal tab/workspace ids so an opened pane ref spreads straight into `PanesOpenResult`. */
+const openedPlacement = ({ tabId: _tabId, workspaceId: _workspaceId, ...opened }: MuxOpenedPaneRef) => opened;
+
 export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	const probe = deps.resolveBinaryPath ?? resolveBinary;
 	const stateDir = deps.stateDir ?? pancodeStateDir;
@@ -574,11 +577,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(validatedName !== undefined ? { name: effectiveName } : {}),
 							...(resolvedTab !== undefined ? { tab: resolvedTab } : {}),
 							...(request.where !== undefined ? { where: request.where } : {}),
-							...(ref.share !== undefined ? { share: ref.share } : {}),
-							...(ref.shareCapped ? { shareCapped: true } : {}),
-							...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
-							...(ref.stacked ? { stacked: true } : {}),
-							paneId: ref.paneId,
+							...openedPlacement(ref),
 						};
 					} finally {
 						pendingOpens.delete(pendingId);
@@ -603,16 +602,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 					});
 					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 					if ("refused" in ref) return { status: "refused", reason: ref.refused };
-					return {
-						status: "opened",
-						label,
-						name: label,
-						...(ref.share !== undefined ? { share: ref.share } : {}),
-						...(ref.shareCapped ? { shareCapped: true } : {}),
-						...(ref.shareCapReason !== undefined ? { shareCapReason: ref.shareCapReason } : {}),
-						...(ref.stacked ? { stacked: true } : {}),
-						paneId: ref.paneId,
-					};
+					return { status: "opened", label, name: label, ...openedPlacement(ref) };
 				} finally {
 					pendingOpens.delete(pendingId);
 				}
