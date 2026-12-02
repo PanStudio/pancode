@@ -195,6 +195,11 @@ class DirectRootHost implements RootHost {
 	}
 }
 
+function clipOneLine(text: string, max: number): string {
+	const s = text.replace(/\s+/gu, " ").trim();
+	return s.length > max ? `${s.slice(0, Math.max(0, max - GLYPH.ellipsis.length))}${GLYPH.ellipsis}` : s;
+}
+
 class BootSubmissionPanel implements Component {
 	private records: BootSubmission[] = [];
 
@@ -205,13 +210,11 @@ class BootSubmissionPanel implements Component {
 	render(width: number): string[] {
 		if (this.records.length === 0) return [];
 		const theme = pancodeTheme();
-		return this.records.map((record) => {
-			const oneLine = record.rawText.replace(/\s+/gu, " ").trim();
-			const room = Math.max(0, width - 11);
-			const preview =
-				oneLine.length > room ? `${oneLine.slice(0, Math.max(0, room - GLYPH.ellipsis.length))}${GLYPH.ellipsis}` : oneLine;
-			return `${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", preview)}`;
-		});
+		const room = Math.max(0, width - 11);
+		return this.records.map(
+			(record) =>
+				`${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", clipOneLine(record.rawText, room))}`,
+		);
 	}
 
 	invalidate(): void {}
@@ -594,21 +597,27 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			void (async () => {
 				for (const record of [...submissions]) {
 					if (!active()) return;
+					let kept = false;
 					try {
 						await adoption.admitSubmission(record);
 					} catch (error) {
 						if (bootAbort.signal.aborted || !active()) return;
-						const msg = `queued boot submission failed: ${errMsg(error)}`;
+						kept = editor.getText() !== record.rawText;
+						const msg = `queued boot submission failed: ${errMsg(error)} (${clipOneLine(record.rawText, 80)})`;
 						if (adoption.notice) adoption.notice(msg);
 						else lease.writeDiagnostic("stderr", `PanCode: ${msg}\n`);
 					}
 					if (!active()) return;
-					const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
-					if (index >= 0) submissions.splice(index, 1);
+					if (!kept) {
+						const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
+						if (index >= 0) submissions.splice(index, 1);
+					}
 					pendingPanel.set(submissions);
 					tui.requestRender();
 				}
-			})();
+			})().catch((error) => {
+				if (!bootAbort.signal.aborted) lease.writeDiagnostic("stderr", `PanCode: ${errMsg(error)}\n`);
+			});
 			return true;
 		},
 		close(closeOptions = {}): Promise<void> {
