@@ -188,6 +188,29 @@ interface TextEdit {
 	replacement: string;
 }
 
+function applyTextEdits(text: string, edits: ReadonlyArray<TextEdit>, baseOffset = 0): string | null {
+	if (edits.length === 0) return text;
+	const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
+	for (let i = 0; i < sorted.length; i += 1) {
+		const edit = sorted[i];
+		if (edit === undefined) return null;
+		const start = edit.start - baseOffset;
+		const end = edit.end - baseOffset;
+		if (start < 0 || end > text.length || start > end) return null;
+		if (i > 0) {
+			const newer = sorted[i - 1];
+			if (newer !== undefined && edit.end > newer.start) return null;
+		}
+	}
+	let next = text;
+	for (const edit of sorted) {
+		const start = edit.start - baseOffset;
+		const end = edit.end - baseOffset;
+		next = `${next.slice(0, start)}${edit.replacement}${next.slice(end)}`;
+	}
+	return next;
+}
+
 function parentPathOf(path: string, pair: Pair<unknown, unknown>): string | null {
 	const leafKey = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
 	return path.endsWith(`.${leafKey}`) ? path.slice(0, -(leafKey.length + 1)) : null;
@@ -214,6 +237,7 @@ function flowMapWithoutPairs(
 	text: string,
 	parent: YAMLMap<unknown, unknown>,
 	drop: ReadonlySet<Pair<unknown, unknown>>,
+	innerEdits: ReadonlyArray<TextEdit>,
 ): TextEdit | null {
 	if (!Array.isArray(parent.range)) return null;
 	const [start, end] = parent.range;
@@ -221,14 +245,20 @@ function flowMapWithoutPairs(
 	// Leave flow maps with inline comments untouched so comments are never lost.
 	if (raw.includes("#") || !raw.startsWith("{") || !raw.endsWith("}")) return null;
 	const kept: string[] = [];
+	let applied = 0;
 	for (const item of parent.items) {
 		if (drop.has(item)) continue;
 		if (!isNode(item.key) || !Array.isArray(item.key.range)) return null;
 		const itemStart = item.key.range[0];
 		const itemEnd = isNode(item.value) && Array.isArray(item.value.range) ? item.value.range[1] : item.key.range[1];
 		if (itemStart < start || itemEnd > end) return null;
-		kept.push(text.slice(itemStart, itemEnd).trim());
+		const itemEdits = innerEdits.filter((edit) => edit.start >= itemStart && edit.end <= itemEnd);
+		applied += itemEdits.length;
+		const rendered = applyTextEdits(text.slice(itemStart, itemEnd), itemEdits, itemStart);
+		if (rendered === null) return null;
+		kept.push(rendered.trim());
 	}
+	if (applied !== innerEdits.length) return null;
 	return { start, end, replacement: kept.length === 0 ? "{}" : `{ ${kept.join(", ")} }` };
 }
 
@@ -266,10 +296,15 @@ function spliceUnknownKeyEdits(
 		group.push({ issue, pair: hit.pair });
 		byParent.set(hit.parent, group);
 	}
-	const edits: TextEdit[] = [];
+	let edits: TextEdit[] = [];
 	const removed: UnknownSettingsKeyEntry[] = [];
 	const renamed: UnknownSettingsKeyRename[] = [];
 	const claimed = new Set<string>();
+	const flowRemovals: Array<{
+		parent: YAMLMap<unknown, unknown>;
+		range: [number, number, number];
+		removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }>;
+	}> = [];
 	for (const [parent, entries] of byParent) {
 		const renameEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown>; targetLeaf: string }> = [];
 		const removeEntries: Array<{ issue: SettingsIssue; pair: Pair<unknown, unknown> }> = [];
@@ -295,19 +330,11 @@ function spliceUnknownKeyEdits(
 		}
 		if (removeEntries.length === 0) continue;
 		if (parent.flow) {
-			const drop = new Set(removeEntries.map((entry) => entry.pair));
-			const flowEdit = flowMapWithoutPairs(text, parent, drop);
-			if (flowEdit === null) {
+			if (!Array.isArray(parent.range)) {
 				skipped.push(...removeEntries.map((entry) => entry.issue.path));
 				continue;
 			}
-			edits.push(flowEdit);
-			removed.push(
-				...removeEntries.map((entry) => ({
-					path: entry.issue.path,
-					...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
-				})),
-			);
+			flowRemovals.push({ parent, range: parent.range, removeEntries });
 			continue;
 		}
 		const groupEdits: TextEdit[] = [];
@@ -337,17 +364,39 @@ function spliceUnknownKeyEdits(
 		edits.push(...groupEdits);
 		removed.push(...groupRemoved);
 	}
+	// Fold flow-map removals innermost-first so nested flow edits and same-map renames
+	// apply inside each kept slice instead of colliding with the outer map replacement.
+	flowRemovals.sort((a, b) => a.range[1] - a.range[0] - (b.range[1] - b.range[0]));
+	for (const { parent, range, removeEntries } of flowRemovals) {
+		const [start, end] = range;
+		const contained: TextEdit[] = [];
+		const outside: TextEdit[] = [];
+		let conflict = false;
+		for (const edit of edits) {
+			if (edit.end <= start || edit.start >= end) outside.push(edit);
+			else if (edit.start >= start && edit.end <= end) contained.push(edit);
+			else {
+				conflict = true;
+				break;
+			}
+		}
+		const drop = new Set(removeEntries.map((entry) => entry.pair));
+		const flowEdit = conflict ? null : flowMapWithoutPairs(text, parent, drop, contained);
+		if (flowEdit === null) {
+			skipped.push(...removeEntries.map((entry) => entry.issue.path));
+			continue;
+		}
+		edits = [...outside, flowEdit];
+		removed.push(
+			...removeEntries.map((entry) => ({
+				path: entry.issue.path,
+				...(entry.issue.line !== undefined ? { line: entry.issue.line } : {}),
+			})),
+		);
+	}
 	if (removed.length === 0 && renamed.length === 0) return { next: text, removed: [], renamed: [], skipped };
-	const sorted = edits.sort((a, b) => b.start - a.start || b.end - a.end);
-	for (let i = 1; i < sorted.length; i += 1) {
-		const newer = sorted[i - 1];
-		const older = sorted[i];
-		if (newer !== undefined && older !== undefined && older.end > newer.start) return null;
-	}
-	let next = text;
-	for (const edit of sorted) {
-		next = `${next.slice(0, edit.start)}${edit.replacement}${next.slice(edit.end)}`;
-	}
+	const next = applyTextEdits(text, edits);
+	if (next === null) return null;
 	return { next, removed, renamed, skipped };
 }
 
