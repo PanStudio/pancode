@@ -270,6 +270,15 @@ async function approveExternalReadRoots(
 }> {
 	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
 	const permitted: DispatchRequest[] = [];
+	// Ask at most once per distinct external root in one dispatch so a multi-task batch over the same
+	// root raises one approval card covering every task that reads it.
+	const approvalsByRoot = new Map<string, { requestId: string; requestedBy: string } | null>();
+	const approveRoot = async (target: string): Promise<{ requestId: string; requestedBy: string } | null> => {
+		if (approvalsByRoot.has(target)) return approvalsByRoot.get(target) ?? null;
+		const approval = (await approveExternalRead?.(target, options)) ?? null;
+		approvalsByRoot.set(target, approval);
+		return approval;
+	};
 	for (const [index, request] of requests.entries()) {
 		const root = request.externalReadRoot;
 		const extras = request.extraReadRoots ?? [];
@@ -281,7 +290,7 @@ async function approveExternalReadRoots(
 		const runId = request.runIdHint ?? newRunId();
 		let nextRequest: DispatchRequest = request;
 		if (root !== undefined) {
-			const approval = await approveExternalRead?.(root, options);
+			const approval = await approveRoot(root);
 			if (approval == null) {
 				rejectedExternal.push({
 					position,
@@ -296,7 +305,7 @@ async function approveExternalReadRoots(
 			const extraApprovals: Array<{ root: string; requestId: string; requestedBy: string; runId: string }> = [];
 			let deniedRoot: string | null = null;
 			for (const extraRoot of extras) {
-				const approval = await approveExternalRead?.(extraRoot, options);
+				const approval = await approveRoot(extraRoot);
 				if (approval == null) {
 					deniedRoot = extraRoot;
 					break;

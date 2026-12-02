@@ -165,9 +165,17 @@ function withReadRootTasks(deps: DispatchToolDeps, snapshot: DispatchExecutionSn
 	return {
 		...deps,
 		approveExternalRead: (root, options, task) => {
+			const matching = pending.filter((entry) => entry.root === root);
 			const at = pending.findIndex((entry) => entry.root === root);
 			const [entry] = at === -1 ? [] : pending.splice(at, 1);
-			const served = task ?? (entry === undefined ? undefined : { text: entry.text, position: entry.position, count });
+			const text =
+				entry === undefined
+					? undefined
+					: matching.length > 1
+						? `(${matching.length} tasks read this root) ${entry.text}`
+						: entry.text;
+			const served =
+				task ?? (entry === undefined || text === undefined ? undefined : { text, position: entry.position, count });
 			return approve(root, options, served);
 		},
 	};
