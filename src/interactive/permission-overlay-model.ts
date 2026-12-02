@@ -210,6 +210,11 @@ function choiceList(
 	];
 }
 
+/** Strips the session-option prefix from an escape scope label so the scope words read directly on the card. */
+export function escapeScopeWords(label: string): string {
+	return label.replace(/^Allow for this session:\s*/u, "");
+}
+
 export function permissionChoices(
 	view: ApprovalRequestView,
 	presentation: DecisionPresentation,
@@ -301,7 +306,7 @@ export function permissionChoices(
 					{
 						key: permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY),
 						verb: "allow for this session",
-						consequence: `${view.escapeScope.label.replace(/^Allow for this session:\s*/u, "")}; reruns of these unchanged files run without asking`,
+						consequence: `${escapeScopeWords(view.escapeScope.label)}; reruns of these unchanged files run without asking`,
 					},
 				];
 	return choiceList(runs, "skips it", "ends the turn", sessionGrant);

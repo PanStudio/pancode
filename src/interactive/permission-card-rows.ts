@@ -38,6 +38,7 @@ import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.
 import { MUTATION_PREVIEW_KEY, permissionKeyLabel } from "./permission-hint.js";
 import type { CardCountdown } from "./permission-overlay-model.js";
 import {
+	escapeScopeWords,
 	isFileMutationTool,
 	isWorkerWindow,
 	permissionChoices,
@@ -293,6 +294,12 @@ export function islandParts(
 			? theme.style("annotation", wordCut(view.netReason, inner))
 			: "";
 	const facts: Fact[] = [];
+	if (view.escapeScope !== undefined) {
+		facts.push({ label: "session", value: escapeScopeWords(view.escapeScope.label) });
+	}
+	if (view.workerGrant?.fromJudge === true) {
+		facts.push({ label: "judge", value: "safety judge escalated this call", tone: "warning" });
+	}
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
 	else if (view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
 		facts.push({

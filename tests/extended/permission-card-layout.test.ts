@@ -32,7 +32,11 @@ import {
 	createOverlayPermissionLifecycle,
 	type OverlayPermissionLifecycle,
 } from "../../src/interactive/overlay-permission-lifecycle.js";
-import { permissionHintEntries } from "../../src/interactive/permission-hint.js";
+import {
+	PERMISSION_SESSION_SCOPE_KEY,
+	permissionHintEntries,
+	permissionKeyLabel,
+} from "../../src/interactive/permission-hint.js";
 import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src/interactive/permission-overlay.js";
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
 import { createPermissionSettleWindow, PERMISSION_SETTLE_MS } from "../../src/interactive/permission-settle.js";
@@ -939,4 +943,47 @@ test("shared primitives fit the status line and mark a pending chip", () => {
 		"W5",
 	]);
 	deepStrictEqual([19, 20, 29, 30, 43, 44].map(heightClass), ["H1", "H2", "H2", "H3", "H3", "H4"]);
+});
+
+test("the card face discloses escape session scope and safety-judge escalation without opening Terms", () => {
+	const { mutation: _write, ...call } = WRITE_VIEW;
+	const escapeView: ApprovalRequestView = {
+		...call,
+		tool: "bash",
+		actionClass: "execute",
+		axis: { kind: "net", ruleId: SANDBOX_ESCAPE_RULE_ID },
+		target: "python3 scripts/build.py",
+		escapeReason: "needs docker socket",
+		escapeScope: {
+			label: "Allow for this session: run scripts/build.py outside the sandbox",
+			consequence: "reruns of this unchanged file run without asking",
+		},
+	};
+	const workerBase: ApprovalRequestView = {
+		...call,
+		tool: "bash",
+		actionClass: "execute",
+		origin: { kind: "worker", agentId: "coder", runId: "run-1" },
+		target: "git commit -m fix",
+	};
+	const judgeView: ApprovalRequestView = {
+		...workerBase,
+		workerGrant: { authority: "main", forwardedByMain: false, fromJudge: true },
+	};
+	const plainWorkerView: ApprovalRequestView = {
+		...workerBase,
+		workerGrant: { authority: "main", forwardedByMain: false },
+	};
+	const sessionButton = `${compactKeyLabel(permissionKeyLabel(PERMISSION_SESSION_SCOPE_KEY))} session`;
+	for (const columns of [80, 120]) {
+		const width = contentWidth(columns);
+		const face = (view: ApprovalRequestView) =>
+			content(createPermissionOverlayBody(view).render(width)).join(" ").replace(/\s+/gu, " ");
+		const escapeFace = face(escapeView);
+		match(escapeFace, /session\s+run scripts\/build\.py outside the sandbox/u, `${columns} cols: escape scope`);
+		doesNotMatch(escapeFace, /Allow for this session:/u, `${columns} cols: stripped prefix`);
+		ok(escapeFace.includes(sessionButton), `${columns} cols: session button`);
+		match(face(judgeView), /judge\s+safety judge escalated this call/u, `${columns} cols: judge escalation`);
+		doesNotMatch(face(plainWorkerView), /safety judge escalated this call/u, `${columns} cols: no judge fact`);
+	}
 });
