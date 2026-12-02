@@ -1140,13 +1140,11 @@ function prepareAskUserArguments(args: Record<string, unknown>): Record<string, 
 			return { question: entry };
 		}
 		if (isRecord(entry) && trimOptionalString(entry.question) === undefined) {
-			for (const key of ["prompt", "text", "label"] as const) {
-				const fallback = trimOptionalString(entry[key]);
-				if (fallback !== undefined) {
-					changed = true;
-					const { [key]: _dropped, ...rest } = entry;
-					return { ...rest, question: fallback };
-				}
+			const label = trimOptionalString(entry.label);
+			if (label !== undefined) {
+				changed = true;
+				const { label: _dropped, ...rest } = entry;
+				return { ...rest, question: label };
 			}
 		}
 		return entry;
