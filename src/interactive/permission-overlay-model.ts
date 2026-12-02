@@ -5,6 +5,7 @@
  */
 
 import {
+	PANES_KEYBOARD_FOCUS_RULE_ID,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
 	workerAuthorityWords,
@@ -227,6 +228,9 @@ export function permissionChoices(
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
 		return choiceList("runs it, and later test runners this session", "skips it; the next test runner asks again");
+	}
+	if (view.axis.kind === "net" && view.axis.ruleId === PANES_KEYBOARD_FOCUS_RULE_ID) {
+		return choiceList("moves your keyboard for this one call", "leaves your keyboard where it is");
 	}
 	if (view.artifact?.kind === "mcp-skill") {
 		return choiceList(

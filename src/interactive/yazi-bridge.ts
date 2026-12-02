@@ -61,7 +61,7 @@ export interface YaziBridge {
 	 * Open the files pane, or bring a parked one back, and move the keyboard into
 	 * it. `hidden` starts it parked instead and touches neither layout nor focus.
 	 */
-	open(options?: { once?: boolean; hidden?: boolean }): Promise<YaziBridgeOpenResult>;
+	open(options?: { once?: boolean; hidden?: boolean; share?: number }): Promise<YaziBridgeOpenResult>;
 	/** Park the files pane out of sight with Yazi still running in its directory. */
 	hide(): Promise<YaziBridgeHideResult>;
 	/** Close the files pane for real, parked or not, and hand focus back to the composer; false when nothing was open. */
@@ -497,12 +497,19 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		return true;
 	};
 
-	const openNow = async (options: { once?: boolean; hidden?: boolean } = {}): Promise<YaziBridgeOpenResult> => {
+	const openNow = async (
+		options: { once?: boolean; hidden?: boolean; share?: number } = {},
+	): Promise<YaziBridgeOpenResult> => {
 		if (disposed) return { status: "unavailable", reason: "the files pane bridge is closed" };
 		const settings = deps.getSettings?.() ?? { mode: "companion", profile: "managed", followCwd: true };
 		const existing = liveSession();
 		if (existing) {
 			if (options.hidden) {
+				if (existing.visibility() === "visible") {
+					const reason = await existing.hide();
+					if (reason !== null) return { status: "unavailable", reason };
+				}
+				if (options.share !== undefined) await deps.mux?.resizePane(existing.pane.paneId, options.share);
 				return { status: "opened", mode: existing.mode, paneId: existing.pane.paneId, existing: true };
 			}
 			const revealed = existing.visibility() === "hidden";
@@ -510,6 +517,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 				const reason = await existing.show();
 				if (reason !== null) return { status: "unavailable", reason };
 			}
+			if (options.share !== undefined) await deps.mux?.resizePane(existing.pane.paneId, options.share);
 			const cwd = deps.getCwd();
 			// Follow PanCode's directory only when it moved: a reveal keeps Yazi where
 			// the operator left it.
@@ -531,6 +539,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		}
 		const mode = options.once || settings.profile === "user" ? "chooser" : settings.mode;
 		if (!deps.mux?.available()) {
+			if (options.hidden) return { status: "unavailable", reason: "a background files pane needs a connected pane host" };
 			const result = await runYaziTerminalChooser({
 				cwd: deps.getCwd(),
 				profileMode: settings.profile,
@@ -548,7 +557,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 			return result;
 		}
 		if (!options.hidden) await deps.mux.unzoomSelf();
-		return await start(mode, settings.profile, settings.ratio, options.hidden === true);
+		return await start(mode, settings.profile, options.share ?? settings.ratio, options.hidden === true);
 	};
 
 	const hideNow = async (): Promise<YaziBridgeHideResult> => {

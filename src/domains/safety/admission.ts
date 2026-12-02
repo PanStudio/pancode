@@ -6,7 +6,7 @@ import { evaluateSkillToolSurface } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import { turnAllowsTool } from "../../core/turn-constraints.js";
-import { SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
+import { PANES_KEYBOARD_FOCUS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import type { AutonomyExposure, AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { autonomyAskRejection, DEFAULT_AUTONOMY_LEVEL, mapAutonomy } from "../../lib/autonomy/autonomy.js";
 import { isTaskGateCall } from "../../tools/verify/task-gates.js";
@@ -593,8 +593,9 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 	// Under true yolo the net already held only the floor, operator-authored
 	// rules and the run's ceilings, and the hard limits above held the rest, so
 	// no ordinary confirmation rail, Git allowance or autonomy mapping asks (#407).
-	// Operator-only settings confirmations still reach Step 3 and ask the operator.
-	if (operatorYolo !== undefined && !settingsConfirmation) {
+	// Operator-only settings and keyboard-focus confirmations still reach Step 3 and ask the operator.
+	const operatorOnlyConfirmation = settingsConfirmation || input.confirmationRuleId === PANES_KEYBOARD_FOCUS_RULE_ID;
+	if (operatorYolo !== undefined && !operatorOnlyConfirmation) {
 		return { kind: "allow", decision: primary, authorized: false };
 	}
 

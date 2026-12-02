@@ -11,6 +11,7 @@ import {
 	actionClassWords,
 	dispatchPlanHeadline,
 	MCP_SKILL_APPROVAL_RULE_ID,
+	PANES_KEYBOARD_FOCUS_RULE_ID,
 	reversibilityWords,
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
@@ -183,6 +184,9 @@ function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string
 		return "to run a command outside the sandbox";
 	if (ruleId === SHELL_EGRESS_RULE_ID) return "network access for this session";
 	if (ruleId === SESSION_CODE_CONSENT_RULE_ID) return "to run project test code this session";
+	if (ruleId === PANES_KEYBOARD_FOCUS_RULE_ID) {
+		return view.netReason?.startsWith("Panos wants ") ? view.netReason.slice(12) : "to move your keyboard";
+	}
 	if (view.artifact?.kind === "mcp-skill" || ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
 		return "to approve and load an MCP skill";
 	}
@@ -279,9 +283,13 @@ export function islandParts(
 	const body = islandCallRows(theme, view, inner, invocation);
 	// The agent's own account quoted directly in its voice; PanCode's net reason when the agent gave none.
 	const hasEscapeReason = view.escapeReason !== undefined && view.escapeReason.length > 0;
+	const focusInVerdict =
+		view.axis.kind === "net" &&
+		view.axis.ruleId === PANES_KEYBOARD_FOCUS_RULE_ID &&
+		view.netReason?.startsWith("Panos wants ") === true;
 	const reasonLine = hasEscapeReason
 		? theme.style("annotation", wordCut(view.escapeReason ?? "", inner, true), { italic: true })
-		: view.netReason !== undefined && view.netReason.length > 0
+		: !focusInVerdict && view.netReason !== undefined && view.netReason.length > 0
 			? theme.style("annotation", wordCut(view.netReason, inner))
 			: "";
 	const facts: Fact[] = [];

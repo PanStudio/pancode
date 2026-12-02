@@ -339,12 +339,7 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						// time this resolves. A pick emitted its composer notice; an empty
 						// chooser was cancellation and deliberately stays silent.
 						if (result.paneId !== null) {
-							ctx.notice(
-								"success",
-								result.existing
-									? `focused pane ${result.label} (${result.paneId})`
-									: `opened pane ${result.label} (${result.paneId})`,
-							);
+							ctx.notice("success", `${result.existing ? "focused" : "opened"} pane ${result.name ?? result.label}`);
 						}
 					} else if (result.status === "missing-binary") {
 						// This is a synchronous slash-surface line, not a transient pane-host
@@ -362,7 +357,7 @@ const PANES_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				runLocal(async () => {
 					const result = await panes.zoom(command.target);
 					if (result.status === "zoomed") {
-						ctx.notice("success", `toggled zoom on ${result.label} (${result.paneId})`);
+						ctx.notice("success", `toggled zoom on ${result.name ?? result.label}`);
 					} else if (result.status === "not-found") {
 						ctx.notice("warn", `no PanCode-owned pane matches ${result.target}`);
 					} else {

@@ -73,6 +73,11 @@ function fakeMux() {
 			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
+		isParked: () => false,
+		ownedTabs: () => [],
+		exitedPanes: () => [],
+		forgetExited: () => false,
+		liveSnapshot: async () => null,
 		async openUtilityPane(request: MuxOpenUtilityPaneRequest) {
 			requests.push(request);
 			next += 1;
@@ -126,12 +131,12 @@ describe("contracts/panes files surface", () => {
 		strictEqual(resolvePanesPresetId("yazi"), null);
 		strictEqual(resolvePanesPresetId("files"), "files");
 		strictEqual(resolvePanesPresetId("htop"), null);
-		// The model's enum carries the PanCode name, not the engine's.
+		// The model's enum carries the PanCode view names, not the engine's.
 		const schema = panesToolSurface.parameters as unknown as {
-			properties: { preset: { enum?: string[]; anyOf?: Array<{ const: string }> } };
+			properties: { view: { enum?: string[]; anyOf?: Array<{ const: string }> } };
 		};
-		const enumValues = schema.properties.preset.enum ?? schema.properties.preset.anyOf?.map((entry) => entry.const) ?? [];
-		deepStrictEqual(enumValues, ["files", "logs", "shell"]);
+		const enumValues = schema.properties.view.enum ?? schema.properties.view.anyOf?.map((entry) => entry.const) ?? [];
+		deepStrictEqual(enumValues, ["files", "workers", "board", "logs", "shell"]);
 	});
 
 	it("parses /panes open files --once and /files [open|close|pick]", () => {

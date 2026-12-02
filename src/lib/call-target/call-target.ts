@@ -283,6 +283,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	monitor: ["run_id", "mode"],
 	steer: ["run_id", "action"],
 	tasks: ["action", "id"],
+	panes: ["action", "target", "zoom"],
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
 	web_read: ["url", "timeout_ms", "max_bytes", "format"],
 	web_fetch: ["url", "method", "timeout_ms", "max_bytes", "format"],
