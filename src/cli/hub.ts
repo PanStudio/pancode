@@ -766,7 +766,8 @@ async function executeHubCommand(
 		(existsSync(pluginLocalPath(installTarget, process.cwd())) ||
 			path.isAbsolute(installTarget) ||
 			/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
-	if (["install", "update", "list"].includes(parsed.command) && !localInstall) {
+	const localOnlyList = parsed.command === "list" && (parsed.scope !== undefined || parsed.from !== undefined);
+	if (["install", "update", "list"].includes(parsed.command) && !localInstall && !localOnlyList) {
 		// A refusal leaves the kept index in place; the command continues from it.
 		const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
 			err instanceof Error ? err.message : String(err),
