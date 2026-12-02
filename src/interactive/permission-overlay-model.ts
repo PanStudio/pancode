@@ -38,7 +38,7 @@ import { type choiceRows, GLYPH } from "./theme/index.js";
 /** Milliseconds before an unanswered card denies itself (#421), `held` once present, null without a window. */
 export type PermissionCountdown = number | "held" | null;
 
-/** A worker ask whose window the dispatching process runs, so a key can hold it up to its ceiling. */
+/** A worker ask whose window dispatch runs, so a key can hold it; a bare number runs inside the worker where no key reaches. */
 export interface WorkerWindowCountdown {
 	remainingMs: number;
 	held: boolean;
@@ -107,7 +107,7 @@ export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken 
 	return "pendingAnswer";
 }
 
-/** Footer hint fitted to `innerWidth` (minus the 3 border cells); omits keys already shown on the island. */
+/** While the island's buttons are on screen they are the keys; with a view open or buttons scrolled away the rail carries them. */
 export function permissionOverlayHint(
 	innerWidth: number,
 	inspection: PermissionInspectionHint = "none",
@@ -142,6 +142,7 @@ export function permissionOverlayHint(
 	);
 }
 
+/** Mutating file tools; a card for one without a preview owes the operator a reason. */
 export function isFileMutationTool(tool: string): boolean {
 	return tool === "write" || tool === "edit";
 }
@@ -179,7 +180,7 @@ export function permissionChoices(
 	const runs =
 		view.sandboxed === true ? "runs this one call in the sandbox; outside writes still fail" : "runs this one call";
 	if (presentation.tier === "worker") {
-		// An approval is never remembered, only a denial (`deniedEscalations` in the worker runtime, F8).
+		// An approval is never remembered, only a denial (F8); stop reaches the worker only when the main turn waits on it.
 		const endsWithTurn = mainTurn !== false && view.origin.kind === "worker" && view.origin.endsWithTurn === true;
 		const stop =
 			mainTurn === false
