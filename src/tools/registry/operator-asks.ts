@@ -254,9 +254,9 @@ export function createShellEgress(
 	const requestApproval = async (
 		origin: EgressOrigin,
 		options: ToolInvokeOptions | undefined,
+		staticGranted: ReadonlySet<string>,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
-		staticGranted?: ReadonlySet<string>,
 	): Promise<true | "session" | "unasked" | EgressAskDenial> => {
 		const key = originKey(origin);
 		const state = session(options);
@@ -284,7 +284,7 @@ export function createShellEgress(
 			if (priorDenial !== undefined) return priorDenial;
 		}
 		const askKey = presetAskKey !== null && pending === undefined ? presetAskKey : keyAskKey;
-		const alreadyGranted = staticGranted === undefined ? state.granted : new Set([...state.granted, ...staticGranted]);
+		const alreadyGranted = new Set([...state.granted, ...staticGranted]);
 		const asked = withRegistryScope(options, () =>
 			park(origin, key, alreadyGranted, options, presetPacks, sourceCall),
 		).then(({ outcome, grantedKeys }) => {
@@ -324,7 +324,7 @@ export function createShellEgress(
 				...policy,
 				egress: {
 					grants,
-					ask: (origin) => requestApproval(origin, options, presetPacks, sourceCall, grants.origins),
+					ask: (origin) => requestApproval(origin, options, grants.origins, presetPacks, sourceCall),
 					denyHint:
 						"the operator can allow it when asked, or add it to safety.egress.main.presets or safety.egress.main.allow in Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml",
 					...(presetPacks !== undefined ? { presetPacks } : {}),
