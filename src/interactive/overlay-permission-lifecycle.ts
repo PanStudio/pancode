@@ -99,50 +99,34 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				deps.toolRegistry?.parkedCount(),
 				approvalRequestTask(meta, (turnId) => deps.getApprovalTask?.(turnId)),
 			);
-			// The dialog states the tool, target, action class, asking axis, and
-			// decision keys. Another modal is interrupted so this prompt can take
-			// focus. The notice remains for a second queued approval or a frame that
-			// could not mount, when it is the operator's only additional signal.
-			const announceParked = (): void => {
-				if (!markPermissionRequestSurfaced(announcedRequestIds, meta.requestId)) return;
-				deps.onOperatorParked?.();
-				const notice = approvalParkedNotice(call.tool, decision, autonomy);
-				deps.appendNotice(notice.level, notice.text, notice.source);
-			};
-			if (meta.toolCallId !== undefined) {
-				deps.applyApprovalState({
-					type: "tool_approval_state",
-					toolCallId: meta.toolCallId,
-					state: "awaiting-approval",
-					view,
-				});
-			}
 			// The window runs from the park whether or not a card can show yet: an
 			// operator who left a picker open is as absent as one who left the card.
 			mainCountdowns.arm(meta, call.tool, decision.classification.actionClass);
 			const advisory = meta.gateReason !== undefined ? gateAdvisory(meta.gateReason, meta.gateBuild) : undefined;
-			if (
-				!deps.openPermissionOverlay(
-					view,
-					mainMutationInspector(call, view),
-					() => operatorCallArgs(call.args),
-					advisory,
-					mainCountdowns.reader(meta.requestId),
-				)
-			) {
-				announceParked();
-				return;
-			}
-			if (markPermissionRequestSurfaced(announcedRequestIds, meta.requestId)) deps.onOperatorParked?.();
+			const opened = deps.openPermissionOverlay(
+				view,
+				mainMutationInspector(call, view),
+				() => operatorCallArgs(call.args),
+				advisory,
+				mainCountdowns.reader(meta.requestId),
+			);
 			if (meta.toolCallId !== undefined) {
 				deps.applyApprovalState({
 					type: "tool_approval_state",
 					toolCallId: meta.toolCallId,
 					state: "awaiting-approval",
 					view,
-					docked: true,
+					...(opened ? { docked: true } : {}),
 				});
 			}
+			if (markPermissionRequestSurfaced(announcedRequestIds, meta.requestId)) {
+				deps.onOperatorParked?.();
+				if (!opened && deps.getOverlayState() !== "permission-confirm") {
+					const notice = approvalParkedNotice(call.tool, decision, autonomy);
+					deps.appendNotice(notice.level, notice.text, notice.source);
+				}
+			}
+			if (!opened) return;
 			state.pendingPermission = { call, decision, meta, view };
 			state.pendingWorker = null;
 			state.confirmed = false;
