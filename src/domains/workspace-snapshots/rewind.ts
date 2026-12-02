@@ -31,6 +31,26 @@ function insideRoot(root: string, rel: string): string {
 }
 
 /**
+ * Return the subset of `relPaths` that currently exist in `repo.root` and are ignored by `.gitignore`.
+ * Shared by both `planRewind` and snapshot difference counting so the `/rewind` list matches its preview.
+ */
+export async function ignoredOccupiedPaths(
+	repo: Repository,
+	relPaths: Iterable<string>,
+	deadline: number,
+): Promise<Set<string>> {
+	const candidates = [...new Set(relPaths)].filter((rel) => occupied(repo.root, rel));
+	if (candidates.length === 0) return new Set();
+	const out = await runGit(["check-ignore", "-z", "--stdin"], {
+		cwd: repo.root,
+		deadline,
+		input: `${candidates.join("\0")}\0`,
+		allowExit: [1],
+	});
+	return new Set(splitNul(out.stdout));
+}
+
+/**
  * What a rewind to `target` changes in a work tree whose current content is
  * `current`. Both trees come from the same staging, so a path in neither is
  * something staging leaves out: an ignored file, an oversized untracked file
@@ -74,18 +94,7 @@ export async function planRewind(
 	// never reported, so only ignored untracked files are held back.
 	const candidates = [...remove, ...restore.filter((rel) => occupied(repo.root, rel))];
 	if (candidates.length > 0) {
-		const ignored = new Set(
-			splitNul(
-				(
-					await runGit(["check-ignore", "-z", "--stdin"], {
-						cwd: repo.root,
-						deadline,
-						input: `${candidates.join("\0")}\0`,
-						allowExit: [1],
-					})
-				).stdout,
-			),
-		);
+		const ignored = await ignoredOccupiedPaths(repo, candidates, deadline);
 		const keepIgnored = (rel: string): boolean => {
 			if (!ignored.has(rel) || !occupied(repo.root, rel)) return true;
 			kept.push({ path: rel, why: "ignored by .gitignore" });

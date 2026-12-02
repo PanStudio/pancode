@@ -18,7 +18,7 @@ import {
 	snapshotPins,
 	unpinnedRefs,
 } from "./pins.js";
-import { applyRewind, placePins, planRewind } from "./rewind.js";
+import { applyRewind, ignoredOccupiedPaths, placePins, planRewind } from "./rewind.js";
 import { compactPrivateObjects, objectsCall, type Repository, type StagingContext, stageWorkspace } from "./staging.js";
 
 /**
@@ -204,7 +204,7 @@ export type RewindOutcome =
 	| { kind: "failed"; reason: string; preRewind: WorkspaceSnapshotRecord };
 
 export type SnapshotDifferences =
-	| { kind: "counts"; counts: ReadonlyMap<number, number> }
+	| { kind: "counts"; counts: ReadonlyMap<number, number>; ignored?: ReadonlyMap<number, number> }
 	| { kind: "unavailable"; reason: string };
 
 export interface WorkspaceSnapshots {
@@ -613,13 +613,23 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 							input: records.map((record) => `${record.tree} ${current}\n`).join(""),
 						}),
 					);
+					const entries = parseRawDiff(out.stdout).filter(
+						(entry) => records[entry.pair] !== undefined && entry.fromMode !== GITLINK_MODE && entry.toMode !== GITLINK_MODE,
+					);
+					const ignoredPaths = await ignoredOccupiedPaths(
+						repo,
+						entries.map((entry) => entry.path),
+						deadline,
+					);
 					const counts = new Map<number, number>(records.map((record) => [record.n, 0]));
-					for (const entry of parseRawDiff(out.stdout)) {
+					const ignored = new Map<number, number>(records.map((record) => [record.n, 0]));
+					for (const entry of entries) {
 						const record = records[entry.pair];
-						if (record === undefined || entry.fromMode === GITLINK_MODE || entry.toMode === GITLINK_MODE) continue;
-						counts.set(record.n, (counts.get(record.n) ?? 0) + 1);
+						if (record === undefined) continue;
+						if (ignoredPaths.has(entry.path)) ignored.set(record.n, (ignored.get(record.n) ?? 0) + 1);
+						else counts.set(record.n, (counts.get(record.n) ?? 0) + 1);
 					}
-					return { kind: "counts" as const, counts };
+					return { kind: "counts" as const, counts, ignored };
 				});
 			} catch (error) {
 				return { kind: "unavailable", reason: errorText(error) };
