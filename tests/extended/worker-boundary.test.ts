@@ -22,7 +22,8 @@ import { parseCodeReport } from "../../src/domains/agents/result-contract-code-r
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/backoff.js";
-import { createSshWorkerTransport } from "../../src/domains/dispatch/transport.js";
+import { resolveRunOutcome, resolveRunTerminalReason } from "../../src/domains/dispatch/outcome.js";
+import { buildSshArgs, createSshWorkerTransport } from "../../src/domains/dispatch/transport.js";
 import {
 	approvedIdentityForSpec,
 	createBoundedEventQueue,
@@ -572,6 +573,115 @@ describe("worker channel facts", () => {
 		} finally {
 			worker?.abort();
 			await worker?.promise;
+			env.restore();
+		}
+	});
+
+	it("adds SSH keepalive and separates pre-start failures, link drops and bare exit 255", {
+		timeout: 15_000,
+		skip: process.platform === "win32",
+	}, async () => {
+		const args = buildSshArgs({ id: "ws", host: "ws.invalid" }, "pancode worker");
+		ok(args.includes("ServerAliveInterval=15"), JSON.stringify(args));
+		ok(args.includes("ServerAliveCountMax=3"), JSON.stringify(args));
+
+		// Bare exit 255 on a local or ACP run without ssh_link must not seal as SSH link loss.
+		const bare255 = resolveRunOutcome({
+			exitCode: 255,
+			abortedByOperator: false,
+			stallKilled: false,
+			timedOut: false,
+			permissionFailure: false,
+			policyDenied: null,
+			stopReason: null,
+		});
+		strictEqual(bare255.detail, "exit code 255");
+
+		const env = await isolatePancodeEnv("pancode-ssh-link-loss-");
+		try {
+			const makeShim = (name: string, body: string) => {
+				const script = join(env.dir, `${name}.mjs`);
+				const bin = join(env.dir, name);
+				writeFileSync(script, body);
+				writeFileSync(bin, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`);
+				chmodSync(bin, 0o755);
+				return bin;
+			};
+			const sshSpec = {
+				...bulkFixtureSpec,
+				connection: { ...bulkFixtureSpec.connection, lifecycle: "user-managed" as const },
+			};
+			const approved = JSON.stringify(approvedIdentityForSpec(sshSpec));
+			const announcePreamble = `
+				import { createInterface } from "node:readline";
+				import { writeFileSync } from "node:fs";
+				const approved = ${approved};
+			`;
+
+			// 1. Pre-start SSH failure seals ssh_connect, not link loss.
+			const sshPre = makeShim("ssh-pre", `process.stderr.write("Permission denied (publickey).\\n"); process.exit(255);`);
+			const pre = await createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: sshPre }).spawn(
+				bulkFixtureSpec,
+			).promise;
+			strictEqual(pre.channelFailure, "ssh_connect");
+			match(pre.stderrTail ?? "", /failed before worker started/);
+			const preEv = {
+				exitCode: pre.exitCode,
+				abortedByOperator: false,
+				stallKilled: false,
+				timedOut: false,
+				permissionFailure: false,
+				policyDenied: null,
+				stopReason: null,
+				channelFailure: pre.channelFailure ?? null,
+			};
+			strictEqual(resolveRunOutcome(preEv).detail, "SSH connection to remote node failed before worker started");
+			strictEqual(resolveRunTerminalReason(preEv, null).terminalReason, "channel_failure");
+
+			// 2. Post-announce link drop (OpenSSH stderr) sets ssh_link and attempts killRemote().
+			const killMarker = join(env.dir, "kill-marker");
+			const sshDrop = makeShim(
+				"ssh-drop",
+				`${announcePreamble}
+				const cmd = process.argv.at(-1) ?? "";
+				if (cmd.includes("kill -0")) { writeFileSync(${JSON.stringify(killMarker)}, cmd); process.exit(0); }
+				createInterface({ input: process.stdin }).once("line", () => {
+					const unknown = { known: false };
+					const att = { ...approved, protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: 515151, processGroupId: 515151, host: "ws",
+						resources: { labels: [], cpuCount: unknown, totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };
+					process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)} + JSON.stringify({ kind: "announce", attestation: att }) + "\\n");
+					setTimeout(() => { process.stderr.write("client_loop: send disconnect: Broken pipe\\n"); process.exit(255); }, 80);
+				});`,
+			);
+			const drop = await createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: sshDrop }).spawn(
+				bulkFixtureSpec,
+			).promise;
+			strictEqual(drop.channelFailure, "ssh_link");
+			match(
+				drop.stderrTail ?? "",
+				/SSH link to node 'ws' \(ws\.invalid\) lost \(ssh exit 255\); remote worker group terminated/,
+			);
+			ok(existsSync(killMarker), "killRemote must be attempted on post-announce link loss");
+			match(readFileSync(killMarker, "utf8"), /kill -TERM -515151/);
+
+			// 3. Post-announce exit 255 without OpenSSH link-loss stderr (e.g. remote OOM/SIGSEGV) is not mislabeled ssh_link.
+			const sshOom = makeShim(
+				"ssh-oom",
+				`${announcePreamble}
+				createInterface({ input: process.stdin }).once("line", () => {
+					const unknown = { known: false };
+					const att = { ...approved, protocolVersion: ${WORKER_PROTOCOL_VERSION}, pid: 616161, processGroupId: 616161, host: "ws",
+						resources: { labels: [], cpuCount: unknown, totalMemoryBytes: unknown, freeMemoryBytes: unknown, gpuCount: unknown, vramBytes: unknown, residentModels: unknown } };
+					process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)} + JSON.stringify({ kind: "announce", attestation: att }) + "\\n");
+					setTimeout(() => process.exit(255), 80);
+				});`,
+			);
+			const oom = await createSshWorkerTransport({ id: "ws", host: "ws.invalid" }, { sshBinary: sshOom }).spawn(
+				bulkFixtureSpec,
+			).promise;
+			strictEqual(oom.channelFailure, undefined);
+			doesNotMatch(oom.stderrTail ?? "", /SSH link to node/);
+		} finally {
 			env.restore();
 		}
 	});

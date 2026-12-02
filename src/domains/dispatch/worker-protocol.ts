@@ -146,6 +146,7 @@ export type WorkerChannelOperation =
 	| "ledger_delta"
 	| "admit"
 	| "hook_result"
+	| "ssh_connect"
 	| "ssh_link";
 
 export class WorkerChannelFailure extends Error {

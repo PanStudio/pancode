@@ -96,6 +96,10 @@ const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
 const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 
+/** OpenSSH stderr messages that establish a transport/link drop rather than a remote command signal exit. */
+const SSH_LINK_LOSS_STDERR =
+	/timeout,\s*server\b.*not responding|closed by remote host|broken pipe|connection reset by peer|connection timed out|connection closed by|network is unreachable|no route to host|packet_write_wait/iu;
+
 /**
  * The env whitelist exported to the remote worker. Nothing from the
  * orchestrator's process.env crosses the wire; the WorkerSpec already carries
@@ -178,6 +182,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			let remoteCleanup: Promise<string | null> | null = null;
 			let cancellationRequested = false;
 			let abortedByHost = false;
+			let channelFailureTriggeredCleanup = false;
 			let settled = false;
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
@@ -234,7 +239,10 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						onForcedKill?.();
 					},
 					onChannelFailure: (fact) => {
-						if (!fact.afterExit) killRemote();
+						if (!fact.afterExit) {
+							channelFailureTriggeredCleanup = true;
+							killRemote();
+						}
 						onChannelFailure?.(fact);
 					},
 				},
@@ -248,25 +256,39 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 					worker.abort();
 				},
 				promise: worker.promise.then(async (result) => {
+					// Host signals also guard against internal scope.abort() (e.g. bulk-lane overflow) that bypasses transport.abort().
+					const unrequested = !abortedByHost && !channelFailureTriggeredCleanup && (result.hostSignals?.length ?? 0) === 0;
+					const preStartFailure = unrequested && remote.pid === null && (result.exitCode === 255 || result.signal !== null);
+					const linkLost =
+						unrequested &&
+						remote.pid !== null &&
+						(result.signal !== null || (result.exitCode === 255 && SSH_LINK_LOSS_STDERR.test(result.stderrTail ?? "")));
+					// Attempt remote group cleanup before settling so a silent drop does not leave a duplicate worker running on retry.
+					if (linkLost) killRemote();
 					settled = true;
 					const failure = await remoteCleanup;
-					const linkLost = !abortedByHost && (result.exitCode === 255 || result.signal !== null);
-					if (!failure && !linkLost) return result;
+					if (!failure && !preStartFailure && !linkLost) return result;
 					const notes: string[] = [];
-					if (linkLost) {
-						const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
+					const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
+					if (preStartFailure) {
+						notes.push(`[worker] SSH connection to node '${node.id}' (${node.host}) failed before worker started (${cause})`);
+					} else if (linkLost) {
 						notes.push(
-							remote.pid !== null
-								? `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); remote worker ended on channel EOF`
-								: `[worker] SSH link to node '${node.id}' (${node.host}) failed before worker started (${cause})`,
+							failure === null
+								? `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); remote worker group terminated`
+								: `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); ${failure} (remote worker may still be running)`,
 						);
 					}
-					if (failure) notes.push(`[worker] ${failure}`);
+					if (failure && !linkLost) notes.push(`[worker] ${failure}`);
 					const stderrTail = [result.stderrTail, ...notes].filter(Boolean).join("\n");
 					return {
 						...result,
 						exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-						...(linkLost ? { channelFailure: result.channelFailure ?? ("ssh_link" as const) } : {}),
+						...(preStartFailure
+							? { channelFailure: result.channelFailure ?? ("ssh_connect" as const) }
+							: linkLost
+								? { channelFailure: result.channelFailure ?? ("ssh_link" as const) }
+								: {}),
 						stderrTail,
 					};
 				}),

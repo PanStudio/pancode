@@ -82,7 +82,10 @@ export function resolveRunOutcome(evidence: RunTerminationEvidence): ResolvedOut
 	if (evidence.exitCode === 0) {
 		return { outcome: "succeeded", detail: null };
 	}
-	if (evidence.channelFailure === "ssh_link" || evidence.exitCode === 255) {
+	if (evidence.channelFailure === "ssh_connect") {
+		return { outcome: "failed", detail: "SSH connection to remote node failed before worker started" };
+	}
+	if (evidence.channelFailure === "ssh_link") {
 		const detail =
 			evidence.exitCode === 255 ? "SSH link to remote node lost (ssh exit 255)" : "SSH link to remote node lost";
 		return { outcome: "failed", detail };
