@@ -201,6 +201,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "decisions";
 		deps.transitions.handle = openDecisionsOverlayFactory(deps.tui, () => deps.getDecisionBoard?.() ?? [], {
+			...(deps.decisionHistory === undefined ? {} : { history: deps.decisionHistory }),
 			onSupersede: (selection) => {
 				if (!deps.supersedeDecision) throw new Error("decision board is unavailable in this session");
 				deps.supersedeDecision(selection.interviewId, selection.key);

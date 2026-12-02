@@ -521,6 +521,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.userTasks ? { userTasks: deps.app.userTasks } : {}),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.sessionFlowRestricted ? { sessionFlowRestricted: deps.app.sessionFlowRestricted } : {}),
+		...(footer.decisionHistory === undefined ? {} : { decisionHistory: footer.decisionHistory }),
 		...(deps.app.supersedeDecision ? { supersedeDecision: deps.app.supersedeDecision } : {}),
 		submitChat: (text) => deps.getSlashContext().submitChat(text),
 		...(deps.app.getTaskMemoryStatus ? { getTaskMemoryStatus: deps.app.getTaskMemoryStatus } : {}),

@@ -6,6 +6,8 @@ import type { PermissionResolvedPayload } from "../core/telemetry/live-events.js
 import type { ActionClass } from "../domains/safety/action-classifier.js";
 import { UNATTENDED_DECIDED_BY } from "../domains/safety/unattended.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
+import type { PermissionHistoryGrant } from "./permission-history.js";
+import { rememberAllowedPermission } from "./permission-history.js";
 
 interface PermissionResolution {
 	action: "grant" | "deny" | "stop" | "expire";
@@ -14,6 +16,7 @@ interface PermissionResolution {
 	grantRequestedBy?: string;
 	/** The operator chose the parked escape's session option (M-7): the grant also grants its scope. */
 	sessionScope?: true;
+	history?: PermissionHistoryGrant;
 	/** TUI approval-state projection must run after the audit event and before release. */
 	beforeRelease?: () => void;
 }
@@ -23,8 +26,13 @@ export function resolvePermission(
 		bus?: Pick<TelemetryHub, "emit">;
 		registry?: Pick<ToolRegistry, "resumeParkedCalls" | "cancelParkedCall" | "cancelParkedCalls">;
 	},
-	resolution: PermissionResolution,
+	resolution: PermissionResolution | { action: "worker-grant"; release(): void; history: PermissionHistoryGrant },
 ): Promise<void> | void {
+	if (resolution.action === "worker-grant") {
+		resolution.release();
+		rememberAllowedPermission(resolution.history, Date.now());
+		return;
+	}
 	emitApproval(ports.bus, "approval.resolved", resolution.payload);
 	resolution.beforeRelease?.();
 	const reason = resolution.reason ?? resolution.payload.reason ?? "permission denied";
@@ -32,6 +40,8 @@ export function resolvePermission(
 		case "grant":
 			if (resolution.payload.actionClass === undefined || resolution.grantRequestedBy === undefined)
 				throw new Error("permission grant requires action class and issuer");
+			if (resolution.payload.status === "granted" && resolution.history !== undefined)
+				rememberAllowedPermission(resolution.history, resolution.payload.at ?? Date.now());
 			return ports.registry?.resumeParkedCalls({
 				actionClass: resolution.payload.actionClass as ActionClass,
 				...(resolution.payload.requestId !== undefined ? { requestId: resolution.payload.requestId } : {}),

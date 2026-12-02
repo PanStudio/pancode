@@ -749,8 +749,9 @@ export class PancodeEditor extends Editor {
 		// The frame pads every body to its budget; a card owes no blank rows below its edge.
 		let bodyEnd = rendered.length;
 		while (bodyEnd > 1 && stripTerminalSequences(rendered[bodyEnd - 1] ?? "").trim() === "") bodyEnd -= 1;
-		const queue = entry.frame.dockTitle({ room: Math.max(1, Math.floor(room / 3)), actor: "" });
-		const left = queue.length > 0 ? theme.fg("annotation", queue) : "";
+		// The decision dock's chips come painted in their risk hues and take what the card's keys leave of the rail.
+		const cardKeys = visibleWidth(entry.frame.dockHint(room + 4) ?? "");
+		const left = entry.frame.dockTitle({ room: Math.max(1, room - (cardKeys > 0 ? cardKeys + 3 : 0)), actor: "" });
 		const keysRoom = Math.max(1, room - (left ? visibleWidth(left) + 3 : 0) - (down ? visibleWidth(down) + 3 : 0));
 		const hint = draft.focused
 			? fitHintEntries(
