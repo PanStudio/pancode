@@ -295,6 +295,30 @@ function recordedLimitationReason(result: unknown): unknown {
 	return details?.limitation?.reason;
 }
 
+/**
+ * Extension tool errors outside an interview (e.g. a gate or write guard rejecting a call) and refused `finish` calls
+ * (`no_reply`, `tools_open`, sibling/missing-output gates) settle with `outcome: "error"` or an engine block rather
+ * than a registry `"blocked"` verdict; count them as refused in `toolStats` so `tools.refused` agrees with the run
+ * digest's refusal count without marking them as unresolved policy blocks.
+ */
+function isRefusedErrorResult(tool: string, event: ChatLoopEvent): boolean {
+	const result = (event as { result?: unknown }).result as { details?: unknown } | null | undefined;
+	const details =
+		result !== null &&
+		result !== undefined &&
+		typeof result.details === "object" &&
+		result.details !== null &&
+		!Array.isArray(result.details)
+			? (result.details as Record<string, unknown>)
+			: null;
+	if (tool === ToolNames.Finish || details?.capability === ToolNames.Finish) return true;
+	const capability = typeof details?.capability === "string" ? details.capability : undefined;
+	const isExtension = tool.startsWith("extension_") || capability?.startsWith("extension_") === true;
+	if (!isExtension) return false;
+	const interview = details?.interview;
+	return !(typeof interview === "object" && interview !== null && !Array.isArray(interview));
+}
+
 export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopEvent): void {
 	if (event.type === "tool_execution_start") {
 		const call = effectiveToolCall(event.toolName, event.args);
@@ -341,7 +365,9 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
 		// A notice the spent observation pool returned in place of the call is withheld, not ok (C-17).
 		const withheld = resultNotExecuted(event.result) === "observation_budget";
-		if (outcome === "blocked") stat.blocked += 1;
+		const refusedError =
+			(outcome === "error" || (outcome === undefined && event.isError)) && isRefusedErrorResult(tool, event);
+		if (outcome === "blocked" || refusedError) stat.blocked += 1;
 		else if (outcome === "error") stat.errors += 1;
 		else if ((outcome === "ok" || (outcome === undefined && !event.isError)) && withheld)
 			stat.withheld = (stat.withheld ?? 0) + 1;

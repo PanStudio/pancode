@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionRunDigest } from "@pancode/sdk/extension";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
+import { ToolNames } from "../../core/tool-names.js";
 import { resetXdgCache } from "../../core/xdg.js";
 import { isSessionJsonlHeader, readSessionFileEntries } from "../../engine/session.js";
 import { loadSessionTelemetrySource } from "../telemetry/index.js";
@@ -33,6 +34,12 @@ function isExtensionResult(payload: Record<string, unknown> | null, details: Rec
 	return typeof capability === "string" && capability.startsWith(EXTENSION_TOOL_PREFIX);
 }
 
+/** A result from the `finish` tool, direct or through the gateway. */
+function isFinishResult(payload: Record<string, unknown> | null, details: Record<string, unknown> | null): boolean {
+	if (payload?.toolName === ToolNames.Finish) return true;
+	return details?.capability === ToolNames.Finish;
+}
+
 /** Pure fold over what a run persisted; `loadRunDigest` reads those inputs from the run's own state root. */
 export function foldRunDigest(
 	sessionId: string | null,
@@ -42,11 +49,20 @@ export function foldRunDigest(
 ): ExtensionRunDigest {
 	const gates: ExtensionRunDigest["gates"] = { reached: [], interviews: 0, answered: 0, unscripted: 0, unanswered: 0 };
 	const refusals: ExtensionRunDigest["refusals"] = { hookBlocks: 0, toolRefusals: 0 };
+	let blockedResults = 0;
 	for (const entry of entries) {
 		if (entry.kind !== "message" || entry.role !== "tool_result") continue;
 		const payload = record(entry.payload);
 		const result = record(payload?.result);
 		const details = record(result?.details);
+		if (payload?.outcome === "blocked") {
+			blockedResults += 1;
+			continue;
+		}
+		if (isFinishResult(payload, details)) {
+			if (payload?.isError === true) refusals.toolRefusals += 1;
+			continue;
+		}
 		if (!isExtensionResult(payload, details)) continue;
 		const interview = record(details?.interview);
 		if (interview === null) {
@@ -72,6 +88,10 @@ export function foldRunDigest(
 			if (row.data.ruleId === LOOP_GUARD_RULE_ID && row.data.effects.includes("block_tool")) loopGuardBlocks += 1;
 		}
 	}
+	// Non-hook, non-loop-guard tool blocks (e.g. safety policy or run caps) join toolRefusals so
+	// hookBlocks + toolRefusals + loopGuardBlocks matches the run summary's `tools.refused`.
+	const otherBlocks = blockedResults - refusals.hookBlocks - loopGuardBlocks;
+	if (otherBlocks > 0) refusals.toolRefusals += otherBlocks;
 	return {
 		sessionId,
 		gates,
