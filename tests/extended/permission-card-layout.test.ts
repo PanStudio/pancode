@@ -320,7 +320,7 @@ test("worker terms say an approval covers one call and a denial holds within the
 
 test("the footer fills in keys not shown on the island", () => {
 	const wide = permissionOverlayHint(100, "closed", "closed");
-	match(wide, /\[Alt\+T\] terms/u);
+	doesNotMatch(wide, /\[Alt\+T\] terms/u);
 	doesNotMatch(wide, /\[Enter\] allow/u);
 	doesNotMatch(wide, /allow once/u);
 	doesNotMatch(wide, /\[Alt\+X\] deny and end turn/u);
@@ -328,12 +328,16 @@ test("the footer fills in keys not shown on the island", () => {
 	match(open, /\[Esc\] hide terms/u);
 	doesNotMatch(open, /\[Alt\+T\]/u);
 	// Browsing keys stay reachable while the answers live on the island.
-	strictEqual(permissionOverlayHint(80, "closed", "closed"), "[Alt+T] terms · [Alt+V] inspect details");
-	strictEqual(permissionOverlayHint(60, "closed", "closed"), "[Alt+T] terms · [Alt+V] inspect details");
+	strictEqual(permissionOverlayHint(80, "closed", "closed"), "[Alt+V] inspect details");
+	strictEqual(permissionOverlayHint(60, "closed", "closed"), "[Alt+V] inspect details");
 	const narrow = permissionOverlayHint(36, "closed", "closed");
-	match(narrow, /terms/u);
+	doesNotMatch(narrow, /terms/u);
 	doesNotMatch(narrow, /allow/u);
-	strictEqual(narrow, "[Alt+T] terms · [Alt+V] inspect");
+	strictEqual(narrow, "[Alt+V] inspect details");
+	for (const width of [80, 60, 36]) {
+		const edge = plain(createPermissionOverlayBody(WRITE_VIEW).render(width)).at(-1) ?? "";
+		match(edge, /Alt\+T terms/u, `${width} columns`);
+	}
 	// With the terms open nothing else names stop, so the rail keeps it.
 	match(permissionOverlayHint(36, "closed", "open"), /end turn/u);
 	// The composer rail asks without a terms state and stays as it was.
@@ -595,15 +599,24 @@ test("a card nobody answers denies its call after the window, and the turn conti
 		const verdict = f.registry.invoke(OUTSIDE_WRITE, { turnId: "turn-1" });
 		await tick();
 		strictEqual(f.countdowns[0]?.(), 5_000);
-		const card = plain(
-			createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, f.countdowns[0]).render(76),
-		);
+		const body = createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, f.countdowns[0]);
+		const card = plain(body.render(76));
 		match(card.at(-1) ?? "", /0:05/u);
 		// The timer edge gives the exact remaining time in the final 30 seconds; before then it shows the bar alone.
 		const edge = (ms: number) =>
 			plain(createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, () => ms).render(76)).at(-1) ?? "";
 		match(edge(30_000), /0:30/u);
 		doesNotMatch(edge(31_000), /\d:\d\d/u);
+		body.toggleTerms();
+		const terms = content(body.render(76)).join(" ");
+		for (const [ms, shown] of [
+			[61_000, "1:01"],
+			[59_000, "0:59"],
+		] as const) {
+			const timed = createPermissionOverlayBody(WRITE_VIEW, undefined, undefined, undefined, () => ms);
+			timed.toggleTerms();
+			match(content(timed.render(76)).join(" "), new RegExp(`No answer in ${shown} denies this call`, "u"));
+		}
 		f.clock.advance(5_000);
 		const settled = await verdict;
 		strictEqual(settled.kind, "blocked");
@@ -619,10 +632,7 @@ test("a card nobody answers denies its call after the window, and the turn conti
 		const repeat = await f.registry.invoke(OUTSIDE_WRITE, { turnId: "turn-1" });
 		strictEqual(repeat.kind, "blocked");
 		strictEqual(f.countdowns.length, 1, "the repeat never parked");
-		match(
-			card.join(" "),
-			/No answer in 0:05 denies this call and PanCode continues without it\.\s+Any\s+key\s+holds the card\./u,
-		);
+		match(terms, /No answer in 0:05 denies this call and PanCode continues without it\.\s+Any\s+key\s+holds the card\./u);
 	} finally {
 		f.cleanup();
 	}
