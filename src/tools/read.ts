@@ -1086,7 +1086,27 @@ export const readTool: ToolSpec = {
 			const after = await handle.stat();
 			const change: ReadFileIdentity | null =
 				after.size !== file.bytes || after.mtimeMs !== file.mtimeMs ? { bytes: after.size, mtimeMs: after.mtimeMs } : null;
-			const output = change === null ? view.output : `${view.output}\n\n${changedFileNotice(view, pathArg, file, change)}`;
+			const remainingPoolBytes =
+				reservation.key === null
+					? null
+					: Math.max(0, reservation.limitBytes - reservation.usedBeforeBytes - reservation.reservedBeforeBytes);
+			const estimatedTokens = Math.ceil(file.bytes / 4);
+			const contextWindow = options?.contextWindow;
+			const headroomNotice =
+				view.truncated &&
+				request.limit === null &&
+				request.tail === null &&
+				docsIndex === null &&
+				((remainingPoolBytes !== null && file.bytes > Math.floor(remainingPoolBytes * 0.75)) ||
+					(contextWindow !== undefined && contextWindow > 0 && estimatedTokens > Math.floor(contextWindow * 0.5)))
+					? `[read: ${pathArg} is ${formatSize(file.bytes)} (~${estimatedTokens} tokens), exceeding remaining read headroom${remainingPoolBytes !== null ? ` (${formatSize(remainingPoolBytes)} left in turn pool)` : ""}${contextWindow !== undefined && contextWindow > 0 ? ` in a ${contextWindow}-token window` : ""}; reading it end-to-end will exhaust the turn budget — consider asking the operator for /compact, delegating to a long-context worker, or asking how to narrow.]`
+					: null;
+			const parts = [
+				view.output,
+				...(change !== null ? [changedFileNotice(view, pathArg, file, change)] : []),
+				...(headroomNotice !== null ? [headroomNotice] : []),
+			];
+			const output = parts.join("\n\n");
 			return finalizeObservation({
 				tool: ToolNames.Read,
 				unit: "lines",
