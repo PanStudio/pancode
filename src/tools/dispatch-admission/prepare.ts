@@ -605,14 +605,8 @@ export function prepareStrippedArguments(
 				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
 		}
 		// The preview cannot see the call's timeout_ms, the only timer that stops a whole run (M6).
-		const callTimeoutMs = timeoutMsArg(args);
-		const envelopeDeadlineMs = envelopeResult.envelope?.deadlineMs;
-		const effectiveTimeoutMs =
-			callTimeoutMs === undefined
-				? envelopeDeadlineMs
-				: envelopeDeadlineMs === undefined
-					? callTimeoutMs
-					: Math.min(callTimeoutMs, envelopeDeadlineMs);
+		const timeoutsMs = [timeoutMsArg(args), envelopeResult.envelope?.deadlineMs].filter((ms) => ms !== undefined);
+		const effectiveTimeoutMs = timeoutsMs.length > 0 ? Math.min(...timeoutsMs) : undefined;
 		if (effectiveTimeoutMs !== undefined)
 			for (const task of tasks)
 				if (task.limits !== undefined) task.limits = planCardLimitsUnderTimeout(task.limits, effectiveTimeoutMs);
