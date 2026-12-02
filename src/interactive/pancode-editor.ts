@@ -710,6 +710,12 @@ export class PancodeEditor extends Editor {
 		return { lines: shownLines, bodyEnd: shownLines.length - 1 };
 	}
 
+	/** Who a steer typed under the card goes to: the asking worker, else the main actor. */
+	private approvalSteerLabel(): string {
+		const target = this.chrome.getApprovalSteerTarget?.();
+		return target?.kind === "worker" ? target.agentId : (this.chrome.getApprovalActor?.() ?? "") || "Panos";
+	}
+
 	/**
 	 * A permission card as an island in the dock, decisions first (7.4). The island draws its own frame, so no rule sits
 	 * above it; the bottom rail holds still and carries what the island cannot see (its place in the queue) and any key
@@ -728,9 +734,7 @@ export class PancodeEditor extends Editor {
 		const pad = " ".repeat(gutter);
 		// The timer on the island's edge is the one thing that moves while the card waits.
 		const rail: EditorRailState = { ...this.railState("CONFIRM"), tone: "composerRail" };
-		const actor = this.chrome.getApprovalActor?.() ?? "";
-		const steerTarget = this.chrome.getApprovalSteerTarget?.();
-		const targetName = steerTarget?.kind === "worker" ? steerTarget.agentId : actor.length > 0 ? actor : "Panos";
+		const targetName = this.approvalSteerLabel();
 		// The draft's rows and its divider come out of the island's budget, so the whole surface keeps its height; the
 		// row a top rule took is the island's.
 		const draftRows = draft.rows.length > 0 ? draft.rows.length + 1 : 0;
@@ -1101,11 +1105,8 @@ export class PancodeEditor extends Editor {
 			(mode === "CONFIRM" || docked?.approval === true) && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && lines[1]) {
 			const addressed = mode === "CONFIRM" ? null : this.steerTarget(text);
-			const steerTarget = steerFocused ? this.chrome.getApprovalSteerTarget?.() : null;
-			const steerLabel =
-				steerTarget?.kind === "worker" ? steerTarget.agentId : (this.chrome.getApprovalActor?.() ?? "") || "Panos";
 			const prompt = steerFocused
-				? `Steer ${steerLabel}${GLYPH.ellipsis}`
+				? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
 				: addressed
 					? !addressed.live
 						? `${addressed.agentId} ended. Esc returns this composer to PanCode.`
