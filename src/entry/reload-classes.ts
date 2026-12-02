@@ -247,7 +247,11 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 						if (result.status !== "rejected" && result.failures.length === 0 && issues.length === 0)
 							lines.push("  failed: none");
 						lines.push(`  next session: ${result.nextSession.join("; ") || "none"}`);
-						lines.push("  restart required: none for operator runtimes and hooks");
+						lines.push(
+							result.nextSession.length > 0
+								? "  restart required: none for operator runtimes and hooks; use /new or /restart for updated tool schemas"
+								: "  restart required: none for operator runtimes and hooks",
+						);
 					} catch (error) {
 						failure("Extensions", error);
 					}

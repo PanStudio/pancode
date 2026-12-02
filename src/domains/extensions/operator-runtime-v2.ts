@@ -1003,8 +1003,8 @@ export class OperatorExtensionRuntimeV2 {
 				tracksToolDrift && (entry.capabilities?.tools.length || initial) && initial !== identity(entry)
 					? [
 							this.options.frozenTools
-								? "installed package differs from the frozen tool registry (or was not admitted there); a new session is required for tool admission"
-								: "package differs from the runtime-startup observation; actual frozen tool binding is unknown here, inspect the registry or start a new session",
+								? "installed package differs from the frozen tool registry (or was not admitted there); tools keep their old schema until /new or /restart"
+								: "package differs from the runtime-startup observation; actual frozen tool binding is unknown here, inspect the registry or start a new session with /new or /restart",
 						]
 					: [];
 			return {
