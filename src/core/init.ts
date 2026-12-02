@@ -9,6 +9,7 @@
 import { chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startedUnderPancodeAgent } from "./agent-environment.js";
+import { isDirectoryReadOnly, redirectNestedAgentScratchDirs } from "./agent-scratch-dirs.js";
 import { isDevVersion } from "./build-info.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "./defaults.js";
 import { makeDirectorySync } from "./make-directory.js";
@@ -18,7 +19,6 @@ import { safeResourceWrite } from "./safe-resource-write.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import {
 	assertPancodeDirLayout,
-	isDirectoryReadOnly,
 	pancodeCacheDir,
 	pancodeConfigDir,
 	pancodeDataDir,
@@ -96,6 +96,7 @@ function tightenPrivateStateDirs(stateDir: string, dataDir: string): void {
 }
 
 export function initializePancodeHome(): InitReport {
+	redirectNestedAgentScratchDirs();
 	enforceHomePrefixGuard();
 
 	// Probed from the resolved paths, before the accessors below create them:

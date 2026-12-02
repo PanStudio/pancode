@@ -49,6 +49,7 @@ function installHumanStdoutHandler(command: string, subArgs: ReadonlyArray<strin
 }
 
 import { dropInheritedTerminalHandles, markPancodeAgentProcess } from "../core/agent-environment.js";
+import { redirectNestedAgentScratchDirs } from "../core/agent-scratch-dirs.js";
 import { pancodeProcessTitle } from "../core/build-info.js";
 
 // Pi and other agent-aware developer tools use this generic marker to
@@ -56,6 +57,8 @@ import { pancodeProcessTitle } from "../core/build-info.js";
 // Set it unconditionally so every child inherits the actual spawning agent.
 // The inherited value is kept for lifecycle receipts before it is overwritten.
 markPancodeAgentProcess();
+// Redirect only state and cache when a nested agent run sees a read-only state root.
+redirectNestedAgentScratchDirs();
 // Before anything spawns: no child may sign a terminal resume record for this tab.
 dropInheritedTerminalHandles();
 
