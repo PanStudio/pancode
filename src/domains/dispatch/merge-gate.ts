@@ -187,6 +187,10 @@ function declaresTest(path: string, line: string): boolean {
 	return isTestFilePath(path) && TEST_DECLARATION.test(line);
 }
 
+function isDisabledTestDeclaration(line: string): boolean {
+	return /^(?:x(?:test|it|specify)\b|(?:test|it|specify)(?:\.\w+)*\.(?:skip|todo)\b)/u.test(line);
+}
+
 function declarationKey(line: string, preserveDisabledModifier = false): string {
 	const named = /^(x?(?:test|it|specify))((?:\.\w+)*)\s*\(\s*(["'`])((?:\\.|(?!\3).)*)\3/u.exec(line);
 	if (named !== null) {
@@ -235,8 +239,9 @@ export function removedTestCases(diff: string): string[] {
 		if (!line.startsWith("-") && !line.startsWith("+")) continue;
 		const text = line.slice(1).trim();
 		if (!declaresTest(path, text) || /^(?:describe|context)\b/u.test(text)) continue;
-		if (line.startsWith("-")) removed.push({ path, line: text, deleted: deletedFile });
-		else added.push(declarationKey(text, true));
+		if (line.startsWith("-")) {
+			if (!isDisabledTestDeclaration(text)) removed.push({ path, line: text, deleted: deletedFile });
+		} else added.push(declarationKey(text, true));
 	}
 	const entries = new Set<string>();
 	for (const item of removed) {
