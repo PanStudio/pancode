@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.9.6 - 2026-12-01
+
+### Antigravity in the fleet
+
+- Antigravity (`agy`) is a first-class fleet connection, in the same fleet pickers as Copilot, Claude and Codex.
+- Its models come live from the signed-in `agy`, read from the `model` option of its `session/new` and cached per connection.
+- Workers run on it through `agy acp`, so `agy` keeps its own loop and tools under PanCode's mediator. PanCode never reads its credentials or streams a model round through it.
+- Only workspace-edit workers run on it: tester, coder, documenter, wiki-writer and git-master. Verification, artifact-write and orchestration recipes are refused before `agy` starts.
+- A role that `fleet.agentProfiles` binds to an Antigravity connection runs there with the profile's model. A role bound in two places is refused, naming both bindings.
+- The connection is never the fleet default and never runs on a fleet node. Chat, memory and cycle-set pickers do not offer it, and you add `agy` with Add a connection.
+- Panos chat on Antigravity is not available yet; it comes in a later release.
+- An owner-bound check replaces the attended-only gate. Each profile directory and sign-in file must resolve, through symlinks, to entries this OS user owns and no one else can write. An entry that does not resolve is refused. The check reads metadata only and has been verified on Linux.
+- The stock recipe honours `ANTIGRAVITY_HOME`, and `pancode doctor` reports the connection without launching `agy`.
+
+### How a turn ends
+
+- Every turn ends with a reply the operator can read; one line is enough. After tool work, the model calls `finish` in the same response as that reply. A text-only reply skips `finish`.
+- `finish` without a reply in the same user turn is refused every time, on every surface. The loop guard bounds a model that keeps calling it, so it cannot loop through the turn's budget.
+- A refused `finish` shows in the transcript as an ordinary failed row.
+- A turn that ends with no reply is red, never Done: "no answer" in the TUI, a failed exit headless, and a failed turn in the desktop app and over ACP. Its cause names a `finish` without a reply when that is what happened.
+- A turn that ran tools and wrote nothing is asked for its reply, which can be as short as "Done.", before it ends red. A turn that already replied is not asked again.
+- Text that only announces a tool call written out as text does not count as a reply.
+- Over ACP a no-answer turn returns the stop reason `refusal`, so other ACP clients do not treat it as complete. Its cause travels in the turn's metadata, and a reopened session replays it the same way.
+- Writing an artifact (plan, review or report) no longer ends the turn. The model writes it, then closes with a short reply. A worker that writes several artifacts hands every one of them back.
+- A Copilot conversation that ended on `finish` is saved, so the next process continues it without sending the whole transcript again.
+
+### Hub
+
+- The hub index is signed. PanCode ships the hub's root public key and the signing certificate, and refuses a remote index whose signature does not verify.
+- KeepIndex joins the hub as a community plugin, pinned to its 1.3.0 release.
+- PanCite is pinned to 0.4.0, and panwrite 1.2.0 replaces the wtfp rows. The literature pack names PanCite's MCP skills, prompts and resources.
+- A skill the hub offers during a turn is installed only after the operator approves it. An unanswered or timed-out question never installs or declines a skill.
+- `/skill` opens the hub on project scope when a folder's packs are all project scope.
+- `hub install ./plugin --project` says when a missing workspace trust is the reason a requirement is inactive.
+
+### Safety and sandbox
+
+- A project script counts as a check only when its name says so and nothing in its name writes: `fix`, `format`, `gen`, `update`, `write`, `record`, `snapshot`, `bless`, `accept`, `build`, `clean`, `seed` and `migrate`, with or without `auto` or `re`, are never checks. A `run_script` call with environment variables is judged as the command it runs.
+- Mount points the bubblewrap sandbox creates for absent startup paths are tracked per process, host and PID namespace, so a shared home on NFS or inside Apptainer never removes another launch's mount. A damaged record is moved aside and nothing is removed because of it.
+- An egress approval card can no longer appear after its turn has ended. Closing a turn records its unanswered egress asks.
+- A permission card that is on screen waits while the operator is typing. A call whose card never opened keeps its deny countdown.
+
+### Settings, install and the desktop app
+
+- An unknown settings key still stops startup, and the error now names the file and line. `pancode doctor --fix` removes it.
+- `config import` shows the settings that loosen safety above the diff, so they are read before they are applied.
+- `configure_pancode` shows the changes it made and offers to roll them back.
+- The home-downgrade machinery is gone, including `PANCODE_ALLOW_OLDER`. Doctor and rollback describe a lower home version plainly.
+- `install.ps1` works on Windows PowerShell 5.1.
+- The desktop app repairs an invalid Windows launcher record after checking the shortcut's target, and resolves its background state folder through symlinks.
+- A crafted SVG can no longer stall the desktop app's board view.
+- An `@`-referenced image over 20 MB names the limit and its size.
+
+### Keyboard and terminals
+
+- PanCode detects the terminal or multiplexer it runs in and adapts its shortcuts: a leader key where the host takes Alt, layout and macOS Option aliases, and hints on the quick-help card. `pancode doctor` reports the key host and includes a tmux extended-keys hint.
+- `interface.keybindings` is in Settings and reloads live. The new keyboard and terminals guide covers each host.
+
+### Tools and data
+
+- The `context` tool is attached directly to the main agent, and the `data` tool is reached through the gateway; the guides say so.
+- Parquet decimals inside structs, lists and maps keep their exact value. Reading `.xlsx` tables allocates less per cell.
+- Rate-limit waits use the runtime that answered, so a stated retry time is read from the right place.
+
+### CI and release
+
+- CI builds the npm package once and shards the tests across parallel runners behind the `ci (22)` and `ci (24)` checks. The browser smoke runs in three viewport slices, the GUI unit tests run on Node 24 only, and the slowest test files start first.
+
+### Dependencies
+
+- react-router 8.5.3, minimatch 11.0.10, `ws` 8.23.0 and `cross-spawn` 7.1.0, which close the advisories against the earlier versions.
+
 ## 0.9.5 - 2026-11-30
 
 ### Data tool and data analytics
