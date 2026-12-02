@@ -489,12 +489,19 @@ export type AcpAdmissionReason = (typeof ACP_ADMISSION_REASONS)[number];
 /** A separately installed runtime component, named by its `pancode programs install` id. */
 export const AcpRuntimeComponent = Type.Union([Type.Literal("copilot-sdk"), Type.Literal("claude-sdk")]);
 
+/** Which ACP tool kinds ask for `session/request_permission` at this session's autonomy. */
+export interface AcpSessionPermissionPolicy {
+	askingToolKinds: ReadonlyArray<AcpToolKind>;
+	workspaceWritesRunUnasked: boolean;
+}
+
 /** `_meta["pancode/session"]` on a `session/new`, `session/load`, `session/resume`, fork or handoff result. */
 export interface AcpSessionResultMeta {
 	sessionId: string;
 	connection: string | null;
 	model: string | null;
 	autonomy: string;
+	permissions: AcpSessionPermissionPolicy;
 	createdAt: string;
 	resumed: boolean;
 	replayed?: { turns: number; truncated: boolean };
