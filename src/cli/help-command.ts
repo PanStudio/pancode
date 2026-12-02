@@ -11,7 +11,7 @@
  * from its verb. Such an entry says `"source": "usage"`; a curated entry says `"source": "spec"`.
  */
 import { spawnSync } from "node:child_process";
-import { EXIT_CODES } from "./lib/exit-codes.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { type FlagSpec, helpRequested, type LeafFlagsSpec } from "./lib/help.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { ERROR_SLUGS } from "./lib/slugs.js";

@@ -11,6 +11,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseDuration } from "../core/duration.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import {
 	fleetRootState,
 	matchFleetRootIds,
@@ -21,7 +22,6 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { writeCliFailure } from "./lib/json-out.js";
 
 const USAGE = "usage: pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]";
