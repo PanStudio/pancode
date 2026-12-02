@@ -384,14 +384,6 @@ function resolveCompeteJudgePick(
 	return { worktree, run, subject, tag };
 }
 
-function withTeamMemberReservation(request: DispatchRequest, teamSize: number, member?: number): DispatchRequest {
-	if (teamSize <= 1 || request.reservation === undefined || member === undefined) return request;
-	return {
-		...request,
-		reservation: { ownerId: request.reservation.ownerId, memberId: `${request.reservation.memberId}-${member}` },
-	};
-}
-
 function competeMemberLedger(board: ContestBoard | null, worktree: CandidateWorktree): Pick<DispatchRequest, "ledger"> {
 	if (board === null) return {};
 	if (worktree.member !== undefined) {
@@ -877,7 +869,7 @@ export async function runCompete(
 			// aborted before it can escape the transaction.
 			// Declared checks run in each candidate's own worktree at its own settlement, never across candidates (M10a).
 			// They move after the plan pin, which reseals the checks admission resolved in the checkout.
-			const candidateRequests = worktrees.map((worktree) => {
+			const candidateRequests = worktrees.map((worktree, position) => {
 				const pinned = withResolvedPlanTaskPin(
 					withRunRole(
 						{
@@ -896,12 +888,11 @@ export async function runCompete(
 						},
 						dispatchRoleFacts(deps),
 					),
-					compete.resolvedTasks?.find((task) => task.role === "candidate" && task.position === worktree.index),
+					compete.resolvedTasks?.find((task) => task.role === "candidate" && task.position === position + 1),
 					teamSize > 1 ? { pinTask: false } : undefined,
 				);
-				const next = withTeamMemberReservation(pinned, teamSize, worktree.member);
-				const checks = next.resolvedVerification ?? [];
-				return checks.length > 0 ? { ...next, ...candidateVerification(root, worktree, checks) } : next;
+				const checks = pinned.resolvedVerification ?? [];
+				return checks.length > 0 ? { ...pinned, ...candidateVerification(root, worktree, checks) } : pinned;
 			});
 			const admissionResults = await Promise.allSettled(
 				worktrees.map((worktree, position) =>
