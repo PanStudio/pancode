@@ -1,6 +1,6 @@
 id: arena
 name: Arena
-version: 0.1.0
+version: 0.1.1
 description: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.
 license: LicenseRef-PanCode-1.0
 runtime:
