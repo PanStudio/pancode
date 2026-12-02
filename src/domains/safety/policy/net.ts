@@ -615,6 +615,10 @@ function projectSettingsConfirmInput(
 
 function hubConfirmInput(posture: string | undefined, command: string): DeferredAsk {
 	const packageCode = invokesExtensionPackageCode(command);
+	const projectInstall =
+		!packageCode &&
+		/(?:^|\s)(?:install|update|import)(?:\s|$)/u.test(command) &&
+		/(?:^|\s)(?:--project|--scope(?:=|\s+)project)(?:\s|$)/u.test(command);
 	return {
 		ruleId: HUB_CONFIRM_RULE_ID,
 		reasonCode: HUB_CONFIRM_RULE_ID,
@@ -626,6 +630,7 @@ function hubConfirmInput(posture: string | undefined, command: string): Deferred
 				: packageCode
 					? "Running extension package code (test/validate) requires one-shot operator confirmation"
 					: "Hub changes require one-shot operator confirmation",
+			...(projectInstall ? ["Project-scope installs wait for /trust before they load."] : []),
 		],
 		policySource: "builtin-classifier",
 	};

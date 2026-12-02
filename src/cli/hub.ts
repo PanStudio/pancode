@@ -9,6 +9,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { discoveryScore } from "../core/harness-discovery.js";
 import { revokedHubDigests } from "../core/hub-revocations.js";
 import { detectPancodeRepo, PANCODE_SELF_DEVELOPMENT_SKILLS } from "../core/pancode-repo.js";
+import { projectPackagesTrusted } from "../core/workspace-trust.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { ENVELOPE_SEAT_BELT, envelopeLines } from "../domains/extensions/envelope-review.js";
 import { readExtensionInstallRecord } from "../domains/extensions/index.js";
@@ -623,18 +624,32 @@ async function runLifecycleStep(
 	return { plan, apply, ok, changelog };
 }
 
-function printRefreshNote(apply: HubApplyResult): void {
+function printRefreshNote(apply: HubApplyResult, cwd = process.cwd()): void {
 	if (!apply.committed) return;
 	const refresh = apply.refresh;
+	const untrustedProject = apply.outcomes.some(
+		(item) =>
+			item.status === "committed" &&
+			item.identity.scope === "project" &&
+			!projectPackagesTrusted(cwd, item.identity.kind === "extension" ? "extensions" : "plugins"),
+	);
+	const touchedExtension = apply.outcomes.some(
+		(item) => item.status === "committed" && item.identity.kind === "extension",
+	);
 	process.stderr.write(
 		refresh.status === "not-applicable"
-			? apply.outcomes.some((item) => item.status === "committed" && item.identity.kind === "extension")
-				? apply.outcomes.some(
-						(item) => item.status === "committed" && item.identity.kind === "extension" && item.identity.scope === "project",
-					)
-					? "A running session stops the old extension runtime until /trust (for changed project code) and /reload.\n"
-					: "A running session stops the old extension runtime until /reload.\n"
-				: "A running session picks this up after /reload hub.\n"
+			? untrustedProject
+				? touchedExtension
+					? "Project-scope install waits for /trust before it loads; ask the operator to run /trust and /reload in this session.\n"
+					: "Project-scope install waits for /trust before it loads; ask the operator to run /trust (then /reload hub) in this session.\n"
+				: touchedExtension
+					? apply.outcomes.some(
+							(item) =>
+								item.status === "committed" && item.identity.kind === "extension" && item.identity.scope === "project",
+						)
+						? "A running session stops the old extension runtime until /trust (for changed project code) and /reload.\n"
+						: "A running session stops the old extension runtime until /reload.\n"
+					: "A running session picks this up after /reload hub.\n"
 			: refresh.status === "failed"
 				? `session refresh failed: ${refresh.error}\n`
 				: `session resources refreshed (generation ${refresh.generation})\n`,
@@ -683,7 +698,7 @@ async function updateEveryCopy(
 	if (parsed.json)
 		emit({ ok, results, skipped: extensions.map((copy) => ({ ref: copy.ref, scope: copy.scope, reason: "extension" })) });
 	else {
-		if (last) printRefreshNote(last);
+		if (last) printRefreshNote(last, options.cwd);
 		for (const copy of extensions)
 			process.stdout.write(
 				`skipped ${copy.ref} (${copy.scope}): update it on its own with pancode hub update ${copy.ref} --${copy.scope}\n`,
@@ -1153,7 +1168,7 @@ async function executeHubCommand(
 					});
 			for (const failure of binaries) printError(`a pinned program did not download: ${failure}`);
 			if (parsed.json) emit(lifecycleJson(operation, plan, apply, ok, changelog));
-			else printRefreshNote(apply);
+			else printRefreshNote(apply, options.cwd);
 			return ok && binaries.length === 0 ? 0 : 1;
 		}
 		const entry = resolveInstalledHubEntry(ref, options);
