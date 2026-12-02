@@ -168,27 +168,39 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				}
 				return { kind: "error", message: `panes: ${result.reason}` };
 			}
-			if (action === "focus") {
+			if (action === "focus" || action === "zoom") {
 				const bound = consumeBoundKeyboardAdmission(args);
 				if (bound === undefined) {
-					return { kind: "error", message: "panes: action=focus requires an admitted pane target" };
+					return { kind: "error", message: `panes: action=${action} requires an admitted pane target` };
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
-				if (bound.kind !== "focus") {
-					return { kind: "error", message: "panes: action=focus target binding mismatch" };
+				if (bound.kind === "focus") {
+					const result = await deps.panes.executeKeyboardTarget(bound.target);
+					if (result.status === "focused") {
+						return {
+							kind: "ok",
+							output: result.kind === "self" ? "focused PanCode." : `focused ${result.kind} '${result.name}'.`,
+							details: { action: "focus", kind: result.kind, name: result.name },
+						};
+					}
+					if (result.status === "not-found") {
+						return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
+					}
+					return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not focus target"}` };
 				}
-				const result = await deps.panes.executeKeyboardTarget(bound.target);
-				if (result.status === "focused") {
+				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
+				if (result.status === "zoomed") {
+					const name = result.name ?? result.label;
 					return {
 						kind: "ok",
-						output: result.kind === "self" ? "focused PanCode." : `focused ${result.kind} '${result.name}'.`,
-						details: { action: "focus", kind: result.kind, name: result.name },
+						output: bound.zoomMode === "on" ? `zoomed '${name}'.` : `unzoomed '${name}'.`,
+						details: { action: "zoom", name, zoom: bound.zoomMode },
 					};
 				}
 				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane or tab matches '${result.target}'` };
+					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
 				}
-				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not focus target"}` };
+				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not change zoom"}` };
 			}
 			if (action === "rename") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=rename requires target" };
@@ -229,29 +241,6 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
 				}
 				return { kind: "error", message: `panes: ${result.reason}` };
-			}
-			if (action === "zoom") {
-				const bound = consumeBoundKeyboardAdmission(args);
-				if (bound === undefined) {
-					return { kind: "error", message: "panes: action=zoom requires an admitted pane target" };
-				}
-				if (bound.kind === "refused") return { kind: "error", message: bound.message };
-				if (bound.kind !== "zoom") {
-					return { kind: "error", message: "panes: action=zoom target binding mismatch" };
-				}
-				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
-				if (result.status === "zoomed") {
-					const name = result.name ?? result.label;
-					return {
-						kind: "ok",
-						output: bound.zoomMode === "on" ? `zoomed '${name}'.` : `unzoomed '${name}'.`,
-						details: { action: "zoom", name, zoom: bound.zoomMode },
-					};
-				}
-				if (result.status === "not-found") {
-					return { kind: "error", message: `panes: no pane matches '${result.target}'` };
-				}
-				return { kind: "error", message: `panes: ${"reason" in result ? result.reason : "could not change zoom"}` };
 			}
 			if (action === "park") {
 				if (target.length === 0) return { kind: "error", message: "panes: action=park requires target" };
