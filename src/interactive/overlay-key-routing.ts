@@ -187,6 +187,10 @@ function routePermissionOverlayKey(
 			deps.closeApprovalSteer?.();
 			return true;
 		}
+		if (matchesKeyId(data, PERMISSION_STOP_KEY) && !isKeyRelease(data) && !isKeyRepeat(data)) {
+			deps.stopTurnFromPermission();
+			return true;
+		}
 		if (matchesKey(data, "enter") && !isKeyRelease(data) && !isKeyRepeat(data)) {
 			deps.submitApprovalSteer?.(data);
 			return true;

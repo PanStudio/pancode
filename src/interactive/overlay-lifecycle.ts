@@ -401,7 +401,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			permissionBody = body;
 		},
 		onPermissionSettleOpen: () => {
-			approvalSteerFocused = false;
+			// If the operator was mid-message when the card opened, start with focus in the steer so habitual Enter
+			// sends the steer instead of allowing an unread call (#186).
+			approvalSteerFocused = editor.getText().length > 0;
 			permissionSettle.open();
 		},
 		isPermissionSettling,

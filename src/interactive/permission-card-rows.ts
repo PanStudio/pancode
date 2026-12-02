@@ -369,7 +369,6 @@ export function islandParts(
 	view: ApprovalRequestView,
 	width: number,
 	advisory: string,
-	_hasDraft: boolean,
 	mainTurn: boolean | undefined,
 	inspectable: boolean,
 	settling: boolean,
@@ -434,7 +433,7 @@ export function islandParts(
 	if (body.length > 0 && details.length > 0) body.push("");
 	body.push(...details);
 	// Enter does nothing for a moment after the island opens.
-	const choices = permissionChoices(view, presentation, false, mainTurn).map((choice) =>
+	const choices = permissionChoices(view, presentation, mainTurn).map((choice) =>
 		settling && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
 	const buttons = islandButtons(theme, choices, inspectable, inner);
@@ -454,7 +453,6 @@ export function islandBackRows(
 	theme: PancodeTheme,
 	view: ApprovalRequestView,
 	width: number,
-	hasDraft: boolean,
 	mainTurn: boolean | undefined,
 ): string[] {
 	const presentation = permissionDecisionPresentation(view);
@@ -486,7 +484,7 @@ export function islandBackRows(
 	if (authority !== null) facts.push({ label: "authority", value: authority });
 	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
 	return [
-		...choiceRows(theme, permissionChoices(view, presentation, hasDraft, mainTurn), width),
+		...choiceRows(theme, permissionChoices(view, presentation, mainTurn), width),
 		...factRows(
 			theme,
 			facts.map((fact) => ({ ...fact, label: fact.label.padEnd(labelWidth) })),

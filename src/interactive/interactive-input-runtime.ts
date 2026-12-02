@@ -245,9 +245,15 @@ function dispatchComposerOptionAlias(
 	return false;
 }
 
+interface ApprovalSteerFocus {
+	isSteering(): boolean;
+	setSteering(focused: boolean): void;
+}
+
 function buildOverlayKeyDeps(
 	deps: InteractiveInputRuntimeDeps,
 	canToggleOwner: () => boolean,
+	steer: ApprovalSteerFocus,
 ): import("./overlay-key-routing.js").OverlayKeyDeps {
 	return {
 		cancelPermission: () => deps.overlay.cancelPermission?.(),
@@ -256,9 +262,9 @@ function buildOverlayKeyDeps(
 		confirmPermissionForSession: () => deps.overlay.confirmPermissionForSession?.(),
 		stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
 		isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
-		isSteeringApproval: () => deps.overlay.isSteeringApproval?.() ?? false,
+		isSteeringApproval: steer.isSteering,
 		openApprovalSteer: (input) => {
-			deps.overlay.setApprovalSteerFocused?.(true);
+			steer.setSteering(true);
 			const target = deps.overlay.approvalSteerTarget?.();
 			if (target?.kind === "worker") {
 				deps.editor.markSteerTarget?.({ runId: target.runId, agentId: target.agentId });
@@ -275,11 +281,11 @@ function buildOverlayKeyDeps(
 		submitApprovalSteer: (input) => {
 			if (deps.editor.getText().trim().length === 0) return;
 			deps.editor.handleInput?.(input);
-			if (deps.editor.getText().length === 0) deps.overlay.setApprovalSteerFocused?.(false);
+			if (deps.editor.getText().length === 0) steer.setSteering(false);
 			deps.requestRender();
 		},
 		closeApprovalSteer: () => {
-			deps.overlay.setApprovalSteerFocused?.(false);
+			steer.setSteering(false);
 			deps.requestRender();
 		},
 		canInspectMutation: () => deps.overlay.canInspectMutation(),
@@ -339,6 +345,28 @@ function buildOverlayKeyDeps(
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
+	// Fallback focus tracking for callers that do not wire overlay-lifecycle's steer flag: entering
+	// permission-confirm with text already in the composer opens in steer focus (#186).
+	let localSteerFocused = false;
+	let lastOverlayState: OverlayState = deps.overlay.getState();
+	const syncSteerFocus = (): void => {
+		const current = deps.overlay.getState();
+		if (current !== lastOverlayState) {
+			localSteerFocused = current === "permission-confirm" && deps.editor.getText().length > 0;
+			lastOverlayState = current;
+		}
+	};
+	const steerFocus: ApprovalSteerFocus = {
+		isSteering: () => {
+			syncSteerFocus();
+			return deps.overlay.isSteeringApproval ? deps.overlay.isSteeringApproval() : localSteerFocused;
+		},
+		setSteering: (focused) => {
+			syncSteerFocus();
+			if (deps.overlay.setApprovalSteerFocused) deps.overlay.setApprovalSteerFocused(focused);
+			else localSteerFocused = focused && deps.overlay.getState() === "permission-confirm";
+		},
+	};
 	const keyActionDeps = (): InteractiveInputKeyActionDeps => ({
 		matches: (input, id) => deps.keybindings.matches(input, id),
 		canExit: deps.actions.canExit,
@@ -605,8 +633,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		cancelFocusedOwner: () => {
 			const state = deps.overlay.getState();
 			if (state === "permission-confirm") {
-				if (deps.overlay.isSteeringApproval?.() === true) {
-					deps.overlay.setApprovalSteerFocused?.(false);
+				if (steerFocus.isSteering()) {
+					steerFocus.setSteering(false);
 					deps.requestRender();
 					return;
 				}
@@ -705,7 +733,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			routeOverlayKey(
 				data,
 				deps.overlay.getState(),
-				buildOverlayKeyDeps(deps, canToggleOwner),
+				buildOverlayKeyDeps(deps, canToggleOwner, steerFocus),
 				(input, id) => deps.keybindings.matches(input, id),
 				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
 				deps.keybindings.optionTypesText === true,
@@ -767,7 +795,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a
 		// steer nor approve a card the operator has not yet seen.
-		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) return { consume: true };
+		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) {
+			syncSteerFocus();
+			return { consume: true };
+		}
 		return controller.handleInput(data);
 	});
 	return controller;

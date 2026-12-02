@@ -51,7 +51,6 @@ export type PermissionTermsHint = "closed" | "open";
  * Allow and stop are critical; reading keys drop first on narrow terminals while staying active.
  */
 export function permissionHintEntries(
-	_composerHasDraft = false,
 	inspection: PermissionInspectionHint = "none",
 	terms?: PermissionTermsHint,
 	scrollable = false,
