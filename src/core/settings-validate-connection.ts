@@ -19,13 +19,13 @@ import {
 import { BOOLEAN_CAPABILITY_KEYS } from "./runtime-vocabulary.js";
 import {
 	describe,
-	expectBoolean,
 	expectEnum,
-	expectInteger,
+	expectMap,
 	expectNumber,
 	expectString,
 	expectStringArray,
 	expectStringRecord,
+	fieldReader,
 	type Issues,
 } from "./settings-issues.js";
 import { isRecord } from "./type-guards.js";
@@ -48,11 +48,7 @@ export const TOOL_GOVERNANCE = ["pancode-policy", "agent-managed", "deny-all"] a
 type ConnectionCapabilities = NonNullable<PancodeSettings["connections"][number]["capabilities"]>;
 
 function validateCapabilities(issues: Issues, path: string, value: unknown): ConnectionCapabilities | undefined {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return undefined;
-	}
-	issues.unknownKeys(path, value, [
+	const raw = expectMap(issues, path, value, [
 		"chat",
 		"tools",
 		"toolCallFormat",
@@ -67,33 +63,15 @@ function validateCapabilities(issues: Issues, path: string, value: unknown): Con
 		"contextWindow",
 		"maxTokens",
 	]);
+	if (!raw) return undefined;
 	const out: ConnectionCapabilities = {};
-	for (const key of BOOLEAN_CAPABILITY_KEYS) {
-		if (key in value) {
-			const v = expectBoolean(issues, `${path}.${key}`, value[key]);
-			if (v !== undefined) out[key] = v;
-		}
-	}
-	if ("toolCallFormat" in value) {
-		const v = expectEnum(issues, `${path}.toolCallFormat`, value.toolCallFormat, TOOL_CALL_FORMATS);
-		if (v !== undefined) out.toolCallFormat = v;
-	}
-	if ("thinkingFormat" in value) {
-		const v = expectEnum(issues, `${path}.thinkingFormat`, value.thinkingFormat, THINKING_FORMATS);
-		if (v !== undefined) out.thinkingFormat = v;
-	}
-	if ("structuredOutputs" in value) {
-		const v = expectEnum(issues, `${path}.structuredOutputs`, value.structuredOutputs, STRUCTURED_OUTPUTS);
-		if (v !== undefined) out.structuredOutputs = v;
-	}
-	if ("contextWindow" in value) {
-		const v = expectInteger(issues, `${path}.contextWindow`, value.contextWindow, { min: 0 });
-		if (v !== undefined) out.contextWindow = v;
-	}
-	if ("maxTokens" in value) {
-		const v = expectInteger(issues, `${path}.maxTokens`, value.maxTokens, { min: 0 });
-		if (v !== undefined) out.maxTokens = v;
-	}
+	const read = fieldReader(issues, path, raw, out);
+	read.bool(...BOOLEAN_CAPABILITY_KEYS);
+	read.oneOf("toolCallFormat", TOOL_CALL_FORMATS);
+	read.oneOf("thinkingFormat", THINKING_FORMATS);
+	read.oneOf("structuredOutputs", STRUCTURED_OUTPUTS);
+	read.int("contextWindow", { min: 0 });
+	read.int("maxTokens", { min: 0 });
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -102,20 +80,12 @@ function validateAuth(
 	path: string,
 	value: unknown,
 ): PancodeSettings["connections"][number]["auth"] | undefined {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return undefined;
-	}
-	issues.unknownKeys(path, value, ["apiKeyEnvVar", "apiKeyRef", "oauthProfile", "headers"]);
+	const raw = expectMap(issues, path, value, ["apiKeyEnvVar", "apiKeyRef", "oauthProfile", "headers"]);
+	if (!raw) return undefined;
 	const out: NonNullable<PancodeSettings["connections"][number]["auth"]> = {};
-	for (const key of ["apiKeyEnvVar", "apiKeyRef", "oauthProfile"] as const) {
-		if (key in value) {
-			const v = expectString(issues, `${path}.${key}`, value[key]);
-			if (v !== undefined) out[key] = v;
-		}
-	}
-	if ("headers" in value) {
-		const v = expectStringRecord(issues, `${path}.headers`, value.headers);
+	fieldReader(issues, path, raw, out).str("apiKeyEnvVar", "apiKeyRef", "oauthProfile");
+	if ("headers" in raw) {
+		const v = expectStringRecord(issues, `${path}.headers`, raw.headers);
 		if (v !== undefined && Object.keys(v).length > 0) out.headers = v;
 	}
 	return Object.keys(out).length > 0 ? out : undefined;
@@ -136,25 +106,16 @@ function validatePricing(
 	const output = expectNumber(issues, `${path}.output`, value.output, { min: 0 });
 	if (input === undefined || output === undefined) return undefined;
 	const out: Exclude<NonNullable<PancodeSettings["connections"][number]["pricing"]>, "free"> = { input, output };
-	if ("cacheRead" in value) {
-		const v = expectNumber(issues, `${path}.cacheRead`, value.cacheRead, { min: 0 });
-		if (v !== undefined) out.cacheRead = v;
-	}
-	if ("cacheWrite" in value) {
-		const v = expectNumber(issues, `${path}.cacheWrite`, value.cacheWrite, { min: 0 });
-		if (v !== undefined) out.cacheWrite = v;
-	}
+	const read = fieldReader(issues, path, value, out);
+	read.num("cacheRead", { min: 0 });
+	read.num("cacheWrite", { min: 0 });
 	return out;
 }
 
 type LmStudioLoadSetting = NonNullable<NonNullable<PancodeSettings["connections"][number]["lmstudio"]>["load"]>;
 
 function validateLmStudioLoad(issues: Issues, path: string, value: unknown): LmStudioLoadSetting | undefined {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return undefined;
-	}
-	issues.unknownKeys(path, value, [
+	const raw = expectMap(issues, path, value, [
 		"contextLength",
 		"flashAttention",
 		"evalBatchSize",
@@ -163,19 +124,12 @@ function validateLmStudioLoad(issues: Issues, path: string, value: unknown): LmS
 		"parallel",
 		"speculativeDraftMaxTokens",
 	]);
+	if (!raw) return undefined;
 	const load: LmStudioLoadSetting = {};
-	for (const key of ["contextLength", "evalBatchSize", "numExperts", "parallel", "speculativeDraftMaxTokens"] as const) {
-		if (key in value) {
-			const parsed = expectInteger(issues, `${path}.${key}`, value[key], { min: 1 });
-			if (parsed !== undefined) load[key] = parsed;
-		}
-	}
-	for (const key of ["flashAttention", "offloadKvCacheToGpu"] as const) {
-		if (key in value) {
-			const parsed = expectBoolean(issues, `${path}.${key}`, value[key]);
-			if (parsed !== undefined) load[key] = parsed;
-		}
-	}
+	const read = fieldReader(issues, path, raw, load);
+	for (const key of ["contextLength", "evalBatchSize", "numExperts", "parallel", "speculativeDraftMaxTokens"] as const)
+		read.int(key, { min: 1 });
+	read.bool("flashAttention", "offloadKvCacheToGpu");
 	return Object.keys(load).length > 0 ? load : undefined;
 }
 
@@ -184,59 +138,32 @@ function validateLmStudioSettings(
 	path: string,
 	value: unknown,
 ): PancodeSettings["connections"][number]["lmstudio"] | undefined {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return undefined;
-	}
-	issues.unknownKeys(path, value, ["load", "models", "request"]);
+	const raw = expectMap(issues, path, value, ["load", "models", "request"]);
+	if (!raw) return undefined;
 	const out: NonNullable<PancodeSettings["connections"][number]["lmstudio"]> = {};
-	if ("load" in value) {
-		const load = validateLmStudioLoad(issues, `${path}.load`, value.load);
-		if (load !== undefined) out.load = load;
-	}
-	if ("models" in value) {
-		if (!isRecord(value.models)) {
-			issues.add(`${path}.models`, `expected a map, got ${describe(value.models)}`);
-		} else {
+	fieldReader(issues, path, raw, out).custom("load", (p, v) => validateLmStudioLoad(issues, p, v));
+	if ("models" in raw) {
+		const rawModels = expectMap(issues, `${path}.models`, raw.models);
+		if (rawModels) {
 			const models: NonNullable<typeof out.models> = {};
-			for (const [modelId, entry] of Object.entries(value.models)) {
+			for (const [modelId, rawEntry] of Object.entries(rawModels)) {
 				const entryPath = `${path}.models.${modelId}`;
-				if (!isRecord(entry)) {
-					issues.add(entryPath, `expected a map, got ${describe(entry)}`);
-					continue;
-				}
-				issues.unknownKeys(entryPath, entry, ["load"]);
+				const entry = expectMap(issues, entryPath, rawEntry, ["load"]);
+				if (!entry) continue;
 				const load = "load" in entry ? validateLmStudioLoad(issues, `${entryPath}.load`, entry.load) : undefined;
 				if (load !== undefined) models[modelId] = { load };
 			}
 			if (Object.keys(models).length > 0) out.models = models;
 		}
 	}
-	if ("request" in value) {
-		if (!isRecord(value.request)) {
-			issues.add(`${path}.request`, `expected a map, got ${describe(value.request)}`);
-		} else {
-			issues.unknownKeys(`${path}.request`, value.request, ["ttlSeconds", "draftModel", "reasoning"]);
+	if ("request" in raw) {
+		const rawReq = expectMap(issues, `${path}.request`, raw.request, ["ttlSeconds", "draftModel", "reasoning"]);
+		if (rawReq) {
 			const request: NonNullable<typeof out.request> = {};
-			if ("ttlSeconds" in value.request) {
-				const parsed = expectInteger(issues, `${path}.request.ttlSeconds`, value.request.ttlSeconds, { min: 1 });
-				if (parsed !== undefined) request.ttlSeconds = parsed;
-			}
-			if ("draftModel" in value.request) {
-				const parsed = expectString(issues, `${path}.request.draftModel`, value.request.draftModel);
-				if (parsed !== undefined) request.draftModel = parsed;
-			}
-			if ("reasoning" in value.request) {
-				const parsed = expectEnum(issues, `${path}.request.reasoning`, value.request.reasoning, [
-					"auto",
-					"off",
-					"on",
-					"low",
-					"medium",
-					"high",
-				] as const);
-				if (parsed !== undefined) request.reasoning = parsed;
-			}
+			const reqRead = fieldReader(issues, `${path}.request`, rawReq, request);
+			reqRead.int("ttlSeconds", { min: 1 });
+			reqRead.str("draftModel");
+			reqRead.oneOf("reasoning", ["auto", "off", "on", "low", "medium", "high"] as const);
 			if (Object.keys(request).length > 0) out.request = request;
 		}
 	}
@@ -248,46 +175,32 @@ function validateLiteLLMSettings(
 	path: string,
 	value: unknown,
 ): PancodeSettings["connections"][number]["litellm"] | undefined {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return undefined;
-	}
-	issues.unknownKeys(path, value, ["request"]);
+	const raw = expectMap(issues, path, value, ["request"]);
+	if (!raw) return undefined;
 	const out: NonNullable<PancodeSettings["connections"][number]["litellm"]> = {};
-	if ("request" in value) {
-		if (!isRecord(value.request)) {
-			issues.add(`${path}.request`, `expected a map, got ${describe(value.request)}`);
-		} else {
-			issues.unknownKeys(`${path}.request`, value.request, [
-				"tags",
-				"sendSessionId",
-				"timeoutSeconds",
-				"streamTimeoutSeconds",
-				"numRetries",
-			]);
+	if ("request" in raw) {
+		const rawReq = expectMap(issues, `${path}.request`, raw.request, [
+			"tags",
+			"sendSessionId",
+			"timeoutSeconds",
+			"streamTimeoutSeconds",
+			"numRetries",
+		]);
+		if (rawReq) {
 			const request: NonNullable<typeof out.request> = {};
-			if ("tags" in value.request) {
-				const parsed = expectStringArray(issues, `${path}.request.tags`, value.request.tags);
+			if ("tags" in rawReq) {
+				const parsed = expectStringArray(issues, `${path}.request.tags`, rawReq.tags);
 				if (parsed !== undefined) {
 					const invalidTag = parsed.find((tag) => tag.includes(","));
 					if (invalidTag) issues.add(`${path}.request.tags`, "tags may not contain commas");
 					else if (parsed.length > 0) request.tags = [...new Set(parsed)];
 				}
 			}
-			if ("sendSessionId" in value.request) {
-				const parsed = expectBoolean(issues, `${path}.request.sendSessionId`, value.request.sendSessionId);
-				if (parsed !== undefined) request.sendSessionId = parsed;
-			}
-			for (const key of ["timeoutSeconds", "streamTimeoutSeconds"] as const) {
-				if (key in value.request) {
-					const parsed = expectNumber(issues, `${path}.request.${key}`, value.request[key], { min: 0.001, max: 86_400 });
-					if (parsed !== undefined) request[key] = parsed;
-				}
-			}
-			if ("numRetries" in value.request) {
-				const parsed = expectInteger(issues, `${path}.request.numRetries`, value.request.numRetries, { min: 0, max: 100 });
-				if (parsed !== undefined) request.numRetries = parsed;
-			}
+			const reqRead = fieldReader(issues, `${path}.request`, rawReq, request);
+			reqRead.bool("sendSessionId");
+			reqRead.num("timeoutSeconds", { min: 0.001, max: 86_400 });
+			reqRead.num("streamTimeoutSeconds", { min: 0.001, max: 86_400 });
+			reqRead.int("numRetries", { min: 0, max: 100 });
 			if (Object.keys(request).length > 0) out.request = request;
 		}
 	}
@@ -466,11 +379,7 @@ export function validateConnection(
 	value: unknown,
 	funding: PancodeSettings["funding"],
 ): PancodeSettings["connections"][number] | null {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return null;
-	}
-	issues.unknownKeys(path, value, [
+	const raw = expectMap(issues, path, value, [
 		"id",
 		"runtime",
 		"url",
@@ -490,65 +399,39 @@ export function validateConnection(
 		"trustedUnmediated",
 		"contextTier",
 	]);
-	const id = "id" in value ? expectString(issues, `${path}.id`, value.id) : undefined;
-	const runtime = "runtime" in value ? expectString(issues, `${path}.runtime`, value.runtime) : undefined;
-	if (!("id" in value)) issues.add(`${path}.id`, "required");
-	if (!("runtime" in value)) issues.add(`${path}.runtime`, "required");
+	if (!raw) return null;
+	const id = "id" in raw ? expectString(issues, `${path}.id`, raw.id) : undefined;
+	const runtime = "runtime" in raw ? expectString(issues, `${path}.runtime`, raw.runtime) : undefined;
+	if (!("id" in raw)) issues.add(`${path}.id`, "required");
+	if (!("runtime" in raw)) issues.add(`${path}.runtime`, "required");
 	if (id === undefined || runtime === undefined) return null;
 	const connection: PancodeSettings["connections"][number] = { id, runtime };
-	if ("url" in value) {
-		const v = expectString(issues, `${path}.url`, value.url);
-		if (v !== undefined) connection.url = v;
-	}
-	if ("auth" in value) {
-		const v = validateAuth(issues, `${path}.auth`, value.auth);
-		if (v !== undefined) connection.auth = v;
-	}
-	if ("wireModels" in value) {
-		const v = expectStringArray(issues, `${path}.wireModels`, value.wireModels);
+	const read = fieldReader(issues, path, raw, connection);
+	read.str("url");
+	read.custom("auth", (p, v) => validateAuth(issues, p, v));
+	if ("wireModels" in raw) {
+		const v = expectStringArray(issues, `${path}.wireModels`, raw.wireModels);
 		if (v !== undefined && v.length > 0) connection.wireModels = v;
 	}
-	if ("defaultModel" in value) {
-		const v = expectString(issues, `${path}.defaultModel`, value.defaultModel);
-		if (v !== undefined) connection.defaultModel = v;
-	} else if (connection.wireModels?.[0]) {
-		connection.defaultModel = connection.wireModels[0];
-	}
-	if ("capabilities" in value) {
-		const v = validateCapabilities(issues, `${path}.capabilities`, value.capabilities);
-		if (v !== undefined) connection.capabilities = v;
-	}
-	if ("lifecycle" in value) {
-		const v = expectEnum(issues, `${path}.lifecycle`, value.lifecycle, ["user-managed", "pancode-managed"] as const);
-		if (v !== undefined) connection.lifecycle = v;
-	}
-	if ("modelRouter" in value) {
-		const v = expectBoolean(issues, `${path}.modelRouter`, value.modelRouter);
-		if (v !== undefined) connection.modelRouter = v;
-	}
-	if ("pricing" in value) {
-		const v = validatePricing(issues, `${path}.pricing`, value.pricing);
-		if (v !== undefined) connection.pricing = v;
-	}
-	if ("funding" in value) {
-		const binding = validateFundingBinding(issues, `${path}.funding`, value.funding, funding);
-		if (binding !== undefined) connection.funding = binding;
-	}
-	if ("cache" in value) {
-		if (!isRecord(value.cache)) issues.add(`${path}.cache`, "expected a map");
+	if ("defaultModel" in raw) read.str("defaultModel");
+	else if (connection.wireModels?.[0]) connection.defaultModel = connection.wireModels[0];
+	read.custom("capabilities", (p, v) => validateCapabilities(issues, p, v));
+	read.oneOf("lifecycle", ["user-managed", "pancode-managed"] as const);
+	read.bool("modelRouter");
+	read.custom("pricing", (p, v) => validatePricing(issues, p, v));
+	read.custom("funding", (p, v) => validateFundingBinding(issues, p, v, funding));
+	if ("cache" in raw) {
+		if (!isRecord(raw.cache)) issues.add(`${path}.cache`, "expected a map");
 		else {
-			issues.unknownKeys(`${path}.cache`, value.cache, ["retention", "deployment", "warm"]);
+			issues.unknownKeys(`${path}.cache`, raw.cache, ["retention", "deployment", "warm"]);
 			connection.cache = {};
-			if ("retention" in value.cache) {
-				const retention = expectEnum(issues, `${path}.cache.retention`, value.cache.retention, [
-					"none",
-					"short",
-					"long",
-				] as const);
-				if (retention !== undefined) connection.cache.retention = retention;
-			}
-			if ("deployment" in value.cache) {
-				const binding = value.cache.deployment;
+			fieldReader(issues, `${path}.cache`, raw.cache, connection.cache).oneOf("retention", [
+				"none",
+				"short",
+				"long",
+			] as const);
+			if ("deployment" in raw.cache) {
+				const binding = raw.cache.deployment;
 				const bindingPath = `${path}.cache.deployment`;
 				if (!isRecord(binding)) issues.add(bindingPath, "expected a map");
 				else {
@@ -593,22 +476,19 @@ export function validateConnection(
 					}
 				}
 			}
-			if ("warm" in value.cache) {
-				if (!isRecord(value.cache.warm)) issues.add(`${path}.cache.warm`, "expected a map");
+			if ("warm" in raw.cache) {
+				if (!isRecord(raw.cache.warm)) issues.add(`${path}.cache.warm`, "expected a map");
 				else {
-					issues.unknownKeys(`${path}.cache.warm`, value.cache.warm, [
+					issues.unknownKeys(`${path}.cache.warm`, raw.cache.warm, [
 						"startup",
 						"maxInputTokens",
 						"maxDurationMs",
 						"cooldownMs",
 					]);
 					connection.cache.warm = {};
-					if ("startup" in value.cache.warm) {
-						const startup = expectBoolean(issues, `${path}.cache.warm.startup`, value.cache.warm.startup);
-						if (startup !== undefined) connection.cache.warm.startup = startup;
-					}
+					fieldReader(issues, `${path}.cache.warm`, raw.cache.warm, connection.cache.warm).bool("startup");
 					for (const key of ["maxInputTokens", "maxDurationMs", "cooldownMs"] as const) {
-						const bound = value.cache.warm[key];
+						const bound = raw.cache.warm[key];
 						if (bound === undefined) continue;
 						if (typeof bound !== "number" || !Number.isSafeInteger(bound) || bound < 1)
 							issues.add(`${path}.cache.warm.${key}`, "expected a positive safe integer");
@@ -618,41 +498,23 @@ export function validateConnection(
 			}
 		}
 	}
-	if ("lmstudio" in value) {
-		const v = validateLmStudioSettings(issues, `${path}.lmstudio`, value.lmstudio);
-		if (v !== undefined) connection.lmstudio = v;
-	}
-	if ("litellm" in value) {
-		const v = validateLiteLLMSettings(issues, `${path}.litellm`, value.litellm);
-		if (v !== undefined) connection.litellm = v;
-	}
-	if ("ollama" in value) {
-		if (!isRecord(value.ollama)) {
-			issues.add(`${path}.ollama`, `expected a map, got ${describe(value.ollama)}`);
-		} else {
-			issues.unknownKeys(`${path}.ollama`, value.ollama, ["numCtx"]);
+	read.custom("lmstudio", (p, v) => validateLmStudioSettings(issues, p, v));
+	read.custom("litellm", (p, v) => validateLiteLLMSettings(issues, p, v));
+	if ("ollama" in raw) {
+		const rawOllama = expectMap(issues, `${path}.ollama`, raw.ollama, ["numCtx"]);
+		if (rawOllama) {
 			const ollama: NonNullable<PancodeSettings["connections"][number]["ollama"]> = {};
-			if ("numCtx" in value.ollama) {
-				const parsed = expectInteger(issues, `${path}.ollama.numCtx`, value.ollama.numCtx, { min: 1 });
-				if (parsed !== undefined) ollama.numCtx = parsed;
-			}
+			fieldReader(issues, `${path}.ollama`, rawOllama, ollama).int("numCtx", { min: 1 });
 			if (Object.keys(ollama).length > 0) connection.ollama = ollama;
 		}
 	}
-	if ("maxConcurrentRequests" in value) {
-		const v = expectInteger(issues, `${path}.maxConcurrentRequests`, value.maxConcurrentRequests, { min: 1 });
-		if (v !== undefined) connection.maxConcurrentRequests = v;
-	}
-	if ("trustedUnmediated" in value) {
-		const v = expectBoolean(issues, `${path}.trustedUnmediated`, value.trustedUnmediated);
-		if (v !== undefined) connection.trustedUnmediated = v;
-	}
-	if ("contextTier" in value) {
+	read.int("maxConcurrentRequests", { min: 1 });
+	read.bool("trustedUnmediated");
+	if ("contextTier" in raw) {
 		if (runtime !== "copilot-sdk") {
 			issues.add(`${path}.contextTier`, `applies only to copilot-sdk connections, not runtime ${describe(runtime)}`);
 		} else {
-			const v = expectEnum(issues, `${path}.contextTier`, value.contextTier, COPILOT_CONTEXT_TIERS);
-			if (v !== undefined) connection.contextTier = v;
+			read.oneOf("contextTier", COPILOT_CONTEXT_TIERS);
 		}
 	}
 	return connection;
