@@ -61,13 +61,6 @@ export type GateDecisionCorrelation = Pick<
 	"agent" | "connection" | "modelFamily" | "runtime" | "node" | "independent"
 >;
 
-/** Candidate funnel counts recorded on a scored compete decision artifact. */
-export interface GateDecisionFunnel {
-	produced: number;
-	verified: number;
-	tied: number;
-}
-
 export interface GateDecisionArtifact {
 	version: 2;
 	id: string;
@@ -82,8 +75,6 @@ export interface GateDecisionArtifact {
 	winner?: { index: number; member?: number; subject: RunGateSubjectRef; branch: string };
 	/** Prior judge decision explicitly confirmed by a supervised operator. */
 	confirmation?: GateDecisionRef;
-	/** Candidate funnel counts when scored settlement evaluated candidates. */
-	funnel?: GateDecisionFunnel;
 	detail?: string;
 	createdAt: string;
 	integrity: { algorithm: "sha256"; digest: string };
@@ -459,9 +450,8 @@ function listGateDirectory(stateDir: string, directory: string): string[] {
 
 function isSubjectScore(value: unknown): value is RunGateSubjectScore {
 	if (!isRecord(value)) return false;
-	const keys = Object.keys(value);
-	if (keys.some((key) => key !== "check" && key !== "metric" && key !== "value" && key !== "receipt")) return false;
 	return (
+		Object.keys(value).every((key) => key === "check" || key === "metric" || key === "value" || key === "receipt") &&
 		typeof value.check === "string" &&
 		value.check.trim().length > 0 &&
 		typeof value.metric === "string" &&
@@ -479,47 +469,12 @@ function isSubjectRef(value: unknown): value is RunGateSubjectRef {
 	return value.score === undefined || isSubjectScore(value.score);
 }
 
-function isFunnel(value: unknown): value is GateDecisionFunnel {
-	if (!isRecord(value)) return false;
-	const keys = Object.keys(value);
-	if (keys.some((key) => key !== "produced" && key !== "verified" && key !== "tied")) return false;
-	return (
-		typeof value.produced === "number" &&
-		Number.isInteger(value.produced) &&
-		value.produced >= 0 &&
-		typeof value.verified === "number" &&
-		Number.isInteger(value.verified) &&
-		value.verified >= 0 &&
-		typeof value.tied === "number" &&
-		Number.isInteger(value.tied) &&
-		value.tied >= 0 &&
-		value.verified <= value.produced &&
-		value.tied <= value.verified
-	);
-}
-
 function cloneSubjectRef(subject: RunGateSubjectRef): RunGateSubjectRef {
+	const s = subject.score;
 	return {
 		runId: subject.runId,
 		digest: subject.digest,
-		...(subject.score !== undefined ? { score: { ...subject.score } } : {}),
-	};
-}
-
-function subjectPayload(subject: RunGateSubjectRef): Record<string, unknown> {
-	return {
-		runId: subject.runId,
-		digest: subject.digest,
-		...(subject.score !== undefined
-			? {
-					score: {
-						check: subject.score.check,
-						metric: subject.score.metric,
-						value: subject.score.value,
-						receipt: subject.score.receipt,
-					},
-				}
-			: {}),
+		...(s !== undefined ? { score: { check: s.check, metric: s.metric, value: s.value, receipt: s.receipt } } : {}),
 	};
 }
 
@@ -615,7 +570,6 @@ function semanticError(value: unknown): string | null {
 	} else if (value.confirmation !== undefined) {
 		return "gate decision confirmation is not valid for this outcome";
 	}
-	if (value.funnel !== undefined && !isFunnel(value.funnel)) return "gate decision funnel invalid";
 	if (value.detail !== undefined && typeof value.detail !== "string") return "gate decision detail invalid";
 	if (
 		!isRecord(value.integrity) ||
@@ -653,30 +607,21 @@ function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Rec
 		topology: decision.topology,
 		cycle: decision.cycle,
 		outcome: decision.outcome,
-		subjects: decision.subjects.map(subjectPayload),
-		...(decision.decider !== undefined ? { decider: subjectPayload(decision.decider) } : {}),
+		subjects: decision.subjects.map(cloneSubjectRef),
+		...(decision.decider !== undefined ? { decider: cloneSubjectRef(decision.decider) } : {}),
 		...(decision.correlation !== undefined ? { correlation: { ...decision.correlation } } : {}),
 		...(decision.winner !== undefined
 			? {
 					winner: {
 						index: decision.winner.index,
 						...(decision.winner.member !== undefined ? { member: decision.winner.member } : {}),
-						subject: subjectPayload(decision.winner.subject),
+						subject: cloneSubjectRef(decision.winner.subject),
 						branch: decision.winner.branch,
 					},
 				}
 			: {}),
 		...(decision.confirmation !== undefined
 			? { confirmation: { id: decision.confirmation.id, digest: decision.confirmation.digest } }
-			: {}),
-		...(decision.funnel !== undefined
-			? {
-					funnel: {
-						produced: decision.funnel.produced,
-						verified: decision.funnel.verified,
-						tied: decision.funnel.tied,
-					},
-				}
 			: {}),
 		...(decision.detail !== undefined ? { detail: decision.detail } : {}),
 		createdAt: decision.createdAt,
@@ -709,7 +654,6 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 		};
 	}
 	if (artifact.confirmation !== undefined) result.confirmation = { ...artifact.confirmation };
-	if (artifact.funnel !== undefined) result.funnel = { ...artifact.funnel };
 	if (artifact.detail !== undefined) result.detail = artifact.detail;
 	return result;
 }
@@ -754,7 +698,6 @@ function buildGateDecisionArtifact(
 		};
 	}
 	if (draft.confirmation !== undefined) withoutIntegrity.confirmation = { ...draft.confirmation };
-	if (draft.funnel !== undefined) withoutIntegrity.funnel = { ...draft.funnel };
 	if (draft.detail !== undefined) withoutIntegrity.detail = draft.detail;
 	const artifact: GateDecisionArtifact = {
 		...withoutIntegrity,
@@ -856,7 +799,7 @@ function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record
 			group: record.group,
 			topology: record.topology,
 			cycle: record.cycle,
-			subjects: record.subjects.map(subjectPayload),
+			subjects: record.subjects.map(cloneSubjectRef),
 			deciderRunId: record.deciderRunId,
 			finalOutput: record.finalOutput,
 			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),

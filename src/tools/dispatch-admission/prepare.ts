@@ -409,7 +409,10 @@ export function prepareStrippedArguments(
 						...(base.budget === undefined ? {} : { budget: base.budget }),
 						...(base.record === undefined ? {} : { record: base.record }),
 						executionRole: "judge",
-						task: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
+						task:
+							compete.select !== undefined
+								? `Plan-time capability check for the ${compete.candidates}-candidate tie-breaker judge (winner selected by host check '${compete.select.check}', metric '${compete.select.metric}', direction ${compete.select.direction}; judge runs only on an exact tie).`
+								: `Plan-time capability check for the ${compete.candidates}-candidate judge.`,
 						systemPrompt: JUDGE_GATE_PROMPT,
 						readOnly: true,
 						gate: { role: "judge", group: "plan-preview", cycle: 1, subjects },

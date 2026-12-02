@@ -15,26 +15,25 @@ import { JUDGED_CHECK_MAX_OUTPUT_BYTES } from "./scripts.js";
 
 export interface MeasureDeclaredCheckOptions {
 	cwd: string;
-	check: string;
+	/** Catalog check id (resolved from `cwd`) or an admission-resolved `DeclaredCheck` whose `cwd` is remapped into `cwd`. */
+	check: string | DeclaredCheck;
 	metric: string;
+	/** Commit SHA bound into the measurement receipt (e.g. a candidate branch HEAD). */
+	commit?: string;
 	signal?: AbortSignal;
 	shellSandbox?: MainSandboxPolicy;
 }
 
 export type MeasureDeclaredCheckOutcome =
-	| {
-			ok: true;
-			value: number;
-			receipt: string;
-			checkKind: DeclaredCheck["kind"];
-			execution: "succeeded";
-	  }
+	| { ok: true; ran: true; value: number; receipt: string; checkKind: DeclaredCheck["kind"]; execution: "succeeded" }
+	| { ok: false; ran: false; reason: string }
 	| {
 			ok: false;
+			ran: true;
 			reason: string;
-			receipt?: string;
-			checkKind?: DeclaredCheck["kind"];
-			execution?: "aborted" | "timed-out" | "failed";
+			receipt: string;
+			checkKind: DeclaredCheck["kind"];
+			execution: "aborted" | "timed-out" | "failed";
 	  };
 
 /** Read `metric` from a check's stdout; a perf-budget check's `wall_ms` falls back to the measured duration. */
@@ -67,22 +66,26 @@ function measureTail(stdout: string, stderr: string): string {
 
 /** Run one declared catalog check in `cwd`, extract `metric`, and return its value and sha256 receipt. */
 export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions): Promise<MeasureDeclaredCheckOutcome> {
-	const { cwd, check: name, metric, signal, shellSandbox } = options;
-	if (typeof metric !== "string" || metric.length === 0 || metric.length > 200) {
-		return { ok: false, reason: "a metric is a non-empty key" };
+	const { cwd, check: target, metric, commit, signal, shellSandbox } = options;
+	if (metric.length === 0 || metric.length > 200) {
+		return { ok: false, ran: false, reason: "a metric is a non-empty key" };
 	}
-	const resolution = resolveVerifyCall(cwd, { check: name });
-	if (resolution.kind !== "catalog") {
-		return {
-			ok: false,
-			reason: resolution.kind === "unresolved" ? resolution.message : `'${name}' is not a check the project declares`,
-		};
-	}
-	const check = resolution.check;
+	let check: DeclaredCheck;
+	if (typeof target === "string") {
+		const resolution = resolveVerifyCall(cwd, { check: target });
+		if (resolution.kind !== "catalog") {
+			return {
+				ok: false,
+				ran: false,
+				reason: resolution.kind === "unresolved" ? resolution.message : `'${target}' is not a check the project declares`,
+			};
+		}
+		check = resolution.check;
+	} else check = target;
 	const [file, ...args] = check.command;
-	if (file === undefined) return { ok: false, reason: `check '${check.id}' has an empty argv` };
+	if (file === undefined) return { ok: false, ran: false, reason: `check '${check.id}' has an empty argv` };
 	const at = resolveProjectVerifierExecutionCwd(check.cwd, cwd);
-	if (at instanceof Error) return { ok: false, reason: at.message };
+	if (at instanceof Error) return { ok: false, ran: false, reason: at.message };
 	const result = await runCommandVector(file, args, {
 		cwd: at,
 		workspaceRoot: cwd,
@@ -91,30 +94,28 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 		...(signal !== undefined ? { signal } : {}),
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
 	});
-	const measured: { ok: true; value: number } | { ok: false; reason: string } = result.aborted
-		? { ok: false, reason: "aborted" }
+	const measured = result.aborted
+		? ({ ok: false, reason: "aborted" } as const)
 		: result.timedOut
-			? { ok: false, reason: `timed out after ${check.timeoutMs}ms` }
+			? ({ ok: false, reason: `timed out after ${check.timeoutMs}ms` } as const)
 			: result.outputCapped
-				? { ok: false, reason: "output exceeded the judged-check ceiling" }
+				? ({ ok: false, reason: "output exceeded the judged-check ceiling" } as const)
 				: result.exitCode !== 0
-					? {
+					? ({
 							ok: false,
 							reason: `exited with code ${result.exitCode ?? "?"}${measureTail(result.stdout, result.stderr)}`,
-						}
+						} as const)
 					: objectiveFromOutput(check, metric, result.stdout, result.durationMs);
-	const failureExecution: "aborted" | "timed-out" | "failed" = result.aborted
-		? "aborted"
-		: result.timedOut
-			? "timed-out"
-			: "failed";
-	const execution = measured.ok ? "succeeded" : failureExecution;
+	const execution = measured.ok ? "succeeded" : result.aborted ? "aborted" : result.timedOut ? "timed-out" : "failed";
 	const receipt = sha256Hex(
 		JSON.stringify({
 			contract: "pancode.measure.receipt",
-			check: name,
+			check: check.id,
 			metric,
 			kind: check.kind,
+			argv: check.command,
+			cwd: check.cwd,
+			...(commit !== undefined ? { commit } : {}),
 			execution,
 			exitCode: result.exitCode,
 			...(measured.ok ? { value: measured.value } : { reason: measured.reason }),
@@ -122,7 +123,14 @@ export async function measureDeclaredCheck(options: MeasureDeclaredCheckOptions)
 		}),
 	);
 	if (measured.ok) {
-		return { ok: true, value: measured.value, receipt, checkKind: check.kind, execution: "succeeded" };
+		return { ok: true, ran: true, value: measured.value, receipt, checkKind: check.kind, execution: "succeeded" };
 	}
-	return { ok: false, reason: measured.reason, receipt, checkKind: check.kind, execution: failureExecution };
+	return {
+		ok: false,
+		ran: true,
+		reason: measured.reason,
+		receipt,
+		checkKind: check.kind,
+		execution: execution === "succeeded" ? "failed" : execution,
+	};
 }

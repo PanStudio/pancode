@@ -20,9 +20,8 @@ export const LEDGER_ENTRY_MAX_BYTES = 8192;
 /** Discretionary posts one attempt may land (D9). Not configurable. */
 export const LEDGER_POSTS_PER_ATTEMPT = 20;
 /**
- * Maximum candidate scores attached to one contest verdict entry: one score per
- * compete candidate, above today's 4-candidate cap and the planned 8-seat team
- * cap, while keeping a verdict entry under the 8,192-byte entry cap.
+ * Maximum candidate scores attached to one contest verdict entry: above today's
+ * 4-candidate cap while keeping a verdict entry under the 8,192-byte entry cap.
  */
 export const LEDGER_VERDICT_MAX_SCORES = 8;
 

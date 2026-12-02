@@ -7,7 +7,9 @@
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
 import { sha256Hex } from "../../core/hash.js";
-import { type BodyOf, LEDGER_VERDICT_MAX_SCORES, type LedgerAuthor } from "../../lib/worker-wire/agentives.js";
+import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
+import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
+import type { RunGateSubjectScore } from "../dispatch/types.js";
 import type { CollectiveView } from "./fold.js";
 import { closeCollective, openPeerCollective, type PeerCollective } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
@@ -210,14 +212,7 @@ interface ContestBoardOptions {
 	plan?: string | undefined;
 }
 
-interface ContestVerdictScore {
-	slot: number;
-	member?: number;
-	check: string;
-	metric: string;
-	value: number;
-	receipt: string;
-}
+type ContestVerdictScore = RunGateSubjectScore & { slot: number; member?: number };
 
 export interface ContestBoard {
 	readonly ledger: AgentLedger;

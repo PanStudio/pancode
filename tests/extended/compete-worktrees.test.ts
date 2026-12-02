@@ -652,6 +652,7 @@ it("compete with select lands the best host-measured candidate, records all valu
 					ok(value !== undefined, `unexpected candidate worktree ${cwd}`);
 					return {
 						ok: true,
+						ran: true,
 						value,
 						receipt: String(ordinal).repeat(64),
 						checkKind: "command",
@@ -685,7 +686,6 @@ it("compete with select lands the best host-measured candidate, records all valu
 		strictEqual(decision.winner?.index, 2);
 		strictEqual(decision.decider, undefined);
 		strictEqual(decision.correlation, undefined);
-		deepStrictEqual(decision.funnel, { produced: 3, verified: 3, tied: 0 });
 		deepStrictEqual(
 			decision.subjects.map((subject) => ({
 				check: subject.score?.check,
@@ -806,6 +806,7 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 					ok(value !== undefined, `unexpected team member worktree ${cwd}`);
 					return {
 						ok: true,
+						ran: true,
 						value,
 						receipt: tag.replace(".", "").repeat(32),
 						checkKind: "command",
@@ -843,7 +844,6 @@ it("compete with team opens one peers collective per slot, assigns distinct memb
 		strictEqual(decision.winner?.index, 2);
 		strictEqual(decision.winner?.member, 1);
 		strictEqual(decision.winner?.branch, `pancode/compete/${decision.group}/2.1`);
-		deepStrictEqual(decision.funnel, { produced: 4, verified: 4, tied: 0 });
 		const scan = readAgentLedgerFiles("compete-team-s2");
 		const state = foldLedger(scan.entries);
 		const contest = state.collectives.find((c) => c.policy.form === "competitors");
