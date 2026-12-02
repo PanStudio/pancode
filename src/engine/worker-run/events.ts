@@ -5,7 +5,7 @@
  * The event stream of a native worker run: one subscriber on the engine agent that completes
  * middleware rounds, opens and settles each model call's telemetry, stamps usage and failure on
  * each answer, hands tool and message events to the evidence and result hooks in a fixed order,
- * and forwards every event to the run's output.
+ * and forwards every event to the run's output, a retried run's boundary aside (recovery.ts).
  */
 
 import { classifyCallFailure } from "../../core/call-failure.js";
@@ -14,6 +14,7 @@ import { normalizeTokenUsage } from "../../core/token-split.js";
 import type { AgentMessage } from "../types.js";
 import { hostWrittenExchange, isAssistantMessage } from "../worker-assistant-reply.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
+import { emitWorkerEvent } from "./recovery.js";
 import type { WorkerRunScope } from "./scope.js";
 
 export function subscribeWorkerEvents(scope: WorkerRunScope): () => void {
@@ -113,7 +114,7 @@ export function subscribeWorkerEvents(scope: WorkerRunScope): () => void {
 		}
 		onToolEvent(event);
 		onMessageEnd(event);
-		emit(event);
+		emitWorkerEvent(scope, event);
 	});
 	return unsubscribe;
 }

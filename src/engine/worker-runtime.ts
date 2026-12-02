@@ -99,6 +99,10 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		contractResponseFormat: undefined,
 		permissionFailure: false,
 		activeEscalation: null,
+		recoveryAttempts: 0,
+		recoveryAttemptFrom: null,
+		heldRunEnd: null,
+		recoveryResuming: false,
 		get registry() {
 			return registry;
 		},

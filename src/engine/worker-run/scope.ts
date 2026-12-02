@@ -20,6 +20,7 @@ import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import type { FlowRestrictionSet } from "../../domains/safety/information-flow.js";
 import type { RunEffectsRecorder } from "../../domains/safety/run-effects.js";
+import type { RecoveryFailure } from "../../domains/session/retry.js";
 import type { seedRecallLineage } from "../../lib/worker-wire/context-seed.js";
 import type { WorkerBudget } from "../../lib/worker-wire/spec-contract.js";
 import type { resolveAgentTools } from "../../tools/agent-tools.js";
@@ -80,6 +81,14 @@ export interface WorkerRunScope {
 	contractResponseFormat: Record<string, unknown> | undefined;
 	permissionFailure: boolean;
 	activeEscalation: ActiveEscalation | null;
+	/** Requests the run sent again in place after a transient failure (GAP 2). */
+	recoveryAttempts: number;
+	/** Where the current attempt's messages start; null before a retry, when the run's own messages are the attempt. */
+	recoveryAttemptFrom: number | null;
+	/** A failed run's agent_end, held off the output while its request goes out again. */
+	heldRunEnd: { event: Extract<AgentEvent, { type: "agent_end" }>; failure: RecoveryFailure } | null;
+	/** The retry's continue is starting, so its agent_start stays off the output. */
+	recoveryResuming: boolean;
 	readonly registry: ReturnType<typeof createWorkerToolRegistry>;
 	readonly agent: ReturnType<typeof createEngineAgent>["agent"];
 	readonly safety: ReturnType<typeof prepareNativeWorker>["safety"];
