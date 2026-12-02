@@ -2344,8 +2344,9 @@ describe("dispatch admission boundary", () => {
 		const writesArtifact = (id: string) => id === "architect";
 		const evaluate = (agent: string, task: string) => {
 			const parsed = dispatchRequestsFromArgs({ agent, tasks: [task] }, { auto });
-			if (!parsed.ok) return parsed;
-			const refusal = taskForbidsWritesRefusal(parsed.requests[0]!, writesArtifact);
+			const first = parsed.ok ? parsed.requests[0] : undefined;
+			if (!parsed.ok || first === undefined) return parsed;
+			const refusal = taskForbidsWritesRefusal(first, writesArtifact);
 			return refusal === null ? parsed : { ok: false as const, message: refusal };
 		};
 		const refused = evaluate("architect", "Design the cache split. Do not write any files.");
