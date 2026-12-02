@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import { describeCallTarget } from "../../lib/call-target/call-target.js";
 import type { LedgerProposal } from "../../lib/worker-wire/agentives.js";
 import type {
 	WorkerGrantRequestFrame,
@@ -218,14 +217,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			denyAtOnce("the run was not registered yet");
 			return;
 		}
-		// When a long command's target could not fit beside `effect` in the control frame, reconstruct
-		// the full redacted target from `effect` so the approval card still shows the whole command.
-		const target =
-			request.target !== undefined && !/ … \+\d+ more characters$/u.test(request.target)
-				? request.target
-				: request.effect !== null
-					? describeCallTarget(request.effect.tool, request.effect.args, undefined, Number.POSITIVE_INFINITY)
-					: request.target;
 		const opened = rt.grants.grantBroker.open({
 			workerRequestId: request.requestId,
 			runId,
@@ -243,7 +234,7 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 			cwd: lifecycle.cwd,
 			permitTools: lifecycle.permit.ceiling.tools,
 			summary: request.summary,
-			...(target !== undefined && target.length > 0 ? { target } : {}),
+			...(request.target !== undefined ? { target: request.target } : {}),
 			...(request.consequence !== undefined ? { consequence: [...request.consequence] } : {}),
 			reasons: request.reasons,
 			// A window this process runs ends the request and a hold can reach the
