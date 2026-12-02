@@ -155,7 +155,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/Qwen/Qwen3.8-27B
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json
       generationConfig: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/chat_template.jinja
@@ -358,7 +358,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/Qwen/Qwen3.5-4B
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json
       generationConfig: Not published; raw/main/generation_config.json returned HTTP 404 on retrieval.
       chatTemplate: https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/chat_template.jinja
