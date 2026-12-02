@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { realpathSync } from "node:fs";
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { PROJECT_TRUST_SURFACES } from "../core/views/trust-words.js";
 import {
 	captureProjectSurface,
@@ -81,6 +82,14 @@ export function runConfigTrustCommand(args: ReadonlyArray<string>, cwd = process
 	}
 	const approve = hash !== undefined;
 	const preview = !approve && !revoke;
+	if (!preview && startedUnderPancodeAgent()) {
+		fail(
+			"admission_refused",
+			"workspace trust changes are operator-only and cannot run from a PanCode agent shell; use /trust in the session or run pancode config trust from your own terminal",
+			json,
+		);
+		return 1;
+	}
 	try {
 		if (revoke) {
 			revokeProjectSurfaceTrust(cwd, surface);
