@@ -44,7 +44,7 @@ const STATUS_PRESENTATION: Record<TaskBoardTask["status"], { glyph: string; toke
 	pending: { glyph: GLYPH.queued, token: "annotation", label: "pending" },
 	active: { glyph: GLYPH.running, token: "activity", label: "active" },
 	completed: { glyph: GLYPH.ok, token: "success", label: "done" },
-	blocked: { glyph: GLYPH.phaseBlocked, token: "warning", label: "blocked" },
+	blocked: { glyph: GLYPH.phaseBlocked, token: "attention", label: "blocked" },
 	cancelled: { glyph: GLYPH.cancelled, token: "annotation", label: "dropped" },
 };
 

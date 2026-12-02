@@ -123,11 +123,6 @@ export interface FrameOptions {
 }
 
 /**
- * A closed framed island. First-party surfaces do not draw one: an
- * out-of-flow summary is an open island (`openIsland` in `primitives.ts`), a
- * titled light rule with indented rows. `frame()` stays for extension panels
- * (`src/interactive/surfaces/*`).
- *
  * ```
  * ┌─ Title ──────────────────── meta ─┐
  * │ body line                         │

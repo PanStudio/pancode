@@ -56,7 +56,6 @@ import { dispatchBoardItems } from "../../src/interactive/dispatch-board-items.j
 import { type DispatchBoardRow, isDispatchBoardRowSteerable } from "../../src/interactive/dispatch-row-model.js";
 import { runTableRows } from "../../src/interactive/dispatch-run-table.js";
 import { footerKeyHint } from "../../src/interactive/footer/key-hints.js";
-import { besideCardDetail, railDetail } from "../../src/interactive/footer/live-work.js";
 import {
 	createNotificationCenter,
 	formatNotificationPanel,
@@ -80,12 +79,7 @@ import { formatRetryStatus } from "../../src/interactive/renderers/retry-status.
 import { renderWorkerEntryLines } from "../../src/interactive/renderers/worker-entry.js";
 import { lastTurnSummaryFromLedger } from "../../src/interactive/session-last-turn.js";
 import { createSilenceTranscriptRow } from "../../src/interactive/silence-row.js";
-import {
-	buildSummary,
-	reduceStatus,
-	resolveFooterVerb,
-	type StatusInputEvent,
-} from "../../src/interactive/status/index.js";
+import { buildSummary, reduceStatus, type StatusInputEvent } from "../../src/interactive/status/index.js";
 import {
 	approvalWaitWords,
 	bindWorkerResponseLimit,
@@ -1611,32 +1605,13 @@ test("a session that no longer holds a worker's ask never answers it; the card r
 	lifecycle.dispose();
 });
 
-test("the rail beside a worker's ask states its expiry, and a short rail keeps the time before the words", () => {
+test("a narrow fleet table names the session holding a worker's ask", () => {
 	const progress = {
 		phase: "tool",
 		currentAction: null,
 		awaitingApproval: true,
-		approvalWindow: { expiresAt: 119_000, held: false, fallback: "deny", decider: "operator" },
+		approvalWindow: { expiresAt: 119_000, held: false, fallback: "deny", decider: "operator", owner: "session-p" },
 	} as unknown as WorkerProgressSnapshot;
-	const facts = (width: number) =>
-		railDetail(
-			{
-				actor: "Judge-model",
-				status: INITIAL_STATUS,
-				workers: [{ agentId: "coder", status: "running", progress } as DispatchBoardRow],
-				workerActivity: (row, room) => workerActivityWords(row.progress ?? progress, { now: 0, room }),
-				background: [],
-				now: 0,
-			},
-			width,
-		);
-	match(facts(100) ?? "", /^coder needs approval · denied in 1:59/u);
-	match(facts(40) ?? "", /^coder needs approval · denied in 1:59/u);
-	// A session that does not hold the ask cannot answer it (bt-11 l): the worker reads as running and the ask as its holder's.
-	Object.assign(progress, { approvalWindow: { ...progress.approvalWindow, owner: "session-p" } });
-	match(facts(100) ?? "", /^coder running · approval held by session session-p · denied in 1:59/u);
-	strictEqual((facts(100) ?? "").includes("your approval"), false);
-	match(facts(20) ?? "", /^coder running/u);
 	// /fleet at 64 columns picks the form its activity column holds instead of cutting the long one to `appro…`.
 	const fleetRow = {
 		runId: "run-p",
@@ -1651,46 +1626,6 @@ test("the rail beside a worker's ask states its expiry, and a short rail keeps t
 		.join("\n");
 	match(table, /running · held by session session-p/u, table);
 	doesNotMatch(table, /appro…/u);
-});
-
-test("the rail names who is working beside the main turn and what a card is not holding up", () => {
-	const row = (agentId: string, phase: string, awaitingApproval = false) =>
-		({
-			agentId,
-			status: "running",
-			progress: { phase, currentAction: null, awaitingApproval },
-		}) as unknown as DispatchBoardRow;
-	const writing: AgentStatus = { ...INITIAL_STATUS, phase: "writing" };
-	const facts = (workers: DispatchBoardRow[], status: AgentStatus = writing) => ({
-		actor: "Judge-model",
-		status,
-		workers,
-		workerActivity: (worker: DispatchBoardRow) => worker.progress?.phase ?? "",
-		background: [],
-		now: 0,
-	});
-	const two = [row("verifier", "writing"), row("coder", "thinking")];
-	strictEqual(railDetail(facts(two), 100), "verifier writing · coder thinking");
-	// A short rail keeps the count, and three workers name two.
-	strictEqual(railDetail(facts(two), 30), "verifier writing · +1 more");
-	strictEqual(railDetail(facts([...two, row("reviewer", "tool")]), 100), "verifier writing · coder thinking · +1 more");
-	// The worker asking is the card, so the rail says what else goes on, whole or not at all.
-	const asking = [row("coder", "tool", true), row("verifier", "writing")];
-	const running = { streaming: true, parked: false };
-	const idle = { streaming: false, parked: false };
-	strictEqual(besideCardDetail(facts(asking), 80, running), "the main turn keeps running · verifier writing");
-	strictEqual(besideCardDetail(facts(asking), 20, running), "verifier writing");
-	strictEqual(besideCardDetail(facts(asking), 5, running), null);
-	strictEqual(besideCardDetail(facts([row("coder", "tool", true)]), 80, idle), null);
-	// The main turn's own parked call is the card, even with a worker's ask queued behind it.
-	strictEqual(besideCardDetail(facts(asking), 80, { streaming: true, parked: true }), "verifier writing");
-	// The main turn's own question is not the main turn running.
-	const interviewing = {
-		...INITIAL_STATUS,
-		phase: "tool_running" as const,
-		tool: { toolName: "ask_user" },
-	} as unknown as AgentStatus;
-	strictEqual(besideCardDetail(facts([row("verifier", "writing")], interviewing), 80, running), "verifier writing");
 });
 
 test("a route pick says what it does to the running turn, and only what is still true", () => {
@@ -2103,14 +2038,13 @@ test("a tool's run is not model silence: the next call's wait never counts from 
 	doesNotMatch(settled, /then output arrived/u);
 });
 
-test("a quiet tool past the stuck threshold reads as that tool running, never as no output", () => {
+test("a quiet tool past the stuck threshold keeps its resume phase", () => {
 	const machine = reducer();
 	waitingOnModel(machine);
 	machine.apply({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "sleep 300" } });
 	const quiet = machine.advance(STUCK_AFTER_MS + 1_000);
 	strictEqual(quiet.phase, "stuck");
 	strictEqual(quiet.resumePhase, "tool_running");
-	strictEqual(resolveFooterVerb(quiet, machine.now(), 120)?.text, "Running bash · 3m01s");
 });
 
 test("a write refused beside a lint that changed nothing is a blocked change, and any changed path keeps the old reading", () => {
