@@ -439,13 +439,7 @@ async function recordBatchWorktreeSubmissions(
 					: existsSync(worktree.path)
 						? worktree.path
 						: undefined;
-			if (gitCwd === undefined) {
-				reportDispatchDiagnostic(
-					`record submission for worktree run ${run.receipt.runId}`,
-					new Error(`checkout root unavailable for branch ${worktree.branch}`),
-				);
-				continue;
-			}
+			if (gitCwd === undefined) throw new Error(`checkout root unavailable for branch ${worktree.branch}`);
 			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
 			if (commit.length === 0) continue;
 			let base = worktree.base;
@@ -456,13 +450,7 @@ async function recordBatchWorktreeSubmissions(
 					base = undefined;
 				}
 			}
-			if (base === undefined || base.length === 0) {
-				reportDispatchDiagnostic(
-					`record submission for worktree run ${run.receipt.runId}`,
-					new Error(`base commit unknown for branch ${worktree.branch}`),
-				);
-				continue;
-			}
+			if (base === undefined || base.length === 0) throw new Error(`base commit unknown for branch ${worktree.branch}`);
 			const facts = submissionGitFacts(gitCwd, base, commit);
 			if (facts === null) continue;
 			let check = submissionCheckSummary(run.receipt.hostVerification);
