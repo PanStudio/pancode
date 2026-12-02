@@ -162,6 +162,8 @@ export interface WorkerPromptInputs {
 	turnConstraints?: TurnConstraints;
 	/** Dispatch-owned restriction on this worker run. */
 	readOnly?: boolean;
+	/** Operator-approved read-only roots outside the workspace for this worker run. */
+	extraReadRoots?: ReadonlyArray<string>;
 	/**
 	 * Whether the selected connection can attach canonical PanCode tool schemas.
 	 * `null` means the delegated connection's inventory is not observable.
@@ -1546,7 +1548,19 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 	if (steering) push("steering", steering.body);
 	push("tool-contract", renderWorkerToolContractBlock(inputs));
 	push("safety", renderWorkerSafetySection(safety, inputs));
-	if (readOnly) push("dispatch.read-only", readOnly.body);
+	if (readOnly) {
+		const extraRoots = inputs.extraReadRoots ?? [];
+		const readOnlyBody =
+			extraRoots.length > 0
+				? [
+						"# Read-only run",
+						"This dispatch is read-only: the run must leave every user file unchanged. Inspection is permitted inside the workspace and in the operator-approved external read-only root(s) below:",
+						extraRoots.map((root) => `- ${root}`).join("\n"),
+						"Do not write files or read outside the workspace and those approved external read-only roots. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
+					].join("\n\n")
+				: readOnly.body;
+		push("dispatch.read-only", readOnlyBody);
+	}
 	push("persona", inputs.persona.body);
 	for (const fragment of inputs.additionalFragments ?? []) {
 		push(fragment.id, fragment.body);

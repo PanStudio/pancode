@@ -356,6 +356,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			...(sister !== null ? { projectCustomization: "operator-only" as const } : {}),
 			...(req.turnConstraints ? { turnConstraints: req.turnConstraints } : {}),
 			...(readOnly ? { readOnly: true } : {}),
+			...(req.extraReadRoots !== undefined && req.extraReadRoots.length > 0 ? { extraReadRoots: req.extraReadRoots } : {}),
 			providerSupportsTools: connection.runtime.kind === "subprocess" ? null : connectionToolCapability(connection),
 			toolNames: effectiveTools,
 			toolPromptHints: toolPromptHintsForNames(effectiveTools, hasBoundSkills ? "bound-worker" : "worker"),
