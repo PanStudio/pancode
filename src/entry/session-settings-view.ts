@@ -19,6 +19,7 @@ import { readSettings, updateSettings } from "../core/config.js";
 import type { OutputStyle } from "../core/defaults.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardrails.js";
+import { modelRouteGuarded } from "../core/response-model-id.js";
 import { type RouteProvenance, resolveRouteProvenance } from "../core/route-provenance.js";
 import {
 	applyOverrides,
@@ -522,6 +523,18 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 					bumpSessionState();
 				},
 				persistThinkingLevel: persistCurrentThinkingLevel,
+				configuredChatRoute: () => {
+					const chat = (config?.get() ?? readSettings()).chat;
+					return { connection: chat.connection ?? null, model: chat.model ?? null };
+				},
+				listedModelsForConnection: (connectionId) => {
+					const status = providers.list().find((entry) => entry.connection.id === connectionId);
+					if (!status || !modelRouteGuarded(status.runtime)) return null;
+					return (status.discoveredModelsSource === "probe" || status.discoveredModelsSource === "cache") &&
+						status.discoveredModels.length > 0
+						? status.discoveredModels
+						: null;
+				},
 			},
 			pinned,
 		);
