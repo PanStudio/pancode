@@ -74,6 +74,27 @@ import {
 	reviewSettingsFromArgs,
 } from "./settings.js";
 
+function validateWorktreeRequests(
+	requests: ReadonlyArray<DispatchRequest>,
+	mode: DispatchMode,
+	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
+): string | null {
+	const parentCheckout = gitCheckoutRoot(process.cwd());
+	for (const request of requests) {
+		if (request.worktree !== true) continue;
+		if (mode === "compete") return "worktree_compete_incompatible";
+		if (parentCheckout === null) return "worktree_non_git_checkout";
+		if (gitHeadIsUnborn(parentCheckout)) return WORKTREE_UNBORN_HEAD_MESSAGE;
+		if (specs.find((candidate) => candidate.id === request.agentId)?.capabilityClass === "read-only") {
+			return "worktree_read_only_agent";
+		}
+		if (request.cwd !== undefined && relativePathEscapes(relative(parentCheckout, resolve(request.cwd)))) {
+			return "worktree_cwd_outside_checkout";
+		}
+	}
+	return null;
+}
+
 function parseBatchSelect(
 	args: Record<string, unknown>,
 	mode: DispatchMode,
@@ -342,22 +363,8 @@ export function prepareStrippedArguments(
 		if (conflict !== null && !confineGrantOnlyWriters(parsed.requests, specs)) return shapeRejection(args, conflict);
 		announceOverlappingWriteRoots(deps, args, parsed.requests, parsed.positions);
 	}
-	const parentCheckout = gitCheckoutRoot(process.cwd());
-	for (const request of parsed.requests) {
-		if (request.worktree !== true) continue;
-		if (mode === "compete") return shapeRejection(args, "worktree_compete_incompatible");
-		if (parentCheckout === null) return shapeRejection(args, "worktree_non_git_checkout");
-		if (gitHeadIsUnborn(parentCheckout)) return shapeRejection(args, WORKTREE_UNBORN_HEAD_MESSAGE);
-		const spec = deps.getAgentSpecs().find((candidate) => candidate.id === request.agentId);
-		if (spec?.capabilityClass === "read-only") return shapeRejection(args, "worktree_read_only_agent");
-		if (request.cwd !== undefined) {
-			const requested = resolve(request.cwd);
-			const rel = relative(parentCheckout, requested);
-			if (relativePathEscapes(rel)) {
-				return shapeRejection(args, "worktree_cwd_outside_checkout");
-			}
-		}
-	}
+	const worktreeRejection = validateWorktreeRequests(parsed.requests, mode, specs);
+	if (worktreeRejection !== null) return shapeRejection(args, worktreeRejection);
 	const reviewResult = reviewSettingsFromArgs(args);
 	if (!reviewResult.ok) return shapeRejection(args, reviewResult.message);
 	if (reviewResult.review !== undefined) {
