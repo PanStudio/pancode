@@ -502,18 +502,14 @@ async function closeBatchCollective(
 	const runIds = new Set<string>(receiptsByRun.keys());
 	for (const attempt of view.attempts) if (attempt.run !== undefined) runIds.add(attempt.run);
 	let totalTokens = 0;
-	let seatCreditsNanoAiu = 0;
-	let hasSeatCredits = false;
+	let seatCreditsNanoAiu: number | undefined;
 	for (const runId of runIds) {
 		const receipt = receiptsByRun.get(runId);
 		const verified = readVerifiedRun(pancodeStateDir(), runId);
 		const usage = receipt?.spendSums.usage ?? verified?.settled.usage;
 		if (usage !== undefined) totalTokens += factKnownValue(usage.input) + factKnownValue(usage.output);
 		const credits = verified?.settled.economics.additive.seatCredits.nanoAiu;
-		if (credits !== undefined && credits.kind === "estimated") {
-			seatCreditsNanoAiu += credits.value;
-			hasSeatCredits = true;
-		}
+		if (credits?.kind === "estimated") seatCreditsNanoAiu = (seatCreditsNanoAiu ?? 0) + credits.value;
 	}
 	const deadlineAt = view.policy.limits.deadlineAt;
 	const timedOut =
@@ -526,7 +522,7 @@ async function closeBatchCollective(
 		...(envelope.deadlineMs !== undefined ? { elapsedMs } : {}),
 		...(envelope.tokens !== undefined || totalTokens > 0 ? { tokens: Math.max(0, Math.round(totalTokens)) } : {}),
 		...(envelope.runs !== undefined ? { runs: collectiveRunsUsed(view.attempts) } : {}),
-		...(hasSeatCredits ? { seatCreditsNanoAiu: Math.max(0, Math.round(seatCreditsNanoAiu)) } : {}),
+		...(seatCreditsNanoAiu !== undefined ? { seatCreditsNanoAiu: Math.max(0, Math.round(seatCreditsNanoAiu)) } : {}),
 	};
 	const closeEnvelope: CloseEnvelope = { spend, ...(endedBy === undefined ? {} : { endedBy }) };
 	await closeCollective(board.ledger, board.collective, canceled, undefined, closeEnvelope);
