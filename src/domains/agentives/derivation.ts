@@ -64,13 +64,9 @@ function sharesHunk(candidate: SubmissionRecord, earlierHunks: ReadonlySet<strin
 	return candidate.hunks.some((digest) => earlierHunks.has(digest));
 }
 
-/** Entry ids have the invariant `e<seq>` (`store.ts` stamps `id: \`e${seq}\``), so the id names its kernel seq. */
-function entrySeq(entryId: string): number {
-	return Number(entryId.slice(1));
-}
-
+/** Entry ids have the invariant `e<seq>` (`store.ts` stamps `id: \`e${seq}\``), so `end` names its kernel seq. */
 function exposureSeq(submission: Pick<SubmissionRecord, "end">): number {
-	return entrySeq(submission.end);
+	return Number(submission.end.slice(1));
 }
 
 function toSource(entry: SubmissionRecord): DerivationSource {
