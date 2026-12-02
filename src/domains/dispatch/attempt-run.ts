@@ -10,7 +10,9 @@ import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
+	attemptEventIdentity,
 	budgetExemptRoute,
+	fleetBoardFields,
 	LOCAL_RUN_NODE,
 	rootOriginFields,
 	routeMoveFields,
@@ -196,34 +198,17 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const fleetIdentity = {
 			sessionId: req.ownerSessionId ?? null,
 			...rootOriginFields(req),
-			budget: lifecycle.budgetEnvelope,
-			...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
-			...(placement !== undefined && placement !== null ? { node: placement.node.id } : {}),
-			...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
-			...(lifecycle.connection.modelCapabilities !== undefined &&
-			lifecycle.connection.modelCapabilities !== null &&
-			lifecycle.connection.modelCapabilities.contextWindow > 0
-				? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
-				: {}),
+			...fleetBoardFields(req, lifecycle, endpoint, placement),
 		};
 		const runId = envelope.id;
+		const eventIdentity = attemptEventIdentity(runId, req, lifecycle);
 		const startedLineage = attempt.lineage;
 		const journalContext = attempt.runJournal?.context ?? rt.route.sinklessRunContext(runId, req.ownerSessionId);
 		const publishStarted = (live: SpawnedWorker): void => {
 			context.bus.emit(
 				"run.started",
 				{
-					runId,
-					agentId: req.agentId,
-					task: req.task,
-					agentAudience: lifecycle.agentAudience,
-					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.connection.connection.id,
-					wireModelId: lifecycle.connection.wireModelId,
-					runtimeId: lifecycle.connection.runtime.id,
-					runtimeKind: lifecycle.runtimeKind,
+					...eventIdentity,
 					pid: live.pid,
 					...(live.processCommand !== undefined ? { processCommand: live.processCommand } : {}),
 					...fleetIdentity,
@@ -240,15 +225,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			context.bus.emit(
 				"run.enqueued",
 				{
-					runId: envelope.id,
-					agentId: req.agentId,
-					task: req.task,
-					agentAudience: lifecycle.agentAudience,
-					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.connection.connection.id,
-					wireModelId: lifecycle.connection.wireModelId,
-					runtimeId: lifecycle.connection.runtime.id,
-					runtimeKind: lifecycle.runtimeKind,
+					...eventIdentity,
 					...fleetIdentity,
 				},
 				attempt.runJournal?.context,
@@ -316,15 +293,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 					? nodeComponentRemedyEvent(workerEvent, placement.node.id)
 					: workerEvent;
 			context.bus.emit("run.progressed", {
-				runId: envelope.id,
-				agentId: req.agentId,
-				task: req.task,
-				agentAudience: lifecycle.agentAudience,
-				requestOrigin: lifecycle.requestOrigin,
-				connectionId: lifecycle.connection.connection.id,
-				wireModelId: lifecycle.connection.wireModelId,
-				runtimeId: lifecycle.connection.runtime.id,
-				runtimeKind: lifecycle.runtimeKind,
+				...attemptEventIdentity(envelope.id, req, lifecycle),
 				event,
 			});
 		},

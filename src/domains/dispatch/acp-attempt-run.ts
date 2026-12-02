@@ -52,6 +52,15 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	let runningRowPersisted: Promise<void> = Promise.resolve();
 	let lineage!: RunLineage;
 	let identity!: ReturnType<typeof detectRunIdentity>;
+	const acpEventBase = {
+		agentId: req.agentId,
+		task: req.task,
+		requestOrigin: lifecycle.requestOrigin,
+		connectionId,
+		wireModelId,
+		runtimeId,
+		runtimeKind: "acp-delegation" as const,
+	};
 	try {
 		envelope = runRegistryRef.create({
 			projection: runLedgerProjection(req, lifecycle.pathScope),
@@ -119,14 +128,8 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				"run.enqueued",
 				{
 					runId: envelope.id,
+					...acpEventBase,
 					sessionId: req.ownerSessionId ?? null,
-					agentId: req.agentId,
-					task: req.task,
-					requestOrigin: lifecycle.requestOrigin,
-					connectionId,
-					wireModelId,
-					runtimeId,
-					runtimeKind: "acp-delegation",
 				},
 				runJournal?.context,
 			);
@@ -134,18 +137,12 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		context.bus.emit(
 			"run.started",
 			{
-				budget: budgetEnvelope,
 				runId: envelope.id,
+				...acpEventBase,
+				budget: budgetEnvelope,
 				sessionId: req.ownerSessionId ?? null,
-				agentId: req.agentId,
-				task: req.task,
-				requestOrigin: lifecycle.requestOrigin,
 				...rootOriginFields(req),
 				...routeMoveFields(req, connectionId, wireModelId),
-				connectionId,
-				wireModelId,
-				runtimeId,
-				runtimeKind: "acp-delegation",
 				pid: acp.pid,
 				processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
 				assignmentId: lineage.rootRunId,
@@ -174,17 +171,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	const eventPump = startDispatchEventPump(acp.events, foldAcpEvent, {
 		onEvent: (event) => {
 			if (isRecord(event) && event.type === "heartbeat") return;
-			context.bus.emit("run.progressed", {
-				runId: envelope.id,
-				agentId: req.agentId,
-				task: req.task,
-				requestOrigin: lifecycle.requestOrigin,
-				connectionId,
-				wireModelId,
-				runtimeId,
-				runtimeKind: "acp-delegation",
-				event,
-			});
+			context.bus.emit("run.progressed", { runId: envelope.id, ...acpEventBase, event });
 		},
 		onError: (error) => {
 			delegation.toolTelemetryIngestionErrors += 1;
