@@ -20,6 +20,7 @@ import { dockGrowthRows } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, innermostEscapeLayer } from "../escape-layers.js";
 import { scrollTranscriptPage } from "../layout.js";
 import { DEFAULT_SELECT_THEME, showPancodeOverlayFrame } from "../overlay-frame.js";
+import { PERMISSION_SETTLE_MS } from "../permission-settle.js";
 import { GLYPH, type PancodeToken, pancodeTheme, sectionLabel, selectionRow } from "../theme/index.js";
 import { skinEpoch } from "../theme/tokens.js";
 import { startUnattendedCountdown, type UnattendedCountdown, type UnattendedTimers } from "../unattended-countdown.js";
@@ -98,6 +99,8 @@ export interface AskUserOverlayViewDeps extends OpenAskUserOverlayDeps {
 	requestRender: () => void;
 	/** The engine, for the multi-line answer editor. Absent, the field is a one-line input. */
 	tui?: TUI;
+	/** Default settle guard (ms) applied to non-confirmation rounds when `round.inputGuardMs` is omitted. */
+	defaultInputGuardMs?: number;
 }
 
 class AskUserOverlayView implements Component {
@@ -146,7 +149,8 @@ class AskUserOverlayView implements Component {
 		if (this.resolveCurrent) return Promise.resolve(unavailableAskUserResult());
 		this.memo = null;
 		this.phase = "asking";
-		this.inputGuardUntil = round?.inputGuardMs !== undefined ? performance.now() + round.inputGuardMs : 0;
+		const guardMs = round?.inputGuardMs ?? (round?.confirmation === true ? 0 : (this.deps.defaultInputGuardMs ?? 0));
+		this.inputGuardUntil = guardMs > 0 ? performance.now() + guardMs : 0;
 		this.index = 0;
 		this.status = "";
 		this.questions = [...questions];
@@ -255,7 +259,13 @@ class AskUserOverlayView implements Component {
 		const question = this.currentQuestion();
 		const state = this.currentState();
 		if (!question || !state) return;
-		if (performance.now() < this.inputGuardUntil && !matchesKey(data, "escape")) return;
+		const now = performance.now();
+		if (now < this.inputGuardUntil && !matchesKey(data, "escape")) {
+			// A typing burst already in flight when the interview opened keeps extending the settle
+			// guard briefly so its trailing Enter never picks an option unread.
+			this.inputGuardUntil = Math.max(this.inputGuardUntil, now + 250);
+			return;
+		}
 		// One layer per press, by the shared rule: the rail word is read from the same list.
 		if (matchesKey(data, "escape")) {
 			backOutOneLayer(this.escapeLayers());
@@ -929,6 +939,7 @@ export function openAskUserOverlay(tui: TUI, deps: OpenAskUserOverlayDeps): AskU
 		getTerminalRows: () => dockGrowthRows(tui, view.isDecisionPending()) + ASK_USER_FRAME_AND_MARGIN_ROWS,
 		requestRender: () => tui.requestRender(),
 		tui,
+		defaultInputGuardMs: PERMISSION_SETTLE_MS,
 	});
 
 	const handle = showPancodeOverlayFrame(tui, view, {
