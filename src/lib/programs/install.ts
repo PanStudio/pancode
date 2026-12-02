@@ -102,7 +102,7 @@ export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind |
 
 function classifyDiskError(error: unknown): ProgramInstallFailureKind {
 	const code = (error as NodeJS.ErrnoException | null)?.code;
-	if (code === "ENOSPC" || code === "EDQUOT" || code === "EACCES" || code === "EPERM" || code === "EROFS") {
+	if (code && ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "ENOTDIR"].includes(code)) {
 		return "disk";
 	}
 	return "other";
@@ -134,7 +134,18 @@ export async function installPinnedProgram(
 	entry: PinnedProgram,
 	options: ProgramInstallOptions = {},
 ): Promise<ProgramInstallResult> {
-	const root = options.root ?? ensureProgramsRoot();
+	let root: string;
+	try {
+		root = options.root ?? ensureProgramsRoot();
+	} catch (error) {
+		return failure(
+			entry.id,
+			entry.version,
+			"",
+			`could not prepare install directory: ${messageOf(error)}`,
+			classifyDiskError(error),
+		);
+	}
 	const dir = join(root, entry.id, entry.version);
 	const platform = options.platform ?? currentProgramPlatform();
 	const progress = options.onProgress ?? (() => undefined);
@@ -286,7 +297,8 @@ export async function installPinnedProgram(
 			retiredOld = false;
 		}
 	} catch (error) {
-		await rm(staging, { recursive: true, force: true });
+		// A read-only or inaccessible root can also refuse cleanup. Report the original install failure.
+		await rm(staging, { recursive: true, force: true }).catch(() => undefined);
 		// The new version never landed, so put the copy the operator had back.
 		if (retiredOld && !(await pathExists(dir))) {
 			try {
@@ -298,7 +310,7 @@ export async function installPinnedProgram(
 		}
 		// A rename losing to a concurrent installer is not a failure: the version
 		// directory the caller asked for exists and holds the same pinned bytes.
-		if (!options.force && (await pathExists(dir))) {
+		if (!options.force && (await Promise.all(installedBinaries.map(pathExists))).every(Boolean)) {
 			const swept = prune(root, entry);
 			return {
 				ok: true,
