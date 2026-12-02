@@ -1612,7 +1612,7 @@ test("an attended contained shell asks once per origin outside its egress grants
 		const card = cards.length > before ? cards.at(-1) : undefined;
 		if (card !== undefined) {
 			if (answer === "approve") await registry.resumeParkedCalls({ ...card, requestedBy: "contract-operator" });
-			else registry.cancelParkedCall(card.requestId, "contract denial");
+			else registry.cancelParkedCall(card.requestId, "contract denial", { denied: true });
 		}
 		const result = await pending;
 		return {
