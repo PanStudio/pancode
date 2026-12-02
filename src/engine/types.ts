@@ -292,7 +292,7 @@ export interface EngineAgent {
 	reset(): void;
 	prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
 	prompt(input: string, images?: ImageContent[]): Promise<void>;
-	/** Continues from the transcript, whose last message must be a user or tool result message. */
+	/** Continues from the transcript; after an assistant message a queued steer or follow-up goes first. */
 	continue(): Promise<void>;
 }
 

@@ -307,8 +307,9 @@ export class LoopAgent implements EngineAgent {
 	}
 
 	/**
-	 * Continues from the transcript. After an assistant message only a queued steer, else a queued follow-up, can
-	 * start the next request; otherwise the last message must be a user or tool result message.
+	 * Continues from the transcript. After an assistant message a queued steer, else a queued follow-up, starts the
+	 * next request; with nothing queued the request carries the transcript as it stands, which host recovery after a
+	 * finished turn needs.
 	 */
 	async continue(): Promise<void> {
 		if (this.activeRun) throw new Error("Agent is already processing. Wait for completion before continuing.");
@@ -326,7 +327,6 @@ export class LoopAgent implements EngineAgent {
 				await this.runPrompts(followUps);
 				return;
 			}
-			throw new Error("Cannot continue from message role: assistant");
 		}
 		await this.runWithLifecycle((signal) =>
 			runContinuation(this.contextSnapshot(), this.runConfig(), this.emitter(), signal, this.streamFunction),
