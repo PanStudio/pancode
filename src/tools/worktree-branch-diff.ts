@@ -40,7 +40,7 @@ export function worktreeBranchDiff(root: string, branch: string): MeasuredDiff |
 		const range = `HEAD...${branch}`;
 		return {
 			stat: git(root, ["diff", "--shortstat", range]) || "no changes",
-			patch: gitBytes(root, ["diff", "--no-color", "--no-ext-diff", range], {
+			patch: gitBytes(root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", range], {
 				maxBuffer: PACKET_DIFF_READ_BYTES,
 			}).toString("utf8"),
 			scope: "branch",
@@ -75,7 +75,7 @@ export function builderChangeDiff(input: {
 				const range = `${worktree.base}..${worktree.commit}`;
 				return {
 					stat: git(worktree.root, ["diff", "--shortstat", range]) || "no changes",
-					patch: gitBytes(worktree.root, ["diff", "--no-color", "--no-ext-diff", range], {
+					patch: gitBytes(worktree.root, ["diff", "--no-color", "--no-ext-diff", "--no-renames", range], {
 						maxBuffer: PACKET_DIFF_READ_BYTES,
 					}).toString("utf8"),
 					scope: "task-commit",

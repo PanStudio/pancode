@@ -187,9 +187,17 @@ function declaresTest(path: string, line: string): boolean {
 	return isTestFilePath(path) && TEST_DECLARATION.test(line);
 }
 
-function declarationKey(line: string): string {
-	const named = /^(test|it|specify)(?:\.\w+)*\s*\(\s*(["'`])((?:\\.|(?!\2).)*)\2/u.exec(line);
-	if (named !== null) return `${named[1]}(${JSON.stringify(named[3])})`;
+function declarationKey(line: string, preserveDisabledModifier = false): string {
+	const named = /^(x?(?:test|it|specify))((?:\.\w+)*)\s*\(\s*(["'`])((?:\\.|(?!\3).)*)\3/u.exec(line);
+	if (named !== null) {
+		const base = named[1] ?? "";
+		const modifiers = named[2] ?? "";
+		const disabled =
+			preserveDisabledModifier && (base.startsWith("x") || /\.(?:skip|todo)\b/u.test(modifiers))
+				? `${base}${modifiers}`
+				: base.replace(/^x/u, "");
+		return `${disabled}(${JSON.stringify(named[4])})`;
+	}
 	const functionName = /^(?:(?:async\s+)?def|func|fn|(?:public\s+)?void)\s+(\w+)/u.exec(line);
 	if (functionName !== null) return functionName[1] ?? line;
 	return line
@@ -228,11 +236,11 @@ export function removedTestCases(diff: string): string[] {
 		const text = line.slice(1).trim();
 		if (!declaresTest(path, text) || /^(?:describe|context)\b/u.test(text)) continue;
 		if (line.startsWith("-")) removed.push({ path, line: text, deleted: deletedFile });
-		else added.push(declarationKey(text));
+		else added.push(declarationKey(text, true));
 	}
 	const entries = new Set<string>();
 	for (const item of removed) {
-		const key = declarationKey(item.line);
+		const key = declarationKey(item.line, true);
 		let match = added.indexOf(key);
 		if (match < 0) {
 			match = added.findIndex((candidate) =>
