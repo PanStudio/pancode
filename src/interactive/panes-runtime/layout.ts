@@ -27,12 +27,13 @@ import {
 
 const PANE_NAME_MAX_CHARS = 48;
 /** Reserved targets, anchor names and singleton dock names that user-named panes or tabs cannot claim. */
-export const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
+const RESERVED_PANE_NAMES: ReadonlySet<string> = new Set([
 	"self",
 	"all",
 	"pancode",
 	"main",
 	"parked",
+	PARKING_TAB_LABEL,
 	...DOCK_SLOTS,
 ]);
 
