@@ -371,7 +371,10 @@ it("permission deletion bypasses submit overrides and leaves nonempty Enter iner
 	f.terminal.input("\r");
 	assert.equal(f.counts.allow, 0);
 	assert.equal(f.counts.submit, 1);
-	// Typing opens steer again; Esc returns focus to the card keeping text, and from there Enter allows.
+	// A second Enter on the emptied steer stays in steer focus and still allows nothing until Esc returns to the card.
+	f.terminal.input("\r");
+	assert.equal(f.counts.allow, 0);
+	// Typing stays in steer; Esc returns focus to the card keeping text, and from there Enter allows.
 	f.terminal.input("k");
 	f.terminal.input("\x1b");
 	assert.equal(f.counts.allow, 0);
