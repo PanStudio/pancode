@@ -519,10 +519,7 @@ function renderStatusBar(
 		branch: boolean;
 		phaseRoom: number;
 	}): string => {
-		const auto =
-			cfg.autonomy === "none"
-				? renderAutonomySegment(theme, state, width, true)
-				: renderAutonomySegment(theme, state, width, cfg.autonomy === "short");
+		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
