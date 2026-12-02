@@ -872,9 +872,17 @@ function renderAskUserState(
 			JSON.stringify({ interview }, null, 2),
 		].join("\n");
 	}
+	const scriptedStandalone =
+		event === "standalone_answered"
+			? latestAnswers.flatMap((answer) =>
+					answer.scripted !== undefined ? [`${answer.scripted.file} (${answer.scripted.rule})`] : [],
+				)
+			: [];
 	const guidance =
 		event === "standalone_answered"
-			? "The operator answered this standalone question. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged."
+			? scriptedStandalone.length > 0
+				? `This standalone question was answered by the headless --answers file: ${scriptedStandalone.join("; ")}. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged.`
+				: "The operator answered this standalone question. Act on the answer within the requested scope. The earlier completed interview and its decisions are unchanged."
 			: policy.status === "active"
 				? "Act on the answers now. Ask another round only if a new necessary question remains; otherwise continue directly and the interview closes automatically with the recorded decisions below."
 				: event === "unscripted"
@@ -1388,6 +1396,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 						upsertDecisions(turnPolicy, chosen);
 						await persistAskUserTranscript(turnPolicy, options);
 					}
+					await persistAskUserTranscript(policy, options);
 					return okInterviewResult(policy, "standalone_answered", result.answers);
 				}
 				const derived = deriveAnswerDecisions(questions, result.answers, policy);
