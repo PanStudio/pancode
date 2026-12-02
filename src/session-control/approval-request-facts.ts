@@ -17,6 +17,7 @@ import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
+import { HUB_CONFIRM_RULE_ID } from "../domains/safety/routing-settings.js";
 import { asksToLeaveSandbox, sandboxEscapeLongRunningWarning } from "../domains/safety/sandbox-escape.js";
 import { unsandboxedReason } from "../domains/safety/unsandboxed-reason.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -305,9 +306,19 @@ export function mainApprovalRequestView(
 	// gets; this object reaches the transcript row and the approval-state event.
 	const mutation = mutationFacts(call.tool, call.args);
 	const escapeProcessNote = sandboxEscapeLongRunningWarning(call, decision);
+	const hubNotes =
+		decision.kind === "ask" &&
+		(decision.confirmationRuleId === HUB_CONFIRM_RULE_ID || decision.policy?.ruleId === HUB_CONFIRM_RULE_ID) &&
+		decision.policy?.kind === "ask"
+			? decision.policy.reasons.slice(1).flatMap((reason) => {
+					const words = reasonSentence(reason);
+					return words !== null ? [sanitizeCallTargetText(words)] : [];
+				})
+			: [];
 	const consequence = [
 		...describeMainCallConsequences(call),
 		...(meta?.consequence ?? []),
+		...hubNotes,
 		...(escapeProcessNote !== null ? [escapeProcessNote] : []),
 	];
 	const statedReason = asksToLeaveSandbox(decision) ? unsandboxedReason(call.args) : null;

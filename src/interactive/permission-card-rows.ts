@@ -44,6 +44,7 @@ import {
 	permissionDecisionPresentation,
 	permissionRiskTone,
 	STOP_VERB,
+	taskRowValue,
 	workerGrantAuthority,
 } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
@@ -304,7 +305,20 @@ export function islandParts(
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (plan !== null) {
-		pushPlanSeries(facts, "route", planRouteSources(plan));
+		const routeSources = planRouteSources(plan);
+		const resolvedRoutes = plan.members.map(planRoute).filter((route) => route.length > 0);
+		const allSameModel =
+			plan.members.length > 1 && resolvedRoutes.length === plan.members.length && new Set(resolvedRoutes).size === 1;
+		if (allSameModel) {
+			const sameModelNote = `all ${plan.members.length} ${plan.topology === "council" ? "seats" : "tasks"} resolve to the same model (${resolvedRoutes[0]})`;
+			facts.push({
+				label: "route",
+				value: routeSources.shared !== null ? `${sameModelNote}; ${routeSources.shared}` : sameModelNote,
+				...(plan.topology === "council" ? { tone: "warning" as const } : {}),
+			});
+		} else {
+			pushPlanSeries(facts, "route", routeSources);
+		}
 		pushPlanSeries(facts, "limits", planLimits(plan));
 		if (plan.cost != null) facts.push({ label: "cost", value: plan.cost });
 		if (plan.deadline != null) facts.push({ label: "deadline", value: plan.deadline });
@@ -313,6 +327,8 @@ export function islandParts(
 				for (const value of member.forecasts) facts.push({ label: `forecast ${index + 1}`, value });
 			}
 		}
+	} else if (view.task?.dispatch !== undefined) {
+		facts.push({ label: "task", value: taskRowValue(view.task) });
 	}
 	// The one line no part of the harness acted on, dimmed and last.
 	if (advisory.length > 0) facts.push({ label: "advisory", value: advisory, tone: "muted" });
