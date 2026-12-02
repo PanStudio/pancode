@@ -82,7 +82,8 @@ function sanitizeForDisplay(value: string, preserveLines = false, verbatim = fal
 }
 
 function oneLine(value: string): string {
-	return value.replace(/\s+/g, " ").trim();
+	// Keep literal spaces on preserved `⏎` lines so heredoc indentation and blank lines stay exact.
+	return value.includes("⏎") ? value.replace(/[^\S ]+/g, " ").trim() : value.replace(/\s+/g, " ").trim();
 }
 
 /** Columns one tab occupies when a multi-line surface expands it. */
