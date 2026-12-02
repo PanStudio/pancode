@@ -350,21 +350,24 @@ it("keeps concurrent diagnostics request-scoped and legacy callers best-effort",
 		[null, null],
 	);
 	deepStrictEqual(
-		failures.map((sink) => sink[0]),
-		[0, 1].map((index) => ({ message: `local refusal request-${index}` })),
+		failures,
+		[0, 1].map((index) => [{ message: `local refusal request-${index}` }]),
 	);
 	strictEqual(await f.runtime.contract.openUtilityPane({ argv: [], cwd: "/repo", label: "legacy" }), null);
+	let observed = false;
 	strictEqual(
 		await f.runtime.contract.openUtilityPane({
 			argv: [],
 			cwd: "/repo",
 			label: "throwing observer",
 			onFailure: () => {
+				observed = true;
 				throw new Error("observer");
 			},
 		}),
 		null,
 	);
+	strictEqual(observed, true);
 });
 
 it("backs off a subscription the server refuses instead of retrying at the initial delay", async () => {
