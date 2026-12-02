@@ -35,7 +35,6 @@ import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
 import type { RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
-import { isSecretBearingPath } from "../domains/safety/read-fetch-taint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
 import {
@@ -126,29 +125,9 @@ interface CompeteOutcome {
 	preservedDiffs?: PreservedCandidateDiff[];
 }
 
-/**
- * Strip file hunks for secret-bearing paths (`isSecretBearingPath`) from a unified diff,
- * leaving only a header note naming the path so secrets never reach the main context or journal.
- */
-function stripSecretBearingFileDiffs(patch: string): string {
-	if (patch.length === 0) return patch;
-	const sections = patch.split(/(?=^diff --git )/mu);
-	return sections
-		.map((section) => {
-			const header = /^diff --git a\/(.+?) b\/(.+)$/mu.exec(section);
-			if (header === null) return section;
-			const aPath = header[1] ?? "";
-			const bPath = header[2] ?? "";
-			if (!isSecretBearingPath(aPath) && !isSecretBearingPath(bPath)) return section;
-			return `diff --git a/${aPath} b/${bPath}\n[diff omitted for secret-bearing path; inspect git ref locally]\n`;
-		})
-		.join("");
-}
-
 function truncateCandidateDiff(patch: string): string {
-	const safe = stripSecretBearingFileDiffs(patch);
-	if (Buffer.byteLength(safe, "utf8") <= PRESERVED_CANDIDATE_DIFF_MAX_BYTES) return safe;
-	let cut = safe.slice(0, PRESERVED_CANDIDATE_DIFF_MAX_BYTES);
+	if (Buffer.byteLength(patch, "utf8") <= PRESERVED_CANDIDATE_DIFF_MAX_BYTES) return patch;
+	let cut = patch.slice(0, PRESERVED_CANDIDATE_DIFF_MAX_BYTES);
 	while (Buffer.byteLength(cut, "utf8") > PRESERVED_CANDIDATE_DIFF_MAX_BYTES) {
 		cut = cut.slice(0, -128);
 	}
