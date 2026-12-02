@@ -385,10 +385,12 @@ function captureCompeteCandidates(input: {
 	candidateRuns: ReadonlyArray<CompletedRun>;
 }) {
 	const { deps, base, group, root, worktrees, candidateRuns } = input;
+	const outsideRootsByCandidate = new Map<number, string[]>();
 	const stats = worktrees.map((worktree, index) => {
 		const candidate = candidateRuns[index];
 		const receipt = candidate?.receipt;
 		const failed = receipt !== undefined && isPipelineStepFailure(receipt);
+		let outsideNote = "";
 		if (candidate !== undefined && candidate.readOnly !== true) {
 			// Without a write record whose tool trail was complete the host cannot
 			// tell the candidate's new files from its byproducts, so it takes them all.
@@ -411,15 +413,15 @@ function captureCompeteCandidates(input: {
 					? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
 					: undefined;
 			const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
-			const left = leftUncommittedReport(
-				committed.outsideRoots.length > 0
-					? [...committed.leftUncommitted, ...committed.outsideRoots]
-					: committed.leftUncommitted,
-			);
+			const left = leftUncommittedReport(committed.leftUncommitted);
 			if (left !== undefined) candidate.leftUncommitted = left;
+			if (committed.outsideRoots.length > 0) {
+				outsideRootsByCandidate.set(worktree.index, committed.outsideRoots);
+				outsideNote = `; outside write roots (uncommitted, verification stale): ${committed.outsideRoots.join(", ")}`;
+			}
 		}
 		const diffStat = candidateDiffStat(root, worktree.branch);
-		return failed ? `builder failed (${diffStat})` : diffStat;
+		return failed ? `builder failed (${diffStat}${outsideNote})` : `${diffStat}${outsideNote}`;
 	});
 	const candidateEvidence = candidateRuns.map((run, index) => {
 		const worktree = worktrees[index];
@@ -444,7 +446,7 @@ function captureCompeteCandidates(input: {
 			diff: diffText,
 		});
 	}
-	return { stats, candidateEvidence, preservedDiffs };
+	return { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate };
 }
 
 /**
@@ -691,7 +693,7 @@ export async function runCompete(
 				: observedIsolation;
 			const stoppedCandidates = stoppedOutcome();
 			if (stoppedCandidates !== null) return stoppedCandidates;
-			const { stats, candidateEvidence, preservedDiffs } = captureCompeteCandidates({
+			const { stats, candidateEvidence, preservedDiffs, outsideRootsByCandidate } = captureCompeteCandidates({
 				deps,
 				base,
 				group,
@@ -808,6 +810,20 @@ export async function runCompete(
 				);
 				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
 				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
+			}
+			const pickedOutside = outsideRootsByCandidate.get(pick) ?? [];
+			if (pickedOutside.length > 0) {
+				const recorded = await recordDecision(
+					noWinner(
+						`judge picked candidate ${pick}, whose worktree had changes outside write roots (${pickedOutside.join(", ")}); host verification ran on the wider worktree and is stale`,
+					),
+					judgeRun.pendingGate,
+				);
+				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
+				return finishOutcome(
+					null,
+					`judge picked candidate ${pick}, whose worktree had changes outside write roots (${pickedOutside.join(", ")}); host verification is stale for the narrowed commit`,
+				);
 			}
 			const pickedHostVerification = pickedRun.receipt.hostVerification;
 			if (pickedHostVerification !== undefined && pickedHostVerification.status !== "verified") {

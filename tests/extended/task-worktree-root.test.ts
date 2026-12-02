@@ -28,10 +28,7 @@ import {
 	withStrayWrites,
 } from "../../src/tools/task-worktree.js";
 import { recoverTaskWorktrees } from "../../src/tools/task-worktree-claims.js";
-import {
-	shareTaskWorktreeDependencies,
-	shareWorktreeDependencies,
-} from "../../src/tools/task-worktree-dependencies.js";
+import { shareWorktreeDependencies } from "../../src/tools/task-worktree-dependencies.js";
 import { overlayTaskWorktree, restoreTaskWorktreeOverlay } from "../../src/tools/task-worktree-overlay.js";
 import { builderChangeDiff } from "../../src/tools/worktree-branch-diff.js";
 import {
@@ -224,7 +221,7 @@ describe("task worktree root", () => {
 		const resolved = resolveWorktreeRoot({ setting: "tmpfs", projectRoot: root, remoteEligible: false, facts: facts() });
 		strictEqual(prepareWorktreeParent(resolved), null);
 		const task = createTaskWorktree(root, "run-ws", undefined, "merge", resolved.parent);
-		const roots = shareTaskWorktreeDependencies(task);
+		const roots = shareWorktreeDependencies(task).readOnlyRoots;
 		ok(existsSync(join(task.path, "node_modules", "root-dep")));
 		ok(existsSync(join(task.path, "apps", "one", "node_modules", "playwright-core")));
 		ok(existsSync(join(task.path, "apps", "two", "node_modules", "two-dep")));

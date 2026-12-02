@@ -220,8 +220,3 @@ export function hasSharedWorktreeVenv(worktree: { root: string; path: string }):
 		return false;
 	}
 }
-
-/** Reuse installed environments only when the caller enforces these returned roots as read-only. */
-export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] {
-	return shareWorktreeDependencies(worktree).readOnlyRoots;
-}

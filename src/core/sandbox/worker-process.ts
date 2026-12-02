@@ -3,6 +3,7 @@
 import {
 	closeSync,
 	constants,
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
@@ -804,7 +805,19 @@ export function planSandboxedSpawn(
 			availability.available ? workerSpawnMasks(policy, availability.backend, cwd) : workerSandboxMasks(),
 			mode === "proxied",
 			(roots, backend) => {
-				startup = startupPathProtection(roots, backend);
+				const base = startupPathProtection(roots, backend);
+				if (backend === "bwrap") {
+					const masks = [...base.masks];
+					const mountPoints = [...base.mountPoints];
+					for (const ro of policy.readOnlyPaths.map(physicalSandboxPath)) {
+						if (path.basename(ro) !== ".pancode" || existsSync(ro) || mountPoints.includes(ro)) continue;
+						masks.push({ path: ro, kind: "directory", readOnly: true, createIfAbsent: true });
+						mountPoints.push(ro);
+					}
+					startup = { ...base, masks, mountPoints };
+				} else {
+					startup = base;
+				}
 				return startup;
 			},
 		);
