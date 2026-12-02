@@ -19,8 +19,6 @@ import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPre
 import { pageStep, type RowBudgetedBody, windowRows } from "./overlay-frame.js";
 import {
 	ARTIFACT_TITLES,
-	CARD_FACT_ROWS,
-	identityRow,
 	islandBackRows,
 	islandCallRows,
 	islandParts,
@@ -36,9 +34,9 @@ import {
 } from "./permission-hint.js";
 import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
-import { isWorkerWindow, permissionDecisionPresentation } from "./permission-overlay-model.js";
+import { isWorkerWindow } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
+import { GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 /** Structural equality check used to mark when display redaction changed any tool argument. */
@@ -316,10 +314,8 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 				);
 				this.lastLineCount = rows.length;
 			}
-			const identity = identityRow(theme, this.view, permissionDecisionPresentation(this.view), content);
 			const head = [
-				...identity.rows,
-				...(identity.ruleFact === null ? [] : factRows(theme, [identity.ruleFact], content, CARD_FACT_ROWS)),
+				...verdictRows(theme, this.view, content),
 				sectionRule(theme, content, artifact !== undefined ? "Details" : "Exact invocation", {
 					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,
 				}),

@@ -9,15 +9,14 @@ import { tierPolicy } from "../core/presentation-tier.js";
 import {
 	actionClassWords,
 	dispatchPlanHeadline,
-	MCP_SKILL_APPROVAL_EFFECT_TEXT,
 	MCP_SKILL_APPROVAL_RULE_ID,
 	reversibilityWords,
-	SHELL_EGRESS_EFFECT_TEXT,
+	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
 } from "../core/views/approval-words.js";
-import type { DecisionPresentation } from "../domains/safety/decision-presentation.js";
+import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { describeCallTarget } from "../lib/call-target/call-target.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
@@ -35,7 +34,6 @@ import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
 import { MUTATION_PREVIEW_KEY, PERMISSION_TERMS_KEY, permissionKeyLabel } from "./permission-hint.js";
 import {
-	FUNCTION_GLYPH,
 	isFileMutationTool,
 	permissionChoices,
 	permissionDecisionPresentation,
@@ -43,84 +41,12 @@ import {
 	STOP_VERB,
 	workerGrantAuthority,
 } from "./permission-overlay-model.js";
-import type { Fact, PancodeTheme, Tone } from "./theme/index.js";
-import {
-	chip,
-	chipRow,
-	chipRows,
-	choiceRows,
-	commandBlock,
-	factRows,
-	functionText,
-	GLYPH,
-	padAnsi,
-	pancodeTheme,
-	sectionRule,
-	toneRole,
-	toolFunction,
-} from "./theme/index.js";
-
-/** The tool as the transcript draws it: its function glyph and its function color. */
-function toolChip(theme: PancodeTheme, tool: string): string {
-	const kind = toolFunction(tool);
-	return functionText(theme, kind, `${FUNCTION_GLYPH[kind]} ${tool}`);
-}
+import type { Fact, PancodeTheme } from "./theme/index.js";
+import { choiceRows, factRows, GLYPH, padAnsi, pancodeTheme, sectionRule, toneRole } from "./theme/index.js";
 
 /** The axis that asked, in the words the parked row and the notice use. */
 function axisText(view: ApprovalRequestView): string {
 	return view.axis.kind === "net" ? safetyNetRailText(view.axis.ruleId) : `${view.axis.level} autonomy`;
-}
-
-/** What the call does, in words (`runs a command`), not its class name (`execute action`). */
-function actionWords(view: ApprovalRequestView, workers = 1): string {
-	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) return SHELL_EGRESS_EFFECT_TEXT;
-	if (view.axis.kind === "net" && view.axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID) return MCP_SKILL_APPROVAL_EFFECT_TEXT;
-	return actionClassWords(view.actionClass, workers);
-}
-
-/**
- * The first row: the tool, the action class in its risk tone, and the rule
- * that fired. Everything an operator needs to place the ask before reading
- * the command. When the three do not fit the row, the rule moves to its own
- * fact row below rather than being clipped, and the tool and class wrap, so
- * nothing that explains the ask is ever cut.
- */
-export function identityRow(
-	theme: PancodeTheme,
-	view: ApprovalRequestView,
-	presentation: DecisionPresentation,
-	width: number,
-): { rows: string[]; ruleFact: Fact | null } {
-	const risk = permissionRiskTone(view);
-	const axisTone: Tone = presentation.semanticToken === "warning" ? "warning" : "muted";
-	const kind = toolFunction(view.tool);
-	const classWords = actionWords(view);
-	// `write · write action` said the word twice. When the tool and its class
-	// share the word, the tool chip alone carries it, in the risk tone, behind
-	// the function glyph the transcript uses for that tool.
-	const shared = view.actionClass === view.tool;
-	const tool = shared
-		? `${functionText(theme, kind, FUNCTION_GLYPH[kind])} ${theme.style(toneRole(risk), view.tool, { bold: true })}`
-		: toolChip(theme, view.tool);
-	const action = shared ? null : theme.style(toneRole(risk), classWords, { bold: true });
-	const axis = chip(theme, axisText(view), axisTone);
-	const full = chipRow(theme, [tool, action, axis], Number.POSITIVE_INFINITY);
-	if (visibleWidth(full) <= width) return { rows: [full], ruleFact: null };
-	// Tool and class wrap rather than clip when even they do not fit: in the
-	// open inspection view nothing else names the class.
-	return {
-		rows: chipRows(theme, [tool, action], width),
-		ruleFact: { label: "asked under", value: axisText(view), tone: axisTone },
-	};
-}
-
-/**
- * The target in a gutter: the command or path in the strongest reading
- * color, folded at spaces and then at separators, never clipped, because the
- * last token of a path is the one that says what is touched.
- */
-export function targetBlock(theme: PancodeTheme, target: string, risk: Tone, width: number): string[] {
-	return commandBlock(theme, target, width, { tone: risk });
 }
 
 /** Cached parsed dispatch plan and write-boundary scope per card view so countdown ticks skip repeated realpathSync walks. */
@@ -240,37 +166,81 @@ function splitShellFields(text: string): { command: string; fields: string[] } {
 	};
 }
 
-/** Where the ask came from, in the verdict's words: the rule that fired, or how far the call reaches. */
-function verdictWhere(view: ApprovalRequestView): string {
-	if (view.axis.kind === "net") return safetyNetRailText(view.axis.ruleId).replace(/^safety net: /u, "");
-	if (view.escapeReason !== undefined) return "outside the sandbox";
-	if (view.sandboxed === true) return "in the sandbox";
-	if (view.reach === "workspace") return "in the workspace";
-	if (view.reach === "outside-workspace") return "outside the workspace";
-	if (view.exposure === "outward") return "beyond this machine";
-	return "";
+/** Plain-English one-sentence verdict naming who asks and what act they want. */
+function verdictSentence(view: ApprovalRequestView, plan: PlanSummary | null): string {
+	const who = view.origin.kind === "worker" ? `Worker ${view.origin.agentId}` : "Panos";
+	const escapes =
+		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
+	if (escapes) return `${who} wants to run a command outside the sandbox.`;
+	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
+		return `${who} wants network access for this session.`;
+	}
+	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
+		return `${who} wants to run project test code this session.`;
+	}
+	if (
+		view.artifact?.kind === "mcp-skill" ||
+		(view.axis.kind === "net" && view.axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID)
+	) {
+		return `${who} wants to approve and load an MCP skill.`;
+	}
+	if (view.artifact?.kind === "settings-change") return `${who} wants to save a settings change.`;
+	if (view.artifact?.kind === "fleet-run") return `${who} wants to start a playbook run.`;
+	if (view.artifact?.kind === "dispatch-plan") {
+		if (plan?.winnerConfirmation !== undefined) return `${who} wants to land a winning branch.`;
+		const count = plan?.members.length ?? 1;
+		return count > 1 ? `${who} wants to start ${count} workers.` : `${who} wants to start a worker.`;
+	}
+	if (view.tool === "write" || view.tool === "edit") {
+		const verb = view.tool === "edit" ? "edit" : "write";
+		const place =
+			view.reach === "outside-workspace"
+				? " outside this workspace"
+				: view.reach === "workspace"
+					? " in this workspace"
+					: "";
+		return `${who} wants to ${verb} a file${place}.`;
+	}
+	if (view.tool === "bash" || view.tool === "run_script" || view.tool === "verify") {
+		if (view.actionClass === "destructive") return `${who} wants to run a destructive command.`;
+		if (view.actionClass === "git_destructive") return `${who} wants to run a destructive git command.`;
+		if (view.actionClass === "system_modify") return `${who} wants to change system state.`;
+		if (view.sandboxed === true) return `${who} wants to run a sandboxed command.`;
+		if (view.reach === "outside-workspace") return `${who} wants to run a command outside this workspace.`;
+		return `${who} wants to run a command.`;
+	}
+	if (view.actionClass === "read") {
+		return view.reach === "outside-workspace"
+			? `${who} wants to read outside this workspace.`
+			: `${who} wants to read files.`;
+	}
+	const infinitive = actionClassWords(view.actionClass, plan?.members.length ?? 1)
+		.replace(/^runs /u, "run ")
+		.replace(/^writes /u, "write ")
+		.replace(/^reads /u, "read ")
+		.replace(/^starts /u, "start ")
+		.replace(/^changes /u, "change ")
+		.replace(/^discards /u, "discard ")
+		.replace(/^deletes /u, "delete ");
+	return `${who} wants to ${infinitive}.`;
 }
 
 export function verdictRows(theme: PancodeTheme, view: ApprovalRequestView, width: number): string[] {
-	const workers = cachedDispatchPlan(view, process.cwd()).plan?.members.length ?? 1;
-	const who = view.origin.kind === "worker" ? `worker ${view.origin.agentId}` : "Panos";
-	const where = verdictWhere(view);
+	const { plan } = cachedDispatchPlan(view, process.cwd());
 	const tone = permissionRiskTone(view);
-	const said = theme.style("heading", `${who} ${actionWords(view, workers)}`, { bold: true });
-	const left =
-		where.length === 0 ? said : `${said}${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", where)}`;
+	const left = theme.style("heading", verdictSentence(view, plan), { bold: true });
 	const verdict = islandVerdict(theme, left, tone, width);
 	// What this call is known to do is why it earns its mark, so it stays beside the verdict in every view.
 	const effects = (view.consequence ?? []).flatMap((line) => wrapTextWithAnsi(theme.fg(toneRole(tone), line), width));
 	return [...verdict, ...effects];
 }
 
-/** Each button's words, then the short form a narrow island falls back to; the key beside them says how to press it. */
+/** Conversational answer-bar verbs, plus compact fallbacks for narrow widths. */
 const BUTTON_LABEL: Readonly<Record<string, readonly [string, string]>> = {
 	allow: ["Allow", "Allow"],
-	"allow for this session": ["Allow session", "Session"],
-	deny: ["Deny", "Deny"],
-	[STOP_VERB]: ["Deny + end turn", "End turn"],
+	"allow for this session": ["session", "session"],
+	deny: ["deny", "deny"],
+	[STOP_VERB]: ["end turn", "stop"],
 };
 
 /** The verdict and the exact call, which every view of the island keeps on top so no key answers an unnamed call. */
@@ -317,13 +287,13 @@ export function islandParts(
 	const policy = tierPolicy();
 	const { plan, scope } = cachedDispatchPlan(view, process.cwd());
 	const body = islandCallRows(theme, view, inner, invocation);
-	// The agent's own account, in its words and marked as such; PanCode's reason when the agent gave none.
-	const reason =
-		view.escapeReason !== undefined && view.escapeReason.length > 0
-			? `because ${GLYPH.quoteOpen}${view.escapeReason}${GLYPH.quoteClose}`
-			: view.netReason !== undefined && view.netReason.length > 0
-				? `why: ${view.netReason}`
-				: "";
+	// The agent's own account quoted directly in its voice; PanCode's net reason when the agent gave none.
+	const hasEscapeReason = view.escapeReason !== undefined && view.escapeReason.length > 0;
+	const reasonLine = hasEscapeReason
+		? theme.style("annotation", wordCut(view.escapeReason ?? "", inner, true), { italic: true })
+		: view.netReason !== undefined && view.netReason.length > 0
+			? theme.style("annotation", wordCut(view.netReason, inner))
+			: "";
 	const facts: Fact[] = [];
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
 	if (scope !== null)
@@ -353,7 +323,7 @@ export function islandParts(
 	if (advisory.length > 0) facts.push({ label: "advisory", value: advisory, tone: "muted" });
 	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
 	const details = [
-		...(reason.length > 0 ? [theme.style("quotation", wordCut(reason, inner), { italic: true })] : []),
+		...(reasonLine.length > 0 ? [reasonLine] : []),
 		...(facts.length === 0
 			? []
 			: factRows(
@@ -379,11 +349,14 @@ export function islandParts(
 			label: BUTTON_LABEL[choice.verb] ?? [choice.verb, choice.verb],
 			key: choice.key,
 			...(choice.dimmed === true ? { dimmed: true } : {}),
+			...(choice.tone === "error" ? { tone: "error" as const } : {}),
 		})),
 		permissionRiskTone(view),
 		[
+			...(inspectable
+				? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: view.mutation !== undefined ? "diff" : "raw" }]
+				: []),
 			{ key: permissionKeyLabel(PERMISSION_TERMS_KEY), verb: "terms" },
-			...(inspectable ? [{ key: permissionKeyLabel(MUTATION_PREVIEW_KEY), verb: "inspect" }] : []),
 		],
 		inner,
 	);

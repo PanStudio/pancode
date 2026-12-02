@@ -7,16 +7,12 @@
 
 import { wrapTextWithAnsi } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
+import { targetRows } from "./island-command.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationPreview, mutationFactsLine } from "./mutation-preview.js";
 import { fitRow, windowRows } from "./overlay-frame.js";
-import { CARD_FACT_ROWS, identityRow, targetBlock } from "./permission-card-rows.js";
+import { CARD_FACT_ROWS, verdictRows } from "./permission-card-rows.js";
 import { MUTATION_PREVIEW_KEY, permissionKeyLabel } from "./permission-hint.js";
-import {
-	actionConsequence,
-	permissionDecisionPresentation,
-	permissionRiskTone,
-	taskRowValue,
-} from "./permission-overlay-model.js";
+import { actionConsequence, permissionDecisionPresentation, taskRowValue } from "./permission-overlay-model.js";
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 
@@ -85,8 +81,6 @@ export function permissionInspectionLines(
 ): { lines: string[]; wrappedLineCount: number; visibleRows: number } {
 	const theme = pancodeTheme();
 	const content = Math.max(8, Math.floor(width));
-	const presentation = permissionDecisionPresentation(view);
-	const risk = permissionRiskTone(view);
 	const diff = preview.heading.startsWith("Effective diff") || preview.heading.startsWith("Requested replacements");
 	const wrapped = preview.body
 		.flatMap((line) => wrapMutationLine(line, content))
@@ -94,16 +88,14 @@ export function permissionInspectionLines(
 	const notes: string[] = [];
 	if (preview.neutralized) notes.push(`control characters shown as ${GLYPH.sep}`);
 	if (preview.tabsExpanded) notes.push("tabs shown as spaces");
-	const identity = identityRow(theme, view, presentation, content);
-	const target =
-		view.target !== undefined && view.target.length > 0 ? targetBlock(theme, view.target, risk, content) : [];
+	const verdict = verdictRows(theme, view, content);
+	const target = view.target !== undefined && view.target.length > 0 ? targetRows(theme, view.target, content) : [];
 	const fullHead = [
-		...identity.rows,
+		...verdict,
 		...target,
 		...factRows(
 			theme,
 			[
-				...(identity.ruleFact === null ? [] : [identity.ruleFact]),
 				...(view.netReason !== undefined && view.netReason.length > 0
 					? [{ label: "why", value: view.netReason } satisfies Fact]
 					: []),
@@ -124,7 +116,7 @@ export function permissionInspectionLines(
 	const compact = bodyRows > 0 && fullHead.length + tail.length + 1 + MIN_INSPECTION_ROWS > bodyRows;
 	const head = compact
 		? [
-				...identity.rows.slice(0, 1),
+				...verdict.slice(0, 1),
 				...target.slice(0, 1),
 				sectionRule(theme, content, previewLabel(preview.heading), {
 					meta: `Esc or ${permissionKeyLabel(MUTATION_PREVIEW_KEY)} hides`,

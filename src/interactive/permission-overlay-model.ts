@@ -34,7 +34,7 @@ import {
 	permissionHintEntries,
 	permissionKeyLabel,
 } from "./permission-hint.js";
-import type { HarnessFunction, PancodeToken } from "./theme/index.js";
+import type { PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH } from "./theme/index.js";
 
 /**
@@ -79,21 +79,6 @@ export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
 		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
 	return contained ? "info" : "warning";
 }
-
-export const FUNCTION_GLYPH: Readonly<Record<HarnessFunction, string>> = {
-	builtin: GLYPH.toolHeader,
-	shell: GLYPH.classExecute,
-	mutation: GLYPH.classMutate,
-	network: GLYPH.classNetwork,
-	dispatch: GLYPH.workerAgent,
-	shadowDispatch: GLYPH.workerAgent,
-	skill: GLYPH.classKnowledge,
-	mcp: GLYPH.classExternal,
-	extension: GLYPH.classExternal,
-	context: GLYPH.classKnowledge,
-	decision: GLYPH.classInteraction,
-	artifact: GLYPH.classExternal,
-};
 
 /** The card line for a worker ask routed through the main agent, or null for every other card. */
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
