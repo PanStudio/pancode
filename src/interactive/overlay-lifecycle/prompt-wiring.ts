@@ -18,12 +18,7 @@ import type { OverlayTransitions } from "../overlay-transitions.js";
 import type { PermissionInspectionHint } from "../permission-hint.js";
 import type { PermissionOverlayBodyHandle } from "../permission-overlay.js";
 import { createPermissionOverlayBody } from "../permission-overlay.js";
-import {
-	NO_TURN_STOP_VERB,
-	permissionOverlayHint,
-	permissionOverlayTone,
-	permissionRailTitle,
-} from "../permission-overlay-model.js";
+import { permissionOverlayHint, permissionOverlayTone, permissionRailTitle } from "../permission-overlay-model.js";
 import { bindDockedWorkerApproval } from "../worker-activity.js";
 
 export interface WirePermissionOverlayContext {
@@ -104,7 +99,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						body.isShowingTerms() ? "open" : "closed",
 						body.isCardScrollable(),
 						body.isShowingChoices(),
-						view.origin.kind === "worker" && !app.chat.isStreaming() ? NO_TURN_STOP_VERB : undefined,
+						view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined,
 						body.isShowingReadingKeys(),
 					),
 			});

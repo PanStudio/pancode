@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { formatCountdown } from "../core/format-time.js";
 import { tierRevision } from "../core/presentation-tier.js";
-import { type Component, visibleWidth } from "../engine/tui.js";
+import type { Component } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "./card.js";
+import {
+	ISLAND_FRAME,
+	ISLAND_MAX_WIDTH,
+	type IslandClock,
+	type IslandWindow,
+	islandFace,
+	islandFrame,
+} from "./decision-island.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { pageStep, type RowBudgetedBody, windowRows } from "./overlay-frame.js";
-import type { IslandParts } from "./permission-card-rows.js";
 import {
 	ARTIFACT_TITLES,
 	CARD_FACT_ROWS,
@@ -32,10 +38,8 @@ import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } 
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
 import { isWorkerWindow, permissionDecisionPresentation } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import type { PancodeTheme } from "./theme/index.js";
-import { factRows, GLYPH, padAnsi, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
+import { factRows, GLYPH, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
-import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 
 /** Structural equality check used to mark when display redaction changed any tool argument. */
 function valuesDiffer(a: unknown, b: unknown): boolean {
@@ -127,15 +131,11 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	private terms = false;
 	private argumentsOpen = false;
 	private bodyRows = 0;
-	private cardScroll = 0;
-	private cardMaxScroll = 0;
-	/** Rows the card's window last showed, which is how far a page key moves it. */
-	private cardPageRows = 1;
+	/** The card face's window; kept across inspect and terms toggles so closing inspect never eats Enter before the next paint. */
+	private readonly face: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: true };
 	private termsScroll = 0;
 	private termsMaxScroll = 0;
 	private termsPageRows = 1;
-	/** Whether the card layout (not inspect/terms) had its choices in view; kept across inspect/terms toggles so closing inspect never eats Enter before the next paint. */
-	private cardChoicesShown = true;
 	private readingOnCard = false;
 	private windowMs: number | null = null;
 	private memo: { key: string; lines: string[] } | null = null;
@@ -196,7 +196,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	isShowingChoices(): boolean {
-		return !this.terms && !this.isInspecting() && this.cardChoicesShown;
+		return !this.terms && !this.isInspecting() && this.face.buttonsShown;
 	}
 
 	isShowingReadingKeys(): boolean {
@@ -204,12 +204,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	choicesOutOfView(): boolean {
-		return !this.terms && !this.isInspecting() && !this.cardChoicesShown;
+		return !this.terms && !this.isInspecting() && !this.face.buttonsShown;
 	}
 
 	isCardScrollable(): boolean {
 		if (this.isInspecting()) return false;
-		return this.terms ? this.termsMaxScroll > 0 : this.cardMaxScroll > 0;
+		return this.terms ? this.termsMaxScroll > 0 : this.face.maxScroll > 0;
 	}
 
 	scrollCard(delta: number): boolean {
@@ -221,7 +221,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			);
 			return true;
 		}
-		this.cardScroll = Math.max(0, Math.min(this.cardScroll + pageStep(delta, this.cardPageRows), this.cardMaxScroll));
+		this.face.scroll = Math.max(0, Math.min(this.face.scroll + pageStep(delta, this.face.pageRows), this.face.maxScroll));
 		return true;
 	}
 
@@ -241,7 +241,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			this.argumentsOpen,
 			this.preview === null ? 0 : 1,
 			this.scroll,
-			this.cardScroll,
+			this.face.scroll,
 			this.termsScroll,
 			advisory,
 			typeof countdownMs === "number"
@@ -274,11 +274,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const theme = pancodeTheme();
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
 		const rows = this.renderView(Math.max(1, island - ISLAND_FRAME), advisory, mainTurn, settling);
-		return [
-			islandEdge(theme, island, "top"),
-			...rows.map((row) => islandRow(theme, row, island)),
-			timerEdge(theme, countdownMs, this.windowMs, island),
-		];
+		return islandFrame(theme, rows, island, cardClock(countdownMs, this.windowMs));
 	}
 
 	/** Rows inside the island's frame, which takes one row above and one below. */
@@ -346,76 +342,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		if (this.preview === null) {
 			const parts = islandParts(this.view, width, advisory, mainTurn, this.canInspect(), settling, this.invocation);
 			this.readingOnCard = parts.readingOnCard;
-			return this.layoutIsland(parts, width);
+			return islandFace(pancodeTheme(), parts, width, this.innerRows(), this.face);
 		}
 		const rendered = permissionInspectionLines(this.view, this.preview, width, this.scroll, this.innerRows());
 		this.lastLineCount = rendered.wrappedLineCount;
 		this.lastVisibleRows = rendered.visibleRows;
 		return rendered.lines;
-	}
-
-	/**
-	 * The island face in the rows its frame holds, decisions first (7.4). The verdict and the buttons are pinned;
-	 * the call and its facts are one window between them, with a position row at its foot when it is cut. Past that
-	 * the island is in reading form: the verdict stays, everything else, buttons included, is one window,
-	 * and Enter does nothing until the buttons are on screen. With no known budget the island renders whole.
-	 */
-	private layoutIsland(parts: IslandParts, width: number): string[] {
-		const theme = pancodeTheme();
-		const budget = this.innerRows();
-		const { verdict, body, buttons } = parts;
-		const whole = [...verdict, "", ...body, ...(body.length > 0 ? [""] : []), ...buttons];
-		if (budget <= 0 || whole.length <= budget) {
-			this.cardMaxScroll = 0;
-			this.cardScroll = 0;
-			this.cardChoicesShown = true;
-			return whole;
-		}
-		const position = (start: number, end: number, total: number): string =>
-			positionRow(theme, { start, end, total, keys: [`${GLYPH.upDown} scroll`] }, width);
-		// The verdict's later rows (its wrap, the call's effects) join the window before the buttons give way.
-		for (const head of [verdict, verdict.slice(0, 1)]) {
-			const window = [...verdict.slice(head.length), ...body];
-			const room = budget - head.length - buttons.length;
-			// Without its blank spacers the face may fit whole, and then no row says where a window is.
-			if (window.length <= room) {
-				this.cardMaxScroll = 0;
-				this.cardScroll = 0;
-				this.cardChoicesShown = true;
-				return [...head, ...window, ...buttons];
-			}
-			if (room < 2) continue;
-			const height = room - 1;
-			this.cardMaxScroll = Math.max(0, window.length - height);
-			this.cardPageRows = height;
-			this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
-			const end = Math.min(window.length, this.cardScroll + height);
-			this.cardChoicesShown = true;
-			return [
-				...head,
-				...window.slice(this.cardScroll, end),
-				position(this.cardScroll + 1, end, window.length),
-				...buttons,
-			];
-		}
-		// Reading form: the island stays named, and its buttons are read in the window before Enter can answer.
-		const top = verdict.slice(0, 1);
-		const all = [...verdict.slice(top.length), ...body, ...buttons];
-		const space = Math.max(0, budget - top.length);
-		// The position row yields before the buttons do, so the window can still hold every button at its end.
-		const positioned = space > buttons.length;
-		const height = Math.max(0, space - (positioned ? 1 : 0));
-		this.cardMaxScroll = height > 0 ? Math.max(0, all.length - height) : 0;
-		this.cardPageRows = Math.max(1, height);
-		this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
-		const end = Math.min(all.length, this.cardScroll + height);
-		const buttonsFrom = all.length - buttons.length;
-		this.cardChoicesShown = height > 0 && buttonsFrom >= this.cardScroll && all.length <= end;
-		return [
-			...top,
-			...all.slice(this.cardScroll, end),
-			...(positioned ? [position(this.cardScroll + 1, end, all.length)] : []),
-		];
 	}
 
 	/**
@@ -447,7 +379,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			...islandBackRows(theme, this.view, callout, mainTurn),
 			...permissionTermsRows(theme, this.view, callout),
 		];
-		this.cardMaxScroll = 0;
+		this.face.maxScroll = 0;
 		const budget = this.innerRows();
 		const visible = budget <= 0 ? rows.length : Math.max(1, budget - head.length - 1);
 		const pane = windowRows(rows, this.termsScroll, visible);
@@ -512,59 +444,12 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 }
 
-/** The island's frame: a border cell and a space on each side. */
-const ISLAND_FRAME = 4;
-/** A wide terminal does not stretch the island's sentences across it; 116 columns inside still hold a long step. */
-const ISLAND_MAX_WIDTH = 120;
-/** The island's bottom edge shows the time in digits only this close to the end; before that the bar alone drains. */
-const TIMER_DIGITS_MS = 30_000;
-
-/** Milliseconds a card's window has left, or null when no window runs or it is held without a limit. */
-function countdownRemaining(countdown: CardCountdown): number | null {
-	if (typeof countdown === "number") return countdown;
-	return isWorkerWindow(countdown) ? countdown.remainingMs : null;
-}
-
-/** The island floats on the raised surface, so it reads as its own place in the dock and never as chat. */
-function islandRow(theme: PancodeTheme, content: string, width: number): string {
-	const border = onRaisedTheme(theme).fg("border", GLYPH.rail);
-	return paintRaisedSurfaceSpan(
-		theme,
-		`${border} ${padAnsi(content, Math.max(1, width - ISLAND_FRAME))} ${border}`,
-		width,
-	);
-}
-
-function islandEdge(theme: PancodeTheme, width: number, side: "top" | "bottom", fill?: string): string {
-	const raised = onRaisedTheme(theme);
-	const [left, right] =
-		side === "top" ? [GLYPH.roundTopLeft, GLYPH.roundTopRight] : [GLYPH.roundBottomLeft, GLYPH.roundBottomRight];
-	const span = fill ?? raised.fg("border", GLYPH.rule.repeat(Math.max(0, width - 2)));
-	return paintRaisedSurfaceSpan(theme, `${raised.fg("border", left)}${span}${raised.fg("border", right)}`, width);
-}
-
-/**
- * The island's bottom edge is its timer: a heavy bar that drains from the right against the whole window, chrome
- * until the last 30 seconds, when it takes the attention tone and the time shows in digits. A held main card's edge
- * says `held`; a held worker window still ends at its ceiling, so its edge keeps draining and shows that clock.
- */
-function timerEdge(theme: PancodeTheme, countdown: CardCountdown, windowMs: number | null, width: number): string {
-	if (countdown === null) return islandEdge(theme, width, "bottom");
-	const raised = onRaisedTheme(theme);
-	const remaining = countdownRemaining(countdown);
-	const held = countdown === "held" || (isWorkerWindow(countdown) && countdown.held);
-	const urgent = remaining !== null && remaining <= TIMER_DIGITS_MS;
-	const clock = remaining === null ? "" : formatCountdown(remaining);
-	const label = held ? (clock ? `held ${GLYPH.sep} ${clock}` : "held") : urgent ? clock : "";
-	const tone = urgent ? "attention" : "annotation";
-	const track = Math.max(0, width - 2 - (label ? visibleWidth(label) + 3 : 0));
-	// Without a known window the bar reads full: it never claims a share of a wait it cannot measure.
-	const whole = Math.max(windowMs ?? remaining ?? 1, remaining ?? 0, 1);
-	const lit =
-		remaining === null || remaining <= 0 ? 0 : Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
-	const bar = `${raised.fg(tone, GLYPH.meterFull.repeat(lit))}${raised.fg("border", GLYPH.meterEmpty.repeat(track - lit))}`;
-	const tail = label ? `${raised.fg(tone, ` ${label} `)}${raised.fg("border", GLYPH.rule)}` : "";
-	return islandEdge(theme, width, "bottom", `${bar}${tail}`);
+/** The card's clock for the island's edge, from the one deadline record the lifecycle hands the body. */
+function cardClock(countdown: CardCountdown, windowMs: number | null): IslandClock | null {
+	if (countdown === null) return null;
+	if (countdown === "held") return { remainingMs: null, held: true, windowMs };
+	if (isWorkerWindow(countdown)) return { remainingMs: countdown.remainingMs, held: countdown.held, windowMs };
+	return { remainingMs: countdown, held: false, windowMs };
 }
 
 /**
