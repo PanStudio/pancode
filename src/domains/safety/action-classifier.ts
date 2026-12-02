@@ -390,11 +390,20 @@ function mergeBases(left: ShellBases, right: ShellBases): ShellBases {
  * repeat or redirect, leaves the base unknown, and a relative write after it
  * cannot be placed.
  */
+function isExistingDirectory(dir: string): boolean {
+	try {
+		return statSync(dir).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
 function bashPathReasons(command: string, argCwd: string | undefined, scratchRoots?: ReadonlyArray<string>): string[] {
 	const reasons = new Set<string>();
 	const scratch = resolveScratchDeleteOperands(command);
+	const linear = !/\b(?:if|then|elif|else|case|while|until|for)\b|\|\|/u.test(scratch.command);
 	for (const walk of extractCommandPathWalks(scratch.command)) {
-		for (const reason of walkPathReasons(walk, argCwd, scratchRoots, scratch.leadingCd)) reasons.add(reason);
+		for (const reason of walkPathReasons(walk, argCwd, scratchRoots, scratch.leadingCd, linear)) reasons.add(reason);
 	}
 	return [...reasons];
 }
@@ -941,6 +950,7 @@ function walkPathReasons(
 	argCwd: string | null | undefined,
 	scratchRoots?: ReadonlyArray<string>,
 	leadingScratchCd?: string | null,
+	linear = false,
 ): string[] {
 	const writeReasons = new Set<string>();
 	const cdReasons = new Set<string>();
@@ -1057,7 +1067,22 @@ function walkPathReasons(
 			}
 		}
 		// A relative cd from an unknown base lands somewhere unknown too.
-		bases = event.unmodeled || bases === null ? null : mergeBases(bases, landed);
+		// In an unconditional linear chain (`;` / `&&`) with no branching, a cd into
+		// existing in-workspace directories succeeds unconditionally, so a later `cd ../../sibling`
+		// resolves from where it landed rather than from the stale starting cwd.
+		const unconditionalLand =
+			linear &&
+			!event.unmodeled &&
+			!escaped &&
+			bases !== null &&
+			landed.length > 0 &&
+			landed.every((dir) => isInsideCwd(dir) && isExistingDirectory(dir));
+		bases =
+			event.unmodeled || bases === null
+				? null
+				: unconditionalLand
+					? [...new Set(landed)]
+					: mergeBases(bases, landed);
 	}
 	return [...writeReasons, ...cdReasons];
 }
