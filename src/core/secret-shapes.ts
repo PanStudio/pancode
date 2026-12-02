@@ -71,8 +71,9 @@ export const SK_KEY_SHAPE: CredentialShape = {
 	re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g,
 };
 
-/** A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not. */
-export const passesSkDigitRule = (k: string, v: string): boolean => k !== "sk-key" || /\d/u.test(v);
+/** A real `sk-` key holds a digit, or is a 48-letter legacy `sk-` key with no hyphenated slug like `sk-worker-deployment`. */
+export const passesSkDigitRule = (k: string, v: string): boolean =>
+	k !== "sk-key" || /\d/u.test(v) || /^sk-[A-Za-z]{48}$/u.test(v);
 export const PROVIDER_KEY_SHAPE: CredentialShape = {
 	kind: "provider-key",
 	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
