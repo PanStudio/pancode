@@ -81,6 +81,13 @@ export function openAttemptAdmission(
 		)
 			throw new Error(EXTERNAL_READ_APPROVAL_REQUIRED);
 	}
+	if (req.extraReadRoots !== undefined && req.extraReadRoots.length > 0) {
+		const approvals = req.extraReadRootApprovals ?? [];
+		const approvedRoots = new Set(approvals.filter((entry) => entry.runId === req.runIdHint).map((entry) => entry.root));
+		if (req.runIdHint === undefined || !req.extraReadRoots.every((root) => approvedRoots.has(root))) {
+			throw new Error(EXTERNAL_READ_APPROVAL_REQUIRED);
+		}
+	}
 	// Admission never awaits a decision model. Routing classifies the task
 	// with the rules, always: a dispatch is the main agent's call, and a
 	// decision model that could delay it by up to 3s, or change its route,

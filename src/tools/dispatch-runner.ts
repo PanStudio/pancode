@@ -259,6 +259,65 @@ async function runApplyWinnerSnapshot(
 	);
 }
 
+async function approveExternalReadRoots(
+	requests: ReadonlyArray<DispatchRequest>,
+	positions: ReadonlyArray<number> | undefined,
+	approveExternalRead: DispatchToolDeps["approveExternalRead"],
+	options: ToolInvokeOptions | undefined,
+): Promise<{
+	permitted: DispatchRequest[];
+	rejectedExternal: Array<{ position: number; reason: string; message: string }>;
+}> {
+	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
+	const permitted: DispatchRequest[] = [];
+	for (const [index, request] of requests.entries()) {
+		const root = request.externalReadRoot;
+		const extras = request.extraReadRoots ?? [];
+		if (root === undefined && extras.length === 0) {
+			permitted.push(request);
+			continue;
+		}
+		const position = positions?.[index] ?? index + 1;
+		const runId = request.runIdHint ?? newRunId();
+		let nextRequest: DispatchRequest = request;
+		if (root !== undefined) {
+			const approval = await approveExternalRead?.(root, options);
+			if (approval == null) {
+				rejectedExternal.push({
+					position,
+					reason: "external_read_approval_required",
+					message: `external_read_approval_required: Scout root ${root} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
+				});
+				continue;
+			}
+			nextRequest = { ...nextRequest, runIdHint: runId, externalReadApproval: { root, ...approval, runId } };
+		}
+		if (extras.length > 0) {
+			const extraApprovals: Array<{ root: string; requestId: string; requestedBy: string; runId: string }> = [];
+			let deniedRoot: string | null = null;
+			for (const extraRoot of extras) {
+				const approval = await approveExternalRead?.(extraRoot, options);
+				if (approval == null) {
+					deniedRoot = extraRoot;
+					break;
+				}
+				extraApprovals.push({ root: extraRoot, ...approval, runId });
+			}
+			if (deniedRoot !== null) {
+				rejectedExternal.push({
+					position,
+					reason: "external_read_approval_required",
+					message: `external_read_approval_required: external read root ${deniedRoot} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
+				});
+				continue;
+			}
+			nextRequest = { ...nextRequest, runIdHint: runId, extraReadRootApprovals: extraApprovals };
+		}
+		permitted.push(nextRequest);
+	}
+	return { permitted, rejectedExternal };
+}
+
 export async function runDispatchTool(
 	inputDeps: DispatchToolDeps,
 	admissionState: DispatchAdmissionState,
@@ -501,26 +560,12 @@ export async function runDispatchTool(
 		}
 	}
 	const background = createBackgroundSwitch();
-	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
-	const permitted: DispatchRequest[] = [];
-	for (const [index, request] of requests.entries()) {
-		const root = request.externalReadRoot;
-		if (root === undefined) {
-			permitted.push(request);
-			continue;
-		}
-		const approval = await deps.approveExternalRead?.(root, options);
-		if (approval == null) {
-			rejectedExternal.push({
-				position: snapshot.positions?.[index] ?? index + 1,
-				reason: "external_read_approval_required",
-				message: `external_read_approval_required: Scout root ${root} was not approved for this run; approve it in the TUI or ACP permission request. Headless runs cannot approve external roots.`,
-			});
-			continue;
-		}
-		const runId = newRunId();
-		permitted.push({ ...request, runIdHint: runId, externalReadApproval: { root, ...approval, runId } });
-	}
+	const { permitted, rejectedExternal } = await approveExternalReadRoots(
+		requests,
+		snapshot.positions,
+		deps.approveExternalRead,
+		options,
+	);
 	requests = permitted;
 	const externalFailures = rejectedExternal.map((task) => `task ${task.position} rejected: ${task.message}`).join("\n");
 	if (requests.length === 0)

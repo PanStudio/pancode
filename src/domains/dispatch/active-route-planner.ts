@@ -30,6 +30,7 @@ export function routeValidationProjection(
 		externalReadRoot,
 		extraReadRoots,
 		externalReadApproval,
+		extraReadRootApprovals,
 		record,
 		// Generated-context sampling and its synthesis deadline are host-owned, outside model-authored job arguments.
 		sampling,
@@ -92,6 +93,7 @@ export function routeValidationProjection(
 			...(externalReadRoot !== undefined ? { externalReadRoot } : {}),
 			...(extraReadRoots !== undefined ? { extraReadRoots } : {}),
 			...(externalReadApproval !== undefined ? { externalReadApproval } : {}),
+			...(extraReadRootApprovals !== undefined ? { extraReadRootApprovals } : {}),
 			...(record !== undefined ? { record } : {}),
 			...(sampling !== undefined ? { sampling } : {}),
 			...(synthesisAt !== undefined ? { synthesisAt } : {}),

@@ -185,10 +185,15 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 
 	if (args.detach === true) {
 		for (const [index, request] of requests.entries()) {
-			if (request.externalReadRoot === undefined) continue;
-			notices.push(
-				`${NOTICE_PREFIX} ${label(index)}: outside read root ${request.externalReadRoot} is approved before the batch detaches; the run starts detached once approved.`,
-			);
+			const outsideRoots = [
+				...(request.externalReadRoot !== undefined ? [request.externalReadRoot] : []),
+				...(request.extraReadRoots ?? []),
+			];
+			for (const root of outsideRoots) {
+				notices.push(
+					`${NOTICE_PREFIX} ${label(index)}: outside read root ${root} is approved before the batch detaches; the run starts detached once approved.`,
+				);
+			}
 		}
 	}
 	return notices;

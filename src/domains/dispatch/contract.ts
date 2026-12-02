@@ -96,6 +96,8 @@ export interface DispatchRequest extends JobSpec {
 	extraReadRoots?: string[];
 	/** One-shot host approval; validation strips it from model-authored job fields (#433). */
 	externalReadApproval?: { root: string; requestId: string; requestedBy: string; runId: string };
+	/** One-shot host approvals for `extraReadRoots`; validation strips them from model-authored job fields (#433). */
+	extraReadRootApprovals?: Array<{ root: string; requestId: string; requestedBy: string; runId: string }>;
 	/** Opt-in bounded redacted display-event asciicast; never a PTY around worker NDJSON. */
 	record?: boolean;
 	/** Generated context needs stable local sampling across identical runs. */
