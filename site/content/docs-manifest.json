@@ -3,9 +3,9 @@
   "corpus": "public-guides",
   "corpusPolicy": "site/public-docs.json",
   "source": {
-    "version": "0.9.5",
-    "ref": "54d5e85e3edd1ec223ebfc2c1e83b969075ec065",
-    "commit": "54d5e85e3edd1ec223ebfc2c1e83b969075ec065",
+    "version": "0.9.6",
+    "ref": "f004bfbb88f3807707ab754868ac56fe8462c4f6",
+    "commit": "f004bfbb88f3807707ab754868ac56fe8462c4f6",
     "mode": "repository"
   },
   "files": [
@@ -13,7 +13,7 @@
       "path": "README.md",
       "source": "README.md",
       "sha256": "54f71ef529a9d8901a36e1b153006cc8deca0d8a5880b8a97e72ea8d9296ab5e",
-      "sourceSha256": "aba749f1f396f2570748ddbd2f116571fc9006effb821d91ad44d6fd38ed1f74"
+      "sourceSha256": "a21687ed0efd77d78a78e3443d445b412df89a10494f10ec47787ab0cc578c8e"
     },
     {
       "path": "guide/hpc-clusters.md",
@@ -25,19 +25,19 @@
       "path": "guide/configuration-and-connections.md",
       "source": "docs/guide/configuration-and-connections.md",
       "sha256": "ee317450ec464f7befb9533412b2ce5beb771b47360a7a88829dfa254cacd823",
-      "sourceSha256": "08a98a1c06df495fd3fb015051e1a8e9ad1e537ac00d2d94b7ad53923690df36"
+      "sourceSha256": "87de2e7d27b37416283e693f89701e985a9a69353c10bffd763676845ef8121f"
     },
     {
       "path": "guide/commands-and-modes.md",
       "source": "docs/guide/commands-and-modes.md",
       "sha256": "9614214b4207eab9d6fe31f56a4a2aa0338370ffc1649a959d384f4f7832b1f9",
-      "sourceSha256": "e43a87edd44cc9594ce25f17ddc6b202f3691262cf4aca722dba8d93e815ef5a"
+      "sourceSha256": "093ea0b601e247905be8f4f351dcd8638d6a23dcac10fce7cae79f6690fa371c"
     },
     {
       "path": "guide/tool-usage.md",
       "source": "docs/guide/tool-usage.md",
       "sha256": "fe67d6a96ad808ed27a9b54131e62b717cde0a578d611a8c7cb428a7e3c7c98d",
-      "sourceSha256": "ddf81c20d48f24de83d09bf80ed1dde672ca22396314f8fd9892d0da05ca167f"
+      "sourceSha256": "8ac54793661181d26ab2bdbbae285c520aa3e0c6ea25a4493c300e926de87c9c"
     },
     {
       "path": "guide/sandbox-and-safety.md",
@@ -85,7 +85,7 @@
       "path": "guide/panhub.md",
       "source": "docs/guide/panhub.md",
       "sha256": "7c47a38edd9103eb544ce153d17d533f49ece30f6e8a0c53bbf9719a78367126",
-      "sourceSha256": "4d85d4c3b527ece9c91c4c13efcf632b9132610db9c2e1f9069306db8744baec"
+      "sourceSha256": "b267f78e18a04c105ca34ed2baa2bcd76f045402807b042ec2f8781078d2418a"
     },
     {
       "path": "guide/fleet-dispatch.md",
@@ -115,19 +115,19 @@
       "path": "guide/interop.md",
       "source": "docs/guide/interop.md",
       "sha256": "52dce35056cc1786309602f59f72b0d2f94be84844743b9f6a83d93848391923",
-      "sourceSha256": "fd64a8ad7f0a1dc44ef1a9e4b4e004847ca36bdb3e6bc5a245c5c9a6fa10c6d6"
+      "sourceSha256": "cd6632b7e6af1e49eb9662f2e2a6c9cc17af03d82209d78418d0604fd1fcdb57"
     },
     {
       "path": "guide/doctor.md",
       "source": "docs/guide/doctor.md",
       "sha256": "b810009d3533a298f281e59e0861e241b40526b796f6d2279b5904913654c945",
-      "sourceSha256": "faee78ab4e73dd7b77312282a019198bb06ed5f3a2237dea33b53c05fcdd4e5c"
+      "sourceSha256": "3f6e8b78d8061979ed1c7e1429c03f36e0f1c2f0ccca16b1373f2d93aba721b0"
     },
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
       "sha256": "d263fe407df5a2d673ba2868262e9a12d6476e849783734d2d788390cf3caa2b",
-      "sourceSha256": "b54f8b9dcd65dfb778233cce7c5adda56bfbbbc9cabcf0176c1020fb0b50e5b5"
+      "sourceSha256": "a4e1be4e7753fbc40c215ee87c67287d6144937c01326fe8c2d614886b088e91"
     },
     {
       "path": "guide/quality-policy.md",
@@ -145,7 +145,7 @@
       "path": "guide/exit-codes-and-output.md",
       "source": "docs/guide/exit-codes-and-output.md",
       "sha256": "58cf89f5fb1c7deec52bab75824d036f1806a8475f1b45529e5c30f09a56a3e0",
-      "sourceSha256": "f806625b5a68fa2033eb237345068a65d09ff4df30a04105013cd2e1c8eab667"
+      "sourceSha256": "f0c6b6f15dbd2728388df80af03ee09c4f4d570c7ddfe3aa1436dd92d2c3ffe1"
     },
     {
       "path": "guide/configuration-reference.md",
@@ -157,7 +157,7 @@
       "path": "guide/environment-variables.md",
       "source": "docs/guide/environment-variables.md",
       "sha256": "b5ff13283c1c893299e64db173330d5e5f3bc6369d9b22ef545965186444eed5",
-      "sourceSha256": "238c043fca865c51825654348857261f9c00aa64d2358e47c2e2279d893ffd6c"
+      "sourceSha256": "d7b8a25b097f99db83562aee19a11aefbaafa20fb23707e1d0141ed00523faf5"
     },
     {
       "path": "guide/system-one.md",
@@ -187,7 +187,7 @@
       "path": "guide/built-in-agents.md",
       "source": "docs/guide/built-in-agents.md",
       "sha256": "b9b4d9368333c2508edb83c78134b99e09fd583668eff074fbf1aa4281af375d",
-      "sourceSha256": "3e2703a6949bc971c5c5712e9146d056b204c2dfb235fe7a43cfd3bd4f910d9d"
+      "sourceSha256": "2bc77d836c10b26a5560c1aaf4aa75adf636c0ed7e61e844a62e469183355e4a"
     }
   ]
 }
