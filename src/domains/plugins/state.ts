@@ -20,7 +20,6 @@ import { derivedPublisher, publisherCollision, readPublisher } from "../../core/
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
-import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -36,6 +35,7 @@ import {
 	type InstallStateLayout,
 	installStatePath,
 	readInstallState,
+	restoreInstallState,
 	retainRecovery,
 	uniqueSibling,
 	writeInstallState,
@@ -677,7 +677,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		const backup = uniqueSibling(target, "backup");
 		let moved = false;
 		let published = false;
-		let stateWritten = false;
+		let writtenStateBytes: string | undefined;
 		let preserveBackup = false;
 		if (existsSync(target)) {
 			try {
@@ -724,8 +724,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				...(egressPresetsAdded?.length ? { egressPresetsAdded } : {}),
 			};
 			if (!previouslyInstalled) state.disabled = state.disabled.filter((id) => id !== manifest.name);
-			writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
-			stateWritten = true;
+			writtenStateBytes = writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
 			recordLifecycleReceipt(
 				{
 					operation: previouslyInstalled ? "update" : "install",
@@ -742,15 +741,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			);
 		} catch (error) {
 			rmSync(staging, { recursive: true, force: true });
-			if (stateWritten) {
-				const stateFile = pluginStatePath(scope, cwd);
-				try {
-					if (bytes === undefined) rmSync(stateFile, { force: true });
-					else safeResourceWrite(stateFile, bytes, { encoding: "utf8" });
-				} catch {
-					// Best-effort state rollback; keep rolling back the published tree and surface the install error.
-				}
-			}
+			if (writtenStateBytes !== undefined) restoreInstallState(PLUGIN_STATE, scope, cwd, bytes, writtenStateBytes);
 			if (published && existsSync(target)) {
 				// Preserve concurrent changes instead of deleting someone else's work.
 				let unchanged = false;

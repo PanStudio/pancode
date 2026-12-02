@@ -21,6 +21,7 @@ import {
 	emptyInstallState,
 	type InstallRecordReport,
 	type InvalidInstallRecord,
+	restoreInstallState,
 	retainRecovery,
 	uniqueSibling,
 	writeInstallState,
@@ -58,8 +59,8 @@ function writeState(
 	state: ExtensionState,
 	expected: string | undefined,
 	invalid: ReadonlyArray<InvalidInstallRecord>,
-): void {
-	writeInstallState(EXTENSION_STATE, scope, cwd, state, expected, invalid);
+): string {
+	return writeInstallState(EXTENSION_STATE, scope, cwd, state, expected, invalid);
 }
 
 function recoveryPath(filePath: string, label: string): string {
@@ -248,7 +249,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	const backupRoot = uniqueSibling(targetRoot, "backup");
 	let installedReplacement = false;
 	let movedExisting = false;
-	let stateWritten = false;
+	let writtenStateBytes: string | undefined;
 	// Files that differ from the record are the operator's evidence, not ours to discard.
 	let preserveBackup = false;
 	if (lexists(targetRoot)) {
@@ -310,8 +311,13 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 			publisher,
 		};
 		if (!previouslyInstalled) state.disabled = state.disabled.filter((entry) => entry !== manifest.id);
-		writeState(scope, cwd, state, stateResult.bytes, stateResult.status === "valid" ? stateResult.invalid : []);
-		stateWritten = true;
+		writtenStateBytes = writeState(
+			scope,
+			cwd,
+			state,
+			stateResult.bytes,
+			stateResult.status === "valid" ? stateResult.invalid : [],
+		);
 		recordLifecycleReceipt(
 			{
 				operation: previouslyInstalled ? "update" : "install",
@@ -328,14 +334,8 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		);
 	} catch (error) {
 		rmSync(stagingRoot, { recursive: true, force: true });
-		if (stateWritten) {
-			const file = statePath(scope, cwd);
-			try {
-				if (stateResult.bytes === undefined) rmSync(file, { force: true });
-				else safeResourceWrite(file, stateResult.bytes, { encoding: "utf8" });
-			} catch {
-				// Best-effort state rollback; keep rolling back the published tree and surface the install error.
-			}
+		if (writtenStateBytes !== undefined) {
+			restoreInstallState(EXTENSION_STATE, scope, cwd, stateResult.bytes, writtenStateBytes);
 		}
 		if (stateBackup) {
 			rmSync(stateBackup, { force: true });

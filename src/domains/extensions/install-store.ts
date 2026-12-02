@@ -207,7 +207,7 @@ export function writeInstallState<R>(
 	state: InstallState<R>,
 	expected: string | undefined,
 	invalid: ReadonlyArray<InvalidInstallRecord>,
-): void {
+): string {
 	assertUnchangedInstallState(layout, scope, cwd, expected);
 	// A writer creates the user config root as PanCode owns it (mode 0700) before its first write beneath it.
 	if (scope === "user") pancodeConfigDir();
@@ -215,10 +215,39 @@ export function writeInstallState<R>(
 		.filter((entry) => !Object.hasOwn(state.installed, entry.id))
 		.map((entry) => [entry.id, entry.raw]);
 	const written = { ...state, installed: { ...Object.fromEntries(kept), ...state.installed } };
-	safeResourceWrite(installStatePath(layout, scope, cwd), `${JSON.stringify(written, null, 2)}\n`, {
+	const serialized = `${JSON.stringify(written, null, 2)}\n`;
+	safeResourceWrite(installStatePath(layout, scope, cwd), serialized, {
 		mode: 0o600,
 		beforeRename: () => assertUnchangedInstallState(layout, scope, cwd, expected),
 	});
+	return serialized;
+}
+
+/**
+ * Roll back `state.json` after a post-write step fails, only while the file
+ * still holds `written` so a concurrent commit in the window is never clobbered.
+ */
+export function restoreInstallState<R>(
+	layout: InstallStateLayout<R>,
+	scope: InstallScope,
+	cwd: string,
+	previous: string | undefined,
+	written: string,
+): void {
+	const file = installStatePath(layout, scope, cwd);
+	try {
+		if (previous === undefined) {
+			assertUnchangedInstallState(layout, scope, cwd, written);
+			rmSync(file, { force: true });
+			return;
+		}
+		safeResourceWrite(file, previous, {
+			mode: 0o600,
+			beforeRename: () => assertUnchangedInstallState(layout, scope, cwd, written),
+		});
+	} catch {
+		// Best-effort rollback; preserve concurrent edits and surface the install error.
+	}
 }
 
 /** Doctor's read of one scope's install records, or null when that scope has no state file. Throws when the file is unreadable. */
