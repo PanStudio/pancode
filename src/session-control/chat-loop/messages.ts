@@ -215,7 +215,7 @@ export function terminalFailureFromAssistantMessage(
  * under the cancellation notice on every resume, reintroducing on replay the
  * noise the live path suppresses.
  *
- * A genuine mid-stream abort keeps its line. pi-agent-core attaches
+ * A genuine mid-stream abort keeps its line. pi-ai attaches
  * `errorMessage: "Request was aborted."` to those, and an aborted turn with no
  * text of its own still gets the synthesized stand-in.
  */
@@ -1197,8 +1197,8 @@ export function pruneFailedAssistantFromContext(agent: AgentStateView): void {
 }
 
 /**
- * Inspect the agent's state after `agent.prompt` resolves. pi-agent-core's
- * `handleRunFailure` records the upstream error on the assistant message
+ * Inspect the agent's state after `agent.prompt` resolves. The engine loop
+ * records the upstream error on the assistant message
  * (stopReason="error", errorMessage="<text>") and on `state.errorMessage`,
  * then resolves the prompt() Promise normally. Returns a ContextOverflowError
  * when either surface matches the heuristic in src/domains/providers/errors.ts.

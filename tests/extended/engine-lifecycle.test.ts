@@ -17,7 +17,6 @@
 
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	type AssistantMessage,
 	type Context,
@@ -46,7 +45,7 @@ import { boundStreamIdle, type StreamIdleClock, streamStallMessage } from "../..
 import { guardToolArgumentStream } from "../../src/engine/tool-argument-stream.js";
 import { Text, TUI_KEYBINDINGS } from "../../src/engine/tui.js";
 import { PassiveProcessTerminal } from "../../src/engine/tui-primitives.js";
-import type { AgentEvent, AgentTool, EngineModel } from "../../src/engine/types.js";
+import type { AgentEvent, AgentMessage, AgentTool, EngineModel } from "../../src/engine/types.js";
 import { routeUnattachedToolCalls } from "../../src/engine/unattached-tool-call.js";
 import {
 	applyEscapeTimeoutDefault,

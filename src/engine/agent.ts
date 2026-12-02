@@ -28,19 +28,12 @@ import type {
 } from "./types.js";
 
 /**
- * Thin wrapper over PanCode's engine Agent class.
+ * The engine agent: PanCode's loop (`loop.ts`) behind the request adapters every turn sends through.
  *
- * The engine Agent owns its own state (exposed via `agent.state`). There is no
- * separate state factory. AgentOptions drives the construction; the state is derived
- * from options.initialState on instantiation.
- *
- * pi-agent-core 0.84 requires an explicit stream function on every agent.
- * PanCode's default dispatcher preserves Pi's transcript. Production adapters can
- * wrap that path with transcriptStreamFn; custom and test delegates receive
- * Pi's resolved prompt/tool request view through streamFn.
+ * The loop owns its state (`agent.state`), derived from `initialState`. Production adapters wrap PanCode's default
+ * dispatcher with transcriptStreamFn, which sees the normalized transcript; custom and test delegates receive the
+ * resolved prompt and tool request view through streamFn.
  */
-
-import { Agent } from "@earendil-works/pi-agent-core";
 
 export { bindCodexUserTurn as setEngineCodexUserTurn } from "./apis/codex-turn-state.js";
 
@@ -48,7 +41,7 @@ import { settleEngineTerminalTurn } from "./ai.js";
 import { engineMainStreamSimple, engineStreamSimple } from "./api-registry.js";
 import type { PinnedPromptPrefix } from "./apis/anthropic-system-split.js";
 import { filterAssistantProseStream } from "./assistant-prose-stream.js";
-import { pancodeClientIdentity } from "./client-identity.js";
+import { LoopAgent } from "./loop.js";
 import { guardToolArgumentStream } from "./tool-argument-stream.js";
 import { LLM_MESSAGE_ROLES, zeroUsage } from "./types.js";
 import { routeUnattachedToolCalls } from "./unattached-tool-call.js";
@@ -209,6 +202,7 @@ export async function compactEngineCodex(
 	options.signal?.throwIfAborted();
 	// Native compaction reads the turns' prompt prefix from cache, so it splits the prompt as they do (#423).
 	const pinned = pinnedPrefixes.get(agent);
+	const sessionId = options.sessionId ?? agent.sessionId;
 	return compactOpenAI({
 		...(options.callTelemetry ? { callTelemetry: options.callTelemetry } : {}),
 		stream: engineMainStreamSimple,
@@ -217,15 +211,13 @@ export async function compactEngineCodex(
 		options: {
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			pancodeProviderCheckpointObserved: (handle, tokens) => providerCheckpointObservers.get(agent)?.(handle, tokens),
-			...(agent.onProviderStreamEvent ? { onProviderStreamEvent: agent.onProviderStreamEvent } : {}),
 			...(apiKey === undefined ? {} : { apiKey }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
 			...(agent.state.thinkingLevel === "off" ? {} : { reasoning: agent.state.thinkingLevel }),
-			...((options.sessionId ?? agent.sessionId) === undefined ? {} : { sessionId: options.sessionId ?? agent.sessionId }),
+			...(sessionId === undefined ? {} : { sessionId }),
 			...(agent.transport === undefined ? {} : { transport: agent.transport }),
 			...(agent.onPayload === undefined ? {} : { onPayload: agent.onPayload }),
-			...(agent.onResponse === undefined ? {} : { onResponse: agent.onResponse }),
 		},
 		...(options.onUsage ? { onUsage: options.onUsage } : {}),
 	});
@@ -354,9 +346,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			return refusedStream(request, "Request admission failed", streamOptions?.signal?.aborted);
 		}
 	};
-	const agent: EngineAgent = new Agent({
-		// Pi 1.4's Agent attributes requests to pi unless the host names its own identity.
-		identity: pancodeClientIdentity(),
+	const agent: EngineAgent = new LoopAgent({
 		...agentOptions,
 		streamFn: beforeStreamRequest ? admit : invoke,
 		...(beforeToolBatch ? { beforeToolCall: batchAwareBeforeToolCall(beforeToolBatch, options.beforeToolCall) } : {}),
@@ -427,7 +417,7 @@ const PROVIDER_FALLBACK = "pancodeProviderFallback";
 
 /**
  * The served-model backstop (row 384): a terminal response whose provider-reported model id names another model than
- * the one requested ends as an error carrying the typed refusal, with its tool calls removed, so Pi runs none of them
+ * the one requested ends as an error carrying the typed refusal, with its tool calls removed, so the loop runs none of them
  * and no surface grades the turn done. Ids are compared after `sameServedModel`'s canonicalization; a response that
  * reports no id passes unchanged.
  */
@@ -563,7 +553,6 @@ export async function engineLiveTurnRequest(
 		options: {
 			...(agent.sessionId !== undefined ? { sessionId: agent.sessionId } : {}),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
-			...(agent.thinkingBudgets !== undefined ? { thinkingBudgets: agent.thinkingBudgets } : {}),
 			...(agent.transport !== undefined ? { transport: agent.transport } : {}),
 		},
 	};
@@ -635,13 +624,4 @@ export function setEngineSystemPrompt(
 	else pinnedPrefixes.delete(agent);
 	if (engineInitialSystemPrompt(agent) !== systemPrompt)
 		replaceEngineMessages(agent, agent.state.messages, systemPrompt);
-}
-
-/** Explicit host recovery can follow a terminal assistant. Empty input starts
- * the native loop on the installed transcript without emitting a user message.
- * Agent.continue() rejects that tail even when durable operator control already
- * authorized another invocation. Normal tool continuation stays inside Pi.
- */
-export function continueEngineWithoutInput(agent: EngineAgent): Promise<void> {
-	return agent.prompt([]);
 }

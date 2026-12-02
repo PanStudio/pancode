@@ -28,10 +28,6 @@ export interface EditorChrome {
 	getApprovalActor?: () => string;
 	/** Effective session autonomy for composer surface theme context (never drawn as a rail badge). */
 	getAutonomy?: () => string;
-	/** Monotonic animation clock, injectable for deterministic rendering tests. */
-	getAnimationTime?: () => number;
-	/** Optional motion override; terminal accessibility preferences always apply. */
-	getMotionEnabled?: () => boolean;
 	/** Whether Enter currently targets the active PanCode response. */
 	isStreaming?: () => boolean;
 	/** Whether a permission prompt owns the keyboard. */

@@ -4,7 +4,7 @@
 
 `@earendil-works__pi-tui@1.7.0.patch` is the sole Pi dependency patch, applied
 by pnpm's exact `patchedDependencies` entry.
-**pi-ai and pi-agent-core are unpatched.** The
+**pi-ai is unpatched.** The
 [Anthropic thread idle limit](#pi-ai-152-anthropic-thread-idle-limit) lives in PanCode's engine.
 The pi-tui patch has thirty-six hunks in thirteen `dist/` files and applies to the
 published, unmodified 1.7.0 package. It carries the semantic edit and search
@@ -249,8 +249,8 @@ and leaves recovery to Pi; a restart records `anthropic_thread_restart`.
 `tests/contracts/anthropic-thread-idle.test.ts` drives PanCode's real stream
 adapter with injected SSE and controlled monotonic and wall clocks. It checks
 wire behavior, including equivalence to Pi's own new-thread request.
-Remove the guard when stock Pi ages threads itself. Do not bundle pi-ai and
-pi-agent-core solely for this fix: that would broaden dependency/license
+Remove the guard when stock Pi ages threads itself. Do not bundle pi-ai solely
+for this fix: that would broaden dependency/license
 vendoring and split the runtime-plugin `pi-ai/compat` registry from its
 installed package unless the bridge were redesigned.
 

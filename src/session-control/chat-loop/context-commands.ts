@@ -5,7 +5,6 @@ import { formatCount } from "../../core/format-time.js";
 import { runOverrides } from "../../core/run-overrides.js";
 import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { activePath, findLastEntry } from "../../domains/session/tree/active-path.js";
-import { continueEngineWithoutInput } from "../../engine/agent.js";
 import type { ChatLoop, ChatNoticeEvent } from "../chat-loop.js";
 import type { ChatLoopContextCommandsState } from "../turn-state.js";
 import { type AgentRuntime, clearActiveInterrupt } from "../turn-state.js";
@@ -94,7 +93,7 @@ export function createChatLoopContextCommands(
 				)
 					throw new DOMException("Handoff recovery cancelled", "AbortError");
 				await continuity.recover(handoffId, action);
-				await continueEngineWithoutInput(runtime.agent);
+				await runtime.agent.continue();
 				operation.finish(state.activeInterruptReason ? "cancelled" : "completed", "Handoff recovery settled");
 			} catch (error) {
 				operation.finish(

@@ -53,15 +53,7 @@ export interface PrewarmRoundInput {
 	/** Public Pi preparation hooks of the eventual caller. No tools or agent loop are executed. */
 	agent?: Pick<
 		EngineAgent,
-		| "transformContext"
-		| "convertToLlm"
-		| "streamFunction"
-		| "onPayload"
-		| "onResponse"
-		| "sessionId"
-		| "thinkingBudgets"
-		| "transport"
-		| "maxRetryDelayMs"
+		"transformContext" | "convertToLlm" | "streamFunction" | "onPayload" | "sessionId" | "transport" | "maxRetryDelayMs"
 	>;
 	/** Test seam. Production uses the engine dispatcher a turn runs on. */
 	streamFn?: typeof streamSimple;
@@ -134,7 +126,7 @@ export async function runPrewarmRound(input: PrewarmRoundInput): Promise<Prewarm
 
 async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Promise<PrewarmRoundResult> {
 	scope.startAttempt({ roundKind: "normal", toolChoice: "auto", ...requestedThinking(input.state.thinkingLevel) });
-	// pi-agent-core maps `thinkingLevel: "off"` onto an absent `reasoning`; the
+	// The engine loop maps `thinkingLevel: "off"` onto an absent `reasoning`; the
 	// pre-warm has to make the same mapping or the thinking composition resolves
 	// against a different level and the rendered template moves.
 	// The warm carries the session id but is not a turn of the conversation, so it leaves the provider's server-side
@@ -157,14 +149,7 @@ async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Pr
 	if (input.apiKey !== undefined) options.apiKey = input.apiKey;
 	if (input.signal !== undefined) options.signal = input.signal;
 	if (input.agent) {
-		for (const key of [
-			"onPayload",
-			"onResponse",
-			"sessionId",
-			"thinkingBudgets",
-			"transport",
-			"maxRetryDelayMs",
-		] as const) {
+		for (const key of ["onPayload", "sessionId", "transport", "maxRetryDelayMs"] as const) {
 			if (input.agent[key] !== undefined) options[key] = input.agent[key];
 		}
 	}

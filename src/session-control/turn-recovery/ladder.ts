@@ -14,7 +14,7 @@ import {
 	retryWaitCause,
 	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
-import type { AgentMessage, MutableAgentState } from "../../engine/types.js";
+import type { AgentMessage } from "../../engine/types.js";
 import { zeroUsage } from "../../engine/types.js";
 import type { TerminalAssistantFailure } from "../chat-loop/messages.js";
 import {
@@ -128,7 +128,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 					errorMessage,
 					timestamp: Date.now(),
 				} as AgentMessage;
-				(agentRuntime.agent.state as MutableAgentState).errorMessage = errorMessage;
+				agentRuntime.agent.state.errorMessage = errorMessage;
 				agentRuntime.agent.state.messages.push(message);
 				ensureFailureVisibleAndPersisted({ stopReason: "error", errorMessage, message });
 				recordRetryStatus({ phase: "exhausted", attempt: 1, maxAttempts: 1, errorMessage }, false);
@@ -163,7 +163,7 @@ export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, 
 				return true;
 			}
 			if (cancelled()) return true;
-			(agentRuntime.agent.state as MutableAgentState).errorMessage = undefined;
+			agentRuntime.agent.state.errorMessage = undefined;
 			try {
 				// Continue the failed round with its existing user and tool messages (#427).
 				await agentRuntime.agent.continue();

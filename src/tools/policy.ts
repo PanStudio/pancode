@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type BuiltinToolName, isBuiltinToolName, type ToolName, ToolNames } from "../core/tool-names.js";
 import { type ActionClass, classify } from "../domains/safety/action-classifier.js";
+import type { ToolExecutionMode } from "../engine/types.js";
 import {
 	DATA_OBSERVATION_SELF_CAP_BYTES,
 	GATEWAY_FIND_SELF_CAP_BYTES,
@@ -9,7 +10,7 @@ import {
 } from "./gateway/caps.js";
 import { OBSERVATION_POLICY_SLACK_BYTES, OBSERVE_SELF_CAPS } from "./observation.js";
 import { readMaxBytes } from "./read.js";
-import type { ToolExecutionMode, ToolSpec } from "./tool-spec.js";
+import type { ToolSpec } from "./tool-spec.js";
 
 /**
  * Surface invariants for the builtin toolkit. Asserted once at bootstrap so

@@ -143,7 +143,7 @@ export function withoutCommandStatus(result: unknown): unknown {
 }
 
 /**
- * pi-agent-core wraps tool results in `{ content: [{ type: "text", text }, ...] }`
+ * The engine loop wraps tool results in `{ content: [{ type: "text", text }, ...] }`
  * envelopes. Rendering that JSON verbatim hides the actual output and, for a
  * mixed result, can dump a base64 image into the terminal. Text blocks are
  * joined, image blocks become compact MIME/size placeholders, and unknown

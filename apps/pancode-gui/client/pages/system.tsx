@@ -240,7 +240,6 @@ export function SystemPage({
 							"PanCode on the desktop": BUNDLE_VERSION ?? meta.data.app,
 							Node: meta.data.node,
 							Platform: meta.data.platform,
-							"Pi agent core": meta.data.piAgentCore,
 							"Pi AI": meta.data.piAi,
 							"Pi TUI": meta.data.piTui,
 						}).map(([name, value]) => (

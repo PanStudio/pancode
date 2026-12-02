@@ -3,10 +3,9 @@
 /** In-prefix compaction admission (A8): which routes may summarize inside the cached request prefix, and at what cost. */
 import { ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { Agent } from "@earendil-works/pi-agent-core";
 import type { Message } from "@earendil-works/pi-ai";
 import { type MainRequestRecord, prepareInPrefixSummary } from "../../src/engine/in-prefix-summary.js";
-import type { EngineModel } from "../../src/engine/types.js";
+import type { EngineAgent as Agent, EngineModel } from "../../src/engine/types.js";
 
 function model(api: string, overrides: Partial<EngineModel> = {}): EngineModel {
 	return {

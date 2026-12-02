@@ -9,7 +9,7 @@ import type { RuntimeDescriptor, RuntimeEnforcement } from "../domains/providers
  * silently.
  */
 
-/** Native pi-agent-core workers: PanCode's registry admits every call and can park one. */
+/** Native workers on PanCode's loop: PanCode's registry admits every call and can park one. */
 const NATIVE_ENFORCEMENT: RuntimeEnforcement = Object.freeze({
 	perCallMediation: true,
 	toolNarrowing: "exact",
