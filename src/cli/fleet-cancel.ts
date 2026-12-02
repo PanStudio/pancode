@@ -30,6 +30,7 @@ import {
 } from "../domains/dispatch/cancel-requests.js";
 import {
 	FLEET_ROOT_PREFIX,
+	fleetRootResultNotSavedMessage,
 	fleetRootState,
 	matchFleetRootIds,
 	readFleetResult,
@@ -463,8 +464,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 	}
 	const initialState = fleetRootState(record, false);
 	if (initialState === "result_not_saved") {
-		const detail = record.resultError ? ` (${record.resultError})` : "";
-		return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+		return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, record.resultError), json);
 	}
 	if (initialState === "orphaned") {
 		return refuse(
@@ -482,8 +482,7 @@ async function stopRoot(token: string, json: boolean, reason: string | null, set
 		const current = readFleetRootRecord(rootId);
 		const currentState = current !== null ? fleetRootState(current, false) : null;
 		if (currentState === "result_not_saved") {
-			const detail = current?.resultError ? ` (${current.resultError})` : "";
-			return refuse(STOP_PATH, `fleet root ${rootId} finished, but its result was not saved${detail}`, json);
+			return refuse(STOP_PATH, fleetRootResultNotSavedMessage(rootId, current?.resultError), json);
 		}
 		if (currentState === "orphaned") {
 			// The owner died after the request and before sealing: nothing will apply it, so the stop failed.
