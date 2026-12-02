@@ -229,7 +229,11 @@ it("admits an approved sibling-checkout Scout read once per run and records the 
 		deepStrictEqual(approvals, [root]);
 		// One approval card per distinct external root covers every task in the dispatch that reads it.
 		deepStrictEqual(approvalTasks, [
-			{ text: "(2 tasks read this root) Inspect the sibling checkout.", position: 1, count: 2 },
+			{
+				text: "(2 tasks read this root) #1: Inspect the sibling checkout. | #2: Inspect the sibling checkout again.",
+				position: 1,
+				count: 2,
+			},
 		]);
 		const runs = result.details?.runs as Array<{ runId: string }>;
 		equal(runs.length, 2);
