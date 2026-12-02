@@ -40,6 +40,7 @@ import {
 	type MuxPaneRef,
 	type MuxRect,
 	type MuxTabGeometry,
+	type PanesShareCapReason,
 } from "./types.js";
 
 /** The managed dock positions, in the order the dock report lists them. */
@@ -400,7 +401,7 @@ export interface DockController {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null>;
+	): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null>;
 	/** True while `paneId` waits in the parking tab, whether dock or named pane. */
 	isParked(paneId: string): boolean;
 	/** Set any owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
@@ -592,7 +593,7 @@ async function wakeParkedNamedPane(
 	paneId: string,
 	parked: ParkedPane,
 	wakeOptions: { onRefused?: (reason: string) => void },
-): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null> {
+): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null> {
 	const { client, anchorPaneId, isUsableTarget, move, resyncTab, liveTabIdForName, onTabRecreated, parkedByPane } = deps;
 	const anchorGeo = await client.paneLayout(anchorPaneId);
 	const panes = await client.paneList(anchorGeo.workspaceId);
@@ -641,7 +642,7 @@ async function wakeParkedNamedPane(
 	let splitDirection: "right" | "down" = parked.direction;
 	let appliedShare = parked.share;
 	let capped = false;
-	let capReason: "anchor-floor" | "dock-column" | undefined;
+	let capReason: PanesShareCapReason | undefined;
 	let swappedSide = !parked.paneIsSecond;
 	// Protect PanCode's 60-column floor whenever waking horizontally beside PanCode's own anchor pane.
 	if (targetPaneId === anchorPaneId && splitDirection === "right") {
@@ -1097,7 +1098,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 		async wakePane(
 			paneId: string,
 			wakeOptions = {},
-		): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | null> {
+		): Promise<{ ref: MuxPaneRef; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | null> {
 			const slot = slotForPane(paneId);
 			if (slot !== null) {
 				const ref = await this.show(slot, wakeOptions);

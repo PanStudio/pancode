@@ -3,9 +3,15 @@
 import { bashSecretValues } from "../core/bash-exec.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { PanesOperations, PanesShareCapReason, PanesViewId } from "../domains/panes/operations.js";
+import type { PanesOperations, PanesViewId } from "../domains/panes/operations.js";
 import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PaneInterruptKey } from "../domains/panes/operations.js";
-import { type MuxPanePlacement, type MuxTabLayout, PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
+import {
+	type MuxPanePlacement,
+	type MuxTabLayout,
+	PANE_LAYOUTS,
+	PANE_PLACEMENTS,
+	type PanesShareCapReason,
+} from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { consumeBoundKeyboardAdmission, createPanesAdmissionHooks, panesToolSurface } from "./panes-surface.js";

@@ -11,6 +11,7 @@ export type {
 	MuxPaneRecord,
 	MuxPaneRef,
 	MuxTabLayout,
+	PanesShareCapReason,
 } from "./types.js";
 export { findOwnedTabByName, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
 export {

@@ -13,6 +13,7 @@ import {
 	type MuxPanePlacement,
 	type MuxPanePurpose,
 	type MuxPaneRef,
+	type PanesShareCapReason,
 } from "../types.js";
 
 /** Metadata source for everything PanCode's pane layer writes. */
@@ -56,7 +57,7 @@ export interface MuxOpenUtilityPaneRequest {
 	/** A placement refusal, said to the operator: the pane would leave PanCode under its column floor. */
 	onRefused?: (reason: string) => void;
 	/** Reports the actual applied split share when an explicit `share` was clamped or capped. */
-	onShareApplied?: (applied: { share: number; capped: boolean; capReason?: "anchor-floor" | "dock-column" }) => void;
+	onShareApplied?: (applied: { share: number; capped: boolean; capReason?: PanesShareCapReason }) => void;
 	env?: Readonly<Record<string, string>>;
 	/**
 	 * Free text appended as the last argument. It travels in the pane's

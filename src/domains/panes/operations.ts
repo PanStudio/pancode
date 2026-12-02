@@ -18,7 +18,7 @@
 
 import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
-import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout } from "./types.js";
+import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout, PanesShareCapReason } from "./types.js";
 
 export const PANES_VIEWS = ["files", "workers", "board", "logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
@@ -244,8 +244,6 @@ export interface PanesBoardController {
 	onDockKey(handler: (key: "hide" | "key") => void): () => void;
 	dispose(): void;
 }
-
-export type PanesShareCapReason = "anchor-floor" | "dock-column";
 
 /**
  * Authoritative, snapshot-verified target for one model-initiated `focus` or `zoom` call,

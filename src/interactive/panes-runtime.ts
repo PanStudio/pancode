@@ -29,6 +29,7 @@ import {
 	type MuxPaneRecord,
 	type MuxPaneRef,
 	PANE_PLACEMENTS,
+	type PanesShareCapReason,
 } from "../domains/panes/index.js";
 import {
 	PANES_PRESETS,
@@ -546,7 +547,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 					const pendingId = beginPendingOpen(effectiveName);
 					let effectiveShare = appliedShare;
 					let shareCapped = false;
-					let shareCapReason: "anchor-floor" | "dock-column" | undefined;
+					let shareCapReason: PanesShareCapReason | undefined;
 					try {
 						const ref = await openUtility({
 							argv,
@@ -590,7 +591,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const pendingId = beginPendingOpen(label);
 				let effectiveShare = appliedShare;
 				let shareCapped = false;
-				let shareCapReason: "anchor-floor" | "dock-column" | undefined;
+				let shareCapReason: PanesShareCapReason | undefined;
 				try {
 					const ref = await openUtility({
 						argv,

@@ -49,6 +49,7 @@ import {
 	type MuxSelfReport,
 	type MuxSnapshot,
 	type MuxTabLayout,
+	type PanesShareCapReason,
 } from "./types.js";
 
 export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
@@ -137,7 +138,7 @@ export interface MuxContract extends DomainContract {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }>;
+	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false }>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */

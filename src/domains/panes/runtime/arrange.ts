@@ -19,6 +19,7 @@ import {
 	type MuxPaneRef,
 	type MuxSnapshot,
 	type MuxTabLayout,
+	type PanesShareCapReason,
 } from "../types.js";
 import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs } from "./context.js";
 
@@ -217,7 +218,7 @@ export interface MuxTabLayoutOps {
 	wakePane(
 		paneId: string,
 		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }>;
+	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false }>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -280,9 +281,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 		async wakePane(
 			paneId: string,
 			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<
-			{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }
-		> {
+		): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false }> {
 			if (!registry.owns(paneId)) return { ok: false };
 			if (docks) {
 				return await attempt(
