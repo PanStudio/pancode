@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, constants, openSync, writeSync } from "node:fs";
-import { access, lstat, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
 import { formatElapsed } from "../core/format-time.js";
@@ -699,29 +699,77 @@ export interface RunScriptToolDeps {
 	openStoreBackend?: (cwd: string) => Promise<StoreBackend>;
 }
 
-interface OpenLog {
-	fd: number;
-	path: string;
+/**
+ * Serialized async writer for one run log. Chunks enqueue in FIFO order on a
+ * single promise chain without blocking the event loop; the first write failure
+ * notifies the run so the child stops, and `finish()` flushes all queued bytes
+ * and closes the descriptor once before the manifest is written.
+ */
+class AsyncLog {
+	private pending: Promise<void> = Promise.resolve();
+	private writeError: string | null = null;
+
+	constructor(
+		private readonly handle: FileHandle,
+		private readonly onWriteError: (message: string) => void,
+	) {}
+
+	write(chunk: Buffer): void {
+		if (this.writeError !== null) throw new Error(this.writeError);
+		this.enqueue(chunk);
+	}
+
+	async finish(tail: Buffer): Promise<void> {
+		if (this.writeError === null) this.enqueue(tail);
+		try {
+			await this.pending;
+		} finally {
+			try {
+				await this.handle.close();
+			} catch {
+				// The descriptor is already gone; the log holds whatever reached it.
+			}
+		}
+	}
+
+	private enqueue(chunk: Buffer): void {
+		if (chunk.byteLength === 0) return;
+		this.pending = this.pending.then(async () => {
+			if (this.writeError !== null) return;
+			try {
+				let offset = 0;
+				while (offset < chunk.byteLength) {
+					const { bytesWritten } = await this.handle.write(chunk, offset, chunk.byteLength - offset, null);
+					if (bytesWritten === 0) throw new Error("short log write");
+					offset += bytesWritten;
+				}
+			} catch (error) {
+				this.writeError = error instanceof Error ? error.message : String(error);
+				this.onWriteError(this.writeError);
+			}
+		});
+	}
 }
 
-function openLogs(paths: RunRecordPaths): { stdout: OpenLog; stderr: OpenLog } {
+async function openLogs(
+	paths: RunRecordPaths,
+	onWriteError: (message: string) => void,
+): Promise<{ stdout: AsyncLog; stderr: AsyncLog }> {
 	assertRunRecordIntact(paths);
-	const stdout: OpenLog = { fd: openSync(paths.stdoutPath, "w"), path: paths.stdoutPath };
-	let stderr: OpenLog;
+	const stdoutHandle = await open(paths.stdoutPath, "w");
+	let stderrHandle: FileHandle;
 	try {
-		stderr = { fd: openSync(paths.stderrPath, "w"), path: paths.stderrPath };
+		stderrHandle = await open(paths.stderrPath, "w");
 	} catch (error) {
-		closeSync(stdout.fd);
+		await stdoutHandle.close().catch(() => {
+			// Best-effort close on open failure so the stdout descriptor does not leak.
+		});
 		throw error;
 	}
-	return { stdout, stderr };
-}
-
-function writeAll(fd: number, chunk: Buffer): void {
-	let offset = 0;
-	while (offset < chunk.byteLength) {
-		offset += writeSync(fd, chunk, offset, chunk.byteLength - offset, null);
-	}
+	return {
+		stdout: new AsyncLog(stdoutHandle, onWriteError),
+		stderr: new AsyncLog(stderrHandle, onWriteError),
+	};
 }
 
 /**
@@ -741,14 +789,6 @@ class ByteLogMask {
 
 	end(ending: "complete" | "cut-off"): Buffer {
 		return Buffer.from(this.mask.end(ending), "latin1");
-	}
-}
-
-function closeQuietly(fd: number): void {
-	try {
-		closeSync(fd);
-	} catch {
-		// The descriptor is already gone; the log holds whatever reached it.
 	}
 }
 
@@ -811,10 +851,16 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			if (signal?.aborted) return abortedBeforeExecution();
 
 			let paths: RunRecordPaths;
-			let logs: { stdout: OpenLog; stderr: OpenLog };
+			let logs: { stdout: AsyncLog; stderr: AsyncLog };
+			const logAbort = new AbortController();
+			let logWriteError: string | null = null;
+			const onLogWriteError = (message: string): void => {
+				if (logWriteError === null) logWriteError = message;
+				if (!logAbort.signal.aborted) logAbort.abort();
+			};
 			try {
 				paths = createRunRecord(workspaceRoot);
-				logs = openLogs(paths);
+				logs = await openLogs(paths, onLogWriteError);
 			} catch (error) {
 				return {
 					kind: "error",
@@ -848,6 +894,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			let failure: string | null = null;
 			// A run the runner stopped, or one that never resolved, may end inside a credential.
 			let outputEnding: "complete" | "cut-off" = "cut-off";
+			const runSignal = signal ? AbortSignal.any([signal, logAbort.signal]) : logAbort.signal;
 			progress?.start();
 			try {
 				result = await runCommand(request.interpreterPath, vector, {
@@ -856,19 +903,19 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
 					timeoutMs: request.timeoutMs,
 					env: request.env,
-					...(signal ? { signal } : {}),
+					signal: runSignal,
 					...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
 					...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
 					output: {
 						retainHeadBytes: 0,
 						retainTailBytes: RUN_SCRIPT_CAPS.resultTailBytes,
 						onStdout(chunk) {
-							writeAll(logs.stdout.fd, logMasks.stdout.push(chunk));
+							logs.stdout.write(logMasks.stdout.push(chunk));
 							written.stdout += chunk.byteLength;
 							progress?.append("stdout", chunk);
 						},
 						onStderr(chunk) {
-							writeAll(logs.stderr.fd, logMasks.stderr.push(chunk));
+							logs.stderr.write(logMasks.stderr.push(chunk));
 							written.stderr += chunk.byteLength;
 							progress?.append("stderr", chunk);
 						},
@@ -889,17 +936,15 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					signal?.aborted === true,
 				);
 			} finally {
-				// Whatever happened above, the descriptors close exactly once here.
+				// Whatever happened above, queued writes flush and both descriptors close once here.
 				progress?.settle();
-				for (const name of ["stdout", "stderr"] as const) {
-					try {
-						writeAll(logs[name].fd, logMasks[name].end(outputEnding));
-					} catch {
-						// The log already holds every committed byte; a failed final write only loses the held tail.
-					}
-				}
-				closeQuietly(logs.stdout.fd);
-				closeQuietly(logs.stderr.fd);
+				await Promise.all([
+					logs.stdout.finish(logMasks.stdout.end(outputEnding)),
+					logs.stderr.finish(logMasks.stderr.end(outputEnding)),
+				]);
+			}
+			if (logWriteError !== null && result.sinkError === undefined) {
+				result = { ...result, aborted: signal?.aborted === true, sinkError: logWriteError };
 			}
 
 			// The tails and the logs are masked alike, so no copy of a credential the script printed stays readable.
