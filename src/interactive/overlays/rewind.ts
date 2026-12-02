@@ -429,6 +429,7 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 		width: Math.max(48, Math.min(110, options.columns - 4)),
 		markerId: "rewind-confirm",
 		adaptiveHeight: true,
+		island: true,
 		title: `Rewind to snapshot #${options.record.n}`,
 		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
 		footerHint: (innerWidth) => (body.buttonsShown() ? "" : scrolledHint(innerWidth)),
