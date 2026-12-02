@@ -326,7 +326,10 @@ function layoutFleetRunApproval(
 	);
 	const buttons = [...budget, ...buttonRows];
 	if (rows <= 0 || rows > buttons.length) {
-		return { lines: islandFace(theme, { verdict, body, buttons }, width, rows, window), cramped: false };
+		// The plan reads in a window the tier bounds, as every decision preview does, however tall the frame is.
+		const cap = verdict.length + policy.decisionPreviewRows + 1 + buttons.length;
+		const bounded = rows > 0 && body.length > policy.decisionPreviewRows ? Math.min(rows, cap) : rows;
+		return { lines: islandFace(theme, { verdict, body, buttons }, width, bounded, window), cramped: false };
 	}
 	// In reading form the action can come into view without its budget. It is not a live default until both fit.
 	const dimmed = islandButtons(
