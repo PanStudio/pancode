@@ -211,10 +211,6 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 			messages: priorMessages,
 		},
 		maxRetryDelayMs: deps.retrySettings().maxDelayMs,
-		// Everything PanCode hands over at a slot lands before one model call, as
-		// separate user messages; Pi's default would spend one call per message.
-		steeringMode: "all",
-		followUpMode: "all",
 		...(gatewaySessionId ? { sessionId: gatewaySessionId } : {}),
 		beforeToolBatch: toolGates.beforeToolBatch,
 		beforeToolCall: toolGates.beforeToolCall,

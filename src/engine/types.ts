@@ -41,9 +41,6 @@ export type AgentToolCall = ToolCall;
 /** How the tool calls of one assistant message run: one at a time, or prepared in order and then run together. */
 export type ToolExecutionMode = "sequential" | "parallel";
 
-/** How many queued messages one drain point takes: every one, or only the oldest. */
-export type QueueMode = "all" | "one-at-a-time";
-
 /** A tool's final or partial result. */
 export interface AgentToolResult<T = JsonValue | undefined> {
 	/** What the model reads. */
@@ -224,8 +221,6 @@ export interface AgentOptions {
 	beforeToolCall?: (context: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined>;
 	finishTurn?: FinishTurn;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext;
-	steeringMode?: QueueMode;
-	followUpMode?: QueueMode;
 	/** Forwarded to providers for cache-aware backends. */
 	sessionId?: string;
 	/** The longest provider-requested retry delay a request sits out. */
@@ -249,8 +244,6 @@ export interface EngineAgent {
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
 	sessionId?: string | undefined;
 	maxRetryDelayMs?: number | undefined;
-	steeringMode: QueueMode;
-	followUpMode: QueueMode;
 	/** The current run's abort signal, if a run is active. */
 	readonly signal: AbortSignal | undefined;
 	/** Listeners are awaited in subscription order and count toward the run's settlement. */
