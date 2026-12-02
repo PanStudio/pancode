@@ -75,7 +75,10 @@ interface ReloadClassesDeps {
 	extensions(): ReadonlyArray<InstalledExtension>;
 	mcp?: {
 		/** The session's MCP source; absent when this session loaded none. */
-		source(): Pick<McpCapabilitySource, "reloadDeclarations"> | null | undefined;
+		source():
+			| (Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>)
+			| null
+			| undefined;
 		/** No turn is streaming or preparing; a swap waits for it. */
 		idle(): boolean;
 	};
@@ -131,13 +134,31 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 		mcpDeferralGen += 1;
 		mcpDeferral.cancel();
 	};
-	const deferMcpSwap = (source: Pick<McpCapabilitySource, "reloadDeclarations">): void => {
+	const refreshTrustedSwapped = async (
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>,
+		swap: McpDeclarationReload,
+	): Promise<void> => {
+		if (typeof source.refresh !== "function") return;
+		const untrusted = new Set(swap.needsTrust);
+		const trusted = [...swap.added, ...swap.changed].filter((id) => !untrusted.has(id));
+		for (const id of trusted) {
+			try {
+				await source.refresh(id);
+			} catch {
+				// Best-effort catalog warm-up; a server that cannot start yet stays discoverable on demand.
+			}
+		}
+	};
+	const deferMcpSwap = (
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>,
+	): void => {
 		const gen = ++mcpDeferralGen;
 		mcpDeferral.defer(async () => {
 			try {
 				const swap = await source.reloadDeclarations();
 				if (gen !== mcpDeferralGen) return true;
 				if (swap === null) return false;
+				await refreshTrustedSwapped(source, swap);
 				const section = mcpSection(swap);
 				deps.bus.emit("reload.applied", {
 					target: "mcp",
@@ -290,6 +311,7 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 								"  deferred: a turn or an MCP call is running; the swap runs once it settles and reports then",
 							);
 						} else {
+							await refreshTrustedSwapped(source, swap);
 							const section = mcpSection(swap);
 							lines.push(...section.lines);
 							if (section.failed) failed = true;
