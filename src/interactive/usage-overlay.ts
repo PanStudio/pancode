@@ -323,7 +323,7 @@ function formatPremiumBucket(bucket: PremiumBucket): string | null {
 	if (bucket.billed === 0) return null;
 	if (bucket.measured === 0) return "unknown";
 	const shown = Number(bucket.sum.toFixed(2)).toLocaleString("en-US");
-	return bucket.unknown > 0 ? `≥${shown} (${bucket.unknown} unknown)` : shown;
+	return bucket.unknown > 0 ? `at least ${shown} (${bucket.unknown} unknown)` : shown;
 }
 
 /**
