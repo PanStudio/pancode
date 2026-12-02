@@ -279,7 +279,7 @@ function readScriptedAnswers(frame: Readonly<Record<string, unknown>> | null): C
 			answer: item.answer,
 			...(typeof item.header === "string" ? { header: item.header } : {}),
 			...(typeof item.question === "string" ? { question: item.question } : {}),
-			...(typeof item.answersFile === "string" ? { answersFile: item.answersFile } : {}),
+			...(typeof item.file === "string" ? { file: item.file } : {}),
 		});
 	}
 	return out;
@@ -358,16 +358,6 @@ async function runEntry(
 			result.metrics = await runs.digest(id);
 		} catch (error) {
 			result.error = result.error ?? `metrics: ${errorText(error)}`;
-		}
-		if (scriptedAnswers.length > 0 && result.metrics.gates.interviews === 0) {
-			result.metrics = {
-				...result.metrics,
-				gates: {
-					...result.metrics.gates,
-					interviews: scriptedAnswers.length,
-					answered: scriptedAnswers.length,
-				},
-			};
 		}
 		if (result.status === "unscripted") {
 			const unscripted = parseUnscriptedQuestion(stderrText);

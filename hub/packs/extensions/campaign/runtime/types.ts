@@ -122,7 +122,7 @@ export interface CampaignScriptedAnswer {
 	header?: string;
 	question?: string;
 	answer: string;
-	answersFile?: string;
+	file?: string;
 }
 
 export interface CampaignEntryResult {

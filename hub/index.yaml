@@ -174,9 +174,9 @@ entries:
     name: campaign
     description: Run one seeded project across a roster of models and report how
       each run ended, its gates, refusals and tokens.
-    version: 0.1.4
+    version: 0.1.5
     sourceUrl: packs/extensions/campaign
-    sha256: fb78cdfb32b3602ce52305455c02a962e6f6cce02edaf8ba568b57bb1bba8c82
+    sha256: 3b676ee1e5e32df90bd099ab406bf70703ed57e9dc5a1f181c1d831943ade0b3
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
