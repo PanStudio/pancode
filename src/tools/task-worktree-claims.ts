@@ -233,26 +233,23 @@ export function recoverTaskWorktrees(
 /**
  * Prune settled task worktrees whose branches are already merged into HEAD (or deleted) and whose
  * working trees hold no uncommitted changes (#80, #93). Active and abandoned crash worktrees are
- * never touched.
+ * never touched. Returns any pruning failures so callers can report them.
  */
 export function pruneMergedTaskWorktrees(
 	root: string,
 	options: { allowedParents?: ReadonlyArray<string>; excludeRunId?: string } = {},
-): { removed: string[]; failed: Array<{ runId: string; message: string }> } {
-	const result: { removed: string[]; failed: Array<{ runId: string; message: string }> } = {
-		removed: [],
-		failed: [],
-	};
+): ReadonlyArray<{ runId: string; message: string }> {
+	const failed: Array<{ runId: string; message: string }> = [];
 	let canonical: string;
 	try {
 		canonical = realpathSync(root);
 	} catch {
-		return result;
+		return failed;
 	}
 	try {
 		git(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
 	} catch {
-		return result;
+		return failed;
 	}
 	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
 	for (const claim of readTaskClaims(canonical, parents)) {
@@ -277,12 +274,11 @@ export function pruneMergedTaskWorktrees(
 		}
 		try {
 			removeTaskClaim(canonical, claim, branch === "exists");
-			result.removed.push(claim.runId);
 		} catch (error) {
-			result.failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
+			failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
 		}
 	}
-	return result;
+	return failed;
 }
 
 /**
