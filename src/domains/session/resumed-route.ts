@@ -59,8 +59,8 @@ export interface ResumedRouteRestorePorts {
 	persistThinkingLevel(): void;
 	/** Configured user chat route, used only to name the fallback option in startup notices. */
 	configuredChatRoute?(): { connection: string | null; model: string | null };
-	/** Listed model catalog for a connection when known (`probe`/`cache` on a guarded runtime); null when unlisted. */
-	listedModelsForConnection?(connectionId: string): ReadonlyArray<string> | null;
+	/** True when the connection's live guard reports `modelId` as `not-offered`. */
+	isModelNotOffered?(connectionId: string, modelId: string): boolean;
 }
 
 function resumedModelFixAdvice(
@@ -80,7 +80,7 @@ function resumedModelWarning(
 	entries: ReadonlyArray<SessionEntry>,
 	effective: { connection?: string | null; model?: string | null },
 	configured: { connection: string | null; model: string | null } | undefined,
-	listedModels: ReadonlyArray<string> | null,
+	isModelNotOffered: ((connectionId: string, modelId: string) => boolean) | undefined,
 ): string | null {
 	const connection = effective.connection?.trim();
 	const model = effective.model?.trim();
@@ -108,7 +108,7 @@ function resumedModelWarning(
 		}
 		if (payload !== null && (typeof payload.errorMessage !== "string" || payload.errorMessage.length === 0)) break;
 	}
-	if (listedModels !== null && listedModels.length > 0 && !listedModels.includes(model)) {
+	if (isModelNotOffered?.(connection, model) === true) {
 		return `resumed session kept model '${model}' on connection '${connection}', which is absent from ${connection}'s listed model catalog; ${fix}.`;
 	}
 	return null;
@@ -175,6 +175,5 @@ export function restoreResumedSessionRoute(
 		// the next resume restores the older route.
 	}
 	if (plan.notice !== null) return plan.notice;
-	const listed = effective.connection ? (ports.listedModelsForConnection?.(effective.connection) ?? null) : null;
-	return resumedModelWarning(entries, effective, ports.configuredChatRoute?.(), listed);
+	return resumedModelWarning(entries, effective, ports.configuredChatRoute?.(), ports.isModelNotOffered);
 }
