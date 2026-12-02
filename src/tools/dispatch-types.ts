@@ -20,6 +20,7 @@ import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { DispatchReadRootTask, ToolInvokeOptions } from "./registry/contract.js";
+import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
 
@@ -55,10 +56,18 @@ export interface DispatchReviewSettings {
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
 
+export interface DispatchCompeteSelect {
+	check: string;
+	metric: string;
+	direction: "min" | "max";
+}
+
 export interface DispatchCompeteSettings {
 	candidates: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
+	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
+	select?: DispatchCompeteSelect;
 	judge?: { agent?: string; model?: string; connection?: string; node?: string };
 	/** Immutable per-candidate and judge pins expanded by plan admission. */
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
@@ -155,6 +164,7 @@ export interface DispatchToolDeps {
 		) => CandidateWorktree | Promise<CandidateWorktree>;
 		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
 		mergeWinner?: typeof mergeWinnerBranch;
+		measureCandidate?: typeof measureDeclaredCheck;
 	};
 	getAgentCatalog?: () => string;
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;

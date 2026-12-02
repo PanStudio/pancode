@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { hostVerificationSandbox } from "../core/sandbox/host-verification-sandbox.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import {
 	type ContestBoard,
@@ -17,6 +19,7 @@ import {
 	type GateDecisionArtifact,
 	type GateDecisionCorrelation,
 	type GateDecisionDraft,
+	type GateDecisionFunnel,
 	materializePendingGateDecision,
 	type PendingGateDecisionHandle,
 	parseCompeteGateResult,
@@ -33,7 +36,7 @@ import {
 } from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
-import type { RunResult } from "../domains/dispatch/types.js";
+import type { RunGateSubjectRef, RunGateSubjectScore, RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { buildCompeteJudgePacket, renderCompeteJudgeTask } from "./compete-judge-task.js";
@@ -71,8 +74,14 @@ import {
 } from "./dispatch-gate-runs.js";
 import { type CompletedRun, completeRun, dispatchDetails, formatDispatchOutput } from "./dispatch-output.js";
 import { withCompeteCandidateRoute, withResolvedPlanTaskPin } from "./dispatch-plan.js";
-import type { DispatchCompeteSettings, DispatchResultForm, DispatchToolDeps } from "./dispatch-types.js";
+import type {
+	DispatchCompeteSelect,
+	DispatchCompeteSettings,
+	DispatchResultForm,
+	DispatchToolDeps,
+} from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
+import { measureDeclaredCheck } from "./verify/measure.js";
 import { runResultPath } from "./worker-evidence.js";
 import { leftUncommittedReport } from "./worktree-branch-diff.js";
 
@@ -114,6 +123,23 @@ interface PreservedCandidateDiff {
 	diff: string;
 }
 
+interface CompeteScoreboard {
+	check: string;
+	metric: string;
+	direction: "min" | "max";
+	funnel: GateDecisionFunnel;
+	entries: Array<{
+		candidate: number;
+		runId: string;
+		status: "scored" | "out";
+		value?: number;
+		receipt?: string;
+		reason?: string;
+		winner?: boolean;
+		tied?: boolean;
+	}>;
+}
+
 interface CompeteOutcome {
 	runs: CompletedRun[];
 	decisions: Array<{ artifact: GateDecisionArtifact; path: string }>;
@@ -121,8 +147,152 @@ interface CompeteOutcome {
 	winner: { index: number; branch: string; applied: boolean } | null;
 	isolation: ContestIsolation;
 	board?: string | null;
+	scoreboard?: CompeteScoreboard;
 	needsDecision?: string;
 	preservedDiffs?: PreservedCandidateDiff[];
+}
+
+function formatScoreboard({ check, metric, direction, funnel, entries }: CompeteScoreboard): string {
+	return [
+		`scoreboard (${check}.${metric}, direction=${direction}; produced=${funnel.produced}, verified=${funnel.verified}, tied=${funnel.tied}):`,
+		...entries.map((entry) => {
+			if (entry.status === "out")
+				return `- candidate ${entry.candidate} (${entry.runId}): out (${entry.reason ?? "ineligible"})`;
+			const flags = [...(entry.tied ? ["tied"] : []), ...(entry.winner ? ["winner"] : [])];
+			const receipt = entry.receipt !== undefined ? ` [receipt ${entry.receipt.slice(0, 12)}]` : "";
+			return `- candidate ${entry.candidate} (${entry.runId}): ${entry.value}${receipt}${flags.length > 0 ? ` (${flags.join(", ")})` : ""}`;
+		}),
+	].join("\n");
+}
+
+/** Shared pre-selection gate applied to every candidate before scoring, and to the judge's pick. */
+function candidateGateFailure(
+	pick: number,
+	worktree: CandidateWorktree | undefined,
+	run: CompletedRun | undefined,
+	outsideRoots: ReadonlyArray<string>,
+	root: string,
+	protectedPaths: ReadonlyArray<string>,
+): { reason: string; detail: string; needs: string } | null {
+	const fail = (reason: string, detail: string, needs: string) => ({ reason, detail, needs });
+	if (!worktree || run === undefined || isPipelineStepFailure(run.receipt)) {
+		return fail(
+			"builder failed",
+			`judge picked failed or missing candidate ${pick}`,
+			`judge picked candidate ${pick}, whose builder failed; the operator decides`,
+		);
+	}
+	if (outsideRoots.length > 0 && run.receipt.hostVerification !== undefined) {
+		const outside = formatOutsideRootsSummary(outsideRoots);
+		return fail(
+			`changes outside write roots (${outside}); host verification stale`,
+			`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outside}); host verification ran on the wider worktree and is stale`,
+			`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outside}); host verification is stale for the narrowed commit`,
+		);
+	}
+	const host = run.receipt.hostVerification;
+	if (host !== undefined && host.status !== "verified") {
+		return fail(
+			`declared host checks ${host.status}`,
+			`judge picked candidate ${pick}, whose declared host checks did not pass (${host.status})`,
+			`judge picked candidate ${pick}, whose declared host checks did not pass (${host.status}); refusing to land unverified work`,
+		);
+	}
+	const protectedChanges = protectedPathsChangedByCompeteBranch(root, worktree.branch, protectedPaths);
+	if (protectedChanges.length > 0) {
+		const list = protectedChanges.join(", ");
+		return fail(
+			`changes protected artifact(s): ${list}`,
+			`judge-selected candidate ${pick} changes protected artifact(s): ${list}`,
+			`candidate ${pick} changes protected artifact(s) and cannot be applied: ${list}`,
+		);
+	}
+	return null;
+}
+
+async function scoreCompeteCandidates(
+	select: DispatchCompeteSelect,
+	worktrees: ReadonlyArray<CandidateWorktree>,
+	candidateRuns: ReadonlyArray<CompletedRun>,
+	gate: { root: string; protectedPaths: ReadonlyArray<string>; outsideRoots: ReadonlyMap<number, string[]> },
+	measure: typeof measureDeclaredCheck,
+	signal: AbortSignal | undefined,
+	isStopped: () => boolean,
+) {
+	const { check, metric, direction } = select;
+	const entries: CompeteScoreboard["entries"] = [];
+	const subjects: RunGateSubjectRef[] = [];
+	const scoredPositions: number[] = [];
+	let settings: ReturnType<typeof readLayeredSettings>["settings"] | undefined;
+	for (let position = 0; position < worktrees.length; position += 1) {
+		if (isStopped()) return null;
+		const worktree = worktrees[position];
+		const run = candidateRuns[position];
+		if (worktree === undefined || run === undefined) continue;
+		const baseSubject = subjectRef(run.receipt);
+		const tag = { candidate: worktree.index, runId: run.receipt.runId };
+		const out = (reason: string) => {
+			subjects.push(baseSubject);
+			entries.push({ ...tag, status: "out", reason });
+		};
+		const failure = candidateGateFailure(
+			worktree.index,
+			worktree,
+			run,
+			gate.outsideRoots.get(worktree.index) ?? [],
+			gate.root,
+			gate.protectedPaths,
+		);
+		if (failure !== null) {
+			out(failure.reason);
+			continue;
+		}
+		// Measure under the same host-verification sandbox policy `attempt-verify` builds from layered settings.
+		settings ??= readLayeredSettings(gate.root).settings;
+		const shellSandbox = hostVerificationSandbox(settings, { path: worktree.path, root: gate.root });
+		const measured = await measure({
+			cwd: worktree.path,
+			check,
+			metric,
+			...(signal !== undefined ? { signal } : {}),
+			...(shellSandbox !== undefined ? { shellSandbox } : {}),
+		});
+		if (isStopped()) return null;
+		if (!measured.ok) {
+			out(`measure failed: ${measured.reason}`);
+			continue;
+		}
+		const score: RunGateSubjectScore = { check, metric, value: measured.value, receipt: measured.receipt };
+		subjects.push({ ...baseSubject, score });
+		scoredPositions.push(position);
+		entries.push({ ...tag, status: "scored", value: measured.value, receipt: measured.receipt });
+	}
+	const bestValue =
+		scoredPositions.length === 0
+			? null
+			: Math[direction](...scoredPositions.map((p) => (subjects[p]?.score as RunGateSubjectScore).value));
+	const bestPositions = bestValue === null ? [] : scoredPositions.filter((p) => subjects[p]?.score?.value === bestValue);
+	const funnel: GateDecisionFunnel = {
+		produced: candidateRuns.length,
+		verified: scoredPositions.length,
+		tied: bestPositions.length > 1 ? bestPositions.length : 0,
+	};
+	for (const p of bestPositions) {
+		const entry = entries[p];
+		if (entry !== undefined) entry[bestPositions.length === 1 ? "winner" : "tied"] = true;
+	}
+	const verdictScores = scoredPositions.map((p) => ({
+		slot: (worktrees[p] as CandidateWorktree).index,
+		...(subjects[p]?.score as RunGateSubjectScore),
+	}));
+	return {
+		subjects,
+		verdictScores,
+		funnel,
+		bestValue,
+		bestPositions,
+		scoreboard: { check, metric, direction, funnel, entries },
+	};
 }
 
 function formatOutsideRootsSummary(paths: ReadonlyArray<string>): string {
@@ -301,9 +471,11 @@ function buildCompeteJudgeRequest(input: {
 	stats: ReadonlyArray<string>;
 	candidateEvidence: Parameters<typeof buildCompeteJudgePacket>[1];
 	candidateRuns: ReadonlyArray<CompletedRun>;
+	subjects?: RunGateSubjectRef[];
 	judgePacket: ReturnType<typeof buildCompeteJudgePacket>;
 }): DispatchRequest {
-	const { base, compete, group, root, worktrees, stats, candidateEvidence, candidateRuns, judgePacket } = input;
+	const { base, compete, group, root, worktrees, stats, candidateEvidence, candidateRuns, subjects, judgePacket } =
+		input;
 	// D7: the judge receives no agent-ledger binding and sees only the blinded evidence packet.
 	return {
 		agentId: gateDeciderAgentId(compete.judge?.agent),
@@ -341,7 +513,7 @@ function buildCompeteJudgeRequest(input: {
 			role: "judge",
 			group,
 			cycle: 1,
-			subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
+			subjects: subjects ?? candidateRuns.map((run) => subjectRef(run.receipt)),
 			packet: packetProvenance(judgePacket),
 		},
 		...(compete.judge?.model !== undefined ? { model: compete.judge.model } : {}),
@@ -472,6 +644,7 @@ export async function runCompete(
 		ledgerId: sessionId ?? base.ownerSessionId ?? group,
 		origin: `compete:${group}`,
 		confirm: autonomy === "yolo" ? "policy" : "operator",
+		...(compete.select !== undefined ? { select: "score" as const } : {}),
 		isolation: configuredIsolation,
 		candidateCount: compete.candidates,
 		writes: base.intent?.writeRoots,
@@ -683,6 +856,7 @@ export async function runCompete(
 				candidateRuns,
 			});
 			const judgePacket = buildCompeteJudgePacket(worktrees, candidateEvidence);
+			let scoreboard: CompeteScoreboard | undefined;
 			const finishOutcome = (nextWinner: CompeteOutcome["winner"], needsDecision?: string): CompeteOutcome => {
 				boardCloseOutcome = nextWinner !== null ? "succeeded" : "failed";
 				return {
@@ -692,176 +866,76 @@ export async function runCompete(
 					winner: nextWinner,
 					isolation: effectiveIsolation,
 					board: board?.renderBoard(effectiveIsolation) ?? null,
+					...(scoreboard !== undefined ? { scoreboard } : {}),
 					...(needsDecision !== undefined ? { needsDecision } : {}),
 					...(nextWinner === null && preservedDiffs.length > 0 ? { preservedDiffs } : {}),
 				};
 			};
-			if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt))) {
-				const allFailed = await recordDecision({
-					group,
-					topology: "compete",
-					cycle: 1,
-					outcome: "no-winner",
-					subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
-					detail: "every candidate builder failed; nothing to judge",
+			const scoreEval =
+				compete.select !== undefined
+					? await scoreCompeteCandidates(
+							compete.select,
+							worktrees,
+							candidateRuns,
+							{ root, protectedPaths, outsideRoots: outsideRootsByCandidate },
+							deps.competeWorktrees?.measureCandidate ?? measureDeclaredCheck,
+							signal,
+							() => stop !== null,
+						)
+					: null;
+			if (compete.select !== undefined) {
+				const stoppedScore = stoppedOutcome();
+				if (stoppedScore !== null) return stoppedScore;
+				if (scoreEval === null) throw new Error("compete score evaluation produced no result");
+				scoreboard = scoreEval.scoreboard;
+			}
+			const decisionSubjects = scoreEval?.subjects ?? candidateRuns.map((run) => subjectRef(run.receipt));
+			const recordVerdictDecision = async (
+				outcome: "winner" | "no-winner" | "exhausted",
+				detail: string,
+				packet: string,
+				winnerRef?: NonNullable<GateDecisionArtifact["winner"]>,
+				judge?: { receipt: RunResult; pending?: PendingGateDecisionHandle },
+			) => {
+				const recorded = await recordDecision(
+					{
+						group,
+						topology: "compete",
+						cycle: 1,
+						outcome,
+						subjects: decisionSubjects,
+						...(scoreEval !== null ? { funnel: scoreEval.funnel } : {}),
+						...(judge
+							? { decider: subjectRef(judge.receipt), correlation: competeCorrelation(candidateRuns, judge.receipt) }
+							: {}),
+						...(winnerRef ? { winner: winnerRef } : {}),
+						detail,
+					},
+					judge?.pending,
+				);
+				const verdictId = board?.recordVerdict({
+					outcome,
+					...(outcome === "winner" && winnerRef ? { winnerSlot: winnerRef.index } : {}),
+					decision: recorded.artifact.id,
+					packet,
+					...(scoreEval && scoreEval.verdictScores.length > 0 ? { scores: scoreEval.verdictScores } : {}),
 				});
-				board?.recordVerdict({
-					outcome: "no-winner",
-					decision: allFailed.artifact.id,
-					packet: judgePacket.digest,
-				});
-				return finishOutcome(null, "every candidate builder failed; nothing to judge");
-			}
-			const judgeRequest = buildCompeteJudgeRequest({
-				base,
-				compete,
-				group,
-				root,
-				worktrees,
-				stats,
-				candidateEvidence,
-				candidateRuns,
-				judgePacket,
-			});
-			throwIfStopped();
-			const judgeOwned = await admitOwnedRun(
-				withResolvedPlanTaskPin(
-					judgeRequest,
-					compete.resolvedTasks?.find((task) => task.role === "judge"),
-					{ pinTask: false },
-				),
-				"judge",
-			);
-			const judgeRun = (await settledCompletedRuns([judgeOwned], "judge settlement"))[0];
-			if (judgeRun === undefined) throw new Error("judge produced no completed run");
-			runs.push(judgeRun);
-			const stoppedJudge = stoppedOutcome();
-			if (stoppedJudge !== null) return stoppedJudge;
-			const judgeReceipt = judgeRun.receipt;
-			const judgeSummary = judgeRun.summary;
-			// Every judged outcome names the same subjects, decider, and correlation;
-			// only the reason the gate produced no applicable winner differs.
-			const noWinner = (detail: string, outcome: "no-winner" | "exhausted" = "no-winner"): GateDecisionDraft => ({
-				group,
-				topology: "compete",
-				cycle: 1,
-				outcome,
-				subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
-				decider: subjectRef(judgeReceipt),
-				correlation: competeCorrelation(candidateRuns, judgeReceipt),
-				detail,
-			});
-			if (isPipelineStepFailure(judgeReceipt)) {
-				// A verdict citing none of its evidence packet is not a verdict: the gate is exhausted (M10).
-				if (reviewerInspectionOf(judgeReceipt).obligationUnmet) {
-					const reason = judgeReceipt.outcomeDetail ?? "obligation cited-evidence unmet";
-					const recorded = await recordDecision(noWinner(reason, "exhausted"), judgeRun.pendingGate);
-					board?.recordVerdict({ outcome: "exhausted", decision: recorded.artifact.id, packet: judgePacket.digest });
-					return finishOutcome(
-						null,
-						`compete gate exhausted: judge run ${judgeReceipt.runId} ${reason}; candidate worktrees were cleaned, their run records remain; the operator decides`,
-					);
-				}
-				const recorded = await recordDecision(
-					noWinner(`judge ended ${pipelineFailureReason(judgeReceipt)}`),
-					judgeRun.pendingGate,
-				);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(
-					null,
-					`judge run ${judgeReceipt.runId} ended ${pipelineFailureReason(judgeReceipt)}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
-				);
-			}
-			const judged = parseCompeteGateResult(normalizedAssistantText(judgeSummary), compete.candidates);
-			if (!judged.ok) {
-				const recorded = await recordDecision(noWinner(judged.reason), judgeRun.pendingGate);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(
-					null,
-					`${judged.reason}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
-				);
-			}
-			const pick = judged.result.winner;
-			const pickedWorktree = worktrees.find((worktree) => worktree.index === pick);
-			const pickedRun = candidateRuns[pick - 1];
-			if (!pickedWorktree || pickedRun === undefined || isPipelineStepFailure(pickedRun.receipt)) {
-				const recorded = await recordDecision(
-					noWinner(`judge picked failed or missing candidate ${pick}`),
-					judgeRun.pendingGate,
-				);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
-			}
-			const pickedOutside = outsideRootsByCandidate.get(pick) ?? [];
-			if (pickedOutside.length > 0 && pickedRun.receipt.hostVerification !== undefined) {
-				const outsideSummary = formatOutsideRootsSummary(pickedOutside);
-				const recorded = await recordDecision(
-					noWinner(
-						`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification ran on the wider worktree and is stale`,
-					),
-					judgeRun.pendingGate,
-				);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(
-					null,
-					`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification is stale for the narrowed commit`,
-				);
-			}
-			const pickedHostVerification = pickedRun.receipt.hostVerification;
-			if (pickedHostVerification !== undefined && pickedHostVerification.status !== "verified") {
-				const recorded = await recordDecision(
-					noWinner(
-						`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status})`,
-					),
-					judgeRun.pendingGate,
-				);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(
-					null,
-					`judge picked candidate ${pick}, whose declared host checks did not pass (${pickedHostVerification.status}); refusing to land unverified work`,
-				);
-			}
-			const protectedChanges = protectedPathsChangedByCompeteBranch(root, pickedWorktree.branch, protectedPaths);
-			if (protectedChanges.length > 0) {
-				const recorded = await recordDecision(
-					noWinner(`judge-selected candidate ${pick} changes protected artifact(s): ${protectedChanges.join(", ")}`),
-					judgeRun.pendingGate,
-				);
-				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
-				return finishOutcome(
-					null,
-					`candidate ${pick} changes protected artifact(s) and cannot be applied: ${protectedChanges.join(", ")}`,
-				);
-			}
-			const winnerRef = {
-				index: pick,
-				subject: subjectRef(pickedRun.receipt),
-				branch: pickedWorktree.branch,
+				return { recorded, verdictId };
 			};
-			const winnerDecision = await recordDecision(
-				{
-					group,
-					topology: "compete",
-					cycle: 1,
-					outcome: "winner",
-					subjects: candidateRuns.map((run) => subjectRef(run.receipt)),
-					decider: subjectRef(judgeReceipt),
-					correlation: competeCorrelation(candidateRuns, judgeReceipt),
-					winner: winnerRef,
-					detail: verdictCitesDetail(judged.result.checks),
-				},
-				judgeRun.pendingGate,
-			);
-			const verdictEntryId = board?.recordVerdict({
-				outcome: "winner",
-				winnerSlot: pick,
-				decision: winnerDecision.artifact.id,
-				packet: judgePacket.digest,
-			});
-			if (autonomy === "yolo") {
+			const landWinner = async (
+				pickedWorktree: CandidateWorktree,
+				subject: RunGateSubjectRef,
+				detail: string,
+				packet: string,
+				judge?: { receipt: RunResult; pending?: PendingGateDecisionHandle },
+			): Promise<CompeteOutcome> => {
+				const pick = pickedWorktree.index;
+				const winnerRef = { index: pick, subject, branch: pickedWorktree.branch };
+				const { recorded, verdictId } = await recordVerdictDecision("winner", detail, packet, winnerRef, judge);
+				winner = { index: pick, branch: pickedWorktree.branch, applied: false };
+				if (autonomy !== "yolo") return finishOutcome(winner);
 				const merge = (deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch)(root, pickedWorktree.branch);
 				if (!merge.ok) {
-					winner = { index: pick, branch: pickedWorktree.branch, applied: false };
 					return finishOutcome(
 						winner,
 						`winner candidate ${pick} merge was refused (${merge.reason}); its branch ${pickedWorktree.branch} is preserved`,
@@ -875,24 +949,127 @@ export async function runCompete(
 						outcome: "yolo-applied",
 						subjects: [winnerRef.subject],
 						winner: winnerRef,
-						confirmation: {
-							id: winnerDecision.artifact.id,
-							digest: winnerDecision.artifact.integrity.digest,
-						},
+						confirmation: { id: recorded.artifact.id, digest: recorded.artifact.integrity.digest },
 						detail: `yolo applied ${pickedWorktree.branch} under dispatch plan ${base.plan?.hash ?? "unavailable"}`,
 					});
-					if (verdictEntryId) board?.recordDecision(verdictEntryId, "apply");
+					if (verdictId) board?.recordDecision(verdictId, "apply");
 				} catch (error) {
-					winner = { index: pick, branch: pickedWorktree.branch, applied: false };
 					throw new Error(
 						`winner ${pickedWorktree.branch} merged but yolo application evidence failed: ${competeErrorMessage(error)}; branch preserved for recovery`,
 					);
 				}
 				winner = { index: pick, branch: pickedWorktree.branch, applied: true };
 				return finishOutcome(winner);
+			};
+			const noWinner = async (detail: string) => {
+				await recordVerdictDecision("no-winner", detail, judgePacket.digest);
+				return finishOutcome(null, detail);
+			};
+			if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt))) {
+				return noWinner("every candidate builder failed; nothing to judge");
 			}
-			winner = { index: pick, branch: pickedWorktree.branch, applied: false };
-			return finishOutcome(winner);
+			if (scoreEval !== null && compete.select !== undefined) {
+				if (scoreEval.bestPositions.length === 0) return noWinner("no candidate survived gate and score measurement");
+				if (scoreEval.bestPositions.length === 1) {
+					const best = scoreEval.bestPositions[0] as number;
+					const subject = decisionSubjects[best] as RunGateSubjectRef;
+					return landWinner(
+						worktrees[best] as CandidateWorktree,
+						subject,
+						`selected by score ${compete.select.check}.${compete.select.metric}=${subject.score?.value} (${compete.select.direction})`,
+						judgePacket.digest,
+					);
+				}
+			}
+			const judgedPositions = scoreEval !== null ? scoreEval.bestPositions : worktrees.map((_, p) => p);
+			const judgeWorktrees = judgedPositions.map((p) => worktrees[p] as CandidateWorktree);
+			const judgeEvidence = judgedPositions.map((p) => candidateEvidence[p] as (typeof candidateEvidence)[number]);
+			const activeJudgePacket = scoreEval !== null ? buildCompeteJudgePacket(judgeWorktrees, judgeEvidence) : judgePacket;
+			const tiedIndices = scoreEval !== null ? new Set(judgeWorktrees.map((w) => w.index)) : undefined;
+			const tiePrefix =
+				scoreEval !== null && compete.select !== undefined
+					? `tied on ${compete.select.check}.${compete.select.metric}=${scoreEval.bestValue} (candidates ${judgeWorktrees.map((w) => w.index).join(", ")}); `
+					: "";
+			const judgeRequest = buildCompeteJudgeRequest({
+				base,
+				compete,
+				group,
+				root,
+				worktrees: judgeWorktrees,
+				stats: judgedPositions.map((p) => stats[p] ?? "unavailable"),
+				candidateEvidence: judgeEvidence,
+				candidateRuns,
+				subjects: decisionSubjects,
+				judgePacket: activeJudgePacket,
+			});
+			throwIfStopped();
+			const judgeTask = compete.resolvedTasks?.find((task) => task.role === "judge");
+			const judgeOwned = await admitOwnedRun(
+				withResolvedPlanTaskPin(judgeRequest, judgeTask, { pinTask: false }),
+				"judge",
+			);
+			const judgeRun = (await settledCompletedRuns([judgeOwned], "judge settlement"))[0];
+			if (judgeRun === undefined) throw new Error("judge produced no completed run");
+			runs.push(judgeRun);
+			const stoppedJudge = stoppedOutcome();
+			if (stoppedJudge !== null) return stoppedJudge;
+			const judgeReceipt = judgeRun.receipt;
+			const judgeRef = { receipt: judgeReceipt, ...(judgeRun.pendingGate ? { pending: judgeRun.pendingGate } : {}) };
+			const judgeFail = async (
+				detail: string,
+				needsDecision: string,
+				outcome: "no-winner" | "exhausted" = "no-winner",
+			) => {
+				await recordVerdictDecision(outcome, `${tiePrefix}${detail}`, activeJudgePacket.digest, undefined, judgeRef);
+				return finishOutcome(null, needsDecision);
+			};
+			if (isPipelineStepFailure(judgeReceipt)) {
+				// A verdict citing none of its evidence packet is not a verdict: the gate is exhausted (M10).
+				if (reviewerInspectionOf(judgeReceipt).obligationUnmet) {
+					const reason = judgeReceipt.outcomeDetail ?? "obligation cited-evidence unmet";
+					return judgeFail(
+						reason,
+						`compete gate exhausted: judge run ${judgeReceipt.runId} ${reason}; candidate worktrees were cleaned, their run records remain; the operator decides`,
+						"exhausted",
+					);
+				}
+				return judgeFail(
+					`judge ended ${pipelineFailureReason(judgeReceipt)}`,
+					`judge run ${judgeReceipt.runId} ended ${pipelineFailureReason(judgeReceipt)}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
+				);
+			}
+			const judged = parseCompeteGateResult(normalizedAssistantText(judgeRun.summary), compete.candidates);
+			if (!judged.ok) {
+				return judgeFail(
+					judged.reason,
+					`${judged.reason}; candidate worktrees were cleaned, their run records remain; re-run compete or build directly`,
+				);
+			}
+			const pick = judged.result.winner;
+			if (tiedIndices !== undefined && !tiedIndices.has(pick)) {
+				const reason = `judge picked candidate ${pick}, which is not among the tied candidates (${[...tiedIndices].join(", ")})`;
+				return judgeFail(reason, `${reason}; the operator decides`);
+			}
+			const pickedWorktree = worktrees.find((w) => w.index === pick);
+			const pickedRun = candidateRuns[pick - 1];
+			const outside = outsideRootsByCandidate.get(pick) ?? [];
+			const gateFailure = candidateGateFailure(pick, pickedWorktree, pickedRun, outside, root, protectedPaths);
+			if (gateFailure !== null || !pickedWorktree || pickedRun === undefined) {
+				return judgeFail(
+					gateFailure?.detail ?? `judge picked failed or missing candidate ${pick}`,
+					gateFailure?.needs ?? `judge picked candidate ${pick}, whose builder failed; the operator decides`,
+				);
+			}
+			const winnerEntry = scoreboard?.entries.find((entry) => entry.candidate === pick);
+			if (winnerEntry !== undefined) winnerEntry.winner = true;
+			const verdictDetail = verdictCitesDetail(judged.result.checks);
+			return landWinner(
+				pickedWorktree,
+				decisionSubjects[pick - 1] ?? subjectRef(pickedRun.receipt),
+				tiePrefix.length > 0 ? `${tiePrefix}judge resolved: ${verdictDetail}` : verdictDetail,
+				activeJudgePacket.digest,
+				judgeRef,
+			);
 		})();
 	} catch (err) {
 		primaryError = err;
@@ -1120,6 +1297,7 @@ export function competeResult(
 			winner: outcome.winner,
 			isolation: outcome.isolation,
 			...(outcome.board ? { board: outcome.board } : {}),
+			...(outcome.scoreboard !== undefined ? { scoreboard: outcome.scoreboard } : {}),
 			decisions: outcome.decisions.map(({ artifact, path }) => ({
 				id: artifact.id,
 				outcome: artifact.outcome,
@@ -1134,10 +1312,11 @@ export function competeResult(
 	};
 	const isolationNotice =
 		outcome.isolation === "unenforced" ? "\nisolation: unenforced (sandbox off or unavailable)" : "";
+	const scoreboardNote = outcome.scoreboard !== undefined ? `\n${formatScoreboard(outcome.scoreboard)}` : "";
 	if (outcome.winner?.applied === true) {
 		return {
 			kind: "ok",
-			output: `compete winner candidate ${outcome.winner.index} applied (branch ${outcome.winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${isolationNotice}\n\n${body}`,
+			output: `compete winner candidate ${outcome.winner.index} applied (branch ${outcome.winner.branch} merged); candidate states remain under refs/pancode/compete/ (list with git for-each-ref)${isolationNotice}${scoreboardNote}\n\n${body}`,
 			details,
 		};
 	}
@@ -1146,13 +1325,14 @@ export function competeResult(
 			`compete winner: candidate ${outcome.winner.index} (branch ${outcome.winner.branch}), preserved for confirmation at autonomy ${autonomy}`,
 			`Apply it with dispatch apply_winner={branch: "${outcome.winner.branch}"}; the approval prompt is the winner confirmation. Losing candidate states remain under refs/pancode/compete/; list them with git for-each-ref.`,
 			...(outcome.isolation === "unenforced" ? ["isolation: unenforced (sandbox off or unavailable)"] : []),
+			...(outcome.scoreboard !== undefined ? [formatScoreboard(outcome.scoreboard)] : []),
 		];
 		return { kind: "ok", output: `${lines.join("\n")}\n\n${body}`, details };
 	}
 	const preservedNote = formatPreservedCandidateDiffs(outcome.preservedDiffs ?? []);
 	return {
 		kind: "error",
-		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}${preservedNote}\n\n${body}`,
+		message: `dispatch: compete needs an operator decision: ${outcome.needsDecision ?? "no winner"}${isolationNotice}${scoreboardNote}${preservedNote}\n\n${body}`,
 		details,
 	};
 }
