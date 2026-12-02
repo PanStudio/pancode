@@ -606,9 +606,9 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					(script): script is Extract<ScriptFileRun, { withheld: string }> => "withheld" in script,
 				);
 				const reason =
-					withheldScripts.length === 0 || /withheld|information-flow/iu.test(parsed.reason)
+					withheldScripts.length === 0
 						? parsed.reason
-						: `${parsed.reason.replace(/\.+$/u, "")} (script excerpt withheld by information-flow policy: ${withheldScripts.map((script) => boundedLine(script.path, 200)).join(", ")})`;
+						: `${parsed.reason.replace(/\.+$/u, "")} (script excerpt withheld by information-flow policy: ${withheldScripts.map((script) => `${boundedLine(script.path, 200)}: ${boundedLine(script.withheld, 200)}`).join("; ")})`;
 
 				const latencyMs = elapsed();
 				// The session may have moved while the judge answered; count against the one current now.
