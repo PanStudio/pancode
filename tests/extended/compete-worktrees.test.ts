@@ -928,6 +928,168 @@ it("compete member branches follow <slot>.<member> and apply_winner admits the p
 	}
 });
 
+it("preserved team tie-break winner passes recovery on subsequent apply_winner", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-compete-team-recover-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	const previousCwd = process.cwd();
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "value.txt"), "base\n");
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	const memberTag = (cwd: string): string => {
+		const m = /\/candidate-(\d+)-(\d+)$/u.exec(cwd);
+		ok(m?.[1] && m[2], `expected candidate-<slot>-<member> path, got ${cwd}`);
+		return `${m[1]}.${m[2]}`;
+	};
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const judge = spec.agentId !== "coder";
+			if (!judge) {
+				const cwd = options?.cwd;
+				ok(cwd);
+				writeFileSync(join(cwd, "value.txt"), `team-${memberTag(cwd)}\n`);
+			}
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					if (!judge) {
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "value.txt" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					}
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify(
+								judge
+									? {
+											winner: 2,
+											checks: [
+												{
+													name: "tieBreak",
+													passed: true,
+													evidence: "tied candidate 2 wins",
+													cites: ["s2.diff"],
+												},
+											],
+										}
+									: {
+											completion: { state: "done", limitations: [], unverified: [] },
+											mutatedPaths: ["value.txt"],
+											validations: [],
+										},
+							),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	const stubValues = new Map<string, number>([
+		["1.1", 2],
+		["1.2", 1],
+		["2.1", 1],
+		["2.2", 3],
+	]);
+	try {
+		const tool = createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "default",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+			competeWorktrees: {
+				measureCandidate: async ({ cwd }) => {
+					const tag = memberTag(cwd);
+					const value = stubValues.get(tag);
+					ok(value !== undefined, `unexpected team member worktree ${cwd}`);
+					return {
+						ok: true,
+						ran: true,
+						value,
+						receipt: tag.replace(".", "").repeat(32),
+						checkKind: "command",
+						execution: "succeeded",
+					};
+				},
+			},
+		});
+		await withTelemetryContext(
+			{ sessionId: "compete-team-recover", agent: { role: "main", id: "compete-team-recover" } },
+			async () => {
+				const competeResult = await tool.run(
+					{
+						agent: "coder",
+						task: "Write value.txt.",
+						mode: "compete",
+						candidates: 2,
+						team: 2,
+						select: { check: "score", metric: "score", direction: "min" },
+						cwd: root,
+					},
+					{ approval: { requestId: "req-compete", requestedBy: "operator", actionClass: "dispatch" } },
+				);
+				strictEqual(competeResult.kind, "ok", JSON.stringify(competeResult));
+				const winner = (
+					competeResult.details?.compete as { winner?: { index: number; member?: number; branch: string; applied: boolean } }
+				)?.winner;
+				ok(winner);
+				strictEqual(winner.index, 2);
+				strictEqual(winner.member, 1);
+				strictEqual(winner.applied, false);
+				strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "base\n");
+
+				// A follow-up apply_winner triggers recoverPendingGateEvidence before applying.
+				const applied = await tool.run(
+					{ apply_winner: { branch: winner.branch, cwd: root } },
+					{ approval: { requestId: "req-apply", requestedBy: "operator", actionClass: "dispatch" } },
+				);
+				strictEqual(applied.kind, "ok", JSON.stringify(applied));
+				strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "team-2.1\n");
+			},
+		);
+	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
 for (const trackedState of [false, true]) {
 	it(`candidate finalization omits ${trackedState ? "tracked" : "untracked"} staged runtime state and preserves conflicting caller edits`, async (t) => {
 		const env = await isolatePancodeEnv("pancode-compete-staging-");

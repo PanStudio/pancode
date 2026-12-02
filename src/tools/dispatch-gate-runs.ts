@@ -328,7 +328,7 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 		) {
 			continue;
 		}
-		settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index);
+		settleRecoveredCompeteDecision(process.cwd(), artifact.group, artifact.winner.index, artifact.winner.member);
 	}
 }
 

@@ -25,6 +25,7 @@ import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
+import { parseCompeteBranch } from "../compete-worktrees.js";
 import type { ResolvedPlanTask } from "../dispatch-admission.js";
 import {
 	councilVoterPersona,
@@ -219,12 +220,13 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "dispatch: apply_winner must be an options object");
 		}
 		const branch = stringArg(args.apply_winner, "branch");
-		const match = branch
-			? /^(?:pancode|pancode)\/compete\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/([1-9]\d*)$/.exec(branch)
-			: null;
 		if (branch === undefined) return shapeRejection(args, "dispatch: apply_winner.branch is required");
-		if (match === null) {
-			return shapeRejection(args, "dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> branch");
+		const parsed = parseCompeteBranch(branch);
+		if (parsed === null) {
+			return shapeRejection(
+				args,
+				"dispatch: apply_winner.branch must be a pancode/compete/<group>/<n> or <slot>.<member> branch",
+			);
 		}
 		try {
 			const cwd = resolve(stringArg(args.apply_winner, "cwd") ?? process.cwd());
@@ -239,7 +241,7 @@ export function prepareStrippedArguments(
 						tasks: [],
 						costCeilingUsd: resolvedCostCeiling(),
 						deadlineMs: null,
-						confirmation: { branch, group: match[1] ?? "", index: Number.parseInt(match[2] ?? "", 10), cwd },
+						confirmation: { branch, group: parsed.group, index: parsed.index, cwd },
 					}),
 				),
 				{ kind: "apply-winner", branch, cwd },
