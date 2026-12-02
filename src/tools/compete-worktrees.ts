@@ -878,6 +878,55 @@ export function cleanupCompeteGroup(ownership: CompeteGroupOwnership): void {
 	cleanupWorktreeGroup(ownership);
 }
 
+function parseCompeteGroupRef(ref: string): string | null {
+	const trimmed = ref.trim();
+	if (SAFE_GROUP.test(trimmed) && trimmed.startsWith("compete-")) return trimmed;
+	const parts = trimmed.split("/");
+	if (parts.length === 4 && parts[0] === "pancode" && parts[1] === "compete" && SAFE_GROUP.test(parts[2] ?? "")) {
+		return parts[2] ?? null;
+	}
+	return null;
+}
+
+export interface CompeteDiscardPlan {
+	ownership: CompeteGroupOwnership;
+	group: string;
+	branches: string[];
+	archiveRefs: string[];
+}
+
+/**
+ * Inspect a compete group (by `<group>` or `pancode/compete/<group>/<n>`) for `fleet land --discard`.
+ * Returns null when `ref` does not name an existing compete group in `root`.
+ */
+export function planCompeteGroupDiscard(root: string, ref: string): CompeteDiscardPlan | null {
+	const group = parseCompeteGroupRef(ref);
+	if (group === null) return null;
+	const ownership = loadCompeteGroup(root, group);
+	if (ownership === null) return null;
+	const manifest = assertOwnership(ownership);
+	if (manifest.state === "active" && ownerIsAlive(manifest.owner)) {
+		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
+	}
+	const branches = exactGroupBranches(ownership.root, group);
+	const archiveRefs = branches.map((branch) => {
+		const index = branch.split("/").at(-1) ?? "1";
+		return workspaceCheckpointRef("compete", `${group}:${index}`);
+	});
+	return { ownership, group, branches, archiveRefs };
+}
+
+/**
+ * Archive a preserved compete group's winner under `refs/pancode/compete/<sha>` (using the same
+ * checkpoint capture and pruning rule as losing candidates) and remove its branch(es) and worktree.
+ */
+export function discardCompeteGroup(root: string, ref: string): CompeteDiscardPlan {
+	const plan = planCompeteGroupDiscard(root, ref);
+	if (plan === null) throw new Error(`compete group not found: ${ref}`);
+	cleanupWorktreeGroup(plan.ownership);
+	return plan;
+}
+
 /**
  * Finish an abandoned compete transaction after its pending judge output has
  * been authenticated and parsed. A recovered winner is preserved for an
