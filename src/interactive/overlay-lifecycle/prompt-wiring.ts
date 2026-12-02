@@ -96,6 +96,7 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 						body.isShowingChoices(),
 						view.origin.kind === "worker" && !app.chat.isStreaming() ? null : undefined,
 						body.isShowingReadingKeys(),
+						body.choicesOutOfView(),
 					),
 			});
 			if (!overlayTransitions.showPermission(handle)) {
