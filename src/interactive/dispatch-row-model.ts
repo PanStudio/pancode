@@ -344,7 +344,7 @@ export function dispatchStatusPresentation(
 		case "running":
 			// Glyph and phase have distinct roles; identities and telemetry stay separate.
 			return {
-				glyph: options.tick !== undefined ? spinnerFrame(options.tick) : GLYPH.running,
+				glyph: options.tick !== undefined ? spinnerFrame(options.tick, true) : GLYPH.running,
 				label: "running",
 				glyphToken: "activity",
 				token: "dispatchAction",

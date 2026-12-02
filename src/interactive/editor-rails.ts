@@ -11,51 +11,19 @@ export interface EditorRailState {
 	tone?: PancodeToken;
 }
 
-/** Presentation only. Reuses the existing render ticker; never owns input or timers. */
+/** Presentation only. Rails stay static so the decision island's timer edge owns motion. */
 export function renderEditorRail(
 	theme: PancodeTheme,
 	width: number,
 	options: RuleOptions,
 	state: EditorRailState,
 ): string {
-	const attention = state.phase === "attention";
 	const base: PancodeToken = state.tone ?? (state.yolo ? "attentionRail" : "composerRail");
-	const pulse: PancodeToken = base === "attentionRail" ? "attention" : "attentionRail";
-	const paint = (columns: number, token: PancodeToken): string =>
-		theme.style(token, GLYPH.laneRule.repeat(columns), { bold: true });
-	if (!attention || !state.animate) {
-		return rule(theme, width, {
-			...options,
-			fillToken: base,
-			rightTail: options.rightTail ?? paint(1, base),
-			renderFill: (columns) => paint(columns, base),
-		});
-	}
-	// Both rails share a viewport coordinate, so labels never put their pulses out of step.
-	const center = Math.floor(((state.now % 3600) / 3600) * (width + 8)) - 4;
-	const renderFill = (columns: number, offset: number): string => {
-		let output = "";
-		let runToken: PancodeToken = base;
-		let run = 0;
-		for (let column = 0; column < columns; column += 1) {
-			let token: PancodeToken = base;
-			const distance = state.animate ? Math.abs(column + offset - center) : column + offset;
-			if (distance < 4) {
-				token = pulse;
-			}
-			if (run > 0 && runToken !== token) {
-				output += paint(run, runToken);
-				run = 0;
-			}
-			runToken = token;
-			run += 1;
-		}
-		return output + (run > 0 ? paint(run, runToken) : "");
-	};
+	const paint = (columns: number): string => theme.style(base, GLYPH.laneRule.repeat(columns), { bold: true });
 	return rule(theme, width, {
 		...options,
 		fillToken: base,
-		rightTail: options.rightTail ?? renderFill(1, Math.max(0, width - 1)),
-		renderFill,
+		rightTail: options.rightTail ?? paint(1),
+		renderFill: (columns) => paint(columns),
 	});
 }
