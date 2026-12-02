@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { Value } from "typebox/value";
@@ -12,6 +12,7 @@ import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { foldLedger, readAgentLedgerFiles } from "../../src/domains/agentives/index.js";
 import {
+	gateDecisionsDirectory,
 	materializePendingGateDecision,
 	readGateDecisionArtifacts,
 	stagePendingGateDecision,
@@ -26,6 +27,7 @@ import {
 	cleanupCompeteGroup,
 	commitCandidateWork,
 	createCandidateWorktree,
+	loadCompeteGroup,
 	markCompeteGroupCleanupReady,
 	markCompeteGroupWinnerPreserved,
 	mergeWinnerBranch,
@@ -33,6 +35,7 @@ import {
 } from "../../src/tools/compete-worktrees.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { runApplyWinner } from "../../src/tools/dispatch-compete.js";
+import { recoverPendingGateEvidence } from "../../src/tools/dispatch-gate-runs.js";
 import { dispatchSchemaCompositionFor } from "../../src/tools/dispatch-schema.js";
 import { readTool } from "../../src/tools/read.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -1083,6 +1086,225 @@ it("preserved team tie-break winner passes recovery on subsequent apply_winner",
 				strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "team-2.1\n");
 			},
 		);
+	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
+it("tie-break crash recovery resolves the judged member by its run branch and preserves only that winner", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-compete-tie-crash-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	const previousCwd = process.cwd();
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "value.txt"), "base\n");
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	const memberTag = (cwd: string): string => {
+		const m = /\/candidate-(\d+)-(\d+)$/u.exec(cwd);
+		ok(m?.[1] && m[2], `expected candidate-<slot>-<member> path, got ${cwd}`);
+		return `${m[1]}.${m[2]}`;
+	};
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const judge = spec.agentId !== "coder";
+			if (!judge) {
+				const cwd = options?.cwd;
+				ok(cwd);
+				writeFileSync(join(cwd, "value.txt"), `team-${memberTag(cwd)}\n`);
+			}
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					if (!judge) {
+						yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "value.txt" } };
+						yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+						yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					}
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify(
+								judge
+									? {
+											winner: 2,
+											checks: [
+												{
+													name: "tieBreak",
+													passed: true,
+													evidence: "tied candidate 2 (member 2.1) wins",
+													cites: ["s2.diff"],
+												},
+											],
+										}
+									: {
+											completion: { state: "done", limitations: [], unverified: [] },
+											mutatedPaths: ["value.txt"],
+											validations: [],
+										},
+							),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	const stubValues = new Map<string, number>([
+		["1.1", 5],
+		["1.2", 1],
+		["2.1", 1],
+		["2.2", 4],
+	]);
+	const runByTag = new Map<string, string>();
+	let recovered = false;
+	let recoveryError: unknown = null;
+	const wrappedDispatch: typeof bundle.contract = {
+		...bundle.contract,
+		async dispatch(request, observer, preparation) {
+			const handle = await bundle.contract.dispatch(request, observer, preparation);
+			if (request.gate?.role === "candidate" && request.cwd) {
+				runByTag.set(memberTag(request.cwd), handle.runId);
+			}
+			if (request.gate?.role !== "judge") return handle;
+			const group = request.gate.group;
+			return {
+				...handle,
+				finalPromise: handle.finalPromise.then(async () => {
+					try {
+						const pendingDir = join(gateDecisionsDirectory(), "pending");
+						for (let attempt = 0; attempt < 200; attempt += 1) {
+							if (existsSync(pendingDir) && readdirSync(pendingDir).some((name) => name.endsWith(".json"))) break;
+							await new Promise((r) => setImmediate(r));
+						}
+						const pendingFiles = existsSync(pendingDir)
+							? readdirSync(pendingDir).filter((name) => name.endsWith(".json"))
+							: [];
+						strictEqual(pendingFiles.length, 1, "expected one staged pending judge output");
+						const pendingRecord = JSON.parse(readFileSync(join(pendingDir, pendingFiles[0] as string), "utf8")) as {
+							subjects: Array<{ runId: string }>;
+						};
+						deepStrictEqual(
+							pendingRecord.subjects.map((subject) => subject.runId),
+							[runByTag.get("1.2"), runByTag.get("2.1")],
+							"pending judge record must store only the tied subjects in 1..K order",
+						);
+						const ownership = loadCompeteGroup(root, group);
+						ok(ownership);
+						const manifestPath = join(ownership.directory, ".pancode-compete-owner.json");
+						const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { owner: Record<string, unknown> };
+						manifest.owner = { ...manifest.owner, birthToken: "linux:1" };
+						writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+						await recoverPendingGateEvidence({ dispatch: bundle.contract, getAgentSpecs: () => specs });
+
+						const decision = readGateDecisionArtifacts(group).find(
+							({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
+						)?.artifact;
+						ok(decision);
+						deepStrictEqual(
+							decision.subjects.map((subject) => subject.runId),
+							[runByTag.get("1.2"), runByTag.get("2.1")],
+						);
+						strictEqual(decision.winner?.index, 2);
+						strictEqual(decision.winner?.member, 1);
+						strictEqual(decision.winner?.branch, `pancode/compete/${group}/2.1`);
+						strictEqual(decision.winner?.subject.runId, runByTag.get("2.1"));
+						const preserved = loadCompeteGroup(root, group);
+						ok(preserved);
+						strictEqual(preserved.state, "winner-preserved");
+						strictEqual(preserved.winnerIndex, 2);
+						strictEqual(preserved.winnerMember, 1);
+						strictEqual(
+							git(root, "branch", "--list", "--format=%(refname:short)", "pancode/compete/*"),
+							`pancode/compete/${group}/2.1`,
+						);
+						recovered = true;
+					} catch (err) {
+						recoveryError = err;
+					}
+					throw new Error("simulated coordinator crash");
+				}),
+			};
+		},
+	};
+	try {
+		const tool = createDispatchTool({
+			dispatch: wrappedDispatch,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "default",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+			competeWorktrees: {
+				measureCandidate: async ({ cwd }) => {
+					const tag = memberTag(cwd);
+					const value = stubValues.get(tag);
+					ok(value !== undefined, `unexpected team member worktree ${cwd}`);
+					return {
+						ok: true,
+						ran: true,
+						value,
+						receipt: tag.replace(".", "").repeat(32),
+						checkKind: "command",
+						execution: "succeeded",
+					};
+				},
+			},
+		});
+		const crashed = await withTelemetryContext(
+			{ sessionId: "compete-tie-crash", agent: { role: "main", id: "compete-tie-crash" } },
+			() =>
+				tool.run(
+					{
+						agent: "coder",
+						task: "Write value.txt.",
+						mode: "compete",
+						candidates: 2,
+						team: 2,
+						select: { check: "score", metric: "score", direction: "min" },
+						cwd: root,
+					},
+					{ approval: { requestId: "req-tie-crash", requestedBy: "operator", actionClass: "dispatch" } },
+				),
+		);
+		if (recoveryError !== null) throw recoveryError;
+		strictEqual(crashed.kind, "error");
+		strictEqual(recovered, true);
 	} finally {
 		await bundle.extension.stop?.();
 		process.chdir(previousCwd);

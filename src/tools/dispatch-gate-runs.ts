@@ -30,7 +30,8 @@ import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownershi
 import type { RunGateSubjectRef, RunResult } from "../domains/dispatch/types.js";
 import { readVerifiedRun } from "../domains/telemetry/index.js";
 import {
-	competeBranchForCandidate,
+	competeCandidateTag,
+	parseCompeteBranch,
 	protectedPathsChangedByCompeteBranch,
 	settleRecoveredCompeteDecision,
 } from "./compete-worktrees.js";
@@ -119,11 +120,13 @@ type GateRunFacts = Pick<
 	exitCode: number | null;
 	node?: { id: string };
 	inspection?: ReviewerInspection;
+	gateWorktreeBranch?: string;
 };
 
 /** A finished run read back from its sealed run scope for gate recovery; null when it has not settled under a verified seal. */
 function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFacts | null {
-	if (deps.dispatch.getRun(runId) === null) return null;
+	const runRecord = deps.dispatch.getRun(runId);
+	if (runRecord === null) return null;
 	const run = readVerifiedRun(pancodeStateDir(), runId);
 	if (run === null) return null;
 	const settled = run.settled;
@@ -138,6 +141,7 @@ function readVerifiedGateRun(deps: DispatchToolDeps, runId: string): GateRunFact
 		exitCode: settled.exitCode,
 		...(settled.node ? { node: { id: settled.node.id } } : {}),
 		inspection: reviewerInspectionOf({ outcomeCode: settled.outcomeCode, verdict: settled.verdict ?? null }),
+		...(runRecord.gate?.worktree?.branch !== undefined ? { gateWorktreeBranch: runRecord.gate.worktree.branch } : {}),
 	};
 }
 
@@ -159,7 +163,12 @@ function settlePendingCompeteResource(handle: PendingGateDecisionHandle, draft: 
 	)
 		return;
 	const root = handle.record.resourceRoot ?? process.cwd();
-	settleRecoveredCompeteDecision(root, draft.group, draft.outcome === "winner" ? (draft.winner?.index ?? null) : null);
+	settleRecoveredCompeteDecision(
+		root,
+		draft.group,
+		draft.outcome === "winner" ? (draft.winner?.index ?? null) : null,
+		draft.outcome === "winner" ? draft.winner?.member : undefined,
+	);
 }
 
 /**
@@ -236,28 +245,34 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 		const pickedSubject = pick === null ? undefined : record.subjects[pick - 1];
 		const candidateReceipt = pickedSubject === undefined ? null : readVerifiedGateRun(deps, pickedSubject.runId);
 		const root = record.resourceRoot ?? process.cwd();
-		const pickedBranch = pick === null ? null : competeBranchForCandidate(root, record.group, pick);
 		if (pickedSubject !== undefined && candidateReceipt === null) {
 			throw new Error(
 				`pending compete decision ${record.id} has no verified candidate receipt for ${pickedSubject.runId}`,
 			);
 		}
-		let blockedProtected: string[] = [];
-		if (pick !== null && pickedSubject !== undefined && candidateReceipt !== null) {
-			const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
-			blockedProtected = protectedPathsChangedByCompeteBranch(
-				root,
-				pickedBranch ?? `pancode/compete/${record.group}/${pick}`,
-				protectedPaths,
+		const candidateSucceeded = candidateReceipt !== null && !isPipelineStepFailure(candidateReceipt);
+		const parsedBranch =
+			candidateReceipt?.gateWorktreeBranch !== undefined ? parseCompeteBranch(candidateReceipt.gateWorktreeBranch) : null;
+		const pickedBranch =
+			parsedBranch !== null && parsedBranch.group === record.group ? (candidateReceipt?.gateWorktreeBranch ?? null) : null;
+		if (pick !== null && pickedSubject !== undefined && candidateSucceeded && pickedBranch === null) {
+			throw new Error(
+				`pending compete decision ${record.id} has no compete worktree branch for candidate ${pickedSubject.runId}`,
 			);
+		}
+		let blockedProtected: string[] = [];
+		if (pick !== null && pickedSubject !== undefined && candidateSucceeded && pickedBranch !== null) {
+			const protectedPaths = deps.dispatch.protectedArtifactState?.().artifacts.map((artifact) => artifact.path) ?? [];
+			blockedProtected = protectedPathsChangedByCompeteBranch(root, pickedBranch, protectedPaths);
 		}
 		const validWinner =
 			pick !== null &&
 			pickedSubject !== undefined &&
-			candidateReceipt !== null &&
-			!isPipelineStepFailure(candidateReceipt) &&
+			candidateSucceeded &&
+			parsedBranch !== null &&
+			pickedBranch !== null &&
 			blockedProtected.length === 0;
-		if (validWinner && pick !== null && pickedSubject !== undefined && pickedBranch !== null) {
+		if (validWinner && parsedBranch !== null && pickedSubject !== undefined && pickedBranch !== null) {
 			draft = {
 				group: record.group,
 				topology: "compete",
@@ -267,7 +282,8 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 				decider,
 				correlation: recoveredCorrelation(deps, record.subjects, deciderReceipt),
 				winner: {
-					index: pick,
+					index: parsedBranch.index,
+					...(parsedBranch.member !== undefined ? { member: parsedBranch.member } : {}),
 					subject: pickedSubject,
 					branch: pickedBranch,
 				},
@@ -276,6 +292,8 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 		} else {
 			// A judge that left its cited-evidence obligation unmet exhausts the gate; the operator decides (M10).
 			const exhausted = isPipelineStepFailure(deciderReceipt) && deciderReceipt.inspection?.obligationUnmet === true;
+			const pickedLabel =
+				parsedBranch !== null ? competeCandidateTag(parsedBranch.index, parsedBranch.member) : String(pick);
 			draft = {
 				group: record.group,
 				topology: "compete",
@@ -289,8 +307,8 @@ export async function recoverPendingGateEvidence(deps: DispatchToolDeps): Promis
 					: judged !== null && !judged.ok
 						? judged.reason
 						: blockedProtected.length > 0
-							? `judge-selected candidate ${pick} changes protected artifact(s): ${blockedProtected.join(", ")}`
-							: `judge picked failed or missing candidate ${pick}`,
+							? `judge-selected candidate ${pickedLabel} changes protected artifact(s): ${blockedProtected.join(", ")}`
+							: `judge picked failed or missing candidate ${pickedLabel}`,
 			};
 		}
 		resolved.push(resolvePendingGateDecision(handle, draft));

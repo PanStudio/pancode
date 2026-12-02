@@ -425,7 +425,6 @@ async function settleCompeteRun(
 	requestedRoot: string,
 	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
 	request: DispatchRequest,
-	pendingSubjects?: RunGateSubjectRef[],
 ): Promise<CompletedRun> {
 	const summaryPromise = consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events).then(
 		(summary) => {
@@ -436,7 +435,7 @@ async function settleCompeteRun(
 							group: request.gate.group,
 							topology: "compete",
 							cycle: request.gate.cycle,
-							subjects: pendingSubjects ?? request.gate.subjects ?? [],
+							subjects: request.gate.subjects ?? [],
 							deciderRunId: summary.terminalAttemptRunId,
 							finalOutput: normalizedAssistantText(summary),
 							// Always recorded, so restart settlement never has to guess the
@@ -506,6 +505,49 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 	}
+}
+
+interface CompeteJudgeDecisionRef {
+	receipt: RunResult;
+	pending?: PendingGateDecisionHandle;
+	subjects?: ReadonlyArray<RunGateSubjectRef>;
+}
+
+function buildCompeteCandidateRequests(input: {
+	deps: RegisteredDispatchToolDeps;
+	base: DispatchRequest;
+	compete: CompeteSettings;
+	group: string;
+	root: string;
+	teamSize: number;
+	board: ContestBoard | null;
+	worktrees: ReadonlyArray<CandidateWorktree>;
+}): DispatchRequest[] {
+	const { deps, base, compete, group, root, teamSize, board, worktrees } = input;
+	return worktrees.map((worktree, position) => {
+		const pinned = withResolvedPlanTaskPin(
+			withRunRole(
+				{
+					...withCompeteCandidateRoute(base, compete.candidateRoutes, worktree.index),
+					cwd: worktree.path,
+					protectedArtifactRemap: { sourceRoot: root, workerRoot: worktree.path },
+					gate: {
+						role: "candidate",
+						group,
+						cycle: worktree.index,
+						...(worktree.provenance ? { worktree: worktree.provenance } : {}),
+					},
+					competeStance: competeStanceFor(group, worktree.index),
+					...competeMemberLedger(board, worktree),
+				},
+				dispatchRoleFacts(deps),
+			),
+			compete.resolvedTasks?.find((task) => task.role === "candidate" && task.position === position + 1),
+		);
+		const withTask = { ...pinned, task: renderCompeteTeamMemberTask(pinned.task, teamSize) };
+		const checks = withTask.resolvedVerification ?? [];
+		return checks.length > 0 ? { ...withTask, ...candidateVerification(root, worktree, checks) } : withTask;
+	});
 }
 
 function buildCompeteJudgeRequest(input: {
@@ -764,11 +806,7 @@ export async function runCompete(
 			needsDecision: stop.message,
 		};
 	};
-	const admitOwnedRun = async (
-		request: DispatchRequest,
-		label: string,
-		pendingSubjects?: RunGateSubjectRef[],
-	): Promise<OwnedCompeteRun> => {
+	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun> => {
 		try {
 			const handle = await deps.dispatch.dispatch(request, {
 				onAdmitted(admission) {
@@ -785,7 +823,7 @@ export async function runCompete(
 			ownedRuns.push(owned);
 			owned.settlement = (async () => {
 				try {
-					return await settleCompeteRun(deps, gateTelemetry, requestedRoot, handle, request, pendingSubjects);
+					return await settleCompeteRun(deps, gateTelemetry, requestedRoot, handle, request);
 				} catch (err) {
 					requestStop({ message: `${label} failed to settle: ${competeErrorMessage(err)}` });
 					throw err;
@@ -844,29 +882,15 @@ export async function runCompete(
 			// aborted before it can escape the transaction.
 			// Declared checks run in each candidate's own worktree at its own settlement, never across candidates (M10a).
 			// They move after the plan pin, which reseals the checks admission resolved in the checkout.
-			const candidateRequests = worktrees.map((worktree, position) => {
-				const pinned = withResolvedPlanTaskPin(
-					withRunRole(
-						{
-							...withCompeteCandidateRoute(base, compete.candidateRoutes, worktree.index),
-							cwd: worktree.path,
-							protectedArtifactRemap: { sourceRoot: root, workerRoot: worktree.path },
-							gate: {
-								role: "candidate",
-								group,
-								cycle: worktree.index,
-								...(worktree.provenance ? { worktree: worktree.provenance } : {}),
-							},
-							competeStance: competeStanceFor(group, worktree.index),
-							...competeMemberLedger(board, worktree),
-						},
-						dispatchRoleFacts(deps),
-					),
-					compete.resolvedTasks?.find((task) => task.role === "candidate" && task.position === position + 1),
-				);
-				const withTask = { ...pinned, task: renderCompeteTeamMemberTask(pinned.task, teamSize) };
-				const checks = withTask.resolvedVerification ?? [];
-				return checks.length > 0 ? { ...withTask, ...candidateVerification(root, worktree, checks) } : withTask;
+			const candidateRequests = buildCompeteCandidateRequests({
+				deps,
+				base,
+				compete,
+				group,
+				root,
+				teamSize,
+				board,
+				worktrees,
 			});
 			const admissionResults = await Promise.allSettled(
 				worktrees.map((worktree, position) =>
@@ -944,13 +968,13 @@ export async function runCompete(
 				detail: string,
 				packet: string,
 				winnerRef?: NonNullable<GateDecisionArtifact["winner"]>,
-				judge?: { receipt: RunResult; pending?: PendingGateDecisionHandle },
+				judge?: CompeteJudgeDecisionRef,
 			) => {
 				const recorded = await recordDecision(
 					{
 						...gateBase,
 						outcome,
-						subjects: decisionSubjects,
+						subjects: [...(judge?.subjects ?? decisionSubjects)],
 						...(judge
 							? { decider: subjectRef(judge.receipt), correlation: competeCorrelation(candidateRuns, judge.receipt) }
 							: {}),
@@ -974,7 +998,7 @@ export async function runCompete(
 				subject: RunGateSubjectRef,
 				detail: string,
 				packet: string,
-				judge?: { receipt: RunResult; pending?: PendingGateDecisionHandle },
+				judge?: CompeteJudgeDecisionRef,
 			): Promise<CompeteOutcome> => {
 				const { index: pick, member, branch } = pickedWorktree;
 				const identity = { index: pick, ...(member !== undefined ? { member } : {}), branch };
@@ -1047,7 +1071,6 @@ export async function runCompete(
 			const judgeOwned = await admitOwnedRun(
 				withResolvedPlanTaskPin(judgeRequest, judgeTask, { pinTask: false }),
 				"judge",
-				decisionSubjects,
 			);
 			const judgeRun = (await settledCompletedRuns([judgeOwned], "judge settlement"))[0];
 			if (judgeRun === undefined) throw new Error("judge produced no completed run");
@@ -1055,7 +1078,11 @@ export async function runCompete(
 			const stoppedJudge = stoppedOutcome();
 			if (stoppedJudge !== null) return stoppedJudge;
 			const judgeReceipt = judgeRun.receipt;
-			const judgeRef = { receipt: judgeReceipt, ...(judgeRun.pendingGate ? { pending: judgeRun.pendingGate } : {}) };
+			const judgeRef = {
+				receipt: judgeReceipt,
+				subjects: judgeSubjects,
+				...(judgeRun.pendingGate ? { pending: judgeRun.pendingGate } : {}),
+			};
 			const judgeFail = async (
 				detail: string,
 				needsDecision: string,

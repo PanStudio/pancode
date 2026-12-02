@@ -697,7 +697,7 @@ function exactGroupBranches(root: string, group: string): string[] {
 }
 
 /** The branch of a group's candidate (or team member). */
-export function competeBranchForCandidate(_root: string, group: string, index: number, member?: number): string {
+function competeBranchForCandidate(_root: string, group: string, index: number, member?: number): string {
 	return competeBranch(group, index, member);
 }
 
