@@ -53,7 +53,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
-import { withStateFileLock } from "../../../core/state-file-lock.js";
+import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
@@ -583,6 +583,9 @@ async function openWorkspace(host: Host): Promise<Opened> {
 /** Path-free cause and remedy for a workspace preparation or lock failure. */
 function launchFailureReason(error: unknown, fallback: string): string {
 	if (error instanceof PaneHostRuntimeDirError) return error.summary;
+	if (error instanceof StateFileLockTimeoutError) {
+		return "workspace session lock timed out; another PanCode launch may be starting, retry or run `pancode doctor`";
+	}
 	const code = (error as NodeJS.ErrnoException | null)?.code;
 	if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
 		return "workspace state directory is not writable; check permissions or run `pancode doctor`";
@@ -590,8 +593,8 @@ function launchFailureReason(error: unknown, fallback: string): string {
 	if (code === "ENOSPC" || code === "EDQUOT") {
 		return "disk is full; free space and retry";
 	}
-	if (code === "ENOENT") {
-		return "workspace or state directory is missing; check your current directory and retry";
+	if (code === "ENOENT" || code === "ENOTDIR") {
+		return "workspace or state directory is missing or not a directory; check the folders and retry";
 	}
 	return fallback;
 }
@@ -629,10 +632,7 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 		} catch (error) {
 			return {
 				status: "fallback",
-				reason: launchFailureReason(
-					error,
-					"workspace session lock timed out; another PanCode launch may be starting, retry or run `pancode doctor`",
-				),
+				reason: launchFailureReason(error, "could not open the workspace; run `pancode doctor` to diagnose"),
 			};
 		}
 		if ("refused" in opened) {
