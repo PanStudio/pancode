@@ -119,6 +119,7 @@ export interface DispatchAddToCollectiveExecutionSnapshot {
 	readonly contracts: ReadonlyArray<AgentSpec["resultContract"]["kind"]>;
 	readonly admitProposal?: string;
 	readonly readOnly: boolean;
+	readonly notices?: ReadonlyArray<string>;
 }
 
 export type DispatchExecutionSnapshot =

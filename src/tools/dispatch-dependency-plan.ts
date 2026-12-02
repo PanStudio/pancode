@@ -165,6 +165,7 @@ function normalizeAndEnforceWriteRules(
 	args: Record<string, unknown>,
 	parsed: { requests: DispatchRequest[]; positions: number[] },
 	specs: ReadonlyArray<ReturnType<DispatchToolDeps["getAgentSpecs"]>[number]>,
+	options?: { skipParallelReadOnlyNarrowing?: boolean },
 ): { ok: true; notices: string[] } | { ok: false; message: string } {
 	const notices = normalizeDispatchAdmission({
 		args,
@@ -172,6 +173,7 @@ function normalizeAndEnforceWriteRules(
 		positions: parsed.positions,
 		mode: "parallel",
 		specs,
+		...(options?.skipParallelReadOnlyNarrowing === true ? { skipParallelReadOnlyNarrowing: true } : {}),
 	});
 	const writesArtifact = (agentId: string): boolean =>
 		specs.find((spec) => spec.id === agentId)?.capabilityClass === "artifact-write";
@@ -379,8 +381,9 @@ export function admitCollectiveAddition(
 		const refsResult = collectiveAdditionTaskRefs(args, parsed.requests.length);
 		if (!refsResult.ok) return admission.fail(args, refsResult.message);
 		const specs = admission.deps.getAgentSpecs();
-		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs);
+		const normalized = normalizeAndEnforceWriteRules(args, parsed, specs, { skipParallelReadOnlyNarrowing: true });
 		if (!normalized.ok) return admission.fail(args, normalized.message);
+		const notices = normalized.notices;
 		const yolo = admission.deps.getAutonomy?.() === "yolo";
 		const resolved = parsed.requests.map((request, index) => {
 			const ref = refsResult.refs[(parsed.positions[index] ?? index + 1) - 1];
@@ -436,6 +439,7 @@ export function admitCollectiveAddition(
 		const baseSnapshot = admission.dispatchExecutionSnapshot(marked, {
 			requests: parsed.requests,
 			positions: parsed.positions,
+			...(notices.length > 0 ? { notices } : {}),
 			mode: "parallel",
 			review: undefined,
 			compete: undefined,
@@ -454,6 +458,7 @@ export function admitCollectiveAddition(
 			authorities: resolved.map(({ authority }) => authority),
 			contracts: resolved.map(({ contract }) => contract),
 			...(admitProposal === undefined ? {} : { admitProposal }),
+			...(notices.length > 0 ? { notices } : {}),
 			readOnly,
 		});
 	} catch (error) {

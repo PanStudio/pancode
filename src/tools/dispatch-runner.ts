@@ -157,9 +157,11 @@ async function runCollectiveAddSnapshot(
 	}
 	const addedSteps = result.added.map((entry) => entry.stepId);
 	const proposalNote = snapshot.admitProposal === undefined ? "" : ` (admitting proposal ${snapshot.admitProposal})`;
+	const noticeBlock =
+		snapshot.notices !== undefined && snapshot.notices.length > 0 ? `\n${snapshot.notices.join("\n")}` : "";
 	return {
 		kind: "ok",
-		output: `added ${addedSteps.length} task(s) [${addedSteps.join(", ")}] to collective ${handle.collectiveId} (entry ${result.entryId})${proposalNote}.`,
+		output: `added ${addedSteps.length} task(s) [${addedSteps.join(", ")}] to collective ${handle.collectiveId} (entry ${result.entryId})${proposalNote}.${noticeBlock}`,
 		details: {
 			mode: "collective-add",
 			collective: handle.collectiveId,
@@ -168,6 +170,7 @@ async function runCollectiveAddSnapshot(
 			addedSteps,
 			added: result.added,
 			...(snapshot.admitProposal === undefined ? {} : { admitProposal: snapshot.admitProposal }),
+			...(snapshot.notices !== undefined && snapshot.notices.length > 0 ? { notices: snapshot.notices } : {}),
 		},
 	};
 }
