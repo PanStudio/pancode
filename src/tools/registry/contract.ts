@@ -481,7 +481,7 @@ export interface ToolInvokeOptions {
 	 */
 	onHookTime?: (hookMs: number) => void;
 	/**
-	 * Display-only cumulative progress supplied by pi-agent-core's
+	 * Display-only cumulative progress supplied by the engine's
 	 * `AgentToolUpdateCallback`. Tool bodies may report the result snapshot the
 	 * operator should see while the call runs. Admission, final result shaping,
 	 * telemetry, and ledger persistence continue to consume only the terminal

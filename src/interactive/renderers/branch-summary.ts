@@ -11,7 +11,7 @@
  *
  * The renderer is pure: `(entry, width) -> string[]`. It mirrors the segment
  * output shape the existing chat-panel render loop emits so a later slice can
- * feed the lines through the transcript unchanged. No pi-agent-core or
+ * feed the lines through the transcript unchanged. No engine or
  * session-writer imports; tests construct a synthetic entry and assert on the
  * rendered lines directly.
  */

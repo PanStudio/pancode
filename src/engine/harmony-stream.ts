@@ -17,7 +17,7 @@
  * owns at stream end, and a foreign toolCall block there would have its
  * arguments re-parsed from an absent scratch buffer. Each forwarded event
  * carries a partial whose content is the projection, which is what
- * pi-agent-core stores for the message in flight.
+ * the engine loop stores for the message in flight.
  */
 
 import { randomUUID } from "node:crypto";
@@ -415,7 +415,7 @@ interface HarmonyRetryOptions {
  * then end with a terminal message that retry paths recognize by its code:
  * a `HarmonyError` 500 before any content (vllm#51977) and a stop that carried
  * neither text nor a tool call (vllm#45736). The first attempt's `start` is the
- * only one forwarded, so pi-agent-core keeps a single message in flight; its
+ * only one forwarded, so the engine loop keeps a single message in flight; its
  * streamed thinking, if any, was shown once and is not persisted, and its usage
  * is summed into the final message so both provider calls are accounted (#435).
  * `result()` settles on every path: `fail` ends the output with an error

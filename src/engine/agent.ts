@@ -419,7 +419,7 @@ const PROVIDER_FALLBACK = "pancodeProviderFallback";
 
 /**
  * The served-model backstop (row 384): a terminal response whose provider-reported model id names another model than
- * the one requested ends as an error carrying the typed refusal, with its tool calls removed, so Pi runs none of them
+ * the one requested ends as an error carrying the typed refusal, with its tool calls removed, so the loop runs none of them
  * and no surface grades the turn done. Ids are compared after `sameServedModel`'s canonicalization; a response that
  * reports no id passes unchanged.
  */

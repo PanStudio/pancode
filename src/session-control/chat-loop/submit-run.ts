@@ -199,7 +199,7 @@ export async function runSubmittedTurn(
 			)
 				emitNotice(THINKING_LENGTH_STOP_REASON, "error", THINKING_LENGTH_STOP_NOTICE_KEY);
 		}
-		// pi-agent-core does NOT throw on provider failures:
+		// The engine loop does NOT throw on provider failures:
 		// it pushes an assistant message with stopReason="error" and
 		// errorMessage="<provider text>" onto state.messages, sets
 		// state.errorMessage, emits agent_end, and resolves normally.

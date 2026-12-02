@@ -14,7 +14,7 @@ export const WORKER_RUNTIME_MEDIATES_PANCODE_DISPATCH = false;
 /** Honest agentives capability row for a worker runtime adapter (spec 6.3). */
 export type WorkerAdapterCapabilities = BodyOf<"member.join">["capabilities"];
 
-/** Full participation row for native pi-agent-core (`http`, including `copilot-sdk`) workers. */
+/** Full participation row for native workers on PanCode's loop (`http`, including `copilot-sdk`). */
 export const NATIVE_WORKER_CAPABILITIES: Readonly<WorkerAdapterCapabilities> = Object.freeze({
 	hostFacts: true,
 	readBoard: true,

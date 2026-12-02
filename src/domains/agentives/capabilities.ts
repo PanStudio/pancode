@@ -25,7 +25,7 @@ interface MemberCapabilitiesInput {
 	bridgesLedger?: boolean;
 	/**
 	 * True when the runtime drains addressed peer messages at turn boundaries (native HTTP
-	 * pi-agent-core only). Ignored for SDK, subprocess, and ACP runtimes, which carry no
+	 * workers on PanCode's loop only). Ignored for SDK, subprocess, and ACP runtimes, which carry no
 	 * turn-boundary peer-data hook.
 	 */
 	peerData?: boolean;

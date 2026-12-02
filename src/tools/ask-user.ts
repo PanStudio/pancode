@@ -1177,7 +1177,7 @@ async function defaultAskUserHandler(): Promise<AskUserResult> {
 
 /**
  * A bare string in questions[] is an unambiguous one-question intent that the
- * schema refuses as "expected object", costing the model a round. Pi runs this
+ * schema refuses as "expected object", costing the model a round. The engine loop runs this
  * before schema validation, so the string becomes `{ question }` there and the
  * attached schema stays as it is. Invalid question shapes fail here through
  * {@link normalizeAskUserQuestions} with one concise line instead of a

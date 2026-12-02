@@ -236,7 +236,7 @@ function requiredCapabilitySupported(capabilities: CapabilityFlags, name: string
 }
 
 function streamingDecision(runtime: RuntimeDescriptor): boolean {
-	// HTTP/native runtimes stream through pi-ai/pi-agent-core. The sanctioned
+	// HTTP/native runtimes stream through pi-ai and PanCode's loop. The sanctioned
 	// Claude Code worker runtimes stream through their SDK/CLI worker runners.
 	return isConnectionEligibleRuntime(runtime);
 }

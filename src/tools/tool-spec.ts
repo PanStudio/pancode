@@ -255,7 +255,7 @@ export type ToolResult =
 			/** Internal registry projection consumed only by the agent-tool adapter. */
 			modelContext?: string;
 			/**
-			 * Early-termination hint propagated to pi-agent-core's
+			 * Early-termination hint propagated to the engine's
 			 * `AgentToolResult.terminate`. When every finalized tool result in
 			 * the current batch sets this to true, the agent loop stops without
 			 * a follow-up LLM call (used by `finish`, dismissed/unanswered

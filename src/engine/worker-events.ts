@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * PanCode-specific events that ride the same NDJSON IPC channel as
- * pi-agent-core's `AgentEvent`. The worker subprocess emits these alongside
+ * the engine loop's `AgentEvent`. The worker subprocess emits these alongside
  * AgentEvents; the dispatch parent decodes the union and aggregates PanCode
- * events without disturbing pi-agent-core consumers.
+ * events without disturbing AgentEvent consumers.
  */
 
 import type { WorkerTelemetryFrame } from "../core/telemetry/forwarder.js";
