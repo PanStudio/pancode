@@ -106,18 +106,17 @@ export function createChatLoopToolOptions(deps: CreateChatLoopDeps, state: ChatL
 export function toolInvokeOptions(
 	loop: Pick<
 		ChatLoopScope,
-		"deps" | "steerInterrupter" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning"
+		"deps" | "requestBudgetRoll" | "hostRunContext" | "headlessObservation" | "machineTurnRunning"
 	>,
 	state: ChatLoopToolOptionsState,
 	toolCallId?: string,
 ): Partial<ToolInvokeOptions> {
-	const { deps, steerInterrupter, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
+	const { deps, requestBudgetRoll, hostRunContext, headlessObservation } = loop;
 	const messages = state.runtime?.agent.state.messages ?? [];
 	const callMatch = findToolCallMessage(messages, toolCallId);
 	const options: Partial<ToolInvokeOptions> = {
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
-		steerInterrupt: steerInterrupter,
 		...(callMatch?.toolCall.name === ToolNames.Finish
 			? { finishReplied: state.turnReplied || replySegment(callMatch.message) !== null }
 			: {}),
