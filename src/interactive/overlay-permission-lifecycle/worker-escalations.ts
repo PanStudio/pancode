@@ -110,7 +110,8 @@ export interface WorkerEscalations {
 		cause: "timeout" | "terminal" | "late-answer" | "revoked" | "answered",
 	): void;
 	requeue(entry: WorkerEscalationEntry): void;
-	queuedCount(): number;
+	/** The asks waiting behind the card on screen, as their cards would show them. */
+	queuedViews(): ApprovalRequestView[];
 	notePresence(): boolean;
 	dispose(): void;
 }
@@ -194,11 +195,17 @@ export function createWorkerEscalations(
 			return window?.held === true ? window.ceilingMs : (workerWindows.get(requestId) ?? null);
 		};
 
+	const viewOf = (entry: WorkerEscalationEntry): ApprovalRequestView =>
+		workerApprovalRequestView(
+			entry,
+			workerQueue.length,
+			deps.dispatch.workerRunEndsWithTurn?.(entry.runId) === true,
+			deps.dispatch.workerRunShellConfined?.(entry.runId) === true,
+		);
+
 	const openWorker = (entry: WorkerEscalationEntry): boolean => {
 		// The entry is still at the head of the queue here, so the queue's length counts it.
-		const endsWithTurn = deps.dispatch.workerRunEndsWithTurn?.(entry.runId) === true;
-		const shellConfined = deps.dispatch.workerRunShellConfined?.(entry.runId) === true;
-		const view = workerApprovalRequestView(entry, workerQueue.length, endsWithTurn, shellConfined);
+		const view = viewOf(entry);
 		const { requestId } = entry;
 		if (
 			!deps.openPermissionOverlay(
@@ -414,7 +421,7 @@ export function createWorkerEscalations(
 		requeue: (entry) => {
 			workerQueue.unshift(entry);
 		},
-		queuedCount: () => workerQueue.length,
+		queuedViews: () => workerQueue.map(viewOf),
 		notePresence,
 		dispose: () => {
 			for (const countdown of workerCountdowns.values()) countdown.cancel();
