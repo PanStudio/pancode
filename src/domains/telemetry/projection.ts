@@ -355,7 +355,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	const applyIdentity = applyRunIdentity;
 	const applyTerminalTokens = applyRunTerminalTokens;
 
-	function settleFromRunResult(summary: RunEntry): void {
+	function settleFromRunResult(summary: RunEntry, settleProgress = true): void {
 		delete summary.resultContract;
 		delete summary.commitPlacement;
 		delete summary.validationFailure;
@@ -365,10 +365,12 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			const facts = runReaders.readRunResult?.(summary.runId);
 			// A failed or retired seal cannot supply the board's terminal answer.
 			const text = facts?.trust?.artifactIntegrity.state === "verified" ? facts.text : undefined;
-			summary.progressFold.settle(
-				typeof text === "string" && text.trim().length > 0 ? text : undefined,
-				summary.status === "completed",
-			);
+			if (settleProgress) {
+				summary.progressFold.settle(
+					typeof text === "string" && text.trim().length > 0 ? text : undefined,
+					summary.status === "completed",
+				);
+			}
 			if (
 				typeof text === "string" &&
 				text.trim().length > 0 &&
@@ -393,7 +395,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 				};
 			}
 		} catch {
-			summary.progressFold.settle(undefined, false);
+			if (settleProgress) summary.progressFold.settle(undefined, false);
 		}
 	}
 
@@ -475,7 +477,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		endRun(summary, event, undefined);
 		summary.finishedAtMs ??= Date.now();
 		summary.runRecordId ??= summary.runId;
-		settleFromRunResult(summary);
+		settleFromRunResult(summary, false);
 		markChanged();
 	}
 	function onStarted(raw: unknown): void {
