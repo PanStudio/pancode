@@ -12,7 +12,6 @@ import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { isExtensionId, loadManifestFromRoot } from "./discovery.js";
@@ -651,11 +650,9 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		let prunedState = false;
 		try {
 			const file = statePath(target.scope, cwd);
-			withStateFileLockSync(file, () => {
-				assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
-				unlinkSync(file);
-				prunedState = true;
-			});
+			assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
+			unlinkSync(file);
+			prunedState = true;
 		} catch {
 			// Best-effort cleanup; skip if a concurrent write updated state.json.
 		}
