@@ -22,6 +22,8 @@ import {
 	attendedMergeNeedsLandCard,
 	awaitEventDrain,
 	LOCAL_RUN_NODE,
+	recordFinalRunTimingAndDrops,
+	runProvenanceFields,
 	runSettlementReceiptFields,
 	sealRouteDecision,
 } from "./bundle-support.js";
@@ -36,7 +38,6 @@ import {
 	resolveRunTerminalReason,
 	runStatusForOutcome,
 } from "./outcome.js";
-import { recordRunTimingBestEffort } from "./phase-timing.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import { unobservedRunUsageFacts } from "./run-call-usage.js";
 import { flushRunFeed } from "./run-feed.js";
@@ -159,15 +160,8 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			identity,
 			// An ACP peer is spawned by this process, so the run's node is this host.
 			node: LOCAL_RUN_NODE,
-			...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
-			...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
-			...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
+			...runProvenanceFields(req, lifecycle),
 			...(steering.length > 0 ? { steering: steering.map((entry) => ({ ...entry })) } : {}),
-			...(req.gate !== undefined ? { gate: req.gate } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.plan !== undefined ? { plan: req.plan } : {}),
-			...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
-			...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
 			budget: budgetEnvelope,
 			projectContext: lifecycle.projectContext,
 			rulesApplied: lifecycle.rulesApplied,
@@ -304,18 +298,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				delegation.toolTelemetryIngestionErrors += 1;
 				reportDispatchDiagnostic(`run ${envelope.id}`, new Error("event stream did not drain before run finalization"));
 			}
-			if (eventPump.droppedEvents() > 0) {
-				reportDispatchDiagnostic(
-					`run ${envelope.id}`,
-					new Error(`${eventPump.droppedEvents()} event(s) dropped from the bounded consumer tee`),
-				);
-			}
-			const endedAt = new Date().toISOString();
-			timing.endedAt = endedAt;
-			recordRunTimingBestEffort(
-				() => runRegistryRef.update(envelope.id, { timing: { ...timing } }),
-				(error) => reportDispatchDiagnostic(`record final timing for run ${envelope.id}`, error),
-			);
+			const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
 			const evidence: RunTerminationEvidence = {
 				exitCode: result.exitCode,
 				abortedByOperator: activeRun.aborted,
@@ -530,20 +513,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 			delegation.assignmentCompleted = true;
 			return receipt;
 		} catch (error) {
-			await rt.runs.failFinalization(
-				finalizing,
-				{
-					ledger: runRegistryRef,
-					envelope,
-					runJournal,
-					terminal: delegation.resolvedTerminal,
-					timing,
-					...(delegation.connectionOutcomeRecorded ? { connectionOutcomeRecorded: true } : {}),
-					...(delegation.terminalEventEmitted ? { terminalEventEmitted: true } : {}),
-					...(delegation.assignmentCompleted ? { assignmentCompleted: true } : {}),
-				},
-				error,
-			);
+			await rt.runs.failFinalization(finalizing, delegation, error);
 			throw error;
 		} finally {
 			// A terminal seal that did not land fails the run, after its slot is released (#434).

@@ -9,7 +9,13 @@ import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination }
 import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { budgetExemptRoute, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
+import {
+	budgetExemptRoute,
+	LOCAL_RUN_NODE,
+	rootOriginFields,
+	routeMoveFields,
+	runProvenanceFields,
+} from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import { connectionToolCapability } from "./connection-resolution.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -169,14 +175,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 			identity,
 			node: placement?.node ?? LOCAL_RUN_NODE,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
-			...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
-			...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
-			...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
-			...(req.gate !== undefined ? { gate: req.gate } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.plan !== undefined ? { plan: req.plan } : {}),
-			...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
-			...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
+			...runProvenanceFields(req, lifecycle),
 			...(heartbeatAt ? { heartbeatAt: rt.heartbeat.heartbeatIso(heartbeatAt) } : {}),
 		});
 		observer?.onAdmitted({

@@ -9,7 +9,7 @@ import { runtimeConnectionSnapshot } from "../providers/index.js";
 import { classify as classifyAction } from "../safety/action-classifier.js";
 import type { RunningAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { LOCAL_RUN_NODE } from "./bundle-support.js";
+import { LOCAL_RUN_NODE, runProvenanceFields } from "./bundle-support.js";
 import { envelopeForPermit } from "./envelope.js";
 import { defaultRoutingIntent } from "./routing-intent.js";
 import {
@@ -155,15 +155,8 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			identity,
 			node: placement?.node ?? LOCAL_RUN_NODE,
 			...(placement?.reroutes !== undefined && placement.reroutes.length > 0 ? { reroutes: [...placement.reroutes] } : {}),
-			...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
-			...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
-			...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
+			...runProvenanceFields(req, lifecycle),
 			...(steering.length > 0 ? { steering: steering.map((entry) => ({ ...entry })) } : {}),
-			...(req.gate !== undefined ? { gate: req.gate } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.plan !== undefined ? { plan: req.plan } : {}),
-			...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
-			...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
 			projectContext: lifecycle.projectContext,
 			rulesApplied: lifecycle.rulesApplied,
 			operatorProfileApplied: lifecycle.operatorProfileApplied,

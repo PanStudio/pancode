@@ -147,10 +147,10 @@ export function createRunTable(rt: DispatchRuntime) {
 	async function failFinalization(
 		run: FinalizingRun,
 		state: {
-			ledger: RunRegistry;
+			runRegistryRef: RunRegistry;
 			envelope: RunEnvelope;
 			runJournal: RunTelemetryJournal | undefined;
-			terminal: ResolvedTerminalReason | undefined;
+			resolvedTerminal: ResolvedTerminalReason | undefined;
 			timing: RunPhaseMarks;
 			connectionOutcomeRecorded?: boolean;
 			terminalEventEmitted?: boolean;
@@ -158,7 +158,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		},
 		error: unknown,
 	): Promise<void> {
-		const { ledger: runRegistryRef, envelope } = state;
+		const { runRegistryRef, envelope } = state;
 		reportDispatchDiagnostic(`finalize run ${envelope.id}`, error);
 		const landed = state.runJournal?.landed()?.facts;
 		if (landed !== undefined) {
@@ -200,7 +200,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		await state.runJournal
 			?.settle(
 				settleUnfinishedRun(runRegistryRef.get(envelope.id) ?? envelope, {
-					terminal: state.terminal,
+					terminal: state.resolvedTerminal,
 					outcome: "failed",
 					detail,
 					endedAt,

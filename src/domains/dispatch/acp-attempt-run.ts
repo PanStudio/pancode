@@ -8,7 +8,13 @@ import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { DEFAULT_ACP_STALL_TIMEOUT_MS, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
+import {
+	DEFAULT_ACP_STALL_TIMEOUT_MS,
+	LOCAL_RUN_NODE,
+	rootOriginFields,
+	routeMoveFields,
+	runProvenanceFields,
+} from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
@@ -95,14 +101,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			lineage: publishedLineage(lineage, hostRun),
 			identity,
 			node: LOCAL_RUN_NODE,
-			...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
-			...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
-			...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
-			...(req.gate !== undefined ? { gate: req.gate } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.plan !== undefined ? { plan: req.plan } : {}),
-			...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
-			...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
+			...runProvenanceFields(req, lifecycle),
 		});
 		observer?.onAdmitted({
 			runId: envelope.id,
