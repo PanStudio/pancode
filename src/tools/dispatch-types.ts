@@ -20,7 +20,6 @@ import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { DispatchReadRootTask, ToolInvokeOptions } from "./registry/contract.js";
-import type { DeclaredCheck } from "./verify/catalog.js";
 import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
@@ -57,13 +56,8 @@ export interface DispatchReviewSettings {
 	resolvedTasks?: ReadonlyArray<ResolvedDispatchPlanArtifact["tasks"][number]>;
 }
 
-export interface DispatchCompeteSelect {
-	check: string;
-	metric: string;
-	direction: "min" | "max";
-	/** Operator-checkout check resolved at admission, so candidates cannot redefine their own yardstick. */
-	resolved: DeclaredCheck;
-}
+/** `resolved` is the operator-checkout check admission resolved, so candidates cannot redefine their own yardstick. */
+export type DispatchCompeteSelect = NonNullable<DispatchRequest["submissionSelect"]>;
 
 export interface DispatchCompeteSettings {
 	candidates: number;
