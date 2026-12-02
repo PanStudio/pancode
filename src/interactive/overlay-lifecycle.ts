@@ -307,26 +307,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		keybindings,
 		editor,
 		showOverlayFrame = showPancodeOverlayFrame,
-		openAuthDialog: openAuthDialogFactory,
-		openAskUserOverlay: openAskUserOverlayFactory,
-		openModelOverlay: openModelOverlayFactory,
-		openModelScopeOverlay: openModelScopeOverlayFactory,
-		openSettingsOverlay: openSettingsOverlayFactory,
-		openSessionOverlay: openSessionOverlayFactory,
-		openTreeOverlay: openTreeOverlayFactory,
-		openMessagePickerOverlay: openMessagePickerOverlayFactory,
-		openCwdFallbackOverlay: openCwdFallbackOverlayFactory,
-		openUsageOverlay: openUsageOverlayFactory,
-		openContextOverlay: openContextOverlayFactory,
-		openContextResetOverlay: openContextResetOverlayFactory,
-		openTasksOverlay: openTasksOverlayFactory,
-		openDecisionsOverlay: openDecisionsOverlayFactory,
-		openMemoryOverlay: openMemoryOverlayFactory,
-		openViewOverlay: openViewOverlayFactory,
-		openHelpOverlay: openHelpOverlayFactory,
-		openSkillsHub: openSkillsHubFactory,
-		openExtensionsOverlay: openExtensionsOverlayFactory,
-		openInteropOverlay: openInteropOverlayFactory,
 	} = deps;
 	let overlayPermission: OverlayPermissionLifecycle | null = null;
 	let overlayAskUser: OverlayAskUserLifecycle | null = null;
@@ -385,7 +365,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		setOverlayHandle: (handle) => {
 			overlayTransitions.handle = handle;
 		},
-		...(openAuthDialogFactory ? { openAuthDialog: openAuthDialogFactory } : {}),
+		...(deps.openAuthDialog ? { openAuthDialog: deps.openAuthDialog } : {}),
 	});
 
 	overlayPermission = wirePermissionOverlay({
@@ -422,7 +402,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.registerAskUserHandler ? { registerAskUserHandler: deps.app.registerAskUserHandler } : {}),
 		...(deps.lastOperatorInputAt ? { lastOperatorInputAt: deps.lastOperatorInputAt } : {}),
 		...(deps.onOperatorParked ? { onOperatorParked: deps.onOperatorParked } : {}),
-		...(openAskUserOverlayFactory ? { openAskUserOverlay: openAskUserOverlayFactory } : {}),
+		...(deps.openAskUserOverlay ? { openAskUserOverlay: deps.openAskUserOverlay } : {}),
 	});
 
 	const overlayModelSelectors = createOverlayModelSelectors({
@@ -458,9 +438,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
-		...(openModelOverlayFactory ? { openModelOverlay: openModelOverlayFactory } : {}),
-		...(openModelScopeOverlayFactory ? { openModelScopeOverlay: openModelScopeOverlayFactory } : {}),
-		...(openSettingsOverlayFactory ? { openSettingsOverlay: openSettingsOverlayFactory } : {}),
+		...(deps.openModelOverlay ? { openModelOverlay: deps.openModelOverlay } : {}),
+		...(deps.openModelScopeOverlay ? { openModelScopeOverlay: deps.openModelScopeOverlay } : {}),
+		...(deps.openSettingsOverlay ? { openSettingsOverlay: deps.openSettingsOverlay } : {}),
 		checkSetup: () => {
 			dispatchSlashCommand({ kind: "doctor", deep: false }, deps.getSlashContext());
 		},
@@ -476,10 +456,10 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.resources ? { resources: deps.app.resources } : {}),
 		closeOverlay,
 		...(deps.commandHidden ? { commandHidden: deps.commandHidden } : {}),
-		...(openHelpOverlayFactory ? { openHelpOverlay: openHelpOverlayFactory } : {}),
-		...(openSkillsHubFactory ? { openSkillsHub: openSkillsHubFactory } : {}),
-		...(openExtensionsOverlayFactory ? { openExtensionsOverlay: openExtensionsOverlayFactory } : {}),
-		...(openInteropOverlayFactory ? { openInteropOverlay: openInteropOverlayFactory } : {}),
+		...(deps.openHelpOverlay ? { openHelpOverlay: deps.openHelpOverlay } : {}),
+		...(deps.openSkillsHub ? { openSkillsHub: deps.openSkillsHub } : {}),
+		...(deps.openExtensionsOverlay ? { openExtensionsOverlay: deps.openExtensionsOverlay } : {}),
+		...(deps.openInteropOverlay ? { openInteropOverlay: deps.openInteropOverlay } : {}),
 	});
 
 	const overlaySessions = createOverlaySessionLifecycle({
@@ -505,10 +485,10 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		requestRender: () => tui.requestRender(),
 		stderr: (text) => io.stderr(text),
 		notify,
-		...(openSessionOverlayFactory ? { openSessionOverlay: openSessionOverlayFactory } : {}),
-		...(openTreeOverlayFactory ? { openTreeOverlay: openTreeOverlayFactory } : {}),
-		...(openMessagePickerOverlayFactory ? { openMessagePickerOverlay: openMessagePickerOverlayFactory } : {}),
-		...(openCwdFallbackOverlayFactory ? { openCwdFallbackOverlay: openCwdFallbackOverlayFactory } : {}),
+		...(deps.openSessionOverlay ? { openSessionOverlay: deps.openSessionOverlay } : {}),
+		...(deps.openTreeOverlay ? { openTreeOverlay: deps.openTreeOverlay } : {}),
+		...(deps.openMessagePickerOverlay ? { openMessagePickerOverlay: deps.openMessagePickerOverlay } : {}),
+		...(deps.openCwdFallbackOverlay ? { openCwdFallbackOverlay: deps.openCwdFallbackOverlay } : {}),
 	});
 
 	const scheduling = deps.app.scheduling;
@@ -568,13 +548,13 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 					},
 				}
 			: {}),
-		...(openUsageOverlayFactory ? { openUsageOverlay: openUsageOverlayFactory } : {}),
-		...(openContextOverlayFactory ? { openContextOverlay: openContextOverlayFactory } : {}),
-		...(openContextResetOverlayFactory ? { openContextResetOverlay: openContextResetOverlayFactory } : {}),
-		...(openTasksOverlayFactory ? { openTasksOverlay: openTasksOverlayFactory } : {}),
-		...(openDecisionsOverlayFactory ? { openDecisionsOverlay: openDecisionsOverlayFactory } : {}),
-		...(openMemoryOverlayFactory ? { openMemoryOverlay: openMemoryOverlayFactory } : {}),
-		...(openViewOverlayFactory ? { openViewOverlay: openViewOverlayFactory } : {}),
+		...(deps.openUsageOverlay ? { openUsageOverlay: deps.openUsageOverlay } : {}),
+		...(deps.openContextOverlay ? { openContextOverlay: deps.openContextOverlay } : {}),
+		...(deps.openContextResetOverlay ? { openContextResetOverlay: deps.openContextResetOverlay } : {}),
+		...(deps.openTasksOverlay ? { openTasksOverlay: deps.openTasksOverlay } : {}),
+		...(deps.openDecisionsOverlay ? { openDecisionsOverlay: deps.openDecisionsOverlay } : {}),
+		...(deps.openMemoryOverlay ? { openMemoryOverlay: deps.openMemoryOverlay } : {}),
+		...(deps.openViewOverlay ? { openViewOverlay: deps.openViewOverlay } : {}),
 		askSideQuestion: (question, options) => deps.app.chat.askSideQuestion(question, options),
 		draftCandidates: (request, count, options) => deps.app.chat.draftCandidates(request, count, options),
 		composer: editor,
