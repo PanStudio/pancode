@@ -955,11 +955,6 @@ export function documentReaderSandboxProblem(availability: SandboxAvailability =
 	return sandboxNetworkIsolation(availability);
 }
 
-/**
- * Pure: the backend-neutral spec for one script command. Credentials and
- * runtime sockets are masked with the worker sandbox's own list, and the
- * agent socket variable goes with them.
- */
 function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (policy.readOnly === true) return undefined;
 	const raw = env.TMPDIR?.trim();
@@ -971,6 +966,11 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
 	return physical;
 }
 
+/**
+ * Pure: the backend-neutral spec for one script command. Credentials and
+ * runtime sockets are masked with the worker sandbox's own list, and the
+ * agent socket variable goes with them.
+ */
 export function mainSandboxInvocationSpec(
 	policy: MainSandboxPolicy,
 	command: SandboxCommand,
@@ -1190,12 +1190,9 @@ function planMainSandboxLaunch(
 	const revealed = revealedFiles(policy.env.revealFiles);
 	const tmpBind = availability.backend === "bwrap" ? mainSandboxTmpBind(physicalPolicy) : undefined;
 	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
-	const tempRoots = [
-		...(tmpBind === undefined ? ["/tmp"] : []),
-		"/var/tmp",
-		tmpdir(),
-		...policy.secretRoots.scratchRoots,
-	].filter((root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp");
+	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots].filter(
+		(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+	);
 	const baseMasks = [
 		...workerSandboxMasks(),
 		...mainSandboxAgentMasks(process.env, tmpBind ?? "/tmp", tempEntries),

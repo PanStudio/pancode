@@ -188,9 +188,23 @@ export function buildBwrapInvocation(
 			if (vanishable) vanishableSpans.push(`${start}:3`);
 		}
 	};
+	const tmpBoundRoots =
+		tmpSource === undefined
+			? []
+			: uniquePaths([
+					spec.cwd,
+					...(spec.readableRoots ?? []),
+					...spec.writableRoots,
+					...(spec.readOnlyPaths ?? []),
+				]).filter((entry) => isStrictDescendant(entry, SANDBOX_TMP));
 	for (const mask of spec.maskedPaths.filter(maskKept)) {
 		const target = bindPath(mask.path);
-		if (tmpSource !== undefined && isStrictDescendant(target, SANDBOX_TMP)) continue;
+		if (
+			tmpSource !== undefined &&
+			isStrictDescendant(target, SANDBOX_TMP) &&
+			!tmpBoundRoots.some((root) => isSameOrDescendant(target, root))
+		)
+			continue;
 		pushMask(mask, target);
 		const aliased = aliasUnderTmp(target);
 		if (aliased !== null) pushMask(mask, aliased);
