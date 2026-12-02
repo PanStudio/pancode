@@ -20,6 +20,7 @@ import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { DispatchReadRootTask, ToolInvokeOptions } from "./registry/contract.js";
+import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
 
@@ -163,6 +164,7 @@ export interface DispatchToolDeps {
 		) => CandidateWorktree | Promise<CandidateWorktree>;
 		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
 		mergeWinner?: typeof mergeWinnerBranch;
+		measureCandidate?: typeof measureDeclaredCheck;
 	};
 	getAgentCatalog?: () => string;
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;

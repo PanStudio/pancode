@@ -87,7 +87,12 @@ const Settle = Type.Union([
 	Type.Object({ kind: Type.Literal("all") }, Strict),
 	Type.Object({ kind: Type.Literal("gate"), cycles: Count(1) }, Strict),
 	Type.Object(
-		{ kind: Type.Literal("winner"), confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]) },
+		{
+			kind: Type.Literal("winner"),
+			confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]),
+			/** Absent means the judge selects, which is today's default contest policy. */
+			select: Type.Optional(Type.Literal("score")),
+		},
 		Strict,
 	),
 	Type.Object(
@@ -195,6 +200,21 @@ const HOST_BODIES = {
 		cycle: Count(1),
 		decision: Text(200),
 		packet: Digest,
+		scores: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						member: SeatId,
+						check: Text(256),
+						metric: Text(200),
+						value: Type.Number(),
+						receipt: Digest,
+					},
+					Strict,
+				),
+				{ maxItems: 64 },
+			),
+		),
 	}),
 	/** Cites its verdict in `refs`. */
 	decision: Body("decision", { act: Type.Enum(["confirm", "apply"] as const) }),
