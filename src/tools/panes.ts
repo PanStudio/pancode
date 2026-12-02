@@ -174,7 +174,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=focus requires an admitted pane target" };
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
-				if (bound.target.action !== "focus" || !deps.panes.executeKeyboardTarget) {
+				if (bound.target.action !== "focus") {
 					return { kind: "error", message: "panes: action=focus target binding mismatch" };
 				}
 				const result = await deps.panes.executeKeyboardTarget(bound.target);
@@ -238,7 +238,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
 				const zoomMode = args.zoom === "on" || args.zoom === "off" ? args.zoom : null;
 				if (zoomMode === null) return { kind: "error", message: "panes: action=zoom requires zoom ('on' or 'off')" };
-				if (bound.target.action !== "zoom" || !deps.panes.executeKeyboardTarget) {
+				if (bound.target.action !== "zoom") {
 					return { kind: "error", message: "panes: action=zoom target binding mismatch" };
 				}
 				const result = await deps.panes.executeKeyboardTarget(bound.target, zoomMode);

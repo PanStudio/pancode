@@ -428,12 +428,12 @@ export interface PanesOperations {
 	 * Authoritatively resolve the live, owned target for a focus or zoom call
 	 * using a fresh host snapshot before showing an approval card.
 	 */
-	resolveKeyboardTarget?(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
+	resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
 	/**
 	 * Execute a previously admitted keyboard target binding, re-verifying against
 	 * a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
 	 */
-	executeKeyboardTarget?(
+	executeKeyboardTarget(
 		target: BoundKeyboardTarget,
 		mode?: "on" | "off" | "toggle",
 	): Promise<PanesFocusResult | PanesZoomResult>;

@@ -74,13 +74,6 @@ export function createPanesAdmissionHooks(
 				});
 				return boundArgs;
 			}
-			if (!panes.resolveKeyboardTarget) {
-				boundKeyboardAdmissions.set(boundArgs, {
-					kind: "refused",
-					message: "panes: pane target resolution is unavailable in this session",
-				});
-				return boundArgs;
-			}
 			const resolved = await panes.resolveKeyboardTarget(action, rawTarget);
 			if (resolved.status === "resolved") {
 				boundKeyboardAdmissions.set(boundArgs, { kind: "resolved", target: resolved });
