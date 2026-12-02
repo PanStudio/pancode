@@ -943,8 +943,8 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					logs.stderr.finish(logMasks.stderr.end(outputEnding)),
 				]);
 			}
-			if (logWriteError !== null && result.sinkError === undefined) {
-				result = { ...result, aborted: signal?.aborted === true, sinkError: logWriteError };
+			if (logWriteError !== null) {
+				result = { ...result, aborted: signal?.aborted === true, sinkError: result.sinkError ?? logWriteError };
 			}
 
 			// The tails and the logs are masked alike, so no copy of a credential the script printed stays readable.
