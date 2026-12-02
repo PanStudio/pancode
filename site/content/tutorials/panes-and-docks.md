@@ -47,7 +47,6 @@ Alt+W opens a dashboard with one card per worker in this session: the agent and 
 Move with the arrow keys and press Enter to fill the dock with one worker's live stream; Escape returns to the cards. `q` hides the dock. The dashboard only reads recorded run files, so it cannot change a run, and it does not open by itself when a worker starts.
 
 ::: limits
-- As a guest in your own Herdr, docks need a recent protocol; an older Herdr can open panes but cannot hide them.
 - `/panes peer <agent> [brief]` opens another coding agent in a pane for you to work in. It is a handoff with no run record.
 :::
 

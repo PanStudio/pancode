@@ -212,7 +212,7 @@ regeneration succeeds or the operator resets the profile.
 | `/files hide` | Hide the pane. Yazi keeps running and keeps its directory. Reports `the files pane is not open` when nothing is running. |
 | `/files close` | Close the pane and end Yazi, hidden or not. |
 | `/files pick` | Borrow the pane for one selection, then close it. Outside herdr, `/files` always behaves this way. |
-| `/panes` | Mode, availability, host version and protocol, socket, effective settings (`enabled`, `notifications`, `layout`, `journal`), the files settings, the files pane's state, docks, every PanCode-owned pane, and the presets. The `docks:` line lists each running dock with its pane id and target share, and marks a parked dock `hidden`. |
+| `/panes` | Shows whether panes are available, the files pane's state, each running dock's visibility and target share, open panes by name, and the commands to open a preset. When panes are available it also shows whether the journal is on. |
 | `/panes open files\|logs\|shell` | Open a preset pane; a second open focuses the pane that is already there instead of splitting again. |
 | `/panes open files --once` | The same one-shot pick as `/files pick`. |
 | `/panes open <command…>` | Open an arbitrary command in a pane labelled with its first word. Operator-only; the model's `panes` tool cannot do this. |
@@ -412,10 +412,7 @@ open regenerates it. `programs reset-profile yazi` forces it.
 
 **A dock closed when I wanted it hidden**: two taps of the same key landed within 400 ms, which closes the dock and ends its process. Tap once and wait.
 
-**`the files pane did not hide: …` or `the files pane stayed hidden: …`**: Herdr declined the `pane.move`. The reason follows the colon. Hiding needs protocol 17 or later; `/panes` and `doctor` show the host's protocol.
-
-**A pane survived `/quit`**: it was a shell or logs pane. See "What closes
-what" above.
+**`the files pane did not hide: …` or `the files pane stayed hidden: …`**: the pane host declined the move. The reason follows the colon.
 
 ## Where things live
 
