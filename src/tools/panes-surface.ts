@@ -4,10 +4,112 @@ import { Type } from "typebox";
 import { PANE_PEER_IDS } from "../core/pane-peers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
-import { PANE_INTERRUPT_KEYS, PANE_LAYOUTS, PANE_PLACEMENTS, PANES_VIEWS } from "../domains/panes/operations.js";
+import {
+	type BoundKeyboardTarget,
+	PANE_INTERRUPT_KEYS,
+	PANES_VIEWS,
+	type PanesOperations,
+	type ResolvedKeyboardTarget,
+} from "../domains/panes/operations.js";
+import { PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
-import type { ToolConfirmation } from "./tool-spec.js";
+import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
+
+/**
+ * Private admission binding for model-initiated `focus` and `zoom`, keyed by the
+ * exact args object produced by `resolveAdmissionFacts`. Keeping it in a module
+ * WeakMap makes it impossible for callers to pass or spoof target facts in args,
+ * guarantees an invalid/missing/foreign/parked/inapplicable target refuses
+ * terminally even if a pane appears during an async yield, and pins execution to
+ * the exact target identity the operator approved.
+ */
+export type BoundKeyboardAdmission =
+	| { kind: "resolved"; target: BoundKeyboardTarget }
+	| { kind: "refused"; message: string };
+
+const boundKeyboardAdmissions = new WeakMap<Record<string, unknown>, BoundKeyboardAdmission>();
+
+/** Read and remove the one-shot admission binding for a `focus` or `zoom` call. */
+export function consumeBoundKeyboardAdmission(args: Record<string, unknown>): BoundKeyboardAdmission | undefined {
+	const bound = boundKeyboardAdmissions.get(args);
+	if (bound !== undefined) boundKeyboardAdmissions.delete(args);
+	return bound;
+}
+
+function formatKeyboardTargetRefusal(
+	action: "focus" | "zoom",
+	result: Exclude<ResolvedKeyboardTarget, { status: "resolved" }>,
+): string {
+	if (result.status === "not-found") {
+		return action === "focus"
+			? `panes: no pane or tab matches '${result.target}'`
+			: `panes: no pane matches '${result.target}'`;
+	}
+	return `panes: ${result.reason}`;
+}
+
+/**
+ * Build the registry admission hooks (`resolveAdmissionFacts`, `confirmationFor`,
+ * `disposeAdmissionArguments`) shared between `bootstrap.ts`'s `lazyTool` surface
+ * and `createPanesTool`.
+ */
+export function createPanesAdmissionHooks(
+	panes: PanesOperations,
+): Pick<ToolSpec, "resolveAdmissionFacts" | "confirmationFor" | "disposeAdmissionArguments"> {
+	return {
+		async resolveAdmissionFacts(rawArgs): Promise<Record<string, unknown>> {
+			const action = typeof rawArgs.action === "string" ? rawArgs.action : "";
+			if (action !== "focus" && action !== "zoom") return rawArgs;
+			const boundArgs: Record<string, unknown> = { ...rawArgs };
+			const rawTarget = typeof rawArgs.target === "string" ? rawArgs.target.trim() : "";
+			if (rawTarget.length === 0) {
+				boundKeyboardAdmissions.set(boundArgs, { kind: "refused", message: `panes: action=${action} requires target` });
+				return boundArgs;
+			}
+			if (action === "zoom" && rawArgs.zoom !== "on" && rawArgs.zoom !== "off") {
+				boundKeyboardAdmissions.set(boundArgs, {
+					kind: "refused",
+					message: "panes: action=zoom requires zoom ('on' or 'off')",
+				});
+				return boundArgs;
+			}
+			if (!panes.resolveKeyboardTarget) {
+				boundKeyboardAdmissions.set(boundArgs, {
+					kind: "refused",
+					message: "panes: pane target resolution is unavailable in this session",
+				});
+				return boundArgs;
+			}
+			const resolved = await panes.resolveKeyboardTarget(action, rawTarget);
+			if (resolved.status === "resolved") {
+				boundKeyboardAdmissions.set(boundArgs, { kind: "resolved", target: resolved });
+			} else {
+				boundKeyboardAdmissions.set(boundArgs, {
+					kind: "refused",
+					message: formatKeyboardTargetRefusal(action, resolved),
+				});
+			}
+			return boundArgs;
+		},
+
+		confirmationFor(args): ToolConfirmation | undefined {
+			const action = typeof args.action === "string" ? args.action : "";
+			if (action !== "focus" && action !== "zoom") return undefined;
+			const bound = boundKeyboardAdmissions.get(args);
+			if (bound?.kind !== "resolved" || bound.target.action !== action) return undefined;
+			return {
+				ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
+				detail: `Panos wants to move your keyboard to ${bound.target.name}`,
+				hints: [],
+			};
+		},
+
+		disposeAdmissionArguments(args): void {
+			boundKeyboardAdmissions.delete(args);
+		},
+	};
+}
 
 /**
  * The model's door to terminals and layout in PanCode's pane host.
@@ -111,17 +213,4 @@ export const panesToolSurface = {
 	}),
 	baseActionClass: "read",
 	executionMode: "sequential",
-	confirmationFor(args): ToolConfirmation | undefined {
-		const action = typeof args.action === "string" ? args.action : "";
-		if (action !== "focus" && action !== "zoom") return undefined;
-		const rawTarget = typeof args.target === "string" ? args.target.trim() : "";
-		if (rawTarget.length === 0) return undefined;
-		if (action === "zoom" && args.zoom !== "on" && args.zoom !== "off") return undefined;
-		const label = rawTarget.toLowerCase() === "self" ? "PanCode" : rawTarget;
-		return {
-			ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
-			detail: `Panos wants to move your keyboard to ${label}`,
-			hints: [],
-		};
-	},
 } satisfies ToolSurface;

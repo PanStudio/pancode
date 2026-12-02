@@ -413,18 +413,13 @@ function Install-Pancode {
 		# PanCode hosts its terminal panes in a private copy of herdr, pinned by sha256 and fetched from
 		# herdr's releases or PANCODE_PROGRAMS_MIRROR. It is part of the install, but never fails it:
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
-		$panes = Invoke-Soft { try { (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
+		$panes = Invoke-Soft { try { (& $node $entry panes install --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
 		if ($panes -and $panes.ok) {
-			Ok "terminal panes ready"
+			if ($panes.message) { Ok $panes.message } else { Ok "terminal panes ready" }
+		} elseif ($panes -and $panes.message) {
+			Warn "$($panes.message). PanCode runs in the plain terminal until it is installed"
 		} else {
-			$why = switch ($panes.failureKind) {
-				"offline" { "download failed (offline, unreachable, or timed out)" }
-				"checksum" { "download verification failed (checksum mismatch)" }
-				"disk" { "disk is full or the install directory is not writable" }
-				"unsupported" { "no pane host build is available for this platform" }
-				default { "pane host setup failed" }
-			}
-			Warn "terminal panes are not set up yet ($why). PanCode runs in the plain terminal until you run: pancode panes install (or pancode programs install herdr for details)"
+			Warn "terminal panes are not set up yet. PanCode runs in the plain terminal until you run: pancode panes install"
 		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable

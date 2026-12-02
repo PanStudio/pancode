@@ -400,19 +400,18 @@ function platformDefaults(): PancodeDirs {
 
 function ensureDir(dir: string, marker?: PancodeDirRole): string {
 	const existed = existsSync(dir);
-	const created = marker !== undefined && !existed;
 	if (!existed) {
 		try {
 			makeDirectorySync(dir, 0o700);
 		} catch (err) {
-			const e = err as NodeJS.ErrnoException;
-			if (e.code !== "EEXIST") throw err;
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
 		}
 	}
-	const s = statSync(dir);
-	if (!s.isDirectory()) throw new Error(`Expected directory at ${dir}`);
+	if (!statSync(dir).isDirectory()) {
+		throw Object.assign(new Error(`Expected directory at ${dir}`), { code: "ENOTDIR" });
+	}
 	// Only a root PanCode created is marked: marking an existing directory would vouch for someone else's files.
-	if (created) {
+	if (marker !== undefined && !existed) {
 		try {
 			writeFileSync(join(dir, PANCODE_ROOT_MARKER), `${marker}\n`, { flag: "wx" });
 		} catch {
@@ -426,21 +425,20 @@ function pancodeHomeOrNull(): string | null {
 	return envOrNull("PANCODE_HOME");
 }
 
-function resolveRole(specificVar: string, role: keyof PancodeDirs, defaults: PancodeDirs): string {
-	const specific = envOrNull(specificVar);
+function resolveRole(role: keyof PancodeDirs, defaults: PancodeDirs): string {
+	const specific = envOrNull(ROLE_ENV[role]);
 	if (specific) return specific;
 	const home = pancodeHomeOrNull();
-	if (home) return join(home, role);
-	return defaults[role];
+	return home ? join(home, role) : defaults[role];
 }
 
 export function resolvePancodeDirs(): PancodeDirs {
 	const defaults = platformDefaults();
 	return {
-		config: resolveRole("PANCODE_CONFIG_DIR", "config", defaults),
-		data: resolveRole("PANCODE_DATA_DIR", "data", defaults),
-		state: resolveRole("PANCODE_STATE_DIR", "state", defaults),
-		cache: resolveRole("PANCODE_CACHE_DIR", "cache", defaults),
+		config: resolveRole("config", defaults),
+		data: resolveRole("data", defaults),
+		state: resolveRole("state", defaults),
+		cache: resolveRole("cache", defaults),
 	};
 }
 

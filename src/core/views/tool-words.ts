@@ -193,11 +193,7 @@ export const TOOL_SUBJECTS = {
 		joinDefined(
 			"panes",
 			argText(args, "action"),
-			argText(args, "target") ??
-				argText(args, "name") ??
-				argText(args, "view") ??
-				argText(args, "layout") ??
-				argText(args, "preset"),
+			argText(args, "target") ?? argText(args, "name") ?? argText(args, "view") ?? argText(args, "layout"),
 		),
 	dispatch: dispatchSubject,
 	monitor: (args) => {

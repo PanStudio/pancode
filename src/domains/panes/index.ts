@@ -12,7 +12,7 @@ export type {
 	MuxPaneRef,
 	MuxTabLayout,
 } from "./types.js";
-export { PANE_LAYOUTS } from "./types.js";
+export { findOwnedTabByName, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
 export {
 	describeYaziProfile,
 	ensureYaziProfile,

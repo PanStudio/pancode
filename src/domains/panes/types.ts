@@ -251,7 +251,8 @@ export type MuxPanePurpose = "watch" | "board" | "utility" | "extension";
 export type MuxPaneKind = "view" | "command" | "peer" | "utility";
 
 /** Where a newly opened pane is placed. */
-export type MuxPanePlacement = "beside" | "below" | "tab" | "background";
+export const PANE_PLACEMENTS = ["beside", "below", "background", "tab"] as const;
+export type MuxPanePlacement = (typeof PANE_PLACEMENTS)[number];
 
 /** Whole-tab arrangements applied by `panes arrange`. */
 export const PANE_LAYOUTS = ["columns", "rows", "grid", "main-left", "main-top"] as const;
@@ -262,6 +263,19 @@ export interface MuxOwnedTab {
 	tabId: string;
 	workspaceId: string;
 	name: string;
+}
+
+/** Find an owned tab by name (exact case first, then case-insensitive). */
+export function findOwnedTabByName(tabs: Iterable<MuxOwnedTab>, name: string): MuxOwnedTab | null {
+	const trimmed = name.trim();
+	if (trimmed.length === 0) return null;
+	const lower = trimmed.toLowerCase();
+	let insensitive: MuxOwnedTab | null = null;
+	for (const tab of tabs) {
+		if (tab.name === trimmed) return tab;
+		if (insensitive === null && tab.name.toLowerCase() === lower) insensitive = tab;
+	}
+	return insensitive;
 }
 
 /** One pane PanCode created and therefore may act on. */

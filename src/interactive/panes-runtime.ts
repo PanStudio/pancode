@@ -23,9 +23,14 @@ import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
 import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
+	type MuxContract,
+	type MuxOpenUtilityPaneRequest,
+	type MuxPaneRecord,
+	type MuxPaneRef,
 	PANE_PLACEMENTS,
+} from "../domains/panes/index.js";
+import {
 	PANES_PRESETS,
 	PANES_VIEWS,
 	type PanesBoardController,
@@ -541,6 +546,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 					const pendingId = beginPendingOpen(effectiveName);
 					let effectiveShare = appliedShare;
 					let shareCapped = false;
+					let shareCapReason: "anchor-floor" | "dock-column" | undefined;
 					try {
 						const ref = await openUtility({
 							argv,
@@ -555,6 +561,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							onShareApplied: (applied) => {
 								effectiveShare = applied.share;
 								shareCapped = applied.capped;
+								shareCapReason = applied.capReason;
 							},
 						});
 						if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${effectiveName}` };
@@ -567,6 +574,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 							...(request.where !== undefined ? { where: request.where } : {}),
 							...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
 							...(shareCapped ? { shareCapped: true } : {}),
+							...(shareCapReason !== undefined ? { shareCapReason } : {}),
 							paneId: ref.paneId,
 						};
 					} finally {
@@ -582,6 +590,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				const pendingId = beginPendingOpen(label);
 				let effectiveShare = appliedShare;
 				let shareCapped = false;
+				let shareCapReason: "anchor-floor" | "dock-column" | undefined;
 				try {
 					const ref = await openUtility({
 						argv,
@@ -594,6 +603,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						onShareApplied: (applied) => {
 							effectiveShare = applied.share;
 							shareCapped = applied.capped;
+							shareCapReason = applied.capReason;
 						},
 					});
 					if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
@@ -604,6 +614,7 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 						name: label,
 						...(effectiveShare !== undefined ? { share: effectiveShare } : {}),
 						...(shareCapped ? { shareCapped: true } : {}),
+						...(shareCapReason !== undefined ? { shareCapReason } : {}),
 						paneId: ref.paneId,
 					};
 				} finally {
