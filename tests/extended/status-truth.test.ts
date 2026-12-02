@@ -765,7 +765,7 @@ test("a worker card's stop does not promise to end a main turn that is not runni
 		reason: "bash needs approval",
 	};
 	const stopRow = (running: boolean): string => {
-		const body = createPermissionOverlayBody(view, undefined, undefined, undefined, undefined, undefined, () => running);
+		const body = createPermissionOverlayBody(view, undefined, undefined, undefined, undefined, () => running);
 		body.toggleTerms();
 		return body
 			.render(200)
@@ -1383,7 +1383,6 @@ test("a worker card with a parent-owned window offers the hold, then says it is 
 			undefined,
 			undefined,
 			() => (window === null ? 119_000 : null),
-			undefined,
 			undefined,
 			() => window,
 		);

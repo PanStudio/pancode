@@ -172,7 +172,6 @@ test("a fresh card shows allow dimmed while Enter cannot answer it yet, in the s
 		undefined,
 		undefined,
 		undefined,
-		undefined,
 		() => settling,
 	);
 	const allow = `${compactKeyLabel("Enter")} Allow`;
