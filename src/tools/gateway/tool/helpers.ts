@@ -107,11 +107,13 @@ export function withModelLine(result: ToolResult, line: string): ToolResult {
 	return { ...result, modelContext: `${note}${text}`, ...(details === undefined ? {} : { details }) };
 }
 
-/** The hint goes ahead of the echoed arguments, so it stays in the paragraph a loop-guard quote keeps. */
-export function withMisplacedFieldHint(message: string, hint: string | null): string {
-	if (hint === null) return message;
+/** Hints go ahead of the echoed arguments, so they stay in the paragraph a loop-guard quote keeps. */
+export function withValidationHints(message: string, hints: ReadonlyArray<string | null>): string {
+	const present = hints.filter((hint): hint is string => hint !== null);
+	if (present.length === 0) return message;
+	const block = present.join("\n");
 	const echo = message.indexOf("\n\nReceived arguments:");
-	return echo < 0 ? `${message}\n${hint}` : `${message.slice(0, echo)}\n${hint}${message.slice(echo)}`;
+	return echo < 0 ? `${message}\n${block}` : `${message.slice(0, echo)}\n${block}${message.slice(echo)}`;
 }
 
 /** The correction for a call whose op or capability went inside `args` or a `parameters` envelope. */

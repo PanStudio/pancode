@@ -92,7 +92,10 @@ export const MODEL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					const status = ctx.providers.list().find((candidate) => candidate.connection.id === result.ref?.connection);
 					const caps = status ? resolveModelCapabilities(status, result.ref.model, ctx.providers.knowledgeBase) : null;
 					const imageInput = caps === null ? "unknown" : acceptsImageInput({ vision: caps.vision }) ? "yes" : "no";
-					const tierLabel = copilotContextTierLabel(status?.connection);
+					const tierLabel = copilotContextTierLabel(status?.connection, {
+						modelId: result.ref.model,
+						modelContextWindows: status?.probeModelContextWindows,
+					});
 					const tier = tierLabel ? ` · ${tierLabel}` : "";
 					ctx.notice(
 						"success",

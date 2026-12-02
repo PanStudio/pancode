@@ -136,6 +136,7 @@ export interface FooterDashboardDeps {
 	contextProgress?: Component;
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
+	isApprovalDocked?: () => boolean;
 	dismissKeyLabel?: string;
 	now?: () => number;
 	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
@@ -158,6 +159,7 @@ export interface FooterDashboardRenderState {
 	/** The effective `fleet.permissions.mode` is `deny` (a project that keeps workers off), so no tip teaches dispatch, loops or task boards. */
 	fleetDenied?: boolean;
 	keyContext?: ComposerKeyContext;
+	approvalDocked?: boolean;
 	keyHintFacts?: KeyHintFacts;
 	background?: ReadonlyArray<BackgroundCall>;
 	welcomeVisible?: boolean;
@@ -450,7 +452,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const fleetBandVisible = deps.fleetBand?.isVisible() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
-		const baseState = projectFooterRenderState(snapshot, {
+		const projected = projectFooterRenderState(snapshot, {
 			width,
 			now,
 			welcomeVisible,
@@ -467,6 +469,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			...(keyContext ? { keyContext } : {}),
 			...(deps.getKeyHintFacts ? { keyHintFacts: deps.getKeyHintFacts() } : {}),
 		});
+		const baseState = deps.isApprovalDocked?.() === true ? { ...projected, approvalDocked: true } : projected;
 		const moment = !deckOpen ? selectContextualMoment(baseState, width, profile.lessons, activeMoment?.id ?? null) : null;
 		if (moment !== null && !recordedMoments.has(moment.id)) {
 			recordedMoments.add(moment.id);

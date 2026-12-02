@@ -528,6 +528,34 @@ export function recommendedOptionEscapes(question: Pick<AskUserQuestion, "option
  * option that steps outside the workspace or sandbox. Answers the operator committed
  * before the window closed are kept as theirs.
  */
+/**
+ * Notice shown to the operator when an unattended `ask_user` round times out,
+ * derived from `resolveUnattendedAnswers` so the notice never contradicts what was recorded.
+ */
+export function unattendedTimeoutNotice(
+	questions: ReadonlyArray<AskUserQuestion>,
+	result: Pick<AskUserResult, "answers" | "timedOut">,
+	exposure: AutonomyExposure = "local",
+): string {
+	const seconds = result.timedOut?.afterSeconds ?? 0;
+	if (questions.some((question) => question.operator_only === true)) {
+		return `No answer within ${seconds}s. This was your own choice to make, so PanCode chose nothing, recorded nothing, and ended the turn; the choice stays open.`;
+	}
+	const resolved = resolveUnattendedAnswers(questions, result.answers, exposure);
+	const autoPicks = resolved.filter((answer) => answer.auto === true);
+	if (autoPicks.length === 0) {
+		const open = Math.max(0, questions.length - result.answers.length);
+		return `No answer within ${seconds}s, so ${open === 1 ? "the open question" : `${open} open questions`} timed out with nothing chosen; nothing was recorded, and Panos was told no choice was made.`;
+	}
+	const picks = autoPicks
+		.map((pick) => {
+			const header = questions.find((q) => q.question === pick.question)?.header;
+			return header ? `${header}: ${pick.answer}` : pick.answer;
+		})
+		.join("; ");
+	return `No answer within ${seconds}s; PanCode recorded: ${picks}. Tell Panos if this is wrong.`;
+}
+
 function resolveUnattendedAnswers(
 	questions: ReadonlyArray<AskUserQuestion>,
 	answered: ReadonlyArray<AskUserAnswer>,
@@ -1151,28 +1179,27 @@ async function defaultAskUserHandler(): Promise<AskUserResult> {
  * A bare string in questions[] is an unambiguous one-question intent that the
  * schema refuses as "expected object", costing the model a round. Pi runs this
  * before schema validation, so the string becomes `{ question }` there and the
- * attached schema stays as it is.
+ * attached schema stays as it is. Invalid question shapes fail here through
+ * {@link normalizeAskUserQuestions} with one concise line instead of a
+ * multi-line schema dump, with no silent key renaming.
  */
 function prepareAskUserArguments(args: Record<string, unknown>): Record<string, unknown> {
 	const { questions } = args;
-	if (!Array.isArray(questions)) return args;
+	if (questions === undefined) return args;
 	let changed = false;
-	const next = questions.map((entry) => {
-		if (typeof entry === "string") {
-			changed = true;
-			return { question: entry };
-		}
-		if (isRecord(entry) && trimOptionalString(entry.question) === undefined) {
-			const label = trimOptionalString(entry.label);
-			if (label !== undefined) {
-				changed = true;
-				const { label: _dropped, ...rest } = entry;
-				return { ...rest, question: label };
-			}
-		}
-		return entry;
-	});
-	return changed ? { ...args, questions: next } : args;
+	const coerced = Array.isArray(questions)
+		? questions.map((entry) => {
+				if (typeof entry === "string") {
+					changed = true;
+					return { question: entry };
+				}
+				return entry;
+			})
+		: questions;
+	const prepared = changed ? { ...args, questions: coerced } : args;
+	const normalized = normalizeAskUserQuestions(prepared);
+	if (normalized.error !== undefined) throw new Error(`ask_user: ${normalized.error}`);
+	return prepared;
 }
 
 /**

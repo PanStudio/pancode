@@ -159,6 +159,11 @@ export interface RegistryDeps {
 	 * run may still run them. Read only when `principal` is worker.
 	 */
 	readOnlyShellConfined?: () => boolean;
+	/**
+	 * True when a worker's shell commands run under an OS sandbox that confines writes
+	 * (`workerSandboxConfinesWrites`). Read only when `principal` is worker.
+	 */
+	workerShellConfined?: () => boolean;
 	/** Who can make a turn's host scope read-only here, named by its denial; absent means `pancode run --read-only`. */
 	hostReadOnlySource?: HostReadOnlySource;
 	/**
@@ -670,6 +675,11 @@ export interface PermissionRequiredMeta {
 	 * dispatch, never to the operator (CLI-P35).
 	 */
 	dispatchTask?: DispatchReadRootTask;
+	/**
+	 * Set on an operator-started dispatch (`/council`, `/poll`): the operator's own request text,
+	 * so the approval card quotes it instead of an earlier unrelated session prompt (#85).
+	 */
+	operatorTask?: string;
 	/**
 	 * The scope a session option offers for a parked sandbox escape (M-7), as the harness read it from the call.
 	 * A surface shows its label beside the one-call approval; picking it grants the scope before the call re-admits.

@@ -79,15 +79,20 @@ export function serverOptions(args: string[]) {
 			"--persistent requires a configuration file and cannot be combined with --port, --token-stdin, --idle-exit, --fixture or --open.",
 		);
 	let idleMs: number | undefined;
+	let idleLabel: string | undefined;
 	if (values["idle-exit"] !== undefined) {
-		const parsed = parseDuration(values["idle-exit"], { bareUnit: "ms" });
+		const raw = values["idle-exit"];
+		const parsed = parseDuration(raw, { bareUnit: "ms" });
 		if (!parsed.ok) throw new Error(`--idle-exit: ${parsed.message}`);
 		if (parsed.ms > MAX_TIMER_DELAY_MS) throw new Error(`--idle-exit must be at most ${MAX_TIMER_DELAY_MS}ms.`);
 		idleMs = parsed.ms;
+		// Keep the operator's unit when given (e.g. `10m`); add `ms` for bare numbers so logs never print a unitless value.
+		idleLabel = /[a-z]$/u.test(raw) ? raw : `${parsed.ms}ms`;
 	}
 	return {
 		port: integer("port", values.port ?? "0", 0, 65535),
 		idleMs,
+		idleLabel,
 		fixture: values.fixture,
 		/** `auto` opens a browser only for a person at a desktop terminal; see `autoOpenBrowser`. */
 		open: values["no-open"] || values.persistent !== undefined ? "never" : values.open ? "always" : ("auto" as OpenMode),

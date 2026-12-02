@@ -6,7 +6,7 @@ import type { ThinkingLevel } from "../../../core/views/thinking-levels.js";
 import type { Api, Model } from "../../../engine/types.js";
 import type { ProfileId } from "../../system-one/profiles.js";
 import type { CapabilityFlags } from "./capability-flags.js";
-import type { ConnectionDescriptor, CopilotContextTier } from "./connection-descriptor.js";
+import type { ConnectionDescriptor, CopilotModelContextWindows } from "./connection-descriptor.js";
 import type { ContextWindowSlots } from "./context-window-slots.js";
 import type {
 	CompleteOptions,
@@ -119,7 +119,7 @@ export interface ProbeResult {
 	/** Probe-only capabilities keyed by wire model id when a runtime can list model metadata. */
 	modelCapabilities?: Record<string, Partial<CapabilityFlags>>;
 	/** Each listed model's window on every context tier, for a runtime whose window depends on the connection's tier. */
-	modelContextWindows?: Record<string, Partial<Record<CopilotContextTier, number>>>;
+	modelContextWindows?: CopilotModelContextWindows;
 	/**
 	 * The connection's own price and limits per listed model (OpenRouter `/models/user` for the probing key).
 	 * Recorded in the model snapshot, they rank above the public catalog row for pricing and model synthesis.

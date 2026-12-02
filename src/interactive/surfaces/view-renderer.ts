@@ -337,13 +337,13 @@ function draw(view: View, width: number, theme: PancodeTheme): RenderedView {
 			break;
 		case "steps": {
 			const states = {
-				done: { mark: GLYPH.ok, tone: "positive" },
-				active: { mark: GLYPH.cursor, tone: "accent" },
-				todo: { mark: GLYPH.queued, tone: "muted" },
-				blocked: { mark: GLYPH.phaseBlocked, tone: "warning" },
+				done: { mark: GLYPH.ok, role: TONE_ROLES.positive },
+				active: { mark: GLYPH.cursor, role: TONE_ROLES.accent },
+				todo: { mark: GLYPH.queued, role: TONE_ROLES.muted },
+				blocked: { mark: GLYPH.phaseBlocked, role: "attention" },
 			} as const;
 			const track = view.items
-				.map((item) => paint(`${states[item.state].mark} ${inline(item.label)}`, states[item.state].tone))
+				.map((item) => theme.fg(states[item.state].role, `${states[item.state].mark} ${inline(item.label)}`))
 				.join(theme.fg("divider", ` ${GLYPH.meterEmpty} `));
 			output.lines = wrapTextWithAnsi(track, Math.max(1, width));
 			break;

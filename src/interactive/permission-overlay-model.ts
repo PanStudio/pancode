@@ -256,14 +256,15 @@ export function permissionChoices(
 		];
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
-		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
+		const count = view.egressOriginCount ?? 1;
+		const target = count > 1 ? `these ${count} origins` : "it";
 		return [
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts${draftNote}`,
+				consequence: `sandboxed commands reach ${target} until this session ends or restarts${draftNote}`,
 			},
-			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
+			{ key: "Esc", verb: "deny", consequence: `refuses ${target} until this session ends or restarts` },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
 		];
 	}
@@ -372,13 +373,13 @@ export function compactCountdownClause(
 	countdown: CardCountdown,
 ): { outcome: string; holds: string; tone: PancodeToken } | null {
 	if (countdown === null) return null;
-	if (countdown === "held") return { outcome: `${GLYPH.phaseBlocked} no time limit now`, holds: "", tone: "annotation" };
+	if (countdown === "held") return { outcome: "no time limit now", holds: "", tone: "annotation" };
 	if (isWorkerWindow(countdown)) {
 		const left = formatCountdown(countdown.remainingMs);
 		const ending = view.workerFallback === "fail" ? "fails the run" : "denies";
 		if (!countdown.held) return { outcome: `${GLYPH.warn} ${left} ${ending}`, holds: "key holds", tone: "warning" };
 		return {
-			outcome: `${GLYPH.phaseBlocked} extended ${GLYPH.sep} no answer in ${left} ${ending}`,
+			outcome: `extended ${GLYPH.sep} no answer in ${left} ${ending}`,
 			holds: "",
 			tone: countdown.remainingMs <= HELD_WINDOW_WARNING_MS ? "warning" : "annotation",
 		};

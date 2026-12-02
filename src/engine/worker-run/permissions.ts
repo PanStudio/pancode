@@ -13,7 +13,7 @@ import type { ApprovalAuthority } from "../../domains/safety/admission.js";
 import { describeBashCallConsequences } from "../../domains/safety/command-consequence.js";
 import { confirmationRuleOf } from "../../domains/safety/decision-events.js";
 import { grantEffectDescriptor, grantEffectDigest } from "../../domains/safety/grant-effect.js";
-import { describeCallTarget, WORKER_CALL_TARGET_MAX_CHARS } from "../../lib/call-target/call-target.js";
+import { describeCallTarget } from "../../lib/call-target/call-target.js";
 import type { WorkerGrantRequestFrame } from "../../lib/worker-wire/protocol.js";
 import {
 	DEFAULT_ESCALATION_FALLBACK,
@@ -377,9 +377,9 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 				call.tool === ToolNames.Verify && decision.policy?.command !== undefined
 					? { command: decision.policy.command }
 					: undefined;
-			const target = describeCallTarget(call.tool, call.args, resolved, WORKER_CALL_TARGET_MAX_CHARS);
-			// Composed here because only the worker holds the whole command: `target`
-			// is one flattened, cut line. Display text only, never read by a decision.
+			const target = describeCallTarget(call.tool, call.args, resolved, Number.POSITIVE_INFINITY);
+			// Composed here because only the worker holds the structured arguments:
+			// `target` is flattened to one redacted line. Display text only, never read by a decision.
 			const consequence = describeBashCallConsequences(call.tool, call.args, { home: homedir });
 			const summary = `${call.tool} requires ${actionClass} confirmation`;
 			emit({
@@ -403,7 +403,9 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 				},
 			} as PancodeWorkerEvent);
 			if (grantBinding !== undefined) {
-				const frame: WorkerGrantRequestFrame = {
+				const within = (candidate: WorkerGrantRequestFrame): boolean =>
+					Buffer.byteLength(JSON.stringify(candidate), "utf8") <= GRANT_REQUEST_FRAME_BUDGET_BYTES;
+				const baseFrame: WorkerGrantRequestFrame = {
 					requestId,
 					attemptToken: grantBinding.attemptToken,
 					attempt: grantBinding.attempt,
@@ -413,7 +415,6 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 					argDigest,
 					effect,
 					summary,
-					...(target.length > 0 ? { target } : {}),
 					reasons: decision.classification.reasons.slice(0, 8),
 					axis: meta.axis,
 					timeoutMs: escalationConfig.timeoutMs,
@@ -421,19 +422,27 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 				};
 				// A descriptor too large for the control frame crosses as its digest
 				// alone; the host then refuses a main grant and only the operator decides.
-				const fits = Buffer.byteLength(JSON.stringify(frame), "utf8") <= GRANT_REQUEST_FRAME_BUDGET_BYTES;
-				// The display sentences ride along only when they leave the frame inside
-				// the budget, so card text can never be what drops a grant's effect.
-				const within = (candidate: WorkerGrantRequestFrame): boolean =>
-					Buffer.byteLength(JSON.stringify(candidate), "utf8") <= GRANT_REQUEST_FRAME_BUDGET_BYTES;
+				let frame = within(baseFrame) ? baseFrame : { ...baseFrame, effect: null };
+				// Full target rides along when it fits without displacing `effect`; if both do not fit,
+				// the host reconstructs the full redacted target from `effect`, or keeps the largest prefix that fits.
+				if (target.length > 0) {
+					const withTarget: WorkerGrantRequestFrame = { ...frame, target };
+					if (within(withTarget)) {
+						frame = withTarget;
+					} else {
+						const remaining = GRANT_REQUEST_FRAME_BUDGET_BYTES - Buffer.byteLength(JSON.stringify(frame), "utf8") - 16;
+						if (remaining > 64) {
+							const bounded = describeCallTarget(call.tool, call.args, resolved, remaining);
+							if (within({ ...frame, target: bounded })) frame = { ...frame, target: bounded };
+						}
+					}
+				}
 				// An MCP tool's class and description are what the main session's judge
 				// reads the call by; they ride before the card text, under the same rule.
 				const mcpTool = workerMcpToolFeatures(call.tool, registry.get(call.tool as ToolName));
 				const withMcpTool = mcpTool !== undefined && within({ ...frame, mcpTool }) ? { ...frame, mcpTool } : frame;
 				const withConsequence = consequence.length > 0 ? { ...withMcpTool, consequence } : withMcpTool;
-				input.emitGrantRequest?.(
-					fits ? (within(withConsequence) ? withConsequence : withMcpTool) : { ...frame, effect: null },
-				);
+				input.emitGrantRequest?.(within(withConsequence) ? withConsequence : withMcpTool);
 			}
 			recordPermissionDecision("permission_requested");
 			return;

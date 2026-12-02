@@ -167,6 +167,17 @@ const APPROVAL_TASK_MAX_CHARS = 240;
 
 const APPROVAL_TASK_VIA_MAX_CHARS = 80;
 
+function redactApprovalText(text: string): string {
+	return redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text)));
+}
+
+function clipTask(text: string): string {
+	const chars = Array.from(text);
+	return chars.length > APPROVAL_TASK_MAX_CHARS
+		? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…`
+		: chars.join("");
+}
+
 /**
  * The machine origin of a turn, in the card's words: `job <id>` (no execution
  * id), `continuation N`, or any other origin (a peer pane, a yolo resume)
@@ -213,9 +224,7 @@ function approvalTaskFact(
 	if (text === null) return undefined;
 	// Scrubbed as the call's title is, and ahead of the clip, which could otherwise cut a token into a piece no pattern
 	// recognizes: the operator's words often carry the very credential the call uses (M-53).
-	const chars = Array.from(redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(text))));
-	const bounded =
-		chars.length > APPROVAL_TASK_MAX_CHARS ? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…` : chars.join("");
+	const bounded = clipTask(redactApprovalText(text));
 	if (bounded.trim().length === 0) return undefined;
 	const own =
 		turnId === undefined
@@ -256,16 +265,19 @@ export function sessionApprovalTask(
  * operator's newest message, which `operatorTask` reads only when needed (CLI-P35).
  */
 export function approvalRequestTask(
-	meta: Pick<PermissionRequiredMeta, "turnId" | "dispatchTask">,
+	meta: Pick<PermissionRequiredMeta, "turnId" | "dispatchTask" | "operatorTask">,
 	operatorTask: ((turnId: string | undefined) => ApprovalRequestView["task"]) | undefined,
 ): ApprovalRequestView["task"] {
 	const dispatched = meta.dispatchTask;
-	if (dispatched === undefined) return operatorTask?.(meta.turnId);
-	const chars = Array.from(sanitizeCallTargetText(dispatched.text));
-	const text =
-		chars.length > APPROVAL_TASK_MAX_CHARS ? `${chars.slice(0, APPROVAL_TASK_MAX_CHARS - 1).join("")}…` : chars.join("");
-	if (text.trim().length === 0) return operatorTask?.(meta.turnId);
-	return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
+	if (dispatched !== undefined) {
+		const text = clipTask(sanitizeCallTargetText(dispatched.text));
+		if (text.trim().length > 0) return { text, dispatch: { position: dispatched.position, count: dispatched.count } };
+	}
+	if (meta.operatorTask !== undefined) {
+		const text = clipTask(redactApprovalText(meta.operatorTask));
+		if (text.trim().length > 0) return { text };
+	}
+	return operatorTask?.(meta.turnId);
 }
 
 export function mainApprovalRequestView(
@@ -295,10 +307,7 @@ export function mainApprovalRequestView(
 		...(escapeProcessNote !== null ? [escapeProcessNote] : []),
 	];
 	const statedReason = asksToLeaveSandbox(decision) ? unsandboxedReason(call.args) : null;
-	const escapeReason =
-		statedReason === null
-			? ""
-			: redactCommandOutputSecrets(redactSecretString(sanitizeCallTargetText(statedReason))).trim();
+	const escapeReason = statedReason === null ? "" : redactApprovalText(statedReason).trim();
 	return {
 		requestId: meta?.requestId ?? "permission-pending",
 		tool: call.tool,

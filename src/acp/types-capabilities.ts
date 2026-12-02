@@ -33,6 +33,7 @@ import {
 	ACP_INTERVIEWS_META_KEY,
 	ACP_JOBS_META_KEY,
 	ACP_MAX_NEGOTIATED_TIMEOUT_MS,
+	ACP_OPT_INS_META_KEY,
 	ACP_PERMISSION_WITHDRAW_METHOD,
 	ACP_QUEUE_META_KEY,
 	ACP_SESSION_META_KEY,
@@ -248,6 +249,21 @@ export const AcpWorkerPermissionsCapability = Type.Object(
 );
 type AcpWorkerPermissionsCapability = Static<typeof AcpWorkerPermissionsCapability>;
 
+const AcpOptInOutcome = Type.Union([
+	Type.Object({ accepted: Type.Literal(true) }, closed),
+	Type.Object({ accepted: Type.Literal(false), reason: Type.String({ minLength: 1 }) }, closed),
+]);
+export const AcpOptInsCapability = Type.Object(
+	{
+		version: Type.Literal(1),
+		interviews: Type.Optional(AcpOptInOutcome),
+		elicitation: Type.Optional(AcpOptInOutcome),
+		workerPermissions: Type.Optional(AcpOptInOutcome),
+	},
+	closed,
+);
+type AcpOptInsCapability = Static<typeof AcpOptInsCapability>;
+
 /** `_meta["pancode/budget"]` beside `_meta["pancode/notice"]` on the chunk that reports a ceiling stop. */
 export interface AcpBudgetBlock {
 	version: 1;
@@ -337,6 +353,7 @@ interface AcpAgentCapabilitiesMeta {
 	[ACP_INTERVIEWS_META_KEY]?: AcpInterviewsCapability;
 	[ACP_ELICITATION_META_KEY]?: AcpElicitationCapability;
 	[ACP_WORKER_PERMISSIONS_META_KEY]?: AcpWorkerPermissionsCapability;
+	[ACP_OPT_INS_META_KEY]?: AcpOptInsCapability;
 	[ACP_CONTEXT_META_KEY]?: AcpContextCapability;
 	[ACP_ARTIFACTS_META_KEY]?: AcpWire<AcpArtifactsCapability>;
 	[ACP_FLEET_META_KEY]?: AcpFleetCapability;

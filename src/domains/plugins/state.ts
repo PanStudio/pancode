@@ -22,7 +22,7 @@ import { derivedPublisher, publisherCollision, readPublisher } from "../../core/
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
-import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
+import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
@@ -880,6 +880,7 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 	if (!isPluginId(id)) return { diagnostics: [{ type: "error", message: "invalid plugin id" }] };
 	const cwd = options.cwd ?? process.cwd();
 	const scope = selectedScope(id, options);
+	const projectBase = scope === "project" ? pluginBaseDir(scope, cwd) : undefined;
 	let pruneEmptyProjectDir = false;
 	const result = withMutation(scope, cwd, () => {
 		const { state, bytes, invalid } = readState(scope, cwd);
@@ -961,13 +962,13 @@ export function removePlugin(id: string, options: PluginMutationOptions = {}): P
 			diagnostics,
 		};
 	});
-	if (pruneEmptyProjectDir) {
+	if (pruneEmptyProjectDir && projectBase !== undefined) {
 		try {
-			rmdirSync(pluginBaseDir(scope, cwd));
+			rmdirSync(projectBase);
 		} catch {
 			// Directory still holds another entry (e.g. a recovery backup).
 		}
-		pruneGeneratedProjectIgnore(cwd);
+		pruneGeneratedProjectDir(projectRootFromPackageBase(projectBase));
 	}
 	return result;
 }

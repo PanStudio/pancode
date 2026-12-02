@@ -7,12 +7,15 @@
  * the checks on the best commit.
  */
 import { budgetStop } from "./budget.ts";
-import { foldJournal } from "./report.ts";
+import { countedIterations, foldJournal } from "./report.ts";
 import type { ResearchCampaign, ResearchCost, ResearchJournalEvent } from "./types.ts";
 
 export interface ResearchResumeState {
 	best: string;
+	/** Completed (non-interrupted) iterations already counted against `maxIterations`. */
 	iterations: number;
+	/** Highest iteration sequence number in the journal; the next iteration is `lastIteration + 1`. */
+	lastIteration: number;
 	costs: ResearchCost[];
 	/** Trees earlier iterations measured, or were about to: a change that reproduces one is a duplicate. */
 	seenTrees: string[];
@@ -88,7 +91,8 @@ export function planResearchResume(
 	for (const event of events) if (event.type === "committed" && !skip.has(event.iteration)) seenTrees.push(event.tree);
 	const state: ResearchResumeState = {
 		best: view.best,
-		iterations: view.iterations.reduce((most, entry) => Math.max(most, entry.iteration), 0),
+		iterations: countedIterations(view.iterations),
+		lastIteration: view.iterations.reduce((most, entry) => Math.max(most, entry.iteration), 0),
 		costs: events.flatMap((event) => (event.type === "agent-finished" ? [event.cost] : [])),
 		seenTrees,
 		aaDone: view.aa !== null,

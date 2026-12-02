@@ -116,7 +116,7 @@ const KIND_CYCLE: ReadonlyArray<AdoptionKind | undefined> = [undefined, "skill",
 const PRESENCE_STATUS: Readonly<Record<"present" | "absent" | "unknown", StatusKind>> = {
 	present: "ok",
 	absent: "error",
-	unknown: "pending",
+	unknown: "info",
 };
 
 const MODE_STATUS: Readonly<Record<"ready" | "experimental" | "unavailable", StatusKind>> = {
@@ -199,7 +199,7 @@ function buildItems(deps: InteropOverlayDeps, settings: AdoptionSettings): ListO
 				return chipRow(
 					pancodeTheme(),
 					[
-						statusChip(pancodeTheme(), "pending", "not configured"),
+						chip(pancodeTheme(), "not configured"),
 						proposal.version ? chip(pancodeTheme(), proposal.version, "muted") : null,
 					],
 					80,
@@ -212,7 +212,7 @@ function buildItems(deps: InteropOverlayDeps, settings: AdoptionSettings): ListO
 					...chipRows(
 						theme,
 						[
-							statusChip(theme, "pending", "not configured"),
+							chip(theme, "not configured"),
 							proposal.version ? chip(theme, `version ${proposal.version}`, "muted") : null,
 							proposal.binary ? chip(theme, proposal.binary, "muted") : null,
 						],
@@ -483,7 +483,7 @@ function planItems(raw: InteropAdoptionPlan): ListOverlayItem[] {
 				...chipRows(
 					theme,
 					[
-						statusChip(theme, installs > 0 ? "pending" : "cancelled", `${installs} to install`),
+						chip(theme, `${installs} to install`, installs > 0 ? "neutral" : "muted"),
 						chip(theme, `${skips} skipped`, "muted"),
 						chip(theme, `${plan.scope} scope`, "muted"),
 					],

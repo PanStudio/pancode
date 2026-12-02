@@ -20,6 +20,7 @@ import type { ConfigContract } from "../../domains/config/contract.js";
 import { createSessionRereadPort } from "../../domains/context/working-set/session-reread.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
+import { bundledPackBehindNotice } from "../../domains/hub/index.js";
 import {
 	canonicalMemoryRepositoryIdentity,
 	loadMemoryRecordsSync,
@@ -33,6 +34,7 @@ import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import type { MuxContract } from "../../domains/panes/contract.js";
 import type { PanesOperations } from "../../domains/panes/operations.js";
+import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { agentRoleToolWarnings } from "../../domains/providers/agent-role-warnings.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ReportSessionFacts } from "../../domains/report/environment.js";
@@ -484,6 +486,25 @@ export function registerBootTools(input: BootToolsInput) {
 		if (notice !== null) {
 			if (interactive) initialNotices.push(notice);
 			else bootStderr(`PanCode: ${notice}\n`);
+		}
+	}
+	if (options.noSkills !== true) {
+		try {
+			for (const pack of pluginSnapshotFor(process.cwd()).packages) {
+				if (!pack.loadable || pack.kind === "extension") continue;
+				const behind = bundledPackBehindNotice({
+					kind: pack.kind ?? "plugin",
+					name: pack.id,
+					version: pack.version,
+					scope: pack.scope,
+					cwd: process.cwd(),
+				});
+				if (behind === undefined) continue;
+				if (interactive) initialNotices.push(behind);
+				else bootStderr(`PanCode: ${behind}\n`);
+			}
+		} catch {
+			// Best-effort startup notice; damaged plugin state is reported by the loaders.
 		}
 	}
 	return {

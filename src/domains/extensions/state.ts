@@ -10,7 +10,7 @@ import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
+import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -649,7 +649,8 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		remainingInvalid.length === 0
 	) {
 		let prunedState = false;
-		const file = statePath(target.scope, cwd);
+		const projectBase = extensionBaseDir(target.scope, cwd);
+		const file = path.join(projectBase, "state.json");
 		try {
 			assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
 			unlinkSync(file);
@@ -663,11 +664,11 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		}
 		if (prunedState) {
 			try {
-				rmdirSync(extensionBaseDir(target.scope, cwd));
+				rmdirSync(projectBase);
 			} catch {
 				// Best-effort cleanup when directory still holds another entry.
 			}
-			pruneGeneratedProjectIgnore(cwd);
+			pruneGeneratedProjectDir(projectRootFromPackageBase(projectBase));
 		}
 	}
 	const packageBackup = preserve ? backup : undefined;

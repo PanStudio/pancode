@@ -109,6 +109,7 @@ export function writeModeInput(input: {
 		readOnly: req.readOnly,
 		capabilityClass: input.spec.capabilityClass,
 		hoareContract: hoare,
+		resultContractKind: input.recipe.resultContract?.kind,
 	});
 	const network = sandboxKeepsHostNetwork(input.settings, hoare);
 	return {
@@ -144,6 +145,7 @@ export function resolveDispatchEnvelopeStage(input: {
 		readOnly: req.readOnly,
 		capabilityClass: spec.capabilityClass,
 		hoareContract: hoare,
+		resultContractKind: recipe.resultContract?.kind,
 	});
 	// The one role rule over the facts the request was admitted with; `requestRunRole` resolves the same rule at
 	// request time, so the journaled role and the route tuple are this role (DESIGN 4.2).
@@ -217,7 +219,12 @@ export function resolveDispatchEnvelopeStage(input: {
 			disabled: req.noSkills === true,
 			contextAttached: (tools) => canonicalContextAttached(connection.runtime, tools),
 		},
-		read: { roots: pathScope.workingContextPaths, outside: req.extraReadRoots ?? [] },
+		read: {
+			roots: pathScope.workingContextPaths,
+			outside: [
+				...new Set([...(req.externalReadRoot !== undefined ? [req.externalReadRoot] : []), ...(req.extraReadRoots ?? [])]),
+			],
+		},
 		sandbox: workerIsolation === "process" ? { ...sandbox, workerIsolation } : sandbox,
 	};
 	// The draft settles the tool list the permit is resolved over; its approval block is replaced below.

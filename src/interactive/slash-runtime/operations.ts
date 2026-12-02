@@ -13,21 +13,38 @@ import { GLYPH } from "../../core/glyphs.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
+import { isRecord } from "../../core/type-guards.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
+import type { SessionEntry } from "../../domains/session/entries.js";
 import { writePromptExport } from "../../domains/session/transcript-export.js";
+import { filterEntriesToActivePath } from "../../domains/session/tree/active-path.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
 import { withContinuityReplay } from "../../session-control/model-session-replay.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { verifyRunRecordReport } from "../../session-control/view-artifacts/run-verification.js";
 import { createChatPanel } from "../chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "../chat-renderer.js";
-import { renderSessionHtmlAsync } from "../export-html/index.js";
+import { type HtmlSessionExportTurn, renderSessionHtmlWithStatsAsync } from "../export-html/index.js";
 import { dateLocal } from "../format-time.js";
 import type { SlashRuntimeScope } from "./scope.js";
 
 const EXPORT_RENDER_WIDTH = 100;
 /** Two of pi-tui's 16 ms render intervals: long enough for the frame an export notice requests to commit first. */
 const EXPORT_PAINT_WAIT_MS = 32;
+
+function splitEntriesIntoTurns(entries: ReadonlyArray<SessionEntry>): Array<{ entries: SessionEntry[]; at?: string }> {
+	const groups: Array<{ entries: SessionEntry[]; at?: string }> = [];
+	for (const entry of entries) {
+		const isUserTurn =
+			entry.kind === "message" && entry.role === "user" && !(isRecord(entry.payload) && entry.payload.synthetic === true);
+		if (isUserTurn || groups.length === 0) {
+			groups.push({ entries: [entry], ...(entry.timestamp ? { at: entry.timestamp } : {}) });
+		} else {
+			groups[groups.length - 1]?.entries.push(entry);
+		}
+	}
+	return groups;
+}
 
 /** Longest run of consecutive backticks in the rendered transcript, for fence sizing. */
 function longestBacktickRun(lines: ReadonlyArray<string>): number {
@@ -164,6 +181,7 @@ export function createSlashOperations(
 				const ansiLines = exportPanel.render(EXPORT_RENDER_WIDTH);
 				await nextTurn();
 				let body: string;
+				let truncationSummary: string | undefined;
 				if (markdown) {
 					const lines = ansiLines.map(stripTerminalSequences);
 					// The fence has to be longer than the longest backtick run the
@@ -175,14 +193,52 @@ export function createSlashOperations(
 					const header = [`# PanCode session ${sessionId}`, "", `Exported ${exportedAt.toISOString()}`, "", `${fence}text`];
 					body = `${[...header, ...lines, fence, ""].join("\n")}`;
 				} else {
-					body = await renderSessionHtmlAsync({ sessionId, exportedAt: exportedAt.toISOString(), ansiLines });
+					let rendered = await renderSessionHtmlWithStatsAsync({
+						sessionId,
+						exportedAt: exportedAt.toISOString(),
+						ansiLines,
+					});
+					if (rendered.truncated) {
+						const activeBranch = filterEntriesToActivePath(turns, leafTurnId ?? undefined);
+						const turnGroups = splitEntriesIntoTurns(activeBranch);
+						if (turnGroups.length > 1) {
+							const renderedTurns: HtmlSessionExportTurn[] = [];
+							for (const [index, group] of turnGroups.entries()) {
+								const panel = createChatPanel({ unboundedToolBodies: true, bareCodeFences: true });
+								const sliceEntries = index === 0 ? group.entries.slice(0, 1) : group.entries;
+								rehydrateChatPanelFromTurns(panel, sliceEntries, {
+									unboundedToolBodies: true,
+									includePreCompaction: true,
+								});
+								renderedTurns.push({ lines: panel.render(EXPORT_RENDER_WIDTH), ...(group.at ? { at: group.at } : {}) });
+								if (index % 32 === 31) await nextTurn();
+							}
+							rendered = await renderSessionHtmlWithStatsAsync({
+								sessionId,
+								exportedAt: exportedAt.toISOString(),
+								ansiLines: [],
+								turns: renderedTurns,
+							});
+						}
+						if (rendered.truncated && rendered.keptTurns !== undefined && rendered.totalTurns !== undefined) {
+							truncationSummary = `truncated: kept ${rendered.keptTurns.toLocaleString("en-US")} of ${rendered.totalTurns.toLocaleString("en-US")} turns; use markdown export for all`;
+						} else if (rendered.truncated) {
+							truncationSummary = "truncated to HTML size limit; use markdown export for all";
+						}
+					}
+					body = rendered.html;
 				}
 				await makeDirectory(resolve(target, ".."));
 				// A transcript is as private as the session file it copies.
 				await writeFile(target, body, { encoding: "utf8", mode: 0o600 });
 				const fromWorkspace = relative(workspace, target);
 				const shownPath = relativePathEscapes(fromWorkspace) ? target : fromWorkspace || ".";
-				appendCommandNotice("success", `[/export] wrote ${ansiLines.length} lines to ${shownPath}`);
+				appendCommandNotice(
+					truncationSummary !== undefined ? "warn" : "success",
+					truncationSummary !== undefined
+						? `[/export] wrote ${shownPath} (${truncationSummary})`
+						: `[/export] wrote ${ansiLines.length} lines to ${shownPath}`,
+				);
 			})().catch((err) => {
 				appendCommandNotice("error", `[/export] ${err instanceof Error ? err.message : String(err)}`);
 			});

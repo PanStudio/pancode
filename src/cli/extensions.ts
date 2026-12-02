@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionCliPathDeclaration } from "@pancode/sdk/pack";
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
+import { pancodeWorkspaceRoot } from "../core/project-root.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { approveOperatorProjectInstall, captureProjectInstallBaseline } from "../core/workspace-trust.js";
 import { pancodeConfigDir } from "../core/xdg.js";
@@ -534,6 +536,16 @@ function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null 
 
 const withNewline = (text: string): string => (text.endsWith("\n") ? text : `${text}\n`);
 
+function isExistingDirReadOnly(dir: string): boolean {
+	try {
+		accessSync(dir, fsConstants.W_OK);
+		return false;
+	} catch (error) {
+		const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+		return code === "EROFS" || code === "EACCES" || code === "EPERM";
+	}
+}
+
 /**
  * Run one extension operator command with no session. Progress from a long command goes to stderr, one line
  * each; the output's exit code, when it sets one, becomes the process exit status. `wrap` prints the answer as
@@ -548,8 +560,14 @@ async function runHeadlessCommand(
 ): Promise<number> {
 	const { workspace, verb, grants } = options;
 	const services = cliServiceDomains();
+	// Inside the main-session sandbox `.pancode/` is mounted read-only; start the runtime read-only so
+	// read verbs (e.g. `pancode arena show/list/standings`) read `.pancode/data/<id>/` without trying to
+	// mkdir `.pancode/worktrees/` or `.pancode/data/`, while write verbs (`run`, `vote`) still refuse (#110).
+	const sandboxedProjectReadOnly =
+		startedUnderPancodeAgent() && isExistingDirReadOnly(join(pancodeWorkspaceRoot(workspace), ".pancode"));
 	const runtime = new OperatorExtensions({
 		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		...(sandboxedProjectReadOnly ? { readOnly: () => true } : {}),
 		...(grants !== undefined && grants.length > 0 ? { grants, work: { homes: await runHomes() } } : {}),
 		services: createExtensionHostServices({ providers: services.providers }),
 		// The layered read keeps a broken user file from failing the command; the key is user-layer only.

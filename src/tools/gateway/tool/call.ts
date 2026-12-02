@@ -13,7 +13,7 @@ import { nestedBlockedResult, nestedExecutedResult } from "../../registry/nested
 import { toolResultContextText } from "../../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../../tool-spec.js";
 import { gatewayExamples } from "../guidance.js";
-import { misplacedFieldHint } from "../misplaced-fields.js";
+import { misplacedFieldHint, nulledNestedFieldHint } from "../misplaced-fields.js";
 import {
 	allowedSet,
 	directCallGuidance,
@@ -23,8 +23,8 @@ import {
 	mcpLaunchOptions,
 	READ_ONLY_REFUSED_CLASSES,
 	SANDBOX_ADMITTED_TOOLS,
-	withMisplacedFieldHint,
 	withModelLine,
+	withValidationHints,
 } from "./helpers.js";
 
 async function resolveGatewayCapability(
@@ -205,10 +205,11 @@ export async function runGatewayCall(
 		// A schema the model read from an outdated recording is the likeliest
 		// reason for the rejection, so the catalog change line belongs here (K9).
 		const changed = isMcpToolName(spec.name) ? (ctx.deps.mcp?.takeCatalogChange(spec.name) ?? null) : null;
-		const rejection = withMisplacedFieldHint(
-			error instanceof Error ? error.message : String(error),
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		const rejection = withValidationHints(errorMessage, [
 			misplacedFieldHint(spec.parameters, preparedArgs),
-		);
+			nulledNestedFieldHint(errorMessage, preparedArgs),
+		]);
 		return {
 			kind: "error",
 			message:

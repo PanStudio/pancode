@@ -264,12 +264,21 @@ function probeFailureReason(desk: CampaignProbeResult): string | null {
 	return null;
 }
 
-/** Extract scripted ask_user answers from a run_end frame when present. */
+/** Extract scripted ask_user answers (matched and unused rules) from a run_end frame when present. */
 function readScriptedAnswers(frame: Readonly<Record<string, unknown>> | null): CampaignScriptedAnswer[] {
 	if (frame === null || !Array.isArray(frame.scriptedAnswers)) return [];
 	const out: CampaignScriptedAnswer[] = [];
 	for (const item of frame.scriptedAnswers) {
-		if (!isRecord(item) || typeof item.rule !== "string" || typeof item.answer !== "string") continue;
+		if (!isRecord(item) || typeof item.rule !== "string") continue;
+		if (item.unused === true) {
+			out.push({
+				rule: item.rule,
+				unused: true,
+				...(typeof item.file === "string" ? { file: item.file } : {}),
+			});
+			continue;
+		}
+		if (typeof item.answer !== "string") continue;
 		out.push({
 			rule: item.rule,
 			answer: item.answer,

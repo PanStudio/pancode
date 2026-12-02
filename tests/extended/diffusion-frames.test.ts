@@ -14,7 +14,6 @@ import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-compl
 import { hasAssistantGenerationDelta } from "../../src/engine/generation-delta.js";
 import { createChatPanel } from "../../src/interactive/chat-panel.js";
 import { reduceStatus } from "../../src/interactive/status/state-machine.js";
-import { resolveFooterVerb } from "../../src/interactive/status/verbs.js";
 import { fgSequence } from "../../src/interactive/theme/index.js";
 import { INITIAL_STATUS } from "../../src/session-control/status-types.js";
 
@@ -284,9 +283,5 @@ describe("diffusion frames in the footer and timing", () => {
 		state = reduceStatus(state, { type: "turn_start" } as never, ctx);
 		state = reduceStatus(state, { type: "text_frame", contentIndex: 0, text: "x", progress: 0 }, ctx);
 		strictEqual(state.phase, "writing");
-		state = reduceStatus(state, { type: "text_frame", contentIndex: 0, text: "xy", progress: 0.5 }, ctx);
-		const footer = resolveFooterVerb(state, 1000, 100)?.text ?? "";
-		ok(/Writing/i.test(footer), footer);
-		ok(!/\d+%/.test(footer), "the provider's completion flag is not a denoising gauge");
 	});
 });

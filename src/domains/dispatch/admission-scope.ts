@@ -293,6 +293,7 @@ export function resolveDispatchAdmissionStage(
 			readOnly: req.readOnly,
 			capabilityClass: spec.capabilityClass,
 			hoareContract: isHoareResultContract(dispatchResultContract(req, recipe)),
+			resultContractKind: recipe.resultContract?.kind,
 		});
 		const treeRoot = req.taskWorktree?.path ?? req.cwd ?? process.cwd();
 		const writeRoots = readOnly ? [] : pathScope.writeBoundaries.length > 0 ? pathScope.writeBoundaries : [treeRoot];

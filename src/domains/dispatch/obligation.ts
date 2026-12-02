@@ -22,16 +22,35 @@ export type Obligation = RunObligation;
 /** Ruling 5: an unmet obligation is retried once, on another model. */
 export const OBLIGATION_RETRY_LIMIT = 1;
 
+/** True when a recipe is a read-only reviewer (verification class with a review-verdict contract). */
+export function isReadOnlyReviewRecipe(
+	spec:
+		| {
+				readonly capabilityClass?: string | null | undefined;
+				readonly resultContract?: { readonly kind?: string | null } | null | undefined;
+		  }
+		| undefined,
+): boolean {
+	return spec?.capabilityClass === "verification" && spec.resultContract?.kind === "review-verdict";
+}
+
 /**
  * Whether the request asks the run to change nothing: the caller or the turn said read-only, the recipe's class is
- * read-only, or its contract is a Hoare proof. The only place this is derived; the role and the envelope read it.
+ * read-only (or a read-only review-verdict verification recipe), or its contract is a Hoare proof. The only place this
+ * is derived; the role and the envelope read it.
  */
 export function requestedWriteNone(input: {
 	readOnly: boolean | undefined;
 	capabilityClass: string | null | undefined;
 	hoareContract: boolean;
+	resultContractKind?: string | null | undefined;
 }): boolean {
-	return input.readOnly === true || input.capabilityClass === "read-only" || input.hoareContract;
+	return (
+		input.readOnly === true ||
+		input.capabilityClass === "read-only" ||
+		(input.capabilityClass === "verification" && input.resultContractKind === "review-verdict") ||
+		input.hoareContract
+	);
 }
 
 export function resolveRunRole(input: {

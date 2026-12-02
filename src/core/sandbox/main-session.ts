@@ -11,6 +11,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import type { YoloConfinement } from "../../lib/autonomy/autonomy.js";
 import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
-import { isSameOrDescendant, relativePathEscapes } from "../path-containment.js";
+import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
@@ -48,6 +49,7 @@ import {
 import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
+import { acquireOwnerHolds } from "./owner-holders.js";
 import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
@@ -483,16 +485,32 @@ function gitRepositoryTop(workspace: string): string | null {
 	return top;
 }
 
+/** The checkout directory a linked worktree admin dir (`<common>/worktrees/<id>`) points at, or null. */
+function worktreeCheckoutDir(worktreeGitDir: string): string | null {
+	try {
+		const gitdir = readFileSync(path.join(worktreeGitDir, "gitdir"), "utf8").trim();
+		if (gitdir.length === 0) return null;
+		return path.dirname(path.resolve(worktreeGitDir, gitdir));
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Impure: the git layout of the repository holding the workspace, or
  * undefined outside one. The nearest `.git` at or above the workspace names
  * the repository; a `.git` file (a linked worktree or a submodule) is
  * followed to its git dir and that dir's `commondir`.
  */
-export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | undefined {
+export function mainSandboxGitLayout(
+	workspace: string,
+	scratchRoots: ReadonlyArray<string> = [],
+): MainSandboxGitLayout | undefined {
 	const root = path.resolve(workspace);
 	const top = gitRepositoryTop(root);
 	if (top === null) return undefined;
+	const realTop = realDir(top) ?? top;
+	const realScratchRoots = scratchRoots.map((entry) => realDir(entry) ?? path.resolve(entry));
 	const mountDirs: string[] = [];
 	const readOnlyPaths: string[] = [];
 	const absentHooks: string[] = [];
@@ -507,8 +525,22 @@ export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | 
 		mountDirs.push(dir);
 		for (const name of GIT_DIR_FILES) {
 			const file = path.join(dir, name);
-			(pathExists(file) ? readOnlyPaths : absentFiles).push(file);
+			const placeholderCandidate = (name === "config" || name === "config.worktree") && isGitConfigPlaceholder(file);
+			(pathExists(file) && !placeholderCandidate ? readOnlyPaths : absentFiles).push(file);
 		}
+	};
+	// Binding a worktree's admin dir or its `commondir` makes `rmdir`/`unlink` return EBUSY inside bwrap,
+	// blocking `git worktree remove` and `git worktree prune` on scratch or already-deleted worktrees (#78).
+	// Keep the current workspace's own gitDir, any worktree carrying its own config, PanCode task worktrees
+	// under `.pancode/`, and sibling operator checkouts outside workspace/scratch protected.
+	const isRemovableWorktreeEntry = (entryDir: string): boolean => {
+		if (realDir(entryDir) === gitDir) return false;
+		if (pathExists(path.join(entryDir, "config")) || pathExists(path.join(entryDir, "config.worktree"))) return false;
+		const checkout = worktreeCheckoutDir(entryDir);
+		if (checkout === null || !pathExists(checkout)) return true;
+		const resolved = realDir(checkout) ?? checkout;
+		if (realScratchRoots.some((scratch) => isSameOrDescendant(resolved, scratch))) return true;
+		return isStrictDescendant(resolved, realTop) && !isSameOrDescendant(resolved, path.join(realTop, ".pancode"));
 	};
 	const addModules = (dir: string, depth: number): void => {
 		if (depth > GIT_MODULES_DEPTH || !isDirectory(dir)) return;
@@ -544,7 +576,13 @@ export function mainSandboxGitLayout(workspace: string): MainSandboxGitLayout | 
 		if (isDirectory(worktrees)) {
 			mountDirs.push(worktrees);
 			for (const entry of readdirSync(worktrees, { withFileTypes: true })) {
-				if (entry.isDirectory()) addGitDir(path.join(worktrees, entry.name));
+				if (!entry.isDirectory()) continue;
+				const child = path.join(worktrees, entry.name);
+				// Only the current workspace's own linked-worktree admin dir needs write access (HEAD/index).
+				// Sibling and `.pancode` worktrees stay read-only as whole directories so absent config.worktree
+				// or config files cannot be created inside them under bwrap.
+				if (realDir(child) === gitDir) addGitDir(child);
+				else if (!isRemovableWorktreeEntry(child)) readOnlyPaths.push(child);
 			}
 		}
 		addModules(path.join(commonDir, "modules"), depth);
@@ -772,7 +810,7 @@ export function mainSandboxPolicy(roots: {
 	sourceCheckout?: string;
 	homeReads?: HomeReadList;
 }): MainSandboxPolicy {
-	const git = mainSandboxGitLayout(roots.workspace);
+	const git = mainSandboxGitLayout(roots.workspace, roots.scratchRoots);
 	assertPancodeDirLayout();
 	const policy = resolveMainSandboxPolicy({
 		...roots,
@@ -1311,14 +1349,30 @@ function planMainSandboxLaunch(
 				}
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
+	// Under bwrap, hold 0-byte 0444 placeholders for absent git config / config.worktree files before launch
+	// so their existing `--ro-bind-try` mounts take effect and prevent creation inside the sandbox.
+	// `commondir` cannot be an empty file (git rejects empty commondir), so it stays swept on exit.
+	const releaseGitConfigPlaceholders =
+		availability.backend === "bwrap"
+			? holdAbsentGitConfigFiles(policy.absentGitFiles.map(physicalSandboxPath))
+			: () => {};
+	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
+	// created operator config files are never swept on exit.
 	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
-	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
+	let releaseStartup: () => void;
+	try {
+		releaseStartup = holdStartupMountPoints(startup.mountPoints);
+	} catch (error) {
+		releaseGitConfigPlaceholders();
+		throw error;
+	}
 	return {
 		kind: "sandboxed",
 		file: invocation.file,
 		args: invocation.args,
 		afterExit: () => {
+			releaseGitConfigPlaceholders();
 			sweepMainSandboxGitFiles(absentFiles);
 			releaseStartup();
 		},
@@ -1545,6 +1599,70 @@ export function mainSandboxModuleCacheMasks(
 		}
 	}
 	return masks;
+}
+
+function gitConfigPlaceholdersRecordPath(): string {
+	return path.join(pancodeStatePath(), "sandbox", "git-config-placeholders.json");
+}
+
+function isGitConfigPlaceholder(file: string): boolean {
+	try {
+		const stat = lstatSync(file, { throwIfNoEntry: false });
+		return stat?.isFile() === true && stat.size === 0 && (stat.mode & 0o777) === 0o444;
+	} catch {
+		return false;
+	}
+}
+
+function removeGitConfigPlaceholder(file: string): void {
+	try {
+		if (isGitConfigPlaceholder(file)) unlinkSync(file);
+	} catch {
+		// Best-effort cleanup; never delete non-empty or non-0444 files and never throw during launch/exit.
+	}
+}
+
+function createGitConfigPlaceholder(file: string): boolean {
+	try {
+		writeFileSync(file, "", { flag: "wx", mode: 0o444 });
+	} catch {
+		// Already exists or parent unwritable; never overwrite an existing file.
+		return false;
+	}
+	try {
+		chmodSync(file, 0o444);
+		return true;
+	} catch {
+		// Roll back a newly created file we could not mark 0444 so an untracked placeholder is never left behind.
+		try {
+			unlinkSync(file);
+		} catch {
+			// Best-effort rollback.
+		}
+		return false;
+	}
+}
+
+/**
+ * Hold 0-byte read-only (0444) placeholders for absent git config files (`config`, `config.worktree`)
+ * before spawning bwrap so `--ro-bind-try` binds them read-only and a sandboxed command cannot create
+ * them on the host. Ownership is tracked under `<state>/sandbox/git-config-placeholders.json` behind
+ * the same state file lock as startup mount points so concurrent live holders keep a placeholder until
+ * the last exits, and the next launch reaps stale 0-byte 0444 placeholders whose recorded owners are all gone.
+ */
+function holdAbsentGitConfigFiles(candidates: ReadonlyArray<string>): () => void {
+	return acquireOwnerHolds({
+		recordPath: gitConfigPlaceholdersRecordPath(),
+		candidates: candidates.filter((file) => {
+			const name = path.basename(file);
+			return name === "config" || name === "config.worktree";
+		}),
+		exists: pathExists,
+		isManaged: isGitConfigPlaceholder,
+		create: createGitConfigPlaceholder,
+		remove: removeGitConfigPlaceholder,
+		reapStaleOnAcquire: true,
+	});
 }
 
 /** Removes the git files in `absent` that exist now, and returns them. */

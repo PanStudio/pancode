@@ -121,7 +121,7 @@ export function paneTier(): OutputStyle {
 function toolMark(outcome: "ok" | "error" | "blocked" | undefined): PaneMark | undefined {
 	if (outcome === "ok") return { glyph: GLYPH.ok, role: "success" };
 	if (outcome === "error") return { glyph: GLYPH.error, role: "error" };
-	if (outcome === "blocked") return { glyph: GLYPH.phaseBlocked, role: "warning" };
+	if (outcome === "blocked") return { glyph: GLYPH.warn, role: "warning" };
 	return undefined;
 }
 
@@ -261,7 +261,7 @@ function foldPaneRows(lines: ReadonlyArray<RunFeedLine>, truncated: boolean, sta
 			case "pancode_permission_escalated":
 				rows.push({
 					...base,
-					glyph: { glyph: GLYPH.phaseBlocked, role: "warning" },
+					glyph: { glyph: GLYPH.phaseBlocked, role: "attention" },
 					text: ["approval", tool, detail].filter(Boolean).join(" "),
 					tier: "compact",
 				});
@@ -269,7 +269,7 @@ function foldPaneRows(lines: ReadonlyArray<RunFeedLine>, truncated: boolean, sta
 			case "pancode_permission_resolved":
 				rows.push({
 					...base,
-					glyph: { glyph: GLYPH.phaseBlocked, role: "annotation" },
+					glyph: { glyph: GLYPH.user, role: "annotation" },
 					text: withReason(["approval", tool, detail].filter(Boolean).join(" ")),
 					mark: toolMark(line.outcome ?? "blocked"),
 					tier: "compact",

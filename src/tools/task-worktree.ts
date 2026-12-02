@@ -173,6 +173,15 @@ export function gitCheckoutRoot(cwd: string): string | null {
 	}
 }
 
+export function gitHeadCommit(cwd: string): string | undefined {
+	try {
+		const head = git(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+		return head.length > 0 ? head : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export async function gitCheckoutRootAsync(cwd: string): Promise<string | null> {
 	try {
 		return realpathSync(await gitAsync(cwd, ["rev-parse", "--show-toplevel"]));
@@ -248,11 +257,14 @@ export function createTaskWorktree(
 	apply: TaskWorktreeApply = "merge",
 	/** Resolved `fleet.worktrees.root` parent; the project-root location when absent. */
 	worktreeParent?: string,
+	/** Land base for a chained stage (the operator HEAD the first writing stage was cut from). */
+	landBase?: string,
 ): TaskWorktree {
 	validateRunId(runId);
 	const canonical = realpathSync(root);
 	if (base === undefined && gitHeadIsUnborn(canonical)) throw new Error(WORKTREE_UNBORN_HEAD_MESSAGE);
 	const resolvedBase = base ?? git(canonical, ["rev-parse", "HEAD"]);
+	const resolvedLandBase = landBase ?? resolvedBase;
 	const sourceBranch = git(canonical, ["branch", "--show-current"]);
 	const claimParent = diskWorktreeParent(canonical);
 	const parent = worktreeParent ?? claimParent;
@@ -279,7 +291,7 @@ export function createTaskWorktree(
 	// released still names where it was cut and which branch it lands on.
 	// `git branch -D` removes the section with the branch.
 	try {
-		git(canonical, ["config", `branch.${branch}.pancode-base`, resolvedBase]);
+		git(canonical, ["config", `branch.${branch}.pancode-base`, resolvedLandBase]);
 		if (sourceBranch.length > 0) git(canonical, ["config", `branch.${branch}.pancode-source`, sourceBranch]);
 	} catch {
 		// Only `fleet land` of a claimless branch reads these; the claim carries the same facts.
@@ -294,7 +306,7 @@ export function createTaskWorktree(
 				root: canonical,
 				runId,
 				branch,
-				base: resolvedBase,
+				base: resolvedLandBase,
 				...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 				ownerToken,
 				// What restart recovery needs to tell a crashed run from a live one.
@@ -315,7 +327,7 @@ export function createTaskWorktree(
 		path,
 		parent,
 		branch,
-		base: resolvedBase,
+		base: resolvedLandBase,
 		...(sourceBranch.length > 0 ? { sourceBranch } : {}),
 		ownerToken,
 	};

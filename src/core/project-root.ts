@@ -1,15 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import {
-	existsSync,
-	lstatSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmdirSync,
-	statSync,
-	unlinkSync,
-} from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalizeExistingPath } from "./path-canonical.js";
@@ -206,7 +197,7 @@ export function repositoryIdentity(root: string): string {
  * paths below their search root, so `*` would hide `wiki/` from a reader already
  * inside it, which `/*` cannot match.
  */
-const PROJECT_IGNORE = `# Written by pancode. Generated files stay out of Git; what you author here can be committed.
+export const PROJECT_IGNORE = `# Written by pancode. Generated files stay out of Git; what you author here can be committed.
 /*
 !/settings.yaml
 !/safety.yaml
@@ -241,30 +232,6 @@ export function ensureProjectIgnore(cwd: string): void {
 		safeResourceWrite(file, PROJECT_IGNORE, { encoding: "utf8" });
 	} catch {
 		// See the doc comment: this is hygiene, and the caller's write still decides the outcome.
-	}
-}
-
-/**
- * Remove `<cwd>/.pancode/.gitignore` and `<cwd>/.pancode/` when PanCode's
- * generated `.gitignore` is the only file left and matches `PROJECT_IGNORE`
- * verbatim (never touching a user-edited `.gitignore` or non-empty directory).
- */
-export function pruneGeneratedProjectIgnore(cwd: string): void {
-	const dir = join(cwd, ".pancode");
-	const file = join(dir, ".gitignore");
-	try {
-		if (!existsSync(dir) || lstatSync(dir).isSymbolicLink()) return;
-		const entries = readdirSync(dir);
-		if (entries.length === 1 && entries[0] === ".gitignore") {
-			if (lstatSync(file).isSymbolicLink()) return;
-			if (readFileSync(file, "utf8") !== PROJECT_IGNORE) return;
-			unlinkSync(file);
-			rmdirSync(dir);
-		} else if (entries.length === 0) {
-			rmdirSync(dir);
-		}
-	} catch {
-		// Best-effort hygiene only.
 	}
 }
 

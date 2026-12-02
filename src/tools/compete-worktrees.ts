@@ -43,6 +43,7 @@ import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/disp
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
+import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import {
 	currentProcessLease,
 	ownerIsAlive,
@@ -798,6 +799,113 @@ function cleanupWorktreeGroup(ownership: CompeteGroupOwnership): void {
 
 export function cleanupCompeteGroup(ownership: CompeteGroupOwnership): void {
 	cleanupWorktreeGroup(ownership);
+}
+
+function parseCompeteGroupRef(ref: string): string | null {
+	const trimmed = ref.trim();
+	if (SAFE_GROUP.test(trimmed) && trimmed.startsWith("compete-")) return trimmed;
+	const parts = trimmed.split("/");
+	if (parts.length === 4 && parts[0] === "pancode" && parts[1] === "compete" && SAFE_GROUP.test(parts[2] ?? "")) {
+		return parts[2] ?? null;
+	}
+	return null;
+}
+
+export interface CompeteDiscardPlan {
+	ownership: CompeteGroupOwnership;
+	group: string;
+	branches: string[];
+	archiveRefs: string[];
+}
+
+/**
+ * Inspect a compete group (by `<group>` or `pancode/compete/<group>/<n>`) for `fleet land --discard`.
+ * Returns null when `ref` does not name an existing compete group in `root`.
+ */
+export function planCompeteGroupDiscard(root: string, ref: string): CompeteDiscardPlan | null {
+	const group = parseCompeteGroupRef(ref);
+	if (group === null) return null;
+	const ownership = loadCompeteGroup(root, group);
+	if (ownership === null) return null;
+	const manifest = assertOwnership(ownership);
+	if (manifest.state === "active" && ownerIsAlive(manifest.owner)) {
+		throw new Error(`compete group ${group} still has a live coordinator; wait for it to finish before discarding`);
+	}
+	const branches = exactGroupBranches(ownership.root, group);
+	const archiveRefs = branches.map((branch) => {
+		const index = branch.split("/").at(-1) ?? "1";
+		return workspaceCheckpointRef("compete", `${group}:${index}`);
+	});
+	return { ownership, group, branches, archiveRefs };
+}
+
+const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Prune `refs/pancode/compete/*` recovery refs whose commits are already merged into HEAD or whose
+ * age exceeds the 14-day retention window while no active/preserved compete group still owns them (#170).
+ */
+export function pruneCompeteCheckpointRefs(root: string): string[] {
+	let canonical: string;
+	try {
+		canonical = realpathSync(root);
+	} catch {
+		return [];
+	}
+	const cutoffSec = Math.floor((Date.now() - COMPETE_CHECKPOINT_MAX_AGE_MS) / 1000);
+	const protectedRefs = new Set<string>();
+	const parentDir = join(canonical, ...COMPETE_PARENT_SEGMENTS);
+	try {
+		for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !SAFE_GROUP.test(entry.name)) continue;
+			if (loadCompeteGroup(canonical, entry.name) === null) continue;
+			for (let index = 1; index <= COMPETE_MAX_CANDIDATES; index++) {
+				protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}`));
+			}
+		}
+	} catch {
+		// No worktrees directory yet.
+	}
+	let lines: string[];
+	try {
+		lines = git(canonical, ["for-each-ref", "--format=%(refname)\t%(committerdate:unix)", "refs/pancode/compete/"])
+			.split("\n")
+			.filter((line) => line.length > 0);
+	} catch {
+		return [];
+	}
+	const removed: string[] = [];
+	for (const line of lines) {
+		const [ref = "", stamp = ""] = line.split("\t");
+		if (!/^refs\/pancode\/compete\/[a-f0-9]{64}$/u.test(ref) || protectedRefs.has(ref)) continue;
+		const committerSec = Number.parseInt(stamp, 10);
+		let merged = false;
+		try {
+			git(canonical, ["merge-base", "--is-ancestor", ref, "HEAD"]);
+			merged = true;
+		} catch {
+			merged = false;
+		}
+		if (!merged && (!Number.isSafeInteger(committerSec) || committerSec >= cutoffSec)) continue;
+		try {
+			git(canonical, ["update-ref", "-d", ref]);
+			removed.push(ref);
+		} catch {
+			// Best-effort retention pruning.
+		}
+	}
+	return removed;
+}
+
+/**
+ * Archive a preserved compete group's winner under `refs/pancode/compete/<sha>` (using the same
+ * checkpoint capture and pruning rule as losing candidates) and remove its branch(es) and worktree.
+ */
+export function discardCompeteGroup(root: string, ref: string): CompeteDiscardPlan {
+	const plan = planCompeteGroupDiscard(root, ref);
+	if (plan === null) throw new Error(`compete group not found: ${ref}`);
+	cleanupWorktreeGroup(plan.ownership);
+	return plan;
 }
 
 /**

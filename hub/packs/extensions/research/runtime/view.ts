@@ -6,7 +6,7 @@
  */
 import type { ExtensionOutputV2, View } from "pancode/sdk/extension";
 import { campaignStatusLines } from "./format.ts";
-import { listCampaigns, type ResearchCampaignView, summarizeCampaign } from "./report.ts";
+import { countedIterations, listCampaigns, type ResearchCampaignView, summarizeCampaign } from "./report.ts";
 
 export const OPEN_ACTION = "open";
 export const LIST_ACTION = "list";
@@ -32,7 +32,7 @@ function entryRow(entry: Entry): { key: string; label: string; detail: string; t
 		key: entry.campaign.id,
 		label: entry.campaign.id,
 		detail: clip(
-			`${state}  ${objective.direction} ${objective.metric} (${objective.check})  ${entry.iterations.length}/${entry.campaign.budget.maxIterations} it, ${entry.ratchets} kept`,
+			`${state}  ${objective.direction} ${objective.metric} (${objective.check})  ${countedIterations(entry.iterations)}/${entry.campaign.budget.maxIterations} it, ${entry.ratchets} kept`,
 			LABEL_CHARS,
 		),
 		...(entry.state === "stopped" ? {} : { tone: "accent" as const }),

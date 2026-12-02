@@ -72,6 +72,7 @@ import {
 	councilCollectedWords,
 	councilMemberAnswerLines,
 	councilSynthesisHeadline,
+	councilSynthesisLines,
 	exactWorkerAnswerObject,
 	mutationReportLines,
 	type PresentedContractAnswer,
@@ -356,7 +357,16 @@ function presentedContractAnswer(entry: WorkerEntryState): PresentedContractAnsw
  * Truncated text is not one object and passes through as the prose it is. A mutation report leaves out
  * `changed nothing` when the facts row above it already says so.
  */
-function bodySourceLines(entry: WorkerEntryState, changeOnFacts: boolean): string[] {
+function bodySourceLines(entry: WorkerEntryState, changeOnFacts: boolean, synthesisOnly = false): string[] {
+	// A settled council synthesis renders its judge/vote text directly rather than raw report JSON (#86).
+	if (isSynthesis(entry) && !entry.pending && !isPending(entry) && entry.droppedLines === 0) {
+		const report = parseCouncilReport(entry.text);
+		if (report !== null) {
+			if (report.synthesis.kind === "none") return [];
+			const lines = synthesisOnly ? councilSynthesisLines(report) : presentCouncilReport(report).lines;
+			return lines.flatMap((line) => line.split("\n"));
+		}
+	}
 	// A settled council member's answer reads as words even when its record is unverified; the row says so.
 	if (
 		entry.council !== undefined &&
@@ -925,6 +935,18 @@ interface CardContext {
 	identityWidth: number | undefined;
 }
 
+/** Rail line naming each member's `/view dispatch:<runId>` command so the operator can open any answer (#86). */
+function councilMemberOpenLines(entry: WorkerEntryState, width: number): string[] {
+	if (!isSynthesis(entry) || isPending(entry)) return [];
+	const report = parseCouncilReport(entry.text);
+	if (report === null) return [];
+	const items = report.members
+		.filter((member) => !isCouncilSeatNotRun(member) && member.runId.length > 0)
+		.map((member) => `${sanitizeCallTargetText(member.label)}: /view dispatch:${member.runId}`);
+	if (items.length === 0) return [];
+	return railLines(`members ${items.join(SEPARATOR)}`, "annotation", width);
+}
+
 /**
  * A worker as its run row and the rows its tier adds. Under a dispatch header the row nests two cells in and states
  * the run; the header above it carries the counts. A lone card (`/run`, a helper under another call, `/view`)
@@ -958,20 +980,31 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 	const agentPaint =
 		entry.council !== undefined ? (text: string) => councilLabelText(theme, text, entry.council?.color) : undefined;
 	const budget = (limit: number) => (inspect ? Number.POSITIVE_INFINITY : previewBudget(limit, ctx.terminalRows));
-	const reference = detailed ? `/view dispatch:${entry.runId}` : "/view";
+	const synthesisBody = isSynthesis(entry) && !pending && !outcomes;
+	const reference = detailed || synthesisBody ? `/view dispatch:${entry.runId}` : "/view";
 	const answerRows =
-		(!pending || inspect) && (needsInput || policy.workerRows > 0) && entry.text.length > 0 && (!rowOnly || detailed);
+		(!pending || inspect) &&
+		(needsInput || synthesisBody || policy.workerRows > 0) &&
+		entry.text.length > 0 &&
+		(!rowOnly || detailed || synthesisBody);
+	const answerLimit =
+		needsInput && !inspect
+			? CHECKPOINT_PREVIEW_ROWS
+			: synthesisBody && !detailed
+				? Math.max(budget(policy.workerRows), CHECKPOINT_PREVIEW_ROWS)
+				: budget(policy.workerRows);
 	const answer = answerRows
 		? foldRows(
 				(inspect
 					? answerText(entry, pending ? stripDeadToolCallMarkup(entry.text) : entry.text).split("\n")
-					: bodySourceLines(entry, facts.length > 0)
+					: bodySourceLines(entry, facts.length > 0, synthesisBody && !detailed)
 				).flatMap((line) => railLines(redactSecretString(line), needsInput ? "warning" : "assistantProse", width)),
-				needsInput && !inspect ? CHECKPOINT_PREVIEW_ROWS : budget(policy.workerRows),
+				answerLimit,
 				width,
 				reference,
 			)
 		: [];
+	const memberLinks = synthesisBody ? councilMemberOpenLines(entry, width) : [];
 	const trail =
 		!rowOnly && !pending && (inspect || policy.runTrail > 0) ? trailRows(entry, budget(policy.runTrail), width) : [];
 	const tools = !rowOnly && !pending && detailed && trail.length === 0 ? toolLine(entry, width) : null;
@@ -984,6 +1017,7 @@ function workerCardRows(entry: WorkerEntryState, ctx: CardContext): string[] {
 		...(!rowOnly && !pending && detailed ? railLines(joinFacts(routeRow(entry)), "metadata", width) : []),
 		...(inspect ? [...inspectFailureLines(entry, width), ...inspectQualityLines(entry, width)] : []),
 		...answer,
+		...memberLinks,
 		...(outcomes ? [] : attemptLines(entry, width)),
 		...trail,
 		...(tools === null ? [] : [tools]),

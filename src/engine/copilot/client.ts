@@ -421,12 +421,12 @@ interface CopilotModelRow {
 	reasoningLevels?: ThinkingLevel[];
 	/** The listing's `defaultReasoningEffort`, when it names one. */
 	reasoningDefaultLevel?: ThinkingLevel;
-	/** The tier the window and prices were read for; `default` unless the connection opted into `long_context`. */
+	/** The tier the window and prices were read for. */
 	contextTier: CopilotContextTier;
 	prices: CopilotModelPrices | undefined;
 	/**
 	 * The long-context tier's window and prices, when the listing publishes that tier
-	 * (`billing.tokenPrices.longContext`). A copilot-sdk connection with `contextTier: long_context` reads these.
+	 * (`billing.tokenPrices.longContext`). A copilot-sdk connection on `long_context` (the default) reads these.
 	 */
 	longContext?: { contextWindow: number | undefined; prices: CopilotModelPrices | undefined };
 	/** The listing's full billing for this model; absent when the listing states none. */
@@ -455,7 +455,7 @@ export async function listHeldCopilotModels(): Promise<CopilotModelRow[] | null>
 
 /**
  * The prompt budget Copilot enforces sits under the context window; compaction must trip below it. A session
- * on the default tier has the budget `billing.tokenPrices.maxPromptTokens`; one opted into `long_context` has
+ * on the default tier has the budget `billing.tokenPrices.maxPromptTokens`; one on `long_context` has
  * `billing.tokenPrices.longContext.maxPromptTokens`. `capabilities.limits` can describe the long-context tier
  * (live 2026-11-10: Claude Opus 5.5 limits 1M, default tier 200K, the budget the runtime refused at). A model
  * whose listing has no long-context budget keeps its default budget whatever tier was asked for.

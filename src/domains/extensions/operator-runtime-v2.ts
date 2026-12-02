@@ -1514,8 +1514,8 @@ export class OperatorExtensionRuntimeV2 {
 			while (queue.events.length > 0 && this.current(process) && this.queues.get(process) === queue) {
 				const event = queue.events.shift() as ExtensionObservationV2;
 				const lifetime = this.lifetime;
+				let target = process;
 				try {
-					let target = process;
 					if (target.hasUnboundWriteRoots() && this.options.readOnly?.() !== true) {
 						const remaining = queue.events.splice(0);
 						target = await this.rebindWriteRoots(target.extension as ApiV2Extension, target, {
@@ -1531,6 +1531,8 @@ export class OperatorExtensionRuntimeV2 {
 					queue.missed = 0;
 					if (output && lifetime === this.lifetime) this.apply(target, output, "observation");
 				} catch (error) {
+					// Drop pending lifecycle delivery quietly when the runtime was disposed for session close/reload (205).
+					if (this.closed || target.state === "disposed" || !this.current(target)) return;
 					const name = extensionOwnerLabel(process.extension.id);
 					// One late answer under load is not a fault the operator can act on, and the runtime stays up; a
 					// `session_open handler skipped` warning beside `● running` read as a contradiction. A runtime that

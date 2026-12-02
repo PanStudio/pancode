@@ -99,6 +99,7 @@ const KEY_LIST_SHOWN = 3;
 const SNAPSHOT_REASON_WORDS: Readonly<Record<string, string>> = {
 	"turn-start": "before a turn's changes",
 	destructive: "before a destructive call",
+	land: "before the land",
 };
 /** PanCode's own bookkeeping tools: naming one would not tell the operator what the turn changed. */
 const INTERNAL_SNAPSHOT_TOOLS: ReadonlySet<string> = new Set(["store"]);
@@ -245,6 +246,10 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 /** Rows the confirmation shows while the frame has not said how many it has. */
 const REWIND_DEFAULT_ROWS = 22;
 
+function resetsHead(plan: RewindPlan): boolean {
+	return plan.refs.some((ref) => ref.resetsWithRewind === true);
+}
+
 /**
  * The confirmation body: what is restored, what is removed, what is left
  * alone, each under a labelled rule that carries its count, and the exact
@@ -264,6 +269,7 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 		rows.push(...wrapTextWithAnsi(theme.fg(token, text), contentWidth));
 	};
 	const changes = plan.restore.length + plan.remove.length;
+	const headResets = resetsHead(rawPlan);
 	rows.push(
 		chipRow(
 			theme,
@@ -275,8 +281,18 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 			contentWidth,
 		),
 	);
-	if (changes === 0) {
+	if (changes === 0 && !headResets) {
 		wrap("info", "The workspace already matches this snapshot. Nothing would change.");
+	} else if (changes === 0) {
+		wrap(
+			"info",
+			"Files already match this snapshot. Confirming resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.",
+		);
+	} else if (headResets) {
+		wrap(
+			"info",
+			`Restores ${plan.restore.length} file${plan.restore.length === 1 ? "" : "s"}, removes ${plan.remove.length}, and resets HEAD back to the pinned commit. A pre-rewind snapshot is taken first: rewinding to it restores files only and lists the git reset command to restore HEAD.`,
+		);
 	} else {
 		wrap(
 			"info",
@@ -298,15 +314,29 @@ function formatRewindConfirmRows(rawRecord: WorkspaceSnapshotRecord, rawPlan: Re
 	if (plan.refs.length > 0) {
 		rows.push(sectionRule(theme, contentWidth, "Pinned refs", { meta: String(plan.refs.length) }));
 		for (const ref of plan.refs) {
-			wrap("menuDescription", `  ${pinLabel(ref.pin)} ${GLYPH.sep} ${REF_STATE_LABEL[ref.state]}`);
-			if (ref.recover !== null)
+			const autoReset = ref.resetsWithRewind === true;
+			wrap(
+				"menuDescription",
+				`  ${pinLabel(ref.pin)} ${GLYPH.sep} ${REF_STATE_LABEL[ref.state]}${autoReset ? " (resets with rewind)" : ""}`,
+			);
+			if (ref.recover !== null && !autoReset)
 				rows.push(...commandBlock(theme, ref.recover, contentWidth - 2).map((line) => `  ${line}`));
 		}
 	}
 	rows.push(sectionRule(theme, contentWidth, "Never touched"));
-	wrap("annotation", "Gitignored files are never touched. Your Git index, HEAD and branches do not change.");
-	if (plan.refs.some((ref) => ref.recover !== null))
-		wrap("annotation", "A rewind restores files only. Run the commands shown to bring back a moved or deleted ref.");
+	wrap(
+		"annotation",
+		headResets
+			? "Gitignored files are never touched. HEAD and your Git index reset to the pinned commit before the land."
+			: "Gitignored files are never touched. Your Git index, HEAD and branches do not change.",
+	);
+	if (plan.refs.some((ref) => ref.recover !== null && ref.resetsWithRewind !== true))
+		wrap(
+			"annotation",
+			headResets
+				? "Run the commands shown to bring back any other moved or deleted ref."
+				: "A rewind restores files only. Run the commands shown to bring back a moved or deleted ref.",
+		);
 	return rows;
 }
 
@@ -375,7 +405,7 @@ class RewindConfirmBody implements Component, RowBudgetedBody {
 
 export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOptions): OverlayHandle {
 	const body = new RewindConfirmBody(options.record, options.plan);
-	const actionable = options.plan.restore.length + options.plan.remove.length > 0;
+	const actionable = options.plan.restore.length + options.plan.remove.length > 0 || resetsHead(options.plan);
 	let settled = false;
 	const focus = new RewindFocusBox(body, (data: string): void => {
 		if (settled || isKeyRelease(data)) return;
