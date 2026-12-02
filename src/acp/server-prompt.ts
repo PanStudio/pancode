@@ -106,22 +106,29 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 		}
 		validatePromptBlocks(params);
 		const text = promptText(params);
+		const plainText = promptText(params, false);
 		const resources = promptResources(params);
 		if (text.length === 0 && resources.names.length === 0)
 			throw new AcpRequestError(-32602, "prompt text is required", { code: "invalid_params" });
 		const images = promptImages(params);
 		// A line that names an admitted command is invoked below; anything else
 		// that looks like one is screened before it can reach the model.
-		const typed = /^\/([a-z][a-z0-9_-]*)(?:\s|$)/u.exec(text.trim())?.[1];
+		const commandMatch = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/u.exec(text.trim());
+		const typed = commandMatch?.[1];
 		// Before the resume below: a job line for any other session must not move this process's current session first.
 		if (typed === "loop" && session.id !== scope.boundSessionId) {
 			throw new AcpRequestError(-32002, "session is not the bound session", { code: "session_not_bound" });
 		}
-		const screened =
-			text.length === 0 ||
-			(typed !== undefined && scope.commands.availableCommands().some((entry) => entry.name === typed))
-				? undefined
-				: options.commands?.screenPrompt?.(text);
+		const command =
+			typed !== undefined && scope.commands.availableCommands().some((entry) => entry.name === typed) ? typed : undefined;
+		if (command !== undefined && (resources.names.length > 0 || images.length > 0 || plainText !== text)) {
+			throw new AcpRequestError(
+				-32602,
+				`/${command} is an operator command and does not accept attached resources or images. Start the line with \\/ to send it as text.`,
+				{ code: "invalid_params" },
+			);
+		}
+		const screened = text.length === 0 || command !== undefined ? undefined : options.commands?.screenPrompt?.(text);
 		if (screened?.kind === "refuse") throw new AcpRequestError(-32602, screened.message, { code: screened.code });
 		const sentText = screened?.kind === "send" ? screened.text : text;
 		if (images.length > 0 && options.expandPrompt === undefined)
@@ -189,9 +196,6 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 				}
 			}
 			scope.events.runtimeNotices.flush(session.id);
-			const trimmed = text.trim();
-			const commandMatch = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/u.exec(trimmed);
-			const command = commandMatch?.[1];
 			if (screened?.kind === "reference") {
 				// A display-only template is for the operator: no turn, no session entry, no tokens.
 				sendTextChunks(options.transport, session.id, active, "agent_message_chunk", screened.lines.join("\n"));
@@ -215,11 +219,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 					delete active.expansionAbort;
 				}
 				active.sawTurnEnd = true;
-			} else if (
-				command !== undefined &&
-				resources.names.length === 0 &&
-				scope.commands.availableCommands().some((entry) => entry.name === command)
-			) {
+			} else if (command !== undefined) {
 				let argv = commandMatch?.[2]?.trim().split(/\s+/u) ?? [];
 				if (command === "loop") {
 					// A whitespace split would cut a quoted task or program argument into words and keep the quotes.
@@ -256,7 +256,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 					active.errorMessage = result.lines.join("\n");
 				}
 				active.sawTurnEnd = true;
-			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(promptText(params, false)))) {
+			} else if (options.chat.discoverOperatorEgg && (await options.chat.discoverOperatorEgg(plainText))) {
 				active.sawTurnEnd = true;
 			} else if (options.expandPrompt === undefined) {
 				await options.chat.submit(

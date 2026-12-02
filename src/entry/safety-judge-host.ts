@@ -22,12 +22,19 @@ import {
 	type EscapeScopeLedger,
 } from "../domains/safety/escape-scope.js";
 import {
+	type FlowDestination,
+	type FlowRestrictionSet,
+	type InformationFlowPolicy,
+	resolveModelDestination,
+} from "../domains/safety/index.js";
+import {
 	createSafetyJudge,
 	resolveSafetyJudgeConfig,
 	type SafetyJudgeCompletion,
 	type SafetyJudgeNote,
 	type SafetyJudgeOperatorMessage,
 	type SafetyJudgeScreen,
+	type SafetyJudgeScriptFlow,
 	type SafetyJudgeSeat,
 } from "../domains/safety/safety-judge.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -322,12 +329,56 @@ export function createJudgeScreen(deps: {
 	};
 }
 
+/**
+ * Information-flow gate for script files the safety judge would read before sending excerpts to its route.
+ * Labels each script through the project's flow policy first, checks whether those labels may reach the
+ * judge route without tainting the session when the excerpt is withheld, and absorbs the label through
+ * `flow.labelPaths` once the route admits it (matching consult's fail-closed check).
+ */
+export function createSafetyJudgeScriptFlow(deps: {
+	providers: Pick<ProvidersContract, "getConnection">;
+	flow: {
+		policy(): InformationFlowPolicy;
+		refusal(): string | null;
+		admitDestination(destination: FlowDestination, inherited?: FlowRestrictionSet | null): string | null;
+		labelPaths(paths: ReadonlyArray<string>, cwd: string, tool: string): FlowRestrictionSet | null;
+	};
+	labelPaths: (paths: ReadonlyArray<string>, cwd: string) => FlowRestrictionSet | null;
+	cwd?: () => string;
+}): SafetyJudgeScriptFlow {
+	return (input) => {
+		const connection = deps.providers.getConnection(input.connectionId);
+		if (connection === null) return `connection '${input.connectionId}' is not configured`;
+		const wireModelId = input.model ?? connection.defaultModel ?? null;
+		if (wireModelId === null) return `connection '${input.connectionId}' names no model to ask`;
+		const unusable = deps.flow.policy().refusal ?? deps.flow.refusal();
+		if (unusable !== null) return unusable;
+		const cwd = deps.cwd?.() ?? process.cwd();
+		const labels = deps.labelPaths(input.paths, cwd);
+		const destination = resolveModelDestination({
+			connectionId: connection.id,
+			runtimeId: connection.runtime,
+			url: connection.url ?? null,
+			model: wireModelId,
+		});
+		const refusal = deps.flow.admitDestination(destination, labels);
+		if (refusal !== null) return refusal;
+		if (labels !== null && labels.restrictions.length > 0) {
+			deps.flow.labelPaths(input.paths, cwd, "safety-judge");
+			const absorbed = deps.flow.refusal();
+			if (absorbed !== null) return absorbed;
+		}
+		return null;
+	};
+}
+
 export function createSafetyJudgeHost(deps: {
 	settings: () => Readonly<PancodeSettings>;
 	complete: SafetyJudgeCompletion;
 	session: () => SessionContract | undefined;
 	safety: Pick<SafetyContract, "decisions"> | undefined;
 	screen?: SafetyJudgeScreen;
+	admitScriptFlow?: SafetyJudgeScriptFlow;
 	/** Either escalation threshold was reached; contained yolo ends its run on it (ob-yolo D4). */
 	onEscalation?: (note: SafetyJudgeNote) => void;
 }): SafetyJudgeSeat & { escapeScopes: EscapeScopeLedger } {
@@ -335,6 +386,7 @@ export function createSafetyJudgeHost(deps: {
 		config: () => resolveSafetyJudgeConfig(deps.settings()),
 		complete: deps.complete,
 		...(deps.screen !== undefined ? { screen: deps.screen } : {}),
+		...(deps.admitScriptFlow !== undefined ? { admitScriptFlow: deps.admitScriptFlow } : {}),
 		session: () => deps.session()?.current()?.id ?? null,
 		operatorMessages: ({ turnId }) => {
 			const session = deps.session();

@@ -10,6 +10,9 @@
 import { randomBytes } from "node:crypto";
 import type { PancodeSettings } from "../../core/config.js";
 import { ownerTelemetryContext, withTelemetryContext } from "../../core/telemetry/context.js";
+import type { FactSum } from "../../core/telemetry/fact.js";
+import { factKnownValue } from "../../core/telemetry/known.js";
+import { sumFactSums } from "../../core/telemetry/pricing.js";
 import type { TurnConstraints } from "../../core/turn-constraints.js";
 import type { DecisionLedgerEntry } from "../session/entries.js";
 import { clearRootCancelRequest, readRootCancelRequest } from "./cancel-requests.js";
@@ -18,12 +21,13 @@ import type { DispatchContract } from "./contract.js";
 import {
 	type FleetEndCause,
 	type FleetEndStep,
+	fleetCostCapStopMessage,
 	fleetEndDocument,
 	fleetEndStep,
 	fleetRunFailedMessage,
 	fleetStepFailureReason,
 } from "./fleet-end-document.js";
-import { writeFleetResult, writeFleetRootRecord } from "./fleet-root-record.js";
+import { markFleetResultNotSaved, writeFleetResult, writeFleetRootRecord } from "./fleet-root-record.js";
 import { executeFleetRun } from "./fleet-run.js";
 import type { FleetRunPreview, FleetRunPreviewRoute } from "./fleet-run-preview.js";
 import type {
@@ -41,6 +45,8 @@ import { WriterSetBusyError } from "./writer-set.js";
 const ROOT_STOP_POLL_MS = 250;
 /** A first step that waits on proposals or endpoint capacity is running, not failed; admission stops waiting here. */
 const ADMISSION_CAP_MS = 30_000;
+/** Matches CLI EXIT_CODES.limitReached (4) for a fleet stopped at its spend cap. */
+const EXIT_LIMIT_REACHED = 4;
 
 /** Who started the run: the operator approved it on a surface, or the main agent asked for it and the operator approved. */
 export type FleetRunOrigin = "operator" | "model";
@@ -120,11 +126,13 @@ export interface FleetRunInFlight {
 	readonly origin: FleetRunOrigin;
 }
 
-/** A detached root whose sealed result the main agent has not read yet. */
+/** A detached root whose outcome the main agent has not read yet. */
 export interface FleetRunUncollected {
 	readonly rootId: string;
 	readonly name: string;
 	readonly sealed: boolean;
+	/** Present when the run finished but persisting its durable fleet result failed. */
+	readonly resultError?: string;
 }
 
 export interface FleetRunLauncherDeps {
@@ -235,10 +243,20 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 
 		const abort = new AbortController();
 		let stoppedBy: FleetRunStopper | null = null;
+		let stopCause: "stopped" | "max_cost_usd" | null = null;
+		const budgetUsd = preview.budget.playbookUsd;
+		let spent: FactSum = sumFactSums([]);
 		const stop = (by: FleetRunStopper): void => {
 			if (abort.signal.aborted) return;
 			stoppedBy = by;
+			stopCause = "stopped";
 			abort.abort();
+		};
+		const stopForBudget = (message: string): void => {
+			if (abort.signal.aborted) return;
+			stopCause = "max_cost_usd";
+			observer.notice?.(message);
+			abort.abort(new Error(message));
 		};
 		const checkRootStop = (): void => {
 			if (!abort.signal.aborted && readRootCancelRequest(rootId) !== null) stop("fleet_stop");
@@ -309,7 +327,10 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				const step = fleetEndStep(outcome);
 				steps.push(step);
 				if (step.outcome === "failed") failures.push({ stepId: step.stepId, reason: fleetStepFailureReason(outcome) });
+				if (outcome.replayed !== true && outcome.pricing !== undefined) spent = sumFactSums([spent, outcome.pricing.usd]);
 				observer.stepSettled?.(rootId, outcome);
+				const budgetStop = fleetCostCapStopMessage(spent, budgetUsd);
+				if (budgetStop !== null) stopForBudget(budgetStop);
 			},
 			onWorktreeKept: (kept) => {
 				worktree = kept;
@@ -319,28 +340,27 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 
 		const seal = (settledRun: { ok: true; outcome: FleetRunOutcome } | { ok: false; error: unknown }) => {
 			clearInterval(stopPoll);
-			running = null;
-			const pending = uncollected.get(rootId);
-			if (pending !== undefined) uncollected.set(rootId, { ...pending, sealed: true });
 			const outcome = settledRun.ok ? settledRun.outcome : null;
-			const refusedBeforeStep = !settledRun.ok && stoppedBy === null && !stepDispatched;
+			const refusedBeforeStep = !settledRun.ok && stopCause === null && !stepDispatched;
 			const cleanRun = outcome?.cleanRun ?? false;
 			const notRunStepIds = outcome?.notRunStepIds ?? [];
 			const causes: FleetEndCause[] = [];
 			let exitCode: number;
-			if (settledRun.ok || stoppedBy !== null) {
+			if (settledRun.ok || stopCause !== null) {
 				if (stoppedBy !== null) causes.push({ code: "interrupted", signal: null, by: stoppedBy });
+				if (stopCause === "max_cost_usd") {
+					causes.push({ code: "max_cost_usd", limitUsd: budgetUsd, spentUsd: factKnownValue(spent) });
+				}
 				if (!cleanRun) {
 					const message = fleetRunFailedMessage(failures, notRunStepIds);
 					causes.push({ code: "run_failed", ...(message !== null ? { message } : {}) });
 				}
-				exitCode = cleanRun ? 0 : 1;
+				exitCode = stopCause === "max_cost_usd" ? EXIT_LIMIT_REACHED : cleanRun ? 0 : 1;
 			} else {
 				const message = errorText(settledRun.error);
 				causes.push({ code: started && !refusedBeforeStep ? "run_failed" : "not_started", message });
 				exitCode = settledRun.error instanceof WriterSetBusyError ? 1 : 2;
 			}
-			const budgetUsd = preview.budget.playbookUsd;
 			const document = fleetEndDocument(
 				{
 					rootId,
@@ -349,7 +369,7 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 					started,
 					refusedBeforeStep,
 					steps,
-					stopCause: stoppedBy !== null ? "stopped" : null,
+					stopCause,
 					cleanRun,
 					notRunStepIds,
 					totalCost: outcome?.totalCost ?? null,
@@ -358,20 +378,35 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 					limits: {
 						maxCostUsd: budgetUsd,
 						maxCostSource: budgetUsd === null ? null : "playbook",
-						enforced: false,
-						overshootPossible: false,
+						enforced: budgetUsd !== null,
+						overshootPossible: budgetUsd !== null,
 						timeoutMs: null,
 					},
 				},
 				exitCode,
 				causes,
 			);
+			let resultError: string | null = null;
 			try {
-				// The result before the sealed mark, so `fleet wait` never sees a sealed root without its document.
+				// Persist the durable result FIRST, before marking sealed in memory or announcing settlement.
 				writeFleetResult(rootId, document);
-				clearRootCancelRequest(rootId);
 			} catch (error) {
-				observer.notice?.(`could not persist the fleet result for ${rootId}: ${errorText(error)}`);
+				resultError = errorText(error);
+				markFleetResultNotSaved(rootId, resultError);
+				observer.notice?.(`could not persist the fleet result for ${rootId}: ${resultError}`);
+			}
+			try {
+				clearRootCancelRequest(rootId);
+			} catch {
+				// A read-only or full state dir may reject cancel-request cleanup; never throw out of settlement.
+			}
+			running = null;
+			const pending = uncollected.get(rootId);
+			if (pending !== undefined) {
+				uncollected.set(
+					rootId,
+					resultError === null ? { ...pending, sealed: true } : { ...pending, sealed: false, resultError },
+				);
 			}
 			if (settledRun.ok) {
 				admit({
@@ -383,7 +418,13 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				// refused its reservation.
 				admit({ status: started ? "failed" : "refused", reason: errorText(settledRun.error) });
 			}
-			return { rootId, stoppedBy, exitCode, document, ...settledRun };
+			return {
+				rootId,
+				stoppedBy,
+				exitCode,
+				document,
+				...settledRun,
+			};
 		};
 
 		const execute = deps.run ?? executeFleetRun;

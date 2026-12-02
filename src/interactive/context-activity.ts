@@ -107,7 +107,7 @@ export function formatContextActivityRailLines(
 				? GLYPH.dot
 				: done
 					? GLYPH.ok
-					: spinnerFrame(tick);
+					: spinnerFrame(tick, true);
 	const title = theme.fg(tone, `${glyph} ${CONTEXT_KIND_TITLES[activity.kind]}`);
 	const step = settled
 		? outcome
