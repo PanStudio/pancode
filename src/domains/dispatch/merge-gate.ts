@@ -68,9 +68,9 @@ export function extractStructuredCommitAuthorship(
 
 /**
  * The commit message for a task worktree: the worker's own commitMessage, else its
- * summary, else its task. A partial result never takes the worker's words, which
- * either claim the change ("fix: ...") or report the failure ("Could not finish
- * everything"); its subject marks it partial over the task it was given.
+ * summary, else its task. A partial result prefixes `partial: ` onto the worker's
+ * authored commitMessage when present, else onto the first non-empty line of its
+ * task, avoiding failure-report summary prose.
  */
 export function taskWorktreeCommitMessage(input: {
 	task: string;
