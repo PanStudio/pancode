@@ -25,6 +25,7 @@ import type { AutonomyReport } from "../../domains/safety/autonomy-window.js";
 import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoopEvent, StepPipelineEnd } from "../../session-control/chat-loop.js";
 import type { VIA_GATEWAY } from "../../tools/gateway-display.js";
+import type { RecordedScriptedAnswer } from "../run-answers.js";
 
 export const RUN_JSON_SCHEMA_VERSION = 1;
 
@@ -233,6 +234,8 @@ export interface RunJsonRunEndFrame {
 		| "judgeAllowedAttempts"
 	>;
 	stepPipeline?: StepPipelineEnd;
+	/** Scripted answers supplied from `--answers`, in order, each naming the rule that matched. */
+	scriptedAnswers?: RecordedScriptedAnswer[];
 }
 
 /** One `run --verify` check, run with bash in the run's cwd once the turn settled. */

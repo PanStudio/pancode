@@ -39,6 +39,16 @@ export interface UnscriptedQuestion {
 	reason: string;
 }
 
+/** One question answered from `--answers`, naming the rule that matched it. */
+export interface RecordedScriptedAnswer {
+	rule: string;
+	file: string;
+	question: string;
+	header?: string;
+	checkpoint?: string;
+	answer: string;
+}
+
 export interface ScriptedAnswers {
 	/** The answers file as the operator named it, resolved to an absolute path. */
 	readonly file: string;
@@ -50,6 +60,8 @@ export interface ScriptedAnswers {
 	readonly askUser: AskUserHandler;
 	/** The headless extension host's handler: answers each extension interview step from the file. */
 	readonly interview: AskUserHandler;
+	/** Every scripted answer supplied so far, in order, with the matching rule. */
+	answered(): ReadonlyArray<RecordedScriptedAnswer>;
 	/** The first question the file could not answer; null while every question matched. */
 	unscripted(): UnscriptedQuestion | null;
 	/** Told once, synchronously, when the first unscripted question cancels its round. */
@@ -119,6 +131,7 @@ export function unscriptedRunMessage(answers: ScriptedAnswers, question: Unscrip
 
 function createScriptedAnswers(file: string, rules: ReadonlyArray<AnswerRule>): ScriptedAnswers {
 	let first: UnscriptedQuestion | null = null;
+	const recorded: RecordedScriptedAnswer[] = [];
 	const listeners = new Set<(question: UnscriptedQuestion) => void>();
 	const unscripted = (question: AskUserQuestion, reason: string): AskUserResult => {
 		if (first === null) {
@@ -138,13 +151,23 @@ function createScriptedAnswers(file: string, rules: ReadonlyArray<AnswerRule>): 
 		const ended = first;
 		if (ended !== null) return { answers: [], cancelled: true, unscripted: true };
 		const answers: AskUserAnswer[] = [];
+		const matched: RecordedScriptedAnswer[] = [];
 		for (const question of questions) {
 			const rule = rules.find((candidate) => matches(candidate, question));
 			if (rule === undefined) return unscripted(question, `no entry in ${path.basename(file)} matches it`);
 			const resolved = answerFor(rule, question, file);
 			if ("refusal" in resolved) return unscripted(question, resolved.refusal);
 			answers.push(resolved.answer);
+			matched.push({
+				rule: rule.label,
+				file,
+				question: question.question,
+				...(question.header !== undefined ? { header: question.header } : {}),
+				...(question.checkpoint !== undefined ? { checkpoint: question.checkpoint } : {}),
+				answer: resolved.answer.answer,
+			});
 		}
+		recorded.push(...matched);
 		return { answers };
 	};
 	return {
@@ -155,6 +178,7 @@ function createScriptedAnswers(file: string, rules: ReadonlyArray<AnswerRule>): 
 				? interview(questions, options)
 				: Promise.resolve({ answers: [], cancelled: true, noOperator: true }),
 		interview,
+		answered: () => recorded,
 		unscripted: () => first,
 		onUnscripted(listener) {
 			listeners.add(listener);

@@ -23,6 +23,7 @@ import { failsTheSameOnBase } from "../../domains/dispatch/host-verification-not
 import type { RunCallUsage, RunUsageFacts } from "../../domains/dispatch/run-call-usage.js";
 import type { RunResult } from "../../domains/dispatch/types.js";
 import { EXIT_CODES, EXPLORATION_STALLED_EXIT_CODE } from "../lib/exit-codes.js";
+import type { RecordedScriptedAnswer } from "../run-answers.js";
 import type { RunJsonDispatchedRunOutcome, RunJsonVerifyResult } from "./run-json-schema.js";
 
 export const RUN_RESULT_SCHEMA_VERSION = 3;
@@ -522,6 +523,8 @@ export interface RunResultEnvelopeV2 {
 	timings: { sessionReadyMs?: number; firstRequestMs?: number; firstTokenMs?: number };
 	/** Present when the run was given any limit (SPEC 6.9). */
 	limits?: RunLimitsV2;
+	/** `--answers`: scripted answers supplied during the run, in order, naming each rule that matched. */
+	scriptedAnswers?: RecordedScriptedAnswer[];
 	/** `--dry-run`: what the run would do; present only with outcome `previewed`. */
 	plan?: Readonly<Record<string, unknown>>;
 }

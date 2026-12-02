@@ -68,6 +68,10 @@ export function createHeadlessJsonStream(params: {
 		return stepPipeline === null ? {} : { stepPipeline };
 	};
 	// The host's verdict, which the JSON stream's run_end carries (S-51).
+	const scriptedAnswersField = () => {
+		const answered = options.answers?.answered();
+		return answered !== undefined && answered.length > 0 ? { scriptedAnswers: [...answered] } : {};
+	};
 	const runVerdict = (terminal: HeadlessTerminalOutcome, endedAt: string) => ({
 		startedAt,
 		endedAt,
@@ -76,6 +80,7 @@ export function createHeadlessJsonStream(params: {
 		outcome: terminal.outcome,
 		...(terminal.outcomeDetail !== undefined ? { outcomeDetail: terminal.outcomeDetail } : {}),
 		...stepPipelineField(),
+		...scriptedAnswersField(),
 		safety: {
 			decisions: { ...runStats.decisions },
 			blockedAttempts: [...runStats.blockedAttempts],
@@ -138,7 +143,11 @@ export function createHeadlessJsonStream(params: {
 		runEndWritten = true;
 		// The v2 envelope's `tools` (CLI audit 8): the main agent's own calls, the ones refused, and the paths it wrote.
 		const totals = toolTotals(runStats.toolStats);
-		noteMainRunV2({ tools: { calls: totals.calls, refused: totals.blocked, writes: writtenPaths(runStats) } });
+		const answered = options.answers?.answered();
+		noteMainRunV2({
+			tools: { calls: totals.calls, refused: totals.blocked, writes: writtenPaths(runStats) },
+			...(answered !== undefined && answered.length > 0 ? { scriptedAnswers: answered } : {}),
+		});
 		writeJsonHeader(true, true);
 		queueFrame({ type: "run_end", ...runVerdict(terminal, new Date().toISOString()) });
 	};
