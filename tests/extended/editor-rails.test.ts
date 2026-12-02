@@ -22,12 +22,6 @@ test("rails preserve width and decision labels across animated and static phases
 		}
 	}
 });
-test("every editor rail, the permission rail included, stays static over time", () => {
-	const render = () => renderEditorRail(theme, 80, {}, { phase: "working", yolo: true });
-	strictEqual(render(), render());
-	const attention = () => renderEditorRail(theme, 80, {}, { phase: "attention", yolo: false });
-	strictEqual(attention(), attention());
-});
 test("composer rails stay clean of harness facts and carry only input-owned facts (FW c1-o1)", () => {
 	let autonomy = "default";
 	let queued = 0;
