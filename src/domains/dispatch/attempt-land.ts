@@ -220,6 +220,7 @@ export async function landAttemptWorktree(
 				try {
 					// A live claim reads as a running task to fleet land; the closing settle repeats this harmlessly.
 					settleTaskWorktree(req.taskWorktree, preview);
+					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
 					const landed = landHeldTaskBranch({
 						worktree: req.taskWorktree,
 						preview,

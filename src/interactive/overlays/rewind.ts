@@ -99,6 +99,7 @@ const KEY_LIST_SHOWN = 3;
 const SNAPSHOT_REASON_WORDS: Readonly<Record<string, string>> = {
 	"turn-start": "before a turn's changes",
 	destructive: "before a destructive call",
+	land: "before the land",
 };
 /** PanCode's own bookkeeping tools: naming one would not tell the operator what the turn changed. */
 const INTERNAL_SNAPSHOT_TOOLS: ReadonlySet<string> = new Set(["store"]);

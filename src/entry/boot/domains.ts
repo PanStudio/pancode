@@ -8,6 +8,7 @@ import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
 import type { StartupTimer } from "../../core/startup-timer.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { type getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../../core/termination.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { createAgentsDomainModule } from "../../domains/agents/module.js";
 import { ConfigDomainModule, createConfigDomainModule } from "../../domains/config/module.js";
 import { createContextDomainModule } from "../../domains/context/module.js";
@@ -37,6 +38,7 @@ import { unattendedWindowMs } from "../../domains/safety/unattended.js";
 import { createSchedulingDomainModule } from "../../domains/scheduling/module.js";
 import { SessionDomainModule } from "../../domains/session/module.js";
 import { createTelemetryDomain } from "../../domains/telemetry/module.js";
+import { createWorkspaceSnapshots } from "../../domains/workspace-snapshots/index.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { BUILTIN_SLASH_COMMANDS } from "../../session-control/slash-commands.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
@@ -171,6 +173,16 @@ export async function loadBootDomains(input: BootDomainsInput) {
 					}
 				: {}),
 			getSettings: () => cells.effectiveSettingsForDispatch?.(),
+			beforeLandSnapshot: async (cwd) => {
+				if (cells.getCurrentSettings().safety.snapshots === "off") return;
+				const sessionId = cells.sessionOriginForDispatch?.()?.id;
+				if (!sessionId) return;
+				await createWorkspaceSnapshots({ stateDir: pancodeStateDir(), sessionId, cwd }).snapshot({
+					reason: "land",
+					tool: "dispatch",
+					refs: { head: true, stash: false, branches: [] },
+				});
+			},
 			// A native worker's tool calls reach this session's extension hooks.
 			workerHooks: {
 				declarations: () => workerHookSource?.declarations() ?? [],

@@ -171,6 +171,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			if (moved !== null) return { ...refused(`the operator chose Land, but ${moved}`), branch: plan.branch };
 			const refusal = hostLandRefusal(landing, protectedNow());
 			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
+			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
 			const result = executeTaskLand(landing);
 			return {
 				outcome: "landed",
