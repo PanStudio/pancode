@@ -53,6 +53,8 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.
 
+For every decision (for example D-071), commit, or file this session authored, include a one-line subject stating what it decided or changed — never list a decision or commit by number alone. Keep independent findings, failures, and limitations separate; never merge separate observations into a causal claim unless the conversation established that cause.
+
 Copy every literal the user stated verbatim into Constraints & Preferences or Critical Context: codewords, passphrases, names, numbers, versions, paths, URLs, identifiers, and decisions the user made. This holds even when the assistant declined to store the value as memory or called it conversation-only. A literal the user asked to be remembered is never droppable.
 
 A count or quantity the assistant worked out itself (helpers in a file, lines, matches, passing or failing tests) is its own tally, not a measurement: write it with "(unverified)" after it so the next turn recounts before relying on it. PanCode appends an <exact-facts> block of measured line counts and tool results after the checkpoint; do not write one yourself.`;
