@@ -79,7 +79,10 @@ const NPM_SCRIPT_ALIASES: Readonly<Record<string, string>> = {
  * judges that against the operator's words. Empty when no step runs a script
  * the manifest defines; a manifest that cannot be read says so.
  */
-export function projectScriptConsequences(call: ClassifierCall): string[] {
+export function projectScriptConsequences(
+	call: ClassifierCall,
+	admitPath?: (paths: ReadonlyArray<string>) => string | null,
+): string[] {
 	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return [];
 	const command = call.args?.command;
 	if (typeof command !== "string") return [];
@@ -95,9 +98,21 @@ export function projectScriptConsequences(call: ClassifierCall): string[] {
 	}
 	if (names.length === 0) return [];
 	const cwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : process.cwd();
+	const manifestPath = resolve(process.cwd(), cwd, "package.json");
+	if (admitPath !== undefined) {
+		const canonical = canonicalizePath(manifestPath);
+		const checkPaths = canonical !== null && canonical !== manifestPath ? [manifestPath, canonical] : [manifestPath];
+		let refusal: string | null;
+		try {
+			refusal = admitPath(checkPaths);
+		} catch (error) {
+			refusal = error instanceof Error ? error.message : String(error);
+		}
+		if (refusal !== null) return ["package.json script body withheld by information-flow policy"];
+	}
 	let scripts: Record<string, unknown> | undefined;
 	try {
-		const manifest = JSON.parse(readFileSync(resolve(process.cwd(), cwd, "package.json"), "utf8")) as {
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
 			scripts?: Record<string, unknown>;
 		};
 		scripts = manifest.scripts;

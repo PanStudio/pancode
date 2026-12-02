@@ -487,10 +487,19 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				} catch {
 					// A consequence sentence is a feature for the judge, never a precondition.
 				}
+				const admitScriptFlow = deps.admitScriptFlow;
+				const admitScriptPath =
+					admitScriptFlow === undefined
+						? undefined
+						: (paths: ReadonlyArray<string>) => admitScriptFlow({ paths, connectionId, model: config.model });
 				try {
 					// What a named project script executes, so approving its name is not approving an unread body,
 					// and what a store put replaces.
-					consequences = [...consequences, ...projectScriptConsequences(call), ...storeReplaceConsequences(call)];
+					consequences = [
+						...consequences,
+						...projectScriptConsequences(call, admitScriptPath),
+						...storeReplaceConsequences(call),
+					];
 				} catch {
 					// As above: a feature, never a precondition.
 				}
@@ -503,14 +512,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					// directory approves a file the judge has read, not an unseen one (M-5). Paths are flow-checked
 					// before reading so source rules can withhold an excerpt from the judge route.
 					if (config.roots !== undefined) {
-						const admitScriptFlow = deps.admitScriptFlow;
-						scripts = scriptFilesRun(
-							call,
-							[config.roots.workspace, ...config.roots.scratch],
-							admitScriptFlow === undefined
-								? undefined
-								: (paths) => admitScriptFlow({ paths, connectionId, model: config.model }),
-						);
+						scripts = scriptFilesRun(call, [config.roots.workspace, ...config.roots.scratch], admitScriptPath);
 					}
 				} catch {
 					// As above.
