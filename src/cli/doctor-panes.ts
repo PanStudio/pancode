@@ -146,12 +146,10 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 		panesModeFinding(env, detection, { allowEditorTerminal }),
 		{
 			ok: true,
-			level: detection.socketPath === null || detection.server === null ? "warn" : "ok",
 			name: "panes socket",
-			detail:
-				detection.socketPath === null || detection.server === null
-					? `no socket answered; tried ${detection.candidates.join(", ")}`
-					: `${detection.socketPath} answered a ping (herdr ${detection.server.version})`,
+			...(detection.server === null
+				? { level: "warn", detail: `no socket answered; tried ${env.HERDR_SOCKET_PATH}` }
+				: { level: "ok", detail: `${env.HERDR_SOCKET_PATH} answered a ping (herdr ${detection.server.version})` }),
 		},
 	];
 
