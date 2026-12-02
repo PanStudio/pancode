@@ -427,13 +427,14 @@ async function stopHostedPancode(host: Host, paneId: string): Promise<void> {
 	const hosted = readWorkspacePid(host.socketPath, paneId);
 	if (hosted === null) return;
 	const identity = { host: hostname(), pid: hosted.pid, birthToken: hosted.birthToken };
-	if (processIdentityAlive(identity) !== true) return;
+	const marker = exitMarkerPath(host.socketPath, paneId);
+	// Re-check both marker and identity immediately before SIGTERM to guard against PID reuse (macOS birth tokens are pid-based).
+	if (existsSync(marker) || processIdentityAlive(identity) !== true) return;
 	try {
 		process.kill(hosted.pid, "SIGTERM");
 	} catch {
 		return;
 	}
-	const marker = exitMarkerPath(host.socketPath, paneId);
 	const deadline = performance.now() + HOSTED_PANCODE_STOP_TIMEOUT_MS;
 	while (performance.now() < deadline) {
 		if (existsSync(marker) || processIdentityAlive(identity) !== true) return;
@@ -560,8 +561,10 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			const holder = heldByLauncher(running);
 			if (holder !== null) {
 				await client.close();
-				if (holder.ssh) return { detachHolder: holder };
-				if (host.options.ssh) {
+				// Only an SSH relaunch detaches a prior SSH holder (and only on POSIX, where SIGHUP exists).
+				// A local terminal keeps multi-slot separation so it never hijacks a live SSH session (#420).
+				if (holder.ssh && host.options.ssh && process.platform !== "win32") return { detachHolder: holder };
+				if (host.options.ssh && process.platform !== "win32") {
 					return {
 						refused: `this folder's PanCode session is already open in another terminal, pid ${holder.pid}; detach or close it before rejoining over SSH`,
 						blockSlots: true,
@@ -667,6 +670,8 @@ function launchFailureReason(error: unknown, fallback: string): string {
 /** Signal a stale SSH launcher with SIGHUP (detach) outside the session lock and wait for it to exit. */
 async function detachSshHolder(holder: LauncherHolder): Promise<boolean> {
 	const identity = { host: hostname(), pid: holder.pid, birthToken: holder.birthToken };
+	// Re-verify identity after releasing the lock so a recycled PID is never signalled.
+	if (processIdentityAlive(identity) !== true) return true;
 	try {
 		process.kill(holder.pid, "SIGHUP");
 	} catch {
@@ -727,7 +732,7 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 			if (!detached) {
 				return {
 					status: "refused",
-					reason: `this folder's PanCode session is still held by SSH client pid ${holder.pid} and did not detach; stop pid ${holder.pid} before rejoining`,
+					reason: `this folder's PanCode session is still held by SSH client pid ${holder.pid} and did not detach; run \`kill -HUP ${holder.pid}\` to detach it before rejoining`,
 				};
 			}
 			attempt = await tryOpen();
@@ -735,7 +740,7 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 			if ("detachHolder" in attempt.opened) {
 				return {
 					status: "refused",
-					reason: `this folder's PanCode session is still held by SSH client pid ${attempt.opened.detachHolder.pid}; retry or stop it before rejoining`,
+					reason: `this folder's PanCode session is still held by SSH client pid ${attempt.opened.detachHolder.pid}; retry or run \`kill -HUP ${attempt.opened.detachHolder.pid}\` to detach it before rejoining`,
 				};
 			}
 		}
@@ -806,9 +811,8 @@ async function attachWorkspace(
 	// The client owns the terminal, so Ctrl+C belongs to the pane it is typed in.
 	const ignore = (): void => undefined;
 	let termination: Promise<void> | null = null;
-	// A hangup (dropped SSH link or closed terminal) detaches the client so the
-	// hosted PanCode keeps running and a later launch can rejoin it. SIGTERM ends
-	// a workspace this launcher created after stopping the hosted PanCode cleanly.
+	// Over SSH, SIGHUP (dropped link) detaches the client so the hosted PanCode keeps running for rejoin.
+	// On a local terminal, SIGHUP ends the workspace as SIGTERM does so closing a window does not leave an unattended session.
 	const detachOnHangup = (): void => {
 		signalExitCode = 129;
 		clearInterval(poll);
@@ -816,8 +820,8 @@ async function attachWorkspace(
 			host.platform.detach(attach);
 		})();
 	};
-	const terminate = (): void => {
-		const code = 143;
+	const terminate = (signal: NodeJS.Signals): void => {
+		const code = signal === "SIGHUP" ? 129 : 143;
 		signalExitCode = code;
 		clearInterval(poll);
 		termination ??= (async () => {
@@ -845,9 +849,10 @@ async function attachWorkspace(
 			host.platform.detach(attach);
 		})();
 	};
+	const hangupHandler = host.options.ssh ? detachOnHangup : terminate;
 	process.on("SIGINT", ignore);
 	process.on("SIGTERM", terminate);
-	process.on("SIGHUP", detachOnHangup);
+	process.on("SIGHUP", hangupHandler);
 	const exit = await new Promise<{ code: number } | { spawnError: Error }>((resolve) => {
 		attach.once("error", (error) => resolve({ spawnError: error }));
 		attach.once("exit", (code) => resolve({ code: code ?? 0 }));
@@ -862,10 +867,17 @@ async function attachWorkspace(
 		// boots here instead. The PanCode this launch started in a pane nobody can
 		// see would otherwise run on unattended, so what this launch made is
 		// undone; a workspace it reattached to is another launch's and stays.
+		// Stop the hosted PanCode outside the lock so the 6 s drain grace does not block peer launches.
+		if (opened.createdWorkspace) {
+			try {
+				if (await stillOwnsWorkspace(client, opened)) await stopHostedPancode(host, pancodePane.paneId);
+			} catch {
+				// Best-effort stop before undo.
+			}
+		}
 		try {
 			await withStateFileLock(lockTarget, async () => {
 				if (!(await stillOwnsWorkspace(client, opened))) return;
-				if (opened.createdWorkspace) await stopHostedPancode(host, pancodePane.paneId);
 				await undoLaunch(host, client, {
 					workspaceId: opened.createdWorkspace ? workspaceId : null,
 					startedServer: opened.startedServer,
@@ -876,7 +888,7 @@ async function attachWorkspace(
 		}
 		await client.close();
 		process.off("SIGTERM", terminate);
-		process.off("SIGHUP", detachOnHangup);
+		process.off("SIGHUP", hangupHandler);
 		const spawnCode = (exit.spawnError as NodeJS.ErrnoException).code;
 		const reason =
 			spawnCode === "ENOENT" || spawnCode === "EACCES"
@@ -920,7 +932,7 @@ async function attachWorkspace(
 	}
 	await client.close();
 	process.off("SIGTERM", terminate);
-	process.off("SIGHUP", detachOnHangup);
+	process.off("SIGHUP", hangupHandler);
 	// A hangup the launcher sent is the clean way out, not a failure to report.
 	return {
 		status: "closed",

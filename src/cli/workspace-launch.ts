@@ -200,6 +200,7 @@ export async function maybeLaunchWorkspace(
 		herdrPath: herdr.binaryPath,
 		herdrVersion: herdr.version,
 		nested: eligibility.nested,
+		// OpenSSH exports these; note SSH_CONNECTION can linger inside tmux started over SSH.
 		ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
 		outputStyle: settings.interface.outputDetail,
 		cwd: process.cwd(),
