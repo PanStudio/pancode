@@ -76,6 +76,9 @@ function restrictionVisibility(
 		if (!underHidden(target)) return true;
 		// A directory mask that shows subtrees back stays, since they are PanCode's own paths the command needs.
 		if (mask.kind === "directory" && (mask.reveal ?? []).length > 0) return true;
+		// A writable private scratch mount (such as ~/.cache for workers and host verification) stays even when
+		// $HOME is hidden under listed homeReads.
+		if (mask.kind === "directory" && mask.createIfAbsent === true && mask.readOnly !== true) return true;
 		if (shown.some((root) => isSameOrDescendant(target, root))) return true;
 		// A listed subpath or symlink inside a masked directory (such as ~/.ssh/id_rsa under ~/.ssh) still needs
 		// the directory mask to shadow it.
