@@ -138,28 +138,16 @@ export function buildBwrapInvocation(
 			if (isStrictDescendant(entry, SANDBOX_TMP)) args.push("--ro-bind-try", entry, entry);
 		}
 	}
-	// A directory strictly inside a whole-directory mask that sits outside the hidden trees (such as /mnt/wslg/distro
-	// under WSL2's /mnt/wslg) would be buried by that mask and its read-only remount would find no mount point.
-	// An equal-path mask (such as a second mount of / that aliases both secrets and home) stays in `hidden` instead
-	// so the two do not cancel each other out.
-	const rawHidden = uniquePaths(spec.readRestriction?.hidden);
-	const topHidden = rawHidden.filter((dir) => !rawHidden.some((other) => isStrictDescendant(dir, other)));
-	const blanket = spec.maskedPaths.filter((mask) => mask.kind === "directory" && (mask.reveal ?? []).length === 0);
-	const hidden = topHidden.filter(
-		(dir) =>
-			!blanket.some((mask) => {
-				const maskPath = bindPath(mask.path);
-				return isStrictDescendant(dir, maskPath) && !topHidden.some((other) => isSameOrDescendant(maskPath, other));
-			}),
-	);
-	for (const dir of hidden) args.push("--tmpfs", dir);
-	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
-	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
-	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
 	const writableRoots = uniquePaths(spec.writableRoots).filter(
 		(entry) => tmpSource === undefined || entry !== SANDBOX_TMP,
 	);
-	const tmpReplaced = tmpSource !== undefined || (spec.privateTmp !== false && !writableRoots.includes(SANDBOX_TMP));
+	const rebindsHostTmp = [
+		...writableRoots,
+		...uniquePaths(spec.readOnlyPaths),
+		...uniquePaths(spec.gitWritablePaths),
+		...uniquePaths(spec.readRestriction?.exposed),
+	].some((root) => isSameOrDescendant(SANDBOX_TMP, root));
+	const tmpReplaced = (tmpSource !== undefined || spec.privateTmp !== false) && !rebindsHostTmp;
 	const tmpBoundRoots = !tmpReplaced
 		? []
 		: uniquePaths([
@@ -169,13 +157,35 @@ export function buildBwrapInvocation(
 				...writableRoots,
 				...(spec.gitWritablePaths ?? []),
 			]).filter((entry) => isStrictDescendant(entry, SANDBOX_TMP));
-	// When /tmp is replaced by a private tmpfs or a scratch tmpBind, host /tmp/... protections
-	// outside any explicitly bound /tmp/... root must not bind over the replacement (a bind onto
-	// tmpSource creates a host mountpoint such as <scratch>/.git).
+	// When /tmp is replaced by a private tmpfs or a scratch tmpBind and nothing later re-exposes host /tmp,
+	// host /tmp/... protections outside any explicitly bound /tmp/... root must not bind over the replacement
+	// (a bind or tmpfs onto tmpSource creates a host mountpoint such as <scratch>/.git).
 	const shadowedHostTmp = (entry: string): boolean =>
 		tmpReplaced &&
 		isStrictDescendant(entry, SANDBOX_TMP) &&
 		!tmpBoundRoots.some((root) => isSameOrDescendant(entry, root));
+	// A directory strictly inside a whole-directory mask that sits outside the hidden trees (such as /mnt/wslg/distro
+	// under WSL2's /mnt/wslg) would be buried by that mask and its read-only remount would find no mount point.
+	// An equal-path mask (such as a second mount of / that aliases both secrets and home) stays in `hidden` instead
+	// so the two do not cancel each other out. A hidden dir strictly under a replaced /tmp with no bound or linked
+	// descendant is already absent from the replacement and needs no --tmpfs mountpoint on it.
+	const rawHidden = uniquePaths(spec.readRestriction?.hidden);
+	const topHidden = rawHidden.filter((dir) => !rawHidden.some((other) => isStrictDescendant(dir, other)));
+	const blanket = spec.maskedPaths.filter((mask) => mask.kind === "directory" && (mask.reveal ?? []).length === 0);
+	const hidden = topHidden.filter(
+		(dir) =>
+			(!shadowedHostTmp(dir) ||
+				tmpBoundRoots.some((root) => isStrictDescendant(root, dir)) ||
+				(spec.readRestriction?.links ?? []).some((link) => isSameOrDescendant(bindPath(link.path), dir))) &&
+			!blanket.some((mask) => {
+				const maskPath = bindPath(mask.path);
+				return isStrictDescendant(dir, maskPath) && !topHidden.some((other) => isSameOrDescendant(maskPath, other));
+			}),
+	);
+	for (const dir of hidden) args.push("--tmpfs", dir);
+	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
+	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
+	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
 	const readOnlyPaths = uniquePaths(spec.readOnlyPaths).filter((entry) => !shadowedHostTmp(entry));
 	// A read-only parent checkout (such as a dependency root) that strictly contains a writable task
 	// worktree must bind BEFORE the writable root so it does not shadow the worktree read-only —
