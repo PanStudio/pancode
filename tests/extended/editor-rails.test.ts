@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { doesNotMatch, match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { stripTerminalSequences, type Terminal, TuiMainScreen, visibleWidth } from "../../src/engine/tui.js";
 import { dispatchWaitRuns } from "../../src/interactive/dispatch-board-store.js";
@@ -16,26 +16,11 @@ const theme = createPancodeTheme({ color: true, truecolor: true });
 test("rails preserve width and decision labels across animated and static phases", () => {
 	for (const width of [0, 1, 12, 40, 80, 160]) {
 		for (const phase of ["idle", "working", "attention"] as const) {
-			const row = renderEditorRail(
-				theme,
-				width,
-				{ left: "CONFIRM", right: "Enter allow" },
-				{ phase, yolo: true, animate: true, now: 1700 },
-			);
+			const row = renderEditorRail(theme, width, { left: "CONFIRM", right: "Enter allow" }, { phase, yolo: true });
 			strictEqual(visibleWidth(row), width);
 			if (width >= 40) match(stripTerminalSequences(row), /CONFIRM.*Enter allow/);
 		}
 	}
-});
-test("working rails are static, and only the permission rail carries motion", () => {
-	const render = (now: number, animate: boolean) =>
-		renderEditorRail(theme, 80, {}, { phase: "working", yolo: true, animate, now });
-	strictEqual(render(400, true), render(1500, true));
-	strictEqual(render(400, false), render(1500, false));
-	const attention = (now: number) =>
-		renderEditorRail(theme, 80, {}, { phase: "attention", yolo: false, animate: true, now });
-	notStrictEqual(attention(400), attention(1500));
-	strictEqual(stripTerminalSequences(attention(400)), stripTerminalSequences(attention(1500)));
 });
 test("composer rails stay clean of harness facts and carry only input-owned facts (FW c1-o1)", () => {
 	let autonomy = "default";
@@ -60,44 +45,15 @@ test("composer rails stay clean of harness facts and carry only input-owned fact
 	editor.setText("Steer this run");
 	match(top(), /^━ STEER ━+ › 2 queued · Alt\+Q review ━$/u);
 });
-test("permission rail carries a moving attention spectrum", () => {
-	const paint = (now: number, animate: boolean) =>
-		renderEditorRail(theme, 80, { left: "CONFIRM" }, { phase: "attention", yolo: false, animate, now });
-	notStrictEqual(paint(400, true), paint(1500, true));
-	strictEqual(stripTerminalSequences(paint(400, true)), stripTerminalSequences(paint(1500, true)));
-	strictEqual(paint(400, false), paint(1500, false));
-	ok(paint(1500, true).includes(theme.style("attentionRail", "━", { bold: true }).split("━")[0] ?? ""));
-});
 test("composer holds input-owned rails steady around an existing draft while streaming", () => {
-	let now = 400;
 	const editor = new PancodeEditor(new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal), {
 		isStreaming: () => true,
-		getAnimationTime: () => now,
 	});
 	strictEqual(stripTerminalSequences(editor.render(80)[0] ?? ""), "━".repeat(80));
 	editor.setText("Do not change this draft");
 	const before = editor.render(80)[0];
-	now = 2200;
 	strictEqual(editor.render(80)[0], before);
 	strictEqual(editor.getText(), "Do not change this draft");
-});
-test("approval rail animates its attention pulse when motion is enabled and stays static otherwise", () => {
-	let now = 400;
-	const make = (awaitingApproval: boolean, motion: boolean) =>
-		new PancodeEditor(new TuiMainScreen({ columns: 80, rows: 24, write() {} } as unknown as Terminal), {
-			isStreaming: () => true,
-			isAwaitingApproval: () => awaitingApproval,
-			getMotionEnabled: () => motion,
-			getAnimationTime: () => now,
-		});
-	const animatedApproval = make(true, true);
-	const staticApproval = make(true, false);
-	const firstAnimated = animatedApproval.render(80)[0];
-	const firstStatic = staticApproval.render(80)[0];
-	now = 1_700;
-	notStrictEqual(animatedApproval.render(80)[0], firstAnimated);
-	strictEqual(stripTerminalSequences(animatedApproval.render(80)[0] ?? ""), stripTerminalSequences(firstAnimated ?? ""));
-	strictEqual(staticApproval.render(80)[0], firstStatic);
 });
 test("rail content: the context and thinking group keeps ctx last and drops units in the 4.1 order (W1-2)", () => {
 	const thinking = { label: "low", hasLevels: true, supportedLevels: ["off", "low", "medium", "high"] };
