@@ -22,6 +22,7 @@ import {
 } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { PANCODE_GIT_COMMITS_ENABLED_ENV, setGitCommitAttributionEnabled } from "../core/git-commit-attribution.js";
 import { PACKAGE_NAME, resolvePackageRoot } from "../core/package-root.js";
 import { runCommandVector } from "../core/safe-exec.js";
@@ -888,6 +889,16 @@ export async function runUninstallCommand(argv: ReadonlyArray<string>): Promise<
 	if (args.help) {
 		process.stdout.write(HELP);
 		return 0;
+	}
+	if (!args.dryRun && startedUnderPancodeAgent()) {
+		writeCliFailure({
+			path: UNINSTALL_PATH,
+			slug: "admission_refused",
+			message:
+				"pancode uninstall is operator-only and cannot run from a process started under a PanCode agent; ask the operator to run it directly",
+			json: args.json,
+		});
+		return 1;
 	}
 
 	// One sentence on stderr, and nothing on stdout but the --json failure
