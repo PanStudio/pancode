@@ -94,11 +94,25 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	 */
 	let heartbeatLedgerWrite: Promise<void> | null = null;
 	let heartbeatTransitionPending = false;
+	let lastTickMonotonic: number | null = null;
 
 	function checkActiveHeartbeats(): void {
 		if (!rt.runs.ledger) return;
 		consumeOperatorCancelRequests();
 		const tickMonotonic = monotonicNow();
+		// A tick arriving past the grace period means this process itself was suspended (macOS mach_continuous_time and
+		// Windows QPC keep counting through sleep); subtract only that pause so live runs are not killed on wake.
+		if (lastTickMonotonic !== null) {
+			const tickGap = tickMonotonic - lastTickMonotonic - heartbeatIntervalMs;
+			if (tickGap > heartbeatSpec.graceMs) {
+				for (const run of rt.runs.active.values()) {
+					if (run.heartbeatAt?.monotonic !== undefined) {
+						run.heartbeatAt.monotonic = Math.min(tickMonotonic, run.heartbeatAt.monotonic + tickGap);
+					}
+				}
+			}
+		}
+		lastTickMonotonic = tickMonotonic;
 		for (const run of rt.runs.active.values()) {
 			if (run.aborted || run.stallKilled || run.sealing === true) continue;
 			const row = rt.runs.ledger.peek(run.runId);
@@ -223,6 +237,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 
 	function startHeartbeatWatchdog(): void {
 		if (heartbeatTimer || heartbeatIntervalMs <= 0) return;
+		lastTickMonotonic = monotonicNow();
 		heartbeatTimer = setInterval(checkActiveHeartbeats, heartbeatIntervalMs);
 		heartbeatTimer.unref?.();
 	}
@@ -231,6 +246,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 		if (!heartbeatTimer) return;
 		clearInterval(heartbeatTimer);
 		heartbeatTimer = null;
+		lastTickMonotonic = null;
 	}
 
 	return {
