@@ -21,13 +21,13 @@
  * tokens on a slot cache) so the caller can weigh it against the portable request.
  */
 
-import type { Agent } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { type CacheKeepaliveRequest, cacheLifetimeMs } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
+import type { EngineAgent } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
 const ANTHROPIC_CACHE_READ_WEIGHT = 0.1;
@@ -149,7 +149,7 @@ export function inPrefixRequestRefusal(
  * any refusal means the portable summary is the only honest route.
  */
 export async function prepareInPrefixSummary(
-	agent: Agent,
+	agent: EngineAgent,
 	last: MainRequestRecord | undefined,
 	route: InPrefixRoute,
 	signal?: AbortSignal,
