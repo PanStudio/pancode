@@ -26,7 +26,6 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 	TranscriptContext,
-	Transport,
 	Usage,
 } from "@earendil-works/pi-ai";
 import type { Static } from "typebox";
@@ -249,7 +248,6 @@ export interface EngineAgent {
 	finishTurn?: FinishTurn | undefined;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
 	sessionId?: string | undefined;
-	transport: Transport;
 	maxRetryDelayMs?: number | undefined;
 	steeringMode: QueueMode;
 	followUpMode: QueueMode;

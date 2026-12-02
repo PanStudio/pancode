@@ -216,7 +216,7 @@ export async function compactEngineCodex(
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
 			...(agent.state.thinkingLevel === "off" ? {} : { reasoning: agent.state.thinkingLevel }),
 			...(sessionId === undefined ? {} : { sessionId }),
-			...(agent.transport === undefined ? {} : { transport: agent.transport }),
+			transport: "auto",
 			...(agent.onPayload === undefined ? {} : { onPayload: agent.onPayload }),
 		},
 		...(options.onUsage ? { onUsage: options.onUsage } : {}),
@@ -553,7 +553,7 @@ export async function engineLiveTurnRequest(
 		options: {
 			...(agent.sessionId !== undefined ? { sessionId: agent.sessionId } : {}),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
-			...(agent.transport !== undefined ? { transport: agent.transport } : {}),
+			transport: "auto",
 		},
 	};
 }

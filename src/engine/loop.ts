@@ -182,7 +182,6 @@ export class LoopAgent implements EngineAgent {
 	finishTurn: FinishTurn | undefined;
 	prepareNextTurnWithContext: PrepareNextTurnWithContext | undefined;
 	sessionId: string | undefined;
-	transport: NonNullable<SimpleStreamOptions["transport"]>;
 	maxRetryDelayMs: number | undefined;
 
 	constructor(options: AgentOptions) {
@@ -198,7 +197,6 @@ export class LoopAgent implements EngineAgent {
 		this.steeringQueue = new MessageQueue(options.steeringMode ?? "one-at-a-time");
 		this.followUpQueue = new MessageQueue(options.followUpMode ?? "one-at-a-time");
 		this.sessionId = options.sessionId;
-		this.transport = "auto";
 		this.maxRetryDelayMs = options.maxRetryDelayMs;
 		this.toolExecution = options.toolExecution ?? "parallel";
 	}
@@ -327,7 +325,7 @@ export class LoopAgent implements EngineAgent {
 			request: {
 				...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}),
 				...(this.onPayload !== undefined ? { onPayload: this.onPayload } : {}),
-				transport: this.transport,
+				transport: "auto",
 				...(this.maxRetryDelayMs !== undefined ? { maxRetryDelayMs: this.maxRetryDelayMs } : {}),
 			},
 			toolExecution: this.toolExecution,

@@ -53,7 +53,7 @@ export interface PrewarmRoundInput {
 	/** Public Pi preparation hooks of the eventual caller. No tools or agent loop are executed. */
 	agent?: Pick<
 		EngineAgent,
-		"transformContext" | "convertToLlm" | "streamFunction" | "onPayload" | "sessionId" | "transport" | "maxRetryDelayMs"
+		"transformContext" | "convertToLlm" | "streamFunction" | "onPayload" | "sessionId" | "maxRetryDelayMs"
 	>;
 	/** Test seam. Production uses the engine dispatcher a turn runs on. */
 	streamFn?: typeof streamSimple;
@@ -149,7 +149,8 @@ async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Pr
 	if (input.apiKey !== undefined) options.apiKey = input.apiKey;
 	if (input.signal !== undefined) options.signal = input.signal;
 	if (input.agent) {
-		for (const key of ["onPayload", "sessionId", "transport", "maxRetryDelayMs"] as const) {
+		options.transport = "auto";
+		for (const key of ["onPayload", "sessionId", "maxRetryDelayMs"] as const) {
 			if (input.agent[key] !== undefined) options[key] = input.agent[key];
 		}
 	}
