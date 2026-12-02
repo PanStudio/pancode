@@ -3,18 +3,8 @@
 import { lstatSync, readdirSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { makeDirectorySync } from "../make-directory.js";
-import { ownerIdentity } from "../process-identity.js";
-import { withStateFileLockSync } from "../state-file-lock.js";
 import { pancodeStatePath } from "../xdg.js";
-import {
-	isHolderLive,
-	moveCorruptRecordAside,
-	type OwnerHolders,
-	readOwnerHolders,
-	releaseOwnerHolds,
-	writeOwnerHolders,
-} from "./owner-holders.js";
+import { acquireOwnerHolds } from "./owner-holders.js";
 import type { SandboxBackend, SandboxMaskedPath } from "./types.js";
 
 /**
@@ -199,37 +189,11 @@ export function startupPathProtection(
  * release callback that drops the hold and removes empty mount points with no live holder left under the same lock.
  */
 export function holdStartupMountPoints(points: ReadonlyArray<string>): () => void {
-	const uniquePoints = [...new Set(points)];
-	if (uniquePoints.length === 0) return () => {};
-	const recordPath = startupMountsRecordPath();
-	const self = ownerIdentity();
-	makeDirectorySync(path.dirname(recordPath), 0o700);
-	const heldPoints: string[] = [];
-	withStateFileLockSync(recordPath, () => {
-		const read = readOwnerHolders(recordPath);
-		let holders: OwnerHolders;
-		if (read === "corrupt") {
-			if (!moveCorruptRecordAside(recordPath)) return;
-			holders = {};
-		} else {
-			holders = read;
-		}
-		for (const point of uniquePoints) {
-			if (!present(point) || (holders[point] !== undefined && isEmptyDirectory(point))) heldPoints.push(point);
-		}
-		if (heldPoints.length === 0) return;
-		for (const point of heldPoints) {
-			const live = (holders[point] ?? []).filter(isHolderLive);
-			live.push(self);
-			holders[point] = live;
-		}
-		writeOwnerHolders(recordPath, holders);
+	return acquireOwnerHolds({
+		recordPath: startupMountsRecordPath(),
+		candidates: points,
+		exists: present,
+		isManaged: isEmptyDirectory,
+		remove: rmdirSync,
 	});
-	if (heldPoints.length === 0) return () => {};
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		releaseOwnerHolds(recordPath, heldPoints, self, rmdirSync);
-	};
 }
