@@ -76,10 +76,20 @@ export function dispatchPlanHeadline(plan: DispatchPlanHeadlineFacts): string {
 			return task !== null
 				? `Council of ${count} (${labels}) answers: ${task}`
 				: `Council of ${count} (${labels}) answers the same task`;
-		case "compete":
-			return task !== null
-				? `${workers} compete on: ${task}; you pick the result to keep`
-				: `${workers} compete on the same task; you pick the result to keep`;
+		case "compete": {
+			const judges = plan.members.filter((member) => member.label !== null && /^judge(?:#\d+)?$/u.test(member.label));
+			const candidates = plan.members.filter((member) => member.label === null || !/^judge(?:#\d+)?$/u.test(member.label));
+			const candidateCount = candidates.length > 0 ? candidates.length : count;
+			const subject =
+				judges.length > 0
+					? `${candidateCount} ${candidateCount === 1 ? "candidate competes" : "candidates compete"}`
+					: `${workers} compete`;
+			const picker =
+				judges.length > 0
+					? `${judges.map((judge) => judge.label ?? judge.agent).join(", ")} picks, you confirm`
+					: "you pick the result to keep";
+			return task !== null ? `${subject} on: ${task}; ${picker}` : `${subject} on the same task; ${picker}`;
+		}
 		case "sequential":
 			return `${workers} run one after another`;
 		case "pipeline":
