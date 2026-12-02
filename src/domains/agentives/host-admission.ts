@@ -88,6 +88,7 @@ function checkKind(
 			return ref.body.outcome === "winner" ? {} : "decision requires a winner verdict";
 		case "directive":
 		case "grant":
+		case "submission":
 			return hasSeat(view, body.kind === "directive" ? body.target : body.member)
 				? {}
 				: missing(body.kind === "directive" ? body.target : body.member);

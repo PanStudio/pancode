@@ -43,6 +43,8 @@ export interface WorkerLedgerLink {
 	wake(): boolean;
 	/** Queue one proposal's answer for the next page. */
 	ack(ack: LedgerAck): void;
+	/** Highest ledger cursor the worker has confirmed via `ledger_cursor` so far. */
+	confirmed?(): number;
 }
 
 export interface LedgerPager extends WorkerLedgerLink {
@@ -77,6 +79,7 @@ export function createLedgerPager(
 	let source: LedgerPageSource | null = null;
 	let deliver: LedgerDeliverySelect | null = null;
 	let cursor = 0;
+	let confirmedCursor = 0;
 	let acks: LedgerAck[] = [];
 	const inFlight: Array<{ cursor: number; bytes: number }> = [];
 	let inFlightBytes = 0;
@@ -178,9 +181,13 @@ export function createLedgerPager(
 		confirm(confirmed: number): void {
 			const oldest = inFlight[0];
 			if (oldest === undefined || confirmed < oldest.cursor) return;
+			if (confirmed > confirmedCursor) confirmedCursor = confirmed;
 			inFlight.shift();
 			inFlightBytes -= oldest.bytes;
 			pump();
+		},
+		confirmed(): number {
+			return confirmedCursor;
 		},
 		pump,
 	};

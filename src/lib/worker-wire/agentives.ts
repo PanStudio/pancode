@@ -26,12 +26,21 @@ const TASK_ID = "^t[1-9][0-9]*$";
 /** `e<seq>`: short enough that a weak model can retype it from a board. */
 const ENTRY_ID = "^e[1-9][0-9]*$";
 const DIGEST = "^[0-9a-f]{64}$";
+const GIT_HASH = "^[0-9a-f]{40}(?:[0-9a-f]{24})?$";
+const PATCH_ID = "^(?:|[0-9a-f]{40}(?:[0-9a-f]{24})?)$";
+const HUNK_DIGEST = "^[0-9a-f]{16,64}$";
+
+/** Max hunk digests stored on one submission entry, keeping lines well under `LEDGER_ENTRY_MAX_BYTES`. */
+export const SUBMISSION_MAX_HUNKS = 64;
 
 const CollectiveId = Type.String({ pattern: COLLECTIVE_ID });
 const SeatId = Type.String({ pattern: SEAT_ID });
 const TaskId = Type.String({ pattern: TASK_ID });
 const EntryId = Type.String({ pattern: ENTRY_ID });
 const Digest = Type.String({ pattern: DIGEST });
+const GitHash = Type.String({ pattern: GIT_HASH });
+const PatchId = Type.String({ pattern: PATCH_ID });
+const HunkDigest = Type.String({ pattern: HUNK_DIGEST });
 const Text = (max: number) => Type.String({ minLength: 1, maxLength: max });
 const Count = (minimum: number) => Type.Integer({ minimum });
 const Strict = { additionalProperties: false } as const;
@@ -192,6 +201,8 @@ const HOST_BODIES = {
 		command: Type.Optional(Type.Object({ journal: Text(128), digest: Digest }, Strict)),
 		evidence: Type.Optional(Text(400)),
 		preview: Type.Optional(Text(1000)),
+		/** Last ledger cursor this member acknowledged via `ledger_cursor` before settling; absent without a paged link. */
+		seen: Type.Optional(Count(0)),
 	}),
 	"round.barrier": Body("round.barrier", {
 		round: Count(1),
@@ -261,6 +272,29 @@ const HOST_BODIES = {
 	}),
 	"collective.collect": Body("collective.collect", { session: Text(128) }),
 	"collective.told": Body("collective.told", {}),
+	/** Host-stamped worktree artifact submitted for a member, with git digests for pure replay classification. */
+	submission: Body("submission", {
+		member: SeatId,
+		commit: GitHash,
+		tree: GitHash,
+		base: GitHash,
+		run: Text(128),
+		seen: Count(0),
+		patch: PatchId,
+		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),
+		check: Type.Optional(
+			Type.Object(
+				{
+					id: Text(128),
+					status: Type.Enum(["passed", "failed", "skipped"] as const),
+					value: Type.Optional(Type.Number()),
+					receipt: Type.Optional(Digest),
+				},
+				Strict,
+			),
+		),
+		builtOn: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
+	}),
 };
 
 type BodiesOf<M extends Record<string, TSchema>> = { [K in keyof M]: Static<M[K]> }[keyof M];
