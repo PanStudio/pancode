@@ -84,7 +84,7 @@ export function shellCommandRows(theme: PancodeTheme, command: string, width: nu
 }
 
 function plainSteps(text: string): Step[] {
-	return [{ op: "", words: text.split(/ +/u).flatMap((word) => (word ? [{ text: word, role: "inputText" }] : [])) }];
+	return [{ op: "", words: text.length > 0 ? [{ text, role: "inputText" }] : [] }];
 }
 
 /** A path or other call target as island rows, in the command column, folded between its parts and never cut. */

@@ -124,7 +124,6 @@ export interface ChatLoopScope {
 	readonly recovery: ChatLoopComposition["recovery"];
 	readonly requestBudgetRoll: ChatLoopComposition["requestBudgetRoll"];
 	readonly turnRuntime: ChatLoopComposition["turnRuntime"];
-	readonly steerInterrupter: ChatLoopComposition["steerInterrupter"];
 	readonly prewarm: ChatLoopStateMachine["prewarm"];
 	readonly prepareNextRequest: ChatLoopStateMachine["prepareNextRequest"];
 	readonly cancelTriage: ChatLoopSteering["cancelTriage"];

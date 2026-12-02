@@ -66,7 +66,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 	// the wall clock, is read by streamFn below to force the remaining model
 	// rounds text-only by removing the tool declarations (Anthropic, Google and
 	// Vertex keep them and send tool choice none instead; see toolsRemovedRound).
-	const phase = createRunPhase();
+	const phase = createRunPhase(() => scope.wakeRecoveryWait?.());
 	const scope: WorkerRunScope = {
 		input,
 		emit,
@@ -104,6 +104,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		recoveryWaitedMs: 0,
 		heldRunEnd: null,
 		recoveryResuming: false,
+		wakeRecoveryWait: null,
 		get registry() {
 			return registry;
 		},
@@ -359,13 +360,9 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 	const { agent } = createEngineAgent(options);
 	// Pi adds a leading prompt/tool declaration; exclude the entire inherited baseline.
 	const inheritedCount = agent.state.messages.length;
-	// The result-contract repair queues a call/result pair that must land in
-	// one drain, or the provider sees a lone assistant tool call. Operator
-	// steers batch the same way the main agent's do: all at the next slot.
-	agent.followUpMode = "all";
-	agent.steeringMode = "all";
 	scope.abortWorkerForBound = () => {
 		scope.workerStopCause ??= "loop_guard";
+		scope.wakeRecoveryWait?.();
 		agent.abort();
 	};
 	const { synthesisTimer, wallTimer } = startTimers();
@@ -414,6 +411,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 				registry.cancelParkedCalls(reason);
 			}
 			scope.workerStopCause ??= cause === "internal" ? "internal" : "parent_cancel";
+			scope.wakeRecoveryWait?.();
 			agent.abort();
 		},
 		// Directives only: peer data never takes this path (spec 5.3).
