@@ -46,7 +46,7 @@ import {
 	claimCompeteGroup,
 	cleanupCompeteGroup,
 	commitCandidateWork,
-	createCandidateWorktreeMapped,
+	createCandidateWorktree,
 	isGitRepository,
 	loadCompeteGroup,
 	markCompeteGroupCleanupReady,
@@ -55,7 +55,7 @@ import {
 	protectedPathsChangedByCompeteBranch,
 	recoverCleanupReadyCompeteGroups,
 	registerCompeteGroupRun,
-	removeCandidateWorktreeMapped,
+	removeCandidateWorktree,
 	settleCompeteGroupRun,
 } from "./compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
@@ -267,7 +267,7 @@ async function releaseCompeteWorktrees(
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index) continue;
 				try {
-					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees?.mux);
+					removeCandidateWorktree(ownership, worktree, true);
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -284,11 +284,6 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 		try {
-			if (deps.competeWorktrees?.mux) {
-				for (const worktree of worktrees) {
-					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees.mux);
-				}
-			}
 			const cleanupGroup = deps.competeWorktrees?.cleanupGroup ?? cleanupCompeteGroup;
 			await cleanupGroup(ownership);
 		} catch (err) {
@@ -588,14 +583,10 @@ export async function runCompete(
 			// every branch and worktree created below is covered by finalization.
 			ownership = claimCompeteGroup(requestedRoot, group);
 			const root = ownership.root;
+			const createCandidate = deps.competeWorktrees?.createCandidate ?? createCandidateWorktree;
 			for (let index = 1; index <= compete.candidates; index += 1) {
 				throwIfStopped();
-				const customCreate = deps.competeWorktrees?.createCandidate;
-				worktrees.push(
-					await (customCreate
-						? customCreate(ownership, index, "HEAD")
-						: createCandidateWorktreeMapped(ownership, index, "HEAD", deps.competeWorktrees?.mux)),
-				);
+				worktrees.push(await createCandidate(ownership, index, "HEAD"));
 			}
 
 			if (timeoutMs !== undefined) {

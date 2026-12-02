@@ -139,14 +139,6 @@ export function paneHostFinding(status: ProgramStatus, name = "external tool her
 			detail: "no pinned pane host for this platform; PanCode runs without panes",
 		};
 	}
-	// A herdr on PATH that meets the floor hosts the panes the operator opens; only `pancode`'s own launch needs the pin.
-	if (status.resolution.source === "path")
-		return {
-			ok: true,
-			name,
-			level: "info",
-			detail: `herdr ${status.resolution.version ?? "of unreadable version"} on PATH at ${status.resolution.binaryPath} hosts the panes you open; PanCode's pinned copy is not installed, so a plain \`pancode\` launch opens no panes of its own (\`pancode panes install\` adds it)`,
-		};
 	return {
 		ok: true,
 		name,

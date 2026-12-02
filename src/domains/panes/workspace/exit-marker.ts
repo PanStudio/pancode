@@ -17,9 +17,9 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
+import { isInsidePancodePaneHost, isPancodeHostSocket } from "../../../core/pane-host-socket.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import { heldExitSummary } from "./exit-summary-handoff.js";
-import { isPancodeHostSocket } from "./platform.js";
 
 /**
  * Every pane host PanCode starts is named with this prefix and a hash, and PanCode
@@ -52,7 +52,7 @@ export function workspaceSessionFor(cwd: string, slot = 0): { session: string; c
 
 /** The session name a PanCode host socket belongs to, or null for any other socket. */
 export function pancodeHostSessionOf(socketPath: string | undefined): string | null {
-	if (!socketPath || !isPancodeHostSocket(socketPath)) return null;
+	if (!isPancodeHostSocket(socketPath)) return null;
 	const normalized = socketPath.replace(/\\/gu, "/");
 	const name = basename(normalized);
 	return name === "herdr.sock" ? basename(dirname(normalized)) : name.slice(0, -".sock".length);
@@ -65,11 +65,6 @@ export function exitMarkerStem(socketPath: string): string {
 
 export function exitMarkerPath(socketPath: string, paneId: string): string {
 	return `${exitMarkerStem(socketPath)}${paneId.replace(/[^A-Za-z0-9_-]/gu, "_")}`;
-}
-
-/** True when this process runs in a pane of a private host PanCode started. */
-export function hostedInWorkspace(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH);
 }
 
 /** A marker larger than this is not an exit summary PanCode wrote, and is not printed. */
@@ -116,10 +111,9 @@ function failureLines(): string | null {
  * place, so the launcher never sees a marker whose summary is half written.
  */
 export function markWorkspaceExit(env: NodeJS.ProcessEnv = process.env, exitCode = 0): void {
-	const socket = env.HERDR_SOCKET_PATH;
 	const paneId = env.HERDR_PANE_ID;
-	if (!hostedInWorkspace(env) || !socket || !paneId) return;
-	const marker = exitMarkerPath(socket, paneId);
+	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	const marker = exitMarkerPath(env.HERDR_SOCKET_PATH, paneId);
 	const failure = exitCode === 0 ? null : failureLines();
 	const header =
 		(exitCode === 0 ? "" : `pancode-exit:${exitCode}\n`) +
@@ -174,8 +168,7 @@ export function readWorkspaceExitResult(
  * the next launcher on this host hang up the moment it attached.
  */
 export function clearWorkspaceExit(env: NodeJS.ProcessEnv = process.env): void {
-	const socket = env.HERDR_SOCKET_PATH;
 	const paneId = env.HERDR_PANE_ID;
-	if (!hostedInWorkspace(env) || !socket || !paneId) return;
-	rmSync(exitMarkerPath(socket, paneId), { force: true });
+	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	rmSync(exitMarkerPath(env.HERDR_SOCKET_PATH, paneId), { force: true });
 }

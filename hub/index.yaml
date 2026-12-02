@@ -701,9 +701,9 @@ entries:
     publisher: pancode
     name: music
     description: Focus radio in a dock pane below PanCode, played by cliamp.
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/extensions/music
-    sha256: 81d455455a1e7cf11b161b31a5c43c2920501983cfd8a0aa6944c92c75d9e1a4
+    sha256: f33db1ec241fe3f3c4b3b85a33ffd2b61931176bbc064a5e6a90b82cc155829c
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 702a742056b471cfe660da7ecb98e6813ec5ca54e7f429f9a40bcac51c4797d3

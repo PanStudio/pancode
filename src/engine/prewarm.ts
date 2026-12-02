@@ -14,11 +14,10 @@ import { withLiveToolDeclarations } from "./live-declarations.js";
  * prefix is only a reuse candidate; the backend decides actual cache reuse.
  */
 
-import type { Agent } from "@earendil-works/pi-agent-core";
 import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import { streamSimple } from "./ai.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
-import type { AgentMessage, AgentTool, EngineModel, Usage } from "./types.js";
+import type { AgentMessage, AgentTool, EngineAgent, EngineModel, Usage } from "./types.js";
 import { LLM_MESSAGE_ROLES } from "./types.js";
 
 /**
@@ -53,7 +52,7 @@ export interface PrewarmRoundInput {
 	canSend?: () => boolean;
 	/** Public Pi preparation hooks of the eventual caller. No tools or agent loop are executed. */
 	agent?: Pick<
-		Agent,
+		EngineAgent,
 		| "transformContext"
 		| "convertToLlm"
 		| "streamFunction"

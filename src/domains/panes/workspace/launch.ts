@@ -6,9 +6,8 @@
  * The process that runs here is a launcher and never boots PanCode. It starts
  * (or finds) this project's private herdr host, makes a
  * workspace for the project, runs PanCode in that workspace's first pane, and then
- * hands the terminal to herdr's client until the operator leaves. The PanCode that
- * runs in the pane sees `HERDR_ENV=1` and joins as a guest through the ordinary
- * detection ladder, so there is one pane code path, not two.
+ * hands the terminal to herdr's client until the operator leaves. Inside that pane,
+ * PanCode detects its own host and connects to it.
  *
  * Three ownership rules. The host is PanCode's own, one per project and PanCode state directory
  * and named for it, laid out by the platform (src/domains/panes/workspace/
@@ -54,12 +53,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { relaunchPancodeProcessEnv } from "../../../core/agent-environment.js";
 import type { OutputStyle } from "../../../core/defaults.js";
 import { processBirthToken, processIdentityAlive } from "../../../core/process-identity.js";
-import { withStateFileLock } from "../../../core/state-file-lock.js";
+import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/state-file-lock.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
-import { MUX_MIN_PROTOCOL } from "../protocol.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
-import type { MuxLog, MuxPane, MuxServerInfo } from "../types.js";
+import type { MuxPane, MuxServerInfo } from "../types.js";
 import { writeWorkspaceConfig } from "./config.js";
 import {
 	exitMarkerPath,
@@ -71,6 +69,7 @@ import {
 	workspaceSessionFor,
 } from "./exit-marker.js";
 import { type HostLayout, type MuxHostPlatform, muxHostPlatform } from "./platform.js";
+import { PaneHostRuntimeDirError } from "./platform-posix.js";
 
 /** How long a freshly spawned server gets to answer its first ping. */
 const SERVER_START_TIMEOUT_MS = 8_000;
@@ -111,7 +110,6 @@ export interface WorkspaceLaunchOptions {
 	 */
 	pancodeEnv?: Readonly<Record<string, string>>;
 	env?: NodeJS.ProcessEnv;
-	log?: MuxLog;
 	/** One line for the operator's terminal, written before herdr takes it over. */
 	notice?: (line: string) => void;
 }
@@ -136,7 +134,7 @@ export type WorkspaceLaunchResult =
 function workspaceHostEnv(env: NodeJS.ProcessEnv, layout: HostLayout): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(env)) {
-		if (!key.startsWith("HERDR_")) out[key] = value;
+		if (!key.startsWith("HERDR_") && key !== "PANCODE_MANAGED_PANE") out[key] = value;
 	}
 	return { ...out, ...layout.hostEnv };
 }
@@ -171,7 +169,6 @@ interface Host {
 	/** The project directory with every symlink resolved. */
 	cwd: string;
 	socketPath: string;
-	log: MuxLog;
 }
 
 /**
@@ -199,7 +196,6 @@ function resolveHost(
 		session: identity.session,
 		cwd: identity.cwd,
 		socketPath: layout.socketPath,
-		log: options.log ?? ((): void => undefined),
 	};
 }
 
@@ -209,7 +205,6 @@ function openClient(host: Host): MuxClient {
 		// The launcher polls; the client's own backoff would turn a server that
 		// is 200ms from listening into a multi-second wait.
 		backoff: { initialDelayMs: 0, maxDelayMs: 0, factor: 1 },
-		log: host.log,
 	});
 }
 
@@ -225,13 +220,10 @@ async function pingOnce(host: Host): Promise<{ client: MuxClient; server: MuxSer
 
 /** Why a running server cannot host this launch, or null when it can. */
 function serverMismatch(server: MuxServerInfo, wantedVersion: string | null): string | null {
-	if (server.protocol < MUX_MIN_PROTOCOL) {
-		return `it speaks protocol ${server.protocol}, below the ${MUX_MIN_PROTOCOL} PanCode drives`;
-	}
 	// herdr's client and server negotiate a private protocol of their own, and
 	// the only pairing known to work is a binary with the server it started.
 	if (wantedVersion !== null && server.version !== wantedVersion) {
-		return `it is herdr ${server.version} and this PanCode runs herdr ${wantedVersion}`;
+		return `it is version ${server.version} and this PanCode runs ${wantedVersion}`;
 	}
 	return null;
 }
@@ -333,7 +325,7 @@ async function ensureServer(host: Host): Promise<{ client: MuxClient; started: b
 		rmSync(host.socketPath, { force: true });
 		cleanupHostFiles(host);
 	}
-	return { refused: `the pane host did not start (${host.options.herdrPath})` };
+	return { refused: "the pane host did not start" };
 }
 
 /**
@@ -431,8 +423,8 @@ function cleanupHostFiles(host: Host): void {
 	for (const dir of host.layout.disposableDirs) {
 		try {
 			rmSync(dir, { recursive: true, force: true });
-		} catch (error) {
-			host.log("debug", `pane host cleanup skipped ${dir}: ${messageOf(error)}`);
+		} catch {
+			// Best-effort cleanup of disposable host files.
 		}
 	}
 	if (host.layout.cleanupArgs !== null) {
@@ -581,16 +573,35 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			startedServer,
 			workspaceNonce,
 		};
-	} catch (error) {
+	} catch {
 		await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 		await client.close();
-		return { refused: `the pane host rejected the workspace: ${messageOf(error)}` };
+		return { refused: "the pane host could not open a workspace; run `pancode doctor` to diagnose" };
 	}
+}
+
+/** Path-free cause and remedy for a workspace preparation or lock failure. */
+function launchFailureReason(error: unknown, fallback: string): string {
+	if (error instanceof PaneHostRuntimeDirError) return error.summary;
+	if (error instanceof StateFileLockTimeoutError) {
+		return "workspace session lock timed out; another PanCode launch may be starting, retry or run `pancode doctor`";
+	}
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+		return "workspace state directory is not writable; check permissions or run `pancode doctor`";
+	}
+	if (code === "ENOSPC" || code === "EDQUOT") {
+		return "disk is full; free space and retry";
+	}
+	if (code === "ENOENT" || code === "ENOTDIR") {
+		return "workspace or state directory is missing or not a directory; check the folders and retry";
+	}
+	return fallback;
 }
 
 export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<WorkspaceLaunchResult> {
 	const platform = options.platform ?? muxHostPlatform();
-	let refusal = "could not prepare the workspace";
+	let refusal = "could not prepare the workspace; run `pancode doctor` to diagnose";
 	// Take the first slot no live terminal shows; each slot's lock is taken alone, never nested.
 	for (let slot = 0; slot < WORKSPACE_HOST_SLOTS; slot += 1) {
 		let identity: { session: string; cwd: string };
@@ -599,7 +610,10 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 			identity = workspaceSessionFor(options.cwd, slot);
 			lockTarget = workspaceLockTarget(identity.session);
 		} catch (error) {
-			return { status: "fallback", reason: `could not prepare the workspace: ${messageOf(error)}` };
+			return {
+				status: "fallback",
+				reason: launchFailureReason(error, "could not prepare the workspace; check directory permissions and retry"),
+			};
 		}
 
 		let host: Host | null = null;
@@ -609,12 +623,17 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 				try {
 					host = resolveHost(options, identity, platform);
 				} catch (error) {
-					return { refused: `could not prepare the workspace: ${messageOf(error)}` };
+					return {
+						refused: launchFailureReason(error, "could not prepare the workspace; run `pancode doctor` to diagnose"),
+					};
 				}
 				return openWorkspace(host);
 			});
 		} catch (error) {
-			return { status: "fallback", reason: `could not take the workspace session lock: ${messageOf(error)}` };
+			return {
+				status: "fallback",
+				reason: launchFailureReason(error, "could not open the workspace; run `pancode doctor` to diagnose"),
+			};
 		}
 		if ("refused" in opened) {
 			if (opened.heldBy === undefined) return { status: "fallback", reason: opened.refused };
@@ -706,8 +725,8 @@ async function attachWorkspace(
 							);
 						}
 					}
-				} catch (error) {
-					host.log("debug", `workspace termination could not verify ownership: ${messageOf(error)}`);
+				} catch {
+					// Best-effort ownership check during termination.
 				}
 			}
 			host.platform.detach(attach);
@@ -738,13 +757,18 @@ async function attachWorkspace(
 					startedServer: opened.startedServer,
 				});
 			});
-		} catch (error) {
-			host.log("debug", `workspace launch undo skipped: ${messageOf(error)}`);
+		} catch {
+			// Best-effort undo after client spawn failure.
 		}
 		await client.close();
 		process.off("SIGTERM", terminate);
 		process.off("SIGHUP", terminate);
-		return { status: "fallback", reason: `the pane host client did not start: ${exit.spawnError.message}` };
+		const spawnCode = (exit.spawnError as NodeJS.ErrnoException).code;
+		const reason =
+			spawnCode === "ENOENT" || spawnCode === "EACCES"
+				? "the pane host binary could not be executed; run `pancode panes install --force`"
+				: "the pane host client did not start; run `pancode doctor` to diagnose";
+		return { status: "fallback", reason };
 	}
 	const exitCode = signalExitCode ?? exit.code;
 
@@ -771,14 +795,14 @@ async function attachWorkspace(
 				try {
 					await client.workspaceClose(workspaceId);
 					rmSync(marker, { force: true });
-				} catch (error) {
-					host.log("debug", `workspace cleanup skipped: ${messageOf(error)}`);
+				} catch {
+					// Best-effort workspace cleanup.
 				}
 			}
 			return !(await stopServerIfEmpty(host, client));
 		});
-	} catch (error) {
-		host.log("debug", `workspace session cleanup skipped: ${messageOf(error)}`);
+	} catch {
+		// Best-effort session cleanup.
 	}
 	await client.close();
 	process.off("SIGTERM", terminate);
@@ -791,8 +815,4 @@ async function attachWorkspace(
 		exitSummary,
 		...(markedExit?.failure !== undefined ? { failure: markedExit.failure } : {}),
 	};
-}
-
-function messageOf(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }

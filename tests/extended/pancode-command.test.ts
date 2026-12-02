@@ -138,8 +138,8 @@ it("--resume <id|prefix> resolves as /resume does, and a miss or an ambiguous pr
 
 it("a bare --resume asks for the picker, also before another flag or a subcommand", () => {
 	deepStrictEqual(extractGlobalFlags(["--resume"]).resume, { kind: "picker" });
-	const beforeFlag = extractGlobalFlags(["--resume", "--with-panes"]);
-	deepStrictEqual([beforeFlag.resume, beforeFlag.panes], [{ kind: "picker" }, "with"]);
+	const beforeFlag = extractGlobalFlags(["--resume", "--no-skills"]);
+	deepStrictEqual([beforeFlag.resume, beforeFlag.noSkills], [{ kind: "picker" }, true]);
 	const beforeCommand = extractGlobalFlags(["-r", "run", "task"], (token) => token === "run");
 	deepStrictEqual([beforeCommand.resume, beforeCommand.rest], [{ kind: "picker" }, ["run", "task"]]);
 });

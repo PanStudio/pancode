@@ -78,8 +78,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 			return editor !== null ? `off in ${editor.name} terminal; use /view` : "needs a pane host; this session has none";
 		},
 		...(deps.jobs ? { jobs: deps.jobs } : {}),
-		workersDockAvailable: () =>
-			deps.mux !== undefined && deps.mux.mode !== "none" && deps.createWatchPane !== undefined && deps.mux.available(),
+		workersDockAvailable: () => deps.mux !== undefined && deps.createWatchPane !== undefined && deps.mux.available(),
 		getQueuedMessageCount: () => {
 			const queue = deps.chat.queuedMessages();
 			return queue.steer.length + queue.followUp.length;
@@ -107,6 +106,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
+		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
+		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {
@@ -233,7 +234,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	// Yazi), where PanCode's own key handler is not the one that hears it; those
 	// hide the pane and hand the keyboard back to PanCode.
 	const dockKeys = createDockKeyGate();
-	// The factory arrives only from an active `--with-panes` boot (or a test); a
+	// The factory arrives only when terminal panes are active (or in a test); a
 	// plain session has no deps.panes and no factory, and loads no yazi code.
 	const yaziBridge =
 		deps.panes && deps.createYaziBridge

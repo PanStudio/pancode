@@ -2331,7 +2331,7 @@ hard block.
   critical from 95.
 - `/fleet` opens the Fleet Runs board: running, retrying and finished runs with their
   actual node. `←` on an empty composer opens the same overlay, and so does `Alt+W` in a
-  session without a pane host. In a `--with-panes` session `Alt+W` drives the
+  session without a pane host. When terminal panes are active, `Alt+W` drives the
   [workers dock](#workers-dock-and-dashboard) instead. Settings → Workers (`/settings workers`) holds
   the default worker, profiles and node pins, the standing placement preference, guided
   SSH add and optional Tailscale discovery, and node rows with readiness and capacity.
@@ -2383,7 +2383,7 @@ hard block.
 
 ### Workers dock and dashboard
 
-A `--with-panes` session ([Panes and the Files Pane](panes-and-files.md)) can keep a workers dock beside PanCode's own pane. The dock runs the workers dashboard: a board of this session's workers and a live takeover of one. The operator opens it. A dispatch starting, detaching or failing never opens a pane ([pane-policy.ts](../../src/interactive/pane-policy.ts)). `interface.panes.layout` set to `workers` or `cockpit` opens the dock at boot, on the board.
+A session with terminal panes ([Panes and the Files Pane](panes-and-files.md)) can keep a workers dock beside PanCode's own pane. The dock runs the workers dashboard: a board of this session's workers and a live takeover of one. The operator opens it. A dispatch starting, detaching or failing never opens a pane ([pane-policy.ts](../../src/interactive/pane-policy.ts)). `interface.panes.layout` set to `workers` or `cockpit` opens the dock at boot, on the board.
 
 #### Workers key
 

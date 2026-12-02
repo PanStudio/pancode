@@ -20,7 +20,7 @@ import {
 	claimCompeteGroup,
 	cleanupCompeteGroup,
 	commitCandidateWork,
-	createCandidateWorktreeMapped,
+	createCandidateWorktree,
 	markCompeteGroupCleanupReady,
 	mergeWinnerBranch,
 } from "../../src/tools/compete-worktrees.js";
@@ -577,7 +577,7 @@ for (const trackedState of [false, true]) {
 		const before = snapshot(root);
 		const ownership = claimCompeteGroup(root, "staged-state");
 		try {
-			const candidate = await createCandidateWorktreeMapped(ownership, 1, before.head);
+			const candidate = await createCandidateWorktree(ownership, 1, before.head);
 			mkdirSync(join(candidate.path, ".pancode"), { recursive: true });
 			for (const name of ["codewiki.json", "state.json"]) {
 				writeFileSync(join(candidate.path, ".pancode", name), '{"version":1}\n');

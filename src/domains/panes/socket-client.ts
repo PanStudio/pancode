@@ -50,7 +50,6 @@ import {
 	type MuxLayoutNode,
 	type MuxLayoutTree,
 	type MuxLog,
-	type MuxNotificationSound,
 	type MuxPane,
 	type MuxPaneRead,
 	type MuxPaneRef,
@@ -62,8 +61,6 @@ import {
 	type MuxTab,
 	type MuxTabGeometry,
 	type MuxWorkspace,
-	type MuxWorktree,
-	type MuxWorktreeSource,
 } from "./types.js";
 
 export type { MuxSubscription };
@@ -159,68 +156,9 @@ interface MuxReportMetadataRequest {
 	ttlMs?: number;
 }
 
-interface MuxNotificationRequest {
-	title: string;
-	body?: string;
-	sound?: MuxNotificationSound;
-}
-
-/**
- * What the server did with a toast. `shown: false` is a normal answer: the
- * operator's own herdr config can disable toasts, rate-limit them, or have no
- * foreground client to paint one, and none of those is a PanCode failure.
- */
-interface MuxNotificationResult {
-	shown: boolean;
-	reason: string;
-}
-
-interface MuxWorktreeListRequest {
-	workspaceId?: string;
-	cwd?: string;
-}
-
-export interface MuxWorktreeCreateRequest extends MuxWorktreeListRequest {
-	branch?: string;
-	base?: string;
-	path?: string;
-	label?: string;
-	focus?: boolean;
-}
-
-interface MuxWorktreeOpenRequest extends MuxWorktreeListRequest {
-	branch?: string;
-	path?: string;
-	label?: string;
-	focus?: boolean;
-}
-
-interface MuxWorktreeListResult {
-	source: MuxWorktreeSource;
-	worktrees: ReadonlyArray<MuxWorktree>;
-}
-
-export interface MuxWorktreeCreatedResult {
-	workspaceId: string;
-	tab: MuxTab;
-	rootPane: MuxPane;
-	worktree: MuxWorktree;
-}
-
-interface MuxWorktreeOpenedResult extends MuxWorktreeCreatedResult {
-	alreadyOpen: boolean;
-}
-
-interface MuxWorktreeRemovedResult {
-	workspaceId: string;
-	path: string;
-	forced: boolean;
-}
-
 /**
  * The domain-facing wire surface covers discovery, workspace and pane control,
- * notifications, layouts, worktrees, and agent metadata. Individual methods
- * document their protocol requirements and behavior below.
+ * layouts, and agent metadata.
  */
 export interface MuxClient {
 	readonly socketPath: string;
@@ -285,10 +223,6 @@ export interface MuxClient {
 		direction: "left" | "right" | "up" | "down";
 		amount: number;
 	}): Promise<{ changed: boolean }>;
-	worktreeList(request?: MuxWorktreeListRequest): Promise<MuxWorktreeListResult>;
-	worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult>;
-	worktreeOpen(request: MuxWorktreeOpenRequest): Promise<MuxWorktreeOpenedResult>;
-	worktreeRemove(workspaceId: string, options?: { force?: boolean }): Promise<MuxWorktreeRemovedResult>;
 	/**
 	 * Deliver a command line into a pane's shell. herdr has no argv parameter on
 	 * `pane.split`, so this is the only way an argv utility pane can run what it
@@ -322,11 +256,6 @@ export interface MuxClient {
 	/** Takes agent authority over a pane. Only ever called on PanCode-owned panes and PanCode's own pane. */
 	paneReportAgent(request: MuxReportAgentRequest): Promise<void>;
 	paneReportMetadata(request: MuxReportMetadataRequest): Promise<void>;
-	/**
-	 * Ask the foreground client to paint a toast. Protocol-gated; see
-	 * `protocol.ts`. The server answers whether it painted one and why not.
-	 */
-	notificationShow(request: MuxNotificationRequest): Promise<MuxNotificationResult>;
 	subscribe(
 		kinds: ReadonlyArray<MuxEventKind>,
 		handler: (event: MuxEvent) => void,
@@ -419,33 +348,6 @@ function readPaneRead(value: unknown, method: string): MuxPaneRead {
 		paneId: requireString(record, "pane_id", method),
 		text: typeof record.text === "string" ? record.text : "",
 		truncated: record.truncated === true,
-	};
-}
-
-function readWorktree(value: unknown): MuxWorktree {
-	const source = asRecord(value);
-	if (!source) throw new MuxError("protocol", "mux worktree response is not an object");
-	return {
-		path: requireString(source, "path", "worktree"),
-		branch: optionalString(source, "branch"),
-		isBare: source.is_bare === true,
-		isDetached: source.is_detached === true,
-		isPrunable: source.is_prunable === true,
-		isLinkedWorktree: source.is_linked_worktree === true,
-		openWorkspaceId: optionalString(source, "open_workspace_id"),
-		label: optionalString(source, "label") ?? "",
-	};
-}
-
-function readWorktreeSource(value: unknown): MuxWorktreeSource {
-	const source = asRecord(value);
-	if (!source) throw new MuxError("protocol", "mux worktree source response is not an object");
-	return {
-		repoKey: requireString(source, "repo_key", "worktree source"),
-		repoName: requireString(source, "repo_name", "worktree source"),
-		repoRoot: requireString(source, "repo_root", "worktree source"),
-		sourceCheckoutPath: requireString(source, "source_checkout_path", "worktree source"),
-		sourceWorkspaceId: optionalString(source, "source_workspace_id"),
 	};
 }
 
@@ -768,65 +670,6 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 			);
 			return { changed: asRecord(result.resize)?.changed === true };
 		},
-		async worktreeList(request = {}): Promise<MuxWorktreeListResult> {
-			const result = await callObject("worktree.list", params({ workspace_id: request.workspaceId, cwd: request.cwd }));
-			return { source: readWorktreeSource(result.source), worktrees: readArray(result, "worktrees").map(readWorktree) };
-		},
-		async worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult> {
-			const result = await callObject(
-				"worktree.create",
-				params({
-					workspace_id: request.workspaceId,
-					cwd: request.cwd,
-					branch: request.branch,
-					base: request.base,
-					path: request.path,
-					label: request.label,
-					focus: request.focus ?? false,
-				}),
-			);
-			const workspace = asRecord(result.workspace);
-			if (!workspace) throw new MuxError("protocol", "mux worktree.create returned no workspace");
-			return {
-				workspaceId: requireString(workspace, "workspace_id", "workspace"),
-				tab: readTab(result.tab),
-				rootPane: readPane(result.root_pane),
-				worktree: readWorktree(result.worktree),
-			};
-		},
-		async worktreeOpen(request: MuxWorktreeOpenRequest): Promise<MuxWorktreeOpenedResult> {
-			const result = await callObject(
-				"worktree.open",
-				params({
-					workspace_id: request.workspaceId,
-					cwd: request.cwd,
-					branch: request.branch,
-					path: request.path,
-					label: request.label,
-					focus: request.focus ?? false,
-				}),
-			);
-			const workspace = asRecord(result.workspace);
-			if (!workspace) throw new MuxError("protocol", "mux worktree.open returned no workspace");
-			return {
-				workspaceId: requireString(workspace, "workspace_id", "workspace"),
-				tab: readTab(result.tab),
-				rootPane: readPane(result.root_pane),
-				worktree: readWorktree(result.worktree),
-				alreadyOpen: result.already_open === true,
-			};
-		},
-		async worktreeRemove(workspaceId: string, removeOptions = {}): Promise<MuxWorktreeRemovedResult> {
-			const result = await callObject("worktree.remove", {
-				workspace_id: workspaceId,
-				force: removeOptions.force ?? false,
-			});
-			return {
-				workspaceId: requireString(result, "workspace_id", "worktree.remove"),
-				path: requireString(result, "path", "worktree.remove"),
-				forced: result.forced === true,
-			};
-		},
 		async paneSendText(paneId: string, text: string): Promise<void> {
 			await call("pane.send_text", { pane_id: paneId, text });
 		},
@@ -917,19 +760,6 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 					ttl_ms: request.ttlMs,
 				}),
 			);
-		},
-		async notificationShow(request: MuxNotificationRequest): Promise<MuxNotificationResult> {
-			const result = await callObject(
-				"notification.show",
-				params({ title: request.title, body: request.body, sound: request.sound }),
-			);
-			// `reason` is required on the wire, but a server that grows a new one
-			// must not turn a painted toast into a protocol error, so an unreadable
-			// reason degrades to the shown flag alone.
-			return {
-				shown: result.shown === true,
-				reason: optionalString(result, "reason") ?? (result.shown === true ? "shown" : "unknown"),
-			};
 		},
 		subscribe,
 		async close(): Promise<void> {

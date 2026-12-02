@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import {
 	createInitialSystemMessage,
 	getCurrentTools,
 	getToolStateChanges,
 	toToolDeclaration,
 } from "@earendil-works/pi-ai";
+import type { AgentMessage, AgentTool } from "./types.js";
 
 /**
  * `messages` as the agent's next request would carry them: the initial system message when the list has none, and

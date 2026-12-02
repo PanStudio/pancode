@@ -38,6 +38,8 @@ interface AskUserHintState {
 	readonly ledgerExpanded: boolean;
 	readonly railRoom: number;
 	readonly deps: { readonly tui?: TUI };
+	/** While a round's timer runs the island's edge names `?`, so the rail and the legend do not. */
+	readonly countdown: object | null;
 	currentQuestion(): AskUserQuestion | null;
 	currentState(): QuestionState | null;
 	escapeLayers(): EscapeLayers;
@@ -142,7 +144,7 @@ function hintEntries(ctx: AskUserHintState): { entries: HintEntry[]; esc: HintEn
 	// Moving between options is the most guessable key, so it stands first among the extras and a narrow rail drops it first.
 	const entries: HintEntry[] = [
 		{ key: OPTION_MOVE_KEY, verb: "move", critical: false },
-		{ key: "?", verb: "details" },
+		...(ctx.countdown === null ? [{ key: "?", verb: "details" }] : []),
 	];
 	if (ledgerEntries(ctx).length > 0)
 		entries.push(ctx.ledgerExpanded ? { key: "a", verb: "hide answers", short: "hide" } : { key: "a", verb: "answers" });

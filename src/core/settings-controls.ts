@@ -187,7 +187,6 @@ const CHOICES: Record<string, readonly string[]> = {
 	"interface.fullscreenScrollbar": ["hidden", "auto", "always"],
 	"interface.smoothStreaming": ["off", "auto", "on"],
 	"interface.panes.layout": ["off", "workers", "board", "cockpit"],
-	"interface.panes.notifications": ["failures", "all", "off"],
 	"interface.panes.files.mode": ["companion", "chooser"],
 	"interface.panes.files.profile": ["managed", "user"],
 	"context.compaction.provider": ["off", "native"],

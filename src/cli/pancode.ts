@@ -5,6 +5,7 @@ import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { initializePancodeHome } from "../core/init.js";
+import { isInsidePancodePaneHost } from "../core/pane-host-socket.js";
 import { isRestartHandoff } from "../core/restart-status.js";
 import { withRunOverrides } from "../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../core/settings-layer-diagnostics.js";
@@ -138,22 +139,20 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: a task on stdin needs a subcommand; use: pancode run -\n");
 		return 2;
 	}
-	if (terminalLeaseEligible(options) && process.env.HERDR_ENV === "1") {
+	if (terminalLeaseEligible(options) && isInsidePancodePaneHost()) {
 		// Every completed hosted process releases its workspace, including a
 		// crash or signal exit, so its utility processes and sockets cannot linger. Interactive
 		// shutdown ends the process itself, so the exit event is the one place
 		// every clean path passes through. Registered before the first early return (a refused
 		// home, a declined folder, an unusable route), or the launcher stays attached to the pane's shell.
-		const { captureFailureForLauncher, clearWorkspaceExit, hostedInWorkspace, markWorkspaceExit } = await import(
+		const { captureFailureForLauncher, clearWorkspaceExit, markWorkspaceExit } = await import(
 			"../domains/panes/workspace/exit-marker.js"
 		);
-		if (hostedInWorkspace()) {
-			clearWorkspaceExit();
-			captureFailureForLauncher();
-			process.once("exit", (code) => {
-				if (!isRestartHandoff()) markWorkspaceExit(process.env, code);
-			});
-		}
+		clearWorkspaceExit();
+		captureFailureForLauncher();
+		process.once("exit", (code) => {
+			if (!isRestartHandoff()) markWorkspaceExit(process.env, code);
+		});
 	}
 	// ACP (and the GUI's sessions over it) and the interactive TUI have an operator to answer a keychain
 	// prompt; headless runs and the non-interactive boot keep the Copilot runtime's keychain closed.

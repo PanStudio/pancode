@@ -5,16 +5,13 @@
  *
  * Two responsibilities, both projections of state the session already owns:
  *
- * - **Terminal-run notifications.** A finished dispatch raises a pane-host
- *   toast per the `panes.notifications` policy, and a failure additionally
- *   leaves a persistent transcript notice, which unlike a toast remains
- *   auditable in the TUI and does not depend on the pane host being alive.
+ * - **Failure transcript notices.** A failed dispatch leaves a persistent
+ *   transcript notice in the TUI (F09); managed panes emit no toasts or sounds.
  *
- * - **Self-report (SA-3).** PanCode's own hosting pane, in guest mode, carries
- *   the interactive status machine's phase as a semantic agent state, on a
- *   trailing-edge throttle: herdr answers one request per connection, and an
- *   operator turn passes through several phases inside one window, of which
- *   only the last is worth a wire call.
+ * - **Self-report (SA-3).** PanCode's own hosting pane carries the interactive
+ *   status machine's phase as a semantic agent state, on a trailing-edge
+ *   throttle: an operator turn passes through several phases inside one window,
+ *   of which only the last is worth a wire call.
  *
  * The bridge does not open panes. The operator opens the shared watch pane
  * (`watch-pane.ts`) to inspect runs already shown by the native fleet
@@ -26,43 +23,27 @@ import { GLYPH } from "../core/glyphs.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { DispatchRunIdentity } from "../core/telemetry/live-events.js";
 import { NEVER_STARTED_WORDS, plainOutcomeLabel, workerFailureHeadline } from "../domains/dispatch/failure-headline.js";
-import type { MuxContract, MuxLog } from "../domains/panes/index.js";
-import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { MuxContract } from "../domains/panes/index.js";
 
 /** Trailing-edge window for the self-report; matches `WAIT_POLL_MS`. */
 const MUX_BRIDGE_THROTTLE_MS = 250;
-
-/**
- * A success worth a sound. Below it a finished run is one of many and a chime
- * per run is noise; above it the operator has moved on and wants telling.
- */
-const LONG_RUN_MS = 60_000;
-
-/** How much terminal detail may reach a toast body or a notice line. */
-const DETAIL_MAX_CHARS = 96;
 const FAILURE_NOTICE_HOLD_MS = 400;
 
-export type PanesNotificationsPolicy = "failures" | "all" | "off";
-
-/** Terminal outcomes that read as failure for the notification policy. */
+/** Terminal outcomes that read as failure for the failure transcript notice. */
 type BridgeRunOutcome = "succeeded" | "failed" | "canceled" | "timed_out";
 
 export interface MuxBridgeDeps {
 	bus: TelemetryHub;
 	mux: MuxContract;
-	/** Read live so a `/settings` change takes effect on the next terminal run. */
-	notificationsPolicy: () => PanesNotificationsPolicy;
-	/** Persistent transcript notice; unlike a herdr toast, this remains auditable in the TUI. */
+	/** Persistent transcript notice in the TUI on failed worker runs. */
 	notice?: (level: "error", text: string) => void;
-	log?: MuxLog;
-	now?: () => number;
 	throttleMs?: number;
 	setTimeoutFn?: typeof setTimeout;
 	clearTimeoutFn?: typeof clearTimeout;
 }
 
 export interface MuxBridge {
-	/** Settle every in-flight notification and self-report. Tests await it. */
+	/** Settle every in-flight self-report. Tests await it. */
 	flush(): Promise<void>;
 	dispose(): void;
 }
@@ -73,10 +54,9 @@ function isFailure(outcome: BridgeRunOutcome): boolean {
 
 /**
  * PanCode's seven-member run outcome taxonomy narrowed to the four states the
- * notification policy distinguishes. `stalled`, `denied_by_policy`,
- * `spawn_failed`, and the synthetic `retry_denied` all read as failure, which
- * is the safe direction: an unrecognized terminal state must not silently
- * skip the failure notice.
+ * failure notice distinguishes. `stalled`, `denied_by_policy`, `spawn_failed`,
+ * and the synthetic `retry_denied` all read as failure, which is the safe
+ * direction: an unrecognized terminal state must not silently skip the notice.
  */
 function terminalOutcome(outcome: string): BridgeRunOutcome {
 	if (outcome === "succeeded") return "succeeded";
@@ -86,20 +66,16 @@ function terminalOutcome(outcome: string): BridgeRunOutcome {
 }
 
 export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
-	const log = deps.log ?? ((): void => undefined);
-	const now = deps.now ?? Date.now;
 	const throttleMs = deps.throttleMs ?? MUX_BRIDGE_THROTTLE_MS;
 	const setTimeoutFn = deps.setTimeoutFn ?? setTimeout;
 	const clearTimeoutFn = deps.clearTimeoutFn ?? clearTimeout;
 
-	/** Start stamps, so a terminal event without a duration still gets one. */
-	const startedAt = new Map<string, number>();
 	const originOfRun = new Map<string, DispatchRunIdentity["requestOrigin"]>();
 	const retrying = new Set<string>();
 	const heldFailures = new Map<string, ReturnType<typeof setTimeout>>();
 	let disposed = false;
 	let timer: ReturnType<typeof setTimeout> | null = null;
-	/** Serializes wire work: notifies and self-reports must not interleave. */
+	/** Serializes self-report wire calls. */
 	let draining: Promise<void> = Promise.resolve();
 	/** Pending self-report state, or null when nothing changed since the last flush. */
 	let pendingSelf: "working" | "blocked" | "idle" | null = null;
@@ -126,11 +102,6 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 			}
 		});
 		return draining;
-	};
-
-	const boundedDetail = (value: string | null | undefined): string | null => {
-		if (typeof value !== "string" || value.length === 0) return null;
-		return sanitizeCallTargetText(value).slice(0, DETAIL_MAX_CHARS);
 	};
 
 	/**
@@ -163,44 +134,15 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 	const onTerminal = (
 		identity: DispatchRunIdentity,
 		rawOutcome: string,
-		fields: { durationMs?: number | undefined; detail?: string | null | undefined },
+		fields: { detail?: string | null | undefined },
 	): void => {
 		const outcome = terminalOutcome(rawOutcome);
-		const begun = startedAt.get(identity.runId);
-		startedAt.delete(identity.runId);
-		const policy = deps.notificationsPolicy();
-		const failed = isFailure(outcome);
-		const qualifies = policy === "all" || (policy === "failures" && failed);
-		if (!qualifies) return;
-		const detail = boundedDetail(workerFailureHeadline(fields.detail));
-		const durationMs =
-			typeof fields.durationMs === "number" ? fields.durationMs : begun === undefined ? null : now() - begun;
-		if (failed) noticeFailure(identity, outcome, fields.detail);
-		if (!deps.mux.available()) return;
-		draining = draining.then(async () => {
-			if (disposed) return;
-			try {
-				await deps.mux.notify({
-					title: `${identity.agentId} ${plainOutcomeLabel(outcome)}`,
-					...(detail ? { body: detail } : {}),
-					// A failure interrupts; a long success announces. A short success
-					// in `all` mode gets the toast without the chime.
-					sound: failed ? "request" : durationMs !== null && durationMs >= LONG_RUN_MS ? "done" : "none",
-				});
-			} catch (error) {
-				// The contract swallows its own failures; anything arriving here is a
-				// bug rather than a dead socket, and must still not kill the chain.
-				log("debug", `mux bridge notify failed: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		});
+		if (isFailure(outcome)) noticeFailure(identity, outcome, fields.detail);
 	};
 
 	const unsubscribers = [
 		deps.bus.subscribe("run.enqueued", (payload) => {
 			originOfRun.set(payload.runId, payload.requestOrigin);
-		}),
-		deps.bus.subscribe("run.started", (payload) => {
-			startedAt.set(payload.runId, now());
 		}),
 		deps.bus.subscribe("run.progressed", (payload) => {
 			if ((payload.event as { type?: unknown } | null)?.type !== "retry_scheduled") return;
@@ -213,10 +155,10 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 			heldFailures.delete(payload.runId);
 		}),
 		deps.bus.subscribe("run.completed", (payload) => {
-			onTerminal(payload, payload.outcome, { durationMs: payload.durationMs, detail: payload.outcomeDetail });
+			onTerminal(payload, payload.outcome, { detail: payload.outcomeDetail });
 		}),
 		deps.bus.subscribe("run.failed", (payload) => {
-			onTerminal(payload, payload.reason, { durationMs: payload.durationMs, detail: payload.outcomeDetail });
+			onTerminal(payload, payload.reason, { detail: payload.outcomeDetail });
 		}),
 		// SA-3. The interactive status machine is the one surface that already
 		// knows when a turn starts, when it ends, and when a tool call is parked
@@ -232,8 +174,7 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 
 	// A session that has not taken a turn yet has had no status transition, so
 	// without this the pane host shows an anonymous terminal until the first
-	// prompt. herdr 0.8 guessed the agent from the process; 0.9 does not, and
-	// the workspace launcher finds a running PanCode by this report.
+	// prompt, and the workspace launcher finds a running PanCode by this report.
 	pendingSelf = "idle";
 	schedule();
 
@@ -253,7 +194,6 @@ export function createMuxBridge(deps: MuxBridgeDeps): MuxBridge {
 			for (const held of heldFailures.values()) clearTimeoutFn(held);
 			heldFailures.clear();
 			for (const unsubscribe of unsubscribers) unsubscribe();
-			startedAt.clear();
 		},
 	};
 }

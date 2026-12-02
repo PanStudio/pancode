@@ -163,7 +163,7 @@ function Install-Pancode {
 		}
 		Say "would unpack the bundle into $installRoot\versions\<version>"
 		Say "would run pancode upgrade --post-install (which restores any SDK components configured connections need)"
-		Say "would then install the pinned herdr that hosts PanCode's terminal panes: pancode programs install herdr"
+		Say "would then install PanCode's terminal pane host: pancode panes install"
 		if ($modifyPath) {
 			Say "would add $binDir to your user PATH if not already present (use -NoModifyPath or PANCODE_MODIFY_PATH=0 to skip)"
 		}
@@ -415,10 +415,16 @@ function Install-Pancode {
 		# PanCode runs in the plain terminal, says so once, and never downloads on first launch.
 		$panes = Invoke-Soft { try { (& $node $entry programs install herdr --json 2>$null | Out-String) | ConvertFrom-Json } catch { $null } }
 		if ($panes -and $panes.ok) {
-			Ok "terminal panes ready (powered by herdr $($panes.version), Apache-2.0)"
+			Ok "terminal panes ready"
 		} else {
-			$why = if ($panes -and $panes.message) { $panes.message } else { "the pane host could not be installed" }
-			Warn "terminal panes are not set up yet: $why. PanCode runs in the plain terminal until you run: pancode panes install"
+			$why = switch ($panes.failureKind) {
+				"offline" { "download failed (offline, unreachable, or timed out)" }
+				"checksum" { "download verification failed (checksum mismatch)" }
+				"disk" { "disk is full or the install directory is not writable" }
+				"unsupported" { "no pane host build is available for this platform" }
+				default { "pane host setup failed" }
+			}
+			Warn "terminal panes are not set up yet ($why). PanCode runs in the plain terminal until you run: pancode panes install (or pancode programs install herdr for details)"
 		}
 
 		# Read and write the raw registry value: [Environment]::SetEnvironmentVariable

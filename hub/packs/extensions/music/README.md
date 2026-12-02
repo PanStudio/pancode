@@ -10,7 +10,7 @@ pancode hub install extension:music    # brings it back
 pancode hub update extension:music     # moves to the release's pinned copy
 ```
 
-It plays only in an interactive session inside a herdr pane host. Bare `pancode` opens its own private pane host, and `pancode --with-panes` started inside a herdr pane joins that one. Headless runs, `pancode acp` and sessions without the pane layer have no music pane; `/music` there replies `music is unavailable: this session has no pane host; run PanCode inside herdr`.
+It plays only in an interactive session inside PanCode's pane host. Bare `pancode` opens its own private pane host. Headless runs, `pancode acp` and sessions without the pane layer have no music pane; `/music` there replies `music is unavailable: this session has no pane host; start PanCode in a terminal to open its pane host`.
 
 ## What it is allowed to do
 
@@ -99,7 +99,7 @@ When PanCode plays music is your call, written in the project's instructions, fo
 
 | Situation | Reply |
 | --- | --- |
-| No pane host | `music is unavailable: this session has no pane host; run PanCode inside herdr` |
+| No pane host | `music is unavailable: this session has no pane host; start PanCode in a terminal to open its pane host` |
 | cliamp was not downloaded | `cliamp 1.63.2 is not installed; reinstall the extension (pancode hub install extension:music)` |
 | The window is too small for 18 rows | The pane service's reason, prefixed `the music pane:`. |
 | Profile files cannot be written | `could not write the player profile: <error>` |

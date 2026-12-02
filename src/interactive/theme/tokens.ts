@@ -140,6 +140,8 @@ export interface PaintMods {
 	italic?: boolean;
 	underline?: boolean;
 	dim?: boolean;
+	/** Swap the ink and the ground, so a role's hue fills the cell at every depth, an unknown background included. */
+	inverse?: boolean;
 }
 
 export interface PancodeTheme {
@@ -265,6 +267,10 @@ export function createPancodeTheme(
 		);
 		const open = [bold ? "1" : "", dim ? "2" : "", mods.italic ? "3" : "", mods.underline ? "4" : ""].filter(Boolean);
 		const close = [bold || dim ? "22" : "", mods.italic ? "23" : "", mods.underline ? "24" : ""].filter(Boolean);
+		if (mods.inverse) {
+			open.push("7");
+			close.push("27");
+		}
 		return { open: joinGroups(open, sgrGroups(pair.open)), close: joinGroups(sgrGroups(pair.close), close) };
 	};
 	const paint = (text: string, mods: PaintMods): string => {
