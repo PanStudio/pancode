@@ -203,6 +203,8 @@ const HOST_BODIES = {
 	verdict: Body("verdict", {
 		outcome: Type.Enum(VERDICT_OUTCOMES),
 		winner: Type.Optional(SeatId),
+		/** 1-based member ordinal within the winning team slot when a compete candidate is a team of k > 1. */
+		winnerMember: Type.Optional(Count(1)),
 		cycle: Count(1),
 		decision: Text(200),
 		packet: Digest,
@@ -211,6 +213,8 @@ const HOST_BODIES = {
 				Type.Object(
 					{
 						member: SeatId,
+						/** 1-based member ordinal within the team slot when a compete candidate is a team of k > 1. */
+						teamMember: Type.Optional(Count(1)),
 						check: Text(256),
 						metric: Text(200),
 						value: Type.Number(),

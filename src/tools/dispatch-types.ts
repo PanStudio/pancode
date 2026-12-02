@@ -64,6 +64,8 @@ export interface DispatchCompeteSelect {
 
 export interface DispatchCompeteSettings {
 	candidates: number;
+	/** Members per compete candidate team (1..4); omitted means 1 (single-worker candidate). */
+	team?: number;
 	/** Per-candidate route pins in candidate order, when the call named one per candidate. */
 	candidateRoutes?: ReadonlyArray<{ connection?: string; model?: string }>;
 	/** Host-measured scalar selection rule; exact ties fall back to the judge. */
@@ -161,6 +163,7 @@ export interface DispatchToolDeps {
 			ownership: CompeteGroupOwnership,
 			index: number,
 			baseline: string,
+			member?: number,
 		) => CandidateWorktree | Promise<CandidateWorktree>;
 		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
 		mergeWinner?: typeof mergeWinnerBranch;

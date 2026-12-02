@@ -79,7 +79,7 @@ export interface GateDecisionArtifact {
 	decider?: RunGateSubjectRef;
 	/** Required whenever a decider run produced this decision. */
 	correlation?: GateDecisionCorrelation;
-	winner?: { index: number; subject: RunGateSubjectRef; branch: string };
+	winner?: { index: number; member?: number; subject: RunGateSubjectRef; branch: string };
 	/** Prior judge decision explicitly confirmed by a supervised operator. */
 	confirmation?: GateDecisionRef;
 	/** Candidate funnel counts when scored settlement evaluated candidates. */
@@ -572,14 +572,25 @@ function semanticError(value: unknown): string | null {
 	}
 	const needsWinner = outcome === "winner" || outcome === "operator-confirmed" || outcome === "yolo-applied";
 	if (needsWinner) {
+		const winnerMember = isRecord(value.winner) ? value.winner.member : undefined;
+		const validWinnerMember =
+			winnerMember === undefined ||
+			(typeof winnerMember === "number" && Number.isInteger(winnerMember) && winnerMember >= 1);
+		const expectedBranch =
+			isRecord(value.winner) && typeof value.winner.index === "number"
+				? winnerMember !== undefined
+					? `pancode/compete/${value.group}/${value.winner.index}.${winnerMember}`
+					: `pancode/compete/${value.group}/${value.winner.index}`
+				: "";
 		if (
 			!isRecord(value.winner) ||
 			typeof value.winner.index !== "number" ||
 			!Number.isInteger(value.winner.index) ||
 			value.winner.index < 1 ||
+			!validWinnerMember ||
 			!isSubjectRef(value.winner.subject) ||
 			typeof value.winner.branch !== "string" ||
-			value.winner.branch !== `pancode/compete/${value.group}/${value.winner.index}`
+			value.winner.branch !== expectedBranch
 		) {
 			return "gate decision winner invalid";
 		}
@@ -649,6 +660,7 @@ function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Rec
 			? {
 					winner: {
 						index: decision.winner.index,
+						...(decision.winner.member !== undefined ? { member: decision.winner.member } : {}),
 						subject: subjectPayload(decision.winner.subject),
 						branch: decision.winner.branch,
 					},
@@ -691,6 +703,7 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 	if (artifact.winner !== undefined) {
 		result.winner = {
 			index: artifact.winner.index,
+			...(artifact.winner.member !== undefined ? { member: artifact.winner.member } : {}),
 			subject: cloneSubjectRef(artifact.winner.subject),
 			branch: artifact.winner.branch,
 		};
@@ -735,6 +748,7 @@ function buildGateDecisionArtifact(
 	if (draft.winner !== undefined) {
 		withoutIntegrity.winner = {
 			index: draft.winner.index,
+			...(draft.winner.member !== undefined ? { member: draft.winner.member } : {}),
 			subject: cloneSubjectRef(draft.winner.subject),
 			branch: draft.winner.branch,
 		};
