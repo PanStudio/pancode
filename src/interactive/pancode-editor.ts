@@ -736,7 +736,6 @@ export class PancodeEditor extends Editor {
 		const pad = " ".repeat(gutter);
 		// The timer on the island's edge is the one thing that moves while the card waits.
 		const rail: EditorRailState = { ...this.railState("CONFIRM"), animate: false, tone: "composerRail" };
-		const room = this.approvalLabelRoom(width);
 		const actor = this.chrome.getApprovalActor?.() ?? "";
 		const steerTarget = this.chrome.getApprovalSteerTarget?.();
 		const targetName = steerTarget?.kind === "worker" ? steerTarget.agentId : actor.length > 0 ? actor : "Panos";
@@ -744,7 +743,10 @@ export class PancodeEditor extends Editor {
 		// row a top rule took is the island's.
 		const draftRows = draft.rows.length > 0 ? draft.rows.length + 1 : 0;
 		const down = draft.hiddenBelow > 0 ? theme.fg("positionCount", `${GLYPH.down}${draft.hiddenBelow}`) : "";
-		entry.frame.setRailRoom?.(room - (down ? visibleWidth(down) + 3 : 0));
+		// The draft's count is the card's, so the keys and then the chips share only what it leaves.
+		const downRoom = down ? visibleWidth(down) + 3 : 0;
+		const room = this.approvalLabelRoom(width) - downRoom;
+		entry.frame.setRailRoom?.(room);
 		const rendered = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 1 - draftRows));
 		// The frame pads every body to its budget; a card owes no blank rows below its edge.
 		let bodyEnd = rendered.length;
@@ -752,7 +754,7 @@ export class PancodeEditor extends Editor {
 		// The decision dock's chips come painted in their risk hues and take what the card's keys leave of the rail.
 		const cardKeys = visibleWidth(entry.frame.dockHint(room + 4) ?? "");
 		const left = entry.frame.dockTitle({ room: Math.max(1, room - (cardKeys > 0 ? cardKeys + 3 : 0)), actor: "" });
-		const keysRoom = Math.max(1, room - (left ? visibleWidth(left) + 3 : 0) - (down ? visibleWidth(down) + 3 : 0));
+		const keysRoom = Math.max(1, room - (left ? visibleWidth(left) + 3 : 0));
 		const hint = draft.focused
 			? fitHintEntries(
 					[
@@ -799,7 +801,7 @@ export class PancodeEditor extends Editor {
 					width,
 					{
 						...(left ? { left, leftRaw: true, leftLead: 1 } : {}),
-						...(keys ? { right: truncateToWidth(keys, keysRoom, GLYPH.ellipsis, false), rightRaw: true } : {}),
+						...(keys ? { right: truncateToWidth(keys, keysRoom + downRoom, GLYPH.ellipsis, false), rightRaw: true } : {}),
 					},
 					rail,
 				),
