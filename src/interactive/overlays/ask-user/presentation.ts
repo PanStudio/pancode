@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { formatCountdown } from "../../../core/format-time.js";
 import { tierPolicy } from "../../../core/presentation-tier.js";
 import {
 	classifyDecisionPresentation,
@@ -10,9 +9,9 @@ import {
 import { wrapTextWithAnsi } from "../../../engine/tui.js";
 import type { AskUserQuestion } from "../../../tools/ask-user.js";
 import { recommendedOptionEscapes } from "../../../tools/ask-user.js";
-import { dotSep, GLYPH, type PancodeToken, pancodeTheme } from "../../theme/index.js";
+import { dotSep, pancodeTheme } from "../../theme/index.js";
 import type { UnattendedCountdown } from "../../unattended-countdown.js";
-import { SEP, wrapLabeledValue } from "../ask-user-model.js";
+import { wrapLabeledValue } from "../ask-user-model.js";
 
 /**
  * The default title and border token for a local conversational answer.
@@ -20,12 +19,6 @@ import { SEP, wrapLabeledValue } from "../ask-user-model.js";
  * presentation. All ask_user surfaces carry the same classified signal.
  */
 export const DEFAULT_ASK_USER_PRESENTATION = classifyDecisionPresentation(decisionFactsForAnswer("local"));
-
-/**
- * Under this width the timer sentence takes its narrow form (`unattendedOutcomeShort`). Full function is promised
- * from 44 columns (spec 2.3), so the source's full sentence holds at 44 and wider and only wraps.
- */
-const NARROW_TIMER_WIDTH = 44;
 
 interface AskUserPresentationState {
 	readonly questions: ReadonlyArray<AskUserQuestion>;
@@ -50,57 +43,6 @@ function unattendedOutcome(state: Pick<AskUserPresentationState, "questions" | "
 	return "closes unanswered (no option picked)";
 }
 
-/** The same outcome for one narrow row, with its subject: the choice itself when there is only one. */
-function unattendedOutcomeShort(state: Pick<AskUserPresentationState, "questions" | "presentation">): string {
-	if (operatorOnly(state)) return "it closes unanswered";
-	if (state.presentation.tier === "outward" || escapes(state)) return "PanCode declines";
-	return "it closes unanswered";
-}
-
-/**
- * The timer row: time left and the automatic outcome while it runs, then a
- * held line that stays for the rest of the round, so the operator can tell a
- * paused timer from one that was never there. Nothing about it implies work.
- * It is the source's sentence for the case at hand, on one row where it fits
- * and wrapped under its mark where it does not; never cut, at any fit.
- */
-export function renderCountdown(state: AskUserPresentationState, width: number, headers: boolean): string[] {
-	const countdown = state.countdown;
-	if (countdown === null) return [];
-	if (countdown.state() === "held") {
-		// The keys are the rail's; this row only says the clock stopped, which nothing else on screen says.
-		return wrapTextWithAnsi(
-			pancodeTheme().fg(
-				"annotation",
-				headers ? `no time limit now${SEP}nothing is chosen until you answer` : "no time limit now",
-			),
-			width,
-		);
-	}
-	const left = countdown.remainingMs();
-	if (left === null) return [];
-	const remaining = formatCountdown(left);
-	if (width < NARROW_TIMER_WIDTH) {
-		return hangingRows(
-			"warning",
-			GLYPH.warn,
-			`${remaining} left, then ${unattendedOutcomeShort(state)}. Any key holds.`,
-			width,
-		);
-	}
-	const sentence = operatorOnly(state)
-		? `No answer in ${remaining} ${unattendedOutcome(state)}: nothing is chosen and the turn ends. Any key holds.`
-		: `No answer in ${remaining} ${unattendedOutcome(state)} and PanCode continues. Any key holds.`;
-	return hangingRows("warning", GLYPH.warn, sentence, width);
-}
-
-/** A marked sentence wrapped under its text, so a second row reads as the same statement. */
-function hangingRows(role: PancodeToken, mark: string, text: string, width: number): string[] {
-	const theme = pancodeTheme();
-	const lead = `${mark} `;
-	return wrapLabeledValue(lead, text, width).map((line) => theme.fg(role, line));
-}
-
 /**
  * Detailed shows every overlay's full detail inline (`pickerDetail`), so the
  * request facts sit on the card there without a key; compact and standard
@@ -116,7 +58,8 @@ export function requestFactsShown(detailsToggled: boolean): boolean {
 }
 
 /**
- * The classified context: who asks, the effect and whether it can be undone.
+ * The classified context: who asks, the effect and whether it can be undone, and what the round's timer does if it
+ * runs out (the island's edge shows the time; the outcome is the same every round, so it waits here).
  *
  * Tier, requester, effect, and reversibility used to take four rows above
  * every question, and for a local conversational answer they say nothing the
@@ -125,26 +68,40 @@ export function requestFactsShown(detailsToggled: boolean): boolean {
  * that is the row that says the answer reaches outside the workspace.
  */
 export function renderDecisionContext(
-	presentation: DecisionPresentation,
-	detailsToggled: boolean,
+	state: AskUserPresentationState & { readonly detailsToggled: boolean },
 	width: number,
 ): string[] {
 	const theme = pancodeTheme();
+	const { presentation } = state;
 	const lines: string[] = [];
 	const defaultTier = presentation.tier === DEFAULT_ASK_USER_PRESENTATION.tier;
-	const shown = requestFactsShown(detailsToggled);
+	const shown = requestFactsShown(state.detailsToggled);
 	if (!defaultTier || shown) {
 		const tier = theme.style(presentation.semanticToken, presentation.tierLabel, { bold: true });
 		const requested = theme.fg("annotation", `requested by ${presentation.requestedByCopy}`);
 		lines.push(...wrapTextWithAnsi(`${tier}${dotSep(theme)}${requested}`, width));
 	}
 	if (shown) {
+		const timeout =
+			state.countdown === null
+				? []
+				: wrapLabeledValue(
+						`${theme.fg("annotation", "No answer:")} `,
+						theme.fg(
+							"decisionExplanation",
+							operatorOnly(state)
+								? `${unattendedOutcome(state)}; the turn ends`
+								: `${unattendedOutcome(state)} and PanCode continues`,
+						),
+						width,
+					);
 		lines.push(
 			...wrapTextWithAnsi(
 				`${theme.fg("annotation", "Effect:")} ${theme.fg("decisionExplanation", presentation.authorizationCopy)}`,
 				width,
 			),
 			...wrapTextWithAnsi(theme.fg("decisionConsequence", presentation.reversibilityCopy), width),
+			...timeout,
 			"",
 		);
 	}

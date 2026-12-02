@@ -704,7 +704,9 @@ export class PancodeEditor extends Editor {
 		}
 		entry.rowsUsed = Math.max(entry.rowsUsed ?? 0, used);
 		// A body that stops asking to grow returns to the shared height, so the slice is also capped at what it was given.
-		body = body.slice(0, adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows));
+		const shown = adaptive ? dockAdaptiveRows(this.dockHost, used, fill) : Math.min(entry.rowsUsed, bodyRows);
+		// An island is framed, so it takes the rows it uses and no compact floor.
+		body = body.slice(0, entry.island ? Math.min(used, shown) : shown);
 		const pad = " ".repeat(gutter);
 		// A title that can shorten itself is told the room it may take.
 		const tone = entry.frame.dockTone() ?? "sectionHeading";
@@ -733,8 +735,10 @@ export class PancodeEditor extends Editor {
 			// foreground, which a light scheme such as Solarized sets below 4.5:1.
 			this.bottomRail(width, theme, rail, hint?.trim().length ? theme.base("keyboardHint", hint) : "", room),
 		];
-		// The run's state rides on the top rule, so nothing joins the dock under its key rail.
-		return { lines, bodyEnd: lines.length - 1 };
+		// The run's state rides on the top rule, so nothing joins the dock under its key rail. An island is its own frame
+		// and says its own wait, so it has no rule.
+		const shownLines = entry.island ? lines.slice(1) : lines;
+		return { lines: shownLines, bodyEnd: shownLines.length - 1 };
 	}
 
 	/**
@@ -1080,7 +1084,7 @@ export class PancodeEditor extends Editor {
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				animate: false,
 				now: this.railAnimationTime,
-				...(docked.approval ? { tone: "attentionRail" as const } : {}),
+				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
 			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);
 			this.autocompleteRowMap = lines.map(() => -1);

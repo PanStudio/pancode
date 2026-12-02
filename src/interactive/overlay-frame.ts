@@ -1048,6 +1048,8 @@ export function showPancodeOverlayFrame(
 		awaitingInput?: boolean | (() => boolean);
 		/** The body states the run's lifecycle itself, so no live-work line joins it. */
 		ownsStatus?: boolean;
+		/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
+		island?: boolean;
 	},
 ): OverlayHandle {
 	const {
@@ -1061,6 +1063,7 @@ export function showPancodeOverlayFrame(
 		awaitingInput,
 		approval,
 		ownsStatus,
+		island,
 		...overlayOptions
 	} = options;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
@@ -1072,6 +1075,7 @@ export function showPancodeOverlayFrame(
 		approval === true,
 		ownsStatus === true,
 		markerId,
+		island === true,
 	);
 	// The engine keeps this overlay for focus and input routing only. It paints
 	// nothing: the composer draws the frame inline, in normal flow, so the
