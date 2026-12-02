@@ -319,12 +319,11 @@ interface PremiumBucket {
 	unknown: number;
 }
 
-function formatPremiumBucket(bucket: PremiumBucket, truncated = false): string | null {
+function formatPremiumBucket(bucket: PremiumBucket): string | null {
 	if (bucket.billed === 0) return null;
 	if (bucket.measured === 0) return "unknown";
 	const shown = Number(bucket.sum.toFixed(2)).toLocaleString("en-US");
-	if (bucket.unknown > 0) return `at least ${shown} (${bucket.unknown} unknown)`;
-	return truncated ? `at least ${shown}` : shown;
+	return bucket.unknown > 0 ? `at least ${shown} (${bucket.unknown} unknown)` : shown;
 }
 
 /**
@@ -334,11 +333,8 @@ function formatPremiumBucket(bucket: PremiumBucket, truncated = false): string |
 function summarizePremiumRequests(view: TelemetryView): { session: string | null; byModel: Map<string, string> } {
 	const total: PremiumBucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
 	const models = new Map<string, PremiumBucket>();
-	let truncated = false;
 	try {
-		const report = view.calls();
-		truncated = report.matched > report.calls.length;
-		for (const call of report.calls) {
+		for (const call of view.calls().calls) {
 			if (call.billing === null) continue;
 			const reported = call.connection.reportedModel.fact;
 			const model = reported.kind === "measured" ? reported.value : call.connection.requestedModel;
@@ -364,10 +360,10 @@ function summarizePremiumRequests(view: TelemetryView): { session: string | null
 	}
 	const byModel = new Map<string, string>();
 	for (const [key, bucket] of models.entries()) {
-		const formatted = formatPremiumBucket(bucket, truncated);
+		const formatted = formatPremiumBucket(bucket);
 		if (formatted !== null) byModel.set(key, formatted);
 	}
-	return { session: formatPremiumBucket(total, truncated), byModel };
+	return { session: formatPremiumBucket(total), byModel };
 }
 
 /**
