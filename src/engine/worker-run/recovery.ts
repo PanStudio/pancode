@@ -4,7 +4,7 @@
 /**
  * In-place recovery of a native worker's transient provider failure (GAP 2). A request that failed on a 502, a stalled
  * stream or a dropped connection goes out again on the chat's retry settings, so one transient failure no longer fails
- * the step. The failed answer is dropped and the round continues as the main chat's ladder continues it: confirmed
+ * the step. A wait the provider stated is sat out, within the same wait budget the chat ladder keeps. The failed answer is dropped and the round continues as the main chat's ladder continues it: confirmed
  * tool results stay, so a write is not repeated, and a call that never ran is asked for again. A retry is the same
  * run to the parent: the failed run's agent_end and the retry's agent_start stay off the NDJSON lane, so the step
  * shows one start and one end, and that end carries the whole run.
@@ -14,9 +14,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
 	classifyRecoveryFailure,
 	isRetryableRecoveryFailure,
-	type RecoveryFailure,
+	RATE_LIMIT_WAIT_BUDGET_MS,
 	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
+	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
 import type { AgentEvent } from "../types.js";
 import { continueFailedRound } from "../unrecorded-tool-call.js";
@@ -30,8 +31,12 @@ const stopped = (scope: WorkerRunScope): boolean =>
 	scope.phase.sealedBy !== null ||
 	scope.permissionFailure;
 
-/** The transient failure the run just ended on, when the worker sends that request again in place. */
-function retryableWorkerFailure(scope: WorkerRunScope): RecoveryFailure | null {
+/**
+ * The transient failure the run just ended on and how long to wait before sending that request again in place, or null
+ * when it is not sent again. The wait is the backoff, or the provider's stated wait when that is longer; a stated wait
+ * past the chain's wait budget ends the run on its failure, as the chat ladder's does.
+ */
+function retryableWorkerFailure(scope: WorkerRunScope): { message: string; delayMs: number } | null {
 	const retry = scope.workerSettings.chat.retry;
 	if (!retry.enabled || scope.recoveryAttempts >= retry.maxRetries || stopped(scope)) return null;
 	const messages = scope.agent.state.messages;
@@ -43,7 +48,11 @@ function retryableWorkerFailure(scope: WorkerRunScope): RecoveryFailure | null {
 		hasAttemptOutput: recoveryAttemptHasOutput(messages.slice(scope.recoveryAttemptFrom ?? scope.inheritedCount)),
 		...(scope.lastProviderHttpStatus !== null ? { status: scope.lastProviderHttpStatus } : {}),
 	});
-	return isRetryableRecoveryFailure(failure) ? failure : null;
+	if (!isRetryableRecoveryFailure(failure)) return null;
+	const statedMs = statedRetryWaitMs(tail, tail.errorMessage, scope.input.runtime.id);
+	if (statedMs !== null && scope.recoveryWaitedMs + statedMs > RATE_LIMIT_WAIT_BUDGET_MS) return null;
+	const backoffMs = recoveryRetryDelayMs(scope.recoveryAttempts + 1, retry, failure);
+	return { message: failure.message, delayMs: statedMs === null ? backoffMs : Math.max(backoffMs, statedMs) };
 }
 
 type AgentEnd = Extract<AgentEvent, { type: "agent_end" }>;
@@ -65,8 +74,8 @@ export function emitWorkerEvent(scope: WorkerRunScope, event: AgentEvent): void 
 		scope.emit(event);
 		return;
 	}
-	const failure = retryableWorkerFailure(scope);
-	if (failure !== null) scope.heldRunEnd = { event, failure };
+	const resend = retryableWorkerFailure(scope);
+	if (resend !== null) scope.heldRunEnd = { event, ...resend };
 	else scope.emit(workerRunEnd(scope, event));
 }
 
@@ -77,11 +86,11 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 	for (let held = scope.heldRunEnd; held !== null; held = scope.heldRunEnd) {
 		scope.heldRunEnd = null;
 		scope.recoveryAttempts += 1;
-		const delayMs = recoveryRetryDelayMs(scope.recoveryAttempts, retry, held.failure);
+		scope.recoveryWaitedMs += held.delayMs;
 		process.stderr.write(
-			`[worker] ${held.failure.message}; sending the request again in ${delayMs}ms (${scope.recoveryAttempts}/${retry.maxRetries})\n`,
+			`[worker] ${held.message}; sending the request again in ${held.delayMs}ms (${scope.recoveryAttempts}/${retry.maxRetries})\n`,
 		);
-		await delay(delayMs, undefined, input.signal ? { signal: input.signal } : undefined).catch(() => undefined);
+		await delay(held.delayMs, undefined, input.signal ? { signal: input.signal } : undefined).catch(() => undefined);
 		if (stopped(scope)) {
 			scope.emit(workerRunEnd(scope, held.event));
 			return;
