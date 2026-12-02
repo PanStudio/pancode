@@ -19,7 +19,7 @@ import { executionPlanIsolationText, executionPlanStepScope } from "../../domain
 import type { FleetRunPreview, FleetRunPreviewStep } from "../../domains/dispatch/index.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
 import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
-import type { IslandWindow } from "../decision-island.js";
+import type { IslandButton, IslandWindow } from "../decision-island.js";
 import {
 	ISLAND_FRAME,
 	ISLAND_MAX_WIDTH,
@@ -250,18 +250,13 @@ function layoutFleetRunApproval(
 	window: IslandWindow,
 ): string[] {
 	const theme = pancodeTheme();
-	const { rows: buttons } = islandButtons(
-		theme,
-		subject.ok
-			? [
-					{ label: ["Dispatch", "Run"], key: "Enter" },
-					{ label: ["Cancel", "Cancel"], key: "Esc" },
-				]
-			: [{ label: ["Close", "Close"], key: "Esc" }],
-		"warning",
-		[],
-		width,
-	);
+	const entries: IslandButton[] = subject.ok
+		? [
+				{ label: ["Dispatch", "Run"], key: "Enter" },
+				{ label: ["Cancel", "Cancel"], key: "Esc" },
+			]
+		: [{ label: ["Close", "Close"], key: "Esc" }];
+	const { rows: buttonRows } = islandButtons(theme, entries, "warning", [], width);
 	if (!subject.ok) {
 		const verdict = islandVerdict(
 			theme,
@@ -270,7 +265,7 @@ function layoutFleetRunApproval(
 			width,
 		);
 		const body = subject.diagnostics.flatMap((diagnostic) => wrapTextWithAnsi(theme.fg("body", diagnostic), width));
-		return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+		return islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window);
 	}
 	const { preview } = subject;
 	const policy = tierPolicy();
@@ -282,7 +277,6 @@ function layoutFleetRunApproval(
 	const verdict = [
 		...islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width),
 		...factRows(theme, [{ label: "isolation", value: isolationText(preview), tone: "info" }], width),
-		...budgetRows(preview, width),
 	];
 	const body: string[] = [];
 	// Lineage, the resumed worktree, each step's route and boundary and the seal are provenance, read where runs carry
@@ -323,7 +317,20 @@ function layoutFleetRunApproval(
 			),
 		);
 	}
-	return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+	const budget = budgetRows(preview, width);
+	const buttons = [...budget, ...buttonRows];
+	if (rows <= 0 || rows > buttons.length) return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+	// In reading form the action can come into view without its budget. It is not a live default until both fit.
+	const dimmed = islandButtons(
+		theme,
+		entries.map((entry) => (entry.key === "Enter" ? { ...entry, dimmed: true } : entry)),
+		"warning",
+		[],
+		width,
+	).rows;
+	const lines = islandFace(theme, { verdict, body, buttons: [...budget, ...dimmed] }, width, rows, window);
+	window.buttonsShown = false;
+	return lines;
 }
 
 /**
