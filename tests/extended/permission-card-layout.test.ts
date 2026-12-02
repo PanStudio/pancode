@@ -49,6 +49,8 @@ import type { UnattendedTimers } from "../../src/interactive/unattended-countdow
 import { CALL_TARGET_MAX_CHARS, describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../src/session-control/approval-request-view.js";
+import { allowedPermissions } from "../../src/session-control/permission-history.js";
+import { resolvePermission } from "../../src/session-control/permissions.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { writeTool } from "../../src/tools/write.js";
 
@@ -590,6 +592,41 @@ function unattendedFixture(windowMs: number, autonomy: "default" | "yolo" = "def
 		},
 	};
 }
+
+test("the session's process-local approval history keeps redacted grants, not denials", () => {
+	const bus = createTelemetryHub();
+	const audit: PermissionResolvedPayload[] = [];
+	bus.subscribe("approval.resolved", (payload) => {
+		audit.push(payload);
+	});
+	const view = {
+		...WRITE_VIEW,
+		requestId: "history-request",
+		target: "https://example-user:history-secret@example.test/path",
+	};
+	const sessionId = "history-session";
+	const payload = { requestId: view.requestId, sessionId, tool: view.tool, actionClass: view.actionClass };
+	const history = { sessionId, view, lifetime: "once" as const };
+	resolvePermission({ bus }, { action: "deny", payload: { ...payload, status: "denied" }, history });
+	deepStrictEqual(allowedPermissions(sessionId), []);
+	resolvePermission(
+		{ bus },
+		{ action: "grant", payload: { ...payload, status: "granted" }, grantRequestedBy: "tool:one_shot", history },
+	);
+	deepStrictEqual(
+		allowedPermissions(sessionId).map((entry) => [entry.requestId, entry.target, entry.lifetime]),
+		[[view.requestId, "https://example-user:[redacted]@example.test/path", "once"]],
+	);
+	deepStrictEqual(allowedPermissions("another-session"), []);
+	deepStrictEqual(
+		audit,
+		[
+			{ ...payload, status: "denied" },
+			{ ...payload, status: "granted" },
+		],
+		"the existing audit event carries no target or history",
+	);
+});
 
 test("a card nobody answers denies its call after the window, and the turn continues (#421)", async () => {
 	const f = unattendedFixture(5_000);

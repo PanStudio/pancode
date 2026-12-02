@@ -83,12 +83,8 @@ export function wirePermissionOverlay(ctx: WirePermissionOverlayContext): Overla
 				awaitingInput: true,
 				title: (context) =>
 					permissionRailTitle(view, {
-						actor: context?.actor ?? "",
 						room: context?.room ?? Number.POSITIVE_INFINITY,
-						queueDepth:
-							(app.toolRegistry?.parkedCount() ?? 0) +
-							overlayPermission.queuedWorkerAsks() +
-							(view.origin.kind === "worker" ? 1 : 0),
+						waiting: overlayPermission.waitingViews(),
 					}),
 				tone: permissionOverlayTone(view),
 				footerHint: (innerWidth) =>
