@@ -66,15 +66,16 @@ export function egressSetupArgv(setup: EgressBridgeSetup, helperPath: string = s
  */
 export function egressProxyEnv(port: number): Record<string, string> {
 	const http = `http://127.0.0.1:${port}`;
-	const socks = `socks5h://127.0.0.1:${port}`;
 	const loopback = "localhost,127.0.0.1,::1";
 	return {
 		HTTP_PROXY: http,
 		HTTPS_PROXY: http,
 		http_proxy: http,
 		https_proxy: http,
-		ALL_PROXY: socks,
-		all_proxy: socks,
+		// HTTP CONNECT proxy works with stock HTTP clients (e.g. Python httpx without socksio);
+		// the egress proxy still accepts explicit SOCKS5 connections on the same port.
+		ALL_PROXY: http,
+		all_proxy: http,
 		NO_PROXY: loopback,
 		no_proxy: loopback,
 		npm_config_proxy: http,
