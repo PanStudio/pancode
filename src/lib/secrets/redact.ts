@@ -13,11 +13,18 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
+	DISCORD_WEBHOOK_SHAPE,
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
+	GOOGLE_API_KEY_SHAPE,
+	JWT_TOKEN_SHAPE,
+	PEM_KEY_SHAPE,
+	PROVIDER_KEY_SHAPE,
 	SECRET_KEY_WORDS,
+	SK_KEY_SHAPE,
 	SLACK_TOKEN_SHAPE,
 	SLACK_WEBHOOK_SHAPE,
+	TELEGRAM_BOT_TOKEN_SHAPE,
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
@@ -75,37 +82,21 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 	// assignment value below would swallow the `@` and host of `https://u:token=abcdefgh@h`.
 	...URL_USERINFO_PATTERNS.map((re) => ({ kind: "url-userinfo", re })),
 	{ kind: "url-username", re: URL_USERNAME_TOKEN_RE },
-	{
-		kind: "pem",
-		re: /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----[\s\S]*?(?:-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----|$)/g,
-	},
+	PEM_KEY_SHAPE,
 	{ kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g },
 	GITHUB_TOKEN_SHAPE,
-	{ kind: "sk-key", re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g },
+	SK_KEY_SHAPE,
 	SLACK_TOKEN_SHAPE,
-	// Groq, Hugging Face, xAI, NVIDIA, Cerebras, Perplexity, Replicate and npm keys: a fixed prefix, then the key.
-	{ kind: "provider-key", re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g },
-	{ kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
+	PROVIDER_KEY_SHAPE,
+	GOOGLE_API_KEY_SHAPE,
 	GITLAB_TOKEN_SHAPE,
 	SLACK_WEBHOOK_SHAPE,
-	{
-		kind: "discord-webhook",
-		re: /\b(?:https?:\/\/)?(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]{20,}/gi,
-	},
-	// Bot API URLs carry the token as `/bot<id>:<secret>/`; the lookbehind lets the id start right after `bot`.
-	{
-		kind: "telegram-bot-token",
-		re: /(?:(?<=\/bot)|(?<![A-Za-z0-9_:-]))\d{5,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
-	},
+	DISCORD_WEBHOOK_SHAPE,
+	TELEGRAM_BOT_TOKEN_SHAPE,
 	AWS_SECRET_KEY_PATTERN,
 	// The shapes display redaction and the sandbox env scrub share; the first entries above repeat some of them.
 	...CREDENTIAL_SHAPES,
-	{
-		kind: "jwt",
-		// Group 1 is the run ahead of the token and stays in the text. The first `eyJ` of a run is the only start that can
-		// win, so testing the shape once from the run's start keeps `eyJaaaaaaaa-` repeated from rescanning at each one.
-		re: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
-	},
+	JWT_TOKEN_SHAPE,
 	AUTHORIZATION_SHAPE,
 	ASSIGNMENT_PATTERN,
 ];

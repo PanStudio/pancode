@@ -66,6 +66,49 @@ export const AUTHORIZATION_SHAPE: CredentialShape = {
 	keepsHead: true,
 };
 
+export const SK_KEY_SHAPE: CredentialShape = {
+	kind: "sk-key",
+	re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g,
+};
+// Groq, Hugging Face, xAI, NVIDIA, Cerebras, Perplexity, Replicate and npm keys: a fixed prefix, then the key.
+export const PROVIDER_KEY_SHAPE: CredentialShape = {
+	kind: "provider-key",
+	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
+};
+export const GOOGLE_API_KEY_SHAPE: CredentialShape = {
+	kind: "google-api-key",
+	re: /\bAIza[0-9A-Za-z_-]{30,}\b/g,
+};
+export const PEM_KEY_SHAPE: CredentialShape = {
+	kind: "pem",
+	re: /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----[\s\S]*?(?:-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----|$)/g,
+};
+export const DISCORD_WEBHOOK_SHAPE: CredentialShape = {
+	kind: "discord-webhook",
+	re: /\b(?:https?:\/\/)?(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]{20,}/gi,
+};
+export const TELEGRAM_BOT_TOKEN_SHAPE: CredentialShape = {
+	kind: "telegram-bot-token",
+	re: /(?:(?<=\/bot)|(?<![A-Za-z0-9_:-]))\d{5,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
+};
+export const JWT_TOKEN_SHAPE: CredentialShape = {
+	kind: "jwt",
+	// Group 1 is the run ahead of the token and stays in the text. The first `eyJ` of a run is the only start that can
+	// win, so testing the shape once from the run's start keeps `eyJaaaaaaaa-` repeated from rescanning at each one.
+	re: /(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b)([A-Za-z0-9_-]*?)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
+};
+
+/** Shapes checked inside a command-substitution body so `$(echo sk-...)` never counts as a bare variable reference. */
+export const EXTRA_VALUE_SECRET_SHAPES: ReadonlyArray<CredentialShape> = [
+	PEM_KEY_SHAPE,
+	SK_KEY_SHAPE,
+	PROVIDER_KEY_SHAPE,
+	GOOGLE_API_KEY_SHAPE,
+	DISCORD_WEBHOOK_SHAPE,
+	TELEGRAM_BOT_TOKEN_SHAPE,
+	JWT_TOKEN_SHAPE,
+];
+
 /** Shapes that are a credential by their value alone, wherever they sit. */
 const CREDENTIAL_VALUE_SHAPES: ReadonlyArray<CredentialShape> = [
 	{ kind: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
