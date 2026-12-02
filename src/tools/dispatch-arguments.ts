@@ -110,8 +110,6 @@ export interface DispatchArgumentParserOptions {
 	/** Host workspace used for repository-relative intent and Scout admission (#433). */
 	workspaceRoot?: string;
 	isReadOnlyScout?: (id: string) => boolean;
-	/** True for an agent whose deliverable is a written artifact (capability class artifact-write). */
-	writesArtifact?: (id: string) => boolean;
 	resolveFacts?: AgentRoleFactsResolver;
 	/** Installed recipe ids, so an `auto` baseline never names an agent this install lacks. */
 	hasAgent?: (id: string) => boolean;
@@ -425,10 +423,6 @@ function dispatchRequestFromArgs(
 	// (the plan card's scope line) and execution drop any write/artifact grant.
 	if (args.mode === "council" && !declaresWrites(args)) {
 		request.readOnly = true;
-	}
-	const forbidsRefusal = taskForbidsWritesRefusal(request, options.writesArtifact);
-	if (forbidsRefusal !== null) {
-		return { ok: false, reason: "task_forbids_writes", message: forbidsRefusal };
 	}
 	return { ok: true, request: withRunRole(request, options.resolveFacts) };
 }

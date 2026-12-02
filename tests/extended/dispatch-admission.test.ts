@@ -88,7 +88,7 @@ import {
 	reviewSettingsFromArgs,
 } from "../../src/tools/dispatch-admission/settings.js";
 import { createDispatchAdmissionController } from "../../src/tools/dispatch-admission.js";
-import { dispatchRequestsFromArgs } from "../../src/tools/dispatch-arguments.js";
+import { dispatchRequestsFromArgs, taskForbidsWritesRefusal } from "../../src/tools/dispatch-arguments.js";
 import { normalizeDispatchAdmission } from "../../src/tools/dispatch-normalize.js";
 import { DISPATCH_PLAN_PREPARATION_ERROR_ARGUMENT, describeDispatchPlan } from "../../src/tools/dispatch-plan.js";
 import type { DispatchPlaybookPort } from "../../src/tools/dispatch-playbook.js";
@@ -2342,13 +2342,17 @@ describe("dispatch admission boundary", () => {
 	it("a task that forbids writing files is refused for an artifact-writing agent and admitted for a read-only one (D-C)", () => {
 		const auto = { approvedAuthorities: ["read-only" as const], authorityBasis: "yolo-policy" as const };
 		const writesArtifact = (id: string) => id === "architect";
-		const parse = (agent: string, task: string) =>
-			dispatchRequestsFromArgs({ agent, tasks: [task] }, { auto, writesArtifact });
-		const refused = parse("architect", "Design the cache split. Do not write any files.");
+		const evaluate = (agent: string, task: string) => {
+			const parsed = dispatchRequestsFromArgs({ agent, tasks: [task] }, { auto });
+			if (!parsed.ok) return parsed;
+			const refusal = taskForbidsWritesRefusal(parsed.requests[0]!, writesArtifact);
+			return refusal === null ? parsed : { ok: false as const, message: refusal };
+		};
+		const refused = evaluate("architect", "Design the cache split. Do not write any files.");
 		ok(!refused.ok && refused.message.includes("task_forbids_writes:"), JSON.stringify(refused));
 		ok(!refused.ok && refused.message.includes("read-only agent"));
-		ok(parse("scout", "Map the cache split. Do not write any files.").ok);
-		ok(parse("architect", "Design the cache split. Do not modify files outside src/.").ok);
+		ok(evaluate("scout", "Map the cache split. Do not write any files.").ok);
+		ok(evaluate("architect", "Design the cache split. Do not modify files outside src/.").ok);
 	});
 
 	it("rejects an ACP read-only dispatch before any worker starts, pancode-policy governance included", async () => {
