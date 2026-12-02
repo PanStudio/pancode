@@ -10,6 +10,7 @@ import type { AgentMessage } from "../../engine/types.js";
 import {
 	classifyTurnEnding,
 	endedOnCancelledInterview,
+	endedOnToolCallBudget,
 	endedWithFailedChange,
 } from "../../session-control/chat-loop/messages.js";
 import type { RetryStatusPayload } from "../../session-control/chat-loop.js";
@@ -193,11 +194,13 @@ export function createChatRunSettle(scope: ChatPanelScope) {
 										? "No answer"
 										: endedOnCancelledInterview(messages)
 											? "Cancelled"
-											: endedWithFailedChange(messages)
-												? "Done, last change failed"
-												: workersRunning > 0
-													? turnEndedWithWorkers(workersRunning)
-													: "Done"),
+											: endedOnToolCallBudget(messages)
+												? "Stopped at call budget"
+												: endedWithFailedChange(messages)
+													? "Done, last change failed"
+													: workersRunning > 0
+														? turnEndedWithWorkers(workersRunning)
+														: "Done"),
 				};
 				// Only the newest failure is one ↑ away; a later turn's prompt sits in front of an older one.
 				if (scope.promptRecallReceipt?.turnUsage) {

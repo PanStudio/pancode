@@ -247,6 +247,18 @@ export function createLoopGuardBudget(options: LoopGuardBudgetOptions) {
 				},
 			];
 		}
+		// Warn once when nearing the soft budget (when the budget is at least 10 calls) so the model can reach a clean commit/stop point.
+		const warnRemaining = turnBudget.soft - callsThisTurn;
+		if (!continues && turnBudget.soft >= 10 && warnRemaining === 5) {
+			return [
+				{
+					kind: "inject_reminder",
+					message: `tool-call budget warning: ${callsThisTurn}/${turnBudget.soft} tool calls used this turn (${warnRemaining} remaining). Wrap up and reach a clean commit or stopping point before the budget ends the turn.`,
+					severity: "warn",
+					audience: "model",
+				},
+			];
+		}
 		return null;
 	};
 
