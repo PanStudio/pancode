@@ -519,7 +519,7 @@ export function redactQuotedSecrets(text: string, check: (name: string) => boole
 	return headers.replace(
 		QUOTED_VALUE_RE,
 		(match, lead: string, flag: string | undefined, key: string | undefined, quote: string, value: string) => {
-			if (value.length === 0 || value === "[redacted]") return match;
+			if (value.length === 0 || REDACTED_USERINFO_RE.test(value)) return match;
 			// An ordinary value can carry a keyed secret, as `curl -d '{"token":"x"}'` does. It cannot hold its own quote, so
 			// the rescan nests at most twice.
 			if (!check(flag ?? key ?? "")) {
@@ -598,7 +598,7 @@ function quotedSecretLeadStart(text: string): number | null {
 function redactPlainSecretString(value: string): string {
 	return redactTokenShapes(
 		redactSecretFlags(
-			redactSubshellAssignments(redactUrlCredentials(redactQuotedSecrets(value)), "[redacted]").replace(
+			redactUrlCredentials(redactQuotedSecrets(redactSubshellAssignments(value, "[redacted]"))).replace(
 				SECRET_ASSIGNMENT_RE,
 				redactAssignment,
 			),

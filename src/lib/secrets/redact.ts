@@ -265,9 +265,12 @@ export function redactSecretsText(
 		keepAssignmentValue?: (value: string, before: string) => boolean;
 	},
 ): string {
-	let out = redactSubshellAssignments(redactWholeQuotedSecrets(text, tally), "[redacted:assignment]", () => {
-		tally.count += 1;
-	});
+	let out = redactWholeQuotedSecrets(
+		redactSubshellAssignments(text, "[redacted:assignment]", () => {
+			tally.count += 1;
+		}),
+		tally,
+	);
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
 			if (!secretShapeHolds(pattern.kind, String(match[0]), String(match[1] ?? ""))) return String(match[0]);
