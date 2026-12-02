@@ -428,6 +428,7 @@ async function settleCompeteRun(
 	requestedRoot: string,
 	handle: Awaited<ReturnType<DispatchContract["dispatch"]>>,
 	request: DispatchRequest,
+	pendingSubjects?: RunGateSubjectRef[],
 ): Promise<CompletedRun> {
 	const summaryPromise = consumeGateSensitiveDispatchEvents(deps, handle.runId, request.agentId, handle.events).then(
 		(summary) => {
@@ -438,7 +439,7 @@ async function settleCompeteRun(
 							group: request.gate.group,
 							topology: "compete",
 							cycle: request.gate.cycle,
-							subjects: request.gate.subjects ?? [],
+							subjects: pendingSubjects ?? request.gate.subjects ?? [],
 							deciderRunId: summary.terminalAttemptRunId,
 							finalOutput: normalizedAssistantText(summary),
 							// Always recorded, so restart settlement never has to guess the
@@ -766,7 +767,11 @@ export async function runCompete(
 			needsDecision: stop.message,
 		};
 	};
-	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun> => {
+	const admitOwnedRun = async (
+		request: DispatchRequest,
+		label: string,
+		pendingSubjects?: RunGateSubjectRef[],
+	): Promise<OwnedCompeteRun> => {
 		try {
 			const handle = await deps.dispatch.dispatch(request, {
 				onAdmitted(admission) {
@@ -783,7 +788,7 @@ export async function runCompete(
 			ownedRuns.push(owned);
 			owned.settlement = (async () => {
 				try {
-					return await settleCompeteRun(deps, gateTelemetry, requestedRoot, handle, request);
+					return await settleCompeteRun(deps, gateTelemetry, requestedRoot, handle, request, pendingSubjects);
 				} catch (err) {
 					requestStop({ message: `${label} failed to settle: ${competeErrorMessage(err)}` });
 					throw err;
@@ -1045,6 +1050,7 @@ export async function runCompete(
 			const judgeOwned = await admitOwnedRun(
 				withResolvedPlanTaskPin(judgeRequest, judgeTask, { pinTask: false }),
 				"judge",
+				decisionSubjects,
 			);
 			const judgeRun = (await settledCompletedRuns([judgeOwned], "judge settlement"))[0];
 			if (judgeRun === undefined) throw new Error("judge produced no completed run");
