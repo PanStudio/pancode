@@ -390,6 +390,12 @@ packs:
         class: git_destructive
         block: false
         ask: true
+      - id: git-stash-mutate
+        description: "git stash modifies the working tree and stash stack"
+        pattern: "\\bgit\\s+stash\\b(?![\\t ]+(?:list|show|drop|clear|--help|-h)(?:\\b|$))"
+        class: system_modify
+        block: false
+        ask: true
       - id: git-branch-force-delete
         description: "git branch -D force deletes a branch"
         pattern: "\\bgit\\s+branch\\b[^;&|]*\\s-[A-Za-z]*D\\b"
