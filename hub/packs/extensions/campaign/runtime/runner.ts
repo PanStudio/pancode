@@ -258,13 +258,9 @@ async function followRun(runs: ExtensionRuns, id: string, path: string, signal: 
 function probeFailureReason(desk: CampaignProbeResult): string | null {
 	if (desk.error !== null) return `probe failed: ${desk.error}`;
 	if (desk.exitCode !== null && desk.exitCode !== 0) return `probe exited ${desk.exitCode}`;
-	if (isRecord(desk.data)) {
-		if (Array.isArray(desk.data.records) && desk.data.records.length === 0) return "probe found 0 records";
-		for (const key of ["recordCount", "recordsCount", "count", "total"] as const) {
-			if (typeof desk.data[key] === "number" && desk.data[key] === 0) return "probe found 0 records";
-		}
+	if (isRecord(desk.data) && Array.isArray(desk.data.records) && desk.data.records.length === 0) {
+		return "probe found 0 records";
 	}
-	if (desk.text !== null && /\b(?:0 records|no records)\b/iu.test(desk.text)) return "probe found 0 records";
 	return null;
 }
 

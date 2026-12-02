@@ -1,6 +1,6 @@
 id: campaign
 name: Campaign
-version: 0.1.5
+version: 0.1.6
 description: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.
 license: LicenseRef-PanCode-1.0
 runtime:
