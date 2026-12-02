@@ -125,6 +125,8 @@ export interface SafetyLoosening {
 export interface PortableImportDiff {
 	readonly candidate: PancodeSettings;
 	readonly changedPaths: string[];
+	/** Changed leaf paths whose current value comes from built-in defaults rather than `settings.yaml`. */
+	readonly defaultedPaths?: string[];
 	readonly safetyLoosenings: ReadonlyArray<SafetyLoosening>;
 	readonly unifiedDiff: string;
 }
@@ -344,14 +346,38 @@ function checkSafetyLoosening(path: string, before: unknown, after: unknown): Sa
 	};
 }
 
+/** Annotate YAML leaf lines whose dotted path is in `defaulted` with ` # (default)`. */
+function markDefaultedYamlLines(yaml: string, defaulted: ReadonlySet<string>): string {
+	if (defaulted.size === 0 || yaml.length === 0) return yaml;
+	const stack: Array<{ indent: number; key: string }> = [];
+	return yaml
+		.split("\n")
+		.map((line) => {
+			const match = /^(\s*)([A-Za-z0-9_-]+):(.*)$/u.exec(line);
+			if (!match) return line;
+			const indent = (match[1] ?? "").length;
+			const key = match[2] ?? "";
+			const rest = (match[3] ?? "").trim();
+			while (stack.length > 0 && (stack.at(-1)?.indent ?? -1) >= indent) stack.pop();
+			stack.push({ indent, key });
+			if (rest.length === 0) return line;
+			const fullPath = stack.map((entry) => entry.key).join(".");
+			return defaulted.has(fullPath) ? `${line} # (default)` : line;
+		})
+		.join("\n");
+}
+
 /**
  * Overlay the imported portable leaves onto `current`, validate the resulting
  * settings and produce one unified diff over only the leaves that changed.
+ * When `rawCurrent` (the raw parsed `settings.yaml` document) is supplied, leaves
+ * whose current value came from built-in defaults rather than the file are labeled.
  */
 export function diffPortableImport(
 	current: Readonly<PancodeSettings>,
 	imported: PortableSettingsExport,
 	leafPaths: ReadonlyArray<string>,
+	rawCurrent?: Record<string, unknown> | null,
 ): PortableImportDiff {
 	const candidate = structuredClone(current) as PancodeSettings;
 	for (const path of leafPaths) {
@@ -368,6 +394,7 @@ export function diffPortableImport(
 		throw new Error(revalidated.issues.map((issue) => `${issue.path}: ${issue.message}`).join("; "));
 	}
 	const changedPaths: string[] = [];
+	const defaultedPaths: string[] = [];
 	const safetyLoosenings: SafetyLoosening[] = [];
 	const beforeSubset: Record<string, unknown> = {};
 	const afterSubset: Record<string, unknown> = {};
@@ -376,6 +403,9 @@ export function diffPortableImport(
 		const after = getAtPath(revalidated.settings, path);
 		if (settingsValuesEqual(before, after)) continue;
 		changedPaths.push(path);
+		if (rawCurrent !== undefined && (rawCurrent === null || readNestedValue(rawCurrent, path) === undefined)) {
+			defaultedPaths.push(path);
+		}
 		const loosened = checkSafetyLoosening(path, before, after);
 		if (loosened !== null) safetyLoosenings.push(loosened);
 		if (before !== undefined) setNestedValue(beforeSubset, path, before);
@@ -386,16 +416,23 @@ export function diffPortableImport(
 	}
 	const render = (doc: Record<string, unknown>) =>
 		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
+	const beforeRendered = markDefaultedYamlLines(render(beforeSubset), new Set(defaultedPaths));
 	const unifiedDiff = createTwoFilesPatch(
 		"settings.yaml",
 		"settings.yaml",
-		render(beforeSubset),
+		beforeRendered,
 		render(afterSubset),
-		"current",
+		defaultedPaths.length > 0 ? "current (defaults marked)" : "current",
 		`import:${imported.name}`,
 		{ context: 3 },
 	).trimEnd();
-	return { candidate: revalidated.settings, changedPaths, safetyLoosenings, unifiedDiff };
+	return {
+		candidate: revalidated.settings,
+		changedPaths,
+		...(defaultedPaths.length > 0 ? { defaultedPaths } : {}),
+		safetyLoosenings,
+		unifiedDiff,
+	};
 }
 
 export interface TextSink {
