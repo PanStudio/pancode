@@ -123,11 +123,11 @@ const CLI_PASSWORD_VALUE = String.raw`(?:"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\
 // Only known value-taking flags consume a separate word; a boolean flag must not consume the credential name.
 const CONFIGURE_FLAGS = String.raw`(?:--(?:[\w-]+=${CLI_PASSWORD_VALUE}|(?:ca-bundle|cli-(?:binary-format|(?:connect|read)-timeout)|color|endpoint-url|output|profile|query|region)[ \t]+(?!-)${CLI_PASSWORD_VALUE}|[\w-]+)[ \t]+)*`;
 
-// An AWS key counts only when its last segment ends on a secret word, so `credential_process` and `token_cache_dir` stay readable.
+// An AWS key, in either case, counts only when its last segment ends on a secret word, so `credential_process` and `token_cache_dir` stay readable.
 const AWS_SECRET_KEY = String.raw`(?:[\w-]+\.)*(?:[\w-]*_)?(?:secret_access_key|session_token|access_key_id|password|token|secret)`;
 
-function cliPassword(lead: string): CredentialShape {
-	return { kind: "cli-password", re: new RegExp(`(${lead})${CLI_PASSWORD_VALUE}`, "g"), keepsHead: true };
+function cliPassword(lead: string, flags = "g"): CredentialShape {
+	return { kind: "cli-password", re: new RegExp(`(${lead})${CLI_PASSWORD_VALUE}`, flags), keepsHead: true };
 }
 
 /** Shapes where the command or header names the credential that follows it. */
@@ -144,7 +144,8 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	cliPassword(String.raw`\bsshpass\s+(?:-[a-oq-zA-Z]\S*\s+)*-p\s*`),
 	cliPassword(String.raw`\bdocker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)`),
 	cliPassword(
-		String.raw`\baws[ \t]+${CONFIGURE_FLAGS}configure[ \t]+${CONFIGURE_FLAGS}set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+`,
+		String.raw`\baws2?[ \t]+${CONFIGURE_FLAGS}configure[ \t]+${CONFIGURE_FLAGS}set[ \t]+${CONFIGURE_FLAGS}${AWS_SECRET_KEY}[ \t]+`,
+		"gi",
 	),
 ];
 
