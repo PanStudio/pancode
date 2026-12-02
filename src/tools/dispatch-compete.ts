@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { resolve } from "node:path";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import {
 	type ContestBoard,
@@ -627,7 +628,17 @@ export async function runCompete(
 							commitMessage: typeof structured?.commitMessage === "string" ? structured.commitMessage : null,
 							summary: typeof structured?.summary === "string" ? structured.summary : null,
 						}) ?? `pancode compete ${group} candidate ${worktree.index}`;
-					const left = leftUncommittedReport(commitCandidateWork(worktree, commitMessage, recorded).leftUncommitted);
+					const baseWriteRoots = base.writeRoots ?? base.intent?.writeRoots;
+					const mergeRoots =
+						baseWriteRoots !== undefined && baseWriteRoots.length > 0
+							? baseWriteRoots.map((entry) => resolve(worktree.path, entry))
+							: undefined;
+					const committed = commitCandidateWork(worktree, commitMessage, recorded, mergeRoots);
+					const left = leftUncommittedReport(
+						committed.outsideRoots.length > 0
+							? [...committed.leftUncommitted, ...committed.outsideRoots]
+							: committed.leftUncommitted,
+					);
 					if (left !== undefined) candidate.leftUncommitted = left;
 				}
 				const diffStat = candidateDiffStat(root, worktree.branch);

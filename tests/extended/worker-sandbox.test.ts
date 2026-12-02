@@ -1652,6 +1652,40 @@ test("adoptProbedSandboxBackend only accepts this host's trusted bwrap and confi
 	}
 });
 
+test("isolated task or compete worktree stays writable under narrow writeBoundaries while inner .git/.pancode and operator checkout stay read-only", () => {
+	const repo = "/tmp/repo-item150";
+	const wt = join(repo, ".pancode", "worktrees", "run-150");
+	const spec = resolveWorkerSandboxSpec({
+		mode: "required",
+		readOnly: false,
+		cwd: wt,
+		writeBoundaries: [join(wt, "docs", "HANDOFF.md")],
+		taskWorktree: { path: wt, branch: "pancode/task/run-150" },
+		network: false,
+		dependencyRoots: [repo, join(repo, "node_modules"), join(repo, ".venv")],
+		sharedVenv: true,
+	});
+	assert.ok(spec !== undefined);
+	assert.ok(spec.writableRoots.includes(wt));
+	assert.ok(spec.readOnlyPaths.includes(join(wt, ".git")));
+	assert.ok(spec.readOnlyPaths.includes(join(wt, ".pancode")));
+	assert.ok(spec.readOnlyPaths.includes(repo));
+	assert.ok(spec.readOnlyPaths.includes(join(repo, "node_modules")));
+	assert.ok(spec.readOnlyPaths.includes(join(repo, ".venv")));
+	assert.equal(spec.sharedVenv, true);
+	const withoutVenv = resolveWorkerSandboxSpec({
+		mode: "required",
+		readOnly: false,
+		cwd: wt,
+		writeBoundaries: [join(wt, "docs", "HANDOFF.md")],
+		competeWorktree: { path: wt },
+		network: false,
+	});
+	assert.ok(withoutVenv !== undefined);
+	assert.ok(withoutVenv.writableRoots.includes(wt));
+	assert.equal(withoutVenv.sharedVenv, undefined);
+});
+
 // D14 process isolation & host model route (folded from tests/contracts/model-route.test.ts)
 const UPSTREAM_PROXY = "http://proxy.corp.test:8080";
 const REAL_KEY = "sk-real-provider-key";

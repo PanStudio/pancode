@@ -572,12 +572,14 @@ export function commitCandidateWork(
 	worktree: CandidateWorktree,
 	message: string,
 	authoredPaths: Iterable<string> | null,
+	mergeRoots?: ReadonlyArray<string>,
 ): WorktreeCommit {
 	// Context reads refresh these runtime files even in a read-only worker.
 	// The caller's pending .gitignore update is not part of the candidate base;
 	// exclude the exact files, while keeping operator-owned project assets.
 	return commitWorktreePath(worktree.path, COMPETE_COMMIT_IDENTITY, message, {
 		authoredPaths,
+		...(mergeRoots !== undefined && mergeRoots.length > 0 ? { mergeRoots } : {}),
 		excludedPaths: [".pancode/codemap.json", ".pancode/codewiki.json", ".pancode/state.json"],
 	});
 }

@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxUsable } from "./availability.js";
 import type { SandboxLaunchTally } from "./launch-record.js";
 import {
@@ -28,6 +29,8 @@ export interface WorkerSandboxPolicyInput {
 	/** Canonical dispatch write boundaries; exact files and trailing-slash subtrees. */
 	writeBoundaries: ReadonlyArray<string>;
 	taskWorktree?: { path: string; branch: string };
+	/** Compete candidate's isolated worktree path, when running as a compete candidate. */
+	competeWorktree?: { path: string };
 	/** Whether a sandboxed worker command may reach the network. */
 	network: boolean;
 	/** With `network`: reach it only through PanCode's proxy, to these origins. */
@@ -40,6 +43,8 @@ export interface WorkerSandboxPolicyInput {
 	unixSockets?: UnixSocketMode;
 	/** `safety.homeReads` when the workers' mode is `listed`; absent reads the whole home. */
 	homeReads?: HomeReadList;
+	/** Set only when the host shared a read-only `.venv` into this worktree. */
+	sharedVenv?: boolean;
 }
 
 /** Paths inside a writable root that stay read-only, as in Codex's workspace-write mode. */
@@ -52,23 +57,49 @@ export function protectedInside(root: string): string[] {
  * Dispatch-side policy for one native worker run, or undefined when the
  * operator turned the sandbox off. Writable roots are the run's write
  * boundaries, else its task worktree, else its cwd; a read-only run gets none.
+ * For a non-read-only worker in its own isolated task or compete worktree, the
+ * worktree itself is bound writable so build/test tools can write scratch output
+ * (e.g. `node_modules/.tmp`, `test-results`) while native edit/write and landing
+ * keep enforcing `writeBoundaries` and `<worktree>/.git` + `<worktree>/.pancode`
+ * stay read-only.
  */
 export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): WorkerSandboxSpec | undefined {
 	if (input.mode === "off") return undefined;
+	const isolatedWorktree = input.taskWorktree?.path ?? input.competeWorktree?.path;
 	const writableRoots = input.readOnly
 		? []
-		: input.writeBoundaries.length > 0
-			? [...input.writeBoundaries]
-			: [input.taskWorktree?.path ?? input.cwd];
+		: isolatedWorktree !== undefined
+			? [
+					...new Set([
+						isolatedWorktree,
+						...input.writeBoundaries.filter(
+							(boundary) =>
+								!isSameOrDescendant(boundary.length > 1 ? boundary.replace(/\/+$/u, "") : boundary, isolatedWorktree),
+						),
+					]),
+				]
+			: input.writeBoundaries.length > 0
+				? [...input.writeBoundaries]
+				: [input.cwd];
 	const layout = input.taskWorktree === undefined ? null : readTaskWorktreeGitLayout(input.taskWorktree.path);
 	const passEnv = input.env?.passEnv ?? [];
 	const secretEnv = input.env?.secretNames ?? [];
 	const readableRoots = [
 		input.cwd,
-		...(input.taskWorktree !== undefined ? [input.taskWorktree.path] : []),
+		...(isolatedWorktree !== undefined ? [isolatedWorktree] : []),
 		...(layout !== null ? [layout.commonDir] : []),
 		...(input.dependencyRoots ?? []),
 	];
+	const protectedRoots = input.readOnly
+		? []
+		: [
+				...(isolatedWorktree !== undefined ? [isolatedWorktree] : []),
+				...(input.writeBoundaries.length > 0
+					? writableRoots.filter((root) => root.endsWith("/"))
+					: isolatedWorktree === undefined
+						? writableRoots
+						: []),
+			];
 	return {
 		version: WORKER_SANDBOX_SPEC_VERSION,
 		mode: input.mode,
@@ -76,15 +107,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		// Exact-file boundaries contain no .git to protect, and binding
 		// `<file>/.git` fails bwrap with ENOTDIR, which -try does not skip, so
 		// every sandboxed command in a run with file write roots failed.
-		readOnlyPaths: [
-			...new Set([
-				...(input.writeBoundaries.length > 0 && !input.readOnly
-					? writableRoots.filter((root) => root.endsWith("/"))
-					: writableRoots
-				).flatMap(protectedInside),
-				...(input.dependencyRoots ?? []),
-			]),
-		],
+		readOnlyPaths: [...new Set([...protectedRoots.flatMap(protectedInside), ...(input.dependencyRoots ?? [])])],
 		gitWritablePaths: [],
 		readableRoots: [...new Set(readableRoots)],
 		network: input.network,
@@ -103,6 +126,7 @@ export function resolveWorkerSandboxSpec(input: WorkerSandboxPolicyInput): Worke
 		...(input.homeReads !== undefined
 			? { homeReads: { roots: [...input.homeReads.roots], toolchains: [...input.homeReads.toolchains] } }
 			: {}),
+		...(input.sharedVenv === true ? { sharedVenv: true as const } : {}),
 	};
 }
 

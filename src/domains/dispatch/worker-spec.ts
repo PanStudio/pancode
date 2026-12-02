@@ -47,7 +47,7 @@ import {
 	workerSpecToolNames,
 	workerSpecVersionFor,
 } from "../../lib/worker-wire/spec-contract.js";
-import { shareTaskWorktreeDependencies } from "../../tools/task-worktree-dependencies.js";
+import { shareWorktreeDependencies } from "../../tools/task-worktree-dependencies.js";
 import type { AgentRecipe } from "../agents/recipe.js";
 import { INTERNAL_HELPER_RESULT_KINDS } from "../agents/result-contract.js";
 import { isHoareResultContract, type ResultContract } from "../agents/result-contract-types.js";
@@ -224,10 +224,21 @@ export function workerSandboxFor(input: {
 		);
 	if (input.runtimeKind !== "http") return { applies: false, spec: undefined };
 	const mode = hoare ? "required" : (input.settings?.safety.sandbox ?? "auto");
-	const dependencyRoots =
-		input.req.taskWorktree !== undefined && mode !== "off" && input.envelope.sandbox.backend !== "none"
-			? shareTaskWorktreeDependencies(input.req.taskWorktree)
-			: [];
+	const competeWorktreeTarget =
+		input.req.taskWorktree === undefined
+			? (input.req.candidateWorktree ??
+				(input.req.gate?.role === "candidate" && input.req.protectedArtifactRemap !== undefined
+					? {
+							root: input.req.protectedArtifactRemap.sourceRoot,
+							path: input.req.protectedArtifactRemap.workerRoot,
+						}
+					: undefined))
+			: undefined;
+	const isolatedTarget = input.req.taskWorktree ?? competeWorktreeTarget;
+	const sharedDeps =
+		isolatedTarget !== undefined && mode !== "off" && input.envelope.sandbox.backend !== "none"
+			? shareWorktreeDependencies(isolatedTarget)
+			: { readOnlyRoots: [], sharedVenv: false };
 	const homeReads = input.settings !== undefined ? homeReadList(input.settings.safety.homeReads, "workers") : undefined;
 	const egressSettings = input.settings?.safety.egress.workers;
 	const egress = hoare ? "off" : (egressSettings?.mode ?? "off");
@@ -241,15 +252,17 @@ export function workerSandboxFor(input: {
 		...(input.req.taskWorktree !== undefined
 			? { taskWorktree: { path: input.req.taskWorktree.path, branch: input.req.taskWorktree.branch } }
 			: {}),
+		...(competeWorktreeTarget !== undefined ? { competeWorktree: { path: competeWorktreeTarget.path } } : {}),
 		// An auto fallback has host egress. If the worker recovers its backend, keep the original network restriction.
 		network: input.envelope.network.shell && (input.envelope.sandbox.backend !== "none" || egress !== "off"),
 		...(egress === "proxied" ? { egress: { origins: egressOrigins } } : {}),
 		// The envelope's approved outside read roots ride with the dependency roots: readable, never writable.
-		dependencyRoots: [...dependencyRoots, ...input.envelope.read.outside],
+		dependencyRoots: [...sharedDeps.readOnlyRoots, ...input.envelope.read.outside],
 		...(input.settings !== undefined && !hoare
 			? { env: sandboxEnvPolicy(input.settings), unixSockets: input.settings.safety.sandboxUnixSockets }
 			: {}),
 		...(homeReads !== undefined ? { homeReads } : {}),
+		...(sharedDeps.sharedVenv ? { sharedVenv: true } : {}),
 	});
 	const spec = withWorkerGitHookPaths(policy, input.req.taskWorktree?.path ?? input.req.cwd ?? process.cwd());
 	// The envelope names a backend only where the placed host, this one or a fleet node, reported one.

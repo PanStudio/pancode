@@ -13,7 +13,7 @@ import {
 import { dirname, join } from "node:path";
 import type { TaskWorktree } from "./task-worktree.js";
 import { assertOwnership } from "./task-worktree-ownership.js";
-import { git, gitBytes, isCanonicalWorktreePathInside } from "./worktree-git.js";
+import { git, gitBytes } from "./worktree-git.js";
 
 const MANIFEST_PATHSPECS = [
 	":(glob)**/package.json",
@@ -125,11 +125,28 @@ function workspacePackageDirs(root: string): string[] {
 	return [...dirs].sort();
 }
 
-/** Reuse installed environments only when the caller enforces these returned roots as read-only. */
-export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] {
-	if (isCanonicalWorktreePathInside(worktree.root, worktree.path)) return [];
-	assertOwnership(worktree);
+export interface SharedWorktreeDependencies {
+	/** Roots that the caller must enforce as read-only (operator checkout, source root, and shared env dirs). */
+	readOnlyRoots: string[];
+	/** True only when a `.venv` directory was actually shared into the worktree. */
+	sharedVenv: boolean;
+}
+
+/**
+ * Reuse installed environments (`node_modules`, `.venv`) from `worktree.root` inside an isolated worktree
+ * (task or compete), only when the caller enforces `readOnlyRoots` as read-only.
+ * Creates real ignored directories in the worktree containing symlinks to the operator's entries minus
+ * ephemeral build/cache dirs (`.tmp`, `.cache`, `.vite`), gated by lockfile equality and `git check-ignore`.
+ */
+export function shareWorktreeDependencies(worktree: {
+	root: string;
+	path: string;
+	ownerToken?: string;
+}): SharedWorktreeDependencies {
+	if (worktree.ownerToken !== undefined) assertOwnership(worktree as TaskWorktree);
+	const canonicalPath = realpathSync(worktree.path);
 	const readOnlyRoots = new Set<string>();
+	let sharedVenv = false;
 	const targets: Array<{ name: string; inputs: string[] }> = Object.entries(DEPENDENCY_INPUTS).map(([name, inputs]) => ({
 		name,
 		inputs,
@@ -149,11 +166,11 @@ export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] 
 		}
 		// An environment may link workspace packages beside it; protect that checkout too.
 		const sourceRoot = dirname(source);
-		if (sourceRoot === worktree.path || isCanonicalWorktreePathInside(sourceRoot, worktree.path)) continue;
+		if (sourceRoot === canonicalPath) continue;
 		if (
-			!inputs.every((name) => {
-				const parent = dependencyInput(join(worktree.root, name));
-				const task = dependencyInput(join(worktree.path, name));
+			!inputs.every((inputName) => {
+				const parent = dependencyInput(join(worktree.root, inputName));
+				const task = dependencyInput(join(worktree.path, inputName));
 				return parent === null ? task === null : task !== null && parent.equals(task);
 			})
 		) {
@@ -182,6 +199,29 @@ export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] 
 		}
 		readOnlyRoots.add(worktree.root);
 		readOnlyRoots.add(sourceRoot);
+		readOnlyRoots.add(source);
+		if (name === ".venv") sharedVenv = true;
 	}
-	return [...readOnlyRoots];
+	return { readOnlyRoots: [...readOnlyRoots], sharedVenv };
+}
+
+/** Whether `worktree.path` currently holds a `.venv` shared from `worktree.root`. */
+export function hasSharedWorktreeVenv(worktree: { root: string; path: string }): boolean {
+	try {
+		const dest = join(worktree.path, ".venv");
+		if (!lstatSync(dest).isDirectory()) return false;
+		const source = realpathSync(join(worktree.root, ".venv"));
+		for (const entry of readdirSync(dest)) {
+			const target = join(dest, entry);
+			if (lstatSync(target).isSymbolicLink() && realpathSync(target).startsWith(`${source}/`)) return true;
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
+/** Reuse installed environments only when the caller enforces these returned roots as read-only. */
+export function shareTaskWorktreeDependencies(worktree: TaskWorktree): string[] {
+	return shareWorktreeDependencies(worktree).readOnlyRoots;
 }

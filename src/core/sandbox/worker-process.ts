@@ -522,6 +522,7 @@ export function composeWorkerSandboxInvocation(
 						MPLCONFIGDIR: "/tmp/matplotlib",
 						JUPYTER_CONFIG_DIR: "/tmp/jupyter",
 						IPYTHONDIR: "/tmp/ipython",
+						...(policy.sharedVenv === true ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : {}),
 						...(egressBridge ? egressProxyEnv(EGRESS_PROXY_PORT) : {}),
 					},
 				}
