@@ -79,9 +79,25 @@ export function emitWorkerEvent(scope: WorkerRunScope, event: AgentEvent): void 
 	else scope.emit(workerRunEnd(scope, event));
 }
 
+/** Waits out a retry delay, waking immediately when the parent signal or any worker bound/stop fires. */
+async function waitForRetry(scope: WorkerRunScope, delayMs: number): Promise<void> {
+	if (stopped(scope)) return;
+	const controller = new AbortController();
+	const wake = () => controller.abort();
+	const parent = scope.input.signal;
+	parent?.addEventListener("abort", wake, { once: true });
+	scope.wakeRecoveryWait = wake;
+	try {
+		if (!stopped(scope)) await delay(delayMs, undefined, { signal: controller.signal }).catch(() => undefined);
+	} finally {
+		if (scope.wakeRecoveryWait === wake) scope.wakeRecoveryWait = null;
+		parent?.removeEventListener("abort", wake);
+	}
+}
+
 /** Sends a held failure's request again until it answers, the retries run out or the worker is stopped. */
 export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
-	const { agent, input } = scope;
+	const { agent } = scope;
 	const retry = scope.workerSettings.chat.retry;
 	for (let held = scope.heldRunEnd; held !== null; held = scope.heldRunEnd) {
 		scope.heldRunEnd = null;
@@ -90,7 +106,7 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 		process.stderr.write(
 			`[worker] ${held.message}; sending the request again in ${held.delayMs}ms (${scope.recoveryAttempts}/${retry.maxRetries})\n`,
 		);
-		await delay(held.delayMs, undefined, input.signal ? { signal: input.signal } : undefined).catch(() => undefined);
+		await waitForRetry(scope, held.delayMs);
 		if (stopped(scope)) {
 			scope.emit(workerRunEnd(scope, held.event));
 			return;

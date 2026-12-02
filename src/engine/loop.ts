@@ -43,9 +43,7 @@ import type {
 	AnyAgentTool,
 	EngineAgent,
 	FinishTurn,
-	PrepareNextTurn,
 	PrepareNextTurnWithContext,
-	QueueMode,
 	StreamFn,
 	ToolExecutionMode,
 } from "./types.js";
@@ -133,14 +131,9 @@ function loopState(initial: AgentOptions["initialState"]): LoopState {
 	};
 }
 
-/** Messages waiting for a drain point: all of them at once, or the oldest one. */
+/** Messages waiting for a drain point; every poll drains all queued messages in order. */
 class MessageQueue {
-	mode: QueueMode;
 	private messages: AgentMessage[] = [];
-
-	constructor(mode: QueueMode) {
-		this.mode = mode;
-	}
 
 	enqueue(message: AgentMessage): void {
 		this.messages.push(message);
@@ -151,8 +144,8 @@ class MessageQueue {
 	}
 
 	drain(): AgentMessage[] {
-		const drained = this.mode === "all" ? this.messages.slice() : this.messages.slice(0, 1);
-		this.messages = this.messages.slice(drained.length);
+		const drained = this.messages;
+		this.messages = [];
 		return drained;
 	}
 
@@ -170,8 +163,8 @@ interface ActiveRun {
 export class LoopAgent implements EngineAgent {
 	private readonly loopState: LoopState;
 	private readonly listeners = new Set<(event: AgentEvent, signal: AbortSignal) => Promise<void> | void>();
-	private readonly steeringQueue: MessageQueue;
-	private readonly followUpQueue: MessageQueue;
+	private readonly steeringQueue = new MessageQueue();
+	private readonly followUpQueue = new MessageQueue();
 	private readonly beforeToolCall: AgentOptions["beforeToolCall"];
 	private readonly toolExecution: ToolExecutionMode;
 	private activeRun: ActiveRun | undefined;
@@ -181,10 +174,8 @@ export class LoopAgent implements EngineAgent {
 	getApiKey: AgentOptions["getApiKey"];
 	onPayload: SimpleStreamOptions["onPayload"];
 	finishTurn: FinishTurn | undefined;
-	prepareNextTurn: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext: PrepareNextTurnWithContext | undefined;
 	sessionId: string | undefined;
-	transport: NonNullable<SimpleStreamOptions["transport"]>;
 	maxRetryDelayMs: number | undefined;
 
 	constructor(options: AgentOptions) {
@@ -196,12 +187,8 @@ export class LoopAgent implements EngineAgent {
 		this.onPayload = options.onPayload;
 		this.beforeToolCall = options.beforeToolCall;
 		this.finishTurn = options.finishTurn;
-		this.prepareNextTurn = options.prepareNextTurn;
 		this.prepareNextTurnWithContext = options.prepareNextTurnWithContext;
-		this.steeringQueue = new MessageQueue(options.steeringMode ?? "one-at-a-time");
-		this.followUpQueue = new MessageQueue(options.followUpMode ?? "one-at-a-time");
 		this.sessionId = options.sessionId;
-		this.transport = "auto";
 		this.maxRetryDelayMs = options.maxRetryDelayMs;
 		this.toolExecution = options.toolExecution ?? "parallel";
 	}
@@ -216,22 +203,6 @@ export class LoopAgent implements EngineAgent {
 
 	get state(): AgentState {
 		return this.loopState;
-	}
-
-	get steeringMode(): QueueMode {
-		return this.steeringQueue.mode;
-	}
-
-	set steeringMode(mode: QueueMode) {
-		this.steeringQueue.mode = mode;
-	}
-
-	get followUpMode(): QueueMode {
-		return this.followUpQueue.mode;
-	}
-
-	set followUpMode(mode: QueueMode) {
-		this.followUpQueue.mode = mode;
 	}
 
 	steer(message: AgentMessage): void {
@@ -287,7 +258,7 @@ export class LoopAgent implements EngineAgent {
 		if (last.role === "assistant") {
 			const steering = this.steeringQueue.drain();
 			if (steering.length > 0) {
-				await this.runPrompts(steering, true);
+				await this.runPrompts(steering);
 				return;
 			}
 			const followUps = this.followUpQueue.drain();
@@ -301,16 +272,9 @@ export class LoopAgent implements EngineAgent {
 		);
 	}
 
-	private async runPrompts(prompts: AgentMessage[], skipInitialSteeringPoll = false): Promise<void> {
+	private async runPrompts(prompts: AgentMessage[]): Promise<void> {
 		await this.runWithLifecycle((signal) =>
-			runPrompts(
-				prompts,
-				this.contextSnapshot(),
-				this.runConfig(skipInitialSteeringPoll),
-				this.emitter(),
-				signal,
-				this.streamFunction,
-			),
+			runPrompts(prompts, this.contextSnapshot(), this.runConfig(), this.emitter(), signal, this.streamFunction),
 		);
 	}
 
@@ -322,37 +286,26 @@ export class LoopAgent implements EngineAgent {
 		return (event) => this.processEvent(event);
 	}
 
-	private runConfig(skipInitialSteeringPoll = false): RunConfig {
-		let skipSteeringPoll = skipInitialSteeringPoll;
+	private runConfig(): RunConfig {
 		return {
 			model: this.loopState.model,
 			reasoning: this.loopState.thinkingLevel === "off" ? undefined : this.loopState.thinkingLevel,
 			request: {
 				...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}),
 				...(this.onPayload !== undefined ? { onPayload: this.onPayload } : {}),
-				transport: this.transport,
+				transport: "auto",
 				...(this.maxRetryDelayMs !== undefined ? { maxRetryDelayMs: this.maxRetryDelayMs } : {}),
 			},
 			toolExecution: this.toolExecution,
 			beforeToolCall: this.beforeToolCall,
 			finishTurn: this.finishTurn,
-			prepareNextTurn:
-				this.prepareNextTurnWithContext || this.prepareNextTurn
-					? async (turn) => {
-							if (this.prepareNextTurnWithContext) return await this.prepareNextTurnWithContext(turn, this.signal);
-							return await this.prepareNextTurn?.(this.signal);
-						}
-					: undefined,
+			prepareNextTurn: this.prepareNextTurnWithContext
+				? async (turn) => this.prepareNextTurnWithContext?.(turn, this.signal)
+				: undefined,
 			convertToLlm: this.convertToLlm,
 			transformContext: this.transformContext,
 			getApiKey: this.getApiKey,
-			steering: async () => {
-				if (skipSteeringPoll) {
-					skipSteeringPoll = false;
-					return [];
-				}
-				return this.steeringQueue.drain();
-			},
+			steering: async () => this.steeringQueue.drain(),
 			followUps: async () => this.followUpQueue.drain(),
 		};
 	}
@@ -498,9 +451,8 @@ async function runTurns(
 					context = update.context ?? context;
 					prepared = update.messages ?? [];
 				}
-				// Preparing can take long (a compaction). Pick up steering queued meanwhile, but poll only when the
-				// earlier poll found nothing, or one-at-a-time mode would deliver two messages to this turn.
-				if (pending.length === 0) pending = await config.steering();
+				// Preparing can take long (a compaction). Pick up steering queued meanwhile.
+				pending.push(...(await config.steering()));
 				await emit({ type: "turn_start" });
 			}
 			for (const message of declareToolChanges(context, [...prepared, ...pending])) {

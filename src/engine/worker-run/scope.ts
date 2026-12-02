@@ -90,6 +90,8 @@ export interface WorkerRunScope {
 	heldRunEnd: { event: Extract<AgentEvent, { type: "agent_end" }>; message: string; delayMs: number } | null;
 	/** The retry's continue is starting, so its agent_start stays off the output. */
 	recoveryResuming: boolean;
+	/** Aborts an in-flight recovery backoff wait when a bound, seal or stop fires during the delay. */
+	wakeRecoveryWait: (() => void) | null;
 	readonly registry: ReturnType<typeof createWorkerToolRegistry>;
 	readonly agent: ReturnType<typeof createEngineAgent>["agent"];
 	readonly safety: ReturnType<typeof prepareNativeWorker>["safety"];
