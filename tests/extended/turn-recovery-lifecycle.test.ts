@@ -388,7 +388,7 @@ test("a retried request is recorded recovered when it answers, not when the rest
 			{ stopReason: "error", errorMessage: "Connection error.", message: failed },
 			[failed],
 		);
-		return { handled, statuses, phases: turn.phases(), listeners: listeners.size };
+		return { handled, statuses, phases: turn.phases(), listeners: listeners.size, messages: state.messages };
 	};
 	let atAnswer: string[] = [];
 	const answeredThenDone = await chain(async (turn) => {
@@ -421,6 +421,12 @@ test("a retried request is recorded recovered when it answers, not when the rest
 		["recovered", 1],
 	]);
 	strictEqual(freshLadder.listeners, 0);
+	// The second continue saw the call the dropped round asked for answered as possibly partly run, under one notice.
+	const [asked, result, notice, ...rest] = freshLadder.messages;
+	strictEqual(asked, answered);
+	ok(result?.role === "toolResult" && result.toolCallId === "call" && result.isError);
+	ok(notice?.role === "user" && JSON.stringify(notice.content).includes("may have partly run"));
+	deepStrictEqual(rest, [done]);
 	// A later failure that may not retry entered no ladder, so nothing is exhausted.
 	const laterRefusal = await chain(async (turn) => {
 		await turn.emit(answered);
