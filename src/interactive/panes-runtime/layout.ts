@@ -29,7 +29,6 @@ import type {
 	PanesWatchController,
 	PanesYaziController,
 	PanesZoomResult,
-	ResolvedKeyboardTarget,
 } from "../../domains/panes/operations.js";
 
 const PANE_NAME_MAX_CHARS = 48;
@@ -245,8 +244,10 @@ export function createPanesLayoutOperations(
 
 	async function resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
 	async function resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
-	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
-	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget> {
+	async function resolveKeyboardTarget(
+		action: "focus" | "zoom",
+		target: string,
+	): Promise<BoundKeyboardTarget | KeyboardTargetMiss> {
 		const trimmed = target.trim();
 		if (trimmed.length === 0) return { status: "refused", reason: `action=${action} requires target` };
 		const live = await livePanes();
