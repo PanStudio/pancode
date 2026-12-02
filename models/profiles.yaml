@@ -265,7 +265,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/config.json
       generationConfig: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/chat_template.jinja
@@ -298,7 +298,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
-      retrieved: 2026-11-06
+      retrieved: 2026-12-02
       notes: The card serves up to 256K context (vLLM --max-model-len 262144), takes image, video and text and
         returns text, parses tools with qwen3_coder, and switches reasoning with the enable_thinking chat-template
         kwarg. Reasoning and the final answer share max_tokens, and the card's client examples send 16384 and treat
