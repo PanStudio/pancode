@@ -1115,7 +1115,7 @@ function collectFooterAlerts(
 	state: FooterDashboardRenderState,
 	width: number,
 	policy: TierPolicy,
-	options: { surfaceOwnsKeys: boolean; hintRow: boolean },
+	options: { surfaceOwnsKeys: boolean },
 ): { alerts: FooterAlert[]; feedback: Notification | undefined } {
 	const now = state.now;
 	const narrow = width <= FOOTER_NARROW_CELLS;
@@ -1291,7 +1291,7 @@ export function renderStatusLineParts(
 		alertRows = staticMemo.alertRows;
 		feedback = staticMemo.feedback;
 	} else {
-		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys, hintRow: showRow2 });
+		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys });
 		feedback = collected.feedback;
 		const top = collected.alerts[0];
 		const shownAlert = top === undefined ? null : !reduced || top.kind === "urgent" || top.kind === "error" ? top : null;
