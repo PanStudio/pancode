@@ -130,7 +130,9 @@ export function permissionRailTitle(
 			if (visibleWidth(candidate) <= context.room) return candidate;
 		}
 	}
-	return row(true, 1);
+	// The card's keys always win the rail: when not even one chip fits, the queue shrinks to its count, then to nothing.
+	const count = `1/${waiting.length}`;
+	return visibleWidth(count) <= context.room ? theme.fg("annotation", count) : "";
 }
 
 export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken {
