@@ -443,14 +443,14 @@ describe("fleet lifecycle boundary", () => {
 		const manifestPath = join(ownership.directory, ".pancode-compete-owner.json");
 		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
 		strictEqual(manifest.kind, "pancode-compete-group");
-		const candidate = await createCandidateWorktree(ownership, 1, git(root, "rev-parse", "HEAD"));
+		const candidate = createCandidateWorktree(ownership, 1, git(root, "rev-parse", "HEAD"));
 		strictEqual(candidate.branch, "pancode/compete/naming-group/1");
 		writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, kind: "retired-compete-group" }, null, 2)}\n`, "utf8");
 		strictEqual(loadCompeteGroup(root, "naming-group"), null, "a manifest of another kind is not a claim");
 		writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 		const current = loadCompeteGroup(root, "naming-group");
 		if (current === null) throw new Error("current compete ownership was not accepted");
-		await removeCandidateWorktree(current, candidate, true);
+		removeCandidateWorktree(current, candidate, true);
 		strictEqual(git(root, "branch", "--list", candidate.branch), "");
 		cleanupCompeteGroup(markCompeteGroupCleanupReady(current));
 	});

@@ -117,17 +117,11 @@ describe("private pane host layout (POSIX)", () => {
 			state: `/${"s".repeat(70)}`,
 		});
 		deepStrictEqual(plan.candidates, ["/run/user/7/pancode", `/tmp/pancode-7-${short(7, `/${"s".repeat(70)}`)}`]);
-		const message = noRuntimeDirMessage(
-			["EROFS: read-only file system, mkdir '/tmp/pancode-7/x'"],
-			plan.tooLong,
-			"linux",
-		);
-		ok(message.includes("(EROFS: read-only file system"), message);
-		ok(message.includes(`${xdg}/pancode/${SESSION}-client.sock is 102 bytes`), message);
-		ok(message.includes(`/${"t".repeat(60)}/pancode-7/${SESSION}-client.sock is 104 bytes`), message);
-		ok(message.includes(`/mux/run/${SESSION}-client.sock is 112 bytes`), message);
-		ok(message.includes("limit 100 bytes"), message);
+		const message = noRuntimeDirMessage(plan.tooLong, "linux");
+		ok(message.includes("socket path limit 100 bytes"), message);
 		ok(message.endsWith("set a shorter XDG_RUNTIME_DIR of at most 59 bytes or TMPDIR of at most 57 bytes"), message);
+		equal(message.includes(xdg), false, message);
+		equal(message.includes(".sock"), false, message);
 		// The advised lengths are exactly the ones that fit.
 		deepStrictEqual(
 			posixRuntimeDirCandidates(
@@ -138,7 +132,10 @@ describe("private pane host layout (POSIX)", () => {
 			),
 			[`/${"d".repeat(58)}/pancode`, `/${"t".repeat(56)}/pancode-7`, "/run/user/7/pancode", `/tmp/pancode-7-${short(7)}`],
 		);
-		equal(noRuntimeDirMessage(["EACCES"], [], "linux"), "no usable runtime directory for the pane host (EACCES)");
+		equal(
+			noRuntimeDirMessage([], "linux"),
+			"no writable runtime directory for the pane host; check permissions on XDG_RUNTIME_DIR or TMPDIR",
+		);
 	});
 
 	it("falls back to short hashed dirs before failing when every preferred dir is too long", () => {

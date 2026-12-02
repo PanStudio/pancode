@@ -235,7 +235,7 @@ lock, which exits 75. `--help` exits 0.
 | `--dry-run` | none | Print the platform, bundle, install root and launcher, then what would run. Nothing is downloaded or changed. |
 | `-h`, `--help` | none | Print the usage text. |
 
-The installer always runs `pancode programs install herdr --json`, as `install.ps1` does, which downloads PanCode's pinned herdr into its own data directory unless that version is already there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal copy. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pin, launch installs the new pin. A herdr on `PATH` is never used to host PanCode.
+The installer always runs `pancode panes install --json`, as `install.ps1` does, which downloads PanCode's pinned herdr into its own data directory unless that version is already there. `PANCODE_PROGRAMS_MIRROR` points it at a local or internal copy. A failure there never fails the install; bare `pancode` then starts in the plain terminal, where `/panes` and `pancode doctor` name the fix, and never downloads on first launch, so run `pancode panes install` when you have network access. After an upgrade moves the pin, launch installs the new pin. A herdr on `PATH` is never used to host PanCode.
 
 `install.ps1` takes PowerShell parameters with the same meanings. It has no forced target and needs `tar.exe`, which Windows 10 1803 and later include.
 
