@@ -184,11 +184,11 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 		return current;
 	};
 
-	/** Whether this session records: its board store exists. Once on, a turn stays on. */
+	/** Whether this session can record board facts: it has a store path. The store file is created lazily on first fact. */
 	const recording = (turn: TurnFacts): boolean => {
 		if (turn.recording) return true;
 		const file = turn.sessionId === undefined ? null : storeFile(turn.sessionId);
-		turn.recording = file !== null && existsSync(file);
+		turn.recording = file !== null;
 		return turn.recording;
 	};
 
@@ -331,9 +331,18 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 			return shown(ran ?? path);
 		};
 		const changedFiles = new Map<string, ChangedFile>();
-		if (turn.acted)
+		if (turn.acted) {
 			for (const changed of await changedWorkspaceFiles(root, turn.startMs - MTIME_SLACK_MS, now))
 				changedFiles.set(changed.path, changed);
+			const rawTmp = process.env.TMPDIR?.trim();
+			if (rawTmp) {
+				const sessionTmp = resolve(rawTmp);
+				if (sessionTmp !== root && sessionTmp !== "/tmp" && sessionTmp !== "/var/tmp" && existsSync(sessionTmp)) {
+					for (const changed of await changedWorkspaceFiles(sessionTmp, turn.startMs - MTIME_SLACK_MS, now))
+						changedFiles.set(changed.path, changed);
+				}
+			}
+		}
 		for (const path of turn.written) {
 			if (changedFiles.has(path)) continue;
 			try {
@@ -392,6 +401,8 @@ export function createBoardFactsRegistration(deps: BoardFactsDeps): BoardFactsRe
 				...(query !== undefined ? { lastQuery: query } : {}),
 			});
 		}
+		const storeExists = existsSync(file);
+		if (!storeExists && figures.length === 0 && datasets.length === 0 && turn.lastQuery === undefined) return;
 		const store = readBoardFactsStore(file);
 		if (figures.length === 0 && datasets.length === 0 && turn.lastQuery === undefined && store.turns >= turn.turn) return;
 		const lastQuery = turn.lastQuery ?? store.lastQuery;
