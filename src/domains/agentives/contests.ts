@@ -7,7 +7,7 @@
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
 import { sha256Hex } from "../../core/hash.js";
-import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
+import { type BodyOf, LEDGER_VERDICT_MAX_SCORES, type LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import type { CollectiveView } from "./fold.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
 import { hostLedger, releaseHostLedger } from "./writer-registry.js";
@@ -369,7 +369,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 		recordVerdict(input) {
 			const scores =
 				input.scores !== undefined && input.scores.length > 0
-					? input.scores.slice(0, 64).map((entry) => ({
+					? input.scores.slice(0, LEDGER_VERDICT_MAX_SCORES).map((entry) => ({
 							member: seatForSlot(entry.slot),
 							check: clampText(entry.check, 256, "check"),
 							metric: clampText(entry.metric, 200, "metric"),
