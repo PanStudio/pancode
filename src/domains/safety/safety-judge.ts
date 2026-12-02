@@ -487,10 +487,19 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 				} catch {
 					// A consequence sentence is a feature for the judge, never a precondition.
 				}
+				const admitScriptFlow = deps.admitScriptFlow;
+				const admitScriptPath =
+					admitScriptFlow === undefined
+						? undefined
+						: (paths: ReadonlyArray<string>) => admitScriptFlow({ paths, connectionId, model: config.model });
 				try {
 					// What a named project script executes, so approving its name is not approving an unread body,
 					// and what a store put replaces.
-					consequences = [...consequences, ...projectScriptConsequences(call), ...storeReplaceConsequences(call)];
+					consequences = [
+						...consequences,
+						...projectScriptConsequences(call, admitScriptPath),
+						...storeReplaceConsequences(call),
+					];
 				} catch {
 					// As above: a feature, never a precondition.
 				}
@@ -503,14 +512,7 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					// directory approves a file the judge has read, not an unseen one (M-5). Paths are flow-checked
 					// before reading so source rules can withhold an excerpt from the judge route.
 					if (config.roots !== undefined) {
-						const admitScriptFlow = deps.admitScriptFlow;
-						scripts = scriptFilesRun(
-							call,
-							[config.roots.workspace, ...config.roots.scratch],
-							admitScriptFlow === undefined
-								? undefined
-								: (paths) => admitScriptFlow({ paths, connectionId, model: config.model }),
-						);
+						scripts = scriptFilesRun(call, [config.roots.workspace, ...config.roots.scratch], admitScriptPath);
 					}
 				} catch {
 					// As above.
@@ -604,9 +606,9 @@ export function createSafetyJudge(deps: SafetyJudgeDeps): SafetyJudgeSeat {
 					(script): script is Extract<ScriptFileRun, { withheld: string }> => "withheld" in script,
 				);
 				const reason =
-					withheldScripts.length === 0 || /withheld|information-flow/iu.test(parsed.reason)
+					withheldScripts.length === 0
 						? parsed.reason
-						: `${parsed.reason.replace(/\.+$/u, "")} (script excerpt withheld by information-flow policy: ${withheldScripts.map((script) => boundedLine(script.path, 200)).join(", ")})`;
+						: `${parsed.reason.replace(/\.+$/u, "")} (script excerpt withheld by information-flow policy: ${withheldScripts.map((script) => `${boundedLine(script.path, 200)}: ${boundedLine(script.withheld, 200)}`).join("; ")})`;
 
 				const latencyMs = elapsed();
 				// The session may have moved while the judge answered; count against the one current now.
@@ -1121,6 +1123,7 @@ function scriptScopeFacts(
 	const tempNamed =
 		temp !== null && temp !== undefined && temp.env !== null && messages.some((text) => TMPDIR_REFERENCE.test(text));
 	return scripts.flatMap((script) => {
+		if ("withheld" in script) return [];
 		for (let dir = path.dirname(script.path); dir !== path.dirname(dir) && dir !== home; dir = path.dirname(dir)) {
 			const spellings = [dir, ...(isSameOrDescendant(dir, home) ? [`~/${path.relative(home, dir)}`] : [])];
 			if (spellings.some((spelling) => messages.some((text) => namesDirectory(text, spelling)))) {

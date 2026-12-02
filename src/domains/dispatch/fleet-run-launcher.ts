@@ -108,8 +108,6 @@ export type FleetRunSettlement = {
 	/** The exit code the sealed document carries, which `fleet wait` returns. */
 	readonly exitCode: number;
 	readonly document: Readonly<Record<string, unknown>>;
-	/** Present when persisting the durable fleet result document failed. */
-	readonly resultError?: string;
 } & ({ readonly ok: true; readonly outcome: FleetRunOutcome } | { readonly ok: false; readonly error: unknown });
 
 export type FleetRunLaunch =
@@ -425,7 +423,6 @@ export function createFleetRunLauncher(deps: FleetRunLauncherDeps): FleetRunLaun
 				stoppedBy,
 				exitCode,
 				document,
-				...(resultError !== null ? { resultError } : {}),
 				...settledRun,
 			};
 		};

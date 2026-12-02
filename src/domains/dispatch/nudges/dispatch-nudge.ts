@@ -547,7 +547,7 @@ export function createDetachedDispatchNudgeRegistration(
 					kind: "inject_reminder",
 					audience: "model",
 					severity: "warn",
-					message: `[PanCode] Fleet root result not saved: ${listed}. Do not wait for it as running; inspect with monitor mode="status" or report the persistence failure.`,
+					message: `[PanCode] Fleet root result not saved: ${listed}. Do not wait for it as running; inspect with monitor mode="collect" or report the persistence failure.`,
 					fact: "uncollected_run",
 				});
 			}

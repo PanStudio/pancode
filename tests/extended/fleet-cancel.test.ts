@@ -909,14 +909,14 @@ describe("fleet cancel requests", () => {
 		try {
 			const launch = launcher.launch({ preview, origin: "model", detached: true });
 			if (launch.status !== "launched") throw new Error(launch.reason);
-			const settled = await launch.settled;
-			ok(typeof settled.resultError === "string" && settled.resultError.length > 0);
+			await launch.settled;
 			strictEqual(readFleetResult(launch.rootId), null);
 			const ownerRecord = readFleetRootRecord(launch.rootId);
+			ok(typeof ownerRecord?.resultError === "string" && ownerRecord.resultError.length > 0);
 			strictEqual(ownerRecord?.state, "result_not_saved");
 			strictEqual(ownerRecord !== null ? fleetRootState(ownerRecord, false) : null, "result_not_saved");
 			deepStrictEqual(launcher.uncollected(), [
-				{ rootId: launch.rootId, name: "hello", sealed: false, resultError: settled.resultError },
+				{ rootId: launch.rootId, name: "hello", sealed: false, resultError: ownerRecord.resultError },
 			]);
 
 			const ownership = dispatchOwnership({ sessionId: "session-e2", cwd: scratch.dir });
