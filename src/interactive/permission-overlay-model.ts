@@ -101,9 +101,13 @@ export function permissionRailTitle(
 	if (waiting.length <= 1) return "";
 	const theme = pancodeTheme();
 	const row = (short: boolean, shown: number): string => {
-		const chips = waiting.slice(0, shown).map((entry) => {
+		const texts = waiting.map((entry) => `${RISK_MARK[permissionRiskTone(entry)].glyph} ${chipWords(entry, short)}`);
+		const chips = waiting.slice(0, shown).map((entry, index) => {
 			const risk = permissionRiskTone(entry);
-			const text = `${RISK_MARK[risk].glyph} ${chipWords(entry, short)}`;
+			// Twin chips are numbered in queue order so each names one decision.
+			const twins = texts.filter((text) => text === texts[index]).length;
+			const nth = texts.slice(0, index + 1).filter((text) => text === texts[index]).length;
+			const text = twins > 1 ? `${texts[index]} ${nth}` : (texts[index] ?? "");
 			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
 			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
 			return theme.depth === "none"
