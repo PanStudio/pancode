@@ -5,6 +5,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { workerBudgetFromEnvelope } from "../../core/run-budget-envelope.js";
 import type { SandboxAvailability } from "../../core/sandbox/types.js";
 import { workerEgressMode, workerMcpNoNetworkNotice } from "../../core/sandbox/worker-policy.js";
+import { telemetryContext } from "../../core/telemetry/context.js";
 import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { endpointIdentityHash, toolSignatureOf } from "../../lib/worker-wire/protocol.js";
@@ -93,6 +94,7 @@ import { resolveEffectiveWorkerBudget, workerSandboxFor, workerSandboxPromptLine
 
 export function createLifecycleResolver(rt: DispatchRuntime) {
 	const { context, options } = rt;
+	const emittedSisterNotices = new Set<string>();
 	const {
 		agents,
 		firstNotice,
@@ -335,12 +337,18 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				: sister.rules === null
 					? { code: "sister_handbook_pending" as const, message: sisterRepositoryPendingNotice(sister) }
 					: { code: "sister_handbook_untrusted" as const, message: sisterRepositoryNotice(sister.rules) };
-		if (sisterNotice?.message) {
-			context.bus.emit("run.scope_notice_raised", {
-				code: sisterNotice.code,
-				level: "warning",
-				message: sisterNotice.message,
-			});
+		if (sister !== null && sisterNotice?.message) {
+			const turnKey = telemetryContext()?.turnId ?? req.reservation?.ownerId ?? req.ownerSessionId ?? "";
+			const noticeKey = `${turnKey}\0${sister.root}\0${sisterNotice.code}`;
+			if (!emittedSisterNotices.has(noticeKey)) {
+				if (emittedSisterNotices.size >= 256) emittedSisterNotices.clear();
+				emittedSisterNotices.add(noticeKey);
+				context.bus.emit("run.scope_notice_raised", {
+					code: sisterNotice.code,
+					level: "warning",
+					message: sisterNotice.message,
+				});
+			}
 		}
 		const compiledWorkerPrompt = await prompts.compileWorkerPrompt({
 			// The handbook trust pins only the handbook files, so another repository's
