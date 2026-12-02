@@ -98,7 +98,7 @@ const SECRET_URL_SEMICOLON_VALUE_RE = new RegExp(`"?${stringRun(String.raw`[^;\s
 // case-sensitive, so `pass=0`, `compass` and `bypass` keep their values. A name run takes `-` as evidence's does, so the
 // `-` of `db-pass` stays in the run its `pass` word needs.
 const SECRET_ASSIGNMENT_RE = new RegExp(
-	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)([^\s;&|]+)`,
+	String.raw`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?(?:${eitherCase("access|api|auth(?:orization|(?!or))|credential|key|private|secret|token")}|${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*=)(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s;&|]+)`,
 	"gu",
 );
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of

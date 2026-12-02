@@ -13,11 +13,7 @@ import {
 	AUTHORIZATION_SHAPE,
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
-	GITHUB_TOKEN_SHAPE,
-	GITLAB_TOKEN_SHAPE,
 	SECRET_KEY_WORDS,
-	SLACK_TOKEN_SHAPE,
-	SLACK_WEBHOOK_SHAPE,
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
@@ -65,7 +61,7 @@ const ASSIGNMENT_PATTERN: CredentialShape = {
 	// `token-`, and `\\s*["']?\\s*` split a run of spaces every possible way.
 	//
 	re: new RegExp(
-		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))([^\s"'\x60;,&|<>]{8,})`,
+		String.raw`\b(?<=(?:^|[^A-Za-z0-9_-])-*)(?=[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS}))([A-Za-z0-9_-]*\s*(?:["']\s*)?[:=]\s*["']?)(?![A-Za-z_][\w.]*\((?:[\s"'{[)]|$))(\$\((?:[^()\n\r]|\([^()\n\r]*\))*\)|[^\s"'\x60;,&|<>]{8,})`,
 		"g",
 	),
 };
@@ -79,15 +75,11 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		kind: "pem",
 		re: /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----[\s\S]*?(?:-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----|$)/g,
 	},
-	{ kind: "aws-access-key", re: /\bAKIA[0-9A-Z]{16}\b/g },
-	GITHUB_TOKEN_SHAPE,
+	...CREDENTIAL_SHAPES,
 	{ kind: "sk-key", re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g },
-	SLACK_TOKEN_SHAPE,
 	// Groq, Hugging Face, xAI, NVIDIA, Cerebras, Perplexity, Replicate and npm keys: a fixed prefix, then the key.
 	{ kind: "provider-key", re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g },
 	{ kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
-	GITLAB_TOKEN_SHAPE,
-	SLACK_WEBHOOK_SHAPE,
 	{
 		kind: "discord-webhook",
 		re: /\b(?:https?:\/\/)?(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]{20,}/gi,
@@ -98,8 +90,6 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		re: /(?:(?<=\/bot)|(?<![A-Za-z0-9_:-]))\d{5,12}:[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
 	},
 	AWS_SECRET_KEY_PATTERN,
-	// The shapes display redaction and the sandbox env scrub share; the first entries above repeat some of them.
-	...CREDENTIAL_SHAPES,
 	{
 		kind: "jwt",
 		// Group 1 is the run ahead of the token and stays in the text. The first `eyJ` of a run is the only start that can

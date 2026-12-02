@@ -5,6 +5,7 @@ import { afterEach, beforeEach, it } from "node:test";
 import { rememberResolvedSecret } from "../../src/core/sandbox/env-scrub.js";
 import { runOperatorShellLine } from "../../src/domains/session/operator-shell.js";
 import { CommandOutputMask } from "../../src/lib/output-mask/output-mask.js";
+import { createRedactionTally, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
@@ -189,4 +190,11 @@ it("keeps reader substitutions and variable refs in quoted Authorization headers
 	]) {
 		strictEqual(redactSecretString(kept), kept);
 	}
+});
+
+it("masks command-substitution assignment values through the matching closing parenthesis", () => {
+	const literal = "q7Zr2LmX9vB4nK8sT1wY6pD3";
+	const cmd = `TOKEN=$(echo ${literal}) ./run`;
+	strictEqual(redactSecretString(cmd), "TOKEN=[redacted] ./run");
+	strictEqual(redactSecretsText(cmd, createRedactionTally()), "TOKEN=[redacted:assignment] ./run");
 });
