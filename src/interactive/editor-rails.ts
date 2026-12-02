@@ -3,7 +3,6 @@
 import { GLYPH, type PancodeTheme, type PancodeToken, type RuleOptions, rule } from "./theme/index.js";
 
 export interface EditorRailState {
-	phase: "idle" | "working" | "attention";
 	yolo: boolean;
 	/** The rail's own ink while a decision owns the editor; otherwise the composer rail, or the attention rail in yolo. */
 	tone?: PancodeToken;
