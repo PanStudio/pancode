@@ -10,7 +10,7 @@ import {
 } from "../../domains/safety/unattended.js";
 import { resolvePermission } from "../../session-control/index.js";
 import type { PermissionRequiredMeta } from "../../tools/registry/contract.js";
-import type { PermissionCountdownReader } from "../permission-overlay.js";
+import type { PermissionCountdownReader, PermissionWindowReader } from "../permission-overlay.js";
 import { startUnattendedCountdown, type UnattendedCountdown } from "../unattended-countdown.js";
 import type { PermissionLifecycleScope, UnattendedPark } from "./scope.js";
 
@@ -19,6 +19,8 @@ export interface MainCountdowns {
 	drop(requestId: string | undefined): void;
 	dropAll(): void;
 	reader(requestId: string): PermissionCountdownReader;
+	/** The whole window the ask was given, which the card's timer drains against. */
+	window(requestId: string): PermissionWindowReader;
 	denyUnattended(requestId: string, entry: UnattendedPark): void;
 	notePresence(): boolean;
 }
@@ -28,7 +30,7 @@ export function createMainCountdowns(
 ): MainCountdowns {
 	const { deps, state, onScreenRequestId } = scope;
 	/** Unattended countdowns of parked main-agent calls, by approval request id. */
-	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown }>();
+	const countdowns = new Map<string, UnattendedPark & { countdown: UnattendedCountdown; windowMs: number }>();
 	/** Set after a card lapses with no operator answer; cleared on operator presence or card answer. */
 	let away = false;
 	/** Request id whose on-screen timeout is closing the overlay, so drop() keeps the away latch set. */
@@ -127,6 +129,7 @@ export function createMainCountdowns(
 		});
 		countdowns.set(requestId, {
 			countdown,
+			windowMs,
 			tool,
 			actionClass,
 			seconds: Math.round(windowMs / 1000),
@@ -143,6 +146,11 @@ export function createMainCountdowns(
 			return countdown.state() === "held" ? "held" : countdown.remainingMs();
 		};
 
+	const window =
+		(requestId: string): PermissionWindowReader =>
+		() =>
+			countdowns.get(requestId)?.windowMs ?? null;
+
 	const notePresence = (): boolean => {
 		away = false;
 		const onScreen = onScreenRequestId();
@@ -158,6 +166,7 @@ export function createMainCountdowns(
 		drop,
 		dropAll,
 		reader,
+		window,
 		denyUnattended,
 		notePresence,
 	};

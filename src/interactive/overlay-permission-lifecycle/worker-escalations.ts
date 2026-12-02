@@ -9,7 +9,7 @@ import { decisionActionClass } from "../../domains/safety/decision-presentation.
 import { sanitizeCallTargetText, WORKER_CALL_TARGET_MAX_CHARS } from "../../lib/call-target/call-target.js";
 import { axisViewFromId } from "../../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../session-control/approval-request-view.js";
-import type { PermissionCountdownReader, WorkerWindowReader } from "../permission-overlay.js";
+import type { PermissionCountdownReader, PermissionWindowReader, WorkerWindowReader } from "../permission-overlay.js";
 import { startUnattendedCountdown, type UnattendedCountdown } from "../unattended-countdown.js";
 import { markPermissionRequestSurfaced, type PermissionLifecycleScope, type WorkerEscalationEntry } from "./scope.js";
 
@@ -140,6 +140,8 @@ export function createWorkerEscalations(
 	const dispatchWindows = new Set<string>();
 	/** The whole wait of an ask a key held, so its expiry says how long it was held. */
 	const heldWorkerCeilings = new Map<string, number>();
+	/** The window each ask was given when it arrived, which the card's timer drains against until a hold extends it. */
+	const workerWindows = new Map<string, number>();
 
 	/** Started when the ask arrives, because the worker's window runs from then, seen or not. */
 	const armWorkerCountdown = (entry: WorkerEscalationEntry): void => {
@@ -148,6 +150,7 @@ export function createWorkerEscalations(
 		if (window !== null) dispatchWindows.add(entry.requestId);
 		const windowMs = window?.ceilingRemainingMs ?? entry.timeoutMs;
 		if (windowMs === undefined) return;
+		workerWindows.set(entry.requestId, window?.remainingMs ?? windowMs);
 		workerCountdowns.set(
 			entry.requestId,
 			startUnattendedCountdown({
@@ -167,6 +170,7 @@ export function createWorkerEscalations(
 		workerCountdowns.delete(requestId);
 		dispatchWindows.delete(requestId);
 		heldWorkerCeilings.delete(requestId);
+		workerWindows.delete(requestId);
 	};
 
 	/** The clock of an ask only the worker times. An ask dispatch times reads its window instead. */
@@ -180,6 +184,14 @@ export function createWorkerEscalations(
 		() => {
 			const window = deps.dispatch.workerPermissionWindow?.(requestId) ?? null;
 			return window === null ? null : { remainingMs: window.remainingMs, held: window.held };
+		};
+
+	/** A held window runs to its ceiling, so that is the whole wait its timer drains against. */
+	const workerWindowTotal =
+		(requestId: string): PermissionWindowReader =>
+		() => {
+			const window = deps.dispatch.workerPermissionWindow?.(requestId) ?? null;
+			return window?.held === true ? window.ceilingMs : (workerWindows.get(requestId) ?? null);
 		};
 
 	const openWorker = (entry: WorkerEscalationEntry): boolean => {
@@ -196,6 +208,7 @@ export function createWorkerEscalations(
 				undefined,
 				workerClockReader(requestId),
 				workerWindowReader(requestId),
+				workerWindowTotal(requestId),
 			)
 		) {
 			return false;
@@ -408,6 +421,7 @@ export function createWorkerEscalations(
 			workerCountdowns.clear();
 			dispatchWindows.clear();
 			heldWorkerCeilings.clear();
+			workerWindows.clear();
 			foreignWorkers.clear();
 			unsubscribeWorker();
 			unsubscribeForeignWorker();

@@ -128,6 +128,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 					() => operatorCallArgs(call.args),
 					advisory,
 					mainCountdowns.reader(meta.requestId),
+					undefined,
+					mainCountdowns.window(meta.requestId),
 				)
 			) {
 				announceParked();

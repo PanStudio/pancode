@@ -5,7 +5,6 @@
  * call, reason, facts, buttons), and the back of the island the terms key turns to.
  */
 
-import { formatCountdown } from "../core/format-time.js";
 import { tierPolicy } from "../core/presentation-tier.js";
 import {
 	actionClassWords,
@@ -17,13 +16,11 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	safetyNetRailText,
 	UNREAD_COMMAND_EFFECT,
-	unansweredWords,
 } from "../core/views/approval-words.js";
 import type { DecisionPresentation } from "../domains/safety/decision-presentation.js";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { describeCallTarget } from "../lib/call-target/call-target.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
-import { CARD_GUTTER } from "./card.js";
 import {
 	type PlanScope,
 	type PlanSummary,
@@ -36,12 +33,9 @@ import {
 import { shellCommandRows, targetRows } from "./island-command.js";
 import { mutationFactsLine, targetWithoutPayloadSize } from "./mutation-preview.js";
 import { MUTATION_PREVIEW_KEY, PERMISSION_TERMS_KEY, permissionKeyLabel } from "./permission-hint.js";
-import type { CardCountdown } from "./permission-overlay-model.js";
 import {
 	FUNCTION_GLYPH,
-	HELD_WINDOW_WARNING_MS,
 	isFileMutationTool,
-	isWorkerWindow,
 	permissionChoices,
 	permissionDecisionPresentation,
 	permissionRiskTone,
@@ -149,15 +143,6 @@ function cachedDispatchPlan(
 	return { plan, scope };
 }
 
-/** A sentence led by a status glyph, its later rows indented under the text rather than under the glyph. */
-function hangingWrap(text: string, width: number): string[] {
-	const rows = wrapTextWithAnsi(text, width);
-	if (rows.length <= 1 || width < 12) return rows;
-	return wrapTextWithAnsi(text, width - CARD_GUTTER.length).map((row, index) =>
-		index === 0 ? row : `${CARD_GUTTER}${row}`,
-	);
-}
-
 /** A target row whose next row is out of view, marked so it cannot be read as the end of the command. */
 export function markContinued(row: string, width: number): string {
 	return visibleWidth(row) + 1 + visibleWidth(GLYPH.ellipsis) <= width
@@ -199,52 +184,6 @@ export const ARTIFACT_TITLES: Readonly<Record<NonNullable<ApprovalRequestView["a
 	"mcp-skill": "MCP skill",
 };
 
-/**
- * The timer row, from the one deadline record the top rule also reads. It says only what is true: a held main call
- * has no limit, a held worker window still ends, and a window inside the worker is one no key reaches.
- */
-function timerRows(
-	theme: PancodeTheme,
-	view: ApprovalRequestView,
-	countdown: CardCountdown,
-	hasDraft: boolean,
-	width: number,
-): string[] {
-	if (countdown === null) return [];
-	const answer = hasDraft ? "Enter allows once the composer draft is empty" : "Enter allows";
-	// The card is the outermost layer, so its Esc is the one that denies.
-	const escWords = "Esc denies";
-	const workerOutcome = view.workerFallback === "fail" ? "worker-fail" : "worker-deny";
-	if (countdown === "held") {
-		return hangingWrap(theme.fg("annotation", `No time limit now. ${answer}, ${escWords}.`), width);
-	}
-	if (isWorkerWindow(countdown)) {
-		const unanswered = unansweredWords(formatCountdown(countdown.remainingMs), workerOutcome);
-		const sentence = countdown.held
-			? `Extended for you. ${unanswered} ${answer}, ${escWords}.`
-			: `${GLYPH.warn} ${unanswered} Any key holds the card.`;
-		const tone = !countdown.held || countdown.remainingMs <= HELD_WINDOW_WARNING_MS ? "warning" : "annotation";
-		return hangingWrap(theme.fg(tone, sentence), width);
-	}
-	if (view.origin.kind === "worker") {
-		// The window runs inside the worker's process, so no key here can hold it.
-		return hangingWrap(
-			theme.fg(
-				"warning",
-				`${GLYPH.warn} ${unansweredWords(formatCountdown(countdown), workerOutcome)} No key pauses this.`,
-			),
-			width,
-		);
-	}
-	return hangingWrap(
-		theme.fg(
-			"warning",
-			`${GLYPH.warn} ${unansweredWords(formatCountdown(countdown), "deny-continue")} Any key holds the card.`,
-		),
-		width,
-	);
-}
-
 /** One row per task: index, agent, the route when routes differ, and the task, cut with `…` to the row. */
 function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: boolean, width: number): string[] {
 	const names = plan.members.map((member) => member.label ?? member.agent);
@@ -266,7 +205,7 @@ export interface IslandParts {
 	verdict: string[];
 	/** The call and the facts that change per call, in reading order: the window when the island is short. */
 	body: string[];
-	/** The answers as buttons, the reading keys beside them when they fit, a note when Enter is held back, the timer. */
+	/** The answers as buttons, with the reading keys beside them when they fit. */
 	buttons: string[];
 	/** Whether the terms and inspect keys are on the button row, so the rail does not name them again. */
 	readingOnCard: boolean;
@@ -362,7 +301,6 @@ function islandButtons(
 	theme: PancodeTheme,
 	choices: ReadonlyArray<Choice>,
 	inspectable: boolean,
-	held: string | null,
 	width: number,
 ): { rows: string[]; readingOnCard: boolean } {
 	const buttons = choices.map((choice) => button(theme, choice, choice.key === "Enter" && choice.dimmed !== true));
@@ -388,10 +326,7 @@ function islandButtons(
 	const gap = width - visibleWidth(last) - visibleWidth(reading);
 	const readingOnCard = gap >= 3;
 	if (readingOnCard) rows[rows.length - 1] = `${last}${" ".repeat(gap)}${reading}`;
-	return {
-		rows: [...rows, ...(held === null ? [] : wrapTextWithAnsi(theme.fg("annotation", held), width))],
-		readingOnCard,
-	};
+	return { rows, readingOnCard };
 }
 
 /** The verdict and the exact call, which every view of the island keeps on top so no key answers an unnamed call. */
@@ -427,7 +362,6 @@ export function islandParts(
 	view: ApprovalRequestView,
 	width: number,
 	advisory: string,
-	countdown: CardCountdown,
 	hasDraft: boolean,
 	mainTurn: boolean | undefined,
 	inspectable: boolean,
@@ -496,12 +430,11 @@ export function islandParts(
 	const choices = permissionChoices(view, presentation, hasDraft, mainTurn).map((choice) =>
 		(settling || hasDraft) && choice.key === "Enter" ? { ...choice, dimmed: true } : choice,
 	);
-	const held = hasDraft ? "Enter waits while the composer below holds a draft." : null;
-	const buttons = islandButtons(theme, choices, inspectable, held, inner);
+	const buttons = islandButtons(theme, choices, inspectable, inner);
 	return {
 		verdict: verdictRows(theme, view, inner),
 		body,
-		buttons: [...buttons.rows, ...timerRows(theme, view, countdown, hasDraft, inner)],
+		buttons: buttons.rows,
 		readingOnCard: buttons.readingOnCard,
 	};
 }

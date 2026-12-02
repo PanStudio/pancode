@@ -6,7 +6,6 @@
  * rows draw these; the body in `permission-overlay.ts` owns the keyboard, the scroll and the frame.
  */
 
-import { formatCountdown } from "../core/format-time.js";
 import {
 	SESSION_CODE_CONSENT_RULE_ID,
 	SHELL_EGRESS_RULE_ID,
@@ -59,9 +58,6 @@ export type CardCountdown = PermissionCountdown | WorkerWindowCountdown;
 export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWindowCountdown {
 	return typeof countdown === "object" && countdown !== null;
 }
-
-/** A held window turns back into a warning this close to its ceiling. */
-export const HELD_WINDOW_WARNING_MS = 60_000;
 
 /**
  * The risk a call carries, on the lane's three-step scale, as the tone its verdict tag, action chip and command gutter
@@ -353,31 +349,6 @@ export function permissionChoices(
 		{ key: "Esc", verb: "deny", consequence: "skips it" },
 		{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
 	];
-}
-
-/** The countdown as one clause for the row that also says where the window is, on a card too short for its sentence. */
-export function compactCountdownClause(
-	view: ApprovalRequestView,
-	countdown: CardCountdown,
-): { outcome: string; holds: string; tone: PancodeToken } | null {
-	if (countdown === null) return null;
-	if (countdown === "held") return { outcome: "no time limit now", holds: "", tone: "annotation" };
-	if (isWorkerWindow(countdown)) {
-		const left = formatCountdown(countdown.remainingMs);
-		const ending = view.workerFallback === "fail" ? "fails the run" : "denies";
-		if (!countdown.held) return { outcome: `${GLYPH.warn} ${left} ${ending}`, holds: "key holds", tone: "warning" };
-		return {
-			outcome: `extended ${GLYPH.sep} no answer in ${left} ${ending}`,
-			holds: "",
-			tone: countdown.remainingMs <= HELD_WINDOW_WARNING_MS ? "warning" : "annotation",
-		};
-	}
-	const remaining = formatCountdown(countdown);
-	if (view.origin.kind !== "worker") {
-		return { outcome: `${GLYPH.warn} ${remaining} denies`, holds: "key holds", tone: "warning" };
-	}
-	const outcome = view.workerFallback === "fail" ? "fails the run" : "denies";
-	return { outcome: `${GLYPH.warn} ${remaining} ${outcome}`, holds: "", tone: "warning" };
 }
 
 function taskVia(task: NonNullable<ApprovalRequestView["task"]>): string {

@@ -787,7 +787,7 @@ export class PancodeEditor extends Editor {
 					: []),
 			],
 			composer: [
-				...draft.rows,
+				...draft.rows.map((row) => padAnsi(`${pad}${row}`, width)),
 				renderEditorRail(
 					theme,
 					width,
@@ -1094,7 +1094,8 @@ export class PancodeEditor extends Editor {
 		if (list !== undefined) list.selectedIndex = -1;
 		let lines: string[];
 		try {
-			lines = super.render(width);
+			// Under an approval the draft sits in the dock's gutters, so it wraps at the width it is drawn in.
+			lines = super.render(docked?.approval === true ? Math.max(1, safeWidth - PancodeEditor.DOCK_GUTTER * 2) : width);
 		} finally {
 			if (list !== undefined && keptIndex !== undefined) list.selectedIndex = keptIndex;
 		}
