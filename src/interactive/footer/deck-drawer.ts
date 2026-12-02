@@ -35,6 +35,7 @@ import {
 } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactsKey, renderExtensionsIsland } from "./extension-facts.js";
+import { formatNotificationPanel } from "./notifications.js";
 import {
 	activeTaskBrief,
 	contextOccupancyFrom,
@@ -722,7 +723,16 @@ export function renderDeckDrawer(
 		islandRows = renderStackedCompactDeck(theme, state, w);
 	}
 
-	const lines = [...islandRows, ...renderExtensionsIsland(theme, state.extensionFacts, w), ...capLines];
+	const noticeLines =
+		(state.notices?.length ?? 0) > 0 || (state.endedNotices?.length ?? 0) > 0
+			? formatNotificationPanel(state.notices ?? [], w, {
+					...(state.dismissKeyLabel ? { dismissKeyLabel: state.dismissKeyLabel } : {}),
+					...(state.endedNotices ? { ended: state.endedNotices } : {}),
+					now: state.now,
+					theme,
+				})
+			: [];
+	const lines = [...islandRows, ...noticeLines, ...renderExtensionsIsland(theme, state.extensionFacts, w), ...capLines];
 	if (memoKey !== null) lastDeckMemo = { key: memoKey, lines };
 	return lines;
 }
