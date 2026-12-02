@@ -190,10 +190,7 @@
 - The workspace picker reloads layered settings for the folder you pick.
 - The desktop app's lifecycle log records the idle-exit time and why it stopped.
 - `pancode programs install` reports a tool root it cannot write as an install failure.
-- In setup's model map, Codex Enterprise lists GPT-6.1 Sol and GPT-6 Luna as administrator opt-in.
-- In setup's model map, Copilot Pro+, Max, Business and Enterprise include Gemini 4 Argon. Copilot Pro and Pro+ note which models need an annual plan.
-- In setup's model map, Antigravity's Gemini Enterprise tier includes Gemini 4 Argon and Gemini 3.8 Flash and lists its Claude models as `claude-opus-5-5-medium` and `claude-sonnet-5-5-medium`.
-- `claude-sonnet-4-5`, which Anthropic retired, is no longer offered for Claude connections.
+- `/model` and `/run --model` completion no longer suggests the retired `claude-sonnet-4-5` on a Claude Code or Claude Agent SDK connection that has no live or cached model list.
 
 ### Keyboard and terminals
 
