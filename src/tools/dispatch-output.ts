@@ -312,6 +312,18 @@ function mcpSandboxNoNetworkNotice(receipt: RunResult): string | null {
 	return workerMcpNoNetworkNotice(sandbox, offered, withheld);
 }
 
+/** Notice when a task named MCP tools that the worker's admitted tool ceiling does not include. */
+function missingRequestedMcpToolsNotice(receipt: RunResult): string | null {
+	const ceilingTools = receipt.safety?.permit?.ceiling?.tools;
+	if (ceilingTools === undefined) return null;
+	const matches = receipt.task.match(/\bmcp_[a-z0-9][a-z0-9_-]*__[a-zA-Z0-9_:-]+/gu);
+	if (matches === null || matches.length === 0) return null;
+	const admitted = new Set<string>(ceilingTools);
+	const missing = [...new Set(matches)].filter((tool) => !admitted.has(tool)).sort();
+	if (missing.length === 0) return null;
+	return `tools_unavailable ${receipt.runId}: worker '${receipt.agentId}' did not have ${missing.join(", ")} (workers only receive MCP tools declared in their recipe); run those MCP tools in the main session or declare them in a recipe.`;
+}
+
 /** Totals from the batch's run results, with opaque external tool use kept separate. */
 export function dispatchBatchSummary(runs: ReadonlyArray<CompletedRun>): {
 	observedToolCalls: number;
@@ -365,6 +377,7 @@ export function formatDispatchOutput(
 					withheldNotice(run),
 					withheldMergeNotice(run.receipt),
 					mcpSandboxNoNetworkNotice(run.receipt),
+					missingRequestedMcpToolsNotice(run.receipt),
 					...routeWarningLines(run.receipt),
 					operatorUnavailableLine(run.receipt),
 					attemptFactsLine(run.receipt),
