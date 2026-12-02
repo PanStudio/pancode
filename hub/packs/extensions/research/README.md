@@ -116,7 +116,8 @@ model; name both or neither. The campaign prints one line per step and ends with
 
 ```text
 A/A: inconclusive (too few trials to judge the noise; raise --trials); inconclusive, median delta +5.15%, 95% CI [-14.69%, +21.51%]
-  it-0001  ratcheted; improved, median delta -99.43%, 95% CI [-99.58%, -99.37%]; gates correct pass; cost unknown
+note: A/A check was inconclusive (baseline noise not measured); ratcheting was permitted and kept results are marked noise not measured
+  it-0001  ratcheted (noise not measured); improved, median delta -99.43%, 95% CI [-99.58%, -99.37%]; gates correct pass; cost unknown
   it-0002  not-improved; unchanged, median delta -3.28%, 95% CI [-20.43%, +33.28%]; gates correct pass; cost unknown
 stopped: max-iterations: ran 2 of 2 iterations
 ```
@@ -126,8 +127,9 @@ stopped: max-iterations: ran 2 of 2 iterations
 1. **A/A check.** Before the first iteration, the base is measured against itself with the same number of trials. If
    that already looks like a change, the measurement is too noisy to trust, and the campaign stops unless you pass
    `--allow-noisy`. The A/A line reads `quiet` only when the two medians stay inside `--min-improvement`. A larger
-   move whose interval still spans zero reads `inconclusive (too few trials to judge the noise; raise --trials)`, and
-   the campaign goes on.
+   move whose interval still spans zero reads `inconclusive (too few trials to judge the noise; raise --trials)`:
+   ratcheting is still permitted, the report states that the A/A check was inconclusive, and kept results are marked
+   `noise not measured` until you raise `--trials` to establish baseline noise.
 2. **Agent run.** Each iteration runs `pancode run` at the campaign's `--autonomy` (`default` unless you choose
    `yolo`), with dispatch off, in a fresh worktree at the current best commit, and with a `--timeout` of the wall time
    left. The agent is told the objective, the gates, the scope and what earlier iterations tried.

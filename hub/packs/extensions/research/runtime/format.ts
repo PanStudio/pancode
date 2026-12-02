@@ -287,27 +287,37 @@ function autonomyText(audit: ResearchAgentAutonomy | null): string {
 	return parts.length > 0 ? `; ${parts.join(", ")}` : "";
 }
 
+function isAaInconclusive(aa: ResearchCampaignView["aa"]): boolean {
+	return aa !== null && !aa.noisy && aa.grade.classification !== "unchanged";
+}
+
 export function campaignStatusLines(view: ResearchCampaignView): string[] {
 	const { campaign } = view;
 	const objective = campaign.objective;
+	const aaInconclusive = isAaInconclusive(view.aa);
 	const lines = [
 		`campaign ${campaign.id} (${view.state}${view.stop !== null ? `: ${view.stop.reason}` : ""})`,
 		`objective: ${objective.direction} ${objective.metric} from check ${objective.check}; min improvement ${pct(objective.minImprovement)}, ${objective.trials} pairs`,
 		`gates: ${campaign.gates.length > 0 ? campaign.gates.join(", ") : "none"}; scope: ${campaign.scope.length > 0 ? campaign.scope.join(", ") : "any unprotected file"}`,
 		`protected: ${campaign.protected.join(", ")}`,
 		`agent: autonomy ${campaign.agent.autonomy === "yolo" ? "yolo (contained: sandbox, safety judge and autonomous caps on; a call that needs you is refused and recorded as an open decision)" : "default"}`,
-		`branch: ${campaign.ref.replace("refs/heads/", "")} at ${view.best.slice(0, 12)} (base ${campaign.base.slice(0, 12)}, ${view.ratchets} ratchet${view.ratchets === 1 ? "" : "s"})`,
+		`branch: ${campaign.ref.replace("refs/heads/", "")} at ${view.best.slice(0, 12)} (base ${campaign.base.slice(0, 12)}, ${view.ratchets} ratchet${view.ratchets === 1 ? "" : "s"}${aaInconclusive && view.ratchets > 0 ? "; noise not measured" : ""})`,
 		`budget: ${view.iterations.length}/${campaign.budget.maxIterations} iterations${campaign.budget.maxWallMinutes !== undefined ? `, ${campaign.budget.maxWallMinutes} min wall` : ""}${campaign.budget.maxCostUsd !== undefined ? `, ${renderUsdLimit(campaign.budget.maxCostUsd)} cap` : ""}; spend ${spendText(view)}`,
 	];
 	if (view.aa !== null)
 		lines.push(
 			`A/A: ${view.aa.noisy ? "noisy" : aaLabel(view.aa.grade)}${view.aa.noisy && view.aa.allowed ? " (allowed)" : ""}; ${describeGrade(view.aa.grade, objective)}`,
 		);
+	if (aaInconclusive)
+		lines.push(
+			"note: A/A check was inconclusive (baseline noise not measured); ratcheting was permitted and kept results are marked noise not measured",
+		);
 	for (const iteration of view.iterations) {
 		const graded = iteration.grade !== null ? `; ${describeGrade(iteration.grade, objective)}` : "";
 		const gates = iteration.gates.length > 0 ? `; gates ${iteration.gates.map(formatGateResult).join(", ")}` : "";
+		const noiseNote = aaInconclusive && iteration.outcome === "ratcheted" ? " (noise not measured)" : "";
 		lines.push(
-			`  it-${String(iteration.iteration).padStart(4, "0")}  ${iteration.outcome}${graded}${gates}${autonomyText(iteration.autonomy)}; cost ${costText(iteration.cost)}${iteration.outcome !== "ratcheted" && iteration.detail.length > 0 && iteration.grade === null ? `; ${iteration.detail}` : ""}`,
+			`  it-${String(iteration.iteration).padStart(4, "0")}  ${iteration.outcome}${noiseNote}${graded}${gates}${autonomyText(iteration.autonomy)}; cost ${costText(iteration.cost)}${iteration.outcome !== "ratcheted" && iteration.detail.length > 0 && iteration.grade === null ? `; ${iteration.detail}` : ""}`,
 		);
 	}
 	const open = view.iterations.flatMap((iteration) =>
