@@ -8,7 +8,13 @@ import { isRecord } from "../../core/type-guards.js";
 import type { SpawnedDelegation } from "./acp-attempt-state.js";
 import { joinAttemptSeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { DEFAULT_ACP_STALL_TIMEOUT_MS, LOCAL_RUN_NODE, rootOriginFields, routeMoveFields } from "./bundle-support.js";
+import {
+	DEFAULT_ACP_STALL_TIMEOUT_MS,
+	LOCAL_RUN_NODE,
+	rootOriginFields,
+	routeMoveFields,
+	runProvenanceFields,
+} from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { startDispatchEventPump } from "./event-pump.js";
@@ -46,6 +52,15 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	let runningRowPersisted: Promise<void> = Promise.resolve();
 	let lineage!: RunLineage;
 	let identity!: ReturnType<typeof detectRunIdentity>;
+	const acpEventBase = {
+		agentId: req.agentId,
+		task: req.task,
+		requestOrigin: lifecycle.requestOrigin,
+		connectionId,
+		wireModelId,
+		runtimeId,
+		runtimeKind: "acp-delegation" as const,
+	};
 	try {
 		envelope = runRegistryRef.create({
 			projection: runLedgerProjection(req, lifecycle.pathScope),
@@ -95,14 +110,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 			lineage: publishedLineage(lineage, hostRun),
 			identity,
 			node: LOCAL_RUN_NODE,
-			...(lifecycle.pipeline ? { pipeline: lifecycle.pipeline } : {}),
-			...(lifecycle.briefing ? { briefing: lifecycle.briefing } : {}),
-			...(req.contextSeed ? { workerContext: structuredClone(req.contextSeed.provenance) } : {}),
-			...(req.gate !== undefined ? { gate: req.gate } : {}),
-			...(req.council !== undefined ? { council: req.council } : {}),
-			...(req.plan !== undefined ? { plan: req.plan } : {}),
-			...(lifecycle.personaOverride ? { personaOverride: lifecycle.personaOverride } : {}),
-			...(lifecycle.decisionRefs ? { decisionRefs: lifecycle.decisionRefs } : {}),
+			...runProvenanceFields(req, lifecycle),
 		});
 		observer?.onAdmitted({
 			runId: envelope.id,
@@ -120,14 +128,8 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				"run.enqueued",
 				{
 					runId: envelope.id,
+					...acpEventBase,
 					sessionId: req.ownerSessionId ?? null,
-					agentId: req.agentId,
-					task: req.task,
-					requestOrigin: lifecycle.requestOrigin,
-					connectionId,
-					wireModelId,
-					runtimeId,
-					runtimeKind: "acp-delegation",
 				},
 				runJournal?.context,
 			);
@@ -135,18 +137,12 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		context.bus.emit(
 			"run.started",
 			{
-				budget: budgetEnvelope,
 				runId: envelope.id,
+				...acpEventBase,
+				budget: budgetEnvelope,
 				sessionId: req.ownerSessionId ?? null,
-				agentId: req.agentId,
-				task: req.task,
-				requestOrigin: lifecycle.requestOrigin,
 				...rootOriginFields(req),
 				...routeMoveFields(req, connectionId, wireModelId),
-				connectionId,
-				wireModelId,
-				runtimeId,
-				runtimeKind: "acp-delegation",
 				pid: acp.pid,
 				processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
 				assignmentId: lineage.rootRunId,
@@ -175,17 +171,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 	const eventPump = startDispatchEventPump(acp.events, foldAcpEvent, {
 		onEvent: (event) => {
 			if (isRecord(event) && event.type === "heartbeat") return;
-			context.bus.emit("run.progressed", {
-				runId: envelope.id,
-				agentId: req.agentId,
-				task: req.task,
-				requestOrigin: lifecycle.requestOrigin,
-				connectionId,
-				wireModelId,
-				runtimeId,
-				runtimeKind: "acp-delegation",
-				event,
-			});
+			context.bus.emit("run.progressed", { runId: envelope.id, ...acpEventBase, event });
 		},
 		onError: (error) => {
 			delegation.toolTelemetryIngestionErrors += 1;

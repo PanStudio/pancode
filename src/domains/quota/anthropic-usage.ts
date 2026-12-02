@@ -20,13 +20,11 @@ import { accountPseudonym } from "./pool-reading.js";
 
 import { sha256Hex } from "../../core/hash.js";
 import { isRecord } from "../../core/type-guards.js";
-import { asIsoString, asNumber, describeError, discardBody, untilAborted } from "./provider-common.js";
-import { parseRetryAfterSeconds, type UsageCredits, type UsageSnapshot, type UsageWindow } from "./types.js";
+import { asIsoString, asNumber, fetchUsageJson, sortUsageWindows } from "./provider-common.js";
+import type { UsageCredits, UsageSnapshot, UsageWindow } from "./types.js";
 
 export const ANTHROPIC_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20";
-
-const WINDOW_ORDER: Record<string, number> = { session: 0, weekly: 1 };
 
 /** What one usage read produced, before an adapter stamps its own identity on it. */
 export interface AnthropicUsageOutcome {
@@ -61,72 +59,31 @@ export async function fetchAnthropicUsage(
 	token: string,
 	dependencies: AnthropicUsageDependencies,
 ): Promise<AnthropicUsageOutcome> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), dependencies.timeoutMs);
-	try {
-		let response: Response;
-		try {
-			response = await dependencies.fetch(ANTHROPIC_USAGE_URL, {
-				method: "GET",
-				headers: {
-					Authorization: `Bearer ${token}`,
-					"anthropic-beta": ANTHROPIC_OAUTH_BETA,
-				},
-				signal: controller.signal,
-			});
-		} catch (error) {
-			return outcome("error", describeError(error, dependencies.timeoutMs));
-		}
-
-		if (response.status === 401 || response.status === 403) {
-			await discardBody(response);
-			return outcome("expired", null);
-		}
-		if (response.status === 429) {
-			await discardBody(response);
-			return outcome("error", "HTTP 429", {
-				retryAfterSeconds: parseRetryAfterSeconds(response.headers.get("Retry-After")),
-			});
-		}
-		if (response.status !== 200) {
-			await discardBody(response);
-			return outcome("error", `HTTP ${response.status}`);
-		}
-
-		let body: unknown;
-		try {
-			body = await untilAborted(response.json(), controller.signal);
-		} catch {
-			return outcome(
-				"error",
-				controller.signal.aborted ? `timeout after ${dependencies.timeoutMs}ms` : "Unexpected usage response",
-			);
-		}
-		if (!isRecord(body)) {
-			return outcome("error", "Unexpected usage response");
-		}
-
-		const organization = response.headers.get("anthropic-organization-id");
-		// The same scope the inference stream derives from this header, so poll and stream name one pool.
-		const pool = accountPseudonym("anthropic", organization ? sha256Hex(organization).slice(0, 12) : null);
-		return outcome("ok", null, {
-			windows: usageWindows(body),
-			credits: usageCredits(body.spend),
-			...(pool === undefined ? {} : { accountPseudonym: pool }),
-		});
-	} finally {
-		clearTimeout(timer);
+	const fetched = await fetchUsageJson(
+		ANTHROPIC_USAGE_URL,
+		{
+			Authorization: `Bearer ${token}`,
+			"anthropic-beta": ANTHROPIC_OAUTH_BETA,
+		},
+		dependencies,
+	);
+	if (!fetched.ok) {
+		return outcome(fetched.status, fetched.message, { retryAfterSeconds: fetched.retryAfterSeconds });
 	}
+	const organization = fetched.headers.get("anthropic-organization-id");
+	// The same scope the inference stream derives from this header, so poll and stream name one pool.
+	const pool = accountPseudonym("anthropic", organization ? sha256Hex(organization).slice(0, 12) : null);
+	return outcome("ok", null, {
+		windows: usageWindows(fetched.body),
+		credits: usageCredits(fetched.body.spend),
+		...(pool === undefined ? {} : { accountPseudonym: pool }),
+	});
 }
 
 /** Windows from `limits[]` when the endpoint sends it, otherwise the flat buckets. */
 function usageWindows(body: Record<string, unknown>): UsageWindow[] {
 	const fromLimits = windowsFromLimits(body.limits);
-	const windows = fromLimits.length > 0 ? fromLimits : windowsFromFlat(body);
-	return windows.sort((left, right) => {
-		const order = (WINDOW_ORDER[left.key] ?? 2) - (WINDOW_ORDER[right.key] ?? 2);
-		return order !== 0 ? order : left.label.localeCompare(right.label);
-	});
+	return sortUsageWindows(fromLimits.length > 0 ? fromLimits : windowsFromFlat(body));
 }
 
 function windowsFromLimits(raw: unknown): UsageWindow[] {

@@ -11,6 +11,7 @@ import type { TaskWorktreePreview } from "../../tools/task-worktree-preview.js";
 import { bindHostVerificationHypotheses } from "../claims/index.js";
 import type { FinalizingAttempt, GradedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { attemptEventIdentity } from "./bundle-support.js";
 import {
 	addedUntrackedPaths,
 	changedCheckoutDiff,
@@ -82,15 +83,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 		if (hostVerificationPhase === message) return;
 		hostVerificationPhase = message;
 		context.bus.emit("run.progressed", {
-			runId: envelope.id,
-			agentId: req.agentId,
-			task: req.task,
-			agentAudience: lifecycle.agentAudience,
-			requestOrigin: lifecycle.requestOrigin,
-			connectionId: lifecycle.connection.connection.id,
-			wireModelId: lifecycle.connection.wireModelId,
-			runtimeId: lifecycle.connection.runtime.id,
-			runtimeKind: lifecycle.runtimeKind,
+			...attemptEventIdentity(envelope.id, req, lifecycle),
 			event: { type: HOST_VERIFICATION_EVENT, message },
 		});
 	};

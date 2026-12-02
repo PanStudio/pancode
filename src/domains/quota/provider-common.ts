@@ -1,7 +1,108 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
-import type { UsageSnapshot } from "./types.js";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { isRecord } from "../../core/type-guards.js";
+import { explicitAgentHome, interopDisabled, isPancodeHomeRelocated } from "../../core/xdg.js";
+import {
+	credentialFingerprint,
+	parseRetryAfterSeconds,
+	type QuotaProvider,
+	type UsageSnapshot,
+	type UsageWindow,
+} from "./types.js";
+
+export const DEFAULT_QUOTA_TIMEOUT_MS = 15_000;
+
+const WINDOW_ORDER: Record<string, number> = { session: 0, weekly: 1 };
+
+/** Sort usage windows with session first, weekly second, then alphabetically by label. */
+export function sortUsageWindows(windows: UsageWindow[]): UsageWindow[] {
+	return windows.sort((left, right) => {
+		const order = (WINDOW_ORDER[left.key] ?? 2) - (WINDOW_ORDER[right.key] ?? 2);
+		return order !== 0 ? order : left.label.localeCompare(right.label);
+	});
+}
+
+/** Resolve an external CLI agent's credentials file under interop home rules, or null when excluded. */
+export function interopCredentialsPath(envVar: string, homeDirName: string, fileName: string): string | null {
+	const home = explicitAgentHome(envVar);
+	if (home) return join(home, fileName);
+	return isPancodeHomeRelocated() || interopDisabled() ? null : join(homedir(), homeDirName, fileName);
+}
+
+/** Shared `credentialScope` and `detect` methods for OAuth token-based quota providers. */
+export function tokenCredentialMethods(
+	providerId: string,
+	readCredentials: () => Promise<{ accessToken: string } | null>,
+): Pick<QuotaProvider, "credentialScope" | "detect"> {
+	return {
+		async credentialScope(): Promise<string | null> {
+			const credentials = await readCredentials();
+			return credentials === null ? null : credentialFingerprint(providerId, credentials.accessToken);
+		},
+		async detect(): Promise<boolean> {
+			return (await readCredentials()) !== null;
+		},
+	};
+}
+
+type UsageJsonResult =
+	| { ok: true; body: Record<string, unknown>; headers: Headers }
+	| { ok: false; status: UsageSnapshot["status"]; message: string | null; retryAfterSeconds: number | null };
+
+/**
+ * Fetch a provider usage JSON object under a single timeout covering headers and body, mapping auth failures,
+ * rate limits, HTTP errors, timeouts, and non-object responses to a uniform status outcome.
+ */
+export async function fetchUsageJson(
+	url: string,
+	headers: Record<string, string>,
+	dependencies: { fetch: typeof globalThis.fetch; timeoutMs: number },
+): Promise<UsageJsonResult> {
+	const fail = (
+		status: UsageSnapshot["status"],
+		message: string | null,
+		retryAfterSeconds: number | null = null,
+	): UsageJsonResult => ({ ok: false, status, message, retryAfterSeconds });
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), dependencies.timeoutMs);
+	try {
+		let response: Response;
+		try {
+			response = await dependencies.fetch(url, { method: "GET", headers, signal: controller.signal });
+		} catch (error) {
+			return fail("error", describeError(error, dependencies.timeoutMs));
+		}
+		if (response.status === 401 || response.status === 403) {
+			await discardBody(response);
+			return fail("expired", null);
+		}
+		if (response.status === 429) {
+			await discardBody(response);
+			return fail("error", "HTTP 429", parseRetryAfterSeconds(response.headers.get("Retry-After")));
+		}
+		if (response.status !== 200) {
+			await discardBody(response);
+			return fail("error", `HTTP ${response.status}`);
+		}
+		let body: unknown;
+		try {
+			body = await untilAborted(response.json(), controller.signal);
+		} catch {
+			// Abort or malformed JSON body both report a failed usage read.
+			return fail(
+				"error",
+				controller.signal.aborted ? `timeout after ${dependencies.timeoutMs}ms` : "Unexpected usage response",
+			);
+		}
+		if (!isRecord(body)) return fail("error", "Unexpected usage response");
+		return { ok: true, body, headers: response.headers };
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /** Snapshot builder bound to one provider's id, display name and clock. */
 export function snapshotFactory(
@@ -36,7 +137,7 @@ export async function readJsonCredentials<T>(path: string, parse: (raw: unknown)
 }
 
 /** Settle with `work`, or reject once `signal` aborts; a body read the abort outran is left to settle unobserved. */
-export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	work.catch(() => undefined);
 	if (signal.aborted) return Promise.reject(new Error("aborted"));
 	return new Promise<T>((resolve, reject) => {
@@ -61,14 +162,14 @@ export function asIsoString(value: unknown): string | null {
 	return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-export function describeError(error: unknown, timeoutMs: number): string {
+function describeError(error: unknown, timeoutMs: number): string {
 	if (error instanceof Error) {
 		return error.name === "AbortError" ? `timeout after ${timeoutMs}ms` : error.message;
 	}
 	return String(error);
 }
 
-export async function discardBody(response: Response): Promise<void> {
+async function discardBody(response: Response): Promise<void> {
 	try {
 		await response.body?.cancel();
 	} catch {

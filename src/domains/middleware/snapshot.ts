@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { createHookBudgetTracker, resolveHookBudgetsFromEnv, resolveHookBudgetTunablesFromEnv } from "./budget.js";
+import {
+	createHookBudgetTracker,
+	type HookBudgetTracker,
+	resolveHookBudgetsFromEnv,
+	resolveHookBudgetTunablesFromEnv,
+} from "./budget.js";
 import type { MiddlewareContract, MiddlewareHost, MiddlewareRegistrar } from "./contract.js";
 import { recordFiredRules } from "./fired-record.js";
 import { createMiddlewareRegistrationTable } from "./registrations.js";
@@ -32,38 +37,34 @@ export function createMiddlewareSnapshot(
 	};
 }
 
+interface MiddlewareHostOptions {
+	definitions: ReadonlyArray<MiddlewareRuleDefinition>;
+	includeAsyncHook?: boolean;
+	onDiagnostic?: MiddlewareDiagnosticSink;
+	budgetTracker?: HookBudgetTracker;
+}
+
 /**
- * Rebuild a middleware host from a declarative snapshot, typically inside
- * a worker subprocess, whose own composition keeps the registrar. The snapshot carries no effect payloads, so each rule
- * is resolved against the builtin definition table by id; the snapshot's
- * declarative fields (enabled, hooks, effectKinds) stay authoritative. A rule
- * id with no builtin definition in this binary evaluates to no effects.
+ * Construct a frozen query contract and its paired registrar over one
+ * registration table. Shared by the orchestrator bundle (`extension.ts`) and
+ * worker snapshot hosts (`createMiddlewareHostFromSnapshot`).
  */
-export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): MiddlewareHost {
-	const builtinById = new Map(listMiddlewareRuleDefinitions().map((definition) => [definition.rule.id, definition]));
-	const definitions: MiddlewareRuleDefinition[] = snapshot.rules.map((rule) => {
-		const builtin = builtinById.get(rule.id);
-		const definition: MiddlewareRuleDefinition = {
-			rule: cloneMiddlewareRule(rule),
-			effects: builtin === undefined ? [] : builtin.effects.map(cloneMiddlewareEffect),
-		};
-		if (builtin?.toolNames !== undefined) definition.toolNames = [...builtin.toolNames];
-		if (builtin?.predicate !== undefined) definition.predicate = builtin.predicate;
-		return definition;
-	});
-	let diagnosticSink: MiddlewareDiagnosticSink | undefined;
-	// Workers never receive owned registrations; the table exists so the
-	// worker contract satisfies the same interface with the same semantics.
+export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost {
+	let diagnosticSink = options.onDiagnostic;
 	const table = createMiddlewareRegistrationTable({
-		fixed: definitions.map(registrationFromRuleDefinition),
+		fixed: options.definitions.map(registrationFromRuleDefinition),
 		diagnosticSink: () => diagnosticSink ?? writeMiddlewareDiagnosticToStderr,
 	});
-	const budgetTracker = createHookBudgetTracker({
-		budgets: resolveHookBudgetsFromEnv(),
-		...resolveHookBudgetTunablesFromEnv(),
-	});
+	const budgetTracker =
+		options.budgetTracker ??
+		createHookBudgetTracker({
+			budgets: resolveHookBudgetsFromEnv(),
+			...resolveHookBudgetTunablesFromEnv(),
+		});
 	const contract: MiddlewareContract = {
 		runHook(input) {
+			// Capture the list once; a replacement published mid-evaluation
+			// takes effect for the next evaluation, never this one.
 			const registrations = table.list();
 			return recordFiredRules(
 				runMiddlewareRegistrations(input, registrations, {
@@ -73,8 +74,18 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 				"sync",
 			);
 		},
-		// A worker's awaited registrations are its proxies for the dispatching
-		// session's extension hooks (src/engine/worker-extension-hooks.ts).
+		...(options.includeAsyncHook
+			? {
+					async runAsyncHook(input, priorEffects = []) {
+						return recordFiredRules(
+							await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
+								...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
+							}),
+							"async",
+						);
+					},
+				}
+			: {}),
 		hasAwaitedHook(hook, toolName) {
 			return table
 				.list()
@@ -95,7 +106,7 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 			);
 		},
 		snapshot() {
-			return createMiddlewareSnapshot(definitions.map((definition) => definition.rule));
+			return createMiddlewareSnapshot(options.definitions.map((definition) => definition.rule));
 		},
 	};
 	const registrar: MiddlewareRegistrar = {
@@ -116,4 +127,28 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 		},
 	};
 	return { contract: Object.freeze(contract), registrar };
+}
+
+/**
+ * Rebuild a middleware host from a declarative snapshot, typically inside
+ * a worker subprocess, whose own composition keeps the registrar. The snapshot carries no effect payloads, so each rule
+ * is resolved against the builtin definition table by id; the snapshot's
+ * declarative fields (enabled, hooks, effectKinds) stay authoritative. A rule
+ * id with no builtin definition in this binary evaluates to no effects.
+ */
+export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): MiddlewareHost {
+	const builtinById = new Map(listMiddlewareRuleDefinitions().map((definition) => [definition.rule.id, definition]));
+	const definitions: MiddlewareRuleDefinition[] = snapshot.rules.map((rule) => {
+		const builtin = builtinById.get(rule.id);
+		const definition: MiddlewareRuleDefinition = {
+			rule: cloneMiddlewareRule(rule),
+			effects: builtin === undefined ? [] : builtin.effects.map(cloneMiddlewareEffect),
+		};
+		if (builtin?.toolNames !== undefined) definition.toolNames = [...builtin.toolNames];
+		if (builtin?.predicate !== undefined) definition.predicate = builtin.predicate;
+		return definition;
+	});
+	// Workers never receive owned registrations or runAsyncHook; their awaited
+	// registrations are proxies for the dispatching session's extension hooks.
+	return createMiddlewareHost({ definitions });
 }

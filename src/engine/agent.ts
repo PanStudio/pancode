@@ -17,7 +17,15 @@ import { compactOpenAI, providerCheckpointCompatibility } from "./apis/openai-co
 import { normalizeContext, resolvedRequestContext } from "./context.js";
 import { omitImageBlocks } from "./image-context.js";
 import { withLiveToolDeclarations } from "./live-declarations.js";
-import type { ProviderCheckpointHandle } from "./types.js";
+import type {
+	AgentMessage,
+	AgentOptions,
+	AgentState,
+	BeforeToolCallContext,
+	EngineAgent,
+	ProviderCheckpointHandle,
+	StreamFn,
+} from "./types.js";
 
 /**
  * Thin wrapper over PanCode's engine Agent class.
@@ -32,7 +40,6 @@ import type { ProviderCheckpointHandle } from "./types.js";
  * Pi's resolved prompt/tool request view through streamFn.
  */
 
-import type { AgentMessage, AgentOptions, BeforeToolCallContext, StreamFn } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
 
 export { bindCodexUserTurn as setEngineCodexUserTurn } from "./apis/codex-turn-state.js";
@@ -95,8 +102,8 @@ export type EngineAgentOptions = Omit<AgentOptions, "streamFn"> & {
 };
 
 export interface EngineAgentHandle {
-	agent: Agent;
-	state(): Agent["state"];
+	agent: EngineAgent;
+	state(): AgentState;
 	/** Exact emitted assistant object only. In-memory attribution, never proof of success or durability. */
 	requestCorrelationId(message: AgentMessage): string | undefined;
 }
@@ -143,11 +150,11 @@ function refusedStream(
 	return stream;
 }
 
-const providerCompactionPolicies = new WeakMap<Agent, () => boolean>();
-const providerReplayFallbacks = new WeakMap<Agent, (reason: string) => Promise<void>>();
+const providerCompactionPolicies = new WeakMap<EngineAgent, () => boolean>();
+const providerReplayFallbacks = new WeakMap<EngineAgent, (reason: string) => Promise<void>>();
 
 /** A rejected replay is resolved through the owning turn path before one fresh invocation (#423). */
-export function setEngineProviderReplayFallback(agent: Agent, resolve: (reason: string) => Promise<void>): void {
+export function setEngineProviderReplayFallback(agent: EngineAgent, resolve: (reason: string) => Promise<void>): void {
 	providerReplayFallbacks.set(agent, resolve);
 }
 
@@ -161,25 +168,25 @@ function portableReplayReason(error: string): string | null {
 	);
 }
 const providerCheckpointObservers = new WeakMap<
-	Agent,
+	EngineAgent,
 	(handle: ProviderCheckpointHandle, inputTokens: number) => void
 >();
 
 export function setEngineProviderCheckpointObserver(
-	agent: Agent,
+	agent: EngineAgent,
 	observer: (handle: ProviderCheckpointHandle, inputTokens: number) => void,
 ): void {
 	providerCheckpointObservers.set(agent, observer);
 }
 
 /** Read the live setting at payload time, including config reloads during preparation (#423). */
-export function setEngineProviderCompactionPolicy(agent: Agent, enabled: () => boolean): void {
+export function setEngineProviderCompactionPolicy(agent: EngineAgent, enabled: () => boolean): void {
 	providerCompactionPolicies.set(agent, enabled);
 }
 
 /** Snapshot public Pi transforms and the live transcript without running the agent loop (#423). */
 export async function compactEngineCodex(
-	agent: Agent,
+	agent: EngineAgent,
 	options: {
 		signal?: AbortSignal;
 		sessionId?: string;
@@ -347,7 +354,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			return refusedStream(request, "Request admission failed", streamOptions?.signal?.aborted);
 		}
 	};
-	const agent = new Agent({
+	const agent: EngineAgent = new Agent({
 		// Pi 1.4's Agent attributes requests to pi unless the host names its own identity.
 		identity: pancodeClientIdentity(),
 		...agentOptions,
@@ -539,7 +546,7 @@ function unsentCallUsage(): Usage {
  * Nothing is sent and the agent is not touched (S12).
  */
 export async function engineLiveTurnRequest(
-	agent: Agent,
+	agent: EngineAgent,
 	messages: ReadonlyArray<AgentMessage>,
 	tail: ReadonlyArray<AgentMessage>,
 	signal?: AbortSignal,
@@ -563,7 +570,7 @@ export async function engineLiveTurnRequest(
 }
 
 /** PanCode persists conversation and compiled prompt separately; Pi receives one complete transcript. */
-export function engineInitialSystemPrompt(agent: Agent): string {
+export function engineInitialSystemPrompt(agent: EngineAgent): string {
 	const initial = agent.state.messages[0];
 	// Pi's state.systemPrompt folds later policies into its text. Reusing that
 	// projection as the baseline would duplicate updates and rewrite the prefix (#423).
@@ -581,7 +588,7 @@ export function engineInitialSystemPrompt(agent: Agent): string {
  * this and PanCode's chars/4 count (A4), so a fold that fits leaves Pi's clamp the
  * output floor too.
  */
-export function estimateEngineRequestTokens(agent: Agent, messages: ReadonlyArray<AgentMessage>): number {
+export function estimateEngineRequestTokens(agent: EngineAgent, messages: ReadonlyArray<AgentMessage>): number {
 	const initial = createInitialSystemMessage(engineInitialSystemPrompt(agent), agent.state.tools.map(toToolDeclaration));
 	let tokens = initial ? estimateMessageTokens(initial) : 0;
 	for (const message of messages)
@@ -590,8 +597,8 @@ export function estimateEngineRequestTokens(agent: Agent, messages: ReadonlyArra
 }
 
 export function replaceEngineMessages(
-	agent: Agent,
-	messages: Agent["state"]["messages"],
+	agent: EngineAgent,
+	messages: AgentMessage[],
 	systemPrompt = engineInitialSystemPrompt(agent),
 ): void {
 	const initial = createInitialSystemMessage(systemPrompt, agent.state.tools.map(toToolDeclaration));
@@ -601,7 +608,7 @@ export function replaceEngineMessages(
 	];
 }
 
-export function appendEnginePolicyMessage(agent: Agent, id: string, content: string, timestamp: number): void {
+export function appendEnginePolicyMessage(agent: EngineAgent, id: string, content: string, timestamp: number): void {
 	if (
 		agent.state.messages.some(
 			(message) =>
@@ -613,13 +620,17 @@ export function appendEnginePolicyMessage(agent: Agent, id: string, content: str
 	agent.state.messages = [...agent.state.messages, createHostPolicyMessage(id, content, timestamp)];
 }
 
-const pinnedPrefixes = new WeakMap<Agent, PinnedPromptPrefix>();
+const pinnedPrefixes = new WeakMap<EngineAgent, PinnedPromptPrefix>();
 
-export function enginePinnedPrefix(agent: Agent): PinnedPromptPrefix | undefined {
+export function enginePinnedPrefix(agent: EngineAgent): PinnedPromptPrefix | undefined {
 	return pinnedPrefixes.get(agent);
 }
 
-export function setEngineSystemPrompt(agent: Agent, systemPrompt: string, pinnedPrefix?: PinnedPromptPrefix): void {
+export function setEngineSystemPrompt(
+	agent: EngineAgent,
+	systemPrompt: string,
+	pinnedPrefix?: PinnedPromptPrefix,
+): void {
 	if (pinnedPrefix) pinnedPrefixes.set(agent, pinnedPrefix);
 	else pinnedPrefixes.delete(agent);
 	if (engineInitialSystemPrompt(agent) !== systemPrompt)
@@ -631,6 +642,6 @@ export function setEngineSystemPrompt(agent: Agent, systemPrompt: string, pinned
  * Agent.continue() rejects that tail even when durable operator control already
  * authorized another invocation. Normal tool continuation stays inside Pi.
  */
-export function continueEngineWithoutInput(agent: Agent): Promise<void> {
+export function continueEngineWithoutInput(agent: EngineAgent): Promise<void> {
 	return agent.prompt([]);
 }

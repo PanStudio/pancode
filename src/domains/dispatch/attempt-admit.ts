@@ -26,7 +26,9 @@ import type { NativeAttemptState, OpenedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	admissionMaxOutputTokens,
+	attemptEventIdentity,
 	conservativeRouteAdmissionEstimateUsd,
+	fleetBoardFields,
 	UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD,
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
@@ -335,27 +337,9 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const queuedIdentity =
 		req.lineage === undefined && req.runIdHint !== undefined
 			? {
-					runId: req.runIdHint,
+					...attemptEventIdentity(req.runIdHint, req, lifecycle),
 					sessionId: req.ownerSessionId ?? null,
-					agentId: req.agentId,
-					task: req.task,
-					agentAudience: lifecycle.agentAudience,
-					requestOrigin: lifecycle.requestOrigin,
-					connectionId: lifecycle.connection.connection.id,
-					wireModelId: lifecycle.connection.wireModelId,
-					runtimeId: lifecycle.connection.runtime.id,
-					runtimeKind: lifecycle.runtimeKind,
-					budget: lifecycle.budgetEnvelope,
-					...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
-					...(placement !== null ? { node: placement.node.id } : {}),
-					...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
-					...(req.council !== undefined ? { council: req.council } : {}),
-					...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
-					...(lifecycle.connection.modelCapabilities !== undefined &&
-					lifecycle.connection.modelCapabilities !== null &&
-					lifecycle.connection.modelCapabilities.contextWindow > 0
-						? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
-						: {}),
+					...fleetBoardFields(req, lifecycle, endpoint, placement),
 				}
 			: null;
 	const launch = await rt.capacity.acquireDispatchLaunch(

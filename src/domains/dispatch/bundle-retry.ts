@@ -7,6 +7,7 @@ import { classify as classifyAction } from "../safety/action-classifier.js";
 import { asAssignmentId } from "./assignment.js";
 import { holdRetrySeat, suppressRetrySeat } from "./attempt-ledger.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
+import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun, RetryQueueEntry, RetryScheduleResult } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -280,15 +281,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			ledgerSeat,
 		});
 		context.bus.emit("run.progressed", {
-			runId: run.runId,
-			agentId: run.agentId,
-			task: run.task,
-			...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-			...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
-			connectionId: run.connectionId,
-			wireModelId: run.wireModelId,
-			runtimeId: run.runtimeId,
-			runtimeKind: run.runtimeKind,
+			...activeRunEventIdentity(run),
 			event: { type: "retry_scheduled", attempt, dueAt: new Date(dueAt).toISOString(), reason },
 		});
 		return { scheduled: true };

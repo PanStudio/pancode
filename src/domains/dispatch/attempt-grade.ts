@@ -12,7 +12,7 @@ import type { ActionClass } from "../safety/action-classifier.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { AttemptSettlementState, FinalizingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
-import { awaitEventDrain } from "./bundle-support.js";
+import { awaitEventDrain, recordFinalRunTimingAndDrops } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { dispatchResultContract } from "./execution-role.js";
 import { importFleetChanges } from "./fleet-change-return.js";
@@ -21,7 +21,6 @@ import { type GradeContract, type GradeFacts, type GradeVerdict, grade } from ".
 import { wallHandbackOutcomeDetail } from "./handback.js";
 import { resolveObligation } from "./obligation.js";
 import { type RunTerminationEvidence, resolveRunOutcome, resultContractWasDue } from "./outcome.js";
-import { recordRunTimingBestEffort } from "./phase-timing.js";
 import { assessDispatchFinishContract } from "./run-finish.js";
 import {
 	hasDurableFinalOutput,
@@ -120,18 +119,7 @@ export async function gradeAttemptResult(
 		rt.grants.grantBroker.revokeRun(envelope.id, "the worker exited", { final: true });
 		rt.grants.grantRunFallbacks.delete(envelope.id);
 	}
-	if (eventPump.droppedEvents() > 0) {
-		reportDispatchDiagnostic(
-			`run ${envelope.id}`,
-			new Error(`${eventPump.droppedEvents()} event(s) dropped from the bounded consumer tee`),
-		);
-	}
-	const endedAt = new Date().toISOString();
-	timing.endedAt = endedAt;
-	recordRunTimingBestEffort(
-		() => runRegistryRef.update(envelope.id, { timing: { ...timing } }),
-		(error) => reportDispatchDiagnostic(`record final timing for run ${envelope.id}`, error),
-	);
+	const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
 	const evidence: RunTerminationEvidence = {
 		exitCode: result.exitCode ?? null,
 		abortedByOperator: activeRun.aborted,
