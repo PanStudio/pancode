@@ -40,6 +40,35 @@ export function mergeWorktreeBranch(
 			};
 		}
 		mergeAttempted = true;
+		const tipSubject = git(root, ["log", "-1", "--format=%s", targetCommit]);
+		if (/^partial:\s*/iu.test(tipSubject)) {
+			const cleaned = tipSubject.replace(/^partial:\s*/iu, "").trim();
+			const baseSquash = message ?? (cleaned.length > 0 ? cleaned : `Land work from ${branch}`);
+			const squashMessage =
+				authorship === null
+					? baseSquash
+					: attributeCommitMessage(baseSquash, {}, true, { pancodeAuthorFor: authorship.human });
+			try {
+				git(root, ["-c", "merge.autoStash=false", "merge", "--squash", "--no-verify", branch], { env: mergeEnv });
+				git(root, [...hostCommitIdentity(root, identity), "commit", "--no-verify", "-m", squashMessage], {
+					env: mergeEnv,
+				});
+				return { ok: true };
+			} catch (squashError) {
+				const squashStatus =
+					squashError !== null && typeof squashError === "object" && "status" in squashError
+						? squashError.status
+						: undefined;
+				if (squashStatus === 1) {
+					try {
+						git(root, ["reset", "--merge"], { env: mergeEnv });
+					} catch {
+						// Best-effort cleanup; outer catch reports conflict.
+					}
+				}
+				throw squashError;
+			}
+		}
 		git(
 			root,
 			[

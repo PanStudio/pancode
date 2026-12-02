@@ -62,7 +62,7 @@ export function withoutLandCardClause(detail: string): string {
 
 /** The failure detail suffix naming where a preserved partial result is and how to land it. */
 export function partialResultDetail(branch: string): string {
-	return `its partial work is committed, unmerged on ${branch}; review or continue it there, \`pancode fleet land ${branch}\` previews the merge and \`pancode fleet land ${branch} --yes\` lands it; ${landCardClause(branch)}`;
+	return `its partial work is committed, unmerged on ${branch}; review or continue it there, \`pancode fleet land ${branch}\` previews the squash-merge and \`pancode fleet land ${branch} --yes\` lands it (use \`dispatch land="${branch}"\` rather than \`git merge\` so the partial commit is squashed cleanly); ${landCardClause(branch)}`;
 }
 
 const DECLARED_CHECK_DETAIL_MAX_CHARS = 120;
