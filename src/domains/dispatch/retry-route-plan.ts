@@ -14,7 +14,6 @@ import type { ConnectionBreaker } from "./connection-breaker.js";
 import {
 	capabilityInfoForModel,
 	connectionUsabilityProblem,
-	readWorkerConnections,
 	requiredCapabilityFailureDetail,
 	resolveDispatchConnection,
 } from "./connection-resolution.js";
@@ -50,16 +49,7 @@ function resolveConnectionIdentity(
 ): { connectionId: string; runtimeId: string; wireModelId: string } {
 	const recipe = agents.get(req.agentId);
 	if (!recipe) throw new Error(`dispatch: unknown agent recipe: ${req.agentId}`);
-	const connections = readWorkerConnections(settings);
-	const connection = resolveDispatchConnection(
-		req,
-		recipe,
-		connections.workerDefault,
-		connections.workerProfiles,
-		connections.agentBindings,
-		connections.connectionOrder,
-		providers,
-	);
+	const connection = resolveDispatchConnection(req, recipe, settings, providers);
 	return {
 		connectionId: connection.connection.id,
 		runtimeId: connection.runtime.id,

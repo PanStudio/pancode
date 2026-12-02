@@ -830,7 +830,7 @@ export interface Choice {
 }
 
 /** A choice's key and verb, `[Enter] allow`, in its tone, or quiet while it is dimmed. */
-export function choiceLead(theme: PancodeTheme, choice: Choice): { cap: string; verb: string } {
+function choiceLead(theme: PancodeTheme, choice: Choice): { cap: string; verb: string } {
 	if (choice.dimmed === true) {
 		return { cap: keyCap(theme, choice.key, "annotation"), verb: theme.fg("annotation", choice.verb) };
 	}
@@ -841,7 +841,7 @@ export function choiceLead(theme: PancodeTheme, choice: Choice): { cap: string; 
 }
 
 /** A choice's consequence text in its role, quiet while the choice is dimmed. */
-export function choiceConsequence(theme: PancodeTheme, choice: Choice, text: string = choice.consequence): string {
+function choiceConsequence(theme: PancodeTheme, choice: Choice, text: string = choice.consequence): string {
 	return theme.fg(choice.dimmed === true ? "annotation" : "decisionConsequence", text);
 }
 

@@ -14,35 +14,19 @@ import {
 	reportCommitAttributionDiagnostic,
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
-import { applyWin32PythonUtf8, combineSafeOutput, SAFE_EXEC_PIPE_DRAIN_BOUND_MS } from "./safe-exec.js";
-import { bridgeEgress, type EgressReport, egressStdio } from "./sandbox/egress/bridge.js";
+import {
+	applyWin32PythonUtf8,
+	combineSafeOutput,
+	planContainedLaunch,
+	SAFE_EXEC_PIPE_DRAIN_BOUND_MS,
+} from "./safe-exec.js";
+import type { EgressReport } from "./sandbox/egress/bridge.js";
 import { holdsNamedCredential, knownSecretValues, scrubSandboxEnv } from "./sandbox/env-scrub.js";
-import {
-	launchFacts,
-	type SandboxLaunchLabel,
-	type SandboxLaunchRecord,
-	type SandboxLaunchSettlement,
-	sandboxLaunch,
-	writeDeniedHint,
-} from "./sandbox/launch-record.js";
-import { type MainSandboxPolicy, planMainSandboxSpawn, sandboxWriteRefused } from "./sandbox/main-session.js";
-import {
-	forgetResourceScope,
-	invalidateResourceCapabilityCache,
-	killLiveResourceScopes,
-	launchResourceLimits,
-	launchResourceRefusal,
-	planResourceScope,
-	type ResourceScopeSettlement,
-	resourceLimitNote,
-	scopeLaunchFailure,
-	scopeLaunchFailureMessage,
-	settleResourceScope,
-	watchResourceScopeLeader,
-} from "./sandbox/resource-limits.js";
+import type { SandboxLaunchLabel, SandboxLaunchRecord } from "./sandbox/launch-record.js";
+import type { MainSandboxPolicy } from "./sandbox/main-session.js";
+import { killLiveResourceScopes } from "./sandbox/resource-limits.js";
 import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
-import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
 import { signalWin32ProcessTree } from "./win32-taskkill.js";
@@ -769,92 +753,38 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 	// Preserve an upstream failure through output filters such as tail, so
 	// verification receipts cannot report success merely because the filter
 	// succeeded. A caller can explicitly opt out with `set +o pipefail`.
-	const shellArgv = [shell, "-o", "pipefail", plan.mode, command];
-	// A set resource ceiling this host cannot enforce refuses before the sandbox is planned (D13).
-	const resourceLaunch = launchResourceLimits(options.resourceLimits);
-	const resourceRefusal = launchResourceRefusal(resourceLaunch);
-	if (resourceRefusal !== null) return notSpawnedResult(resourceRefusal);
-	// Inside a dispatched worker the command runs under the worker's OS
-	// sandbox (decision Q8), and a contained main-session call runs under the
-	// main-session sandbox; everywhere else the plan is a
-	// direct spawn.
-	const containedPlan =
-		options.shellSandbox !== undefined
-			? planMainSandboxSpawn(options.shellSandbox, { argv: shellArgv }, options.cwd ?? process.cwd(), undefined, {
-					bridge: true,
-				})
-			: undefined;
-	const sandbox =
-		containedPlan ?? planSandboxedSpawn({ argv: shellArgv }, options.cwd ?? process.cwd(), [], { bridge: true });
-	const facts = sandbox.launch === undefined ? undefined : launchFacts(sandbox.launch, "shell", options.launchLabel);
-	const launch = sandboxLaunch(facts);
-	const refused = (message: string): BashCommandResult => {
-		const record = launch.settle({ outcome: "refused" });
-		return { ...notSpawnedResult(message), ...(record !== undefined ? { sandbox: record } : {}) };
-	};
-	if (sandbox.kind === "refused") return refused(sandbox.message);
-	const egressPlan = sandbox.kind === "sandboxed" ? sandbox.egress : undefined;
-	// A sandboxed command reaches the network without a judgment, so its
-	// environment loses every credential variable before the sandbox starts;
-	// the scrub covers the names the plain filter drops and more.
-	const toolEnv = bashShellEnvironment(
-		shell,
-		sandbox.kind === "sandboxed" ? scrubSandboxEnv(plan.source, sandbox.env, plan.source).env : plan.env,
-	);
-	const attribution = withManagedGitCommitAttributionEnvironment(toolEnv, {
+	const shellArgv: [string, ...string[]] = [shell, "-o", "pipefail", plan.mode, command];
+	const contained = planContainedLaunch({
+		argv: shellArgv,
 		cwd: options.cwd ?? process.cwd(),
-		enabled: gitCommitAttributionEnabled(process.env),
-	});
-	reportCommitAttributionDiagnostic(attribution.diagnostic);
-	const plannedFile = sandbox.kind === "sandboxed" ? sandbox.file : shell;
-	const plannedArgs = sandbox.kind === "sandboxed" ? sandbox.args : shellArgv.slice(1);
-	// A limited command starts in its own systemd scope, which execs the planned launch in place.
-	const resources = planResourceScope(resourceLaunch, { file: plannedFile, args: plannedArgs, env: attribution.env });
-	if (resources.kind === "refused") {
-		if (sandbox.kind === "sandboxed") sandbox.afterExit();
-		return refused(resources.message);
-	}
-	const scope = resources.kind === "scoped" ? resources.scope : null;
-	const spawnFile = scope?.file ?? plannedFile;
-	const spawnArgs = scope?.args ?? plannedArgs;
-	return new Promise<BashCommandResult>((deliver) => {
-		// The scope is settled once the leader exits, which also ends what the command left running; the result
-		// waits for it and carries what a ceiling did.
-		let settling: Promise<ResourceScopeSettlement> | null = null;
-		const settleScope = (): Promise<ResourceScopeSettlement> | null => {
-			if (scope === null) return null;
-			settling ??= settleResourceScope(scope);
-			return settling;
-		};
-		// The record settles where the result is delivered, after a resource scope has said whether the launch happened.
-		let settledLaunch: SandboxLaunchSettlement | null = null;
-		const withRecord = (result: BashCommandResult, settled: SandboxLaunchSettlement | null): BashCommandResult => {
-			const record = settled === null ? undefined : launch.settle(settled);
-			return record === undefined ? result : { ...result, sandbox: record };
-		};
-		const resolve = (result: BashCommandResult): void => {
-			const pending = settleScope();
-			if (pending === null || scope === null) {
-				deliver(withRecord(result, settledLaunch));
-				return;
-			}
-			void pending.then((settlement) => {
-				const failure = settlement.launchUnconfirmed
-					? scopeLaunchFailure({
-							exitCode: result.exitCode,
-							stdoutBytes: Buffer.byteLength(result.stdout, "utf8"),
-							stderr: result.stderr,
-						})
-					: null;
-				if (failure !== null) {
-					invalidateResourceCapabilityCache();
-					deliver(withRecord(notSpawnedResult(scopeLaunchFailureMessage(scope, failure)), { outcome: "launch-failed" }));
-					return;
-				}
-				const note = resourceLimitNote(scope, settlement);
-				deliver(withRecord(note === null ? result : { ...result, resourceNote: note }, settledLaunch));
+		defaultLabel: "shell",
+		...(options.launchLabel !== undefined ? { launchLabel: options.launchLabel } : {}),
+		...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
+		typedGitWritablePaths: [],
+		...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
+		resolveEnv: (sandboxEnv) => {
+			// A sandboxed command reaches the network without a judgment, so its
+			// environment loses every credential variable before the sandbox starts;
+			// the scrub covers the names the plain filter drops and more.
+			const toolEnv = bashShellEnvironment(
+				shell,
+				sandboxEnv !== undefined ? scrubSandboxEnv(plan.source, sandboxEnv, plan.source).env : plan.env,
+			);
+			const attribution = withManagedGitCommitAttributionEnvironment(toolEnv, {
+				cwd: options.cwd ?? process.cwd(),
+				enabled: gitCommitAttributionEnabled(process.env),
 			});
+			reportCommitAttributionDiagnostic(attribution.diagnostic);
+			return attribution.env;
+		},
+	});
+	if (contained.kind === "refused") {
+		return {
+			...notSpawnedResult(contained.message),
+			...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
 		};
+	}
+	return new Promise<BashCommandResult>((deliver) => {
 		const timeout = clampTimerDelayMs(options.timeoutMs ?? 300_000);
 		let aborted = false;
 		let timedOut = false;
@@ -868,35 +798,17 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		let pendingClose: (() => void) | null = null;
 		// Checked immediately before spawn: a run deadline spent by preparation starts no command (XR-12).
 		if (armedTimeoutLimit(timeout, options.deadlineAt)?.ms === 0) {
-			if (scope !== null) forgetResourceScope(scope);
-			if (sandbox.kind === "sandboxed") sandbox.afterExit();
-			deliver(withRecord(deadlinePassedResult(), { outcome: "refused" }));
+			deliver(contained.cancelBeforeSpawn(deadlinePassedResult()));
 			return;
 		}
 		const output = createBashOutputProgressController(options.onUpdate, undefined, options.onOutput);
 
-		const child = spawn(spawnFile, spawnArgs, {
+		const child = spawn(contained.spawnFile, contained.spawnArgs, {
 			...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-			env: scope?.env ?? attribution.env,
+			env: contained.spawnEnv,
 			detached: process.platform !== "win32",
-			stdio: egressPlan === undefined ? ["ignore", "pipe", "pipe"] : egressStdio(["ignore", "pipe", "pipe"]),
+			stdio: contained.stdio(["ignore", "pipe", "pipe"]),
 		});
-		// A proxied command's network is PanCode's proxy, served from here until the command exits.
-		const egress = egressPlan === undefined ? null : bridgeEgress(child, egressPlan);
-		const egressField = (
-			code: number | null,
-			outcome: "ran" | "launch-failed",
-			output: () => string,
-		): { egress?: EgressReport } => {
-			const report = egress === null ? undefined : egress.report(code);
-			settledLaunch = {
-				outcome,
-				exitCode: code,
-				...(report !== undefined ? { egress: report } : {}),
-				hint: outcome === "ran" ? writeDeniedHint(facts, code, output, sandboxWriteRefused) : null,
-			};
-			return report !== undefined ? { egress: report } : {};
-		};
 		if (child.pid !== undefined) options.onSpawn?.(child.pid);
 		const groupId = process.platform !== "win32" ? child.pid : undefined;
 		if (groupId !== undefined) liveCommandGroups.add(groupId);
@@ -938,15 +850,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				detachedPipeTimer.unref?.();
 			}
 		});
+		contained.attach(child);
 		let exitedBeforeTimeout: { exitCode: number | null; signal: NodeJS.Signals | null; afterMs: number } | undefined;
-
-		// The sandbox removes git config and commondir files its command planted, and the mount points of absent
-		// startup paths, once the sandbox is gone, before the result resolves (#419).
-		if (sandbox.kind === "sandboxed") child.once("exit", sandbox.afterExit);
-		if (scope !== null) {
-			watchResourceScopeLeader(scope, child.pid);
-			child.once("exit", () => void settleScope());
-		}
 
 		output.start();
 
@@ -977,7 +882,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
 				// handler runs and the launcher exits after it; KILL reaches both.
-				const payloadSignalled = sandbox.kind === "sandboxed" && signalSandboxPayload(pid, signalName);
+				const payloadSignalled = contained.sandboxed && signalSandboxPayload(pid, signalName);
 				if (payloadSignalled && signalName !== "SIGKILL") return;
 				let groupSignalled = false;
 				try {
@@ -1023,23 +928,24 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			return child.exitCode === null && child.signalCode === null;
 		};
 
-		const resolveAfterCancellation = (result: BashCommandResult): void => {
+		const resolveAfterCancellation = (result: BashCommandResult, outcome: "ran" | "launch-failed"): void => {
 			// A TERM handler can exit while a same-group child ignores TERM and
 			// holds no pipes. Keep the original result, but do not let close discard
 			// the escalation that still owns that child's cancellation.
+			const finish = () => contained.settleAndDeliver(result, { outcome }, notSpawnedResult, deliver);
 			if (killGraceTimer !== null && hasOwnedProcesses()) {
-				pendingClose = () => resolve(result);
+				pendingClose = finish;
 				return;
 			}
 			clearKillGraceTimer();
-			resolve(result);
+			finish();
 		};
 
 		const killChild = (): void => {
 			if (killSent) return;
 			killSent = true;
 			// A server the command started dies with it; note it while it still listens.
-			egress?.sampleListeners();
+			contained.sampleEgressListeners();
 			sendSignal("SIGTERM");
 			killGraceTimer = setTimeout(() => {
 				killGraceTimer = null;
@@ -1131,29 +1037,27 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			clearIdleTimer();
 			clearDetachedPipeTimer();
 			if (drainTimer) clearTimeout(drainTimer);
-			egress?.close();
+			contained.closeEgress();
 			const finalOutput = output.settle();
 			options.signal?.removeEventListener("abort", onAbort);
-			if (scope !== null) {
-				forgetResourceScope(scope);
-				invalidateResourceCapabilityCache();
-				if (sandbox.kind === "sandboxed") sandbox.afterExit();
-				deliver(
-					withRecord(notSpawnedResult(scopeLaunchFailureMessage(scope, error.message)), { outcome: "launch-failed" }),
-				);
+			const scopedFailure = contained.scopedSpawnError(error.message, notSpawnedResult);
+			if (scopedFailure !== null) {
+				deliver(scopedFailure);
 				return;
 			}
-			resolveAfterCancellation({
-				error: error as NodeJS.ErrnoException,
-				...finalOutput,
-				...output.byteCounts(),
-				exitCode: null,
-				signal: null,
-				aborted,
-				timedOut,
-				...stopLimitField(),
-				...egressField(null, "launch-failed", () => ""),
-			});
+			resolveAfterCancellation(
+				{
+					error: error as NodeJS.ErrnoException,
+					...finalOutput,
+					...output.byteCounts(),
+					exitCode: null,
+					signal: null,
+					aborted,
+					timedOut,
+					...stopLimitField(),
+				},
+				"launch-failed",
+			);
 		});
 		const settleExit = (code: number | null, signalName: NodeJS.Signals | null): void => {
 			forgetGroup();
@@ -1174,7 +1078,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 							code: code ?? undefined,
 							signal: signalName ?? undefined,
 						} as NodeJS.ErrnoException);
-			egress?.close();
+			contained.closeEgress();
 			const shellExitedBeforeTimeout =
 				timedOut && exitedBeforeTimeout !== undefined
 					? {
@@ -1184,18 +1088,20 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 							afterMs: exitedBeforeTimeout.afterMs,
 						}
 					: undefined;
-			resolveAfterCancellation({
-				error,
-				...finalOutput,
-				...output.byteCounts(),
-				exitCode: code,
-				signal: signalName,
-				aborted,
-				timedOut,
-				...stopLimitField(),
-				...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
-				...egressField(code, "ran", () => `${finalOutput.stderr}\n${finalOutput.stdout}`),
-			});
+			resolveAfterCancellation(
+				{
+					error,
+					...finalOutput,
+					...output.byteCounts(),
+					exitCode: code,
+					signal: signalName,
+					aborted,
+					timedOut,
+					...stopLimitField(),
+					...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
+				},
+				"ran",
+			);
 		};
 		child.on("close", (code, signalName) => settleExit(code, signalName));
 	});

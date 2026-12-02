@@ -228,26 +228,26 @@ export function explicitToolCapability(
 	return typeof fromKnowledgeBase === "boolean" ? fromKnowledgeBase : null;
 }
 
-export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
-	const workerDefault = settings?.fleet?.default
-		? {
-				connection: settings.fleet.default.connection ?? null,
-				model: settings.fleet.default.model ?? null,
-				thinkingLevel: (settings.fleet.default.thinkingLevel ?? "off") as ThinkingLevel,
-				// `off` is the built-in default merged into effective settings and new profiles;
-				// treat it as implicit unless the dispatch request itself passes thinkingLevel.
-				thinkingLevelExplicit:
-					settings.fleet.default.thinkingLevel !== undefined && settings.fleet.default.thinkingLevel !== "off",
-			}
-		: null;
+function readWorkerConnectionConfig(entry: {
+	connection?: string | null;
+	model?: string | null;
+	thinkingLevel?: string;
+}): WorkerConnectionConfig {
+	return {
+		connection: entry.connection ?? null,
+		model: entry.model ?? null,
+		thinkingLevel: (entry.thinkingLevel ?? "off") as ThinkingLevel,
+		// `off` is the built-in default merged into effective settings and new profiles;
+		// treat it as implicit unless the dispatch request itself passes thinkingLevel.
+		thinkingLevelExplicit: entry.thinkingLevel !== undefined && entry.thinkingLevel !== "off",
+	};
+}
+
+function readWorkerConnections(settings: ReturnType<ConfigContract["get"]> | undefined): WorkerConnections {
+	const workerDefault = settings?.fleet?.default ? readWorkerConnectionConfig(settings.fleet.default) : null;
 	const workerProfiles: WorkerProfileMap = {};
 	for (const [name, profile] of Object.entries(settings?.fleet?.profiles ?? {})) {
-		workerProfiles[name] = {
-			connection: profile.connection ?? null,
-			model: profile.model ?? null,
-			thinkingLevel: (profile.thinkingLevel ?? "off") as ThinkingLevel,
-			thinkingLevelExplicit: profile.thinkingLevel !== undefined && profile.thinkingLevel !== "off",
-		};
+		workerProfiles[name] = readWorkerConnectionConfig(profile);
 	}
 	const agentBindings: WorkerAgentBindingMap = {};
 	for (const [agentId, profileName] of Object.entries(settings?.fleet?.agentProfiles ?? {})) {
@@ -500,12 +500,10 @@ function profileRouteSelection(agentId: string, profileName: string, workerProfi
 export function resolveDispatchConnection(
 	req: DispatchRequest,
 	recipe: AgentRecipe,
-	workerDefault: WorkerConnectionConfig | null,
-	workerProfiles: WorkerProfileMap,
-	agentBindings: WorkerAgentBindingMap,
-	connectionOrder: ReadonlyArray<string>,
+	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
 ): ResolvedConnection {
+	const { workerDefault, workerProfiles, agentBindings, connectionOrder } = readWorkerConnections(settings);
 	const explicitConnection = req.connection ?? null;
 	if (explicitConnection) {
 		// A call naming the route of the profile it would use anyway (an active route decision previews each candidate by

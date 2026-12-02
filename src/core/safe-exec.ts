@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, type StdioOptions, spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { AI_AGENT_NAME } from "./agent-environment.js";
@@ -10,7 +10,7 @@ import {
 	withManagedGitCommitAttributionEnvironment,
 } from "./git-commit-attribution.js";
 import { relativePathEscapes } from "./path-containment.js";
-import { bridgeEgress, type EgressReport, egressStdio } from "./sandbox/egress/bridge.js";
+import { bridgeEgress, type EgressReport, type EgressSession, egressStdio } from "./sandbox/egress/bridge.js";
 import {
 	launchFacts,
 	type SandboxLaunchLabel,
@@ -34,7 +34,7 @@ import {
 	watchResourceScopeLeader,
 } from "./sandbox/resource-limits.js";
 import { signalSandboxPayload } from "./sandbox/signal.js";
-import type { ResourceLimits } from "./sandbox/types.js";
+import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
@@ -545,6 +545,153 @@ export function resolveSafeCwd(cwd: string | undefined, workspaceRoot: string = 
 	throw new Error(`cwd escapes workspace root: ${resolved}`);
 }
 
+interface ContainedLaunchInput {
+	argv: readonly [string, ...string[]];
+	cwd: string;
+	defaultLabel: "shell" | "command";
+	launchLabel?: SandboxLaunchLabel;
+	shellSandbox?: MainSandboxPolicy;
+	typedGitWritablePaths?: ReadonlyArray<string>;
+	resourceLimits?: ResourceLimits;
+	resolveEnv: (sandboxEnv: SandboxEnvPolicy | undefined) => NodeJS.ProcessEnv;
+}
+
+interface ContainedLaunchResultFields {
+	exitCode: number | null;
+	stdout: string;
+	stderr: string;
+	stdoutBytes?: number;
+	egress?: EgressReport;
+	resourceNote?: string;
+	sandbox?: SandboxLaunchRecord;
+}
+
+/**
+ * Plan and manage the OS sandbox, egress bridge, resource scope, and launch-record
+ * lifecycle shared by `runCommandVector` and `runBashCommand`.
+ */
+export function planContainedLaunch(input: ContainedLaunchInput) {
+	// A set resource ceiling this host cannot enforce refuses before the sandbox is planned (D13).
+	const resourceLaunch = launchResourceLimits(input.resourceLimits);
+	const resourceRefusal = launchResourceRefusal(resourceLaunch);
+	if (resourceRefusal !== null) return { kind: "refused" as const, message: resourceRefusal };
+	// Inside a dispatched worker the command runs under the worker's OS sandbox (decision Q8), and a contained
+	// main-session call runs under the main-session sandbox; everywhere else the plan is a direct spawn.
+	const sandbox =
+		(input.shellSandbox !== undefined
+			? planMainSandboxSpawn(input.shellSandbox, { argv: input.argv }, input.cwd, undefined, { bridge: true })
+			: undefined) ?? planSandboxedSpawn({ argv: input.argv }, input.cwd, input.typedGitWritablePaths, { bridge: true });
+	const facts =
+		sandbox.launch === undefined ? undefined : launchFacts(sandbox.launch, input.defaultLabel, input.launchLabel);
+	const launch = sandboxLaunch(facts);
+	const withRecord = <R extends { sandbox?: SandboxLaunchRecord }>(result: R, settled: SandboxLaunchSettlement): R => {
+		const record = launch.settle(settled);
+		return record === undefined ? result : { ...result, sandbox: record };
+	};
+	const refuse = (message: string) => {
+		const record = launch.settle({ outcome: "refused" });
+		return { kind: "refused" as const, message, ...(record !== undefined ? { sandbox: record } : {}) };
+	};
+	if (sandbox.kind === "refused") return refuse(sandbox.message);
+	const env = input.resolveEnv(sandbox.kind === "sandboxed" ? sandbox.env : undefined);
+	const plannedFile = sandbox.kind === "sandboxed" ? sandbox.file : input.argv[0];
+	const plannedArgs = sandbox.kind === "sandboxed" ? sandbox.args : input.argv.slice(1);
+	// A limited command starts in its own systemd scope, which execs the planned launch in place.
+	const resources = planResourceScope(resourceLaunch, { file: plannedFile, args: plannedArgs, env });
+	if (resources.kind === "refused") {
+		if (sandbox.kind === "sandboxed") sandbox.afterExit();
+		return refuse(resources.message);
+	}
+	const scope = resources.kind === "scoped" ? resources.scope : null;
+	const egressPlan = sandbox.kind === "sandboxed" ? sandbox.egress : undefined;
+	let egress: EgressSession | null = null;
+	// The scope is settled once the leader exits, which also ends what the command left running; the result
+	// waits for it and carries what a ceiling did.
+	let settling: Promise<ResourceScopeSettlement> | null = null;
+	const settleScope = (): Promise<ResourceScopeSettlement> | null => {
+		if (scope === null) return null;
+		settling ??= settleResourceScope(scope);
+		return settling;
+	};
+	return {
+		kind: "ready" as const,
+		sandboxed: sandbox.kind === "sandboxed",
+		spawnFile: scope?.file ?? plannedFile,
+		spawnArgs: scope?.args ?? plannedArgs,
+		spawnEnv: scope?.env ?? env,
+		stdio: (base: readonly ("inherit" | "ignore" | "pipe")[]): StdioOptions =>
+			egressPlan === undefined ? [...base] : egressStdio(base),
+		attach: (child: ChildProcess): void => {
+			// A proxied command's network is PanCode's proxy, served from here until the command exits.
+			egress = egressPlan === undefined ? null : bridgeEgress(child, egressPlan);
+			// The sandbox removes git config and commondir files its command planted, and the mount points of absent
+			// startup paths, once the sandbox is gone, before the result resolves (#419).
+			if (sandbox.kind === "sandboxed") child.once("exit", sandbox.afterExit);
+			if (scope !== null) {
+				watchResourceScopeLeader(scope, child.pid);
+				child.once("exit", () => void settleScope());
+			}
+		},
+		sampleEgressListeners: () => egress?.sampleListeners(),
+		closeEgress: () => egress?.close(),
+		cancelBeforeSpawn: <R extends { sandbox?: SandboxLaunchRecord }>(result: R): R => {
+			if (scope !== null) forgetResourceScope(scope);
+			if (sandbox.kind === "sandboxed") sandbox.afterExit();
+			return withRecord(result, { outcome: "refused" });
+		},
+		scopedSpawnError: <R extends { sandbox?: SandboxLaunchRecord }>(
+			errorMessage: string,
+			onFailure: (message: string) => R,
+		): R | null => {
+			if (scope === null) return null;
+			forgetResourceScope(scope);
+			invalidateResourceCapabilityCache();
+			if (sandbox.kind === "sandboxed") sandbox.afterExit();
+			return withRecord(onFailure(scopeLaunchFailureMessage(scope, errorMessage)), { outcome: "launch-failed" });
+		},
+		settleAndDeliver: <R extends ContainedLaunchResultFields>(
+			result: R,
+			launchOutcome: { outcome: "ran" | "launch-failed"; exitCode?: number | null },
+			onScopeLaunchFailure: (message: string) => R,
+			deliver: (final: R) => void,
+		): void => {
+			const rawExitCode = launchOutcome.exitCode !== undefined ? launchOutcome.exitCode : result.exitCode;
+			const report = egress === null ? undefined : egress.report(rawExitCode);
+			const withEgress: R = report === undefined ? result : { ...result, egress: report };
+			const settledLaunch: SandboxLaunchSettlement = {
+				outcome: launchOutcome.outcome,
+				exitCode: rawExitCode,
+				...(report !== undefined ? { egress: report } : {}),
+				hint:
+					launchOutcome.outcome === "ran"
+						? writeDeniedHint(facts, rawExitCode, () => `${result.stderr}\n${result.stdout}`, sandboxWriteRefused)
+						: null,
+			};
+			const pending = settleScope();
+			if (pending === null || scope === null) {
+				deliver(withRecord(withEgress, settledLaunch));
+				return;
+			}
+			void pending.then((settlement) => {
+				const failure = settlement.launchUnconfirmed
+					? scopeLaunchFailure({
+							exitCode: withEgress.exitCode,
+							stdoutBytes: withEgress.stdoutBytes ?? Buffer.byteLength(withEgress.stdout, "utf8"),
+							stderr: withEgress.stderr,
+						})
+					: null;
+				if (failure !== null) {
+					invalidateResourceCapabilityCache();
+					deliver(withRecord(onScopeLaunchFailure(scopeLaunchFailureMessage(scope, failure)), { outcome: "launch-failed" }));
+					return;
+				}
+				const note = resourceLimitNote(scope, settlement);
+				deliver(withRecord(note === null ? withEgress : { ...withEgress, resourceNote: note }, settledLaunch));
+			});
+		},
+	};
+}
+
 export function runCommandVector(
 	file: string,
 	args: ReadonlyArray<string>,
@@ -571,11 +718,33 @@ export function runCommandVector(
 			launched: false,
 			failure: message,
 		});
-		// A set resource ceiling this host cannot enforce refuses before the sandbox is planned (D13).
-		const resourceLaunch = launchResourceLimits(options.resourceLimits);
-		const resourceRefusal = launchResourceRefusal(resourceLaunch);
-		if (resourceRefusal !== null) {
-			deliver(notLaunched(resourceRefusal));
+		const inherit = options.stdio === "inherit";
+		const contained = planContainedLaunch({
+			argv: [file, ...args],
+			cwd,
+			defaultLabel: "command",
+			...(options.launchLabel !== undefined ? { launchLabel: options.launchLabel } : {}),
+			...(options.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
+			...(options.typedGitWritablePaths !== undefined ? { typedGitWritablePaths: options.typedGitWritablePaths } : {}),
+			...(options.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
+			resolveEnv: () => {
+				let env = buildSafeToolEnv(options.env, process.env, options.baseEnv);
+				if (!inherit) {
+					const attribution = withManagedGitCommitAttributionEnvironment(env, {
+						cwd,
+						enabled: gitCommitAttributionEnabled(process.env),
+					});
+					env = attribution.env;
+					reportCommitAttributionDiagnostic(attribution.diagnostic);
+				}
+				return env;
+			},
+		});
+		if (contained.kind === "refused") {
+			deliver({
+				...notLaunched(contained.message),
+				...(contained.sandbox !== undefined ? { sandbox: contained.sandbox } : {}),
+			});
 			return;
 		}
 		const timeoutMs = clampTimerDelayMs(options.timeoutMs ?? SAFE_EXEC_DEFAULT_TIMEOUT_MS);
@@ -599,16 +768,6 @@ export function runCommandVector(
 		let stdoutBytes = 0;
 		let stderrBytes = 0;
 		let sinkError: string | null = null;
-		const inherit = options.stdio === "inherit";
-		let env = buildSafeToolEnv(options.env, process.env, options.baseEnv);
-		if (!inherit) {
-			const attribution = withManagedGitCommitAttributionEnvironment(env, {
-				cwd,
-				enabled: gitCommitAttributionEnabled(process.env),
-			});
-			env = attribution.env;
-			reportCommitAttributionDiagnostic(attribution.diagnostic);
-		}
 		let aborted = false;
 		let timedOut = false;
 		let outputCapped = false;
@@ -649,101 +808,18 @@ export function runCommandVector(
 		let pipeDrainIncomplete = false;
 		let drainTimer: ReturnType<typeof setTimeout> | null = null;
 
-		// Inside a dispatched worker the vector runs under the worker's OS
-		// sandbox (decision Q8). The result keeps the requested file and argv so
-		// receipts and verification evidence describe the command, not bwrap.
-		const containedPlan =
-			options.shellSandbox !== undefined
-				? planMainSandboxSpawn(options.shellSandbox, { argv: [file, ...args] }, cwd, undefined, { bridge: true })
-				: undefined;
-		const sandbox =
-			containedPlan ?? planSandboxedSpawn({ argv: [file, ...args] }, cwd, options.typedGitWritablePaths, { bridge: true });
-		const facts = sandbox.launch === undefined ? undefined : launchFacts(sandbox.launch, "command", options.launchLabel);
-		const launch = sandboxLaunch(facts);
-		// The record settles where the result is delivered, after a resource scope has said whether the launch happened.
-		const withRecord = (result: SafeCommandResult, settled: SandboxLaunchSettlement): SafeCommandResult => {
-			const record = launch.settle(settled);
-			return record === undefined ? result : { ...result, sandbox: record };
-		};
-		if (sandbox.kind === "refused") {
-			settled = true;
-			deliver(withRecord(notLaunched(sandbox.message), { outcome: "refused" }));
-			return;
-		}
-		// A limited command starts in its own systemd scope, which execs the planned launch in place.
-		const resources = planResourceScope(resourceLaunch, {
-			file: sandbox.kind === "sandboxed" ? sandbox.file : file,
-			args: sandbox.kind === "sandboxed" ? sandbox.args : args,
-			env,
-		});
-		if (resources.kind === "refused") {
-			settled = true;
-			if (sandbox.kind === "sandboxed") sandbox.afterExit();
-			deliver(withRecord(notLaunched(resources.message), { outcome: "refused" }));
-			return;
-		}
-		const scope = resources.kind === "scoped" ? resources.scope : null;
-		// The scope is settled once the leader exits, which also ends what the command left running; the result
-		// waits for it and carries what a ceiling did.
-		let settling: Promise<ResourceScopeSettlement> | null = null;
-		const settleScope = (): Promise<ResourceScopeSettlement> | null => {
-			if (scope === null) return null;
-			settling ??= settleResourceScope(scope);
-			return settling;
-		};
-		const resolve = (result: SafeCommandResult, settled: SandboxLaunchSettlement): void => {
-			const pending = settleScope();
-			if (pending === null || scope === null) {
-				deliver(withRecord(result, settled));
-				return;
-			}
-			void pending.then((settlement) => {
-				const failure = settlement.launchUnconfirmed
-					? scopeLaunchFailure({
-							exitCode: result.exitCode,
-							stdoutBytes: result.stdoutBytes ?? Buffer.byteLength(result.stdout, "utf8"),
-							stderr: result.stderr,
-						})
-					: null;
-				if (failure !== null) {
-					invalidateResourceCapabilityCache();
-					deliver(
-						withRecord(
-							{ ...notLaunched(scopeLaunchFailureMessage(scope, failure)), durationMs: result.durationMs },
-							{ outcome: "launch-failed" },
-						),
-					);
-					return;
-				}
-				const note = resourceLimitNote(scope, settlement);
-				deliver(withRecord(note === null ? result : { ...result, resourceNote: note }, settled));
-			});
-		};
-		const egressPlan = sandbox.kind === "sandboxed" ? sandbox.egress : undefined;
 		const stdio: Array<"inherit" | "ignore" | "pipe"> = inherit
 			? ["inherit", "inherit", "inherit"]
 			: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"];
-		const child = spawn(
-			scope?.file ?? (sandbox.kind === "sandboxed" ? sandbox.file : file),
-			scope?.args ?? (sandbox.kind === "sandboxed" ? sandbox.args : [...args]),
-			{
-				cwd,
-				env: scope?.env ?? env,
-				detached: process.platform !== "win32",
-				stdio: egressPlan === undefined ? stdio : egressStdio(stdio),
-			},
-		);
-		// A proxied command's network is PanCode's proxy, served from here until the command exits.
-		const egress = egressPlan === undefined ? null : bridgeEgress(child, egressPlan);
+		const child = spawn(contained.spawnFile, contained.spawnArgs, {
+			cwd,
+			env: contained.spawnEnv,
+			detached: process.platform !== "win32",
+			stdio: contained.stdio(stdio),
+		});
+		contained.attach(child);
 		// A spawn that fails (ENOENT, EACCES) leaves no pid and reports through `error` later.
 		const launched = child.pid !== undefined;
-		// The sandbox removes git config and commondir files its command planted, and the mount points of absent
-		// startup paths, once the sandbox is gone, before the result resolves (#419).
-		if (sandbox.kind === "sandboxed") child.once("exit", sandbox.afterExit);
-		if (scope !== null) {
-			watchResourceScopeLeader(scope, child.pid);
-			child.once("exit", () => void settleScope());
-		}
 
 		const onAbort = (): void => {
 			aborted = true;
@@ -774,7 +850,7 @@ export function runCommandVector(
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
 				// handler runs and the launcher exits after it; KILL reaches both.
-				const payloadSignalled = sandbox.kind === "sandboxed" && signalSandboxPayload(pid, signalName);
+				const payloadSignalled = contained.sandboxed && signalSandboxPayload(pid, signalName);
 				if (payloadSignalled && signalName !== "SIGKILL") return true;
 				try {
 					process.kill(-pid, signalName);
@@ -809,7 +885,7 @@ export function runCommandVector(
 
 		const killChild = (): void => {
 			// A server the command started dies with it; note it while it still listens.
-			egress?.sampleListeners();
+			contained.sampleEgressListeners();
 			cleanup.kill();
 		};
 
@@ -828,35 +904,19 @@ export function runCommandVector(
 			child.stdout?.destroy();
 			child.stderr?.destroy();
 			child.unref();
-			egress?.close();
-			if (scope !== null && spawnError !== undefined) {
-				forgetResourceScope(scope);
-				invalidateResourceCapabilityCache();
-				if (sandbox.kind === "sandboxed") sandbox.afterExit();
-				deliver(
-					withRecord(
-						{
-							...notLaunched(scopeLaunchFailureMessage(scope, spawnError.message)),
-							durationMs: Math.round(performance.now() - startedAtClock),
-						},
-						{ outcome: "launch-failed" },
-					),
-				);
+			contained.closeEgress();
+			const durationMs = Math.round(performance.now() - startedAtClock);
+			const scopedFailure =
+				spawnError === undefined
+					? null
+					: contained.scopedSpawnError(spawnError.message, (message) => ({ ...notLaunched(message), durationMs }));
+			if (scopedFailure !== null) {
+				deliver(scopedFailure);
 				return;
 			}
 			const output = captured();
-			const report = egress === null ? undefined : egress.report(exitCode);
 			const outcome = spawnError !== undefined || !launched ? "launch-failed" : "ran";
-			const settledLaunch: SandboxLaunchSettlement = {
-				outcome,
-				exitCode,
-				...(report !== undefined ? { egress: report } : {}),
-				hint:
-					outcome === "ran"
-						? writeDeniedHint(facts, exitCode, () => `${output.stderr}\n${output.stdout}`, sandboxWriteRefused)
-						: null,
-			};
-			resolve(
+			contained.settleAndDeliver(
 				{
 					file,
 					args: [...args],
@@ -870,7 +930,7 @@ export function runCommandVector(
 					aborted,
 					timedOut,
 					outputCapped,
-					durationMs: Math.round(performance.now() - startedAtClock),
+					durationMs,
 					startedAt,
 					launched,
 					descendantsCleaned: cleanup.status?.descendantsCleaned ?? false,
@@ -882,9 +942,10 @@ export function runCommandVector(
 							: pipeDrainIncomplete
 								? "output pipe draining incomplete after leader exit; logs may be incomplete and escaped processes are not contained"
 								: null,
-					...(report !== undefined ? { egress: report } : {}),
 				},
-				settledLaunch,
+				{ outcome, exitCode },
+				(message) => ({ ...notLaunched(message), durationMs }),
+				deliver,
 			);
 		};
 

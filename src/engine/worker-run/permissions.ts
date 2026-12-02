@@ -423,8 +423,8 @@ export function createWorkerPermissions(scope: WorkerRunScope) {
 				// A descriptor too large for the control frame crosses as its digest
 				// alone; the host then refuses a main grant and only the operator decides.
 				let frame = within(baseFrame) ? baseFrame : { ...baseFrame, effect: null };
-				// Full target rides along when it fits without displacing `effect`; if both do not fit,
-				// the host reconstructs the full redacted target from `effect`, or keeps the largest prefix that fits.
+				// Full target rides along when it fits without displacing `effect`; when both do not fit
+				// in the control frame, keep the largest redacted prefix that fits without displacing `effect`.
 				if (target.length > 0) {
 					const withTarget: WorkerGrantRequestFrame = { ...frame, target };
 					if (within(withTarget)) {

@@ -25,13 +25,15 @@ import { getKeybindings, truncateToWidth, visibleWidth } from "../../engine/tui.
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { tokensPerSecondText } from "../../session-control/assistant-generation-timing.js";
+import { ordinal } from "../../session-control/retry-status-text.js";
+import type { RetryOverlay } from "../../session-control/status-types.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES, loopSegment } from "../footer-panel.js";
 import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { routeWeeklyQuota } from "../quota-view.js";
 import type { AgentStatus } from "../status/index.js";
-import { retryCountLabel, spinnerFrame } from "../status/index.js";
+import { spinnerFrame } from "../status/index.js";
 import {
 	brandMark,
 	GLYPH,
@@ -48,7 +50,6 @@ import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine, extensionFactsKey } from "./extension-facts.js";
 import { liveRunCounts } from "./fleet-band.js";
 import { footerKeyHint } from "./key-hints.js";
-import { phaseElapsedMs } from "./live-work.js";
 import { type Notification, notificationGlyph, notificationToken, topNotification } from "./notifications.js";
 
 /** Terminal rows under this are height class H1, reducing every tier to the status bar plus urgent/error alerts. */
@@ -109,6 +110,11 @@ function fitNoticeWords(text: string, width: number): string {
 	return whole === null ? truncateToWidth(text, room, GLYPH.ellipsis, false) : `${whole}${GLYPH.ellipsis}`;
 }
 
+/** Cut a Row 1 phrase to its room, never below one cell. */
+function fitRoom(text: string, room: number): string {
+	return truncateToWidth(text, Math.max(1, room), GLYPH.ellipsis, false);
+}
+
 /** Maximum full path length shown verbatim at >= 112 cols before preferring `~/…/<parent>/<dir>`. */
 const CWD_FULL_MAX_CELLS = 24;
 
@@ -152,12 +158,22 @@ export function elideModelId(id: string, max: number): string {
 	return truncateToWidth(`${head}${GLYPH.ellipsis}${tail}`, room, GLYPH.ellipsis, false);
 }
 
-function workerRowsOf(rows: ReadonlyArray<DispatchBoardRow>): ReadonlyArray<DispatchBoardRow> {
-	return rows.filter((row) => row.plan === undefined);
+/** Live worker runs; a plan's own row is not a worker. */
+function activeWorkerCount(rows: ReadonlyArray<DispatchBoardRow>): number {
+	return rows.filter((row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
 }
 
 export function isMainBusy(status: AgentStatus): boolean {
 	return status.phase !== "idle" && status.phase !== "ended";
+}
+
+/** Provider waits count up separately and do not spend PanCode's retry limit. */
+function retryCountLabel(retry: RetryOverlay | undefined): string | null {
+	if (retry?.onProviderWait === true) {
+		const waits = retry.providerWaits ?? 1;
+		return waits > 1 ? `${ordinal(waits)} wait` : null;
+	}
+	return `${(retry?.attempt ?? 0) - (retry?.providerWaits ?? 0)}/${retry?.maxAttempts ?? 0}`;
 }
 
 /** Concise phase/command phrase for Row 1 (and compact busy Row 1 / Work island). */
@@ -179,36 +195,22 @@ export function renderPhaseSegment(
 			const base = width >= 96 ? "route unavailable" : "unavailable";
 			const label =
 				why.length > 0 && room >= visibleWidth(base) + 4 + Math.min(12, visibleWidth(why)) ? `${base}: ${why}` : base;
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", label)}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", label)}`, room);
 		}
 		if (readiness?.health === "down") {
-			return truncateToWidth(
+			return fitRoom(
 				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", `cannot reach ${clean(readiness.connectionId)}`)}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
+				room,
 			);
 		}
 		if (readiness?.lastStop === "error" || (status.phase === "ended" && status.summary?.stopReason === "error")) {
-			return truncateToWidth(
+			return fitRoom(
 				`${theme.fg("error", GLYPH.error)} ${theme.fg("error", width >= 96 ? "last turn failed" : "failed")}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
+				room,
 			);
 		}
 		if (readiness?.lastStop === "no_answer") {
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", "no answer")}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.warn)} ${theme.fg("warning", "no answer")}`, room);
 		}
 		const bg = state.background?.[0];
 		if (bg !== undefined) {
@@ -216,7 +218,7 @@ export function renderPhaseSegment(
 			const text = elapsed
 				? `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}${sep}${theme.fg("counter", elapsed)}`
 				: `${theme.fg("activity", GLYPH.running)} ${theme.fg("activity", clean(bg.purpose))}`;
-			return truncateToWidth(text, Math.max(1, room), GLYPH.ellipsis, false);
+			return fitRoom(text, room);
 		}
 		// The same live runs the Fleet band counts, a plan as one run, whether or not the band shows: hiding the count
 		// beside a visible band left the footer reading `✓ ready` alone while a plan ran.
@@ -233,14 +235,15 @@ export function renderPhaseSegment(
 			const countText = counts.join(sep);
 			const withReady = `${theme.fg("success", `${GLYPH.ok} ready`)}${sep}${countText}`;
 			if (visibleWidth(withReady) <= room) return withReady;
-			return truncateToWidth(countText, Math.max(1, room), GLYPH.ellipsis, false);
+			return fitRoom(countText, room);
 		}
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
 	const spin = theme.fg("harnessAction", spinnerFrame(state.tick));
-	// Show the live elapsed clock from the first frame (`0s`), never hiding it on phase transitions.
-	const clock = formatWaitClock(phaseElapsedMs(status, now));
+	const start =
+		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
+	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
 	const withClock = (
 		lead: string,
 		subject: string,
@@ -266,12 +269,7 @@ export function renderPhaseSegment(
 			const left = status.retry?.dueAt !== undefined ? formatWaitClock(Math.max(0, status.retry.dueAt - now)) : clock;
 			const label = width < 80 ? (count ? `retry ${count}` : "retry") : count ? `retrying (${count})` : "retrying";
 			const tail = `${sep}${theme.fg("counter", left)}`;
-			return truncateToWidth(
-				`${theme.fg("warning", GLYPH.phaseRetry)} ${theme.fg("warning", label)}${tail}`,
-				Math.max(1, room),
-				GLYPH.ellipsis,
-				false,
-			);
+			return fitRoom(`${theme.fg("warning", GLYPH.phaseRetry)} ${theme.fg("warning", label)}${tail}`, room);
 		}
 		case "stuck":
 			return withClock(theme.fg("warning", GLYPH.warn), width >= 80 ? "no output" : "quiet", {
@@ -297,7 +295,7 @@ export function renderPhaseSegment(
 			return withClock(spin, word, { shortSubject: "compacting" });
 		}
 		case "dispatching": {
-			const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+			const live = activeWorkerCount(state.dispatchRows);
 			const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
 			const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 			return withClock(spin, word, { shortSubject: count });
@@ -315,7 +313,7 @@ export function renderPhaseSegment(
 				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
 			}
 			if (name === ToolNames.Dispatch) {
-				const live = workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+				const live = activeWorkerCount(state.dispatchRows);
 				const count = live > 0 ? `${live} ${live === 1 ? "worker" : "workers"}` : "workers";
 				const word = width >= ROUTE_CONNECTION_MIN_COLS ? `waiting for ${count}` : count;
 				return withClock(spin, word, { shortSubject: count });
@@ -521,10 +519,7 @@ function renderStatusBar(
 		branch: boolean;
 		phaseRoom: number;
 	}): string => {
-		const auto =
-			cfg.autonomy === "none"
-				? renderAutonomySegment(theme, state, width, true)
-				: renderAutonomySegment(theme, state, width, cfg.autonomy === "short");
+		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
@@ -717,13 +712,7 @@ function renderStatusBar(
 	let chosenLeft = "";
 	let chosenRight = "";
 	for (const plan of plans) {
-		const right = buildRight({
-			ctx: plan.ctx,
-			think: plan.think,
-			connection: plan.connection,
-			modelMax: plan.modelMax,
-			...(plan.feedbackMax !== undefined ? { feedbackMax: plan.feedbackMax } : {}),
-		});
+		const right = buildRight(plan);
 		const rightWidth = visibleWidth(right);
 		const leftWithoutPhase = buildLeft({
 			autonomy: plan.autonomy,
@@ -764,6 +753,16 @@ function renderStatusBar(
 	return paintRaisedRow(baseTheme, inner, width);
 }
 
+/** The operator has pressed `?` and run a slash command, so the bars stop teaching those keys. */
+function knowsBasicKeys(learned: HarnessLearnedFacts | undefined): boolean {
+	return (
+		learned?.hydrated === true &&
+		(learned.features["?"]?.count ?? 0) > 0 &&
+		((learned.features["/"]?.count ?? 0) > 0 ||
+			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0))
+	);
+}
+
 /** Slimmed 1-row `raisedSurface` anchor bar when the Alt+U deck drawer is open (no repeated facts). */
 function renderSlimAnchorBar(
 	baseTheme: PancodeTheme,
@@ -784,12 +783,6 @@ function renderSlimAnchorBar(
 
 	const busy = isMainBusy(state.status);
 	const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
-	const learned = state.learned;
-	const seasoned =
-		learned?.hydrated === true &&
-		(learned.features["?"]?.count ?? 0) > 0 &&
-		((learned.features["/"]?.count ?? 0) > 0 ||
-			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0));
 
 	const workspaceSlot = state.workspaceLine?.trim() ? state.workspaceLine : null;
 	const controlParts: string[] = inlineFeedback
@@ -801,7 +794,7 @@ function renderSlimAnchorBar(
 						theme.fg("keyboardHint", "Enter steers"),
 						...(width >= 96 ? [theme.fg("keyboardHint", "/usage"), theme.fg("keyboardHint", "/context")] : []),
 					]
-				: seasoned || policy.provenance
+				: knowsBasicKeys(state.learned) || policy.provenance
 					? width >= 96
 						? ["/usage", "/context", "/fleet"].map((cmd) => theme.fg("keyboardHint", cmd))
 						: width >= 80
@@ -843,10 +836,7 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
-	const workers =
-		state.fleetBoardOpen === true
-			? 0
-			: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+	const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 	const loops: readonly JobRecord[] = state.loops ?? [];
 	const rightParts: string[] = [];
 	if (workers > 0) {
@@ -986,10 +976,7 @@ function renderKeyWhisperRow(
 	if (busy) {
 		const stopping = state.status.phase === "cancelling" || keyContext === "stopping";
 		const queued = state.keyHintFacts?.queued ?? 0;
-		const workers =
-			state.fleetBoardOpen === true
-				? 0
-				: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+		const workers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 		const queueKey = actionKeyLabel("pancode.queue.open");
 		const fleetKey = actionKeyLabel("pancode.dispatchBoard.toggle");
 		const isShell = keyContext === "shell";
@@ -1034,14 +1021,6 @@ function renderKeyWhisperRow(
 	}
 
 	// Idle Row 2
-	const learned: HarnessLearnedFacts | undefined = state.learned;
-	const learnedReady = learned?.hydrated === true;
-	const basicLearned =
-		learnedReady &&
-		(learned.features["?"]?.count ?? 0) > 0 &&
-		((learned.features["/"]?.count ?? 0) > 0 ||
-			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0));
-
 	const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
 	let left = "";
 	if (draftContext) {
@@ -1050,7 +1029,7 @@ function renderKeyWhisperRow(
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
-	} else if (basicLearned || state.demo === false) {
+	} else if (knowsBasicKeys(state.learned) || state.demo === false) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
 		if (last !== null) {
@@ -1069,10 +1048,7 @@ function renderKeyWhisperRow(
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
-	const idleWorkers =
-		state.fleetBoardOpen === true
-			? 0
-			: workerRowsOf(state.dispatchRows).filter((row) => ACTIVE_DISPATCH_STATUSES.has(row.status)).length;
+	const idleWorkers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 	const bandOwnsLoop = state.fleetBandVisible === true && (idleWorkers === 0 || width >= 80);
 	let rightPrefix = "";
 	if (state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
@@ -1139,7 +1115,7 @@ function collectFooterAlerts(
 	state: FooterDashboardRenderState,
 	width: number,
 	policy: TierPolicy,
-	options: { surfaceOwnsKeys: boolean; hintRow: boolean },
+	options: { surfaceOwnsKeys: boolean },
 ): { alerts: FooterAlert[]; feedback: Notification | undefined } {
 	const now = state.now;
 	const narrow = width <= FOOTER_NARROW_CELLS;
@@ -1315,7 +1291,7 @@ export function renderStatusLineParts(
 		alertRows = staticMemo.alertRows;
 		feedback = staticMemo.feedback;
 	} else {
-		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys, hintRow: showRow2 });
+		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys });
 		feedback = collected.feedback;
 		const top = collected.alerts[0];
 		const shownAlert = top === undefined ? null : !reduced || top.kind === "urgent" || top.kind === "error" ? top : null;
@@ -1360,7 +1336,7 @@ export function renderStatusLineParts(
 			!showRow2 && !(!policy.hintRow && !busy && !reduced && alertRows.length === 0) ? feedback : undefined;
 		bodyRows.push(
 			renderStatusBar(theme, state, w, policy, {
-				includePhase: state.approvalDocked !== true,
+				includePhase: state.status.phase !== "tool_blocked" || state.approvalDocked !== true,
 				compactKeysDoor: compactDoor,
 				inlineFeedback,
 			}),

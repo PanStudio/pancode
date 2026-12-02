@@ -56,6 +56,20 @@ export function publishedLineage(lineage: RunLineage, hostRun: DispatchPreparati
 	};
 }
 
+export function finalizingRunEventIdentity(run: FinalizingRun) {
+	return {
+		runId: run.runId,
+		agentId: run.req.agentId,
+		task: run.req.task,
+		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
+		requestOrigin: run.requestOrigin,
+		connectionId: run.connectionId,
+		wireModelId: run.wireModelId,
+		runtimeId: run.runtimeId,
+		runtimeKind: run.runtimeKind,
+	};
+}
+
 /** Publishes a sealed run's terminal event: run.completed on success, run.failed with the outcome otherwise. */
 export function emitTerminalDispatchEvent(
 	{ context }: Pick<RunFinishScope, "context">,
@@ -67,15 +81,7 @@ export function emitTerminalDispatchEvent(
 	const endMs = Date.parse(receipt.endedAt);
 	const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, rawDurationMs(startMs, endMs)) : 0;
 	const payload: DispatchCompletedPayload = {
-		runId: run.runId,
-		agentId: run.req.agentId,
-		task: run.req.task,
-		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-		requestOrigin: run.requestOrigin,
-		connectionId: run.connectionId,
-		wireModelId: run.wireModelId,
-		runtimeId: run.runtimeId,
-		runtimeKind: run.runtimeKind,
+		...finalizingRunEventIdentity(run),
 		outcome,
 		outcomeCode: receipt.outcomeCode ?? null,
 		outcomeDetail: receipt.outcomeDetail ?? null,
@@ -111,15 +117,7 @@ export function emitSettledDispatchEvent(
 	const endMs = Date.parse(settled.endedAt);
 	const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, rawDurationMs(startMs, endMs)) : 0;
 	const payload: DispatchCompletedPayload = {
-		runId: run.runId,
-		agentId: run.req.agentId,
-		task: run.req.task,
-		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-		requestOrigin: run.requestOrigin,
-		connectionId: run.connectionId,
-		wireModelId: run.wireModelId,
-		runtimeId: run.runtimeId,
-		runtimeKind: run.runtimeKind,
+		...finalizingRunEventIdentity(run),
 		outcome: settled.outcome,
 		outcomeCode: settled.outcomeCode,
 		outcomeDetail: settled.outcomeDetail,

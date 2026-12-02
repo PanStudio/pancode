@@ -260,25 +260,36 @@ export function expectBoolean(issues: Issues, path: string, value: unknown): boo
 	return value;
 }
 
+function expectBoundNumber(
+	issues: Issues,
+	path: string,
+	value: unknown,
+	check: (n: number) => boolean,
+	label: string,
+	opts?: { min?: number; max?: number },
+): number | undefined {
+	if (typeof value !== "number" || !check(value)) {
+		issues.add(path, `expected ${label}, got ${describe(value)}`);
+		return undefined;
+	}
+	if (opts?.min !== undefined && value < opts.min) {
+		issues.add(path, `expected ${label} >= ${opts.min}, got ${value}`);
+		return undefined;
+	}
+	if (opts?.max !== undefined && value > opts.max) {
+		issues.add(path, `expected ${label} <= ${opts.max}, got ${value}`);
+		return undefined;
+	}
+	return value;
+}
+
 export function expectNumber(
 	issues: Issues,
 	path: string,
 	value: unknown,
 	opts?: { min?: number; max?: number },
 ): number | undefined {
-	if (typeof value !== "number" || !Number.isFinite(value)) {
-		issues.add(path, `expected a number, got ${describe(value)}`);
-		return undefined;
-	}
-	if (opts?.min !== undefined && value < opts.min) {
-		issues.add(path, `expected a number >= ${opts.min}, got ${value}`);
-		return undefined;
-	}
-	if (opts?.max !== undefined && value > opts.max) {
-		issues.add(path, `expected a number <= ${opts.max}, got ${value}`);
-		return undefined;
-	}
-	return value;
+	return expectBoundNumber(issues, path, value, Number.isFinite, "a number", opts);
 }
 
 export function expectInteger(
@@ -287,19 +298,7 @@ export function expectInteger(
 	value: unknown,
 	opts?: { min?: number; max?: number },
 ): number | undefined {
-	if (typeof value !== "number" || !Number.isInteger(value)) {
-		issues.add(path, `expected an integer, got ${describe(value)}`);
-		return undefined;
-	}
-	if (opts?.min !== undefined && value < opts.min) {
-		issues.add(path, `expected an integer >= ${opts.min}, got ${value}`);
-		return undefined;
-	}
-	if (opts?.max !== undefined && value > opts.max) {
-		issues.add(path, `expected an integer <= ${opts.max}, got ${value}`);
-		return undefined;
-	}
-	return value;
+	return expectBoundNumber(issues, path, value, Number.isInteger, "an integer", opts);
 }
 
 export function expectEnum<T extends string>(
@@ -351,6 +350,69 @@ export function expectStringRecord(issues: Issues, path: string, value: unknown)
 		if (entry !== undefined) out[key] = entry;
 	}
 	return out;
+}
+
+export function expectMap(
+	issues: Issues,
+	path: string,
+	value: unknown,
+	known?: ReadonlyArray<SettingsFieldName>,
+): Record<string, unknown> | undefined {
+	if (!isRecord(value)) {
+		issues.add(path, `expected a map, got ${describe(value)}`);
+		return undefined;
+	}
+	if (known !== undefined) issues.unknownKeys(path, value, known);
+	return value;
+}
+
+type KeysAssignableFrom<T, V> = {
+	[K in keyof T & string]-?: V extends Exclude<T[K], undefined> ? K : never;
+}[keyof T & string];
+
+/** Scoped helper that validates present keys from `raw` and assigns valid values onto `target`. */
+export function fieldReader<T extends object>(issues: Issues, path: string, raw: Record<string, unknown>, target: T) {
+	const fieldPath = (key: string): string => (path ? `${path}.${key}` : key);
+	const assign = <K extends keyof T & string>(key: K, parsed: Exclude<T[K], undefined> | undefined): void => {
+		if (parsed !== undefined) target[key] = parsed;
+	};
+	return {
+		str(...keys: ReadonlyArray<KeysAssignableFrom<T, string>>): void {
+			for (const key of keys)
+				if (key in raw)
+					assign(key, expectString(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+		},
+		bool(...keys: ReadonlyArray<KeysAssignableFrom<T, boolean>>): void {
+			for (const key of keys)
+				if (key in raw)
+					assign(key, expectBoolean(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+		},
+		int(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
+			if (key in raw)
+				assign(key, expectInteger(issues, fieldPath(key), raw[key], opts) as Exclude<T[typeof key], undefined> | undefined);
+		},
+		num(key: KeysAssignableFrom<T, number>, opts?: { min?: number; max?: number }): void {
+			if (key in raw)
+				assign(key, expectNumber(issues, fieldPath(key), raw[key], opts) as Exclude<T[typeof key], undefined> | undefined);
+		},
+		oneOf<K extends keyof T & string, V extends string & Exclude<T[K], undefined>>(
+			key: K,
+			allowed: ReadonlyArray<V>,
+		): void {
+			if (key in raw)
+				assign(key, expectEnum(issues, fieldPath(key), raw[key], allowed) as Exclude<T[K], undefined> | undefined);
+		},
+		strArray(key: KeysAssignableFrom<T, string[]>): void {
+			if (key in raw)
+				assign(key, expectStringArray(issues, fieldPath(key), raw[key]) as Exclude<T[typeof key], undefined> | undefined);
+		},
+		custom<K extends keyof T & string>(
+			key: K,
+			parse: (keyPath: string, value: unknown) => Exclude<T[K], undefined> | undefined,
+		): void {
+			if (key in raw) assign(key, parse(fieldPath(key), raw[key]));
+		},
+	};
 }
 
 export function describe(value: unknown): string {

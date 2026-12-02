@@ -111,14 +111,8 @@ export interface McpCachedEvent {
 	delivery: string[];
 	inputSchema: Record<string, unknown>;
 }
-export interface McpServerCatalog {
+export interface McpServerCatalog extends McpCatalogIdentity {
 	version: typeof MCP_METADATA_CACHE_VERSION;
-	projectRoot: string;
-	scope: McpServerScope;
-	declarationPath: string;
-	serverId: string;
-	digest: string;
-	cwd: string;
 	/**
 	 * The listing that produced this catalog stopped at the client's tool or
 	 * page cap, so the server offers more than is recorded here. Carried so a
@@ -167,9 +161,114 @@ function catalogKey(identity: McpCatalogIdentity): string {
 	return sha256Hex(canonical).slice(0, 32);
 }
 
+export function mcpCatalogFilePath(identity: McpCatalogIdentity, subdirectory: string, cacheDir?: string): string {
+	return path.join(cacheDir ?? pancodeCacheDir(), subdirectory, `${catalogKey(identity)}.json`);
+}
+
 /** One file per declared server, so two sessions refreshing different servers never overwrite each other. */
 export function mcpCatalogPath(identity: McpCatalogIdentity, cacheDir?: string): string {
-	return path.join(cacheDir ?? pancodeCacheDir(), CACHE_SUBDIRECTORY, `${catalogKey(identity)}.json`);
+	return mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, cacheDir);
+}
+
+/** Build the identity, version, truncation, and timestamp envelope shared by MCP server and skill catalogs. */
+export function mcpCatalogEnvelope<V extends number>(
+	identity: McpCatalogIdentity,
+	version: V,
+	truncated: boolean,
+	nowMs?: number,
+): McpCatalogIdentity & { version: V; truncated: boolean; observedAt: string } {
+	return {
+		version,
+		projectRoot: identity.projectRoot,
+		scope: identity.scope,
+		declarationPath: identity.declarationPath,
+		serverId: identity.serverId,
+		digest: identity.digest,
+		cwd: identity.cwd,
+		truncated,
+		observedAt: new Date(nowMs ?? Date.now()).toISOString(),
+	};
+}
+
+/** Decode the identity, version, truncation, and timestamp envelope shared by MCP server and skill catalogs. */
+export function decodeMcpCatalogEnvelope<V extends number>(
+	value: Record<string, unknown>,
+	expectedVersion: V,
+): (McpCatalogIdentity & { version: V; truncated: boolean; observedAt: string }) | null {
+	if (value.version !== expectedVersion) return null;
+	for (const field of ["projectRoot", "declarationPath", "serverId", "digest", "cwd", "observedAt"]) {
+		const entry = value[field];
+		if (typeof entry !== "string" || entry.length === 0) return null;
+	}
+	if (value.scope !== "user" && value.scope !== "project" && value.scope !== "plugin") return null;
+	if (typeof value.truncated !== "boolean") return null;
+	if (!Number.isFinite(Date.parse(value.observedAt as string))) return null;
+	return {
+		version: expectedVersion,
+		projectRoot: value.projectRoot as string,
+		scope: value.scope,
+		declarationPath: value.declarationPath as string,
+		serverId: value.serverId as string,
+		digest: value.digest as string,
+		cwd: value.cwd as string,
+		truncated: value.truncated,
+		observedAt: value.observedAt as string,
+	};
+}
+
+/** Read, decode, identity-check, and TTL-check one cached MCP catalog file, or return null on any miss. */
+export function readMcpCatalogFile<T extends McpCatalogIdentity & { observedAt: string }>(
+	file: string,
+	identity: McpCatalogIdentity,
+	maxBytes: number,
+	decode: (value: unknown) => T | null,
+	options: Pick<McpCatalogOptions, "nowMs" | "ttlMs"> = {},
+): T | null {
+	const read = readBoundedFileText(file, maxBytes);
+	if (!read.ok) return null;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(read.text) as unknown;
+	} catch {
+		// Malformed catalog JSON is treated as a cache miss.
+		return null;
+	}
+	const catalog = decode(parsed);
+	if (catalog === null) return null;
+	if (
+		catalog.projectRoot !== identity.projectRoot ||
+		catalog.scope !== identity.scope ||
+		catalog.declarationPath !== identity.declarationPath ||
+		catalog.serverId !== identity.serverId ||
+		catalog.digest !== identity.digest ||
+		catalog.cwd !== identity.cwd
+	) {
+		return null;
+	}
+	const observedMs = Date.parse(catalog.observedAt);
+	const nowMs = options.nowMs ?? Date.now();
+	const ttlMs = options.ttlMs ?? MCP_METADATA_CACHE_TTL_MS;
+	if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
+	return catalog;
+}
+
+/** Serialize, size-check, and atomically write one cached MCP catalog file; returns false on cap or I/O failure. */
+export function writeMcpCatalogFile(
+	identity: McpCatalogIdentity,
+	subdirectory: string,
+	maxBytes: number,
+	catalog: unknown,
+	cacheDir?: string,
+): boolean {
+	const text = `${JSON.stringify(catalog, null, 2)}\n`;
+	if (Buffer.byteLength(text, "utf8") > maxBytes) return false;
+	try {
+		safeResourceWrite(mcpCatalogFilePath(identity, subdirectory, cacheDir), text, { encoding: "utf8", mode: 0o600 });
+		return true;
+	} catch {
+		// A cache write failure must never fail the live listing that produced it.
+		return false;
+	}
 }
 
 function decodeTool(value: unknown): McpCachedTool | null {
@@ -222,21 +321,35 @@ function decodePrompt(value: unknown): McpCachedPrompt | null {
 	};
 }
 
+/** Decode a bounded array of catalog items, rejecting any invalid entry or duplicate key. */
+export function decodeUniqueList<T>(
+	raw: unknown,
+	max: number,
+	decode: (entry: unknown) => T | null,
+	keyOf: (item: T) => string,
+): T[] | null {
+	if (!Array.isArray(raw) || raw.length > max) return null;
+	const items: T[] = [];
+	const seen = new Set<string>();
+	for (const entry of raw) {
+		const item = decode(entry);
+		if (item === null) return null;
+		const key = keyOf(item);
+		if (seen.has(key)) return null;
+		seen.add(key);
+		items.push(item);
+	}
+	return items;
+}
+
 function decodePrompts(value: unknown): McpCachedPrompts | null {
 	if (!isRecord(value) || typeof value.truncated !== "boolean") return null;
 	const { ttlMs, observedAt } = value;
 	if (ttlMs !== undefined && (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs < 0)) return null;
 	if (observedAt !== undefined && (typeof observedAt !== "string" || !Number.isFinite(Date.parse(observedAt))))
 		return null;
-	if (!Array.isArray(value.prompts) || value.prompts.length > MCP_METADATA_CACHE_CAPS.prompts) return null;
-	const prompts: McpCachedPrompt[] = [];
-	const seen = new Set<string>();
-	for (const entry of value.prompts) {
-		const prompt = decodePrompt(entry);
-		if (prompt === null || seen.has(prompt.name)) return null;
-		seen.add(prompt.name);
-		prompts.push(prompt);
-	}
+	const prompts = decodeUniqueList(value.prompts, MCP_METADATA_CACHE_CAPS.prompts, decodePrompt, (p) => p.name);
+	if (prompts === null) return null;
 	return {
 		prompts,
 		truncated: value.truncated,
@@ -275,14 +388,8 @@ function decodeResourceCount(value: unknown): McpResourceCount | null {
 
 function decodeCatalog(value: unknown): McpServerCatalog | null {
 	if (!isRecord(value)) return null;
-	if (value.version !== MCP_METADATA_CACHE_VERSION) return null;
-	for (const field of ["projectRoot", "declarationPath", "serverId", "digest", "cwd", "observedAt"]) {
-		const entry = value[field];
-		if (typeof entry !== "string" || entry.length === 0) return null;
-	}
-	if (value.scope !== "user" && value.scope !== "project" && value.scope !== "plugin") return null;
-	if (typeof value.truncated !== "boolean") return null;
-	if (!Number.isFinite(Date.parse(value.observedAt as string))) return null;
+	const envelope = decodeMcpCatalogEnvelope(value, MCP_METADATA_CACHE_VERSION);
+	if (envelope === null) return null;
 	const { ttlMs, instructions } = value;
 	if (ttlMs !== undefined && (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs < 0)) return null;
 	if (
@@ -298,37 +405,15 @@ function decodeCatalog(value: unknown): McpServerCatalog | null {
 	if (resourceCount === null) return null;
 	const prompts = value.prompts === undefined ? undefined : decodePrompts(value.prompts);
 	if (prompts === null) return null;
-	if (!Array.isArray(value.tools) || value.tools.length > MCP_METADATA_CACHE_CAPS.tools) return null;
-	const tools: McpCachedTool[] = [];
-	const seen = new Set<string>();
-	for (const entry of value.tools) {
-		const tool = decodeTool(entry);
-		if (tool === null || seen.has(tool.name)) return null;
-		seen.add(tool.name);
-		tools.push(tool);
-	}
-	let events: McpCachedEvent[] | undefined;
-	if (value.events !== undefined) {
-		if (!Array.isArray(value.events) || value.events.length > MCP_METADATA_CACHE_CAPS.events) return null;
-		events = [];
-		const seenEvents = new Set<string>();
-		for (const entry of value.events) {
-			const event = decodeEvent(entry);
-			if (event === null || seenEvents.has(event.name)) return null;
-			seenEvents.add(event.name);
-			events.push(event);
-		}
-	}
+	const tools = decodeUniqueList(value.tools, MCP_METADATA_CACHE_CAPS.tools, decodeTool, (t) => t.name);
+	if (tools === null) return null;
+	const events =
+		value.events === undefined
+			? undefined
+			: decodeUniqueList(value.events, MCP_METADATA_CACHE_CAPS.events, decodeEvent, (e) => e.name);
+	if (events === null) return null;
 	return {
-		version: MCP_METADATA_CACHE_VERSION,
-		projectRoot: value.projectRoot as string,
-		scope: value.scope,
-		declarationPath: value.declarationPath as string,
-		serverId: value.serverId as string,
-		digest: value.digest as string,
-		cwd: value.cwd as string,
-		truncated: value.truncated,
-		observedAt: value.observedAt as string,
+		...envelope,
 		...(ttlMs === undefined ? {} : { ttlMs }),
 		...(instructions === undefined ? {} : { instructions }),
 		...(value.resources === true ? { resources: true as const } : {}),
@@ -355,36 +440,12 @@ export function readMcpServerCatalog(
 ): McpServerCatalog | null {
 	let file: string;
 	try {
-		file = mcpCatalogPath(identity, options.cacheDir);
+		file = mcpCatalogFilePath(identity, CACHE_SUBDIRECTORY, options.cacheDir);
 	} catch {
 		// A cache root that cannot be made is a missing catalog, as an unwritable one is a skipped write.
 		return null;
 	}
-	const read = readBoundedFileText(file, MCP_METADATA_CACHE_CAPS.fileBytes);
-	if (!read.ok) return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(read.text) as unknown;
-	} catch {
-		return null;
-	}
-	const catalog = decodeCatalog(parsed);
-	if (catalog === null) return null;
-	if (
-		catalog.projectRoot !== identity.projectRoot ||
-		catalog.scope !== identity.scope ||
-		catalog.declarationPath !== identity.declarationPath ||
-		catalog.serverId !== identity.serverId ||
-		catalog.digest !== identity.digest ||
-		catalog.cwd !== identity.cwd
-	) {
-		return null;
-	}
-	const observedMs = Date.parse(catalog.observedAt);
-	const nowMs = options.nowMs ?? Date.now();
-	const ttlMs = options.ttlMs ?? MCP_METADATA_CACHE_TTL_MS;
-	if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
-	return catalog;
+	return readMcpCatalogFile(file, identity, MCP_METADATA_CACHE_CAPS.fileBytes, decodeCatalog, options);
 }
 
 /**
@@ -500,16 +561,13 @@ export function writeMcpServerCatalog(
 		return encoded === null ? [] : [encoded];
 	});
 	const catalog: McpServerCatalog = {
-		version: MCP_METADATA_CACHE_VERSION,
-		projectRoot: identity.projectRoot,
-		scope: identity.scope,
-		declarationPath: identity.declarationPath,
-		serverId: identity.serverId,
-		digest: identity.digest,
-		cwd: identity.cwd,
 		// A tool dropped above is as much missing catalog as one the client's cap cut.
-		truncated: listing.truncated || tools.length !== listing.tools.length,
-		observedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
+		...mcpCatalogEnvelope(
+			identity,
+			MCP_METADATA_CACHE_VERSION,
+			listing.truncated || tools.length !== listing.tools.length,
+			options.nowMs,
+		),
 		...cappedTtl(listing.ttlMs),
 		...(typeof listing.instructions === "string" &&
 		Buffer.byteLength(listing.instructions, "utf8") <= MCP_METADATA_CACHE_CAPS.instructionsBytes
@@ -523,12 +581,5 @@ export function writeMcpServerCatalog(
 		tools,
 		...(events.length > 0 ? { events } : {}),
 	};
-	const text = `${JSON.stringify(catalog, null, 2)}\n`;
-	if (Buffer.byteLength(text, "utf8") > MCP_METADATA_CACHE_CAPS.fileBytes) return false;
-	try {
-		safeResourceWrite(mcpCatalogPath(identity, options.cacheDir), text, { encoding: "utf8", mode: 0o600 });
-		return true;
-	} catch {
-		return false;
-	}
+	return writeMcpCatalogFile(identity, CACHE_SUBDIRECTORY, MCP_METADATA_CACHE_CAPS.fileBytes, catalog, options.cacheDir);
 }

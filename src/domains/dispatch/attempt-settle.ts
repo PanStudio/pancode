@@ -19,10 +19,8 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 		finalPromise,
 		finalizing,
 		launch,
-		runRegistryRef,
 		req,
 		runningRowPersisted,
-		timing,
 	} = attempt;
 
 	(async (): Promise<RunResult> => {
@@ -37,20 +35,7 @@ export async function startAttemptSettlement(rt: DispatchRuntime, attempt: Final
 			);
 			return await sealAttemptReceipt(rt, attempt, landedSettlement);
 		} catch (error) {
-			await rt.runs.failFinalization(
-				finalizing,
-				{
-					ledger: runRegistryRef,
-					envelope,
-					runJournal: attempt.runJournal,
-					terminal: attempt.resolvedTerminal,
-					timing,
-					...(attempt.connectionOutcomeRecorded ? { connectionOutcomeRecorded: true } : {}),
-					...(attempt.terminalEventEmitted ? { terminalEventEmitted: true } : {}),
-					...(attempt.assignmentCompleted ? { assignmentCompleted: true } : {}),
-				},
-				error,
-			);
+			await rt.runs.failFinalization(finalizing, attempt, error);
 			throw error;
 		} finally {
 			// A terminal seal that did not land fails the run, after its slot is released (#434).

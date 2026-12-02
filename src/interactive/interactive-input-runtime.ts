@@ -12,6 +12,7 @@ import {
 	matchesKey,
 	TuiAltScreen,
 } from "../engine/tui.js";
+import { parseSlashCommand } from "../session-control/slash-commands.js";
 import type {
 	ApplicationClock,
 	ApplicationController,
@@ -21,6 +22,7 @@ import type {
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
 import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
@@ -68,8 +70,8 @@ export interface InteractiveInputRuntimeDeps {
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	explainEscapeGuard?: () => void;
-	/** Enter under the approval card met this draft and allowed nothing. */
-	explainDraftUnderApproval?: (draft: string) => void;
+	/** A slash command typed under an open approval card waits until the card is answered. */
+	explainSlashUnderApproval?: (command: string) => void;
 	cancelSteerDraft?: () => boolean;
 	hasActiveEditorBash?: () => boolean;
 	explainSearchUnavailable?: () => void;
@@ -122,6 +124,10 @@ export interface InteractiveInputRuntimeDeps {
 		confirmPermissionForSession?(): void;
 		/** The live card opened within the settle window, so Enter does not allow yet. */
 		isPermissionSettling?(): boolean;
+		/** Explicit steer focus state under an open permission card. */
+		isSteeringApproval?(): boolean;
+		setApprovalSteerFocused?(focused: boolean): void;
+		approvalSteerTarget?(): { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 		cancelPermission?(): void;
 		retryPendingPermission?(): boolean;
 		stopTurnFromPermission(): void;
@@ -169,7 +175,9 @@ export interface InteractiveInputRuntimeDeps {
 		getText(): string;
 		setText(text: string): void;
 		handleInput?(data: string): void;
-		applyEdit?(operation: import("./overlay-key-routing.js").DraftEditOperation | "undo"): void;
+		applyEdit?(operation: "undo"): void;
+		markSteerTarget?(run: { runId: string; agentId: string }): void;
+		dropSteerTarget?(): string | null;
 		isShowingAutocomplete?(): boolean;
 	};
 	editorSubmit: {
@@ -241,9 +249,134 @@ function dispatchComposerOptionAlias(
 	return false;
 }
 
+interface ApprovalSteerFocus {
+	isSteering(): boolean;
+	setSteering(focused: boolean): void;
+}
+
+function buildOverlayKeyDeps(
+	deps: InteractiveInputRuntimeDeps,
+	canToggleOwner: () => boolean,
+	steer: ApprovalSteerFocus,
+): import("./overlay-key-routing.js").OverlayKeyDeps {
+	const typeIntoEditor = (input: string): void => {
+		deps.editor.handleInput?.(input);
+		deps.requestRender();
+	};
+	return {
+		cancelPermission: () => deps.overlay.cancelPermission?.(),
+		confirmPermission: () => deps.overlay.confirmPermission(),
+		canConfirmPermissionForSession: () => deps.overlay.canConfirmPermissionForSession?.() ?? false,
+		confirmPermissionForSession: () => deps.overlay.confirmPermissionForSession?.(),
+		stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
+		isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
+		isSteeringApproval: steer.isSteering,
+		openApprovalSteer: (input) => {
+			steer.setSteering(true);
+			const target = deps.overlay.approvalSteerTarget?.();
+			if (target?.kind === "worker") {
+				deps.editor.markSteerTarget?.({ runId: target.runId, agentId: target.agentId });
+			} else if (target?.kind === "main" && deps.editor.getText().length === 0) {
+				deps.editor.dropSteerTarget?.();
+			}
+			typeIntoEditor(input);
+		},
+		steerComposerInput: typeIntoEditor,
+		isSteerSubmitKey: (input) => matchesKey(input, "enter") || deps.keybindings.matches(input, "tui.input.submit"),
+		submitApprovalSteer: (input) => {
+			const trimmed = unguardPastedEditorOperator(deps.editor.getText()).trim();
+			if (trimmed.length === 0) return;
+			// Slash commands (overlay openers, /fork, /new) must not run while a tool call is parked (bt-11 p).
+			const kind = parseSlashCommand(trimmed).kind;
+			if (kind !== "unknown" && kind !== "empty") {
+				const command = trimmed.split(/\s+/u)[0] ?? trimmed;
+				deps.explainSlashUnderApproval?.(command);
+				deps.requestRender();
+				return;
+			}
+			// Focus stays in the steer until Esc so a second Enter on the emptied composer never approves the card.
+			typeIntoEditor(input);
+		},
+		closeApprovalSteer: () => {
+			steer.setSteering(false);
+			deps.requestRender();
+		},
+		canInspectMutation: () => deps.overlay.canInspectMutation(),
+		isInspectingMutation: () => deps.overlay.isInspectingMutation(),
+		toggleMutationInspection: () => deps.overlay.toggleMutationInspection(),
+		scrollMutationInspection: (delta) => deps.overlay.scrollMutationInspection(delta),
+		togglePermissionTerms: () => deps.overlay.togglePermissionTerms(),
+		isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms?.() ?? false,
+		scrollPermissionCard: (delta) => deps.overlay.scrollPermissionCard(delta),
+		scrollTranscript: (direction) => (deps.tui ? scrollTranscriptPage(deps.tui, direction) : false),
+		canToggleOwner,
+		closeOverlay: () => deps.overlay.closeOverlay(),
+		selectPreviousDispatch: () => {
+			deps.dispatchBoard.selectPrevious();
+			deps.requestRender();
+		},
+		selectNextDispatch: () => {
+			deps.dispatchBoard.selectNext();
+			deps.requestRender();
+		},
+		toggleSelectedDispatchDetail: () => {
+			deps.dispatchBoard.toggleDetail();
+			deps.requestRender();
+		},
+		isSelectedDispatchDetailOpen: () => deps.dispatchBoard.detailExpanded?.() === true,
+		scrollSelectedDispatchDetail: (direction) => {
+			deps.dispatchBoard.scrollDetail?.(direction);
+			deps.requestRender();
+		},
+		watchSelectedDispatch: () => {
+			const handled = deps.watchSelectedDispatch();
+			if (handled) deps.requestRender();
+			return handled;
+		},
+		...(deps.overlay.openCollectivesOverlayState
+			? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
+			: {}),
+		startSlashCommand: typeIntoEditor,
+		steerSelectedDispatch: deps.steerSelectedDispatch,
+		cancelSelectedDispatch: deps.cancelSelectedDispatch,
+		confirmCancelSelectedDispatch: () => {
+			const board = deps.dispatchBoard;
+			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;
+			const armed = board.cancelArmed();
+			board.armCancel(!armed);
+			if (!armed) deps.requestRender();
+			return armed;
+		},
+		disarmCancelSelectedDispatch: () => deps.dispatchBoard.armCancel?.(false),
+		cancelAskUser: () => deps.overlay.cancelAskUser(),
+	};
+}
+
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
+	// Fallback focus tracking for callers that do not wire overlay-lifecycle's steer flag: entering
+	// permission-confirm with text already in the composer opens in steer focus (#186).
+	let localSteerFocused = false;
+	let lastOverlayState: OverlayState = deps.overlay.getState();
+	const syncSteerFocus = (): void => {
+		const current = deps.overlay.getState();
+		if (current !== lastOverlayState) {
+			localSteerFocused = current === "permission-confirm" && deps.editor.getText().length > 0;
+			lastOverlayState = current;
+		}
+	};
+	const steerFocus: ApprovalSteerFocus = {
+		isSteering: () => {
+			syncSteerFocus();
+			return deps.overlay.isSteeringApproval ? deps.overlay.isSteeringApproval() : localSteerFocused;
+		},
+		setSteering: (focused) => {
+			syncSteerFocus();
+			if (deps.overlay.setApprovalSteerFocused) deps.overlay.setApprovalSteerFocused(focused);
+			else localSteerFocused = focused && deps.overlay.getState() === "permission-confirm";
+		},
+	};
 	const keyActionDeps = (): InteractiveInputKeyActionDeps => ({
 		matches: (input, id) => deps.keybindings.matches(input, id),
 		canExit: deps.actions.canExit,
@@ -509,9 +642,12 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		},
 		cancelFocusedOwner: () => {
 			const state = deps.overlay.getState();
-			// Ctrl+C on the card is the Esc it stands for elsewhere: it backs out of an
-			// open details or terms view first, so it never denies from a view opened to read.
 			if (state === "permission-confirm") {
+				if (steerFocus.isSteering()) {
+					steerFocus.setSteering(false);
+					deps.requestRender();
+					return;
+				}
 				backOutOneLayer(
 					permissionEscapeLayers(
 						deps.overlay.isInspectingMutation() ? "open" : "closed",
@@ -607,75 +743,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			routeOverlayKey(
 				data,
 				deps.overlay.getState(),
-				{
-					cancelPermission: () => deps.overlay.cancelPermission?.(),
-					confirmPermission: () => deps.overlay.confirmPermission(),
-					canConfirmPermissionForSession: () => deps.overlay.canConfirmPermissionForSession?.() ?? false,
-					confirmPermissionForSession: () => deps.overlay.confirmPermissionForSession?.(),
-					stopTurnFromPermission: () => deps.overlay.stopTurnFromPermission(),
-					composerHasDraft: () => deps.editor.getText().length > 0,
-					explainHeldDraft: () => deps.explainDraftUnderApproval?.(deps.editor.getText()),
-					isPermissionSettling: () => deps.overlay.isPermissionSettling?.() ?? false,
-					editComposer: (data) => {
-						deps.editor.handleInput?.(data);
-						deps.requestRender();
-					},
-					canInspectMutation: () => deps.overlay.canInspectMutation(),
-					isInspectingMutation: () => deps.overlay.isInspectingMutation(),
-					toggleMutationInspection: () => deps.overlay.toggleMutationInspection(),
-					scrollMutationInspection: (delta) => deps.overlay.scrollMutationInspection(delta),
-					togglePermissionTerms: () => deps.overlay.togglePermissionTerms(),
-					isShowingPermissionTerms: () => deps.overlay.isShowingPermissionTerms?.() ?? false,
-					scrollPermissionCard: (delta) => deps.overlay.scrollPermissionCard(delta),
-					scrollTranscript: (direction) => (deps.tui ? scrollTranscriptPage(deps.tui, direction) : false),
-					canToggleOwner,
-					editDraft: (operation) => {
-						deps.editor.applyEdit?.(operation);
-						deps.requestRender();
-					},
-					closeOverlay: () => deps.overlay.closeOverlay(),
-					selectPreviousDispatch: () => {
-						deps.dispatchBoard.selectPrevious();
-						deps.requestRender();
-					},
-					selectNextDispatch: () => {
-						deps.dispatchBoard.selectNext();
-						deps.requestRender();
-					},
-					toggleSelectedDispatchDetail: () => {
-						deps.dispatchBoard.toggleDetail();
-						deps.requestRender();
-					},
-					isSelectedDispatchDetailOpen: () => deps.dispatchBoard.detailExpanded?.() === true,
-					scrollSelectedDispatchDetail: (direction) => {
-						deps.dispatchBoard.scrollDetail?.(direction);
-						deps.requestRender();
-					},
-					watchSelectedDispatch: () => {
-						const handled = deps.watchSelectedDispatch();
-						if (handled) deps.requestRender();
-						return handled;
-					},
-					...(deps.overlay.openCollectivesOverlayState
-						? { openCollectives: () => deps.overlay.openCollectivesOverlayState?.() }
-						: {}),
-					startSlashCommand: (data) => {
-						deps.editor.handleInput?.(data);
-						deps.requestRender();
-					},
-					steerSelectedDispatch: deps.steerSelectedDispatch,
-					cancelSelectedDispatch: deps.cancelSelectedDispatch,
-					confirmCancelSelectedDispatch: () => {
-						const board = deps.dispatchBoard;
-						if (board.armCancel === undefined || board.cancelArmed === undefined) return true;
-						const armed = board.cancelArmed();
-						board.armCancel(!armed);
-						if (!armed) deps.requestRender();
-						return armed;
-					},
-					disarmCancelSelectedDispatch: () => deps.dispatchBoard.armCancel?.(false),
-					cancelAskUser: () => deps.overlay.cancelAskUser(),
-				},
+				buildOverlayKeyDeps(deps, canToggleOwner, steerFocus),
 				(input, id) => deps.keybindings.matches(input, id),
 				(input, keyId) => deps.keybindings.matchesKey?.(input, keyId) ?? matchesKey(input, keyId),
 				deps.keybindings.optionTypesText === true,
@@ -737,7 +805,10 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (data.length > 0 && !isKeyRelease(data)) deps.overlay.noteOperatorPresence?.();
 		// Enter arriving before the parked card mounts must neither submit a
 		// steer nor approve a card the operator has not yet seen.
-		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) return { consume: true };
+		if (deps.overlay.retryPendingPermission?.() && matchesKey(data, "enter")) {
+			syncSteerFocus();
+			return { consume: true };
+		}
 		return controller.handleInput(data);
 	});
 	return controller;
