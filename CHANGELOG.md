@@ -92,7 +92,7 @@
 - Checks a worker was refused show as not run in the reviewer's evidence. The dispatch result counts the package checks that need the main session.
 - Reviewers without declared write roots run read-only, also in a parallel batch, and a writer conflict names the role of each worker.
 - A coder added to a collective with no declared write roots stays a writer, and the result shows its admission notices.
-- A coder that finished the requested work reports it done when the only gap is a test or wider check nobody asked for, so the run no longer settles as partial work for that.
+- The coder is told to report finished work as done, not partial, when the only gap is a test or wider check nobody asked for.
 
 ### Sessions and rewind
 
@@ -164,7 +164,7 @@
 - A worker's sandboxed `cd` outside the workspace no longer asks on its own.
 - Egress cards show the tool and command, and one card lists all of a preset's origins. Each origin is admitted on its own, and answers last until the session ends or restarts.
 - An egress refusal tells an operator's no from a timeout and from policy.
-- On Linux, when `TMPDIR` names a writable directory other than `/tmp`, sandboxed main-session commands see it as `/tmp`. Protections on host paths under `/tmp` stay in place whenever the sandbox shows the host `/tmp`, and a stray host `/tmp/.git` leaves nothing in scratch.
+- On Linux, when `TMPDIR` names a writable directory other than `/tmp`, sandboxed main-session commands see it as `/tmp`. Protections on host paths under `/tmp` stay in place whenever the sandbox shows the host `/tmp`, and a stray host `/tmp/.git` leaves no mount point in your `TMPDIR`.
 - `ALL_PROXY` in the sandbox is an HTTP proxy instead of SOCKS. bun's package cache, and every package cache in a read-only sandbox, go to writable scratch, and under bubblewrap workers and host verification get a private `~/.cache`.
 - Task worktrees inside the repository are writable and share dependencies, and sibling worktrees are read-only.
 - A nested `pancode` in a sandboxed agent shell keeps its state and cache under `TMPDIR`, and a child shell's `pancode` is the running build.
@@ -190,7 +190,9 @@
 - The workspace picker reloads layered settings for the folder you pick.
 - The desktop app's lifecycle log records the idle-exit time and why it stopped.
 - `pancode programs install` reports a tool root it cannot write as an install failure.
-- Setup's model map follows the vendors' current plans. Codex Enterprise lists GPT-6.1 Sol and GPT-6 Luna as administrator opt-in. Copilot Pro+, Max, Business and Enterprise include Gemini 4 Argon. Antigravity Enterprise includes Gemini 4 Argon and Gemini 3.8 Flash and lists its Claude models as `claude-opus-5-5-medium` and `claude-sonnet-5-5-medium`.
+- In setup's model map, Codex Enterprise lists GPT-6.1 Sol and GPT-6 Luna as administrator opt-in.
+- In setup's model map, Copilot Pro+, Max, Business and Enterprise include Gemini 4 Argon. Copilot Pro and Pro+ note which models need an annual plan.
+- In setup's model map, Antigravity's Gemini Enterprise tier includes Gemini 4 Argon and Gemini 3.8 Flash and lists its Claude models as `claude-opus-5-5-medium` and `claude-sonnet-5-5-medium`.
 - `claude-sonnet-4-5`, which Anthropic retired, is no longer offered for Claude connections.
 
 ### Keyboard and terminals
@@ -209,7 +211,7 @@
 - `/context init` writes config rules that name each file exactly, and the handbook header says which workers read it.
 - The board records figures and datasets that tools name, without opening the dock first.
 - `read` warns when a whole-file read takes more than 75% of the turn's remaining budget or half of the context window.
-- `run_script` writes its logs without blocking PanCode, and a script that outpaces the disk is paused, so memory stays bounded.
+- `run_script` writes its logs without blocking PanCode, and a script that outpaces the disk is paused, so memory stays bounded. A failed log write stops the script and is reported as a failure, not a cancel.
 
 ### CI and release
 
