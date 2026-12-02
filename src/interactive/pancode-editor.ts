@@ -738,11 +738,11 @@ export class PancodeEditor extends Editor {
 	}
 
 	/**
-	 * A permission card inside the editor's own rails, decisions first (7.4). The top rule is titled `Approval` and its
-	 * right end says what waits and its clock (`‖ needs approval · 3:32 · <actor>`); the bottom rail carries the card's
-	 * keys once. The card gets every row the rails, the footer and a sliver of transcript leave, with no shared ceiling.
-	 * The operator's draft stays editable under it, at most 2 rows and its divider, because Enter is inert while it
-	 * exists (#186).
+	 * A permission card as an island in the dock, decisions first (7.4). The island draws its own frame, so no rule sits
+	 * above it; the bottom rail holds still and carries what the island cannot see (its place in the queue) and any key
+	 * the island has no room for. The island gets every row the rail, the footer and a sliver of transcript leave. The
+	 * operator's draft stays editable under it, at most 2 rows and its divider, because Enter is inert while it exists
+	 * (#186).
 	 */
 	private renderApproval(
 		entry: DockEntry,
@@ -753,43 +753,29 @@ export class PancodeEditor extends Editor {
 		const gutter = PancodeEditor.DOCK_GUTTER;
 		const contentWidth = Math.max(1, width - gutter * 2);
 		const pad = " ".repeat(gutter);
-		const rail: EditorRailState = { ...this.railState("CONFIRM"), tone: "attentionRail" };
+		// The timer on the island's edge is the one thing that moves while the card waits.
+		const rail: EditorRailState = { ...this.railState("CONFIRM"), animate: false, tone: "composerRail" };
 		const room = this.approvalLabelRoom(width);
-		const cue = GLYPH.phaseBlocked;
-		const tone = entry.frame.dockTone() ?? "decisionCue";
-		const actor = this.chrome.getApprovalActor?.() ?? "";
-		// The draft's rows and its divider come out of the card's budget, so the whole surface keeps its height.
+		// The draft's rows and its divider come out of the island's budget, so the whole surface keeps its height; the
+		// row a top rule took is the island's.
 		const draftRows = draft.rows.length > 0 ? draft.rows.length + 1 : 0;
 		const down = draft.hiddenBelow > 0 ? theme.fg("positionCount", `${GLYPH.down}${draft.hiddenBelow}`) : "";
 		entry.frame.setRailRoom?.(room - (down ? visibleWidth(down) + 3 : 0));
-		// The body renders before the rule reads its title, so the rule states the clock this frame draws.
-		const rendered = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) - draftRows));
-		// The frame pads every body to its budget; a card owes no blank rows above its keys.
+		const rendered = entry.frame.renderDockBody(contentWidth, Math.max(1, decisionRows(this.dockHost) + 1 - draftRows));
+		// The frame pads every body to its budget; a card owes no blank rows below its edge.
 		let bodyEnd = rendered.length;
 		while (bodyEnd > 1 && stripTerminalSequences(rendered[bodyEnd - 1] ?? "").trim() === "") bodyEnd -= 1;
-		const title = "Approval";
-		const label = {
-			plain: (titleRoom: number) =>
-				visibleWidth(title) <= titleRoom ? title : truncateToWidth(title, titleRoom, GLYPH.ellipsis, false),
-			paint: (text: string) => theme.style(tone, text, { bold: true }),
-		};
-		// The decision keeps its unit on the rule: it shortens to the clock alone before the title gives way.
-		const decisionRoom = Math.max(1, width - OVERLAY_RULE_CHROME - visibleWidth(title) - visibleWidth(cue) - 1);
-		const decision = entry.frame.dockTitle({ room: decisionRoom, actor });
-		const pending: RuleUnit = {
-			text: `${cue} ${decision}`,
-			paint: (text) =>
-				`${theme.fg("attentionRail", cue)} ${theme.style(tone, text.slice(cue.length + 1), { bold: true })}`,
-		};
-		const hint = entry.frame.dockHint(room - (down ? visibleWidth(down) + 3 : 0) + 4);
-		const keys = [down, hint?.trim().length ? theme.fg("decisionKey", hint) : ""]
+		const queue = entry.frame.dockTitle({ room: Math.max(1, Math.floor(room / 3)), actor: "" });
+		const left = queue.length > 0 ? theme.fg("annotation", queue) : "";
+		const keysRoom = Math.max(1, room - (left ? visibleWidth(left) + 3 : 0) - (down ? visibleWidth(down) + 3 : 0));
+		const hint = entry.frame.dockHint(keysRoom + 4);
+		const keys = [down, hint?.trim().length ? theme.base("keyboardHint", hint) : ""]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
 		// Draft rows hidden above the two shown are the divider's own position.
 		const up = draft.hiddenAbove > 0 ? `${GLYPH.up}${draft.hiddenAbove}` : "";
 		return {
 			card: [
-				this.overlayRule(width, theme, rail, label, pending),
 				...rendered.slice(0, bodyEnd).map((row) => padAnsi(`${pad}${row}${pad}`, width)),
 				...(draft.rows.length > 0
 					? [
@@ -800,7 +786,18 @@ export class PancodeEditor extends Editor {
 						]
 					: []),
 			],
-			composer: [...draft.rows, this.bottomRail(width, theme, rail, keys, room)],
+			composer: [
+				...draft.rows,
+				renderEditorRail(
+					theme,
+					width,
+					{
+						...(left ? { left, leftRaw: true, leftLead: 1 } : {}),
+						...(keys ? { right: truncateToWidth(keys, keysRoom, GLYPH.ellipsis, false), rightRaw: true } : {}),
+					},
+					rail,
+				),
+			],
 		};
 	}
 

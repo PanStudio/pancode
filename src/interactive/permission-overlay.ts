@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
+
+import { tierRevision } from "../core/presentation-tier.js";
 import { type Component, visibleWidth } from "../engine/tui.js";
 import { redactToolArgs } from "../lib/secrets/redaction.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
@@ -8,16 +9,17 @@ import { CARD_CALLOUT_MAX_WIDTH } from "./card.js";
 import { planDetailText } from "./dispatch-plan-summary.js";
 import { MUTATION_PREVIEW_VISIBLE_ROWS, type MutationInspector, type MutationPreview } from "./mutation-preview.js";
 import { fitRow, pageStep, type RowBudgetedBody, windowRows } from "./overlay-frame.js";
-import type { PermissionCardParts } from "./permission-card-rows.js";
+import type { IslandParts } from "./permission-card-rows.js";
 import {
 	ARTIFACT_TITLES,
 	CARD_FACT_ROWS,
-	cardTargetRows,
 	identityRow,
+	islandBackRows,
+	islandCallRows,
+	islandParts,
 	markContinued,
-	permissionCardParts,
-	pinEffect,
 	planTextRows,
+	verdictRows,
 } from "./permission-card-rows.js";
 import {
 	MUTATION_PREVIEW_KEY,
@@ -27,16 +29,12 @@ import {
 } from "./permission-hint.js";
 import { inspectionWindowRows, permissionInspectionLines, permissionTermsRows } from "./permission-inspection.js";
 import type { CardCountdown, PermissionCountdown, WorkerWindowCountdown } from "./permission-overlay-model.js";
-import {
-	compactCountdownClause,
-	isWorkerWindow,
-	permissionDecisionPresentation,
-	railClock,
-	railClocks,
-} from "./permission-overlay-model.js";
+import { compactCountdownClause, isWorkerWindow, permissionDecisionPresentation } from "./permission-overlay-model.js";
 import { renderToolArguments } from "./renderers/tool-arguments.js";
-import { factRows, GLYPH, pancodeTheme, positionRow, rule, sectionRule } from "./theme/index.js";
+import type { PancodeTheme } from "./theme/index.js";
+import { factRows, GLYPH, padAnsi, pancodeTheme, positionRow, sectionRule } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
+import { onRaisedTheme, paintRaisedSurfaceSpan } from "./theme/yolo-surface.js";
 
 /** Structural equality check used to mark when display redaction changed any tool argument. */
 function valuesDiffer(a: unknown, b: unknown): boolean {
@@ -131,7 +129,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	private termsPageRows = 1;
 	/** Whether the card layout (not inspect/terms) had its choices in view; kept across inspect/terms toggles so closing inspect never eats Enter before the next paint. */
 	private cardChoicesShown = true;
-	private readingFolded = false;
+	private readingOnCard = false;
 	private memo: { key: string; lines: string[] } | null = null;
 
 	constructor(
@@ -193,7 +191,7 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	isShowingReadingKeys(): boolean {
-		return this.isShowingChoices() && this.readingFolded;
+		return this.isShowingChoices() && this.readingOnCard;
 	}
 
 	choicesOutOfView(): boolean {
@@ -224,8 +222,6 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 		const hasDraft = this.readDraft();
 		const mainTurn = this.readMainTurn();
 		const settling = this.readSettling();
-		// The top rule reads the same deadline this frame draws, so the two never disagree.
-		railClocks.set(this.view, railClock(countdownMs));
 		// The countdown is keyed by the second it displays, so a card with a
 		// window redraws once a second and a card without one never redraws
 		// for it.
@@ -318,25 +314,25 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 					: [positionRow(theme, { ...pane.position, keys: [`${GLYPH.upDown} scroll`] }, content)]),
 			];
 		}
-		// The card's sentences read as a callout: counted with the dock's 2-cell indent, no sentence row ends past column
-		// 88 on a wide terminal. Its facts, the exact call and its rules take the dock's width, so a path on a wide
-		// terminal is not cut where the sentences stop. The inspection above keeps every column.
+		// The terms' sentences read as a callout: counted with the dock's 2-cell indent, no sentence row ends past
+		// column 88 on a wide terminal. The island itself takes the dock's width, so a command is not folded early.
 		const card = Math.min(width, CARD_CALLOUT_MAX_WIDTH - DOCK_INDENT);
-		if (this.preview === null && this.terms) return this.renderTerms(width, card, countdownMs);
+		if (this.preview === null && this.terms) return this.renderTerms(width, card, countdownMs, hasDraft, mainTurn);
 		if (this.preview === null) {
-			const parts = permissionCardParts(
+			const island = Math.min(width, ISLAND_MAX_WIDTH);
+			const parts = islandParts(
 				this.view,
-				width,
-				card,
+				Math.max(1, island - ISLAND_FRAME),
 				advisory,
 				countdownMs,
 				hasDraft,
 				mainTurn,
 				this.canInspect(),
 				settling,
+				this.invocation,
 			);
-			this.readingFolded = parts.readingFolded;
-			return this.layoutCard(parts, width);
+			this.readingOnCard = parts.readingOnCard;
+			return this.layoutIsland(parts, island);
 		}
 		const rendered = permissionInspectionLines(this.view, this.preview, width, this.scroll, this.bodyRows);
 		this.lastLineCount = rendered.wrappedLineCount;
@@ -345,94 +341,66 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	}
 
 	/**
-	 * The card in the rows the frame has, decisions first (7.4). The identity, the effect, the scope, every choice with
-	 * its consequence and the timer are pinned; everything else is one window between the scope and the choices, with a
-	 * position row directly above the choices when it is cut. When that does not fit it shrinks in order and stops as
-	 * soon as it fits: the window to one row, the effect to one row ending `… N more rows`, the choices to their compact
-	 * form, the timer into the position row. Past that the card is in reading form: the identity and one effect row are
-	 * pinned and everything else, choices included, is one window, and Enter does nothing until the choices are on
-	 * screen. With no known budget the card renders whole.
+	 * The island in the rows the frame has, decisions first (7.4). Its frame, the verdict and the buttons are pinned;
+	 * the call and its facts are one window between them, with a position row at its foot when it is cut. Past that
+	 * the island is in reading form: the frame and the verdict stay, everything else, buttons included, is one window,
+	 * and Enter does nothing until the buttons are on screen. With no known budget the island renders whole.
 	 */
-	private layoutCard(parts: PermissionCardParts, width: number): string[] {
+	private layoutIsland(parts: IslandParts, width: number): string[] {
 		const theme = pancodeTheme();
+		const inner = Math.max(1, width - ISLAND_FRAME);
+		const framed = (rows: ReadonlyArray<string>): string[] => [
+			islandEdge(theme, width, "top"),
+			...rows.map((row) => islandRow(theme, row, width)),
+			islandEdge(theme, width, "bottom"),
+		];
 		const budget = this.bodyRows;
-		const preview = Math.max(1, tierPolicy().decisionPreviewRows);
-		const { identity, scope, window: rest, choices, compactChoices, timer, timerClause } = parts;
-		const settled = (rows: string[]): string[] => {
+		const { verdict, body, buttons } = parts;
+		const whole = [...verdict, "", ...body, ...(body.length > 0 ? [""] : []), ...buttons];
+		if (budget <= 0 || whole.length + 2 <= budget) {
 			this.cardMaxScroll = 0;
 			this.cardScroll = 0;
 			this.cardChoicesShown = true;
-			return rows;
-		};
-		const position = (start: number, end: number, total: number, inline: boolean): string =>
-			inline || timerClause === null
-				? positionRow(theme, { start, end, total, keys: [`${GLYPH.upDown} scroll`] }, width)
-				: this.timedPosition(timerClause, start, end, total, width);
-		const effect = pinEffect(theme, parts.effect, preview, width);
-		const head = [...identity, ...effect.pinned, ...scope];
-		const body = [...effect.overflow, ...rest];
-		const divider = body.length > 0 ? [rule(theme, width)] : [];
-		if (budget <= 0 || head.length + body.length + divider.length + choices.length + timer.length <= budget) {
-			return settled([...head, ...body, ...divider, ...choices, ...timer]);
+			return framed(whole);
 		}
-		if (head.length + body.length + choices.length + timer.length <= budget) {
-			return settled([...head, ...body, ...choices, ...timer]);
-		}
-		const stages = [
-			{ effect: preview, compact: false, inline: true },
-			{ effect: 1, compact: false, inline: true },
-			{ effect: 1, compact: true, inline: true },
-			{ effect: 1, compact: true, inline: timerClause === null },
-		];
-		for (const stage of stages) {
-			const pinned = pinEffect(theme, parts.effect, stage.effect, width);
-			const top = [...identity, ...pinned.pinned, ...scope];
-			const answer = stage.compact ? [...compactChoices, ...parts.readingRows] : choices;
-			const sentence = stage.inline ? timer : [];
-			const all = [...pinned.overflow, ...rest];
-			const room = budget - top.length - answer.length - sentence.length;
-			// A window that fits whole needs no position row.
-			if (all.length <= room) return settled([...top, ...all, ...answer, ...sentence]);
+		const position = (start: number, end: number, total: number): string =>
+			positionRow(theme, { start, end, total, keys: [`${GLYPH.upDown} scroll`] }, inner);
+		// The verdict's later rows (its wrap, the call's effects) join the window before the buttons give way.
+		for (const head of [verdict, verdict.slice(0, 1)]) {
+			const window = [...verdict.slice(head.length), ...body];
+			const room = budget - 2 - head.length - buttons.length;
+			if (room < 2) continue;
 			const height = room - 1;
-			if (height < 1) continue;
-			this.cardMaxScroll = all.length - height;
+			this.cardMaxScroll = Math.max(0, window.length - height);
 			this.cardPageRows = height;
 			this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
-			const end = this.cardScroll + height;
+			const end = Math.min(window.length, this.cardScroll + height);
 			this.cardChoicesShown = true;
-			return [
-				...top,
-				...all.slice(this.cardScroll, end),
-				position(this.cardScroll + 1, end, all.length, stage.inline),
-				...answer,
-				...sentence,
-			];
+			return framed([
+				...head,
+				...window.slice(this.cardScroll, end),
+				position(this.cardScroll + 1, end, window.length),
+				...buttons,
+			]);
 		}
-		// Reading form: the call stays named, and the choices are read in the window before Enter can answer.
-		const one = pinEffect(theme, parts.effect, 1, width);
-		const top = [...identity, ...one.pinned].slice(0, Math.max(1, budget));
-		// The reading keys come before the choices here, so the choices close the window and fit it whole sooner.
-		const all = [
-			...scope,
-			...one.overflow,
-			...rest,
-			...parts.readingRows,
-			...compactChoices,
-			...(timerClause === null ? timer : []),
-		];
-		const positioned = budget >= top.length + 2;
-		const height = Math.max(0, budget - top.length - (positioned ? 1 : 0));
+		// Reading form: the island stays named, and its buttons are read in the window before Enter can answer.
+		const top = verdict.slice(0, 1);
+		const all = [...verdict.slice(top.length), ...body, ...buttons];
+		const space = Math.max(0, budget - 2 - top.length);
+		// The position row yields before the buttons do, so the window can still hold every button at its end.
+		const positioned = space > buttons.length;
+		const height = Math.max(0, space - (positioned ? 1 : 0));
 		this.cardMaxScroll = height > 0 ? Math.max(0, all.length - height) : 0;
-		this.cardPageRows = height;
+		this.cardPageRows = Math.max(1, height);
 		this.cardScroll = Math.min(this.cardScroll, this.cardMaxScroll);
 		const end = Math.min(all.length, this.cardScroll + height);
-		const choicesFrom = scope.length + one.overflow.length + rest.length + parts.readingRows.length;
-		this.cardChoicesShown = height > 0 && choicesFrom >= this.cardScroll && choicesFrom + compactChoices.length <= end;
-		return [
+		const buttonsFrom = all.length - buttons.length;
+		this.cardChoicesShown = height > 0 && buttonsFrom >= this.cardScroll && all.length <= end;
+		return framed([
 			...top,
 			...all.slice(this.cardScroll, end),
-			...(positioned ? [position(this.cardScroll + 1, end, all.length, false)] : []),
-		];
+			...(positioned ? [position(this.cardScroll + 1, end, all.length)] : []),
+		]);
 	}
 
 	/**
@@ -442,26 +410,34 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	 * window with the facts and the choices, and at 40x15 the window had no row
 	 * left for a single sentence of them.
 	 */
-	private renderTerms(width: number, prose: number, countdown: CardCountdown): string[] {
+	private renderTerms(
+		width: number,
+		prose: number,
+		countdown: CardCountdown,
+		hasDraft: boolean,
+		mainTurn: boolean | undefined,
+	): string[] {
 		const theme = pancodeTheme();
 		const content = Math.max(8, Math.floor(width));
 		// As on the card: the call, its rule and the position row take the dock's width, the terms stop at the callout.
 		const callout = Math.max(8, Math.min(content, Math.floor(prose)));
-		const identity = identityRow(theme, this.view, permissionDecisionPresentation(this.view), content);
-		// The call stays named beside the answer keys while the terms are read: two rows of it at most,
-		// marked when cut, so the terms keep the rest of the rows.
-		const target = cardTargetRows(theme, this.view, content);
+		// The call stays named beside the answer keys while the terms are read: two rows of it at most, marked when
+		// cut, so the terms keep the rest of the rows.
+		const target = islandCallRows(theme, this.view, content, this.invocation);
 		const targetRows = target.slice(0, 2);
 		const lastTarget = targetRows.at(-1);
 		if (lastTarget !== undefined && target.length > targetRows.length) {
 			targetRows[targetRows.length - 1] = markContinued(lastTarget, content);
 		}
 		const head = [
-			...identity.rows,
+			...verdictRows(theme, this.view, content),
 			...targetRows,
 			sectionRule(theme, content, "Terms", { meta: `Esc or ${permissionKeyLabel(PERMISSION_TERMS_KEY)} hides` }),
 		];
-		const rows = permissionTermsRows(theme, this.view, callout);
+		const rows = [
+			...islandBackRows(theme, this.view, callout, hasDraft, mainTurn),
+			...permissionTermsRows(theme, this.view, callout),
+		];
 		const clause = compactCountdownClause(this.view, countdown);
 		this.cardMaxScroll = 0;
 		const budget = this.bodyRows;
@@ -570,6 +546,28 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 	invalidate(): void {
 		this.memo = null;
 	}
+}
+
+/** The island's frame: a border cell and a space on each side. */
+const ISLAND_FRAME = 4;
+/** A wide terminal does not stretch the island's sentences across it; 116 columns inside still hold a long step. */
+const ISLAND_MAX_WIDTH = 120;
+/** The island floats on the raised surface, so it reads as its own place in the dock and never as chat. */
+function islandRow(theme: PancodeTheme, content: string, width: number): string {
+	const border = onRaisedTheme(theme).fg("border", GLYPH.rail);
+	return paintRaisedSurfaceSpan(
+		theme,
+		`${border} ${padAnsi(content, Math.max(1, width - ISLAND_FRAME))} ${border}`,
+		width,
+	);
+}
+
+function islandEdge(theme: PancodeTheme, width: number, side: "top" | "bottom", fill?: string): string {
+	const raised = onRaisedTheme(theme);
+	const [left, right] =
+		side === "top" ? [GLYPH.roundTopLeft, GLYPH.roundTopRight] : [GLYPH.roundBottomLeft, GLYPH.roundBottomRight];
+	const span = fill ?? raised.fg("border", GLYPH.rule.repeat(Math.max(0, width - 2)));
+	return paintRaisedSurfaceSpan(theme, `${raised.fg("border", left)}${span}${raised.fg("border", right)}`, width);
 }
 
 /**

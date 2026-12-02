@@ -12,13 +12,13 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	workerAuthorityWords,
 } from "../core/views/approval-words.js";
-import type { ActionClass } from "../domains/safety/action-classifier.js";
 import { credentialedCallKind } from "../domains/safety/call-consequence.js";
 import {
 	classifyDecisionPresentation,
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
+import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
@@ -34,7 +34,7 @@ import {
 	permissionHintEntries,
 	permissionKeyLabel,
 } from "./permission-hint.js";
-import type { HarnessFunction, PancodeToken, Tone } from "./theme/index.js";
+import type { HarnessFunction, PancodeToken } from "./theme/index.js";
 import { type choiceRows, GLYPH } from "./theme/index.js";
 
 /**
@@ -64,24 +64,31 @@ export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWin
 export const HELD_WINDOW_WARNING_MS = 60_000;
 
 /**
- * The risk a call carries, as the tone its action chip and its command gutter
- * take. Red is reserved for what the classifier cannot bound or undo; amber
- * for execution and dispatch, whose effects may already have run; orange for a
- * file write, whose effect the operator can read; cyan for a read. An
- * outward exposure never reads below amber, whatever the class.
+ * The risk a call carries, on the lane's three-step scale, as the tone its verdict tag, action chip and command gutter
+ * take. Error is what leaves the sandbox or this machine, or cannot be undone: a sandbox escape, a publish or push, a
+ * delete, a call with your credentials. Info is what stays contained or readable: a read, a sandboxed shell, a
+ * workspace write whose diff the operator can open. Warning is everything else, which changes things.
  */
-export function permissionRiskTone(actionClass: ActionClass, exposure?: ApprovalRequestView["exposure"]): Tone {
-	const base: Tone =
-		actionClass === "read"
-			? "info"
-			: actionClass === "write"
-				? "action"
-				: actionClass === "execute" || actionClass === "dispatch"
-					? "warning"
-					: "error";
-	if (exposure === "outward" && (base === "info" || base === "action")) return "warning";
-	return base;
+export function permissionRiskTone(view: ApprovalRequestView): "info" | "warning" | "error" {
+	const destructive = !["read", "write", "execute", "dispatch"].includes(view.actionClass);
+	const escapes =
+		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
+	if (escapes || destructive || view.exposure === "outward" || credentialedCallKind(view.consequence) !== null) {
+		return "error";
+	}
+	const contained =
+		view.actionClass === "read" ||
+		(view.actionClass === "execute" && view.sandboxed === true) ||
+		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
+	return contained ? "info" : "warning";
 }
+
+/** The verdict's risk tag: each step's glyph and word travel with its hue, so the scale reads without color. */
+export const RISK_MARK: Readonly<Record<ReturnType<typeof permissionRiskTone>, { glyph: string; word: string }>> = {
+	info: { glyph: GLYPH.hollow, word: "low risk" },
+	warning: { glyph: GLYPH.degraded, word: "medium risk" },
+	error: { glyph: GLYPH.running, word: "high risk" },
+};
 
 export const FUNCTION_GLYPH: Readonly<Record<HarnessFunction, string>> = {
 	builtin: GLYPH.toolHeader,
@@ -127,42 +134,17 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 }
 
 /**
- * The clock each card last drew, for the top rule: one deadline record drives the rule, the pinned timer row and the
- * position clause, so the rule never says a time the card does not. Keyed by the view the lifecycle hands both.
- */
-export const railClocks = new WeakMap<ApprovalRequestView, string | null>();
-
-export function railClock(countdown: CardCountdown): string | null {
-	if (countdown === null) return null;
-	if (countdown === "held") return "held";
-	return formatCountdown(isWorkerWindow(countdown) ? countdown.remainingMs : countdown);
-}
-
-/**
- * The top rule's unit for one decision: `needs approval · 3:32 · <actor>`, with the kind of call and the queue
- * position while they fit. Narrower, the actor goes, then the words, so the clock is the last thing standing.
+ * The rail's unit for the card: its place in the queue of asks, and nothing when it is the only one. The island
+ * names who asks and what, and its edge carries the clock, so the rail says only what the island cannot see.
  */
 export function permissionRailTitle(
 	view: ApprovalRequestView,
 	context: { actor: string; room: number; queueDepth?: number },
 ): string {
-	const presentation = permissionDecisionPresentation(view);
-	const who =
-		view.origin.kind === "worker" ? `worker ${view.origin.agentId}` : context.actor.length > 0 ? context.actor : "Panos";
 	const depth = context.queueDepth ?? view.queueDepth ?? 0;
-	const count = depth > 1 ? ` ${GLYPH.sep} 1 of ${depth}` : "";
-	const clock = railClocks.get(view) ?? null;
-	const lead = clock === null ? "needs approval" : `needs approval ${GLYPH.sep} ${clock}`;
-	// A worker's identity row already names the worker call; the kind is for the main agent's asks.
-	const kind = view.origin.kind === "worker" ? null : (credentialedCallKind(view.consequence) ?? presentation.kind);
-	const candidates = [
-		...(kind === null ? [] : [`${lead} ${GLYPH.sep} ${kind} ${GLYPH.sep} ${who}${count}`]),
-		`${lead} ${GLYPH.sep} ${who}${count}`,
-		`${lead}${count}`,
-		lead,
-		...(clock === null ? [] : [clock]),
-	];
-	return candidates.find((candidate) => visibleWidth(candidate) <= context.room) ?? clock ?? "needs approval";
+	if (depth <= 1) return "";
+	const long = `1 of ${depth} asks`;
+	return visibleWidth(long) <= context.room ? long : `1/${depth}`;
 }
 
 export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken {
@@ -184,15 +166,22 @@ export function permissionOverlayHint(
 	stopVerb?: string,
 	readingKeysShown = false,
 ): string {
-	// The rail always carries the answer keys. Under the card view it also says where the choices are: on screen,
-	// or scrolled out of view, when `[↓] read choices` takes Enter's place because Enter does nothing until they show.
+	// With a view open, or the island's buttons scrolled away, the rail carries the answer keys; while the buttons
+	// are on screen they are the keys, so the rail keeps only what the island does not show.
 	const layer = inspection === "open" || terms === "open";
 	const choices: PermissionChoicesHint | undefined = layer ? undefined : choicesShown ? "on-card" : "below";
 	const entries = permissionHintEntries(composerHasDraft, inspection, terms, scrollable, stopVerb, choices);
-	// A narrow card names the terms and inspect keys in its own choice rows, so the rail does not repeat them.
 	const onCard = new Set<string>(
-		choicesShown && readingKeysShown && !layer
-			? [permissionKeyLabel(PERMISSION_TERMS_KEY), permissionKeyLabel(MUTATION_PREVIEW_KEY)]
+		choices === "on-card"
+			? [
+					"Enter",
+					"Backspace",
+					"Esc",
+					permissionKeyLabel(PERMISSION_STOP_KEY),
+					// The island's position row names the arrows beside the window they move.
+					GLYPH.upDown,
+					...(readingKeysShown ? [permissionKeyLabel(PERMISSION_TERMS_KEY), permissionKeyLabel(MUTATION_PREVIEW_KEY)] : []),
+				]
 			: [],
 	);
 	return fitHintEntries(
