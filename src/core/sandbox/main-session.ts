@@ -960,6 +960,17 @@ export function documentReaderSandboxProblem(availability: SandboxAvailability =
  * runtime sockets are masked with the worker sandbox's own list, and the
  * agent socket variable goes with them.
  */
+function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	if (policy.readOnly === true) return undefined;
+	const raw = env.TMPDIR?.trim();
+	if (!raw || !path.isAbsolute(raw)) return undefined;
+	const physical = physicalSandboxPath(raw);
+	if (physical === (canonicalizePath("/tmp") ?? "/tmp")) return undefined;
+	if (lstatSync(physical, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
+	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === physical)) return undefined;
+	return physical;
+}
+
 export function mainSandboxInvocationSpec(
 	policy: MainSandboxPolicy,
 	command: SandboxCommand,
@@ -967,6 +978,7 @@ export function mainSandboxInvocationSpec(
 	maskedPaths: ReadonlyArray<SandboxMaskedPath>,
 	npmUserConfig?: string,
 	env: NodeJS.ProcessEnv = process.env,
+	tmpBind?: string,
 ): SandboxInvocationSpec {
 	return {
 		command,
@@ -984,6 +996,7 @@ export function mainSandboxInvocationSpec(
 				}
 			: {
 					privateTmp: false,
+					...(tmpBind !== undefined ? { tmpBind } : {}),
 					...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
 					...(policy.sandboxCache !== undefined
 						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy) }
@@ -1175,22 +1188,19 @@ function planMainSandboxLaunch(
 				)
 			: null;
 	const revealed = revealedFiles(policy.env.revealFiles);
+	const tmpBind = availability.backend === "bwrap" ? mainSandboxTmpBind(physicalPolicy) : undefined;
 	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
+	const tempRoots = [
+		...(tmpBind === undefined ? ["/tmp"] : []),
+		"/var/tmp",
+		tmpdir(),
+		...policy.secretRoots.scratchRoots,
+	].filter((root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp");
 	const baseMasks = [
 		...workerSandboxMasks(),
-		...mainSandboxAgentMasks(process.env, "/tmp", tempEntries),
-		...mainSandboxKerberosMasks(
-			process.env,
-			["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots],
-			process.getuid?.(),
-			tempEntries,
-		),
-		...(availability.backend === "bwrap"
-			? mainSandboxModuleCacheMasks(
-					["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots],
-					policy.writableRoots,
-				)
-			: []),
+		...mainSandboxAgentMasks(process.env, tmpBind ?? "/tmp", tempEntries),
+		...mainSandboxKerberosMasks(process.env, tempRoots, process.getuid?.(), tempEntries),
+		...(availability.backend === "bwrap" ? mainSandboxModuleCacheMasks(tempRoots, policy.writableRoots) : []),
 		...hookMasks,
 		...(configMask === null && policy.env.maskSettings === true ? settingsFileMasks() : []),
 	].filter((mask) => !(mask.kind === "file" && revealed.has(mask.path)));
@@ -1209,15 +1219,15 @@ function planMainSandboxLaunch(
 		).masks,
 	];
 	// The command sees the host's network namespace, and outside a read-only
-	// run its /tmp, where a multiplexer, display or daemon socket runs code
-	// outside the sandbox.
+	// run (or a TMPDIR bind onto /tmp) its /tmp, where a multiplexer, display
+	// or daemon socket runs code outside the sandbox.
 	const sockets = sandboxLaunchFilters(
 		policy.unixSockets,
 		availability,
 		{
 			workspaceRoots: [policy.secretRoots.workspace],
 			scratchRoots: policy.secretRoots.scratchRoots,
-			privateTmp: policy.readOnly === true,
+			privateTmp: policy.readOnly === true || tmpBind !== undefined,
 		},
 		[...baseMasks, ...secretMasks],
 	);
@@ -1264,6 +1274,8 @@ function planMainSandboxLaunch(
 			physicalSandboxPath(cwd),
 			[...aliased, ...startup.masks, ...(homeReads?.masks ?? [])],
 			npmUserConfig,
+			process.env,
+			tmpBind,
 		),
 		...sockets.fields,
 		...(homeReads !== undefined ? { readRestriction: homeReads.restriction } : {}),
