@@ -92,22 +92,25 @@ function timerFill(
 	const remaining = clock?.remainingMs ?? null;
 	const urgent = clock !== null && !clock.held && remaining !== null && remaining <= TIMER_DIGITS_MS;
 	const time = remaining === null ? "" : formatCountdown(remaining);
-	const label =
-		clock === null
-			? ""
-			: clock.held
-				? time
-					? `held ${GLYPH.sep} ${time}`
-					: "held"
-				: urgent
-					? `${time} ${GLYPH.sep} ${clock.outcome}`
-					: "";
+	const held = time ? `held ${GLYPH.sep} ${time}` : "held";
 	const tone = urgent ? "attention" : "annotation";
-	const key =
-		explain === null
-			? ""
-			: `${raised.fg("decisionKey", compactKeyLabel(explain.key))} ${raised.fg("keyboardHint", explain.verb)}`;
-	const tail = [label ? raised.fg(tone, label) : "", key].filter(Boolean).join(raised.fg("separator", ` ${GLYPH.sep} `));
+	const sep = raised.fg("separator", ` ${GLYPH.sep} `);
+	const keyCap = explain === null ? "" : raised.fg("decisionKey", compactKeyLabel(explain.key));
+	const forms = (label: string): string[] => {
+		const painted = label ? raised.fg(tone, label) : "";
+		const join = (key: string): string => [painted, key].filter(Boolean).join(sep);
+		return explain === null ? [painted] : [join(`${keyCap} ${raised.fg("keyboardHint", explain.verb)}`), join(keyCap)];
+	};
+	// A narrow edge gives up the key's verb, then the outcome word, then the key, so the time is the last to go.
+	const candidates =
+		clock === null
+			? forms("")
+			: clock.held
+				? forms(held)
+				: urgent
+					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), raised.fg(tone, time)]
+					: forms("");
+	const tail = candidates.find((form) => visibleWidth(form) + 4 <= cells) ?? "";
 	const track = Math.max(0, cells - (tail ? visibleWidth(tail) + 3 : 0));
 	const whole = Math.max(clock?.windowMs ?? remaining ?? 1, remaining ?? 0, 1);
 	const lit =

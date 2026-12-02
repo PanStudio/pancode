@@ -389,8 +389,10 @@ class PermissionOverlayBody implements PermissionOverlayBodyHandle {
 			verdict.slice(0, 1),
 			[],
 		];
-		const head =
-			budget <= 0 ? (heads[0] ?? []) : (heads.find((rows_) => budget - rows_.length >= Math.min(rows.length, 2)) ?? []);
+		const whole = heads[0] ?? [];
+		const head = budget <= 0 ? whole : (heads.find((pinned) => budget - pinned.length >= Math.min(rows.length, 2)) ?? []);
+		// What the head gave up opens the window, so it is reached by scrolling rather than lost.
+		rows.unshift(...whole.filter((row) => !head.includes(row)));
 		const room = budget <= 0 ? rows.length : Math.max(1, budget - head.length);
 		// The position row is counted inside the budget, and yields only when a single row is all there is.
 		const visible = rows.length <= room ? rows.length : room >= 2 ? room - 1 : room;
