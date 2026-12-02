@@ -955,9 +955,14 @@ async function runCampaignLoop(
 		for (const timer of timers) clearTimeout(timer);
 		operator?.removeEventListener("abort", onOperatorAbort);
 		if (terminalZeroKept) {
-			await worktrees.refs.delete(campaign.id, campaign.base).catch((err) => {
-				log(`could not delete unused ${campaign.ref}: ${errorText(err)}`);
-			});
+			await worktrees.refs
+				.delete(campaign.id, campaign.base)
+				.then((deleted) => {
+					if (!deleted) log(`kept ${campaign.ref}: ref moved past ${campaign.base.slice(0, 12)}`);
+				})
+				.catch((err) => {
+					log(`could not delete unused ${campaign.ref}: ${errorText(err)}`);
+				});
 		}
 	}
 }
