@@ -26,11 +26,15 @@ export const RISK_MARK: Readonly<Record<IslandRisk, { glyph: string; word: strin
 	error: { glyph: GLYPH.running, word: "high risk" },
 };
 
-/** Time left (null while a hold stopped it with no limit), whether a hold stopped it, and the whole window it had. */
+/**
+ * Time left (null while a hold stopped it with no limit), whether a hold stopped it, the whole window it had, and the
+ * word for what running out does, which the edge shows beside the digits (`0:05 · denies`).
+ */
 export interface IslandClock {
 	remainingMs: number | null;
 	held: boolean;
 	windowMs: number | null;
+	outcome: string;
 }
 
 /** An answer: its words and the short form a narrow island falls back to, the key that presses it, and whether it can yet. */
@@ -49,12 +53,16 @@ export interface IslandWindow {
 	buttonsShown: boolean;
 }
 
-/** The island's rows: its frame around `rows`, every row exactly `width` cells, the bottom edge its timer. */
+/**
+ * The island's rows: its frame around `rows`, every row exactly `width` cells, the bottom edge its timer. `explain` is
+ * the key that opens the timer's sentence; the edge is pinned in every form, so the key stays on the face at any width.
+ */
 export function islandFrame(
 	theme: PancodeTheme,
 	rows: ReadonlyArray<string>,
 	width: number,
 	clock: IslandClock | null,
+	explain: { key: string; verb: string } | null = null,
 ): string[] {
 	const raised = onRaisedTheme(theme);
 	const inner = Math.max(1, width - ISLAND_FRAME);
@@ -64,7 +72,7 @@ export function islandFrame(
 	return [
 		edge(GLYPH.roundTopLeft, GLYPH.roundTopRight, raised.fg("border", GLYPH.rule.repeat(Math.max(0, width - 2)))),
 		...rows.map((row) => paintRaisedSurfaceSpan(theme, `${rail} ${padAnsi(row, inner)} ${rail}`, width)),
-		edge(GLYPH.roundBottomLeft, GLYPH.roundBottomRight, timerFill(theme, clock, Math.max(0, width - 2))),
+		edge(GLYPH.roundBottomLeft, GLYPH.roundBottomRight, timerFill(theme, clock, explain, Math.max(0, width - 2))),
 	];
 }
 
@@ -74,20 +82,43 @@ export function islandFrame(
  * hold that still ends at a ceiling keeps draining and shows that clock. Without a known window the bar reads full: it
  * never claims a share of a wait it cannot measure.
  */
-function timerFill(theme: PancodeTheme, clock: IslandClock | null, cells: number): string {
+function timerFill(
+	theme: PancodeTheme,
+	clock: IslandClock | null,
+	explain: { key: string; verb: string } | null,
+	cells: number,
+): string {
 	const raised = onRaisedTheme(theme);
-	if (clock === null) return raised.fg("border", GLYPH.rule.repeat(cells));
-	const { remainingMs: remaining, held } = clock;
-	const urgent = remaining !== null && remaining <= TIMER_DIGITS_MS;
+	const remaining = clock?.remainingMs ?? null;
+	const urgent = clock !== null && !clock.held && remaining !== null && remaining <= TIMER_DIGITS_MS;
 	const time = remaining === null ? "" : formatCountdown(remaining);
-	const label = held ? (time ? `held ${GLYPH.sep} ${time}` : "held") : urgent ? time : "";
+	const held = time ? `held ${GLYPH.sep} ${time}` : "held";
 	const tone = urgent ? "attention" : "annotation";
-	const track = Math.max(0, cells - (label ? visibleWidth(label) + 3 : 0));
-	const whole = Math.max(clock.windowMs ?? remaining ?? 1, remaining ?? 0, 1);
+	const sep = raised.fg("separator", ` ${GLYPH.sep} `);
+	const keyCap = explain === null ? "" : raised.fg("decisionKey", compactKeyLabel(explain.key));
+	const forms = (label: string): string[] => {
+		const painted = label ? raised.fg(tone, label) : "";
+		const join = (key: string): string => [painted, key].filter(Boolean).join(sep);
+		return explain === null ? [painted] : [join(`${keyCap} ${raised.fg("keyboardHint", explain.verb)}`), join(keyCap)];
+	};
+	// A narrow edge gives up the key's verb, then the outcome word, then the key, so the time is the last to go.
+	const candidates =
+		clock === null
+			? forms("")
+			: clock.held
+				? forms(held)
+				: urgent
+					? [...forms(`${time} ${GLYPH.sep} ${clock.outcome}`), ...forms(time), raised.fg(tone, time)]
+					: forms("");
+	const tail = candidates.find((form) => visibleWidth(form) + 4 <= cells) ?? "";
+	const track = Math.max(0, cells - (tail ? visibleWidth(tail) + 3 : 0));
+	const whole = Math.max(clock?.windowMs ?? remaining ?? 1, remaining ?? 0, 1);
 	const lit =
-		remaining === null || remaining <= 0 ? 0 : Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
-	const bar = `${raised.fg(tone, GLYPH.meterFull.repeat(lit))}${raised.fg("border", GLYPH.meterEmpty.repeat(track - lit))}`;
-	return label ? `${bar}${raised.fg(tone, ` ${label} `)}${raised.fg("border", GLYPH.rule)}` : bar;
+		clock === null || remaining === null || remaining <= 0
+			? 0
+			: Math.min(track, Math.max(1, Math.round((track * remaining) / whole)));
+	const bar = `${raised.fg(tone, GLYPH.meterFull.repeat(lit))}${raised.fg("border", (clock === null ? GLYPH.rule : GLYPH.meterEmpty).repeat(track - lit))}`;
+	return tail ? `${bar} ${tail} ${raised.fg("border", GLYPH.rule)}` : bar;
 }
 
 /** The verdict: who wants what, painted by the caller, with the risk tag at the right, or ahead of it when it wraps. */

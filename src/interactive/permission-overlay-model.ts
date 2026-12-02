@@ -148,18 +148,20 @@ export function permissionOverlayHint(
 	const entries = permissionHintEntries(inspection, terms, scrollable, stopVerb ?? undefined, choices).filter(
 		(entry) => stopVerb !== null || entry.key !== permissionKeyLabel(PERMISSION_STOP_KEY),
 	);
-	const onCard = new Set<string>(
-		choices === "on-card"
+	const onCard = new Set<string>([
+		// The island's bottom edge names the terms key on the card face in every form, the reading form included.
+		...(layer ? [] : [permissionKeyLabel(PERMISSION_TERMS_KEY)]),
+		...(choices === "on-card"
 			? [
 					"Enter",
 					"Esc",
 					permissionKeyLabel(PERMISSION_STOP_KEY),
 					// The island's position row names the arrows beside the window they move.
 					GLYPH.upDown,
-					...(readingKeysShown ? [permissionKeyLabel(PERMISSION_TERMS_KEY), permissionKeyLabel(MUTATION_PREVIEW_KEY)] : []),
+					...(readingKeysShown ? [permissionKeyLabel(MUTATION_PREVIEW_KEY)] : []),
 				]
-			: [],
-	);
+			: []),
+	]);
 	return fitHintEntries(
 		entries.filter((entry) => !onCard.has(entry.key)),
 		innerWidth - 3,
