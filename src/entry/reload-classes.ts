@@ -76,7 +76,7 @@ interface ReloadClassesDeps {
 	mcp?: {
 		/** The session's MCP source; absent when this session loaded none. */
 		source():
-			| (Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>)
+			| (Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>)
 			| null
 			| undefined;
 		/** No turn is streaming or preparing; a swap waits for it. */
@@ -142,15 +142,26 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 	};
 	const MCP_RELOAD_REFRESH_TIMEOUT_MS = 10_000;
 	const refreshTrustedSwapped = async (
-		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>,
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>,
 		swap: McpDeclarationReload,
 	): Promise<string[]> => {
 		const refresh = source.refresh;
 		if (typeof refresh !== "function") return [];
 		const untrusted = new Set(swap.needsTrust);
-		const trusted = [...swap.added, ...swap.changed].filter((id) => !untrusted.has(id));
-		if (trusted.length === 0) return [];
 		const readOnly = deps.mcp?.readOnly?.() === true;
+		const readAllowed =
+			readOnly && typeof source.catalog === "function"
+				? new Set(
+						source
+							.catalog()
+							.servers.filter((server) => server.actionClass === "read" || server.status === "connected")
+							.map((server) => server.id),
+					)
+				: null;
+		const trusted = [...swap.added, ...swap.changed].filter(
+			(id) => !untrusted.has(id) && (readAllowed === null || readAllowed.has(id)),
+		);
+		if (trusted.length === 0) return [];
 		const results = await Promise.allSettled(
 			trusted.map((id) =>
 				refresh(id, {
@@ -174,7 +185,7 @@ export function createReloadClasses(deps: ReloadClassesDeps): ReloadClassesContr
 		return reasons;
 	};
 	const deferMcpSwap = (
-		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh">>,
+		source: Pick<McpCapabilitySource, "reloadDeclarations"> & Partial<Pick<McpCapabilitySource, "refresh" | "catalog">>,
 	): void => {
 		const gen = ++mcpDeferralGen;
 		mcpDeferral.defer(async () => {
