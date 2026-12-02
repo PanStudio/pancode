@@ -1121,6 +1121,7 @@ function scriptScopeFacts(
 	const tempNamed =
 		temp !== null && temp !== undefined && temp.env !== null && messages.some((text) => TMPDIR_REFERENCE.test(text));
 	return scripts.flatMap((script) => {
+		if ("withheld" in script) return [];
 		for (let dir = path.dirname(script.path); dir !== path.dirname(dir) && dir !== home; dir = path.dirname(dir)) {
 			const spellings = [dir, ...(isSameOrDescendant(dir, home) ? [`~/${path.relative(home, dir)}`] : [])];
 			if (spellings.some((spelling) => messages.some((text) => namesDirectory(text, spelling)))) {
