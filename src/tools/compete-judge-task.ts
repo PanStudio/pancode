@@ -103,6 +103,7 @@ export function renderCompeteJudgeTask(
 			const scope = summarizeDiffScope(runs[index]?.diff?.patch ?? null);
 			return JSON.stringify({
 				candidate: candidate.index,
+				...(candidate.member !== undefined ? { member: candidate.member } : {}),
 				branch: candidate.branch,
 				worktree: candidate.path,
 				diffStat: stats[index] ?? "unavailable",

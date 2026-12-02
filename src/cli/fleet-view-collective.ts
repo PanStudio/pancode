@@ -108,7 +108,7 @@ function formatSettle(policy: ScopedCollectiveView["policy"]): string {
 		case "gate":
 			return `gate(cycles=${policy.settle.cycles})`;
 		case "winner":
-			return `winner(confirm=${policy.settle.confirm})`;
+			return `winner(confirm=${policy.settle.confirm}${policy.settle.select === "score" ? ", select=score" : ""})`;
 		case "synthesis":
 			return `synthesis(${policy.settle.synthesis})`;
 	}
@@ -284,14 +284,23 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 	if (collective.verdicts.length > 0) {
 		lines.push(`verdicts (${collective.verdicts.length}):`);
 		for (const verdict of collective.verdicts) {
-			const winner = verdict.winner !== undefined ? ` winner=${verdict.winner}` : "";
+			const winner =
+				verdict.winner !== undefined
+					? ` winner=${verdict.winner}${verdict.winnerMember !== undefined ? `.${verdict.winnerMember}` : ""}`
+					: "";
 			const task = verdict.task !== undefined ? ` task=${verdict.task}` : "";
+			const scores =
+				verdict.scores !== undefined && verdict.scores.length > 0
+					? ` scores=[${verdict.scores
+							.map((entry) => `${entry.member}${entry.teamMember !== undefined ? `.${entry.teamMember}` : ""}:${entry.value}`)
+							.join(",")}]`
+					: "";
 			const decisions =
 				verdict.decisions.length > 0 ? ` decisions=[${verdict.decisions.map((d) => `${d.id}:${d.act}`).join(",")}]` : "";
 			lines.push(
 				...wrapViewerValue(
 					`  ${verdict.id} [${verdict.outcome}] `,
-					`cycle=${verdict.cycle}${task}${winner} ${sanitizeBounded(verdict.decision, DETAIL_MAX_WIDTH)}${decisions}`,
+					`cycle=${verdict.cycle}${task}${winner}${scores} ${sanitizeBounded(verdict.decision, DETAIL_MAX_WIDTH)}${decisions}`,
 					columns,
 				),
 			);
@@ -356,6 +365,37 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 	return lines;
 }
 
+function teamSlotOf(collective: ScopedCollectiveView): number | undefined {
+	return collective.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
+}
+
+function contestTeamsByParent(collectives: ReadonlyArray<ScopedCollectiveView>): {
+	teamsByContest: Map<string, Array<{ slot: number | undefined; collective: ScopedCollectiveView }>>;
+	nestedIds: Set<string>;
+} {
+	const contestByRoot = new Map<string, ScopedCollectiveView>();
+	for (const collective of collectives) {
+		if (collective.policy.form === "competitors" && collective.policy.root !== undefined) {
+			contestByRoot.set(collective.policy.root, collective);
+		}
+	}
+	const teamsByContest = new Map<string, Array<{ slot: number | undefined; collective: ScopedCollectiveView }>>();
+	const nestedIds = new Set<string>();
+	for (const collective of collectives) {
+		if (collective.policy.form !== "peers" || collective.policy.root === undefined) continue;
+		const parent = contestByRoot.get(collective.policy.root);
+		if (parent === undefined || parent.id === collective.id) continue;
+		const list = teamsByContest.get(parent.id) ?? [];
+		list.push({ slot: teamSlotOf(collective), collective });
+		teamsByContest.set(parent.id, list);
+		nestedIds.add(collective.id);
+	}
+	for (const list of teamsByContest.values()) {
+		list.sort((left, right) => (left.slot ?? Number.MAX_SAFE_INTEGER) - (right.slot ?? Number.MAX_SAFE_INTEGER));
+	}
+	return { teamsByContest, nestedIds };
+}
+
 /** Pure renderer over a `CollectivesSnapshot` (spec §8). */
 export function renderCollectivesView(
 	snapshot: CollectivesSnapshot,
@@ -364,6 +404,14 @@ export function renderCollectivesView(
 	const columns = Math.max(MIN_WIDTH, options.width ?? DEFAULT_WIDTH);
 	const rule = GLYPH.rule.repeat(columns);
 	const filtered = filterSnapshot(snapshot, options.collectiveId);
+	const { teamsByContest, nestedIds } =
+		options.collectiveId === undefined
+			? contestTeamsByParent(filtered.collectives)
+			: {
+					teamsByContest: new Map<string, Array<{ slot: number | undefined; collective: ScopedCollectiveView }>>(),
+					nestedIds: new Set<string>(),
+				};
+	const topLevel = filtered.collectives.filter((collective) => !nestedIds.has(collective.id));
 	const lines: string[] = [];
 
 	lines.push(
@@ -384,16 +432,28 @@ export function renderCollectivesView(
 	}
 	lines.push(rule);
 
-	if (filtered.collectives.length === 0) {
+	if (topLevel.length === 0) {
 		lines.push(
 			options.collectiveId !== undefined
 				? `collective '${options.collectiveId}' not found in ledger ${filtered.ledger}.`
 				: `no collectives recorded in ledger ${filtered.ledger}.`,
 		);
 	} else {
-		for (const [index, collective] of filtered.collectives.entries()) {
+		for (const [index, collective] of topLevel.entries()) {
 			if (index > 0) lines.push(rule);
 			lines.push(...renderOneCollective(collective, columns));
+			const teams = teamsByContest.get(collective.id);
+			if (teams !== undefined && teams.length > 0) {
+				lines.push(`teams (${teams.length}):`);
+				for (const team of teams) {
+					const header =
+						team.slot !== undefined ? `  team slot ${team.slot} (${team.collective.id}):` : `  team ${team.collective.id}:`;
+					lines.push(truncatePlain(header, columns));
+					for (const teamLine of renderOneCollective(team.collective, Math.max(MIN_WIDTH, columns - 4))) {
+						lines.push(`    ${teamLine}`);
+					}
+				}
+			}
 		}
 	}
 

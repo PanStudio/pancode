@@ -539,6 +539,14 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 							{ description: "Compete candidates, 2 to 4 (default 2), or one {connection, model} each." },
 						),
 					),
+					team: Type.Optional(
+						Type.Integer({
+							minimum: 1,
+							maximum: 4,
+							description:
+								"Members per compete candidate team, 1 to 4 (default 1); candidates * team at most 8; team > 1 requires select.",
+						}),
+					),
 					select: Type.Optional(
 						Type.Object(
 							{
@@ -564,7 +572,9 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 					apply_winner: Type.Optional(
 						Type.Object(
 							{
-								branch: Type.String({ description: "Preserved winner branch: pancode/compete/<group>/<n>." }),
+								branch: Type.String({
+									description: "Preserved winner branch: pancode/compete/<group>/<n> or <slot>.<member>.",
+								}),
 								cwd: Type.Optional(Type.String({ description: "Repository root (default: current directory)." })),
 							},
 							{

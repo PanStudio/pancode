@@ -264,6 +264,16 @@ export function competeStanceLiner(stance: CompeteStance): string {
 }
 
 /**
+ * One-paragraph team liner appended to each member's task when a compete candidate is a team of `k > 1` workers.
+ * Teammates share one peers board and one stance while working in isolated worktrees.
+ */
+export function renderCompeteTeamMemberTask(originalTask: string, teamSize: number): string {
+	if (teamSize <= 1) return originalTask;
+	const liner = `You are one of ${teamSize} teammates holding this same task in isolated copies of the repository. Use the team board to share findings, approaches, and what works with your teammates; your worktrees are separate, so you will not overwrite each other's files. The team is scored by its best verified member.`;
+	return `${originalTask}\n\n${liner}`;
+}
+
+/**
  * Whether a run's system prompt is one the coordinator wrote for its gate role. A reviewer's is the pinned prompt or,
  * given the recipe the run seats, exactly that recipe's body composed with the gate contract by
  * {@link reviewerGatePrompt}; any other text is a caller persona.

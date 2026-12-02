@@ -24,6 +24,9 @@ export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge an
 export const COMPETE_SELECT_ONLY_MESSAGE = "dispatch: select is supported only for compete dispatch";
 const COMPETE_MIN_CANDIDATES = 2;
 export const COMPETE_MAX_CANDIDATES = 4;
+const COMPETE_MIN_TEAM = 1;
+export const COMPETE_MAX_TEAM = 4;
+const COMPETE_MAX_TOTAL_WORKERS = 8;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
 export function councilSettingsFromArgs(
@@ -244,20 +247,48 @@ export function competeSettingsFromArgs(
 		}
 		candidates = args.candidates;
 	}
+	let team = COMPETE_MIN_TEAM;
+	if (args.team !== undefined) {
+		if (
+			typeof args.team !== "number" ||
+			!Number.isInteger(args.team) ||
+			args.team < COMPETE_MIN_TEAM ||
+			args.team > COMPETE_MAX_TEAM
+		) {
+			return {
+				ok: false,
+				message: `dispatch: team must be an integer ${COMPETE_MIN_TEAM}..${COMPETE_MAX_TEAM}`,
+			};
+		}
+		team = args.team;
+	}
+	if (candidates * team > COMPETE_MAX_TOTAL_WORKERS) {
+		return {
+			ok: false,
+			message: `dispatch: compete candidates * team (${candidates} * ${team} = ${candidates * team}) exceeds the cap of ${COMPETE_MAX_TOTAL_WORKERS}`,
+		};
+	}
 	const selectResult = competeSelectFromArgs(args, cwd);
 	if (!selectResult.ok) return selectResult;
+	if (team > 1 && selectResult.select === undefined) {
+		return {
+			ok: false,
+			message: "dispatch: compete with team > 1 requires select (a team's standing is its best verified member)",
+		};
+	}
 	if (args.judge !== undefined && !isRecord(args.judge)) {
 		return { ok: false, message: "dispatch: judge must be an options object" };
 	}
 	const routes = candidateRoutes !== undefined ? { candidateRoutes } : {};
+	const teamField = team > 1 ? { team } : {};
 	const select = selectResult.select !== undefined ? { select: selectResult.select } : {};
-	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...routes, ...select } };
+	if (!isRecord(args.judge)) return { ok: true, compete: { candidates, ...teamField, ...routes, ...select } };
 	const judge: NonNullable<DispatchCompeteSettings["judge"]> = {};
 	for (const key of ["agent", "model", "connection", "node"] as const) {
 		const value = stringArg(args.judge, key);
 		if (value !== undefined) judge[key] = value;
 	}
-	return { ok: true, compete: { candidates, ...routes, ...select, judge } };
+	return { ok: true, compete: { candidates, ...teamField, ...routes, ...select, judge } };
 }
 
 /** Dispatch calls already warned about overlapping write roots, so preview and run warn once. */

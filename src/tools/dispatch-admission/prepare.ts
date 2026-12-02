@@ -360,6 +360,9 @@ export function prepareStrippedArguments(
 			return shapeRejection(args, "council_verification_unsupported");
 		}
 	}
+	if (mode !== "compete" && args.team !== undefined) {
+		return shapeRejection(args, "dispatch: team is only supported in compete mode");
+	}
 	// A detach the runner cannot honour is refused here, with the runner's own words, so normalize notices
 	// describing rewrites of a request that never runs are dropped with it (CLI-P34).
 	if (args.detach === true) {
@@ -436,21 +439,26 @@ export function prepareStrippedArguments(
 			const base = parsed.requests[0];
 			if (base === undefined) return shapeRejection(args, COMPETE_SINGLE_TASK_MESSAGE);
 			const subjects: Array<{ runId: string; digest: null }> = [];
+			const teamSize = compete.team ?? 1;
+			let position = 0;
 			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
-				subjects.push({ runId: `plan-candidate-${candidate}`, digest: null });
-				tasks.push(
-					resolveTask(
-						withRunRole(
-							{
-								...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
-								gate: { role: "candidate", group: "plan-preview", cycle: candidate },
-							},
-							roleFacts,
+				for (let member = 1; member <= teamSize; member += 1) {
+					position += 1;
+					subjects.push({ runId: `plan-candidate-${position}`, digest: null });
+					tasks.push(
+						resolveTask(
+							withRunRole(
+								{
+									...withCompeteCandidateRoute(base, compete.candidateRoutes, candidate),
+									gate: { role: "candidate", group: "plan-preview", cycle: candidate },
+								},
+								roleFacts,
+							),
+							"candidate",
+							position,
 						),
-						"candidate",
-						candidate,
-					),
-				);
+					);
+				}
 			}
 			tasks.push(
 				resolveTask(
