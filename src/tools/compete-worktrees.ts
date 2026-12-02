@@ -918,6 +918,32 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 
 const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
+/** Actual candidate indices owned by an active or preserved compete group, without any fixed upper bound. */
+function preservedCandidateIndices(canonical: string, ownership: CompeteGroupOwnership): Set<number> {
+	const indices = new Set<number>();
+	if (ownership.winnerIndex !== undefined) indices.add(ownership.winnerIndex);
+	try {
+		for (const branch of exactGroupBranches(canonical, ownership.group)) {
+			const index = Number.parseInt(branch.split("/").at(-1) ?? "", 10);
+			if (Number.isInteger(index) && index >= 1) indices.add(index);
+		}
+	} catch {
+		// Best-effort branch inspection; manifest and worktree directory entries still apply.
+	}
+	try {
+		for (const child of readdirSync(ownership.directory, { withFileTypes: true })) {
+			if (!child.isDirectory()) continue;
+			const match = /^candidate-(\d+)$/u.exec(child.name);
+			if (!match) continue;
+			const index = Number.parseInt(match[1] ?? "", 10);
+			if (Number.isInteger(index) && index >= 1) indices.add(index);
+		}
+	} catch {
+		// Group directory vanished concurrently.
+	}
+	return indices;
+}
+
 /**
  * Prune `refs/pancode/compete/*` recovery refs whose commits are already merged into HEAD or whose
  * age exceeds the 14-day retention window while no active/preserved compete group still owns them (#170).
@@ -938,7 +964,7 @@ export function pruneCompeteCheckpointRefs(root: string, options: { maxAgeMs?: n
 			if (!entry.isDirectory() || !SAFE_GROUP.test(entry.name)) continue;
 			const ownership = loadCompeteGroup(canonical, entry.name);
 			if (ownership === null) continue;
-			for (let index = 1; index <= 16; index += 1) {
+			for (const index of preservedCandidateIndices(canonical, ownership)) {
 				protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}`));
 			}
 		}
