@@ -135,7 +135,7 @@ export type WorkspaceLaunchResult =
 function workspaceHostEnv(env: NodeJS.ProcessEnv, layout: HostLayout): NodeJS.ProcessEnv {
 	const out: NodeJS.ProcessEnv = {};
 	for (const [key, value] of Object.entries(env)) {
-		if (!key.startsWith("HERDR_")) out[key] = value;
+		if (!key.startsWith("HERDR_") && key !== "PANCODE_MANAGED_PANE") out[key] = value;
 	}
 	return { ...out, ...layout.hostEnv };
 }

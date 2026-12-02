@@ -255,7 +255,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				? [
 						withPanes.createMuxDomainModule({
 							log: (level, message) => {
-								if (level === "warning") bootStderr(`[mux] ${message}\n`);
+								if (level === "warning") bootStderr(`PanCode: terminal panes: ${message}\n`);
 							},
 							onSessionOutputStyle: (listener) => outputStyleListeners.add(listener),
 						}),

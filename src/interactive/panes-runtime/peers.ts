@@ -139,8 +139,11 @@ export function createPanesPeerOperations(
 					cwd,
 					label,
 					title: label,
-					// A second PanCode must run against this PanCode's directories and keys, not the pane host's.
-					...(request.peer === "pancode" ? { env: pancodePaneEnv(process.env, ctx.getSettings().connections) } : {}),
+					// A second PanCode must run against this PanCode's directories and keys, not the pane host's,
+					// and keep desktop notifications muted so managed peer panes do not spam the session (D2).
+					...(request.peer === "pancode"
+						? { env: pancodePaneEnv(process.env, ctx.getSettings().connections, { managedPane: true }) }
+						: {}),
 				});
 				if (ref === null) return { status: "unavailable", reason: `pane host refused to open ${label}` };
 				if ("refused" in ref) return { status: "refused", reason: ref.refused };
