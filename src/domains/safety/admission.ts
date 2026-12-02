@@ -506,9 +506,23 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			candidate?.kind === "ask" &&
 			isSettingsConfirmationRule(candidate.confirmationRuleId ?? candidate.policy?.ruleId ?? candidate.match?.ruleId),
 	);
-	const netAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
-	const decision = netAsk ?? primary;
+	const rawNetAsk = settingsAsk ?? allDecisions.find((candidate) => candidate?.kind === "ask");
 	const call = input.capability ?? input.effects[0] ?? { tool: "unknown" };
+	const containedWorkerCd =
+		principal === "worker" &&
+		settingsAsk === undefined &&
+		!isSettingsConfirmationRule(input.confirmationRuleId) &&
+		rawNetAsk !== undefined &&
+		rawNetAsk.kind === "ask" &&
+		rawNetAsk.confirmationRuleId === undefined &&
+		rawNetAsk.policy?.ruleId === undefined &&
+		rawNetAsk.match?.ruleId === undefined &&
+		capabilityDecision?.kind !== "ask" &&
+		effectDecisions.every(
+			(d, at) => d.kind !== "ask" || workerSandboxContainedCdOnly(input.effects[at] ?? call, d, input),
+		);
+	const netAsk = containedWorkerCd ? undefined : rawNetAsk;
+	const decision = netAsk ?? primary;
 	const actionClass = decision.classification.actionClass;
 	const readOutside = effectDecisions.some((d) => d.policy?.readScope === "outside-workspace");
 
