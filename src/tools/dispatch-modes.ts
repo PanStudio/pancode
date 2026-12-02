@@ -472,7 +472,7 @@ async function recordBatchWorktreeSubmissions(
 					undefined,
 					worktree.root !== undefined && existsSync(worktree.root) ? { path: measureCwd, root: worktree.root } : measureCwd,
 				);
-				check = await measureSubmissionSelect(measureCwd, select, shellSandbox);
+				check = await measureSubmissionSelect(measureCwd, select, commit, shellSandbox);
 			}
 			recordSubmission(
 				{ ledger: board.ledger, collective: board.collective, member: attempt.member },

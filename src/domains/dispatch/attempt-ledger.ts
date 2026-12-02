@@ -156,12 +156,14 @@ export type SubmissionSelectRule = NonNullable<DispatchRequest["submissionSelect
 export async function measureSubmissionSelect(
 	cwd: string,
 	select: SubmissionSelectRule,
+	commit: string,
 	shellSandbox?: MainSandboxPolicy,
 ): Promise<NonNullable<SubmissionFact["check"]>> {
 	const measured = await measureDeclaredCheck({
 		cwd,
-		check: select.check,
+		check: select.resolved,
 		metric: select.metric,
+		commit,
 		...(shellSandbox !== undefined ? { shellSandbox } : {}),
 	});
 	return {
@@ -170,7 +172,7 @@ export async function measureSubmissionSelect(
 		metric: select.metric,
 		direction: select.direction,
 		...(measured.ok ? { value: measured.value } : {}),
-		...(measured.receipt !== undefined ? { receipt: measured.receipt } : {}),
+		...(measured.ran ? { receipt: measured.receipt } : {}),
 	};
 }
 
@@ -214,7 +216,7 @@ export async function submitFromSeat(
 	const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
 	const resolvedVerification = context.resolvedVerification;
 	if (context.select !== undefined) {
-		check = await measureSubmissionSelect(worktree.path, context.select, shellSandbox);
+		check = await measureSubmissionSelect(worktree.path, context.select, snapshot.commit, shellSandbox);
 		measured = true;
 	} else if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
 		const sharedVenv = hasSharedWorktreeVenv(worktree);
