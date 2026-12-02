@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GIT_GLOBAL_VALUE_OPTIONS } from "../../core/internal-git.js";
 import { scanShellLike } from "./shell-scan.js";
+import { segmentShellScript } from "./shell-segments.js";
 
 /**
  * Words a shell runs as a wrapper around the command that follows them, with
@@ -120,16 +121,60 @@ export function gitCommandArgv(words: ReadonlyArray<string>): { argv: string[]; 
 	return { argv: words.slice(start + 1), bare: start === 0 && executable === "git" };
 }
 
-/** Canonical Git scans cover alternate spellings while retaining the original conservative candidates. */
-export function normalizedGitCommands(command: string): string[] {
+const GIT_NORMALIZED_SUBCOMMANDS = new Set([
+	"clean",
+	"reset",
+	"push",
+	"checkout",
+	"restore",
+	"branch",
+	"stash",
+	"reflog",
+	"gc",
+	"filter-branch",
+]);
+
+const MAX_NESTED_GIT_SHELL_DEPTH = 3;
+
+function recordGitConfigAlias(spec: string, aliases: Map<string, string>): void {
+	const eq = spec.indexOf("=");
+	if (eq <= 0) return;
+	const key = spec.slice(0, eq).trim();
+	if (!/^alias\./iu.test(key)) return;
+	const name = key.slice("alias.".length).trim().toLowerCase();
+	if (name.length === 0) return;
+	aliases.set(name, spec.slice(eq + 1));
+}
+
+/** Canonical Git scans cover alternate spellings, inline `-c alias.*` definitions, and nested `sh/bash -c` scripts. */
+export function normalizedGitCommands(command: string, depth = 0): string[] {
 	const candidates: string[] = [];
 	let words: string[] = [];
 	const flush = (): void => {
 		const start = commandWordIndex(words);
+		const commandWords = words.slice(start);
+		if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
+			const nested = segmentShellScript(commandWords);
+			if (typeof nested === "string" && nested.trim().length > 0) {
+				candidates.push(...normalizedGitCommands(nested, depth + 1));
+			}
+		}
 		if (isGitExecutable(words[start] ?? "")) {
+			const aliases = new Map<string, string>();
 			let index = start + 1;
 			while (index < words.length) {
 				const word = words[index] ?? "";
+				if (word === "-c") {
+					const spec = words[index + 1];
+					if (spec !== undefined) recordGitConfigAlias(spec, aliases);
+					index += 2;
+					continue;
+				}
+				if (word.startsWith("-c") && word.length > 2) {
+					recordGitConfigAlias(word.slice(2), aliases);
+					index++;
+					continue;
+				}
 				if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
 					index += 2;
 					continue;
@@ -143,12 +188,28 @@ export function normalizedGitCommands(command: string): string[] {
 				}
 				break;
 			}
-			if (
-				["clean", "reset", "push", "checkout", "restore", "branch", "stash", "reflog", "gc", "filter-branch"].includes(
-					words[index] ?? "",
-				)
-			)
-				candidates.push(["git", ...normalizeGitFlags(words.slice(index))].join(" "));
+			const subcommand = words[index] ?? "";
+			let resolvedWords = words.slice(index);
+			const aliasTarget = aliases.get(subcommand.toLowerCase());
+			if (aliasTarget !== undefined) {
+				const trimmed = aliasTarget.trim();
+				if (trimmed.startsWith("!")) {
+					if (depth < MAX_NESTED_GIT_SHELL_DEPTH) {
+						const restArgs = words.slice(index + 1).join(" ");
+						const body = restArgs.length > 0 ? `${trimmed.slice(1)} ${restArgs}` : trimmed.slice(1);
+						candidates.push(...normalizedGitCommands(body, depth + 1));
+					}
+					resolvedWords = [];
+				} else {
+					const expanded = scanShellLike(trimmed)
+						.filter((token) => !token.operator)
+						.map((token) => token.value);
+					resolvedWords = [...expanded, ...words.slice(index + 1)];
+				}
+			}
+			if (GIT_NORMALIZED_SUBCOMMANDS.has(resolvedWords[0] ?? "")) {
+				candidates.push(["git", ...normalizeGitFlags(resolvedWords)].join(" "));
+			}
 		}
 		words = [];
 	};
