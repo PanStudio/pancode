@@ -320,14 +320,10 @@ export function prepareStrippedArguments(
 	}
 	const envelopeResult = envelopeSettingsFromArgs(args);
 	if (!envelopeResult.ok) return shapeRejection(args, envelopeResult.message);
-	if (envelopeResult.envelope !== undefined) {
-		if (mode !== "parallel") {
-			return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
-		}
-		if (args.detach === true) {
-			return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
-		}
-	}
+	if (envelopeResult.envelope !== undefined && mode !== "parallel")
+		return shapeRejection(args, `dispatch: envelope is supported only for parallel dispatch; got '${mode}'`);
+	if (envelopeResult.envelope !== undefined && args.detach === true)
+		return shapeRejection(args, "dispatch: envelope cannot combine with detach: true");
 	const specs = deps.getAgentSpecs();
 	const notices = normalizeDispatchAdmission({
 		args,
