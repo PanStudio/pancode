@@ -360,10 +360,11 @@ export function createWorkspaceSnapshots(options: WorkspaceSnapshotsOptions): Wo
 			? "refs not pinned: the repository cannot be written here, so the snapshot is kept in PanCode's state"
 			: null;
 		const last = log?.snapshots.at(-1);
-		// The same tree is reused only while it already pins every ref as it
-		// stands; a moved HEAD, a new stash entry or a branch about to be deleted
-		// takes a new record, so each record's pins say what was true when it was taken.
-		if (last !== undefined && last.tree === staged.tree) {
+		// The same tree is reused only within the same turn (or an unturned call) while
+		// it already pins every ref as it stands; a new turn always records its own rewind
+		// point with its timestamp and tool label even when the prior turn changed nothing.
+		const sameTurn = request.turnId === undefined || last?.turnId === request.turnId;
+		if (last !== undefined && last.tree === staged.tree && sameTurn) {
 			const held = new Set(last.pins.map(pinIdentity));
 			if (pinsAt(last.n).every((pin) => held.has(pinIdentity(pin))))
 				return {
