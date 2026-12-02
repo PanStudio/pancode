@@ -10,7 +10,7 @@ import { resolveScratchDeleteOperands } from "../action-classifier.js";
 import { shellCommandSteps } from "../command-path-walks.js";
 import { pinnedPancodeCommand } from "../command-pins.js";
 import type { DamageControlMatch } from "../damage-control.js";
-import { decodedLocaleQuoting, scanShellLikeDeep } from "../heredoc-scan.js";
+import { decodedLocaleQuoting } from "../heredoc-scan.js";
 import {
 	PANCODE_OWNED_VARIABLE,
 	pancodeFloorBases,
@@ -139,47 +139,6 @@ function floorMatch(hit: YoloFloorHit, actionClass = "system_modify") {
  * config directory that holds them, are refused; a typed listing or search
  * of that directory already drops the store from its results.
  */
-/**
- * Shell variable assignments whose value is a PanCode config directory used strictly as a prefix for
- * `extensions/` or `plugins/` reads (no bare `$VAR`, no `..`, no other path under config). Such a
- * shorthand names package manifests rather than the credential store directory.
- */
-function safeConfigPackagePrefixValues(command: string, isConfigDir: (raw: string) => boolean): Set<string> {
-	const assigned = new Map<string, Set<string>>();
-	const rawCounts = new Map<string, number>();
-	for (const scanned of scanShellLikeDeep(command)) {
-		if (scanned.operator) continue;
-		const token = scanned.value;
-		rawCounts.set(token, (rawCounts.get(token) ?? 0) + 1);
-		const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.+)$/u.exec(token);
-		if (match?.[1] === undefined || match[2] === undefined) continue;
-		if (!isConfigDir(match[2])) continue;
-		const values = assigned.get(match[1]) ?? new Set<string>();
-		values.add(match[2]);
-		assigned.set(match[1], values);
-	}
-	const safe = new Set<string>();
-	for (const [name, values] of assigned) {
-		const refPattern = new RegExp(`\\$(?:\\{${name}\\}|${name})(?![A-Za-z0-9_])([^\\s"'\\x60;|&<>()]*)`, "gu");
-		let count = 0;
-		let allSafe = true;
-		for (const match of command.matchAll(refPattern)) {
-			count += 1;
-			const tail = match[1] ?? "";
-			if (!/^\/(?:extensions|plugins)(?:\/|$)/u.test(tail) || /(?:^|\/)\.\.(?:\/|$)/u.test(tail)) {
-				allSafe = false;
-				break;
-			}
-		}
-		if (count === 0 || !allSafe) continue;
-		for (const value of values) {
-			// Only exempt the assignment RHS when the bare directory path does not also appear standalone.
-			if ((rawCounts.get(value) ?? 0) === 0) safe.add(value);
-		}
-	}
-	return safe;
-}
-
 function credentialReadHit(call: ClassifierCall, callCwd: string, command: string | null): YoloFloorHit | null {
 	const stores = pancodeCredentialStorePaths();
 	if (stores.length === 0) return null;
@@ -221,15 +180,11 @@ function credentialReadHit(call: ClassifierCall, callCwd: string, command: strin
 	if (command === null) return null;
 	// Naming the directory reads the store unless every step only lists names.
 	const listsOnly = shellCommandSteps(command).every((step) => NAME_LISTERS.has(step.executable));
-	const safePackagePrefixes = listsOnly
-		? new Set<string>()
-		: safeConfigPackagePrefixValues(command, (value) => !lands(value, false) && lands(value, true));
 	// Each distinct token once: a long heredoc repeats most of its words (x6-7b).
 	const judged = new Set<string>();
 	for (const token of bashPathTokenCandidates(command)) {
 		if (judged.has(token)) continue;
 		judged.add(token);
-		if (safePackagePrefixes.has(token)) continue;
 		if (lands(token, !listsOnly)) return hit(token);
 	}
 	return null;
