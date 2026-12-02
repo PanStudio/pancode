@@ -312,7 +312,21 @@ const MANAGED_HOOK_SCRIPT = `#!/bin/sh
 
 hook_name=$(basename "$0")
 
-if [ -z "\${${CONFIG_BASE_COUNT_ENV}+set}" ]; then exit 0; fi
+# Resolve the current repository's default hooks directory before interpreting
+# the environment prepared for the originating repository. A command may have
+# moved into a different repository in between; an explicit default path is
+# composable only while it still names this same repository's default.
+common_dir=$(git rev-parse --git-common-dir 2>/dev/null || true)
+common_dir_absolute=$(cd "$common_dir" 2>/dev/null && pwd -P || true)
+case "$common_dir_absolute" in
+  '') default_hooks_directory=; default_hook= ;;
+  *) default_hooks_directory=$common_dir_absolute/hooks; default_hook=$default_hooks_directory/$hook_name ;;
+esac
+
+if [ -z "\${${CONFIG_BASE_COUNT_ENV}+set}" ]; then
+  if [ -n "$default_hook" ] && [ -x "$default_hook" ] && [ "$default_hook" != "$0" ]; then exec "$default_hook" "$@"; fi
+  exit 0
+fi
 base_count=$${CONFIG_BASE_COUNT_ENV}
 case "$base_count" in
   '' | *[!0-9]*)
@@ -324,17 +338,6 @@ case "$base_count" in
     GIT_CONFIG_COUNT=$base_count
     export GIT_CONFIG_COUNT
     ;;
-esac
-
-# Resolve the current repository's default hooks directory before interpreting
-# the environment prepared for the originating repository. A command may have
-# moved into a different repository in between; an explicit default path is
-# composable only while it still names this same repository's default.
-common_dir=$(git rev-parse --git-common-dir 2>/dev/null || true)
-common_dir_absolute=$(cd "$common_dir" 2>/dev/null && pwd -P || true)
-case "$common_dir_absolute" in
-  '') default_hooks_directory=; default_hook= ;;
-  *) default_hooks_directory=$common_dir_absolute/hooks; default_hook=$default_hooks_directory/$hook_name ;;
 esac
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
