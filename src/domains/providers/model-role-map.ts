@@ -7,7 +7,7 @@ import { formatControlValue } from "../../core/settings-controls.js";
 import type { ThinkingLevel } from "./types/capability-flags.js";
 
 /** Date the shipped vendor subscription tables below were verified against public vendor documentation. */
-export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-11-30";
+export const SUBSCRIPTION_MODEL_INDEX_DATE = "2026-12-02";
 
 export const SUBSCRIPTION_VENDORS = ["claude", "codex", "copilot", "antigravity"] as const;
 export type SubscriptionVendor = (typeof SUBSCRIPTION_VENDORS)[number];
@@ -194,11 +194,11 @@ function tierTable(
 
 // Claude: https://claude.com/pricing, https://platform.claude.com/docs/en/models/overview,
 // https://code.claude.com/docs/en/model-config, https://support.claude.com/en/articles/11940350-claude-code-model-configuration,
-// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-11-30).
+// https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan (verified 2026-12-02).
 const CLAUDE_FABLE_IDS = "claude-fable-5-2 claude-fable-5-1 claude-fable-5";
 const CLAUDE_CORE_MODELS = tierModels(
 	"claude-opus-5-5 claude-opus-5 claude-opus-4-8 claude-opus-4-7 claude-opus-4-6 claude-opus-4-5 " +
-		"claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-sonnet-4-5 claude-haiku-5-5 claude-haiku-4-5",
+		"claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-haiku-5-5 claude-haiku-4-5",
 );
 const CLAUDE_CREDIT_MODELS = [...tierModels(CLAUDE_FABLE_IDS, "usage-credits"), ...CLAUDE_CORE_MODELS];
 const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODELS];
@@ -206,16 +206,14 @@ const CLAUDE_FULL_MODELS = [...tierModels(CLAUDE_FABLE_IDS), ...CLAUDE_CORE_MODE
 // ChatGPT and Codex: https://learn.chatgpt.com/docs/pricing, https://learn.chatgpt.com/docs/models,
 // https://help.openai.com/en/articles/20001275-chatgpt-work-and-codex,
 // https://help.openai.com/en/articles/12003714-chatgpt-business-models-and-limits,
-// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-11-30).
-const CODEX_GATED_IDS = "gpt-6.2-astra gpt-6-astra gpt-6.2-sol";
-const CODEX_BASELINE_MODELS = tierModels(
-	"gpt-6.1-sol gpt-6-sol gpt-5.6-sol gpt-6.1-terra gpt-5.6-terra gpt-6-luna gpt-5.6-luna",
-);
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits (verified 2026-12-02).
+const CODEX_GATED_IDS = "gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-luna";
+const CODEX_BASELINE_MODELS = tierModels("gpt-6-sol gpt-5.6-sol gpt-6.1-terra gpt-5.6-terra gpt-5.6-luna");
 const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELINE_MODELS];
 
 // GitHub Copilot: https://docs.github.com/en/copilot/get-started/plans,
 // https://docs.github.com/en/copilot/reference/ai-models/supported-models,
-// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-11-30).
+// https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-12-02).
 const COPILOT_PRO_MODELS = tierModels(
 	"claude-sonnet-5.5 claude-sonnet-5 claude-sonnet-4.6 claude-haiku-5.5 claude-haiku-4.5 " +
 		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna gemini-4-hydrogen gemini-3.8-flash",
@@ -225,12 +223,12 @@ const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels(
 	"claude-opus-5.5 claude-sonnet-5.5 claude-sonnet-5 claude-haiku-5.5 claude-haiku-4.5 " +
 		"gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-sol gpt-5.6-sol " +
 		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna " +
-		"gemini-4-carbon gemini-4-neon gemini-4-hydrogen gemini-3.8-flash",
+		"gemini-4-carbon gemini-4-neon gemini-4-argon gemini-4-hydrogen gemini-3.8-flash",
 );
 const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
 
 // Google Antigravity: https://antigravity.google/docs/plans, https://antigravity.google/docs/models,
-// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-11-30).
+// https://antigravity.google/docs/enterprise, https://antigravity.google/docs/cli/reference (verified 2026-12-02).
 const ANTIGRAVITY_FREE_MODELS = tierModels("gemini-4-hydrogen");
 const ANTIGRAVITY_PAID_GEMINI_MODELS = tierModels("gemini-4-carbon gemini-4-neon gemini-4-hydrogen");
 const ANTIGRAVITY_PARTNER_CLAUDE_IDS = "claude-opus-5-5 claude-sonnet-5-5";
@@ -343,7 +341,7 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"enterprise",
 				"ChatGPT Enterprise",
 				[...tierModels(CODEX_GATED_IDS, "admin-opt-in"), ...CODEX_BASELINE_MODELS],
-				"GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6 Astra are off by default until a workspace administrator enables them.",
+				"GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Sol, GPT-6 Astra, and GPT-6 Luna are off by default until a workspace administrator enables them.",
 			],
 		]),
 	},
@@ -372,13 +370,13 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"pro",
 				"Copilot Pro",
 				COPILOT_PRO_MODELS,
-				"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, and Carbon.",
+				"Includes Sonnet, Haiku, GPT-6.1 Terra, GPT-6 Luna, and Gemini 4 Hydrogen; omits Opus, Fable, Sol, Astra, Neon, Argon, and Carbon. Sonnet 4.6 is limited to annual plans.",
 			],
 			[
 				"pro-plus",
 				"Copilot Pro+",
 				[...tierModels(`${COPILOT_FABLE_IDS} claude-opus-4.8 claude-sonnet-4.6`), ...COPILOT_FRONTIER_NON_FABLE_MODELS],
-				"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups.",
+				"Includes full Anthropic (Fable, Opus, Sonnet, Haiku), OpenAI (Astra, Sol, Terra, Luna), and Gemini 4 lineups. Opus 4.8 and Sonnet 4.6 are limited to annual plans.",
 			],
 			[
 				"max",
@@ -440,8 +438,8 @@ export const SUBSCRIPTION_MODEL_INDEX: Readonly<Record<SubscriptionVendor, Vendo
 				"Gemini Enterprise",
 				[
 					...ANTIGRAVITY_PAID_GEMINI_MODELS,
-					...tierModels("gemini-3.1-pro-preview gemini-3.7-flash gemini-3.6-flash"),
-					...tierModels(ANTIGRAVITY_PARTNER_CLAUDE_IDS, "admin-opt-in"),
+					...tierModels("gemini-4-argon gemini-3.8-flash gemini-3.7-flash gemini-3.6-flash gemini-3.1-pro-preview"),
+					...tierModels("claude-opus-5-5-medium claude-sonnet-5-5-medium", "admin-opt-in"),
 				],
 				"First-party Gemini models are enabled by default; partner Claude 5.5 models require admin opt-in.",
 			],
