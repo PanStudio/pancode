@@ -99,10 +99,12 @@ export async function recoverWorkerRun(scope: WorkerRunScope): Promise<void> {
 		const errorMessage = agent.state.errorMessage;
 		agent.state.messages = ended.slice(0, -1);
 		agent.state.errorMessage = undefined;
-		scope.recoveryAttemptFrom = agent.state.messages.length;
 		scope.recoveryResuming = true;
 		try {
-			await continueFailedRound(agent);
+			const resumed = continueFailedRound(agent);
+			// After the answers it wrote for calls that never ran, which are no output of this attempt.
+			scope.recoveryAttemptFrom = agent.state.messages.length;
+			await resumed;
 			await agent.waitForIdle();
 		} catch (error) {
 			// The loop refuses before its run starts, so nothing went out: the run ends on the failure it held.
