@@ -305,6 +305,7 @@ export class OperatorExtensionRuntimeV2 {
 	/** Eligible this generation and not yet started. */
 	private deferred = new Map<string, ApiV2Extension>();
 	private starting = new Map<string, Promise<ExtensionRuntimeProcessV2>>();
+	private rebinding = new Map<string, Promise<ExtensionRuntimeProcessV2>>();
 	private inventory: InstalledExtension[] = [];
 	private workspaceEntry: InstalledExtension | undefined;
 	private failures = new Map<string, string>();
@@ -433,7 +434,12 @@ export class OperatorExtensionRuntimeV2 {
 		const active = this.surface.activeWorkspace;
 		return active?.extensionId === extensionId ? active.workspaceId : null;
 	}
-	private spawn(entry: ApiV2Extension, context: RuntimeContext, generation: number): ExtensionRuntimeProcessV2 {
+	private spawn(
+		entry: ApiV2Extension,
+		context: RuntimeContext,
+		generation: number,
+		prepareWriteRoots = false,
+	): ExtensionRuntimeProcessV2 {
 		const paths = extensionDataPaths((this.options.stateDir ?? pancodeStateDir)(), entry.id, context.sessionId);
 		const inheritsWorkspace =
 			!this.restoreWorkspace &&
@@ -547,6 +553,7 @@ export class OperatorExtensionRuntimeV2 {
 			...(unixSockets !== undefined ? { unixSockets } : {}),
 			sandboxMode,
 			...(this.options.readOnly?.() === true ? { readOnly: true } : {}),
+			...(prepareWriteRoots ? { prepareWriteRoots: true } : {}),
 			onUnhandled: (error) => {
 				if (created.process && this.current(created.process))
 					this.report(`${extensionOwnerLabel(entry.id)} left a rejected promise unhandled: ${error}`);
@@ -892,17 +899,25 @@ export class OperatorExtensionRuntimeV2 {
 	}
 
 	/** Start a deferred package on its first use, once, counted against the shared cap. */
-	private ensure(entry: ApiV2Extension): Promise<ExtensionRuntimeProcessV2> {
+	private ensure(entry: ApiV2Extension, prepareWriteRoots = false): Promise<ExtensionRuntimeProcessV2> {
 		const running = this.processes.get(entry.id);
-		if (running) return Promise.resolve(running);
+		if (running) {
+			return prepareWriteRoots && running.hasUnboundWriteRoots()
+				? this.rebindWriteRoots(entry, running)
+				: Promise.resolve(running);
+		}
 		const pending = this.starting.get(entry.id);
-		if (pending) return pending;
+		if (pending) {
+			return prepareWriteRoots
+				? pending.then((process) => (process.hasUnboundWriteRoots() ? this.rebindWriteRoots(entry, process) : process))
+				: pending;
+		}
 		if (!this.deferred.has(entry.id)) return Promise.reject(new Error("extension runtime is not available"));
 		if (this.capacity() <= 0) return Promise.reject(new Error(this.limitReason()));
 		const generation = this.generation;
 		const lifetime = this.lifetime;
 		const task = (async () => {
-			const process = this.spawn(entry, this.context(), generation);
+			const process = this.spawn(entry, this.context(), generation, prepareWriteRoots);
 			try {
 				await process.staged;
 				await process.activate();
@@ -924,6 +939,63 @@ export class OperatorExtensionRuntimeV2 {
 		});
 		this.starting.set(entry.id, task);
 		this.changed();
+		return task;
+	}
+
+	/**
+	 * Materialize absent declared workspace write roots on demand and restart the runtime once
+	 * so its sandbox binds them. If creation or startup fails, the failed process cleans up
+	 * every root it created and the previous runtime stays in place.
+	 */
+	private rebindWriteRoots(
+		entry: ApiV2Extension,
+		previous: ExtensionRuntimeProcessV2,
+	): Promise<ExtensionRuntimeProcessV2> {
+		if (this.options.readOnly?.() === true || !previous.hasUnboundWriteRoots()) return Promise.resolve(previous);
+		const pending = this.rebinding.get(entry.id);
+		if (pending) return pending;
+		const generation = this.generation;
+		const lifetime = this.lifetime;
+		const context = this.context();
+		const task = (async () => {
+			let next: ExtensionRuntimeProcessV2;
+			try {
+				next = this.spawn(entry, context, generation, true);
+			} catch (error) {
+				throw new Error(`extension ${entry.id}: could not bind declared write roots: ${message(error)}`);
+			}
+			try {
+				await next.staged;
+				await next.activate();
+			} catch (error) {
+				this.retire(next, "rebind-failed");
+				throw new Error(`extension ${entry.id}: could not bind declared write roots: ${message(error)}`);
+			}
+			if (
+				this.closed ||
+				lifetime !== this.lifetime ||
+				generation !== this.generation ||
+				this.processes.get(entry.id) !== previous
+			) {
+				this.retire(next, "superseded");
+				throw new Error("extensions reloaded while binding write roots");
+			}
+			this.processes.set(entry.id, next);
+			if (this.options.onlyId === undefined) {
+				this.arm(next, context.workspace);
+				if (this.opened) this.observeOne(entry.id, { event: "session_open", reason: "reload" });
+				const active = this.surface.activeWorkspace;
+				if (active?.extensionId === entry.id) {
+					this.observeOne(entry.id, { event: "workspace_enter", workspace: active.workspaceId });
+				}
+			}
+			this.retire(previous, "write-roots-bound");
+			this.changed();
+			return next;
+		})().finally(() => {
+			this.rebinding.delete(entry.id);
+		});
+		this.rebinding.set(entry.id, task);
 		return task;
 	}
 
@@ -1042,6 +1114,7 @@ export class OperatorExtensionRuntimeV2 {
 		run: (process: ExtensionRuntimeProcessV2, signal: AbortSignal) => Promise<T>,
 		apply: (process: ExtensionRuntimeProcessV2, value: T) => void,
 		signal?: AbortSignal,
+		prepareWriteRoots = false,
 	): Promise<T> {
 		const controller = new AbortController();
 		const abort = (): void => controller.abort();
@@ -1050,7 +1123,7 @@ export class OperatorExtensionRuntimeV2 {
 		this.operatorRequests.add(controller);
 		this.changed();
 		try {
-			const process = await this.ensure(entry);
+			const process = await this.ensure(entry, prepareWriteRoots);
 			const key = contextKey(this.context());
 			const lifetime = this.lifetime;
 			const value = await run(process, controller.signal);
@@ -1112,6 +1185,7 @@ export class OperatorExtensionRuntimeV2 {
 				(process, abort) => process.command(name, args, abort, progress ?? this.statusProgress(process), options),
 				(process, output) => this.apply(process, output, "command"),
 				signal,
+				true,
 			);
 			this.activity(entry, "command", "ok", details);
 			return output;
@@ -1169,8 +1243,14 @@ export class OperatorExtensionRuntimeV2 {
 	 */
 	async tool(extensionId: string, name: string, input: unknown, signal?: AbortSignal): Promise<ExtensionToolResult> {
 		this.refuseFenced(extensionId);
-		const process = this.processes.get(extensionId);
+		let process = this.processes.get(extensionId);
 		if (!process || !this.current(process)) throw new Error(`extension ${extensionId} has no running runtime`);
+		const declared = process.declaration.tools.find((candidate) => candidate.name === name);
+		const isReadOnlyTool = declared?.readOnly === true || declared?.actionClass === "read";
+		if (!isReadOnlyTool && process.hasUnboundWriteRoots()) {
+			const entry = this.runningEntry(extensionId);
+			process = await this.rebindWriteRoots(entry, process);
+		}
 		const result = await process.tool(name, input, signal);
 		if (result.card) this.apply(process, { card: result.card }, "tool");
 		return result;

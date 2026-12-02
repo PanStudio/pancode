@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { lstatSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -25,7 +25,7 @@ import { taskWorktreeClaimParent } from "../../core/task-worktree-claim.js";
 import { workspaceTrustDirectory } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
 import { isExtensionId } from "./discovery.js";
-import type { ResolvedPathGrant } from "./path-grants.js";
+import { type ResolvedPathGrant, releaseCreatedRoots } from "./path-grants.js";
 
 /**
  * The declaration a runtime starts with in a read-only session, which leaves
@@ -115,26 +115,59 @@ function assertDeclaredWriteRoots(declaration: ExtensionRuntimeDeclarationV2, wo
 }
 
 /**
+ * Validate every declared workspace write root without creating any missing directory.
+ * Refuses escapes, managed paths, Git metadata, and non-directory components on disk,
+ * and returns which declared roots currently exist (and can be bound) vs which are absent.
+ */
+export function validateDeclaredWriteRoots(
+	declaration: ExtensionRuntimeDeclarationV2,
+	workspace: string,
+): { existing: string[]; absent: string[] } {
+	assertDeclaredWriteRoots(declaration, workspace);
+	const home = canonicalizeExistingPath(workspace);
+	const existing: string[] = [];
+	const absent: string[] = [];
+	for (const entry of declaration.permissions.fs.write) {
+		if (entry === "store") continue;
+		const full = path.join(home, entry);
+		assertPlainDir(home, full, `declared write root ${entry}`);
+		if (existsSync(full)) existing.push(entry);
+		else absent.push(entry);
+	}
+	return { existing, absent };
+}
+
+/**
  * Create the declared write roots that do not exist yet, so the OS sandbox binds
  * exactly each declared directory and never a parent. This runs after
  * `assertDeclaredWriteRoots`, one component at a time from the physical
  * workspace, and refuses any component that is not a plain directory: a root
  * never exists through a link, and a link cannot be swapped in underneath it.
+ * On any failure, removes any directories created during this call before rethrowing.
  */
 export function prepareDeclaredWriteRoots(declaration: ExtensionRuntimeDeclarationV2, workspace: string): string[] {
 	assertDeclaredWriteRoots(declaration, workspace);
 	const home = canonicalizeExistingPath(workspace);
 	const created: string[] = [];
-	for (const entry of declaration.permissions.fs.write) {
-		if (entry === "store") continue;
-		created.push(...plainDirectories(home, entry.split("/"), `declared write root ${entry}`));
+	try {
+		for (const entry of declaration.permissions.fs.write) {
+			if (entry === "store") continue;
+			plainDirectoriesInto(home, entry.split("/"), `declared write root ${entry}`, created);
+		}
+		return created;
+	} catch (error) {
+		releaseCreatedRoots(created);
+		throw error;
 	}
-	return created;
 }
 
-/** Create `segments` below `base` one component at a time, refusing a component that is not a plain directory. */
-function plainDirectories(base: string, segments: ReadonlyArray<string>, label: string): string[] {
-	const created: string[] = [];
+/** Create `segments` below `base` one component at a time, recording created paths in `created` for rollback. */
+function plainDirectoriesInto(
+	base: string,
+	segments: ReadonlyArray<string>,
+	label: string,
+	created: string[],
+): string[] {
 	let current = base;
 	for (const segment of segments) {
 		if (segment === ".") continue;
@@ -150,6 +183,17 @@ function plainDirectories(base: string, segments: ReadonlyArray<string>, label: 
 			throw new Error(`${label} passes through ${current}, which is not a plain directory`);
 	}
 	return created;
+}
+
+/** Create `segments` below `base` one component at a time, refusing a component that is not a plain directory. */
+function plainDirectories(base: string, segments: ReadonlyArray<string>, label: string): string[] {
+	const created: string[] = [];
+	try {
+		return plainDirectoriesInto(base, segments, label, created);
+	} catch (error) {
+		releaseCreatedRoots(created);
+		throw error;
+	}
 }
 
 /**
@@ -373,7 +417,11 @@ function planLaunch(input: {
 	const workspace = canonicalizeExistingPath(roots.workspace);
 	const writable = new Set<string>();
 	if (declaration.permissions.fs.write.includes("store")) writable.add(roots.storeDir);
-	for (const entry of declaration.permissions.fs.write) if (entry !== "store") writable.add(path.join(workspace, entry));
+	for (const entry of declaration.permissions.fs.write) {
+		if (entry === "store") continue;
+		const full = path.join(workspace, entry);
+		if (existsSync(full)) writable.add(full);
+	}
 	const grants = roots.grants ?? [];
 	for (const grant of grants) if (grant.access === "write") writable.add(grant.canonical);
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;

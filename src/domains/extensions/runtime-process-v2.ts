@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -57,6 +57,7 @@ import {
 	prepareProjectDir,
 	prepareWorktreeParent,
 	readOnlyRuntimeDeclaration,
+	validateDeclaredWriteRoots,
 } from "./runtime-sandbox.js";
 import { type PackBinaryRunRequest, parsePackBinaryRun } from "./services/binaries.js";
 import type { PackBinaryRunResult } from "./services/binary-runs.js";
@@ -106,6 +107,8 @@ export interface RuntimeProcessV2Options {
 	sandboxMode?: SandboxMode;
 	/** The session is read-only: the runtime may write its store but no user path (readOnlyRuntimeDeclaration). */
 	readOnly?: boolean;
+	/** Create absent declared workspace write roots before binding (only set on demand for a write call). */
+	prepareWriteRoots?: boolean;
 	/** The paths the operator named for a `pancode <verb>`'s declared path flags; write roots already exist. */
 	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
@@ -150,8 +153,11 @@ function runtimePermissionArgs(declaration: ExtensionRuntimeDeclarationV2, roots
 		...readableRoots(declaration, roots),
 	]);
 	const write = new Set<string>(storeFiles ? [directory(roots.storeDir)] : []);
-	for (const entry of declaration.permissions.fs.write)
-		if (entry !== "store") write.add(directory(path.join(roots.workspace, entry)));
+	for (const entry of declaration.permissions.fs.write) {
+		if (entry === "store") continue;
+		const full = path.join(roots.workspace, entry);
+		if (existsSync(full)) write.add(directory(full));
+	}
 	if (roots.worktrees !== undefined) read.add(directory(roots.worktrees));
 	if (roots.project !== undefined) {
 		read.add(directory(roots.project.dir));
@@ -315,6 +321,8 @@ export class ExtensionRuntimeProcessV2 {
 	private exited: Promise<void>;
 	private diagnosticBytes = 0;
 	private createdRoots: string[] = [];
+	private readonly boundWriteRoots: ReadonlySet<string>;
+	private readonly readOnlySession: boolean;
 	private project: { root: string; dir: string; writable: boolean } | undefined;
 	private createdProject: string[] = [];
 	private worktrees: string | undefined;
@@ -333,11 +341,16 @@ export class ExtensionRuntimeProcessV2 {
 		this.copyRoot = temporary;
 		const copy = path.join(temporary, "package");
 		let confined = this.declaration;
+		this.readOnlySession = options.readOnly === true;
+		let boundRoots: ReadonlySet<string> = new Set();
 		try {
 			if (options.readOnly === true) confined = readOnlyRuntimeDeclaration(this.declaration);
-			// A declared write root may not reach PanCode's own installed resources, state, trust or policy,
-			// and exists as a plain directory before launch so the sandbox binds exactly it.
-			this.createdRoots = prepareDeclaredWriteRoots(confined, options.snapshot.workspace);
+			// Validate every declared write root without creating absent directories on boot;
+			// only an on-demand write invocation sets `prepareWriteRoots: true` to materialize them.
+			if (options.prepareWriteRoots === true) {
+				this.createdRoots = prepareDeclaredWriteRoots(confined, options.snapshot.workspace);
+			}
+			boundRoots = new Set(validateDeclaredWriteRoots(confined, options.snapshot.workspace).existing);
 			if (this.declaration.state.project) {
 				this.project = { ...extensionProjectDir(options.snapshot.workspace, extension.id), writable: !options.readOnly };
 				if (this.project.writable) {
@@ -437,6 +450,7 @@ export class ExtensionRuntimeProcessV2 {
 			releaseCreatedRoots(this.createdWorktrees);
 			throw error;
 		}
+		this.boundWriteRoots = boundRoots;
 		this.sandbox = launch.report;
 		this.sourceBase = options.snapshot.workspace;
 		this.sourceRoots = readableRoots(confined, {
@@ -508,6 +522,11 @@ export class ExtensionRuntimeProcessV2 {
 	}
 	get busy(): boolean {
 		return this.pending.size > 0;
+	}
+	/** True when this writable runtime has at least one declared workspace write root not bound into its sandbox. */
+	hasUnboundWriteRoots(): boolean {
+		if (this.readOnlySession) return false;
+		return this.declaration.permissions.fs.write.some((entry) => entry !== "store" && !this.boundWriteRoots.has(entry));
 	}
 	private cleanCopy(): void {
 		releaseCreatedRoots(this.createdRoots);
