@@ -98,13 +98,18 @@ export async function runSequential(
 	const timer = timeoutMs !== undefined ? setTimeout(() => abortActive(false), timeoutMs) : null;
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
 	try {
+		let chainedWorktreeBase: string | undefined;
 		for (const [index, request] of requests.entries()) {
 			if (expired || signal?.aborted) {
 				throw new Error(
 					`${mode} dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
 			}
-			const handle = await deps.dispatch.dispatch(request);
+			const stageRequest =
+				chainedWorktreeBase !== undefined && request.worktree === true
+					? { ...request, taskWorktreeBase: chainedWorktreeBase }
+					: request;
+			const handle = await deps.dispatch.dispatch(stageRequest);
 			activeRunId = handle.runId;
 			const registered = deps.runEvents.registerSingle(handle, request.agentId, fallbackProgressBus(deps));
 			const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
@@ -132,7 +137,33 @@ export async function runSequential(
 				);
 			}
 			activeRunId = null;
-			runs.push(completeRun(deps, settled.value.receipt, settled.value.summary));
+			const completed = completeRun(deps, settled.value.receipt, settled.value.summary);
+			runs.push(completed);
+			if (mode === "sequential" && requests.length > 1) {
+				const receipt = completed.receipt;
+				if (isPipelineStepFailure(receipt)) {
+					if (index + 1 < requests.length) {
+						const skipped = requests.length - (index + 1);
+						const reason = pipelineFailureReason(receipt);
+						const keptBranch = receipt.worktree?.branch ? `; preserved branch ${receipt.worktree.branch}` : "";
+						if (collective !== null) {
+							try {
+								skipTasks(collective.ledger, collective.collective, collective.tasks.slice(index + 1), "upstream-failed");
+							} catch (error) {
+								reportDispatchDiagnostic("record the sequential dispatch's skipped steps", error);
+							}
+						}
+						throw new PipelineHaltError(
+							`sequential dispatch halted at step ${index + 1}/${requests.length} (run ${receipt.runId}, ${reason}${keptBranch}); skipped ${skipped} later step(s)`,
+							[...runs],
+						);
+					}
+				} else if (receipt.worktree?.applied !== true && receipt.worktree?.commit !== undefined) {
+					chainedWorktreeBase = receipt.worktree.commit;
+				} else if (receipt.worktree?.applied === true) {
+					chainedWorktreeBase = undefined;
+				}
+			}
 		}
 		return runs;
 	} finally {

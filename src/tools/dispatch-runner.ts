@@ -793,7 +793,7 @@ export async function runDispatchTool(
 				const haltMessage = `dispatch: ${err.message}`;
 				const haltRuns = await withNotRetried(deps, err.runs);
 				const output = formatDispatchOutput(
-					"pipeline",
+					mode,
 					haltRuns,
 					maxOutputBytes,
 					null,
