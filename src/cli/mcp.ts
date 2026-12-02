@@ -1059,7 +1059,7 @@ interface McpSurfaceApprovalOptions extends McpTrustOptions {
  * Nothing is recorded for a server that failed to list, and a reviewed digest
  * that differs from the served one records nothing.
  */
-async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Promise<McpCommandOutput> {
+export async function mcpSurfaceOutput(options: McpSurfaceApprovalOptions): Promise<McpCommandOutput> {
 	const { id } = options;
 	const fail = (message: string, data: Record<string, unknown> = {}): McpCommandOutput => ({
 		code: 1,
