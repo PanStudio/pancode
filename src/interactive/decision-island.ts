@@ -167,7 +167,8 @@ function button(theme: PancodeTheme, entry: IslandButton, risk: IslandRisk, shor
 	const text = `${key} ${label}`;
 	if (entry.key === "Enter") {
 		if (theme.depth === "none") {
-			return lit ? theme.style("body", `[${text}]`, { bold: true }) : theme.fg("annotation", `[${text}]`);
+			const mark = lit ? GLYPH.cursor : " ".repeat(visibleWidth(GLYPH.cursor));
+			return theme.style(lit ? "body" : "annotation", `[${mark}${text}]`, { bold: lit });
 		}
 		return lit
 			? theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true })
