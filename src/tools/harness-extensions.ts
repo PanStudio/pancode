@@ -16,7 +16,6 @@ import { extensionContentDigestWithCapture } from "../domains/extensions/integri
 import { listExtensionEntries } from "../domains/extensions/listing.js";
 import type { LoadableExtension } from "../domains/extensions/types.js";
 import { isLoadableExtension } from "../domains/extensions/types.js";
-import { bundledPackBehindNotice } from "../domains/hub/index.js";
 import { UNSANDBOXED_REASON_ARG, UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { resolvePython3Command } from "../lib/programs/resolve.js";
 import type { ToolRegistry } from "./registry/contract.js";
@@ -157,6 +156,7 @@ function createCommandTool(extension: LoadableExtension, tool: ExtensionCommandT
 						message: `${name}: extension disabled, removed, replaced, or changed; restart after reviewing its installation`,
 					};
 				}
+				const { bundledPackBehindNotice } = await import("../domains/hub/hub-inventory.js");
 				const behind = bundledPackBehindNotice({ kind: "extension", name: current.id, version: current.version });
 				if (behind) writeDiagnostic(`${behind}\n`);
 				const activeVector = commandVector(current, tool);
