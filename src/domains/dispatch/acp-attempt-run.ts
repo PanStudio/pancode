@@ -137,12 +137,19 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		context.bus.emit(
 			"run.started",
 			{
-				runId: envelope.id,
-				...acpEventBase,
+				// The key order journals and the dispatch golden record: budget, run, session, then the identity.
 				budget: budgetEnvelope,
+				runId: envelope.id,
 				sessionId: req.ownerSessionId ?? null,
+				agentId: req.agentId,
+				task: req.task,
+				requestOrigin: lifecycle.requestOrigin,
 				...rootOriginFields(req),
 				...routeMoveFields(req, connectionId, wireModelId),
+				connectionId,
+				wireModelId,
+				runtimeId,
+				runtimeKind: "acp-delegation" as const,
 				pid: acp.pid,
 				processCommand: JSON.stringify([lifecycle.agentConfig.command, ...(lifecycle.agentConfig.args ?? [])]),
 				assignmentId: lineage.rootRunId,
