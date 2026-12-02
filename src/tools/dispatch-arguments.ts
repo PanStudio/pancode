@@ -351,19 +351,9 @@ function dispatchRequestFromArgs(
 		}
 		rawIntent = { ...(isRecord(rawIntent) ? rawIntent : {}), verification: [{ check: args.gate.trim() }] };
 	}
-	// External scouts, read-only seats/councils, and tasks declaring empty write_roots run no host verification;
-	// every other task from this turn carries the checks the operator named (deduplicated).
-	const declaredNoWrites =
-		isRecord(args.intent) && Array.isArray(args.intent.write_roots) && args.intent.write_roots.length === 0;
-	const readOnlyRecipe = options.resolveFacts?.(agentId)?.capabilityClass === "read-only";
-	if (
-		workspace.externalReadRoot === undefined &&
-		options.isReadOnlyScout?.(agentId) !== true &&
-		args.mode !== "council" &&
-		request.readOnly !== true &&
-		!readOnlyRecipe &&
-		!declaredNoWrites
-	) {
+	// External and read-only Scouts run no verification; every other task from
+	// this turn carries the checks the operator named (deduplicated).
+	if (workspace.externalReadRoot === undefined && options.isReadOnlyScout?.(agentId) !== true) {
 		const named = options.operatorNamedChecks?.(cwd) ?? [];
 		if (named.length > 0) rawIntent = mergeOperatorNamedChecks(rawIntent, named);
 	}
