@@ -484,11 +484,29 @@ export function permissionCardParts(
 	}
 	const limits = plan === null ? null : planLimits(plan);
 	const routeSources = plan === null ? null : planRouteSources(plan);
+	const resolvedRoutes = plan === null ? [] : plan.members.map(planRoute).filter((route) => route.length > 0);
+	const allSameModel =
+		plan !== null &&
+		plan.members.length > 1 &&
+		resolvedRoutes.length === plan.members.length &&
+		new Set(resolvedRoutes).size === 1;
 	const scopeFacts: Fact[] = [];
 	if (scope !== null)
 		scopeFacts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (routeSources?.perTask.some((value) => value !== null)) {
-		scopeFacts.push({ label: "route", value: routeSources.shared ?? "differs per task; each is listed below the plan" });
+		const sameModelNote = allSameModel
+			? `all ${plan.members.length} ${plan.topology === "council" ? "seats" : "tasks"} resolve to the same model (${resolvedRoutes[0]})`
+			: null;
+		scopeFacts.push({
+			label: "route",
+			value:
+				sameModelNote !== null
+					? routeSources.shared !== null
+						? `${sameModelNote}; ${routeSources.shared}`
+						: sameModelNote
+					: (routeSources.shared ?? "differs per task; each is listed below the plan"),
+			...(allSameModel && plan.topology === "council" ? { tone: "warning" as const } : {}),
+		});
 	}
 	if (limits?.perTask.some((value) => value !== null)) {
 		scopeFacts.push({ label: "limits", value: limits.shared ?? "differ per task; each is listed below the plan" });
