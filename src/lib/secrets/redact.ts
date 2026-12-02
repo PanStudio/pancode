@@ -131,42 +131,16 @@ function awsSecretKeyHolds(value: string): boolean {
 	return value.split("/").length <= 4 && characterClassSwitchRate(value) >= 0.3;
 }
 
+const METRIC_KEY_RE = /^firstToken(?:Ms|At)?(?:$|[^A-Za-z0-9_-])/u;
+
 /** Whether a match of `kind` is the credential its pattern describes, for the patterns whose shape alone is not enough. */
-function secretShapeHolds(kind: string, value: string): boolean {
+function secretShapeHolds(kind: string, value: string, head = ""): boolean {
+	if (kind === "assignment" && METRIC_KEY_RE.test(head)) return false;
 	return kind !== "aws-secret-key" || awsSecretKeyHolds(value);
 }
 
 /** The assignment pattern's key half, for a key that arrives as a JSON property name. */
 const SECRET_PROPERTY_NAME = new RegExp(`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*$)[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS})`);
-
-/**
- * Exact allowlist of PanCode's own non-secret usage/timing metric property names whose name contains `Token`.
- * Any key outside this exact set stays redacted; real secret-shaped values are still redacted by value patterns.
- */
-const PANCODE_METRIC_PROPERTY_ALLOWLIST: ReadonlySet<string> = new Set([
-	"firstToken",
-	"firstTokenMs",
-	"firstTokenAt",
-	"totalTokens",
-	"inputTokens",
-	"outputTokens",
-	"cacheReadTokens",
-	"cacheWriteTokens",
-	"reasoningTokens",
-	"maxTokens",
-	"maxOutputTokens",
-	"tokensBefore",
-	"tokensAfter",
-	"tokensRemoved",
-	"peakContextTokens",
-	"peakPromptTokens",
-	"uncachedPrefillTokens",
-	"rePrefilledTokens",
-]);
-
-function assignmentKeyName(head: string): string | null {
-	return /^([A-Za-z0-9_-]+)/u.exec(head)?.[1] ?? null;
-}
 
 /**
  * A known value shorter than this is too likely to be ordinary text (a word,
@@ -221,25 +195,9 @@ export function headForRedaction(text: string, maxChars: number): string {
 // Command output reaches the model and the operator as a program printed it, so it masks only the shapes that are almost
 // never anything but a credential. The assignment shape stays out: test and build output is full of `max_tokens: 128000000`
 // and fixture `secret: placeholder` lines whose values it would blank.
-const COMMAND_OUTPUT_SECRET_KINDS: ReadonlySet<string> = new Set([
-	"url-userinfo",
-	"url-username",
-	"pem",
-	"aws-access-key",
-	"github-token",
-	"sk-key",
-	"slack-token",
-	"google-api-key",
-	"gitlab-token",
-	"slack-webhook",
-	"discord-webhook",
-	"telegram-bot-token",
-	"jwt",
-	"authorization",
-	...CREDENTIAL_SHAPES.map((shape) => shape.kind),
-]);
-const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter((pattern) =>
-	COMMAND_OUTPUT_SECRET_KINDS.has(pattern.kind),
+const NON_COMMAND_OUTPUT_KINDS = new Set(["assignment", "aws-secret-key", "provider-key"]);
+const COMMAND_OUTPUT_SECRET_PATTERNS = SECRET_PATTERNS.filter(
+	(pattern) => CREDENTIAL_SHAPES.includes(pattern) || !NON_COMMAND_OUTPUT_KINDS.has(pattern.kind),
 );
 // A real `sk-` key holds a digit, while a hyphenated name such as `sk-worker-deployment` does not.
 const HAS_DIGIT_RE = /\d/u;
@@ -333,11 +291,7 @@ export function redactSecretsText(
 	let out = redactWholeQuotedSecrets(text, tally);
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
-			if (!secretShapeHolds(pattern.kind, String(match[0]))) return String(match[0]);
-			if (pattern.kind === "assignment") {
-				const keyName = assignmentKeyName(String(match[1]));
-				if (keyName !== null && PANCODE_METRIC_PROPERTY_ALLOWLIST.has(keyName)) return String(match[0]);
-			}
+			if (!secretShapeHolds(pattern.kind, String(match[0]), String(match[1] ?? ""))) return String(match[0]);
 			// The quoted pass already hid and counted this value; matching its marker again counted one secret twice (SF-6).
 			// It keeps the assignment kind on a bare marker, uncounted, so readers still see what was hidden.
 			if (pattern.kind === "assignment" && WHOLE_MARKER_RE.test(String(match[2]))) {
@@ -419,7 +373,7 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 export function secretRedactingReplacer(tally: RedactionTally): (key: string, value: unknown) => unknown {
 	return (key, value) => {
 		if (typeof value !== "string") return value;
-		if (value !== "" && !PANCODE_METRIC_PROPERTY_ALLOWLIST.has(key) && SECRET_PROPERTY_NAME.test(key)) {
+		if (value !== "" && !METRIC_KEY_RE.test(key) && SECRET_PROPERTY_NAME.test(key)) {
 			tally.count += 1;
 			return "[redacted:assignment]";
 		}
@@ -433,11 +387,7 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 	const ranges: { start: number; end: number; kind: string }[] = [];
 	for (const pattern of SECRET_PATTERNS) {
 		for (const match of joined.matchAll(new RegExp(pattern.re.source, pattern.re.flags))) {
-			if (!secretShapeHolds(pattern.kind, match[0])) continue;
-			if (pattern.kind === "assignment") {
-				const keyName = assignmentKeyName(match[1] ?? "");
-				if (keyName !== null && PANCODE_METRIC_PROPERTY_ALLOWLIST.has(keyName)) continue;
-			}
+			if (!secretShapeHolds(pattern.kind, match[0], match[1] ?? "")) continue;
 			const userinfo = pattern.kind === "url-userinfo";
 			if (userinfo && !urlUserinfoHoldsSecret(match[2] ?? "")) continue;
 			const keepsHead =
