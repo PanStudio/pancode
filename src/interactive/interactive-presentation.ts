@@ -145,6 +145,10 @@ export interface InteractivePresentationDeps {
 	getShutdownArmed?: () => boolean | string;
 	/** Whether a permission prompt owns the keyboard, for the composer's CONFIRM rail. */
 	isAwaitingApproval?: () => boolean;
+	/** True while focus is in the explicit steer composer under an open approval card. */
+	isApprovalSteerFocused?: () => boolean;
+	/** Origin of the open approval card so the steer rail addresses the asking agent. */
+	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** The overlay holding the keyboard, so a dock can stop naming composer keys while it does. */
 	getOverlayState?: () => string;
 	/** True while the Herdr Watch pane is visible; collapses the transient Fleet band to one summary rule. */

@@ -36,6 +36,10 @@ export interface EditorChrome {
 	isStreaming?: () => boolean;
 	/** Whether a permission prompt owns the keyboard. */
 	isAwaitingApproval?: () => boolean;
+	/** True while focus is in the explicit steer composer under an open approval card. */
+	isApprovalSteerFocused?: () => boolean;
+	/** Asking agent for the open approval card so the steer rail addresses it. */
+	getApprovalSteerTarget?: () => { kind: "main" } | { kind: "worker"; agentId: string; runId: string } | null;
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => PermissionInspectionHint;
 	getPermissionTerms?: () => PermissionTermsHint;
@@ -120,23 +124,14 @@ export function composerMode(chrome: EditorChrome, text: string): ComposerMode {
 	return willSteer ? "STEER" : "FOLLOW-UP";
 }
 
-/**
- * The permission keys on the composer rail, fitted like the dialog footer so
- * both surfaces narrow in the same order and never drop allow or stop first.
- * The rule spends three columns around a right label, hence the subtraction.
- */
+/** The permission keys on the composer rail, fitted like the dialog footer. */
 export function confirmRailHint(
 	theme: PancodeTheme,
 	width: number,
-	hasDraft: boolean,
 	inspection: PermissionInspectionHint,
 	terms: PermissionTermsHint = "closed",
 ): string {
-	// The terms state rides along so an open terms view reads `[Esc] hide terms` here too, never `deny`.
-	return theme.fg(
-		"decisionKey",
-		fitHintEntries(permissionHintEntries(hasDraft, inspection, terms), Math.max(1, width - 3)),
-	);
+	return theme.fg("decisionKey", fitHintEntries(permissionHintEntries(inspection, terms), Math.max(1, width - 3)));
 }
 
 /** The line the empty composer shows for the mode it is in. */

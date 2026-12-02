@@ -106,6 +106,8 @@ export function createAppPresentation(scope: ApplicationScope) {
 		// also drop an owner name the text repeats. A second feed here printed each one twice (tui-verify 16).
 		getShutdownArmed: () => scope.shutdownArmed,
 		isAwaitingApproval: () => scope.overlayLifecycle?.getState() === "permission-confirm",
+		isApprovalSteerFocused: () => scope.overlayLifecycle?.isSteeringApproval() === true,
+		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		isWatchPaneVisible: () => scope.watchPaneRef?.visibility() === "visible",
 		getPermissionInspection: () => {

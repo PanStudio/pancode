@@ -6,7 +6,6 @@ import { operatorCallArgs, sanitizeCallTargetText } from "../lib/call-target/cal
 import { approvalRequestTask, mainApprovalRequestView } from "../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
 import { resolvePermission } from "../session-control/index.js";
-import { approvalParkedNotice } from "./bus-notices.js";
 import { createMutationInspector, type MutationInspector } from "./mutation-preview.js";
 import { createMainCountdowns } from "./overlay-permission-lifecycle/main-countdowns.js";
 import {
@@ -109,6 +108,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				() => operatorCallArgs(call.args),
 				advisory,
 				mainCountdowns.reader(meta.requestId),
+				undefined,
+				mainCountdowns.window(meta.requestId),
 			);
 			if (meta.toolCallId !== undefined) {
 				deps.applyApprovalState({
@@ -119,13 +120,7 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 					...(opened ? { docked: true } : {}),
 				});
 			}
-			if (markPermissionRequestSurfaced(announcedRequestIds, meta.requestId)) {
-				deps.onOperatorParked?.();
-				if (!opened && deps.getOverlayState() !== "permission-confirm") {
-					const notice = approvalParkedNotice(call.tool, decision, autonomy);
-					deps.appendNotice(notice.level, notice.text, notice.source);
-				}
-			}
+			if (markPermissionRequestSurfaced(announcedRequestIds, meta.requestId)) deps.onOperatorParked?.();
 			if (!opened) return;
 			state.pendingPermission = { call, decision, meta, view };
 			state.pendingWorker = null;

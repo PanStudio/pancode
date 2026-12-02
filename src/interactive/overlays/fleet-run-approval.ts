@@ -9,12 +9,7 @@
  * refused, with its diagnostics and no accept key, so the only way out of a
  * broken plan is to close it.
  *
- * The body is a pure function of the projection and the presentation tier, so
- * the layout is testable without a TUI. It takes the approval card's height
- * rules: the verdict, isolation, budget and choices are pinned, the step rows
- * scroll between them in a window the tier bounds (`decisionPreviewRows`), and
- * a frame too short for the pinned rows becomes one window that Enter cannot
- * answer until every choice is on screen.
+ * The island pins the verdict, isolation, budget, and choices around the scrollable plan.
  */
 
 import { onPresentationTierChange, type TierPolicy, tierPolicy } from "../../core/presentation-tier.js";
@@ -23,27 +18,24 @@ import type { ExecutionPlan, ExecutionPlanStep } from "../../domains/dispatch/ex
 import { executionPlanIsolationText, executionPlanStepScope } from "../../domains/dispatch/execution-plan.js";
 import type { FleetRunPreview, FleetRunPreviewStep } from "../../domains/dispatch/index.js";
 import type { OverlayHandle, TUI } from "../../engine/tui.js";
-import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import type { IslandButton, IslandWindow } from "../decision-island.js";
 import {
-	buildResponsiveHint,
-	createCachedBody,
-	FocusBox,
-	type HintEntry,
-	showPancodeOverlayFrame,
-	windowRows,
-} from "../overlay-frame.js";
+	ISLAND_FRAME,
+	ISLAND_MAX_WIDTH,
+	islandButtons,
+	islandFace,
+	islandFrame,
+	islandVerdict,
+} from "../decision-island.js";
+import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
-	type Choice,
-	chipRows,
-	choiceRows,
-	errorState,
 	type Fact,
 	factRows,
 	formatConnectionLabel,
 	GLYPH,
 	padAnsi,
 	pancodeTheme,
-	positionRow,
 	type Tone,
 	toneRole,
 } from "../theme/index.js";
@@ -251,57 +243,42 @@ function stepRows(preview: FleetRunPreview, width: number, policy: TierPolicy): 
 	return rows;
 }
 
-/** The card as its parts: pinned head, the window the tier bounds, pinned budget and choices. */
-interface CardParts {
-	head: string[];
-	window: string[];
-	/** Most window rows shown at once before scrolling; a refusal's reasons are never capped. */
-	windowCap: number;
-	/** The noun the position row counts the window in. */
-	unit: string;
-	budget: string[];
-	choices: string[];
-}
-
-function cardParts(subject: FleetRunApprovalSubject, width: number, policy: TierPolicy): CardParts {
+function layoutFleetRunApproval(
+	subject: FleetRunApprovalSubject,
+	width: number,
+	rows: number,
+	window: IslandWindow,
+): string[] {
 	const theme = pancodeTheme();
+	const entries: IslandButton[] = subject.ok
+		? [
+				{ label: ["Dispatch", "Run"], key: "Enter" },
+				{ label: ["Cancel", "Cancel"], key: "Esc" },
+			]
+		: [{ label: ["Close", "Close"], key: "Esc" }];
+	const { rows: buttonRows } = islandButtons(theme, entries, "warning", [], width);
 	if (!subject.ok) {
-		return {
-			head: [
-				...chipRows(
-					theme,
-					[theme.style("heading", subject.name, { bold: true }), theme.fg(toneRole("error"), "refused")],
-					width,
-				),
-				...errorState(theme, "preflight failed; nothing will be dispatched", width),
-			],
-			window: subject.diagnostics.flatMap((diagnostic) =>
-				diagnostic.split("\n").flatMap((line) => factRows(theme, [{ label: " ", value: line }], width)),
-			),
-			windowCap: Number.POSITIVE_INFINITY,
-			unit: "rows",
-			budget: [],
-			choices: choiceRows(theme, planChoices(subject), width),
-		};
+		const verdict = islandVerdict(
+			theme,
+			theme.style("error", `${subject.name}: preflight refused. Nothing will be dispatched.`, { bold: true }),
+			null,
+			width,
+		);
+		const body = subject.diagnostics.flatMap((diagnostic) => wrapTextWithAnsi(theme.fg("body", diagnostic), width));
+		return islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window);
 	}
 	const { preview } = subject;
+	const policy = tierPolicy();
 	// The count is of the steps the waves list, so the verdict and the rows under it agree.
 	const steps = preview.waves.reduce((total, wave) => total + wave.steps.length, 0);
 	const waves = preview.waves.length;
-	const head = [
-		...chipRows(
-			theme,
-			[
-				theme.style("heading", preview.name, { bold: true }),
-				theme.fg(toneRole("success"), "admitted"),
-				theme.fg("annotation", `${steps} ${steps === 1 ? "step" : "steps"} in ${waves} ${waves === 1 ? "wave" : "waves"}`),
-				preview.resume === undefined ? null : theme.fg(toneRole("info"), "resumed"),
-			],
-			width,
-		),
+	const count = `${steps} ${steps === 1 ? "step" : "steps"} in ${waves} ${waves === 1 ? "wave" : "waves"}`;
+	const title = `${preview.name}: ${count} admitted${preview.resume === undefined ? "" : " to resume"}.`;
+	const verdict = [
+		...islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width),
 		...factRows(theme, [{ label: "isolation", value: isolationText(preview), tone: "info" }], width),
 	];
-	const window: string[] = [];
+	const body: string[] = [];
 	// Lineage, the resumed worktree, each step's route and boundary and the seal are provenance, read where runs carry
 	// their telemetry row (detailed); the other tiers keep the word `resumed` and one row per step.
 	const detailed = policy.runSubRows > 0;
@@ -321,12 +298,12 @@ function cardParts(subject: FleetRunApprovalSubject, width: number, policy: Tier
 				tone: "info",
 			});
 		}
-		window.push(...factRows(theme, facts, width));
+		body.push(...factRows(theme, facts, width));
 	}
 	// Compact states the count in the verdict; standard and detailed list every step.
-	if (policy.decisionPreviewRows >= STEP_LIST_MIN_PREVIEW_ROWS) window.push(...stepRows(preview, width, policy));
+	if (policy.decisionPreviewRows >= STEP_LIST_MIN_PREVIEW_ROWS) body.push(...stepRows(preview, width, policy));
 	if (detailed) {
-		window.push(
+		body.push(
 			...factRows(
 				theme,
 				[
@@ -340,96 +317,20 @@ function cardParts(subject: FleetRunApprovalSubject, width: number, policy: Tier
 			),
 		);
 	}
-	return {
-		head,
-		window,
-		windowCap: policy.decisionPreviewRows,
-		unit: detailed ? "rows" : "steps",
-		budget: budgetRows(preview, width),
-		choices: choiceRows(theme, planChoices(subject), width),
-	};
-}
-
-/** What each key does, for the rows under the plan. A refused plan has one way out. */
-function planChoices(subject: FleetRunApprovalSubject): Choice[] {
-	if (!subject.ok) return [{ key: "Esc", verb: "close", consequence: "nothing was dispatched or written" }];
-	return [
-		{ key: "Enter", verb: "dispatch", consequence: "starts this exact plan now", tone: "action" },
-		{ key: "Esc", verb: "cancel", consequence: "dispatches nothing and writes nothing" },
-	];
-}
-
-/** The rendered card and what the keys may do in it. */
-interface FleetRunApprovalLayout {
-	lines: string[];
-	/** Every choice row with its consequence is on screen; Enter answers only then. */
-	choicesShown: boolean;
-	/** The scroll offset the window settled on, clamped to what exists. */
-	scroll: number;
-	maxScroll: number;
-}
-
-function layoutFleetRunApproval(
-	subject: FleetRunApprovalSubject,
-	width: number,
-	scroll: number,
-	rows: number,
-): FleetRunApprovalLayout {
-	const theme = pancodeTheme();
-	const contentWidth = Math.max(1, Math.floor(width));
-	const parts = cardParts(subject, contentWidth, tierPolicy());
-	const budget = rows > 0 ? rows : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
-	const pinned = parts.head.length + parts.budget.length + parts.choices.length;
-	const position = (
-		pane: { position: { start: number; end: number; total: number } | null },
-		keys: string[],
-		unit = parts.unit,
-	) => (pane.position === null ? [] : [positionRow(theme, { ...pane.position, unit, keys }, contentWidth)]);
-	if (pinned <= budget) {
-		const room = budget - pinned;
-		if (parts.window.length <= Math.min(parts.windowCap, room)) {
-			return {
-				lines: [...parts.head, ...parts.window, ...parts.budget, ...parts.choices],
-				choicesShown: true,
-				scroll: 0,
-				maxScroll: 0,
-			};
-		}
-		const height = Math.min(parts.windowCap, room - 1);
-		// No row left for even one window row and its position: the count in the verdict stands for the list.
-		if (height < 1) {
-			return { lines: [...parts.head, ...parts.budget, ...parts.choices], choicesShown: true, scroll: 0, maxScroll: 0 };
-		}
-		const pane = windowRows(parts.window, scroll, height);
-		return {
-			lines: [
-				...parts.head,
-				...pane.window,
-				...position(pane, [`[${GLYPH.up}${GLYPH.down}] scroll`]),
-				...parts.budget,
-				...parts.choices,
-			],
-			choicesShown: true,
-			scroll: pane.start,
-			maxScroll: pane.maxScroll,
-		};
-	}
-	// Reading form: the first verdict row stays, and everything else, choices included, is one window.
-	const [lead = "", ...rest] = parts.head;
-	const flow = [...rest, ...parts.window, ...parts.budget, ...parts.choices];
-	const pane = windowRows(flow, scroll, Math.max(1, budget - 2));
-	const end = pane.start + pane.window.length;
-	const choicesShown = end === flow.length && pane.start <= flow.length - parts.choices.length;
-	return {
-		lines: [
-			lead,
-			...pane.window,
-			...position(pane, [choicesShown ? `[${GLYPH.up}${GLYPH.down}] scroll` : `[${GLYPH.down}] read choices`], "rows"),
-		],
-		choicesShown,
-		scroll: pane.start,
-		maxScroll: pane.maxScroll,
-	};
+	const budget = budgetRows(preview, width);
+	const buttons = [...budget, ...buttonRows];
+	if (rows <= 0 || rows > buttons.length) return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+	// In reading form the action can come into view without its budget. It is not a live default until both fit.
+	const dimmed = islandButtons(
+		theme,
+		entries.map((entry) => (entry.key === "Enter" ? { ...entry, dimmed: true } : entry)),
+		"warning",
+		[],
+		width,
+	).rows;
+	const lines = islandFace(theme, { verdict, body, buttons: [...budget, ...dimmed] }, width, rows, window);
+	window.buttonsShown = false;
+	return lines;
 }
 
 /**
@@ -443,21 +344,23 @@ export function formatFleetRunApprovalBody(
 	scroll: number,
 	rows = 0,
 ): string[] {
-	return layoutFleetRunApproval(subject, width, scroll, rows).lines;
+	return layoutFleetRunApproval(subject, Math.max(1, Math.floor(width)), rows || FLEET_RUN_APPROVAL_VISIBLE_ROWS, {
+		scroll,
+		maxScroll: 0,
+		pageRows: 1,
+		buttonsShown: false,
+	});
 }
 
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
 	const acceptable = options.subject.ok;
-	let scroll = 0;
-	let maxScroll = 0;
-	let choicesShown = true;
+	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
 	let settled = false;
 	const body = createCachedBody((width, rows) => {
-		const layout = layoutFleetRunApproval(options.subject, width, scroll, rows);
-		scroll = layout.scroll;
-		maxScroll = layout.maxScroll;
-		choicesShown = layout.choicesShown;
-		return layout.lines;
+		const island = Math.min(width, ISLAND_MAX_WIDTH);
+		const inner = Math.max(1, island - ISLAND_FRAME);
+		const budget = rows > 0 ? Math.max(1, rows - 2) : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
+		return islandFrame(pancodeTheme(), layoutFleetRunApproval(options.subject, inner, budget, window), island, null);
 	});
 	// The body memoizes on its own revision, so a tier change touches it and the held card redraws on the next frame.
 	const unsubscribe = onPresentationTierChange(() => {
@@ -466,8 +369,7 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 	});
 
 	const accept = (): void => {
-		// Enter answers only while every choice and its consequence is on screen.
-		if (settled || !acceptable || !choicesShown) return;
+		if (settled || !acceptable || !window.buttonsShown) return;
 		settled = true;
 		unsubscribe();
 		options.onAccept();
@@ -479,30 +381,31 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		options.onCancel();
 	};
 	const scrollTo = (next: number): void => {
-		const clamped = Math.max(0, Math.min(maxScroll, next));
-		if (clamped === scroll) return;
-		scroll = clamped;
+		const clamped = Math.max(0, Math.min(window.maxScroll, next));
+		if (clamped === window.scroll) return;
+		window.scroll = clamped;
 		body.touch();
 		tui.requestRender();
 	};
 
 	const focus = new FocusBox(body, {
+		x: 0,
 		// Keys are matched by name, never by raw bytes: under the kitty keyboard
 		// protocol Esc arrives as CSI 27 u, and a byte comparison against "\x1b"
 		// left the overlay unanswerable. Everything unmatched is swallowed.
 		onInput: (data: string): void => {
 			if (settled || isKeyRelease(data)) return;
-			const jump = scrollJump(data, scroll, maxScroll);
+			const jump = scrollJump(data, window.scroll, window.maxScroll);
 			if (jump !== null) {
 				scrollTo(jump);
 				return;
 			}
 			if (matchesKey(data, "up")) {
-				scrollTo(scroll - 1);
+				scrollTo(window.scroll - 1);
 				return;
 			}
 			if (matchesKey(data, "down")) {
-				scrollTo(scroll + 1);
+				scrollTo(window.scroll + 1);
 				return;
 			}
 			if (matchesKey(data, "enter")) {
@@ -513,30 +416,21 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		},
 	});
 
-	const escEntry: HintEntry = acceptable
-		? { key: "Esc", verb: "cancel, nothing dispatched", short: "cancel" }
-		: { key: "Esc", verb: "close" };
+	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], {
+		key: "Esc",
+		verb: acceptable ? "cancel" : "close",
+	});
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		anchor: "center",
 		width: fleetRunApprovalOverlayWidth(options.columns),
 		markerId: "fleet-run-approval",
+		adaptiveHeight: true,
+		island: true,
 		title: FLEET_RUN_APPROVAL_OVERLAY_TITLE,
 		// A plan that can dispatch is a decision, so the rails carry the approval
 		// tone. A refused plan has nothing to approve and stays informational.
 		...(acceptable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
-		// The rail is read after the body renders, so it names Enter only while the
-		// choices are on screen and points down to them otherwise. It names the way
-		// out as well, because a frame short enough to cut the choice rows would
-		// otherwise leave Esc on no surface at all.
-		footerHint: (innerWidth: number): string => {
-			const entries: HintEntry[] = [];
-			if (acceptable && !choicesShown) entries.push({ key: GLYPH.down, verb: "read choices" });
-			else {
-				if (maxScroll > 0) entries.push({ key: `${GLYPH.up}${GLYPH.down}`, verb: "scroll" });
-				if (acceptable) entries.push({ key: "Enter", verb: "dispatch" });
-			}
-			return buildResponsiveHint(entries, escEntry)(innerWidth);
-		},
+		footerHint: (innerWidth) => (window.buttonsShown ? "" : scrolledHint(innerWidth)),
 	});
 
 	return {

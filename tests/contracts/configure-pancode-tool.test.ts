@@ -213,15 +213,19 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	});
 	const registry = defaultRegistry(env.dir);
 	registry.register(createConfigurePancodeTool(attended));
-	const asked: Array<{ actionClass: ActionClass; requestId: string; detail: string; card: string }> = [];
+	const asked: Array<{ actionClass: ActionClass; requestId: string; detail: string; card: string; terms: string }> = [];
 	registry.onPermissionRequired((call, decision, meta) => {
 		// The operator's card carries the exact diff the apply saves, not only the proposal id.
 		const view = mainApprovalRequestView(call, decision, meta, "default", undefined);
+		const body = createPermissionOverlayBody(view);
+		const card = body.render(120).map(stripTerminalSequences).join("\n");
+		body.toggleTerms();
 		asked.push({
 			actionClass: decision.classification.actionClass,
 			requestId: meta.requestId,
 			detail: decision.kind === "ask" ? decision.rejection.detail : "",
-			card: createPermissionOverlayBody(view).render(120).map(stripTerminalSequences).join("\n"),
+			card,
+			terms: body.render(120).map(stripTerminalSequences).join("\n"),
 		});
 	});
 	const routingPreview = await registry.invoke({
@@ -240,7 +244,7 @@ test("configure_pancode fleet routing apply parks for the operator while its pre
 	match(asked[0]?.detail ?? "", /fleet\.agentProfiles\.coder: fast/);
 	match(asked[0]?.card ?? "", /Settings change/);
 	match(asked[0]?.card ?? "", /fleet\.agentProfiles\.coder: fast/);
-	match(asked[0]?.card ?? "", /saves this change to your settings/);
+	match(asked[0]?.terms ?? "", /saves this change to your settings/);
 	strictEqual(readSettings().fleet.agentProfiles?.coder, undefined);
 	await registry.resumeParkedCalls({
 		actionClass: asked[0]?.actionClass as ActionClass,

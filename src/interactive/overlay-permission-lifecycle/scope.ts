@@ -12,7 +12,12 @@ import type { PermissionRequiredMeta, ToolRegistry } from "../../tools/registry/
 import type { NoticeLevel } from "../command-output.js";
 import type { MutationInspector } from "../mutation-preview.js";
 import type { OverlayState } from "../overlay-key-routing.js";
-import type { PermissionAdvisoryReader, PermissionCountdownReader, WorkerWindowReader } from "../permission-overlay.js";
+import type {
+	PermissionAdvisoryReader,
+	PermissionCountdownReader,
+	PermissionWindowReader,
+	WorkerWindowReader,
+} from "../permission-overlay.js";
 import type { UnattendedTimers } from "../unattended-countdown.js";
 
 export type PermissionToolRegistry = Pick<
@@ -90,6 +95,7 @@ export interface OverlayPermissionLifecycleDeps {
 		advisory?: PermissionAdvisoryReader,
 		countdown?: PermissionCountdownReader,
 		workerWindow?: WorkerWindowReader,
+		window?: PermissionWindowReader,
 	): boolean;
 	closeOverlay(): void;
 	appendNotice(level: NoticeLevel, text: string, source?: NoticeSource): void;
