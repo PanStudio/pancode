@@ -84,8 +84,8 @@ export interface TerminalLeaseAdoption {
 	admitSubmission: (submission: BootSubmission) => Promise<void>;
 	/** The operator's queued messages still waiting for a slot, which exiting abandons. */
 	undeliveredMessages?: () => readonly string[];
-	/** Shows a warning notice; a missing lazy chunk after a rebuild lands here instead of ending the session. */
-	notice?: (text: string) => void;
+	/** Shows a warning notice; a missing lazy chunk or failed boot replay lands here instead of waiting for close. */
+	notice?: (text: string, key?: string) => void;
 	onHydratedFrame?: (frameId: number | null, interactivity: BootInteractivity) => void;
 }
 
@@ -392,13 +392,13 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	});
 	// A throw in a render or event handler, or a stray rejection, still runs the
 	// shutdown hooks: the drain hook restores the terminal and the draft is recovered.
-	let faultNotice: ((text: string) => void) | undefined;
+	let faultNotice: ((text: string, key?: string) => void) | undefined;
 	const onProcessFault = (error: unknown, origin?: unknown): void => {
 		// A lazy chunk a rebuild deleted under this session gets the reinstall advice, not a stack.
 		const advice = incompleteInstallationAdvice(error);
 		// A rejected lazy import broke one feature, not the loaded session: say so and keep running.
 		if (advice && origin !== "uncaughtException" && faultNotice) {
-			faultNotice(advice);
+			faultNotice(advice, "build:missing-module");
 			return;
 		}
 		// Never throws: a crash the next session can offer to report, written before shutdown.
@@ -606,20 +606,21 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			void (async () => {
 				for (const record of [...submissions]) {
 					if (epoch !== adoptedEpoch || state !== "adopted") return;
-					await adoption.admitSubmission(record);
+					try {
+						await adoption.admitSubmission(record);
+					} catch (error) {
+						if (bootAbort.signal.aborted || epoch !== adoptedEpoch || state !== "adopted") return;
+						const msg = `queued boot submission failed: ${error instanceof Error ? error.message : String(error)}`;
+						if (adoption.notice) adoption.notice(msg);
+						else lease.writeDiagnostic("stderr", `PanCode: ${msg}\n`);
+					}
 					if (epoch !== adoptedEpoch || state !== "adopted") return;
 					const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
 					if (index >= 0) submissions.splice(index, 1);
 					pendingPanel.set(submissions);
 					tui.requestRender();
 				}
-			})().catch((error) => {
-				if (bootAbort.signal.aborted) return;
-				lease.writeDiagnostic(
-					"stderr",
-					`PanCode: queued boot submission failed: ${error instanceof Error ? error.message : String(error)}\n`,
-				);
-			});
+			})();
 			return true;
 		},
 		close(closeOptions = {}): Promise<void> {
