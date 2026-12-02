@@ -121,10 +121,12 @@ export function openHandoffReviewOverlay(
 				wordCut(`${spinnerFrame(animationStep(stamp), true)} ${elapsed} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`, inner),
 			);
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
-			window.buttonsShown = budget > 1;
+			const room = budget - 1;
+			window.buttonsShown = room >= buttons.length;
+			if (rows > 0 && rows <= 2) return [status];
 			const face = [
 				status,
-				...facts.slice(0, Math.max(0, budget - 1 - buttons.length)),
+				...facts.slice(0, window.buttonsShown ? room - buttons.length : room),
 				...(window.buttonsShown ? buttons : []),
 			];
 			return islandFrame(theme, face, island, null);
