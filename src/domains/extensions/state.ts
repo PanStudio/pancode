@@ -640,6 +640,7 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 	}
 	if (!preserve) preserve = retainRecovery(backup, recordedDigest);
 	const remainingInvalid = stateResult.invalid.filter((entry) => entry.id !== id);
+	let pruneWarning: ExtensionDiagnostic | undefined;
 	if (
 		target.scope === "project" &&
 		!preserve &&
@@ -648,13 +649,17 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		remainingInvalid.length === 0
 	) {
 		let prunedState = false;
+		const file = statePath(target.scope, cwd);
 		try {
-			const file = statePath(target.scope, cwd);
 			assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
 			unlinkSync(file);
 			prunedState = true;
-		} catch {
-			// Best-effort cleanup; skip if a concurrent write updated state.json.
+		} catch (error) {
+			pruneWarning = {
+				type: "warning",
+				message: `could not remove empty project extension state: ${error instanceof Error ? error.message : String(error)}`,
+				path: file,
+			};
 		}
 		if (prunedState) {
 			try {
@@ -667,18 +672,22 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 	}
 	const packageBackup = preserve ? backup : undefined;
 	recordLifecycleReceipt(receiptIdentity, options.lifecycle);
-	return {
-		removed: { id, scope: target.scope, path: target.rootPath },
-		...(packageBackup ? { recovery: { packageBackup } } : {}),
-		diagnostics: packageBackup
+	const diagnostics: ExtensionDiagnostic[] = [
+		...(packageBackup
 			? [
 					{
-						type: "warning",
+						type: "warning" as const,
 						message: "removed extension contained changed or unverified files; preserved recovery copy",
 						path: packageBackup,
 					},
 				]
-			: [],
+			: []),
+		...(pruneWarning ? [pruneWarning] : []),
+	];
+	return {
+		removed: { id, scope: target.scope, path: target.rootPath },
+		...(packageBackup ? { recovery: { packageBackup } } : {}),
+		diagnostics,
 	};
 }
 
