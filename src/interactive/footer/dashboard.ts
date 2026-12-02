@@ -398,7 +398,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			: tierPolicy(tier).provenance && !welcomeVisible;
 	};
 	const isDeckAutoHidden = (width: number, rows: number, keyContext: ComposerKeyContext | undefined): boolean =>
-		keyContext === "surface" || deps.isFleetBoardOpen?.() === true || rows < 20 || width < 44;
+		keyContext === "surface" || fleetBoardOpenProbe() || rows < 20 || width < 44;
 
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = deps.now?.() ?? Date.now();
@@ -423,7 +423,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const dispatch = snapshot.work.dispatchRows;
 		const profile = peekHarnessProfile().profile;
 		const rows = terminalRows();
-		const fleetBoardOpen = deps.isFleetBoardOpen?.() === true;
+		const fleetBoardOpen = fleetBoardOpenProbe();
 		const deckOpen = desiredDeckOpen(snapshot.tier, welcomeVisible) && !isDeckAutoHidden(width, rows, keyContext);
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";
 		if (snapshot.activity.lastTurn !== null && snapshot.activity.lastTurn !== seenLastTurn) {

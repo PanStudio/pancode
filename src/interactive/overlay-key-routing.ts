@@ -330,14 +330,6 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	return false;
 }
 
-/**
- * Auth overlays own their Esc: the dialog backs out of a typed field before it
- * cancels the sign-in, so the key goes to the dialog like every other key.
- */
-function routeAuthOverlayKey(_data: string, _deps: CloseOverlayKeyDeps): boolean {
-	return false;
-}
-
 /** Esc closes an inspection overlay; callers decide how to route its remaining keys. */
 function routeReadOnlyOverlayKey(data: string, deps: CloseOverlayKeyDeps): boolean {
 	if (isEscapeKey(data)) {
@@ -384,8 +376,7 @@ export function routeOverlayKey(
 			(overlayState === "tree" && matches(data, "pancode.session.tree")) ||
 			(overlayState === "model" && matches(data, "pancode.model.select")) ||
 			(overlayState === "skills-hub" && matches(data, "pancode.hub.toggle")) ||
-			(overlayState === "queue-navigator" && matches(data, "pancode.queue.open")) ||
-			false)
+			(overlayState === "queue-navigator" && matches(data, "pancode.queue.open")))
 	) {
 		deps.closeOverlay();
 		return true;
@@ -394,7 +385,9 @@ export function routeOverlayKey(
 		routePermissionOverlayKey(data, deps, matchesKeyId, optionAliases);
 		return true;
 	}
-	if (overlayState === "auth") return routeAuthOverlayKey(data, deps);
+	// Auth overlays own their Esc: the dialog backs out of a typed field before it cancels the sign-in, so the key goes
+	// to the dialog like every other key.
+	if (overlayState === "auth") return false;
 	if (overlayState === "usage") return routeReadOnlyOverlayKey(data, deps);
 	// The page is taller than a narrow terminal, so its scroll keys reach the
 	// body. Everything else stays swallowed, as it always was here.
