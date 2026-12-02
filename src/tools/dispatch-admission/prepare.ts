@@ -136,7 +136,11 @@ export interface StrippedArgumentScope {
 	readonly reservedWaveNotice: string | null;
 }
 
-const ENVELOPE_KEYS = new Set(["deadline_ms", "tokens", "runs"]);
+const ENVELOPE_FIELDS = new Map<string, keyof DispatchEnvelopeSettings>([
+	["deadline_ms", "deadlineMs"],
+	["tokens", "tokens"],
+	["runs", "runs"],
+]);
 
 function envelopeSettingsFromArgs(
 	args: Record<string, unknown>,
@@ -144,40 +148,26 @@ function envelopeSettingsFromArgs(
 	const raw = args.envelope;
 	if (raw === undefined) return { ok: true, envelope: undefined };
 	if (!isRecord(raw)) return { ok: false, message: "dispatch: envelope must be an options object" };
-	const unknown = Object.keys(raw).filter((key) => !ENVELOPE_KEYS.has(key));
+	const unknown = Object.keys(raw).filter((key) => !ENVELOPE_FIELDS.has(key));
 	if (unknown.length > 0) {
 		return {
 			ok: false,
 			message: `dispatch: envelope has unknown field${unknown.length === 1 ? "" : "s"} ${unknown.join(", ")}; expected deadline_ms, tokens, or runs`,
 		};
 	}
-	const positiveInt = (
-		field: "deadline_ms" | "tokens" | "runs",
-	): { ok: true; value: number | undefined } | { ok: false; message: string } => {
+	const envelope: DispatchEnvelopeSettings = {};
+	for (const [field, key] of ENVELOPE_FIELDS) {
 		const value = raw[field];
-		if (value === undefined) return { ok: true, value: undefined };
+		if (value === undefined) continue;
 		if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
 			return { ok: false, message: `dispatch: envelope.${field} must be a positive integer` };
 		}
-		return { ok: true, value };
-	};
-	const deadlineMs = positiveInt("deadline_ms");
-	if (!deadlineMs.ok) return deadlineMs;
-	const tokens = positiveInt("tokens");
-	if (!tokens.ok) return tokens;
-	const runs = positiveInt("runs");
-	if (!runs.ok) return runs;
-	if (deadlineMs.value === undefined && tokens.value === undefined && runs.value === undefined) {
+		envelope[key] = value;
+	}
+	if (Object.keys(envelope).length === 0) {
 		return { ok: false, message: "dispatch: envelope must specify at least one of deadline_ms, tokens, or runs" };
 	}
-	return {
-		ok: true,
-		envelope: {
-			...(deadlineMs.value !== undefined ? { deadlineMs: deadlineMs.value } : {}),
-			...(tokens.value !== undefined ? { tokens: tokens.value } : {}),
-			...(runs.value !== undefined ? { runs: runs.value } : {}),
-		},
-	};
+	return { ok: true, envelope };
 }
 
 export function prepareStrippedArguments(
