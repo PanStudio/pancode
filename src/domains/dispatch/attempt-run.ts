@@ -22,6 +22,9 @@ import { malformedWorkerStdoutLineCount } from "./run-outcome-detail.js";
 import type { RunEnvelope, RunResult } from "./types.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "./worker-spawn.js";
 
+/** Bounded per-session dedupe for repeated `thinking ... resolved to ...` route warnings across workers. */
+const announcedThinkingWarnings = new Set<string>();
+
 export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttempt) {
 	const { recordingJournal } = rt.core;
 	const { context } = rt;
@@ -290,10 +293,19 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	// contract state, permission audit events, and output capture fold in
 	// the pump; consumers get a bounded replay tee. Events the worker
 	// emitted before this point are still queued in the spawn channel.
-	const routeWarnings = [
+	const sessionKey = req.ownerSessionId ?? "default";
+	const rawWarnings = [
 		...(lifecycle.connection.routeWarning !== undefined ? [lifecycle.connection.routeWarning] : []),
 		...(lifecycle.connection.resolutionWarnings ?? []),
 	];
+	const routeWarnings = rawWarnings.filter((message) => {
+		if (!/^thinking\s+\S+\s+resolved to\s+/u.test(message)) return true;
+		const key = `${sessionKey}:${message}`;
+		if (announcedThinkingWarnings.has(key)) return false;
+		if (announcedThinkingWarnings.size >= 128) announcedThinkingWarnings.clear();
+		announcedThinkingWarnings.add(key);
+		return true;
+	});
 	const eventPump = startDispatchEventPump(workerEvents, foldWorkerEvent, {
 		...(routeWarnings.length > 0
 			? { prelude: routeWarnings.map((message) => ({ type: "route_warning", level: "warning", message })) }

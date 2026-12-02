@@ -119,6 +119,7 @@ export interface ResolvedRuntimeConnection {
 	/** The free rule when `pricedBy` is `free` (`resolveEffectivePricing`). */
 	freeRule?: EffectivePricing["freeRule"];
 	requestedThinkingLevel: ThinkingLevel;
+	thinkingLevelExplicit?: boolean;
 	effectiveThinkingLevel: ThinkingLevel;
 	capabilities: CapabilityFlags;
 	capabilityDecisions: RuntimeCapabilityDecision;
@@ -190,6 +191,8 @@ export interface ResolveRuntimeConnectionInput {
 	connectionId?: string | null;
 	wireModelId?: string | null;
 	requestedThinkingLevel?: ThinkingLevel;
+	/** False when `requestedThinkingLevel` came from an implicit default rather than explicit operator configuration. */
+	thinkingLevelExplicit?: boolean;
 	requiredCapabilities?: ReadonlyArray<string>;
 	use?: RuntimeResolutionUse;
 	requireTools?: boolean;
@@ -305,17 +308,17 @@ function appendThinkingDiagnostics(
 	diagnostics: RuntimeResolutionDiagnostic[],
 	resolved: ResolvedModelRuntimeCapabilities,
 	requested: ThinkingLevel,
+	explicit = true,
 ): void {
 	const thinking = resolved.thinking;
 	if (thinking.effectiveLevel !== requested) {
 		// A profile that lacks the requested rung and carries a higher one maps up to it (the
 		// Qwopus route rejects `high` and serves `xhigh`). The operator cannot act on that, so it
 		// stays info and out of start-up notices; a mapping down or to a switch still warns.
-		// `off` mapped to an always-on level is the operator's request being overridden, so it
-		// warns even though the level moved up.
+		// An explicit `off` mapped to an always-on level warns, whereas an implicit default `off` stays info.
 		const order: ReadonlyArray<ThinkingLevel> = THINKING_LEVELS;
 		const mappedUp = order.indexOf(thinking.effectiveLevel) > order.indexOf(requested);
-		const informational = mappedUp && requested !== "off";
+		const informational = mappedUp && (requested !== "off" || !explicit);
 		diagnostics.push(
 			diagnostic(
 				informational ? "info" : "warning",
@@ -557,7 +560,7 @@ export function resolveRuntimeConnection(
 	);
 	const decisions = capabilityDecisions(runtime, capabilities);
 	appendCapabilityDiagnostics(diagnostics, input, capabilities, decisions, connectionId);
-	appendThinkingDiagnostics(diagnostics, modelRuntime, requestedThinkingLevel);
+	appendThinkingDiagnostics(diagnostics, modelRuntime, requestedThinkingLevel, input.thinkingLevelExplicit !== false);
 	appendChatTemplateKwargsDiagnostics(diagnostics, modelRuntime);
 	const toolsVerification = toolsVerificationFor(status, wireModelId);
 	if (toolsVerification?.status === "failed") {
@@ -584,6 +587,7 @@ export function resolveRuntimeConnection(
 		wireModelId,
 		...pricingBasisFields(resolveEffectivePricing(connection, runtime, wireModelId)),
 		requestedThinkingLevel,
+		...(input.thinkingLevelExplicit !== undefined ? { thinkingLevelExplicit: input.thinkingLevelExplicit } : {}),
 		effectiveThinkingLevel: modelRuntime.thinking.effectiveLevel,
 		capabilities,
 		capabilityDecisions: decisions,
@@ -750,7 +754,12 @@ export function refineRuntimeConnectionWithModelHints(
 	});
 	const decisions = capabilityDecisions(connection.runtime, capabilities);
 	const diagnostics = withoutStaleRuntimeDiagnostics(connection.diagnostics, decisions);
-	appendThinkingDiagnostics(diagnostics, modelRuntime, connection.requestedThinkingLevel);
+	appendThinkingDiagnostics(
+		diagnostics,
+		modelRuntime,
+		connection.requestedThinkingLevel,
+		connection.thinkingLevelExplicit !== false,
+	);
 	appendChatTemplateKwargsDiagnostics(diagnostics, modelRuntime);
 	return {
 		...connection,
