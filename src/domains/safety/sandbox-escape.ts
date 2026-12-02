@@ -17,6 +17,30 @@ export const SANDBOX_ESCAPE_RULE_ID = "sandbox-escape";
 export const SANDBOX_ESCAPE_REASON =
 	"unsandboxed: true leaves the main-session sandbox, so the command runs as the operator with the operator's credentials and files; it runs only when the operator approves it on this card or chose a session option that covers it";
 
+export const SANDBOX_ESCAPE_LONG_RUNNING_WARNING =
+	"A process started outside the sandbox runs in the host network and PID namespace: later sandboxed commands cannot reach its loopback port or see or stop its PID (each probe or stop needs its own escape).";
+
+// Backgrounded shell operators (single `&`, never `&&`, `>&`, `&>`, `2>&1`) or common long-running server/daemon invocations.
+const LONG_RUNNING_COMMAND_RE =
+	/(?:^|[;\n|])\s*(?:nohup|setsid)\b|\bdisown\b|(?:^|[^&>])&\s*(?:$|#|[;\n]|echo\b|printf\b|sleep\b|disown\b)|--foreground\b|--watch\b|\bpancode\s+(?:gui|acp)\b|\b(?:uvicorn|gunicorn|vite)\b|\bnext\s+dev\b|\bhttp\.server\b|\bmanage\.py\s+runserver\b/u;
+
+/**
+ * Warning for a sandbox-escape card that starts a backgrounded or long-running
+ * process: later sandboxed commands run in isolated network/PID namespaces and
+ * cannot reach its loopback port or see/stop its PID.
+ */
+export function sandboxEscapeLongRunningWarning(
+	call: { tool: string; args?: Readonly<Record<string, unknown>> },
+	decision: SafetyDecision,
+): string | null {
+	if (!asksToLeaveSandbox(decision)) return null;
+	if (call.tool !== ToolNames.Bash && call.tool !== ToolNames.RunScript) return null;
+	if (call.args?.background === true) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
+	const command = typeof call.args?.command === "string" ? call.args.command : "";
+	if (command.length > 0 && LONG_RUNNING_COMMAND_RE.test(command)) return SANDBOX_ESCAPE_LONG_RUNNING_WARNING;
+	return null;
+}
+
 /**
  * True when the ask would run a command outside the main-session sandbox,
  * whether the escape is the rule that asked or a reason joined to another ask.

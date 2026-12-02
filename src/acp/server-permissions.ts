@@ -20,6 +20,7 @@ import {
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
 import { escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
+import { sandboxEscapeLongRunningWarning } from "../domains/safety/sandbox-escape.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import { clippedCallCommand } from "../engine/worker-refusals.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../lib/autonomy/autonomy.js";
@@ -800,7 +801,11 @@ export function installPermissionBridge(input: {
 										facts,
 										presentation,
 										planTitle ?? describeCallTarget(call.tool, call.args),
-										[...describeMainCallConsequences(call), ...(meta.consequence ?? [])],
+										[
+											...describeMainCallConsequences(call),
+											...(meta.consequence ?? []),
+											...((note) => (note !== null ? [note] : []))(sandboxEscapeLongRunningWarning(call, decision)),
+										],
 										mutationFacts(call.tool, call.args),
 										sessionApprovalTask(input.session, meta.turnId),
 									),

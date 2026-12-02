@@ -17,7 +17,7 @@ import { askAxis } from "../domains/safety/approval-axis.js";
 import { describeMainCallConsequences, mainCallExposure, mainCallReach } from "../domains/safety/call-consequence.js";
 import type { SafetyDecision } from "../domains/safety/contract.js";
 import { escapeScopeOptionConsequence, escapeScopeOptionLabel } from "../domains/safety/escape-scope.js";
-import { asksToLeaveSandbox } from "../domains/safety/sandbox-escape.js";
+import { asksToLeaveSandbox, sandboxEscapeLongRunningWarning } from "../domains/safety/sandbox-escape.js";
 import { unsandboxedReason } from "../domains/safety/unsandboxed-reason.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { SessionEntry } from "../domains/session/entries.js";
@@ -288,7 +288,12 @@ export function mainApprovalRequestView(
 	// Facts only. The mutation text stays in the inspector the overlay opener
 	// gets; this object reaches the transcript row and the approval-state event.
 	const mutation = mutationFacts(call.tool, call.args);
-	const consequence = [...describeMainCallConsequences(call), ...(meta?.consequence ?? [])];
+	const escapeProcessNote = sandboxEscapeLongRunningWarning(call, decision);
+	const consequence = [
+		...describeMainCallConsequences(call),
+		...(meta?.consequence ?? []),
+		...(escapeProcessNote !== null ? [escapeProcessNote] : []),
+	];
 	const statedReason = asksToLeaveSandbox(decision) ? unsandboxedReason(call.args) : null;
 	const escapeReason =
 		statedReason === null
