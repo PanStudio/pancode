@@ -8,6 +8,7 @@ import { gitSpawnSync } from "../../core/internal-git-run.js";
 import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../core/path-containment.js";
 import { discoverSecretMasks, isSecretPath } from "../../core/sandbox/secret-files.js";
+import { selfPancodeBinDir } from "../../core/tool-env-controls.js";
 import { type ShellCommandStep, shellCommandSteps } from "./command-path-walks.js";
 import { isRelativeCommandPath } from "./command-token.js";
 import { normalizedGitCommands } from "./git-command-normalization.js";
@@ -402,7 +403,19 @@ function heldBySecret(value: string, places: OutwardPlaces): boolean {
  */
 function plantedOnPath(places: OutwardPlaces): boolean {
 	if (places.searchPath === null) return true;
-	return places.searchPath.split(":").some((dir) => dir === "" || !path.isAbsolute(dir) || inWritableRoot(dir, places));
+	// PanCode's self-bin shim lives under the read-only state dir, even when
+	// that dir sits inside a scratch root, so a contained command cannot plant into it.
+	const selfBin = selfPancodeBinDir(false);
+	const realSelfBin = selfBin === null ? null : canonicalizePath(selfBin);
+	const isSelfBin = (dir: string): boolean => {
+		if (selfBin === null) return false;
+		if (dir === selfBin) return true;
+		const real = canonicalizePath(dir);
+		return real !== null && realSelfBin !== null && real === realSelfBin;
+	};
+	return places.searchPath
+		.split(":")
+		.some((dir) => dir === "" || !path.isAbsolute(dir) || (!isSelfBin(dir) && inWritableRoot(dir, places)));
 }
 
 /** True when git, finding no `.git` in `dir`, would take `dir` itself as a repository: a HEAD beside objects, refs or a commondir. */

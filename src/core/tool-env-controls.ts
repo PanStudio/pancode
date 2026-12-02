@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -8,7 +9,12 @@ import {
 	YOLO_CONFINEMENT_PIN_ENV,
 	yoloConfinementPinned,
 } from "../lib/autonomy/autonomy.js";
+import { sha256Hex } from "./hash.js";
 import { makeDirectorySync } from "./make-directory.js";
+import { resolvePackageRoot } from "./package-root.js";
+import { relaunchScript } from "./relaunch-script.js";
+import { safeResourceWrite } from "./safe-resource-write.js";
+import { pancodeStateDir, pancodeStatePath } from "./xdg.js";
 
 /**
  * Names the autonomy a `pancode` started from a tool command may take at most, so a delegated run never gets more
@@ -152,11 +158,85 @@ function stricterRunDepth(live: string | undefined, given: string | undefined): 
 	return effective > 0 ? String(effective) : undefined;
 }
 
+const SELF_BIN_DIR_PATTERN = /[\\/]self-bin[\\/][a-f0-9]{16}[\\/]?$/iu;
+let cachedSelfBin: { stateRoot: string; key: string; dir: string; marker: string } | null = null;
+
+function shSingleQuote(value: string): string {
+	return `'${value.replace(/'/gu, `'\\''`)}'`;
+}
+
+function resolveRunningPancodeEntry(): string | null {
+	try {
+		const entry = path.join(resolvePackageRoot(), "dist", "cli", "index.js");
+		return existsSync(entry) ? relaunchScript(entry) : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Directory containing a `pancode` shim pointing at this running build's Node
+ * and CLI entrypoint, or null when no built entrypoint exists or state is
+ * read-only. Keyed by `(execPath, entry)` so two builds sharing a state dir do
+ * not overwrite each other's shim.
+ */
+export function selfPancodeBinDir(create = true): string | null {
+	const entry = resolveRunningPancodeEntry();
+	if (entry === null) return null;
+	const stateRoot = pancodeStatePath();
+	const key = sha256Hex(JSON.stringify([process.execPath, entry])).slice(0, 16);
+	const dir = path.join(stateRoot, "self-bin", key);
+	const posixFile = path.join(dir, "pancode");
+	const cmdFile = path.join(dir, "pancode.cmd");
+	const marker = process.platform === "win32" ? cmdFile : posixFile;
+	if (
+		cachedSelfBin !== null &&
+		cachedSelfBin.stateRoot === stateRoot &&
+		cachedSelfBin.key === key &&
+		existsSync(cachedSelfBin.marker)
+	) {
+		return cachedSelfBin.dir;
+	}
+	if (!create) return existsSync(marker) ? dir : null;
+	const posixScript = `#!/bin/sh\nexec ${shSingleQuote(process.execPath)} ${shSingleQuote(entry)} "$@"\n`;
+	const quoteCmd = (value: string): string => `"${value.replace(/%/gu, "%%")}"`;
+	const cmdScript = `@echo off\r\n${quoteCmd(process.execPath)} ${quoteCmd(entry)} %*\r\nexit /b %ERRORLEVEL%\r\n`;
+	try {
+		// Ensure the state root exists with PanCode's own mode before creating self-bin beneath it.
+		pancodeStateDir();
+		makeDirectorySync(dir, 0o700);
+		if (!existsSync(posixFile) || readFileSync(posixFile, "utf8") !== posixScript) {
+			safeResourceWrite(posixFile, posixScript, { encoding: "utf8", mode: 0o755 });
+		}
+		chmodSync(posixFile, 0o755);
+		if (process.platform === "win32" && (!existsSync(cmdFile) || readFileSync(cmdFile, "utf8") !== cmdScript)) {
+			safeResourceWrite(cmdFile, cmdScript, { encoding: "utf8" });
+		}
+		cachedSelfBin = { stateRoot, key, dir, marker };
+		return dir;
+	} catch {
+		// Read-only state dir (e.g. a nested sandboxed process): fail open and keep existing PATH.
+		return null;
+	}
+}
+
+function prependSelfPancodeBin(env: NodeJS.ProcessEnv): void {
+	const pathKey = process.platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") : "PATH";
+	if (pathKey === undefined) return;
+	const current = env[pathKey];
+	if (typeof current !== "string" || current.length === 0) return;
+	const dir = selfPancodeBinDir(true);
+	if (dir === null) return;
+	const parts = current.split(path.delimiter).filter((item) => item !== dir && !SELF_BIN_DIR_PATTERN.test(item));
+	env[pathKey] = [dir, ...parts].join(path.delimiter);
+}
+
 /**
  * Drops the keys that steer a shell or PanCode itself from a tool command's environment, then sets the autonomy ceiling,
- * contained-yolo pin, extension run depth and board facts directory from the live state. The environment given may only tighten them: its
- * ceiling stays when it is stricter than the live one, its pin stays (any value reads as contained), and its run depth
- * stays only when higher than the process's own. Bash commands, run_script, verify and every other safe-exec child share it.
+ * contained-yolo pin, extension run depth, board facts directory and self-resolving `pancode` PATH entry from the live
+ * state. The environment given may only tighten them: its ceiling stays when it is stricter than the live one, its pin
+ * stays (any value reads as contained), and its run depth stays only when higher than the process's own. Bash commands,
+ * run_script, verify and every other safe-exec child share it.
  */
 export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const givenCeiling = env[AUTONOMY_CEILING_ENV];
@@ -176,5 +256,6 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	Reflect.deleteProperty(env, "PANCODE_BOARD_FACTS");
 	const boardFacts = toolEnvBoardFactsDirectory();
 	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
+	prependSelfPancodeBin(env);
 	return env;
 }
