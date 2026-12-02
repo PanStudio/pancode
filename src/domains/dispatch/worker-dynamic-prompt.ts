@@ -627,6 +627,15 @@ export function buildDynamicPromptMessages(
 		const body = renderWorkerWorkspaceContext(dynamicContext.workspace);
 		messages.push({ id: "dispatch-workspace", body, contentHash: sha256Hex(body) });
 	}
+	if (req.extraReadRoots !== undefined && req.extraReadRoots.length > 0) {
+		const body = [
+			"# Approved external read roots",
+			"The operator approved read-only access to these directories outside the workspace for this run:",
+			...req.extraReadRoots.map((root) => `- ${root}`),
+			"You may inspect files under these roots with read, grep, find, ls, or read-only shell commands. Never write to them.",
+		].join("\n");
+		messages.push({ id: "dispatch-external-read-roots", body, contentHash: sha256Hex(body) });
+	}
 	if (dynamicContext.projectContextTier === "bounded") {
 		const authored = dynamicContext.projectPrompt;
 		const support =
@@ -698,9 +707,12 @@ export function buildDynamicPromptMessages(
 		messages.push({ id: "dispatch-safety-posture", body, contentHash: sha256Hex(body) });
 	}
 	if (dynamicContext.readOnly === true) {
+		const hasExtraReads = req.extraReadRoots !== undefined && req.extraReadRoots.length > 0;
 		const body = [
 			"# Read-only run",
-			"This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace. Do not write files or read outside the workspace. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
+			hasExtraReads
+				? "This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace and its approved external read roots. Do not write files or read outside those roots. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent."
+				: "This dispatch is read-only: the run must leave every user file unchanged, so it is limited to inspection inside the workspace. Do not write files or read outside the workspace. A shell command runs only where your sandbox confines its writes, and any worker you dispatch is read-only too. Forbidden calls are denied without asking. Describe needed changes as text for the dispatching agent.",
 		].join("\n\n");
 		messages.push({ id: "dispatch-read-only", body, contentHash: sha256Hex(body) });
 	}

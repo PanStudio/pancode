@@ -102,6 +102,8 @@ export interface WorkerRunInput {
 	peerData?: { take(): string | null };
 	/** Workspace root the result contract resolves relative paths against. */
 	cwd?: string;
+	/** Approved directories outside the workspace the worker may read and never write. */
+	extraReadRoots?: ReadonlyArray<string>;
 	/** Tool ids the worker is allowed to expose for this run. */
 	allowedTools: ReadonlyArray<ToolName>;
 	/** Dispatch-resolved agent phase policy and independent hard attempt cap. */
