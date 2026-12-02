@@ -14,7 +14,7 @@
 <tr><td><code>listed</code></td><td>Community packs with a valid row, a reachable commit and a matching digest.</td><td><code>foreign</code>: their skills and prompts load only while you trust project imports.</td></tr>
 </tbody></table></div>
 <p>A listing at any tier is not an endorsement. <a href="/docs/guide/panhub.html">The PanHub guide</a> covers scopes, updates, revocation and how a community pack enters the index.</p>
-<p>Since 0.9.6 the hub index is signed. PanCode ships the hub’s root public key and refuses a remote index whose signature does not verify, so the packs it offers are the ones the index published.</p>
+<p>Since 0.9.6 the remote hub index is signed. PanCode ships the hub’s root public key and verifies a remote index before it offers that index’s entries; one whose signature does not verify is refused, and the bundled and local packs stay available. The catalog on this page is the index bundled with this release.</p>
 </div>
 </details>
 <!-- hub-filter -->
