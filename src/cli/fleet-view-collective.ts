@@ -365,10 +365,6 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 	return lines;
 }
 
-function teamSlotOf(collective: ScopedCollectiveView): number | undefined {
-	return collective.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
-}
-
 function contestTeamsByParent(collectives: ReadonlyArray<ScopedCollectiveView>): {
 	teamsByContest: Map<string, Array<{ slot: number | undefined; collective: ScopedCollectiveView }>>;
 	nestedIds: Set<string>;
@@ -386,7 +382,7 @@ function contestTeamsByParent(collectives: ReadonlyArray<ScopedCollectiveView>):
 		const parent = contestByRoot.get(collective.policy.root);
 		if (parent === undefined || parent.id === collective.id) continue;
 		const list = teamsByContest.get(parent.id) ?? [];
-		list.push({ slot: teamSlotOf(collective), collective });
+		list.push({ slot: collective.attempts.find((attempt) => attempt.slot !== undefined)?.slot, collective });
 		teamsByContest.set(parent.id, list);
 		nestedIds.add(collective.id);
 	}
@@ -439,7 +435,7 @@ export function renderCollectivesView(
 			if (index > 0) lines.push(rule);
 			lines.push(...renderOneCollective(collective, columns));
 			const teams = teamsByContest.get(collective.id);
-			if (teams !== undefined && teams.length > 0) {
+			if (teams !== undefined) {
 				lines.push(`teams (${teams.length}):`);
 				for (const team of teams) {
 					const header =
