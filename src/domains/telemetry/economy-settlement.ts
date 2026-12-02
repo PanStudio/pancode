@@ -624,8 +624,7 @@ function seatTariffOf(model: string | null, connection: ConnectionDescriptor | u
 	const row = model === null ? undefined : seatListing.get(model);
 	const prices = row?.billing.tokenPrices;
 	if (row === undefined || prices === undefined) return undefined;
-	const tier = copilotContextTierOf(connection) === "long_context" ? prices.longContext : prices;
-	if (tier === undefined) return undefined;
+	const tier = copilotContextTierOf(connection) === "long_context" ? (prices.longContext ?? prices) : prices;
 	const { discountPercent, promo } = row.billing;
 	return {
 		prices: {

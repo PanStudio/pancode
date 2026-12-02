@@ -130,19 +130,22 @@ export interface ConnectionDescriptor {
 	 */
 	trustedUnmediated?: boolean;
 	/**
-	 * Copilot SDK context tier for a copilot-sdk connection. Opt-in: absent means `default`; `long_context` asks the
-	 * runtime for the model's long-context prompt budget and its long-context prices.
+	 * Copilot SDK context tier for a copilot-sdk connection. Absent means `long_context`, which asks the runtime for
+	 * the model's long-context prompt budget and its long-context prices; `default` opts out to the standard tier.
 	 */
 	contextTier?: CopilotContextTier;
 }
 
 export type CopilotContextTier = "default" | "long_context";
 
-/** The tier a connection's Copilot sessions run on: `long_context` only when a copilot-sdk connection opts in. */
+/**
+ * The tier a connection's Copilot sessions run on: `long_context` by default for a copilot-sdk connection unless
+ * `contextTier: "default"` opts out.
+ */
 export function copilotContextTierOf(
 	connection: Pick<ConnectionDescriptor, "runtime" | "contextTier"> | null | undefined,
 ): CopilotContextTier {
-	return connection?.runtime === "copilot-sdk" && connection.contextTier === "long_context" ? "long_context" : "default";
+	return connection?.runtime === "copilot-sdk" && connection.contextTier !== "default" ? "long_context" : "default";
 }
 
 /** Short label for surfaces (footer, /model, doctor), or null on the default tier. */

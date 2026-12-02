@@ -75,7 +75,7 @@ import {
 	toolsSignature,
 } from "./stream/transcript.js";
 
-/** The tier a copilot-sdk connection opted into (`contextTier: long_context`), stamped on its synthesized model. */
+/** The tier a copilot-sdk connection runs on, stamped on its synthesized model. */
 function copilotContextTierFor(model: Model<Api>): ContextTier {
 	return (model as { copilotContextTier?: unknown }).copilotContextTier === "long_context" ? "long_context" : "default";
 }

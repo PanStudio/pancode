@@ -138,7 +138,7 @@ export async function openConversationHeld(input: {
 		enableConfigDiscovery: false,
 		workingDirectory: process.cwd(),
 		...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort as ReasoningEffort } : {}),
-		// Opt-in only: a connection without `contextTier: long_context` sends nothing and keeps the runtime default.
+		// Request long_context when active; omitting it keeps the runtime's standard tier.
 		...(input.contextTier === "long_context" ? { contextTier: input.contextTier } : {}),
 		// No Copilot built-in runs, so any permission request is outside PanCode's surface and is refused.
 		onPermissionRequest: () => ({
