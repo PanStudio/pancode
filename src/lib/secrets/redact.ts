@@ -14,6 +14,7 @@ import {
 	CREDENTIAL_SHAPES,
 	type CredentialShape,
 	SECRET_KEY_WORDS,
+	SK_KEY_SHAPE,
 } from "../../core/secret-shapes.js";
 import {
 	redactQuotedSecrets,
@@ -76,9 +77,7 @@ const SECRET_PATTERNS: ReadonlyArray<CredentialShape> = [
 		re: /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----[\s\S]*?(?:-----END [A-Z0-9 ]*(?:PRIVATE KEY|PRIVATE KEY BLOCK)-----|$)/g,
 	},
 	...CREDENTIAL_SHAPES,
-	{ kind: "sk-key", re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g },
-	// Groq, Hugging Face, xAI, NVIDIA, Cerebras, Perplexity, Replicate and npm keys: a fixed prefix, then the key.
-	{ kind: "provider-key", re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g },
+	SK_KEY_SHAPE,
 	{ kind: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{30,}\b/g },
 	{
 		kind: "discord-webhook",
@@ -148,14 +147,12 @@ let knownSecretPattern: { key: string; re: RegExp | null } | null = null;
 /** One alternation over the maskable values, longest first, rebuilt only when the set changes. */
 function knownSecretRegExp(values: Iterable<string>): RegExp | null {
 	const usable = [...new Set(values)]
-		.filter((value) => value.length >= KNOWN_SECRET_MIN_LENGTH)
+		.filter((v) => v.length >= KNOWN_SECRET_MIN_LENGTH)
 		.sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
 	const key = usable.join("\0");
 	if (knownSecretPattern?.key === key) return knownSecretPattern.re;
 	const re =
-		usable.length === 0
-			? null
-			: new RegExp(usable.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+		usable.length === 0 ? null : new RegExp(usable.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
 	knownSecretPattern = { key, re };
 	return re;
 }
@@ -206,11 +203,10 @@ const COMMAND_OUTPUT_URL_PARAM_VALUE_RE = /^[A-Za-z0-9._~%+/=-]{8,}$/u;
  */
 export function redactCommandOutputSecrets(text: string, tally?: RedactionTally): string {
 	let out = redactWholeQuotedSecrets(text, tally);
-	for (const pattern of COMMAND_OUTPUT_SECRET_PATTERNS) {
-		out = out.replace(pattern.re, (...match: unknown[]) => {
-			if (pattern.kind === "sk-key" && !HAS_DIGIT_RE.test(String(match[0]))) return String(match[0]);
-			return replaceSecretMatch(pattern.kind, match, tally);
-		});
+	for (const { kind, re } of COMMAND_OUTPUT_SECRET_PATTERNS) {
+		out = out.replace(re, (...m: unknown[]) =>
+			kind === "sk-key" && !HAS_DIGIT_RE.test(String(m[0])) ? String(m[0]) : replaceSecretMatch(kind, m, tally),
+		);
 	}
 	return replaceSecretUrlParams(out, (secret) => {
 		if (!COMMAND_OUTPUT_URL_PARAM_VALUE_RE.test(secret)) return null;

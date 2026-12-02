@@ -66,13 +66,22 @@ export const AUTHORIZATION_SHAPE: CredentialShape = {
 	keepsHead: true,
 };
 
+export const SK_KEY_SHAPE: CredentialShape = {
+	kind: "sk-key",
+	re: /\bsk-(?:[A-Za-z0-9_-]{2,20}-)?[A-Za-z0-9_-]{16,}\b/g,
+};
+export const PROVIDER_KEY_SHAPE: CredentialShape = {
+	kind: "provider-key",
+	re: /\b(?:gsk_|hf_|xai-|nvapi-|csk-|pplx-|r8_|npm_)[A-Za-z0-9_-]{20,}\b/g,
+};
+
 /** Shapes that are a credential by their value alone, wherever they sit. */
 const CREDENTIAL_VALUE_SHAPES: ReadonlyArray<CredentialShape> = [
 	{ kind: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
 	GITHUB_TOKEN_SHAPE,
 	GITLAB_TOKEN_SHAPE,
 	{ kind: "stripe-key", re: /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
-	{ kind: "provider-key", re: /\b(?:hf_|npm_)[A-Za-z0-9]{20,}\b/g },
+	PROVIDER_KEY_SHAPE,
 	SLACK_TOKEN_SHAPE,
 	SLACK_WEBHOOK_SHAPE,
 ];
@@ -138,12 +147,14 @@ export function holdsCredentialShape(value: string): boolean {
 export function replaceCredentialShapes(
 	value: string,
 	shapes: ReadonlyArray<CredentialShape>,
-	marker: (kind: string) => string,
+	marker: (kind: string, match: string) => string,
 ): string {
 	let out = value;
 	for (const shape of shapes) {
-		out = out.replace(shape.re, (_match: string, head: unknown) => {
-			return shape.keepsHead && typeof head === "string" ? `${head}${marker(shape.kind)}` : marker(shape.kind);
+		out = out.replace(shape.re, (match: string, head: unknown) => {
+			return shape.keepsHead && typeof head === "string"
+				? `${head}${marker(shape.kind, match)}`
+				: marker(shape.kind, match);
 		});
 	}
 	return out;
