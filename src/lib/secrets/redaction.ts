@@ -106,6 +106,15 @@ const SECRET_ASSIGNMENT_RE = new RegExp(
 );
 
 function commandSubstitutionEnd(t: string, s: number): number {
+	if (t[s] === "`") {
+		for (let i = s + 1; i < t.length; i += 1) {
+			const c = t[i];
+			if (c === "\n" || c === "\r") return -1;
+			if (c === "\\") i += 1;
+			else if (c === "`") return i + 1;
+		}
+		return -1;
+	}
 	const q: string[] = [""];
 	for (let i = s + 2; i < t.length; i += 1) {
 		const c = t[i];
@@ -131,15 +140,15 @@ function commandSubstitutionEnd(t: string, s: number): number {
 	return -1;
 }
 
-/** Ranges of `SECRET=$(...)` and `SECRET="$(...)"` assignment values through their quote- and depth-matched closing `)`. */
+/** Ranges of `SECRET=$(...)`, `SECRET="$(...)"`, and backtick assignment values through their closing delimiter. */
 export function subshellAssignmentRanges(t: string): Array<{ start: number; end: number }> {
-	if (!t.includes("$(") || !t.includes("=")) return [];
+	if (!t.includes("=") || (!t.includes("$(") && !t.includes("`"))) return [];
 	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
 	const r: Array<{ start: number; end: number }> = [];
 	for (let m = scan.exec(t); m !== null; m = scan.exec(t)) {
 		const v = m[2] ?? "";
-		const q = v.startsWith('"$(') ? 1 : 0;
-		if (!v.startsWith("$(") && !q) continue;
+		const q = v[0] === '"' ? 1 : 0;
+		if (v[q] !== "`" && !v.startsWith("$(", q)) continue;
 		const start = m.index + (m[1]?.length ?? 0) + q;
 		let end = commandSubstitutionEnd(t, start);
 		if (end < 0) {
