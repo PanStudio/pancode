@@ -34,7 +34,7 @@ import type { TaskMemoryBank } from "../../domains/memory/task-bank.js";
 import type { CapabilityGate } from "../../domains/middleware/capability-gate.js";
 import type { MuxContract } from "../../domains/panes/contract.js";
 import type { PanesOperations } from "../../domains/panes/operations.js";
-import { listInstalledPlugins } from "../../domains/plugins/index.js";
+import { pluginSnapshotFor } from "../../domains/plugins/index.js";
 import { agentRoleToolWarnings } from "../../domains/providers/agent-role-warnings.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { ReportSessionFacts } from "../../domains/report/environment.js";
@@ -491,7 +491,7 @@ export function registerBootTools(input: BootToolsInput) {
 	}
 	if (options.noSkills !== true) {
 		try {
-			for (const pack of listInstalledPlugins(process.cwd())) {
+			for (const pack of pluginSnapshotFor(process.cwd()).packages) {
 				if (!pack.loadable || pack.kind === "extension") continue;
 				const behind = bundledPackBehindNotice({
 					kind: pack.kind ?? "plugin",
