@@ -13,7 +13,6 @@ import { cloneMiddlewareRule, listMiddlewareRuleDefinitions, listMiddlewareRules
 import {
 	cloneMiddlewareEffect,
 	type MiddlewareDiagnosticSink,
-	type MiddlewareHookRegistration,
 	type MiddlewareRuleDefinition,
 	registrationFromRuleDefinition,
 	registrationMatchesTool,
@@ -46,14 +45,10 @@ interface MiddlewareHostOptions {
 
 /**
  * Construct a frozen query contract and its paired registrar over one
- * registration table, plus read-only accessors for the live registration list
- * and diagnostic sink so callers such as `createMiddlewareBundle` can extend
- * the contract without a mode flag.
+ * registration table. Shared by the orchestrator bundle (`extension.ts`) and
+ * worker snapshot hosts (`createMiddlewareHostFromSnapshot`).
  */
-export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost & {
-	listRegistrations(): ReadonlyArray<MiddlewareHookRegistration>;
-	diagnosticSink(): MiddlewareDiagnosticSink;
-} {
+export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost {
 	let diagnosticSink = options.onDiagnostic;
 	const resolveDiagnosticSink = (): MiddlewareDiagnosticSink => diagnosticSink ?? writeMiddlewareDiagnosticToStderr;
 	const table = createMiddlewareRegistrationTable({
@@ -77,6 +72,14 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"sync",
+			);
+		},
+		async runAsyncHook(input, priorEffects = []) {
+			return recordFiredRules(
+				await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
+					onDiagnostic: resolveDiagnosticSink(),
+				}),
+				"async",
 			);
 		},
 		hasAwaitedHook(hook, toolName) {
@@ -119,12 +122,7 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return table.ownedGeneration(owner);
 		},
 	};
-	return {
-		contract: Object.freeze(contract),
-		registrar,
-		listRegistrations: () => table.list(),
-		diagnosticSink: resolveDiagnosticSink,
-	};
+	return { contract: Object.freeze(contract), registrar };
 }
 
 /**
@@ -149,5 +147,6 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 	// Workers never receive owned registrations or runAsyncHook; their awaited
 	// registrations are proxies for the dispatching session's extension hooks.
 	const { contract, registrar } = createMiddlewareHost({ definitions });
-	return { contract, registrar };
+	const { runAsyncHook: _omit, ...workerContract } = contract;
+	return { contract: Object.freeze(workerContract), registrar };
 }

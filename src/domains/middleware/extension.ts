@@ -3,15 +3,9 @@
 import type { DomainBundle, DomainModule } from "../../core/domain-loader.js";
 import type { HookBudgetTracker } from "./budget.js";
 import type { MiddlewareContract, MiddlewareRegistrar } from "./contract.js";
-import { recordFiredRules } from "./fired-record.js";
 import { MiddlewareManifest } from "./manifest.js";
 import { listMiddlewareRuleDefinitions } from "./rules.js";
-import {
-	type MiddlewareDiagnosticSink,
-	type MiddlewareHookRegistration,
-	type MiddlewareRuleDefinition,
-	runMiddlewareAsyncRegistrations,
-} from "./runtime.js";
+import type { MiddlewareDiagnosticSink, MiddlewareHookRegistration, MiddlewareRuleDefinition } from "./runtime.js";
 import { createSisterRepositoryReminderRegistration } from "./sister-repository-reminder.js";
 import { createMiddlewareHost } from "./snapshot.js";
 
@@ -52,33 +46,21 @@ export function createMiddlewareBundle(options: MiddlewareBundleOptions = {}): M
 	// Declarative rules are the fixed tier; construction-time coded
 	// registrations are the first host entries, deduplicated first-wins across
 	// the shared id namespace.
-	const { contract, registrar, listRegistrations, diagnosticSink } = createMiddlewareHost({
+	const host = createMiddlewareHost({
 		definitions: ruleDefinitions,
 		...(options.onDiagnostic !== undefined ? { onDiagnostic: options.onDiagnostic } : {}),
 		...(options.budgetTracker !== undefined ? { budgetTracker: options.budgetTracker } : {}),
 	});
-	for (const registration of options.registrations ?? []) registrar.registerHook(registration);
+	for (const registration of options.registrations ?? []) host.registrar.registerHook(registration);
 	// Built in, after the caller's entries so a caller can replace it by id.
-	registrar.registerHook(createSisterRepositoryReminderRegistration());
-	const bundleContract: MiddlewareContract = {
-		...contract,
-		async runAsyncHook(input, priorEffects = []) {
-			return recordFiredRules(
-				await runMiddlewareAsyncRegistrations(input, listRegistrations(), priorEffects, {
-					onDiagnostic: diagnosticSink(),
-				}),
-				"async",
-			);
-		},
-	};
+	host.registrar.registerHook(createSisterRepositoryReminderRegistration());
 	return {
 		extension: {
 			start() {
 				return undefined;
 			},
 		},
-		contract: Object.freeze(bundleContract),
-		registrar,
+		...host,
 	};
 }
 
