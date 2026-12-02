@@ -16,25 +16,17 @@ const theme = createPancodeTheme({ color: true, truecolor: true });
 test("rails preserve width and decision labels across animated and static phases", () => {
 	for (const width of [0, 1, 12, 40, 80, 160]) {
 		for (const phase of ["idle", "working", "attention"] as const) {
-			const row = renderEditorRail(
-				theme,
-				width,
-				{ left: "CONFIRM", right: "Enter allow" },
-				{ phase, yolo: true, animate: true, now: 1700 },
-			);
+			const row = renderEditorRail(theme, width, { left: "CONFIRM", right: "Enter allow" }, { phase, yolo: true });
 			strictEqual(visibleWidth(row), width);
 			if (width >= 40) match(stripTerminalSequences(row), /CONFIRM.*Enter allow/);
 		}
 	}
 });
 test("every editor rail, the permission rail included, stays static over time", () => {
-	const render = (now: number, animate: boolean) =>
-		renderEditorRail(theme, 80, {}, { phase: "working", yolo: true, animate, now });
-	strictEqual(render(400, true), render(1500, true));
-	strictEqual(render(400, false), render(1500, false));
-	const attention = (now: number) =>
-		renderEditorRail(theme, 80, {}, { phase: "attention", yolo: false, animate: true, now });
-	strictEqual(attention(400), attention(1500));
+	const render = () => renderEditorRail(theme, 80, {}, { phase: "working", yolo: true });
+	strictEqual(render(), render());
+	const attention = () => renderEditorRail(theme, 80, {}, { phase: "attention", yolo: false });
+	strictEqual(attention(), attention());
 });
 test("composer rails stay clean of harness facts and carry only input-owned facts (FW c1-o1)", () => {
 	let autonomy = "default";

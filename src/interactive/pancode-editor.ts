@@ -337,8 +337,6 @@ export class PancodeEditor extends Editor {
 		return {
 			phase: attention ? "attention" : mode !== "MESSAGE" ? "working" : "idle",
 			yolo: this.chrome.getAutonomy?.() === "yolo",
-			animate: false,
-			now: 0,
 			...(attention ? { tone: "attentionRail" as const } : {}),
 		};
 	}
@@ -729,7 +727,7 @@ export class PancodeEditor extends Editor {
 		const contentWidth = Math.max(1, width - gutter * 2);
 		const pad = " ".repeat(gutter);
 		// The timer on the island's edge is the one thing that moves while the card waits.
-		const rail: EditorRailState = { ...this.railState("CONFIRM"), animate: false, tone: "composerRail" };
+		const rail: EditorRailState = { ...this.railState("CONFIRM"), tone: "composerRail" };
 		const room = this.approvalLabelRoom(width);
 		const actor = this.chrome.getApprovalActor?.() ?? "";
 		const steerTarget = this.chrome.getApprovalSteerTarget?.();
@@ -1076,8 +1074,6 @@ export class PancodeEditor extends Editor {
 			const rail: EditorRailState = {
 				phase: docked.frame.dockAwaitingInput?.() === true ? "attention" : "idle",
 				yolo: this.chrome.getAutonomy?.() === "yolo",
-				animate: false,
-				now: 0,
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
 			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);

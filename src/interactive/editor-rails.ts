@@ -5,8 +5,6 @@ import { GLYPH, type PancodeTheme, type PancodeToken, type RuleOptions, rule } f
 export interface EditorRailState {
 	phase: "idle" | "working" | "attention";
 	yolo: boolean;
-	animate: boolean;
-	now: number;
 	/** The rail's own ink while a decision owns the editor; otherwise the composer rail, or the attention rail in yolo. */
 	tone?: PancodeToken;
 }
