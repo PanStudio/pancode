@@ -17,7 +17,11 @@ import type { McpAttestedSkill } from "../domains/hub/skills/mcp-source.js";
  */
 
 import { sha256Hex } from "../core/hash.js";
-import { workerReadOnlyTargetViolation, workerSandboxWritesNothing } from "../core/sandbox/worker-process.js";
+import {
+	workerReadOnlyTargetViolation,
+	workerSandboxConfinesWrites,
+	workerSandboxWritesNothing,
+} from "../core/sandbox/worker-process.js";
 import { type ToolName, ToolNames } from "../core/tool-names.js";
 import { runtimeAttachesGateway } from "../core/tool-surface.js";
 import type { MiddlewareHookRegistration, MiddlewareSnapshot } from "../domains/middleware/index.js";
@@ -224,6 +228,7 @@ export function createWorkerToolRegistry(
 		principal: "worker",
 		autonomy: () => DEFAULT_AUTONOMY_LEVEL,
 		...(executeAutonomy !== undefined ? { workerExecuteAutonomy: executeAutonomy } : {}),
+		workerShellConfined: workerSandboxConfinesWrites,
 		...(readOnly === true ? { readOnly: true, readOnlyShellConfined: workerSandboxWritesNothing } : {}),
 		...(onMiddlewareEffects ? { onMiddlewareEffects } : {}),
 		...(git !== undefined ? { git } : {}),
