@@ -368,7 +368,7 @@ export interface DockController {
 	/** Set any owned pane's share of its split (or remembered share while parked); returns the applied clamped share. */
 	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
 	/** Update remembered home tab names when an owned tab is renamed while panes from it are parked. */
-	noteTabRenamed(tabId: string, name: string): void;
+	noteTabRenamed(previousName: string, name: string): void;
 	/** Logical owned tab names currently remembered by parked panes. */
 	parkedTabNames(): ReadonlyArray<string>;
 	/** Record an adopted pane (crash recovery) as this slot's dock. */
@@ -936,9 +936,11 @@ export function createDockController(options: DockControllerOptions): DockContro
 			return { ok: true, share: clamped };
 		},
 
-		noteTabRenamed(tabId: string, name: string): void {
+		noteTabRenamed(previousName: string, name: string): void {
+			// Parking the last pane may already have retired the original host tab id.
+			const previous = previousName.toLowerCase();
 			for (const parked of parkedByPane.values()) {
-				if (parked.homeTabId === tabId) parked.homeTabName = name;
+				if (parked.homeTabName?.toLowerCase() === previous) parked.homeTabName = name;
 			}
 		},
 

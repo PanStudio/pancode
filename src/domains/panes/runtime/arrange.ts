@@ -337,7 +337,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 					const previousName = owned.name;
 					await live.tabRename(tabId, name);
 					ownedTabs.set(tabId, { ...owned, name });
-					docks?.noteTabRenamed(tabId, name);
+					docks?.noteTabRenamed(previousName, name);
 					for (const [key, exited] of exitedPanes) {
 						if (exited.tabName === previousName) exitedPanes.set(key, { ...exited, tabName: name });
 					}
