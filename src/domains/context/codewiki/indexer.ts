@@ -965,7 +965,7 @@ function createImportResolver(cwd: string): {
 
 function importsParentModule(imports: ReadonlyArray<string>, specifier: string): boolean {
 	const prefix = specifier.replace(/[^.]+$/, "");
-	return imports.includes(/^\.+$/.test(prefix) ? prefix : prefix.slice(0, -1));
+	return prefix !== specifier && imports.includes(/^\.+$/.test(prefix) ? prefix : prefix.slice(0, -1));
 }
 
 async function buildEdges(
