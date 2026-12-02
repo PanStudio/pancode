@@ -539,6 +539,7 @@ export function createYaziBridge(deps: YaziBridgeDeps): YaziBridge {
 		}
 		const mode = options.once || settings.profile === "user" ? "chooser" : settings.mode;
 		if (!deps.mux?.available()) {
+			if (options.hidden) return { status: "unavailable", reason: "a background files pane needs a connected pane host" };
 			const result = await runYaziTerminalChooser({
 				cwd: deps.getCwd(),
 				profileMode: settings.profile,
