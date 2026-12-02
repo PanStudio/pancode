@@ -263,7 +263,14 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 				if (worktreeRoot.notice !== undefined) {
 					reportDispatchDiagnostic(`task worktree root for ${runId}`, new Error(worktreeRoot.notice));
 				}
-				taskWorktree = createTaskWorktree(root, runId, req.taskWorktreeBase, req.apply ?? "merge", worktreeRoot.parent);
+				taskWorktree = createTaskWorktree(
+					root,
+					runId,
+					req.taskWorktreeBase,
+					req.apply ?? "merge",
+					worktreeRoot.parent,
+					req.taskWorktreeLandBase,
+				);
 			} catch (error) {
 				writerLease?.release();
 				throw error;

@@ -31,7 +31,8 @@ import {
 } from "./dispatch-ledger.js";
 import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchToolDeps } from "./dispatch-types.js";
-import { withWorktreeLandingOutcome } from "./task-worktree.js";
+import { discardTaskLand, planTaskLand } from "./task-land.js";
+import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -100,15 +101,23 @@ export async function runSequential(
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
 	try {
 		let chainedWorktreeBase: string | undefined;
+		let chainedLandBase: string | undefined;
 		for (const [index, request] of requests.entries()) {
 			if (expired || signal?.aborted) {
 				throw new Error(
 					`${mode} dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
 			}
+			if (request.worktree === true && chainedLandBase === undefined) {
+				chainedLandBase = gitHeadCommit(request.cwd ?? process.cwd());
+			}
 			const stageRequest =
 				chainedWorktreeBase !== undefined && request.worktree === true
-					? { ...request, taskWorktreeBase: chainedWorktreeBase }
+					? {
+							...request,
+							taskWorktreeBase: chainedWorktreeBase,
+							...(chainedLandBase !== undefined ? { taskWorktreeLandBase: chainedLandBase } : {}),
+						}
 					: request;
 			const handle = await deps.dispatch.dispatch(stageRequest);
 			activeRunId = handle.runId;
@@ -234,11 +243,13 @@ export async function runPipeline(
 	try {
 		let previous: { runId: string; text: string } | null = null;
 		let chainedWorktreeBase: string | undefined;
+		let chainedLandBase: string | undefined;
 		const advanceChainedBase = (receipt: CompletedRun["receipt"]): void => {
 			if (receipt.worktree?.applied !== true && receipt.worktree?.commit !== undefined) {
 				chainedWorktreeBase = receipt.worktree.commit;
 			} else if (receipt.worktree?.applied === true) {
 				chainedWorktreeBase = undefined;
+				chainedLandBase = undefined;
 			}
 		};
 		for (const [index, base] of requests.entries()) {
@@ -247,11 +258,19 @@ export async function runPipeline(
 					`pipeline dispatch stopped after ${runs.length}/${requests.length} task(s): ${signal?.aborted ? "aborted" : `timed out after ${timeoutMs}ms`}`,
 				);
 			}
+			if (base.worktree === true && chainedLandBase === undefined) {
+				chainedLandBase = gitHeadCommit(base.cwd ?? process.cwd());
+			}
 			// Thread the previous step's output as data and chain writing stages onto the
-			// previous writing stage's preserved commit (125 reopened), mirroring sequential (169).
+			// previous writing stage's preserved commit (125 reopened), recording the root
+			// operator HEAD as the land base so landing the final stage lands the whole chain (208).
 			const stageBase =
 				chainedWorktreeBase !== undefined && base.worktree === true
-					? { ...base, taskWorktreeBase: chainedWorktreeBase }
+					? {
+							...base,
+							taskWorktreeBase: chainedWorktreeBase,
+							...(chainedLandBase !== undefined ? { taskWorktreeLandBase: chainedLandBase } : {}),
+						}
 					: base;
 			const request: DispatchRequest =
 				previous === null
@@ -322,9 +341,10 @@ export async function runPipeline(
 			const preservedRun = lastPreservedIndex === -1 ? undefined : runs[lastPreservedIndex];
 			const preservedWorktree = preservedRun?.receipt.worktree;
 			if (preservedRun !== undefined && preservedWorktree !== undefined && preservedWorktree.branch !== undefined) {
+				const landCwd = requests[lastPreservedIndex]?.cwd ?? process.cwd();
 				const landing = await deps.dispatch.landKeptTask({
 					ref: preservedWorktree.branch,
-					cwd: requests[lastPreservedIndex]?.cwd ?? process.cwd(),
+					cwd: landCwd,
 					...(signal !== undefined ? { signal } : {}),
 				});
 				runs[lastPreservedIndex] = {
@@ -334,6 +354,18 @@ export async function runPipeline(
 						worktree: withWorktreeLandingOutcome(preservedWorktree, landing),
 					},
 				};
+				// When the final chained stage lands the whole chain, clean up earlier stage branches/worktrees (208).
+				if (landing.outcome === "landed") {
+					for (let i = 0; i < lastPreservedIndex; i += 1) {
+						const earlierWt = runs[i]?.receipt.worktree;
+						if (earlierWt === undefined || earlierWt.applied === true || earlierWt.branch === undefined) continue;
+						try {
+							discardTaskLand(planTaskLand({ root: requests[i]?.cwd ?? landCwd, ref: earlierWt.branch, mode: "merge" }));
+						} catch (error) {
+							reportDispatchDiagnostic(`clean up earlier pipeline branch ${earlierWt.branch}`, error);
+						}
+					}
+				}
 			}
 		}
 		return runs;
