@@ -234,7 +234,7 @@ export interface RunJsonRunEndFrame {
 		| "judgeAllowedAttempts"
 	>;
 	stepPipeline?: StepPipelineEnd;
-	/** Scripted answers supplied from `--answers`, in order, each naming the rule that matched. */
+	/** Scripted answers from `--answers`: matched answers in order, followed by any unused rules (`unused: true`). */
 	scriptedAnswers?: RecordedScriptedAnswer[];
 }
 

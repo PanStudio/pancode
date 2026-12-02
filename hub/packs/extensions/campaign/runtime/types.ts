@@ -121,8 +121,9 @@ export interface CampaignScriptedAnswer {
 	rule: string;
 	header?: string;
 	question?: string;
-	answer: string;
+	answer?: string;
 	file?: string;
+	unused?: true;
 }
 
 export interface CampaignEntryResult {

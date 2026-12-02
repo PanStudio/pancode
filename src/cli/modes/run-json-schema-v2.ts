@@ -523,7 +523,7 @@ export interface RunResultEnvelopeV2 {
 	timings: { sessionReadyMs?: number; firstRequestMs?: number; firstTokenMs?: number };
 	/** Present when the run was given any limit (SPEC 6.9). */
 	limits?: RunLimitsV2;
-	/** `--answers`: scripted answers supplied during the run, in order, naming each rule that matched. */
+	/** `--answers`: matched scripted answers in order, followed by any rules that matched no question (`unused: true`). */
 	scriptedAnswers?: RecordedScriptedAnswer[];
 	/** `--dry-run`: what the run would do; present only with outcome `previewed`. */
 	plan?: Readonly<Record<string, unknown>>;
