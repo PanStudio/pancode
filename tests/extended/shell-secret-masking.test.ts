@@ -126,6 +126,21 @@ it("masks a value assigned to a secret variable name, even split across writes, 
 	for (const shown of progress) doesNotMatch(shown, /wJalr/u);
 });
 
+it("masks AWS configure set credentials without hiding the region", () => {
+	strictEqual(
+		redactSecretString(
+			"aws configure set aws_secret_access_key example-short; aws configure set aws_session_token 'example token'; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key flagged-example; aws configure set profile.dev.aws_session_token dotted-example; aws configure --profile p set aws_secret_access_key between-example",
+		),
+		"aws configure set aws_secret_access_key [redacted]; aws configure set aws_session_token [redacted]; aws configure set region us-west-2; aws configure set --profile p aws_secret_access_key [redacted]; aws configure set profile.dev.aws_session_token [redacted]; aws configure --profile p set aws_secret_access_key [redacted]",
+	);
+});
+
+it("keeps configure settings that are not credentials readable", () => {
+	const shown =
+		"aws configure set credential_process /work/bin/creds.sh; aws configure set sso_session.dev.token_cache_dir /work/cache; ./configure set token_limit 100";
+	strictEqual(redactSecretString(shown), shown);
+});
+
 it("masks a stream to the same text wherever it is split and never shows the secret", () => {
 	const secret = ["ghs", "_", "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"].join("");
 	// Leads that read across a line break, and a literal marker that changes how a block's quoted values are marked.

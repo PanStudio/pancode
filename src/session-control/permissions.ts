@@ -26,13 +26,8 @@ export function resolvePermission(
 		bus?: Pick<TelemetryHub, "emit">;
 		registry?: Pick<ToolRegistry, "resumeParkedCalls" | "cancelParkedCall" | "cancelParkedCalls">;
 	},
-	resolution: PermissionResolution | { action: "worker-grant"; release(): void; history: PermissionHistoryGrant },
+	resolution: PermissionResolution,
 ): Promise<void> | void {
-	if (resolution.action === "worker-grant") {
-		resolution.release();
-		rememberAllowedPermission(resolution.history, Date.now());
-		return;
-	}
 	emitApproval(ports.bus, "approval.resolved", resolution.payload);
 	resolution.beforeRelease?.();
 	const reason = resolution.reason ?? resolution.payload.reason ?? "permission denied";
