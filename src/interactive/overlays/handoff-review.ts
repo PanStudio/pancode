@@ -110,7 +110,7 @@ export function openHandoffReviewOverlay(
 			const elapsed = formatWaitClock(stamp - openedAt);
 			const status = theme.fg(
 				"activity",
-				wordCut(`${spinnerFrame(animationStep(stamp))} ${elapsed} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`, inner),
+				wordCut(`${spinnerFrame(animationStep(stamp), true)} ${elapsed} ${GLYPH.sep} ${PREPARATION_WORDS[stage]}`, inner),
 			);
 			const facts = [goal, ...(route === null ? [] : [theme.fg("annotation", wordCut(`asking ${route}`, inner))])];
 			window.buttonsShown = budget > 1;
