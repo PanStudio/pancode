@@ -119,6 +119,10 @@ const ENV_SECRET_SHAPE: CredentialShape = {
 	keepsHead: true,
 };
 
+const CLI_PASSWORD_VALUE = String.raw`(?:"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\s"';&|]+)`;
+// Only known value-taking flags consume a separate word; a boolean flag must not consume the credential name.
+const CONFIGURE_FLAGS = String.raw`(?:--(?:[\w-]+=${CLI_PASSWORD_VALUE}|(?:ca-bundle|cli-(?:binary-format|(?:connect|read)-timeout)|color|endpoint-url|output|profile|query|region)[ \t]+(?!-)${CLI_PASSWORD_VALUE}|[\w-]+)[ \t]+)*`;
+
 /** Shapes where the command or header names the credential that follows it. */
 // A shape that can match across a line break needs certifiedThinkingBreak (chat-panel.ts) and RAIL_FAMILIES (url-userinfo-hold.test.ts) updated.
 export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
@@ -134,7 +138,7 @@ export const CREDENTIAL_LEAD_SHAPES: ReadonlyArray<CredentialShape> = [
 	{
 		kind: "cli-password",
 		re: new RegExp(
-			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|configure[ \t]+set[ \t]+${ENV_SECRET_NAME}[ \t]+))(?:"(?:\\.|[^"\\\r\n])*"?|'[^'\r\n]*'?|[^\s"';&|]+)`,
+			String.raw`(\b(?:docker\s+login\b[^\n|;&]*?\s-p(?:\s+|=)|configure[ \t]+set[ \t]+${CONFIGURE_FLAGS}(?:[\w-]+\.)*${ENV_SECRET_NAME}[ \t]+))${CLI_PASSWORD_VALUE}`,
 			"g",
 		),
 		keepsHead: true,
