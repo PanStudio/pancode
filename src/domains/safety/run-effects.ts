@@ -27,8 +27,9 @@ import { shellStatusMasked } from "./check-command-shape.js";
 import { declaredVerifierCommands } from "./declared-checks.js";
 import type { SessionVerifier } from "./finish-contract.js";
 import { detectAllValidationCommands, observedValidationCommand } from "./protected-artifacts.js";
+import { COMPOUND_COMMAND_WORDS } from "./shell-command-verdict.js";
 import { scanShellLike } from "./shell-scan.js";
-import { shellSteps } from "./shell-segments.js";
+import { type ShellStep, shellSteps } from "./shell-segments.js";
 
 /**
  * What a run's own tool calls show it did to the workspace.
@@ -489,9 +490,35 @@ function verifyCallSpelling(check: string, args: Record<string, unknown> | undef
 	return `${check} ${shellJoin(argv)}`;
 }
 
+const ERREXIT_ABORTING_BUILTINS: ReadonlySet<string> = new Set(["exit", "return", "exec", "trap"]);
+
+function updateErrexit(argv: ReadonlyArray<string>, current: boolean, allowEnable: boolean): boolean {
+	if (argv[0] !== "set") return current;
+	let next = current;
+	for (let i = 1; i < argv.length; i += 1) {
+		const arg = argv[i] ?? "";
+		if (arg === "--" || arg === "-") break;
+		if (/^-[A-Za-z]+$/u.test(arg)) {
+			if (arg.includes("e") && allowEnable) next = true;
+			if (arg.includes("o")) {
+				if (argv[i + 1] === "errexit" && allowEnable) next = true;
+				i += 1;
+			}
+		} else if (/^\+[A-Za-z]+$/u.test(arg)) {
+			if (arg.includes("e")) next = false;
+			if (arg.includes("o")) {
+				if (argv[i + 1] === "errexit") next = false;
+				i += 1;
+			}
+		}
+	}
+	return next;
+}
+
 /**
  * Split a bash call's grounding checks into those attested by exit 0 (final unmasked `&&` chain or
- * after `set -e` without `set +e`/`||`) vs. earlier checks whose exit status was overwritten.
+ * standalone non-piped steps under `set -e`) vs. earlier or masked checks whose failure would not
+ * end the script.
  */
 function splitGroundingBashChecks(
 	command: string,
@@ -501,36 +528,59 @@ function splitGroundingBashChecks(
 	if (all.length === 0) return { attributable: [], unattributable: [] };
 	if (statusAttributable) return { attributable: all, unattributable: [] };
 	if (shellStatusMasked(command)) return { attributable: [], unattributable: all };
-	const steps = shellSteps(scanShellLike(command, true));
-	if (steps.length === 0 || steps.some((step) => step.opens > 0 || step.closes > 0)) {
+	const tokens = scanShellLike(command, true);
+	if (tokens.at(-1)?.operator === true && tokens.at(-1)?.value === "&") {
 		return { attributable: [], unattributable: all };
 	}
-	let tailStart = 0;
-	let errexitStart = -1;
-	for (let i = 0; i < steps.length; i += 1) {
-		const step = steps[i];
-		if (step === undefined) continue;
-		const argv = step.index === null ? [] : step.argv.slice(step.index);
-		if (argv[0] === "set") {
-			const setsE = argv.slice(1).some((a) => /^-[a-z]*e[a-z]*$/u.test(a) || a === "errexit");
-			const unsetsE = argv.slice(1).some((a) => /^\+[a-z]*e[a-z]*$/u.test(a));
-			if (setsE && !unsetsE && errexitStart === -1) errexitStart = i + 1;
-			if (unsetsE) errexitStart = -1;
-		}
-		if (i > 0 && steps[i - 1]?.joinedBy === ";") tailStart = i;
+	const steps = shellSteps(tokens);
+	if (
+		steps.length === 0 ||
+		steps.some(
+			(step) =>
+				step.opens > 0 ||
+				step.closes > 0 ||
+				step.tokens.some((token) => token.hiddenContent === true || token.unterminated === true) ||
+				step.argv.slice(0, (step.index ?? step.argv.length) + 1).some((word) => COMPOUND_COMMAND_WORDS.has(word)) ||
+				(step.index !== null && ERREXIT_ABORTING_BUILTINS.has(step.argv[step.index] ?? "")),
+		)
+	) {
+		return { attributable: [], unattributable: all };
 	}
-	const start = errexitStart !== -1 && errexitStart <= tailStart ? errexitStart : tailStart;
-	const tailSteps = steps.slice(start);
-	const tailBad = tailSteps.some(
-		(step, idx) =>
-			step.joinedBy === "||" ||
-			step.joinedBy === "&" ||
-			(errexitStart === -1 && idx < tailSteps.length - 1 && step.joinedBy === ";"),
-	);
-	if (tailBad) return { attributable: [], unattributable: all };
-	const firstToken = tailSteps[0]?.tokens[0];
-	if (firstToken === undefined) return { attributable: [], unattributable: all };
-	const attributable = detectAllValidationCommands(command.slice(firstToken.start), "grounding");
+	const lists: ShellStep[][] = [];
+	let current: ShellStep[] = [];
+	for (const step of steps) {
+		current.push(step);
+		if (step.joinedBy === ";" || step.joinedBy === null) {
+			lists.push(current);
+			current = [];
+		}
+	}
+	if (current.length > 0) lists.push(current);
+	let errexit = false;
+	const attributable: string[] = [];
+	for (let listIndex = 0; listIndex < lists.length; listIndex += 1) {
+		const list = lists[listIndex] ?? [];
+		const isFinalList = listIndex === lists.length - 1;
+		// Under `set -e`, only a standalone command separated by `;` reliably exits on failure;
+		// `&&`, `||`, `&` and non-final pipeline stages suppress errexit or mask the status.
+		const attested = isFinalList
+			? list.every((step, idx) => idx === list.length - 1 || step.joinedBy === "&&")
+			: errexit && list.length === 1;
+		if (attested) {
+			for (const step of list) {
+				const first = step.tokens[0];
+				const last = step.tokens.at(-1);
+				if (first === undefined || last === undefined) continue;
+				for (const cmd of detectAllValidationCommands(command.slice(first.start, last.end), "grounding")) {
+					if (!attributable.includes(cmd)) attributable.push(cmd);
+				}
+			}
+		}
+		for (const step of list) {
+			const argv = step.index === null ? [] : step.argv.slice(step.index);
+			errexit = updateErrexit(argv, errexit, list.length === 1);
+		}
+	}
 	const attSet = new Set(attributable);
 	return { attributable, unattributable: all.filter((cmd) => !attSet.has(cmd)) };
 }
