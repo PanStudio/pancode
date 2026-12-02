@@ -121,7 +121,7 @@
 			"id": "tui-boot-png",
 			"source": "assets/screenshots/tui-boot.png",
 			"sha256": "ef8275dd0513c711d73a25f561b6ad05de0a4d351de7e353ff149e8193a8f2f7",
-			"provenance": "Actual capture of PanCode 0.9.6, packed from branch site/v080-sprint at 0d1f36358 ahead of the release and installed with npm install -g, on 2026-11-12. Recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh bubblewrap profile (home /home/researcher, host lab) with its own network namespace, interface.demo on and interface.outputDetail set to detailed. Fixed 120x44 terminal recorded as asciinema v2 and rendered by the site's player in IBM Plex Mono at 2x. Qwen 3.8 27B through a LiteLLM gateway, reached through the capture harness's alias proxy, so the model id shows no host name. Fresh launch in ~/projects/calibration-lab, no prompt sent. Welcome panel, composer and footer (rows 3-24).",
+			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
 			"dimensions": {
 				"width": 2268,
 				"height": 1308
@@ -142,7 +142,7 @@
 			"id": "tui-boot-webp",
 			"source": "assets/screenshots/tui-boot.webp",
 			"sha256": "fc812cd31a2130e8fc2a822ca5c5291e013c4ed98d3ef0c2799320f7b8f462ba",
-			"provenance": "Actual capture of PanCode 0.9.6, packed from branch site/v080-sprint at 0d1f36358 ahead of the release and installed with npm install -g, on 2026-11-12. Recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh bubblewrap profile (home /home/researcher, host lab) with its own network namespace, interface.demo on and interface.outputDetail set to detailed. Fixed 120x44 terminal recorded as asciinema v2 and rendered by the site's player in IBM Plex Mono at 2x. Qwen 3.8 27B through a LiteLLM gateway, reached through the capture harness's alias proxy, so the model id shows no host name. Fresh launch in ~/projects/calibration-lab, no prompt sent. Welcome panel, composer and footer (rows 3-24).",
+			"provenance": "PanCode 0.9.6 installed with npm install -g, recorded by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile: home /home/researcher, host lab, 120x30 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: interface: { mode: fullscreen, demo: true, outputDetail: detailed }. Chat: Gemini 4 Carbon through GitHub Copilot (connection copilot, runtime copilot-sdk). Still at the \"tui-boot\" marker, rendered by the site's player at 2x.",
 			"dimensions": {
 				"width": 2268,
 				"height": 1308

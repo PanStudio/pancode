@@ -993,7 +993,7 @@ function syncManifest(entry) {
 		if (file.endsWith(".png")) asset.dimensions = pngSize(join(repo, asset.source));
 		else asset.dimensions = { width: entry.width, height: entry.height };
 		asset.capturedVersion = pancodeVersion;
-		asset.provenance = asset.provenance.replace(versionLiteral, pancodeVersion);
+		asset.provenance = entry.source;
 		changed = true;
 	}
 	if (!changed) return;
