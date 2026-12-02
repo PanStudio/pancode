@@ -96,20 +96,37 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	let heartbeatTransitionPending = false;
 	let lastTickMonotonic: number | null = null;
 
+	/** Missed watchdog pause above the grace window, indicating host suspend or event-loop stall. */
+	function pendingSuspendGap(tickMonotonic: number): number {
+		if (lastTickMonotonic === null) return 0;
+		const gap = tickMonotonic - lastTickMonotonic - heartbeatIntervalMs;
+		return gap > heartbeatSpec.graceMs ? gap : 0;
+	}
+
+	/** Effective heartbeat monotonic stamp after subtracting recorded and pending host-suspend gaps. */
+	function effectiveHeartbeatMonotonic(run: ActiveRun, raw: number, tickMonotonic: number): number {
+		const base = run.heartbeatSuspendAnchor === raw ? raw + (run.heartbeatSuspendOffsetMs ?? 0) : raw;
+		const pending = pendingSuspendGap(tickMonotonic);
+		return pending > 0 ? Math.min(tickMonotonic, base + pending) : base;
+	}
+
 	function checkActiveHeartbeats(): void {
 		if (!rt.runs.ledger) return;
 		consumeOperatorCancelRequests();
 		const tickMonotonic = monotonicNow();
 		// A tick arriving past the grace period means this process itself was suspended (macOS mach_continuous_time and
-		// Windows QPC keep counting through sleep); subtract only that pause so live runs are not killed on wake.
-		if (lastTickMonotonic !== null) {
-			const tickGap = tickMonotonic - lastTickMonotonic - heartbeatIntervalMs;
-			if (tickGap > heartbeatSpec.graceMs) {
-				for (const run of rt.runs.active.values()) {
-					if (run.heartbeatAt?.monotonic !== undefined) {
-						run.heartbeatAt.monotonic = Math.min(tickMonotonic, run.heartbeatAt.monotonic + tickGap);
-					}
-				}
+		// Windows QPC keep counting through sleep); record the pause offset on ActiveRun instead of mutating the
+		// transport-owned heartbeatAt (which is getter-only for shared-prefix followers).
+		const tickGap = pendingSuspendGap(tickMonotonic);
+		if (tickGap > 0) {
+			for (const run of rt.runs.active.values()) {
+				if (!run.heartbeatAt) continue;
+				const raw = heartbeatMonotonicAt(run.heartbeatAt);
+				if (!Number.isFinite(raw)) continue;
+				const base = run.heartbeatSuspendAnchor === raw ? raw + (run.heartbeatSuspendOffsetMs ?? 0) : raw;
+				const shifted = Math.min(tickMonotonic, base + tickGap);
+				run.heartbeatSuspendAnchor = raw;
+				run.heartbeatSuspendOffsetMs = shifted - raw;
 			}
 		}
 		lastTickMonotonic = tickMonotonic;
@@ -133,8 +150,9 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 				continue;
 			}
 			if (!run.heartbeatAt) continue;
-			const heartbeatMonotonic = heartbeatMonotonicAt(run.heartbeatAt);
-			if (!Number.isFinite(heartbeatMonotonic) || !Number.isFinite(run.heartbeatAt.current)) continue;
+			const rawHeartbeatMonotonic = heartbeatMonotonicAt(run.heartbeatAt);
+			if (!Number.isFinite(rawHeartbeatMonotonic) || !Number.isFinite(run.heartbeatAt.current)) continue;
+			const heartbeatMonotonic = effectiveHeartbeatMonotonic(run, rawHeartbeatMonotonic, tickMonotonic);
 			if (run.runtimeKind === "acp-delegation") {
 				rt.runs.ledger.update(run.runId, { heartbeatAt: heartbeatIso(run.heartbeatAt) });
 				const stallMs = run.stallTimeoutMs;
@@ -250,6 +268,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	}
 
 	return {
+		effectiveHeartbeatMonotonic,
 		heartbeatIso,
 		recordNodeChannelOutcome,
 		startHeartbeatWatchdog,

@@ -206,6 +206,56 @@ it("still marks an unfinished worker stale and terminates it when its heartbeat 
 	}
 });
 
+it("excludes a host suspend gap without mutating getter-only heartbeat stamps (prefix follower)", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const controlled = controlledWorker();
+	let beatMonotonic = 0;
+	let monotonic = 0;
+	// Match startAfterPrefixHold's getter-only HeartbeatStamp, where assigning .monotonic throws TypeError.
+	const getterHeartbeat = {
+		get current() {
+			return Date.now();
+		},
+		get monotonic() {
+			return beatMonotonic;
+		},
+	};
+	controlled.worker.heartbeatAt = getterHeartbeat;
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.fleet.retry.maxRetries = 0;
+	const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+		spawnWorker: () => controlled.worker,
+		heartbeatIntervalMs: 1_000,
+		heartbeatSpec: { windowMs: 5_000, graceMs: 10_000 },
+		monotonicNow: () => monotonic,
+	});
+	await bundle.extension.start();
+	try {
+		const run = await bundle.contract.dispatch(request);
+		monotonic = 1_000;
+		beatMonotonic = 1_000;
+		t.mock.timers.tick(1_000);
+		// Host sleeps 60 s (> 15 s dead window): board snapshot before the tick and the tick itself both keep the run alive.
+		monotonic = 61_000;
+		strictEqual(bundle.contract.snapshot().running[0]?.heartbeat, "alive");
+		t.mock.timers.tick(1_000);
+		strictEqual(bundle.contract.getRun(run.runId)?.status, "running");
+		strictEqual(controlled.aborts(), 0);
+		// Still silent after wake: transitions to stale and dead on schedule.
+		monotonic = 67_000;
+		t.mock.timers.tick(1_000);
+		strictEqual(bundle.contract.getRun(run.runId)?.status, "stale");
+		monotonic = 77_000;
+		t.mock.timers.tick(1_000);
+		strictEqual(controlled.aborts(), 1);
+		const receipt = await run.finalPromise;
+		strictEqual(receipt.outcome, "stalled");
+	} finally {
+		controlled.finish();
+		await bundle.extension.stop?.();
+	}
+});
+
 it("never rewrites runs.json for a live worker's spend; a heartbeat transition does (FL-24)", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const stateDir = process.env.PANCODE_STATE_DIR;
