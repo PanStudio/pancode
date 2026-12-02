@@ -74,7 +74,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				return {
 					kind: "error",
 					message:
-						"panes: argv panes are operator-only; use action=open with a preset, or ask the operator to run /panes open <command>",
+						"panes: argv panes are operator-only; use action=open with view, or ask the operator to run /panes open <command>",
 				};
 			}
 			const target = typeof args.target === "string" ? args.target.trim() : "";
