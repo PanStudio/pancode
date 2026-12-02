@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { toContextOverflowError } from "../../domains/providers/errors.js";
-import { classifyRecoveryFailure, isRetryableRecoveryFailure } from "../../domains/session/retry.js";
+import {
+	classifyRecoveryFailure,
+	isRetryableRecoveryFailure,
+	recoveryAttemptHasOutput,
+} from "../../domains/session/retry.js";
 import { effortChangeKeepsCache } from "../../engine/apis/cache-family.js";
 import { isLockedSynthesisFallbackOnly, lockedSynthesisRepromptMessages } from "../../engine/loop-guard-synthesis.js";
 import type { AgentMessage, ImageContent } from "../../engine/types.js";
@@ -18,7 +22,7 @@ import {
 	THINKING_LENGTH_STOP_NOTICE_KEY,
 	thinkingLengthRecoveryMessages,
 } from "../thinking-length-recovery.js";
-import { reclassifyStallAbort, recoveryAttemptHasOutput } from "../turn-recovery.js";
+import { reclassifyStallAbort } from "../turn-recovery.js";
 import type { AgentRuntime, ChatLoopSubmitState } from "../turn-state.js";
 import {
 	detectOverflowFromState,
