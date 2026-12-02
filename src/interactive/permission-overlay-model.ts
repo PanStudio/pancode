@@ -115,9 +115,11 @@ export function permissionRailTitle(
 		const chips = waiting.slice(0, shown).map((entry) => {
 			const risk = permissionRiskTone(entry);
 			const text = `${RISK_MARK[risk].glyph} ${chipWords(entry, short)}`;
-			return entry.requestId === view.requestId
-				? theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true })
-				: theme.fg(toneRole(risk), text);
+			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
+			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
+			return theme.depth === "none"
+				? theme.style("body", `[${GLYPH.cursor}${text}]`, { bold: true })
+				: theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true });
 		});
 		const more = waiting.length - shown;
 		return [...chips, ...(more > 0 ? [theme.fg("annotation", `+${more}`)] : [])].join("  ");
