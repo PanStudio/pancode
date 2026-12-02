@@ -426,23 +426,8 @@ function dispatchRequestFromArgs(
 	if (args.mode === "council" && !declaresWrites(args)) {
 		request.readOnly = true;
 	}
-	// An agent whose deliverable is a written artifact cannot honor a task that forbids writing any file (D-C),
-	// unless the request is readOnly (or qualifies for normalizeDispatchAdmission's write_roots:[] read-only
-	// narrowing; post-normalization enforcement in prepare/dependency-plan still rejects any un-narrowed seat).
-	const eligibleForEmptyWriteRootsReadOnly =
-		isRecord(rawIntent) &&
-		Array.isArray(rawIntent.write_roots) &&
-		rawIntent.write_roots.length === 0 &&
-		request.worktree !== true &&
-		request.storeTags === undefined &&
-		request.externalReadRoot === undefined &&
-		(request.resolvedVerification?.length ?? 0) === 0 &&
-		!(
-			(Array.isArray(rawIntent.verification) && rawIntent.verification.length > 0) ||
-			(typeof args.gate === "string" && args.gate.trim().length > 0)
-		);
 	const forbidsRefusal = taskForbidsWritesRefusal(request, options.writesArtifact);
-	if (forbidsRefusal !== null && !eligibleForEmptyWriteRootsReadOnly) {
+	if (forbidsRefusal !== null) {
 		return { ok: false, reason: "task_forbids_writes", message: forbidsRefusal };
 	}
 	return { ok: true, request: withRunRole(request, options.resolveFacts) };
