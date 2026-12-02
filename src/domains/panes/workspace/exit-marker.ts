@@ -18,6 +18,7 @@ import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSyn
 import { basename, dirname } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
 import { isInsidePancodePaneHost, isPancodeHostSocket } from "../../../core/pane-host-socket.js";
+import { processBirthToken } from "../../../core/process-identity.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import { heldExitSummary } from "./exit-summary-handoff.js";
 
@@ -67,6 +68,47 @@ export function exitMarkerPath(socketPath: string, paneId: string): string {
 	return `${exitMarkerStem(socketPath)}${paneId.replace(/[^A-Za-z0-9_-]/gu, "_")}`;
 }
 
+/** `<socket path without .sock>.pid-`: records the hosted PanCode's pid and birth token beside its exit marker. */
+export function workspacePidStem(socketPath: string): string {
+	return `${socketPath.endsWith(".sock") ? socketPath.slice(0, -".sock".length) : socketPath}.pid-`;
+}
+
+function workspacePidPath(socketPath: string, paneId: string): string {
+	return `${workspacePidStem(socketPath)}${paneId.replace(/[^A-Za-z0-9_-]/gu, "_")}`;
+}
+
+/** Record the hosted PanCode process so ending the workspace can stop it cleanly before tearing down the pane. */
+export function markWorkspacePid(env: NodeJS.ProcessEnv = process.env): void {
+	const paneId = env.HERDR_PANE_ID;
+	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	const target = workspacePidPath(env.HERDR_SOCKET_PATH, paneId);
+	const staged = `${target}.${process.pid}.tmp`;
+	const value = `${process.pid}:${processBirthToken() ?? ""}`;
+	try {
+		writeFileSync(staged, value, { mode: 0o600 });
+		renameSync(staged, target);
+	} catch {
+		rmSync(staged, { force: true });
+	}
+}
+
+/** Read the hosted PanCode's pid and birth token for `paneId`, or null when absent or invalid. */
+export function readWorkspacePid(
+	socketPath: string,
+	paneId: string,
+): { pid: number; birthToken: string | null } | null {
+	try {
+		const raw = readFileSync(workspacePidPath(socketPath, paneId), "utf8").trim();
+		const match = /^(\d+):(.*)$/u.exec(raw);
+		if (match === null) return null;
+		const pid = Number(match[1]);
+		if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+		return { pid, birthToken: match[2] || null };
+	} catch {
+		return null;
+	}
+}
+
 /** A marker larger than this is not an exit summary PanCode wrote, and is not printed. */
 const EXIT_SUMMARY_MAX_BYTES = 256 * 1024;
 /** How much of the pane's stderr a failed exit hands to the launcher, and how many of its last lines. */
@@ -113,6 +155,7 @@ function failureLines(): string | null {
 export function markWorkspaceExit(env: NodeJS.ProcessEnv = process.env, exitCode = 0): void {
 	const paneId = env.HERDR_PANE_ID;
 	if (!isInsidePancodePaneHost(env) || !paneId) return;
+	rmSync(workspacePidPath(env.HERDR_SOCKET_PATH, paneId), { force: true });
 	const marker = exitMarkerPath(env.HERDR_SOCKET_PATH, paneId);
 	const failure = exitCode === 0 ? null : failureLines();
 	const header =

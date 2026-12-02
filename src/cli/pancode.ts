@@ -146,10 +146,11 @@ export async function runPancodeCommand(
 		// shutdown ends the process itself, so the exit event is the one place
 		// every clean path passes through. Registered before the first early return (a refused
 		// home, a declined folder, an unusable route), or the launcher stays attached to the pane's shell.
-		const { captureFailureForLauncher, clearWorkspaceExit, markWorkspaceExit } = await import(
+		const { captureFailureForLauncher, clearWorkspaceExit, markWorkspaceExit, markWorkspacePid } = await import(
 			"../domains/panes/workspace/exit-marker.js"
 		);
 		clearWorkspaceExit();
+		markWorkspacePid();
 		captureFailureForLauncher();
 		process.once("exit", (code) => {
 			if (!isRestartHandoff()) markWorkspaceExit(process.env, code);

@@ -64,8 +64,10 @@ import {
 	exitMarkerStem,
 	markWorkspaceExit,
 	readWorkspaceExitResult,
+	readWorkspacePid,
 	WORKSPACE_HOST_SLOTS,
 	WORKSPACE_SESSION_PREFIX,
+	workspacePidStem,
 	workspaceSessionFor,
 } from "./exit-marker.js";
 import { type HostLayout, type MuxHostPlatform, muxHostPlatform } from "./platform.js";
@@ -88,6 +90,11 @@ const WORKSPACE_NONCE = /^[0-9a-f-]{36}$/u;
 const EXIT_POLL_MS = 200;
 /** Every this many exit polls, also ask whether the workspace still exists. */
 const WORKSPACE_CHECK_EVERY = 5;
+/** Grace for a hosted PanCode to stop its running command and exit before the host tears down its pane. */
+const HOSTED_PANCODE_STOP_TIMEOUT_MS = 6_000;
+/** How long a relaunch waits for a previous SSH launcher to detach after SIGHUP before refusing. */
+const LAUNCHER_DETACH_TIMEOUT_MS = 2_000;
+const PROCESS_POLL_MS = 50;
 
 export interface WorkspaceLaunchOptions {
 	/** Absolute path of PanCode's vendored herdr pin. */
@@ -96,6 +103,8 @@ export interface WorkspaceLaunchOptions {
 	herdrVersion: string | null;
 	/** True when this launch runs inside another herdr, so the host takes the nested prefix. */
 	nested: boolean;
+	/** True when this launcher is attached over SSH, so a frozen SSH holder is detached for rejoin instead of spawning a second host. */
+	ssh?: boolean;
 	/** PanCode's output style, which decides the host's pane chrome. */
 	outputStyle: OutputStyle;
 	/** Platform seam override for tests. */
@@ -122,7 +131,9 @@ export type WorkspaceLaunchResult =
 	 */
 	| { status: "closed"; exitCode: number; workspaceLeftRunning: boolean; exitSummary: string | null; failure?: string }
 	/** Nothing was handed over; boot PanCode in this terminal instead. */
-	| { status: "fallback"; reason: string };
+	| { status: "fallback"; reason: string }
+	/** Another live launcher still holds this folder's session and could not be detached; do not start a second host. */
+	| { status: "refused"; reason: string };
 
 /**
  * The environment herdr's own processes run under: the caller's, minus any
@@ -399,13 +410,34 @@ async function stopServerIfEmpty(host: Host, client: MuxClient, replaced = false
 
 /** Pane ids start over with each server, so with no server running, or one just started, every marker is stale. */
 function sweepExitMarkers(host: Host): void {
-	const stem = basename(exitMarkerStem(host.socketPath));
+	const exitStem = basename(exitMarkerStem(host.socketPath));
+	const pidStem = basename(workspacePidStem(host.socketPath));
 	try {
 		for (const name of readdirSync(dirname(host.socketPath))) {
-			if (name.startsWith(stem)) rmSync(join(dirname(host.socketPath), name), { force: true });
+			if (name.startsWith(exitStem) || name.startsWith(pidStem))
+				rmSync(join(dirname(host.socketPath), name), { force: true });
 		}
 	} catch {
 		// A marker left behind is cleared by the next PanCode in that pane.
+	}
+}
+
+/** Ask a still-running PanCode inside `paneId` to stop its running command and exit before the host kills the pane. */
+async function stopHostedPancode(host: Host, paneId: string): Promise<void> {
+	const hosted = readWorkspacePid(host.socketPath, paneId);
+	if (hosted === null) return;
+	const identity = { host: hostname(), pid: hosted.pid, birthToken: hosted.birthToken };
+	if (processIdentityAlive(identity) !== true) return;
+	try {
+		process.kill(hosted.pid, "SIGTERM");
+	} catch {
+		return;
+	}
+	const marker = exitMarkerPath(host.socketPath, paneId);
+	const deadline = performance.now() + HOSTED_PANCODE_STOP_TIMEOUT_MS;
+	while (performance.now() < deadline) {
+		if (existsSync(marker) || processIdentityAlive(identity) !== true) return;
+		await sleep(PROCESS_POLL_MS);
 	}
 }
 
@@ -443,6 +475,12 @@ function cleanupHostFiles(host: Host): void {
  * launch made itself is ever undone when the launch fails: a workspace it
  * reattached to and a server it found running belong to an earlier launch.
  */
+interface LauncherHolder {
+	pid: number;
+	birthToken: string | null;
+	ssh: boolean;
+}
+
 type Opened =
 	| {
 			client: MuxClient;
@@ -453,10 +491,15 @@ type Opened =
 			workspaceNonce: string;
 	  }
 	/** `heldBy` is set only when another live terminal shows this host's PanCode, so the next slot may be tried. */
-	| { refused: string; heldBy?: number };
+	| { refused: string; heldBy?: number; blockSlots?: boolean }
+	/** A previous SSH launcher holds this pane; caller detaches it outside the lock and retries once. */
+	| { detachHolder: LauncherHolder };
 
 /** Pane ids restart with the server; the nonce identifies the workspace this launcher actually opened. */
-async function stillOwnsWorkspace(client: MuxClient, opened: Exclude<Opened, { refused: string }>): Promise<boolean> {
+async function stillOwnsWorkspace(
+	client: MuxClient,
+	opened: Exclude<Opened, { refused: string } | { detachHolder: LauncherHolder }>,
+): Promise<boolean> {
 	if (!(await client.workspaceList()).some((workspace) => workspace.workspaceId === opened.workspaceId)) return false;
 	const panes = await client.paneList(opened.workspaceId);
 	return panes.some(
@@ -465,25 +508,27 @@ async function stillOwnsWorkspace(client: MuxClient, opened: Exclude<Opened, { r
 }
 
 /**
- * The pid of another live launcher whose terminal shows this pane, or null
- * when nobody holds it (the operator detached) or the pane never recorded one.
+ * Another live launcher whose terminal shows this pane, or null when nobody holds it (the operator detached)
+ * or the pane never recorded one.
  */
-function heldByLauncher(pane: MuxPane): number | null {
-	const match = /^(\d+):(.*)$/u.exec(pane.tokens[LAUNCHER_TOKEN] ?? "");
+function heldByLauncher(pane: MuxPane): LauncherHolder | null {
+	const match = /^(\d+):([^:]*)(?::(ssh))?$/u.exec(pane.tokens[LAUNCHER_TOKEN] ?? "");
 	if (match === null) return null;
 	const pid = Number(match[1]);
-	const alive = processIdentityAlive({ host: hostname(), pid, birthToken: match[2] || null });
-	return alive === true ? pid : null;
+	const birthToken = match[2] || null;
+	const alive = processIdentityAlive({ host: hostname(), pid, birthToken });
+	return alive === true ? { pid, birthToken, ssh: match[3] === "ssh" } : null;
 }
 
 /** Tag the workspace once and record this launcher as the terminal that shows it. */
-async function tagWorkspace(client: MuxClient, pane: MuxPane): Promise<string> {
+async function tagWorkspace(client: MuxClient, pane: MuxPane, ssh = false): Promise<string> {
 	const existing = pane.tokens[WORKSPACE_TOKEN];
 	const nonce = existing !== undefined && WORKSPACE_NONCE.test(existing) ? existing : randomUUID();
+	const launcher = `${process.pid}:${processBirthToken() ?? ""}${ssh ? ":ssh" : ""}`;
 	await client.paneReportMetadata({
 		paneId: pane.paneId,
 		source: WORKSPACE_METADATA_SOURCE,
-		tokens: { [WORKSPACE_TOKEN]: nonce, [LAUNCHER_TOKEN]: `${process.pid}:${processBirthToken() ?? ""}` },
+		tokens: { [WORKSPACE_TOKEN]: nonce, [LAUNCHER_TOKEN]: launcher },
 	});
 	return nonce;
 }
@@ -515,12 +560,19 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			const holder = heldByLauncher(running);
 			if (holder !== null) {
 				await client.close();
+				if (holder.ssh) return { detachHolder: holder };
+				if (host.options.ssh) {
+					return {
+						refused: `this folder's PanCode session is already open in another terminal, pid ${holder.pid}; detach or close it before rejoining over SSH`,
+						blockSlots: true,
+					};
+				}
 				return {
-					refused: `this folder's pane host is in use by another terminal, pid ${holder}, so this terminal starts its own session`,
-					heldBy: holder,
+					refused: `this folder's pane host is in use by another terminal, pid ${holder.pid}, so this terminal starts its own session`,
+					heldBy: holder.pid,
 				};
 			}
-			const workspaceNonce = await tagWorkspace(client, running);
+			const workspaceNonce = await tagWorkspace(client, running, host.options.ssh);
 			await client.workspaceFocus(running.workspaceId);
 			return {
 				client,
@@ -549,7 +601,7 @@ async function openWorkspace(host: Host): Promise<Opened> {
 		// Tag before starting PanCode: another launcher must see the pending child even before its first self-report.
 		// Each request has its own connection, so the rename rides the same server tick; its failure is ignored.
 		const [workspaceNonce] = await Promise.all([
-			tagWorkspace(client, pancodePane),
+			tagWorkspace(client, pancodePane, host.options.ssh),
 			client.tabRename(pancodePane.tabId, "pancode").catch(() => undefined),
 		]);
 		// This pane id is new in this server's life, so nobody can be waiting on
@@ -612,6 +664,22 @@ function launchFailureReason(error: unknown, fallback: string): string {
 	return fallback;
 }
 
+/** Signal a stale SSH launcher with SIGHUP (detach) outside the session lock and wait for it to exit. */
+async function detachSshHolder(holder: LauncherHolder): Promise<boolean> {
+	const identity = { host: hostname(), pid: holder.pid, birthToken: holder.birthToken };
+	try {
+		process.kill(holder.pid, "SIGHUP");
+	} catch {
+		return processIdentityAlive(identity) !== true;
+	}
+	const deadline = performance.now() + LAUNCHER_DETACH_TIMEOUT_MS;
+	while (performance.now() < deadline) {
+		if (processIdentityAlive(identity) !== true) return true;
+		await sleep(PROCESS_POLL_MS);
+	}
+	return processIdentityAlive(identity) !== true;
+}
+
 export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<WorkspaceLaunchResult> {
 	const platform = options.platform ?? muxHostPlatform();
 	let refusal = "could not prepare the workspace; run `pancode doctor` to diagnose";
@@ -629,26 +697,51 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 			};
 		}
 
-		let host: Host | null = null;
-		let opened: Opened;
-		try {
-			opened = await withStateFileLock(lockTarget, async (): Promise<Opened> => {
-				try {
-					host = resolveHost(options, identity, platform);
-				} catch (error) {
-					return {
-						refused: launchFailureReason(error, "could not prepare the workspace; run `pancode doctor` to diagnose"),
-					};
-				}
-				return openWorkspace(host);
-			});
-		} catch (error) {
-			return {
-				status: "fallback",
-				reason: launchFailureReason(error, "could not open the workspace; run `pancode doctor` to diagnose"),
-			};
+		const tryOpen = async (): Promise<{ host: Host | null; opened: Opened } | WorkspaceLaunchResult> => {
+			let resolvedHost: Host | null = null;
+			try {
+				const opened = await withStateFileLock(lockTarget, async (): Promise<Opened> => {
+					try {
+						resolvedHost = resolveHost(options, identity, platform);
+					} catch (error) {
+						return {
+							refused: launchFailureReason(error, "could not prepare the workspace; run `pancode doctor` to diagnose"),
+						};
+					}
+					return openWorkspace(resolvedHost);
+				});
+				return { host: resolvedHost, opened };
+			} catch (error) {
+				return {
+					status: "fallback",
+					reason: launchFailureReason(error, "could not open the workspace; run `pancode doctor` to diagnose"),
+				};
+			}
+		};
+
+		let attempt = await tryOpen();
+		if ("status" in attempt) return attempt;
+		if ("detachHolder" in attempt.opened) {
+			const holder = attempt.opened.detachHolder;
+			const detached = await detachSshHolder(holder);
+			if (!detached) {
+				return {
+					status: "refused",
+					reason: `this folder's PanCode session is still held by SSH client pid ${holder.pid} and did not detach; stop pid ${holder.pid} before rejoining`,
+				};
+			}
+			attempt = await tryOpen();
+			if ("status" in attempt) return attempt;
+			if ("detachHolder" in attempt.opened) {
+				return {
+					status: "refused",
+					reason: `this folder's PanCode session is still held by SSH client pid ${attempt.opened.detachHolder.pid}; retry or stop it before rejoining`,
+				};
+			}
 		}
+		const { host, opened } = attempt;
 		if ("refused" in opened) {
+			if (opened.blockSlots) return { status: "refused", reason: opened.refused };
 			if (opened.heldBy === undefined) return { status: "fallback", reason: opened.refused };
 			refusal = opened.refused;
 			continue;
@@ -663,7 +756,7 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 /** Hand the terminal to herdr's client, wait for the operator to leave, and clean up. */
 async function attachWorkspace(
 	host: Host,
-	opened: Exclude<Opened, { refused: string }>,
+	opened: Exclude<Opened, { refused: string } | { detachHolder: LauncherHolder }>,
 	lockTarget: string,
 ): Promise<WorkspaceLaunchResult> {
 	const options = host.options;
@@ -713,12 +806,18 @@ async function attachWorkspace(
 	// The client owns the terminal, so Ctrl+C belongs to the pane it is typed in.
 	const ignore = (): void => undefined;
 	let termination: Promise<void> | null = null;
-	// A hangup is the operator's terminal closing. Without a handler Node dies on
-	// it and leaves the detached host and the PanCode in its pane running unseen, so
-	// it ends this launch's PanCode exactly as SIGTERM does, the way a PanCode booted in
-	// the plain terminal ends on the same hangup.
-	const terminate = (signal: NodeJS.Signals): void => {
-		const code = signal === "SIGHUP" ? 129 : 143;
+	// A hangup (dropped SSH link or closed terminal) detaches the client so the
+	// hosted PanCode keeps running and a later launch can rejoin it. SIGTERM ends
+	// a workspace this launcher created after stopping the hosted PanCode cleanly.
+	const detachOnHangup = (): void => {
+		signalExitCode = 129;
+		clearInterval(poll);
+		termination ??= (async () => {
+			host.platform.detach(attach);
+		})();
+	};
+	const terminate = (): void => {
+		const code = 143;
 		signalExitCode = code;
 		clearInterval(poll);
 		termination ??= (async () => {
@@ -727,6 +826,7 @@ async function attachWorkspace(
 				try {
 					if (await stillOwnsWorkspace(client, opened)) {
 						pancodeQuit = true;
+						await stopHostedPancode(host, pancodePane.paneId);
 						if (!existsSync(marker)) {
 							markWorkspaceExit(
 								{
@@ -747,7 +847,7 @@ async function attachWorkspace(
 	};
 	process.on("SIGINT", ignore);
 	process.on("SIGTERM", terminate);
-	process.on("SIGHUP", terminate);
+	process.on("SIGHUP", detachOnHangup);
 	const exit = await new Promise<{ code: number } | { spawnError: Error }>((resolve) => {
 		attach.once("error", (error) => resolve({ spawnError: error }));
 		attach.once("exit", (code) => resolve({ code: code ?? 0 }));
@@ -765,6 +865,7 @@ async function attachWorkspace(
 		try {
 			await withStateFileLock(lockTarget, async () => {
 				if (!(await stillOwnsWorkspace(client, opened))) return;
+				if (opened.createdWorkspace) await stopHostedPancode(host, pancodePane.paneId);
 				await undoLaunch(host, client, {
 					workspaceId: opened.createdWorkspace ? workspaceId : null,
 					startedServer: opened.startedServer,
@@ -775,7 +876,7 @@ async function attachWorkspace(
 		}
 		await client.close();
 		process.off("SIGTERM", terminate);
-		process.off("SIGHUP", terminate);
+		process.off("SIGHUP", detachOnHangup);
 		const spawnCode = (exit.spawnError as NodeJS.ErrnoException).code;
 		const reason =
 			spawnCode === "ENOENT" || spawnCode === "EACCES"
@@ -819,7 +920,7 @@ async function attachWorkspace(
 	}
 	await client.close();
 	process.off("SIGTERM", terminate);
-	process.off("SIGHUP", terminate);
+	process.off("SIGHUP", detachOnHangup);
 	// A hangup the launcher sent is the clean way out, not a failure to report.
 	return {
 		status: "closed",

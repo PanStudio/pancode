@@ -200,12 +200,17 @@ export async function maybeLaunchWorkspace(
 		herdrPath: herdr.binaryPath,
 		herdrVersion: herdr.version,
 		nested: eligibility.nested,
+		ssh: Boolean(process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY),
 		outputStyle: settings.interface.outputDetail,
 		cwd: process.cwd(),
 		pancodeArgv: pancodeArgv(),
 		pancodeEnv: { ...pancodePaneEnv(process.env, settings.connections), ...terminalHandover() },
 		notice: (line) => process.stderr.write(`PanCode: ${line}.\n`),
 	});
+	if (result.status === "refused") {
+		process.stderr.write(`PanCode: ${result.reason}.\n`);
+		return 1;
+	}
 	if (result.status === "fallback") {
 		process.stderr.write(`PanCode: terminal panes unavailable (${result.reason}). Continuing in this terminal.\n`);
 		return null;
