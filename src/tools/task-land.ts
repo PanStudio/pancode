@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { attributeCommitMessage } from "../core/commit-attribution.js";
+import { writeDiagnostic } from "../core/diagnostics.js";
 import { autonomousLandAuthorship } from "../core/git-commit-attribution.js";
 import { copyGitIndex } from "../core/git-index-copy.js";
 import { sha256Hex } from "../core/hash.js";
@@ -380,7 +381,9 @@ export function executeTaskLand(
 		landed = landing;
 	}
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
-	pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId });
+	for (const failure of pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
+		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
+	}
 	pruneCompeteCheckpointRefs(plan.root);
 	if (options.keep) {
 		return { landed, cleaned: false, detail: `kept ${plan.branch}${plan.worktree !== null ? " and its worktree" : ""}` };
