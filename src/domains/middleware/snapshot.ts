@@ -13,6 +13,7 @@ import { cloneMiddlewareRule, listMiddlewareRuleDefinitions, listMiddlewareRules
 import {
 	cloneMiddlewareEffect,
 	type MiddlewareDiagnosticSink,
+	type MiddlewareHookRegistration,
 	type MiddlewareRuleDefinition,
 	registrationFromRuleDefinition,
 	registrationMatchesTool,
@@ -39,21 +40,25 @@ export function createMiddlewareSnapshot(
 
 interface MiddlewareHostOptions {
 	definitions: ReadonlyArray<MiddlewareRuleDefinition>;
-	includeAsyncHook?: boolean;
 	onDiagnostic?: MiddlewareDiagnosticSink;
 	budgetTracker?: HookBudgetTracker;
 }
 
 /**
  * Construct a frozen query contract and its paired registrar over one
- * registration table. Shared by the orchestrator bundle (`extension.ts`) and
- * worker snapshot hosts (`createMiddlewareHostFromSnapshot`).
+ * registration table, plus read-only accessors for the live registration list
+ * and diagnostic sink so callers such as `createMiddlewareBundle` can extend
+ * the contract without a mode flag.
  */
-export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost {
+export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost & {
+	listRegistrations(): ReadonlyArray<MiddlewareHookRegistration>;
+	diagnosticSink(): MiddlewareDiagnosticSink;
+} {
 	let diagnosticSink = options.onDiagnostic;
+	const resolveDiagnosticSink = (): MiddlewareDiagnosticSink => diagnosticSink ?? writeMiddlewareDiagnosticToStderr;
 	const table = createMiddlewareRegistrationTable({
 		fixed: options.definitions.map(registrationFromRuleDefinition),
-		diagnosticSink: () => diagnosticSink ?? writeMiddlewareDiagnosticToStderr,
+		diagnosticSink: resolveDiagnosticSink,
 	});
 	const budgetTracker =
 		options.budgetTracker ??
@@ -69,23 +74,11 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return recordFiredRules(
 				runMiddlewareRegistrations(input, registrations, {
 					budgetTracker,
-					...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
+					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"sync",
 			);
 		},
-		...(options.includeAsyncHook
-			? {
-					async runAsyncHook(input, priorEffects = []) {
-						return recordFiredRules(
-							await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
-								...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
-							}),
-							"async",
-						);
-					},
-				}
-			: {}),
 		hasAwaitedHook(hook, toolName) {
 			return table
 				.list()
@@ -100,7 +93,7 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return recordFiredRules(
 				await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
 					include: (registration) => registration.awaited === true,
-					...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
+					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"awaited",
 			);
@@ -126,7 +119,12 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return table.ownedGeneration(owner);
 		},
 	};
-	return { contract: Object.freeze(contract), registrar };
+	return {
+		contract: Object.freeze(contract),
+		registrar,
+		listRegistrations: () => table.list(),
+		diagnosticSink: resolveDiagnosticSink,
+	};
 }
 
 /**
@@ -150,5 +148,6 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 	});
 	// Workers never receive owned registrations or runAsyncHook; their awaited
 	// registrations are proxies for the dispatching session's extension hooks.
-	return createMiddlewareHost({ definitions });
+	const { contract, registrar } = createMiddlewareHost({ definitions });
+	return { contract, registrar };
 }
