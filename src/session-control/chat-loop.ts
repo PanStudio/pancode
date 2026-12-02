@@ -692,8 +692,6 @@ export interface CreateChatLoopDeps {
 	headless?: boolean;
 	/** False when no operator message can arrive mid-run (a headless run without a steer channel). */
 	liveSteering?: boolean;
-	/** How long a queued steer lets an interruptible tool call run before it ends it (FX-32); contracts shorten it. */
-	steerInterruptGraceMs?: number;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
 	sandboxAvailability?: () => SandboxAvailability;
 	scheduling?: SchedulingContract;
@@ -1124,9 +1122,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		get turnRuntime() {
 			return turnRuntime;
 		},
-		get steerInterrupter() {
-			return steerInterrupter;
-		},
 		get prewarm() {
 			return prewarm;
 		},
@@ -1231,7 +1226,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
-		steerInterrupter,
 		turnRuntime,
 	} = createChatLoopComposition(loop, state);
 
@@ -1363,7 +1357,6 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 
 		dispose(): void {
 			loop.disposed = true;
-			steerInterrupter.dispose();
 			loop.submitOwner?.abort();
 			loop.pendingPreTurnRead?.abort();
 			loop.machineHostDisposed = true;
