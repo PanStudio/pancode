@@ -286,12 +286,9 @@ export function submissionCheckSummary(
 	hv: { status: string; checks: ReadonlyArray<{ check: string }> } | undefined,
 ): SubmissionFact["check"] {
 	if (hv === undefined || hv.checks.length === 0) return undefined;
-	const first = hv.checks[0];
-	const id = (
-		hv.checks.length === 1 && first !== undefined ? first.check : hv.checks.map((c) => c.check).join(",")
-	).slice(0, 128);
+	const ids = hv.checks.map((c) => c.check).join(",");
 	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
-	return { id, status };
+	return { id: ids.slice(0, 128), status };
 }
 
 /** Record a host-stamped worktree submission for one member on an open collective. */
@@ -303,11 +300,10 @@ export function recordSubmission(
 	if (ledger === undefined || ledger.state !== "open") return null;
 	const view = ledger.collective(seat.collective);
 	if (view === undefined || view.close !== undefined) return null;
-	const entry = ledger.record({
+	return ledger.record({
 		collective: seat.collective,
 		body: { kind: "submission", member: seat.member, ...fact },
-	});
-	return entry.id;
+	}).id;
 }
 
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
