@@ -235,7 +235,7 @@ describe("gateway surface placement", () => {
 		);
 		strictEqual(call.kind, "blocked", JSON.stringify(call));
 		if (call.kind === "blocked") {
-			ok(call.reason.startsWith(`${ToolNames.CredentialPresent} is outside the tool surface`), call.reason);
+			ok(call.reason.includes(`${ToolNames.CredentialPresent} is outside its allowed-tools`), call.reason);
 		}
 	});
 
