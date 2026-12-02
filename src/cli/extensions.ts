@@ -229,8 +229,13 @@ export function runExtensionsCommand(argv: ReadonlyArray<string>): number | Prom
 			return servicesCommand(parsed);
 		case "list": {
 			const items = listInstalledExtensions(readServedPlugins, process.cwd(), { ...scopeOptions, all: parsed.all });
-			if (parsed.json) process.stdout.write(`${JSON.stringify({ extensions: items }, null, 2)}\n`);
-			else {
+			if (parsed.json) {
+				const withTrust = items.map((item) => ({
+					...item,
+					trust: item.trustBlocked ? ("untrusted" as const) : ("trusted" as const),
+				}));
+				process.stdout.write(`${JSON.stringify({ extensions: withTrust }, null, 2)}\n`);
+			} else {
 				printList(items);
 				for (const item of items) printDiagnostics(item.diagnostics);
 			}

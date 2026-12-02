@@ -594,6 +594,9 @@ export function installPermissionBridge(input: {
 			exposure: call.tool === ToolNames.AskUser ? askUserExposure(call.args) : mainCallExposure(call, decision),
 			reach: mainCallReach(call, decision),
 			...(meta.dispatchPlan !== undefined ? { workers: meta.dispatchPlan.taskCount } : {}),
+			...(meta.egressOriginCount !== undefined && meta.egressOriginCount > 1
+				? { egressOriginCount: meta.egressOriginCount }
+				: {}),
 		});
 		// A dispatch plan is named by what one approval starts, as the terminal card names it.
 		const planTitle = meta.dispatchPlan !== undefined ? dispatchPlanTitle(meta.dispatchPlan) : undefined;

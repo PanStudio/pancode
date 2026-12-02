@@ -31,6 +31,12 @@ import { dispatchTaskArgs } from "./dispatch-arguments.js";
 import type { DispatchMode } from "./dispatch-types.js";
 
 const NOTICE_PREFIX = "[dispatch normalize]";
+const MCP_TOOL_MENTION = /\bmcp_[a-z0-9][a-z0-9_-]*__[a-zA-Z0-9_:-]+/gu;
+
+function mentionedMcpTools(text: string): string[] {
+	const matches = text.match(MCP_TOOL_MENTION);
+	return matches === null ? [] : [...new Set(matches)].sort();
+}
 
 /**
  * The member asked for checks itself, through a non-empty intent.verification or
@@ -183,12 +189,31 @@ export function normalizeDispatchAdmission(input: DispatchNormalizeInput): strin
 		}
 	}
 
+	for (const [index, request] of requests.entries()) {
+		const spec = specs.find((entry) => entry.id === request.agentId);
+		if (spec === undefined) continue;
+		const mentioned = mentionedMcpTools(`${request.task}\n${request.briefing ?? ""}`);
+		if (mentioned.length === 0) continue;
+		const denied = new Set(request.denyTools ?? []);
+		const admitted = new Set<string>(spec.tools);
+		const missing = mentioned.filter((tool) => !admitted.has(tool) || denied.has(tool));
+		if (missing.length === 0) continue;
+		notices.push(
+			`${NOTICE_PREFIX} ${label(index)}: worker '${request.agentId}' will not have ${missing.join(", ")} (workers only receive MCP tools declared in their recipe); run those MCP tools in the main session or declare them in a recipe.`,
+		);
+	}
+
 	if (args.detach === true) {
 		for (const [index, request] of requests.entries()) {
-			if (request.externalReadRoot === undefined) continue;
-			notices.push(
-				`${NOTICE_PREFIX} ${label(index)}: outside read root ${request.externalReadRoot} is approved before the batch detaches; the run starts detached once approved.`,
-			);
+			const outsideRoots = [
+				...(request.externalReadRoot !== undefined ? [request.externalReadRoot] : []),
+				...(request.extraReadRoots ?? []),
+			];
+			for (const root of outsideRoots) {
+				notices.push(
+					`${NOTICE_PREFIX} ${label(index)}: outside read root ${root} is approved before the batch detaches; the run starts detached once approved.`,
+				);
+			}
 		}
 	}
 	return notices;

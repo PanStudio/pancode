@@ -56,6 +56,8 @@ export interface TrustedDecisionFacts {
 	sandboxed?: true;
 	/** How many workers one approval starts, for a dispatch plan of more than one. */
 	workers?: number;
+	/** How many origins a shell-egress preset bundle ask grants together. */
+	egressOriginCount?: number;
 }
 
 interface DecisionPresentationAction {
@@ -124,6 +126,7 @@ export function decisionFactsForPermission(input: {
 	exposure?: AutonomyExposure;
 	sandboxed?: true;
 	workers?: number;
+	egressOriginCount?: number;
 	/** How far the call reaches (`mainCallReach`); absent, as for a worker ask that carries no path facts, is unknown. */
 	reach?: DecisionCallReach;
 }): TrustedDecisionFacts {
@@ -141,6 +144,9 @@ export function decisionFactsForPermission(input: {
 		actionClass: input.actionClass,
 		...(input.sandboxed === true ? { sandboxed: true as const } : {}),
 		...(input.workers !== undefined && input.workers > 1 ? { workers: input.workers } : {}),
+		...(input.egressOriginCount !== undefined && input.egressOriginCount > 1
+			? { egressOriginCount: input.egressOriginCount }
+			: {}),
 	};
 }
 
@@ -275,7 +281,8 @@ function authorizationCopy(facts: TrustedDecisionFacts): string {
 		return `Approval runs this call to ${tool}, which ${effect}, and lets test runners run without asking for the rest of this session. It does not change the autonomy level.`;
 	}
 	if (isShellEgress(facts)) {
-		return `Approval lets this session's sandboxed commands connect to this origin, through PanCode's egress proxy, until the session ends. It does not change the autonomy level.`;
+		const target = (facts.egressOriginCount ?? 1) > 1 ? "these origins" : "this origin";
+		return `Approval lets this session's sandboxed commands connect to ${target}, through PanCode's egress proxy, until the session ends or restarts. It does not change the autonomy level.`;
 	}
 	if (tool === "ask_user" && facts.exposure === "outward") {
 		return "Approval opens this one outward-decision interview. It does not publish or send anything by itself.";
@@ -345,10 +352,13 @@ function requiredActions(facts: TrustedDecisionFacts, tier: DecisionTier): Reado
 	}
 	const sessionConsent = isSessionCodeConsent(facts);
 	const shellEgress = isShellEgress(facts);
+	const egressPlural = (facts.egressOriginCount ?? 1) > 1;
 	const approveLabel = sessionConsent
 		? "Approve test runners for this session"
 		: shellEgress
-			? "Allow this origin for this session"
+			? egressPlural
+				? "Allow these origins for this session"
+				: "Allow this origin for this session"
 			: tier === "system"
 				? "Approve system change once"
 				: tier === "safety-net"
@@ -376,7 +386,7 @@ function requiredActions(facts: TrustedDecisionFacts, tier: DecisionTier): Reado
 					: sessionConsent
 						? "Runs the presented request and lets test runners run without asking until this session ends."
 						: shellEgress
-							? "Lets this session's sandboxed commands connect to this origin until the session ends."
+							? `Lets this session's sandboxed commands connect to ${egressPlural ? "these origins" : "this origin"} until the session ends.`
 							: "Runs only the presented request and does not change the autonomy level.",
 		},
 		{
@@ -388,7 +398,7 @@ function requiredActions(facts: TrustedDecisionFacts, tier: DecisionTier): Reado
 					: sessionConsent
 						? "Denies only the presented request; the next test runner asks again."
 						: shellEgress
-							? "Refuses this origin to this session's sandboxed commands without asking again."
+							? `Refuses ${egressPlural ? "these origins" : "this origin"} to this session's sandboxed commands without asking again.`
 							: "Denies only this call. PanCode continues the turn without it, and the next waiting request, if any, comes up.",
 		},
 		{ id: "stop", label: "Deny and stop", consequence: stopConsequence },

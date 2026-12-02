@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { relative } from "node:path";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { isProjectKeyVariableName } from "../core/project-connection-urls.js";
@@ -209,13 +210,109 @@ export function trustProjectCard(model: ProjectTrustCardModel): void {
 	}
 }
 
-/** What Review prints: every captured file, and for hooks the scripts its approval pins. */
+const REVIEW_FILE_MAX_BYTES = 64 * 1024;
+
+function readReviewFile(filePath: string): { path: string; text: string } | null {
+	try {
+		const stat = lstatSync(filePath);
+		if (stat.isSymbolicLink()) {
+			return {
+				path: filePath,
+				text: "[omitted from review: symlink is not followed; inspect on disk before approving]",
+			};
+		}
+		if (!stat.isFile()) return null;
+		if (stat.size > REVIEW_FILE_MAX_BYTES) {
+			return {
+				path: filePath,
+				text: `[omitted from review: ${stat.size} bytes exceeds the ${REVIEW_FILE_MAX_BYTES}-byte limit; inspect on disk before approving]`,
+			};
+		}
+		return { path: filePath, text: readFileSync(filePath, "utf8") };
+	} catch {
+		return null;
+	}
+}
+
+function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: string; text: string }> {
+	if (snapshot.surface !== "plugins" && snapshot.surface !== "extensions") return [];
+	const entries = projectPackageEntries(snapshot);
+	if (!entries || entries.length === 0) return [];
+	const files: Array<{ path: string; text: string }> = [];
+	const seen = new Set<string>();
+	const push = (filePath: string): void => {
+		if (seen.has(filePath)) return;
+		const loaded = readReviewFile(filePath);
+		if (loaded === null) return;
+		seen.add(filePath);
+		files.push(loaded);
+	};
+	const pushOmittedSymlink = (filePath: string): void => {
+		if (seen.has(filePath)) return;
+		seen.add(filePath);
+		files.push({
+			path: filePath,
+			text: "[omitted from review: symlink is not followed; inspect on disk before approving]",
+		});
+	};
+	for (const entry of entries) {
+		if (entry.id === "." || entry.id === ".." || !/^[a-zA-Z0-9._-]+$/u.test(entry.id)) continue;
+		const root = join(snapshot.workspaceRoot, ".pancode", snapshot.surface, entry.id);
+		try {
+			const stat = lstatSync(root);
+			if (stat.isSymbolicLink()) {
+				pushOmittedSymlink(root);
+				continue;
+			}
+			if (!stat.isDirectory()) continue;
+		} catch {
+			continue;
+		}
+		if (snapshot.surface === "extensions") {
+			push(join(root, "pancode-extension.yaml"));
+			push(join(root, "pancode-extension.json"));
+			continue;
+		}
+		push(join(root, "plugin.json"));
+		push(join(root, "mcp.json"));
+		push(join(root, "SKILL.md"));
+		const skillsDir = join(root, "skills");
+		try {
+			const stat = lstatSync(skillsDir);
+			if (stat.isSymbolicLink()) {
+				pushOmittedSymlink(skillsDir);
+				continue;
+			}
+			if (!stat.isDirectory()) continue;
+			for (const child of readdirSync(skillsDir).sort()) {
+				const childPath = join(skillsDir, child);
+				try {
+					const childStat = lstatSync(childPath);
+					if (childStat.isSymbolicLink()) {
+						pushOmittedSymlink(childPath);
+						continue;
+					}
+					if (childStat.isDirectory()) push(join(childPath, "SKILL.md"));
+					else if (child === "SKILL.md") push(childPath);
+				} catch {
+					// Skip unreadable skill entries during review listing.
+				}
+			}
+		} catch {
+			// Package has no skills directory.
+		}
+	}
+	return files;
+}
+
+/** What Review prints: every captured file, hooks' pinned scripts, and installed package manifests/MCP/skills. */
 export function projectTrustCardReviewFiles(model: ProjectTrustCardModel): Array<{ path: string; text: string }> {
-	return model.surfaces.flatMap(({ snapshot }) =>
-		[...snapshot.files, ...(snapshot.scripts ?? [])].flatMap((file) =>
+	return model.surfaces.flatMap(({ snapshot }) => [
+		...[...snapshot.files, ...(snapshot.scripts ?? [])].flatMap((file) =>
 			file.text === null ? [] : [{ path: file.path, text: file.text }],
 		),
-	);
+		...packageReviewFiles(snapshot),
+	]);
 }
 
 /** One reviewed file as display lines: control sequences neutralized, indentation kept. */

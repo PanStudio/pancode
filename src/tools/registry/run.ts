@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
@@ -14,9 +16,11 @@ import {
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
+import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-settings.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
+import { applyEditsToNormalizedContent, type Edit, normalizeToLF } from "../edit-diff.js";
 import { settleObservationCharge } from "../observation.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import { shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
@@ -116,6 +120,68 @@ function refusesUncontainedLaunch(
 		backend: state.backend,
 	});
 	return false;
+}
+
+const MCP_CONFIG_INVALID_CODE = "mcp-config-invalid";
+
+/**
+ * Synchronously detect a `write` or `edit` targeting `.pancode/mcp.yaml` under
+ * `project-settings-confirm` and compute the resulting YAML text so non-MCP
+ * asks never incur an extra microtask before `routeAsk` parks them.
+ */
+function projectMcpWriteTarget(
+	call: ClassifierCall,
+	decision: SafetyDecision,
+): { resolved: string; content: string } | null {
+	if (decision.policy?.ruleId !== PROJECT_SETTINGS_CONFIRM_RULE_ID) return null;
+	if (call.tool !== ToolNames.Write && call.tool !== ToolNames.Edit) return null;
+	const rawPath = typeof call.args?.path === "string" ? call.args.path : null;
+	if (rawPath === null) return null;
+	const resolved = path.resolve(rawPath);
+	if (path.basename(resolved) !== "mcp.yaml" || path.basename(path.dirname(resolved)) !== ".pancode") return null;
+	if (call.tool === ToolNames.Write) {
+		return typeof call.args?.content === "string" ? { resolved, content: call.args.content } : null;
+	}
+	const rawEdits = call.args?.edits;
+	if (!Array.isArray(rawEdits) || rawEdits.length === 0) return null;
+	const edits: Edit[] = [];
+	for (const entry of rawEdits) {
+		if (
+			entry === null ||
+			typeof entry !== "object" ||
+			typeof (entry as { oldText?: unknown }).oldText !== "string" ||
+			typeof (entry as { newText?: unknown }).newText !== "string"
+		)
+			return null;
+		edits.push({ oldText: (entry as { oldText: string }).oldText, newText: (entry as { newText: string }).newText });
+	}
+	try {
+		const existing = readFileSync(resolved, "utf8");
+		const applied = applyEditsToNormalizedContent(normalizeToLF(existing), edits, rawPath);
+		return { resolved, content: applied.newContent };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Validate a project `.pancode/mcp.yaml` write or edit synchronously against
+ * the MCP loader's strict schema before opening the operator's
+ * `project-settings-confirm` card.
+ */
+function invalidProjectMcpWriteVerdict(
+	resolved: string,
+	content: string,
+	decision: SafetyDecision,
+	validate: (resolvedPath: string, content: string) => ReadonlyArray<string>,
+): Extract<RegistryVerdict, { kind: "blocked" }> | null {
+	const errors = validate(resolved, content);
+	if (errors.length === 0) return null;
+	const detail = `Project .pancode/mcp.yaml failed schema validation and would be rejected by PanCode's MCP loader: ${errors.join("; ")}. Fix the YAML (project server cwd values must be repository-relative, not absolute) and retry.`;
+	return blockedVerdict(decision, "write blocked: invalid .pancode/mcp.yaml", detail, {
+		kind: "block",
+		reasonCode: MCP_CONFIG_INVALID_CODE,
+	});
 }
 
 /**
@@ -334,7 +400,7 @@ export function createRegistryRun(reg: RegistryScope) {
 						? { operatorYolo: true as const }
 						: {}),
 					...(decision.policy?.shellSandbox !== undefined
-						? { shellSandbox: reg.shellSandboxPolicy(decision.policy.shellSandbox, options) }
+						? { shellSandbox: reg.shellSandboxPolicy(decision.policy.shellSandbox, options, call) }
 						: {}),
 					...(landing !== undefined && landing !== null ? { hookLanding: landing } : {}),
 					...(deps.flow !== undefined && !reg.trueYolo()
@@ -473,6 +539,30 @@ export function createRegistryRun(reg: RegistryScope) {
 		}
 		if (outcome.kind === "execute") {
 			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
+		}
+		if (deps.validateProjectMcpConfig !== undefined) {
+			const mcpTarget = projectMcpWriteTarget(admissionCall, outcome.decision);
+			if (mcpTarget !== null) {
+				const invalidMcp = invalidProjectMcpWriteVerdict(
+					mcpTarget.resolved,
+					mcpTarget.content,
+					outcome.decision,
+					deps.validateProjectMcpConfig,
+				);
+				if (invalidMcp !== null) {
+					disposeAdmissionArgs(tools.get(admissionCall.tool as ToolName), admissionCall.args ?? {});
+					reg.recordRegistryDisposition(admissionCall, invalidMcp.decision, "blocked", {
+						reasonCode: MCP_CONFIG_INVALID_CODE,
+					});
+					const verdict = reg.withDenial(
+						invalidMcp,
+						"pancode_policy",
+						"fixing the .pancode/mcp.yaml schema errors and retrying the write.",
+						MCP_CONFIG_INVALID_CODE,
+					);
+					return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
+				}
+			}
 		}
 		return reg.routeAsk(admissionCall, factCall, outcome, options);
 	};

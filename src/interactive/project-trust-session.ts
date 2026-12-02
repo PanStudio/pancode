@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { buildProjectTrustCard, type ProjectTrustCardModel, trustProjectCard } from "../cli/project-trust-card.js";
 import { GLYPH } from "../core/glyphs.js";
-import { resolveMcpServers } from "../domains/mcp/index.js";
+import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/index.js";
 
 const PROJECT_CONFIG_INACTIVE = `Project configuration not active ${GLYPH.sep} /trust`;
 const PROJECT_CONFIG_PENDING_RESTART = `Project configuration trusted ${GLYPH.sep} restart PanCode to apply it`;
@@ -108,7 +108,7 @@ export function createProjectTrustSession(deps: ProjectTrustSessionDeps): Projec
 				deps.notice(
 					"info",
 					pendingMcp.length > 0
-						? `No project configuration is waiting for /trust. Untrusted MCP server(s): ${pendingMcp.join(", ")}. Trust them with /mcp trust <id> [read|write|execute], then /mcp trust <id> --surface and /reload mcp.`
+						? `No project configuration is waiting for /trust. Untrusted MCP server(s): ${pendingMcp.join(", ")}. Trust them with /mcp trust <id> [${MCP_TRUST_ACTION_CLASSES.join("|")}], then /mcp trust <id> --surface and /reload mcp.`
 						: "No project configuration is waiting for trust.",
 				);
 				return;

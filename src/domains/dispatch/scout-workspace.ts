@@ -169,7 +169,10 @@ export function scoutReadWorkspace(input: {
 		const firstAbsolute = absolute[0];
 		const root = realpathSync(input.cwd === undefined && firstAbsolute !== undefined ? firstAbsolute.trim() : requested);
 		if (!statSync(root).isDirectory())
-			return refuse("external_read_root_invalid", "The external read root must be an existing directory.");
+			return refuse(
+				"external_read_root_invalid",
+				"The external read root in intent.read_roots must be one existing directory (not a file path); name specific files under it in intent.relevant_paths or task text.",
+			);
 		const rebase = (value: unknown): unknown => {
 			if (!Array.isArray(value)) return value;
 			return value.map((entry: unknown) => {
@@ -177,7 +180,9 @@ export function scoutReadWorkspace(input: {
 				const physical = realpathSync(entry.trim());
 				const rel = path.relative(root, physical);
 				if (relativePathEscapes(rel))
-					throw new Error("Use one external checkout per Scout task; all declared paths must stay inside it.");
+					throw new Error(
+						"Use one external directory in intent.read_roots per Scout task; all declared paths must stay inside that directory.",
+					);
 				return rel === "" ? "." : `${rel.split(path.sep).join("/")}${statSync(physical).isDirectory() ? "/" : ""}`;
 			});
 		};

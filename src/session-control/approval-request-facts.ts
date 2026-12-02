@@ -320,6 +320,9 @@ export function mainApprovalRequestView(
 		reach: mainCallReach(call, decision),
 		...(target.length > 0 ? { target } : {}),
 		...(mutation !== null ? { mutation } : {}),
+		...(meta?.egressOriginCount !== undefined && meta.egressOriginCount > 1
+			? { egressOriginCount: meta.egressOriginCount }
+			: {}),
 		...(queueDepth !== undefined && queueDepth > 1 ? { queueDepth } : {}),
 		...(task !== undefined ? { task } : {}),
 		// A contained call stays contained once approved; only `unsandboxed: true` leaves, under its own ask.

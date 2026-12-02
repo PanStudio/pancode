@@ -153,11 +153,14 @@ function withReadRootTasks(deps: DispatchToolDeps, snapshot: DispatchExecutionSn
 	const approve = deps.approveExternalRead;
 	if (approve === undefined || snapshot?.kind !== "dispatch") return deps;
 	const count = snapshot.requests.length + (snapshot.rejectedTasks?.length ?? 0);
-	const pending = snapshot.requests.flatMap((request, index) =>
-		request.externalReadRoot === undefined
-			? []
-			: [{ root: request.externalReadRoot, text: request.task, position: snapshot.positions?.[index] ?? index + 1 }],
-	);
+	const pending = snapshot.requests.flatMap((request, index) => {
+		const position = snapshot.positions?.[index] ?? index + 1;
+		const roots = [
+			...(request.externalReadRoot !== undefined ? [request.externalReadRoot] : []),
+			...(request.extraReadRoots ?? []),
+		];
+		return roots.map((root) => ({ root, text: request.task, position }));
+	});
 	if (pending.length === 0) return deps;
 	return {
 		...deps,

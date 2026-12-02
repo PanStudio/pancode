@@ -118,6 +118,9 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 			...(view.exposure !== undefined ? { exposure: view.exposure } : {}),
 			...(view.sandboxed === true ? { sandboxed: true as const } : {}),
 			...(view.reach !== undefined ? { reach: view.reach } : {}),
+			...(view.egressOriginCount !== undefined && view.egressOriginCount > 1
+				? { egressOriginCount: view.egressOriginCount }
+				: {}),
 			workers: approvedWorkers(view),
 		}),
 	);
@@ -253,13 +256,14 @@ export function permissionChoices(
 		];
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
+		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
 		return [
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `sandboxed commands reach it until this session ends${draftNote}`,
+				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts${draftNote}`,
 			},
-			{ key: "Esc", verb: "deny", consequence: "refuses it; this session does not ask about it again" },
+			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
 		];
 	}

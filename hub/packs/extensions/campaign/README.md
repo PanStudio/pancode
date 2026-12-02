@@ -5,8 +5,8 @@ for each, and reports how each run went: how it ended, the extension gates it re
 blocks, tokens, wall time, and the run's own completion and verification. It is built for extension-driven pipelines
 that put gates to the author. It is unrelated to `pancode research` campaigns.
 
-Campaign is a first-party hub extension that ships with PanCode: the installer and `pancode upgrade` install it once,
-and it is updated and removed on its own like any other pack:
+Campaign is a first-party hub extension bundled with PanCode. Install it once with `pancode hub install
+extension:campaign`; after that it is updated and removed on its own like any other pack:
 
 ```sh
 pancode hub remove extension:campaign     # stays removed across upgrades

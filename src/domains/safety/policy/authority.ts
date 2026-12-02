@@ -78,7 +78,9 @@ export function createEngineAuthority(
 		if (command !== null && invokesTrustMutation(command)) {
 			return {
 				reasonCode: "trust-authority",
-				reasons: ["workspace trust grants require the operator CLI"],
+				reasons: [
+					"workspace trust grants are operator-only and cannot run through tools or approval cards; end your turn and tell the operator to run /trust (for project settings, safety, hooks, plugins or extensions) or /mcp trust <id> [class] (for MCP servers) in this session",
+				],
 				policySource: "builtin-classifier",
 			};
 		}

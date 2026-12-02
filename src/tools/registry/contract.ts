@@ -223,6 +223,12 @@ export interface RegistryDeps {
 	workspaceSnapshot?: (
 		request: WorkspaceSnapshotRequest & { sessionId?: string },
 	) => Promise<WorkspaceSnapshotOutcome | null>;
+	/**
+	 * Synchronously validates a proposed `.pancode/mcp.yaml` file before opening
+	 * `project-settings-confirm`, returning non-warning schema error messages.
+	 * Wired only by the orchestrator boot path so workers never load the MCP domain.
+	 */
+	validateProjectMcpConfig?: (resolvedPath: string, content: string) => ReadonlyArray<string>;
 }
 
 /** The main session's side of a steer interruption; see {@link ToolInvokeOptions.steerInterrupt}. */
@@ -670,6 +676,8 @@ export interface PermissionRequiredMeta {
 	escapeScope?: EscapeScope;
 	/** What the call does beyond its own arguments that the operator should see, such as the files it sends off the host. */
 	consequence?: string[];
+	/** Number of origins granted together when a shell-egress ask covers a preset bundle. */
+	egressOriginCount?: number;
 }
 
 /** The dispatched task an external read-root approval serves. */

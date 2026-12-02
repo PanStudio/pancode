@@ -229,6 +229,8 @@ export function createRouteSelection(rt: DispatchRuntime) {
 			throw new Error(EXTERNAL_READ_APPROVAL_REQUIRED);
 		if (routed.externalReadRoot !== undefined)
 			checkedAtRun.push(`outside read root ${routed.externalReadRoot}: approval is asked at run`);
+		for (const root of routed.extraReadRoots ?? [])
+			checkedAtRun.push(`outside read root ${root}: approval is asked at run`);
 		const tags = routed.storeTags ?? [];
 		if (tags.length > 0) {
 			const recipe = agents.get(routed.agentId);

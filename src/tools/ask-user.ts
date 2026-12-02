@@ -214,7 +214,7 @@ const askUserParameters: TSchema = Type.Object({
 			}),
 			{
 				description:
-					"For action=ask: an array of 1 to 4 question objects; exactly 1, still in the array, when mode=single_question.",
+					"For action=ask: an array of 1 to 4 objects, each requiring { question: string, header?: string, options?: [{ label, description? }] }; exactly 1, still in the array, when mode=single_question.",
 			},
 		),
 	),
@@ -1132,8 +1132,24 @@ async function defaultAskUserHandler(): Promise<AskUserResult> {
  */
 function prepareAskUserArguments(args: Record<string, unknown>): Record<string, unknown> {
 	const { questions } = args;
-	if (!Array.isArray(questions) || !questions.some((entry) => typeof entry === "string")) return args;
-	return { ...args, questions: questions.map((entry) => (typeof entry === "string" ? { question: entry } : entry)) };
+	if (!Array.isArray(questions)) return args;
+	let changed = false;
+	const next = questions.map((entry) => {
+		if (typeof entry === "string") {
+			changed = true;
+			return { question: entry };
+		}
+		if (isRecord(entry) && trimOptionalString(entry.question) === undefined) {
+			const label = trimOptionalString(entry.label);
+			if (label !== undefined) {
+				changed = true;
+				const { label: _dropped, ...rest } = entry;
+				return { ...rest, question: label };
+			}
+		}
+		return entry;
+	});
+	return changed ? { ...args, questions: next } : args;
 }
 
 /**
@@ -1170,7 +1186,7 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 	return {
 		name: ToolNames.AskUser,
 		description:
-			'Ask the operator what only they can answer: a decision the request leaves open, approval of a plan, a yes or no, or whether to go further. Facts a tool can check and answers already given are not questions; greetings, thanks, and questions you can answer get a plain reply. Give each question its context and 2-4 options, each described by what choosing it leads to, recommended first; offer only options this session can carry out, never one that needs the operator to type a command for you; a yes or no becomes options such as "Yes, proceed", "Yes, but change ..." and "No, instead ...", and multi_select suits choices that combine. action=ask presents questions; action=complete closes an interview that asked questions, recording the operator\'s decisions, before final prose. If the operator cancels, the turn ends: a dismissal is never approval to proceed on a guess.',
+			'Ask the operator what only they can answer: a decision the request leaves open, approval of a plan, a yes or no, or whether to go further. Facts a tool can check and answers already given are not questions; greetings, thanks, and questions you can answer get a plain reply. Give each question its context and 2-4 options, each described by what choosing it leads to, recommended first; offer only options this session can carry out, never one that grants project or MCP trust or needs the operator to run a slash command (an open ask_user card holds the prompt, so the operator cannot type /trust, /mcp trust, /reload or /settings until you end the turn; when the next step is an operator slash command, end your turn naming it instead); a yes or no becomes options such as "Yes, proceed", "Yes, but change ..." and "No, instead ...", and multi_select suits choices that combine. action=ask presents questions; action=complete closes an interview that asked questions, recording the operator\'s decisions, before final prose. If the operator cancels, the turn ends: a dismissal is never approval to proceed on a guess.',
 		parameters: askUserParameters,
 		baseActionClass: "read",
 		executionMode: "sequential",

@@ -1601,6 +1601,7 @@ export function loadMcpServerConfig(options: McpConfigLoadOptions): McpConfigLoa
 				scope: "plugin",
 				path: server.path,
 				message: `server '${server.id}' from plugin ${server.plugin?.id ?? "?"} is shadowed by the declaration in ${winner}`,
+				severity: "warning",
 			});
 			continue;
 		}

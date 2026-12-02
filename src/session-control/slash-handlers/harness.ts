@@ -365,6 +365,9 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			let hash = typeof hashFlag === "string" ? hashFlag : undefined;
 			const network = parsed.flags.has("--network");
 			const allows = parsed.flagValues.get("--allow") ?? [];
+			if (allows.some((host) => host.startsWith("-")))
+				return usageError("mcp", "--allow requires a host:port value", action);
+			if (skill?.startsWith("-")) return usageError("mcp", "--skill requires a skill name", action);
 			if (skill !== undefined && (actionClass !== undefined || surface || network || allows.length > 0))
 				return usageError("mcp", "--skill approves a skill; it takes no launch or surface flags", action);
 			if (surface && (actionClass !== undefined || network || allows.length > 0))
@@ -397,18 +400,22 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		handle(command, ctx) {
 			if (command.kind !== "mcp") return;
-			const [action, id] = command.argv;
+			const [action, id, ...rest] = command.argv;
 			if (action === "login" && id !== undefined) {
 				mcpSlashLogin(id, ctx);
 				return;
 			}
-			const flagValue = (name: string): string | undefined => {
-				const index = command.argv.indexOf(name);
-				return index !== -1 ? command.argv[index + 1] : undefined;
-			};
-			const skill = flagValue("--skill");
-			const hash = flagValue("--hash");
-			if (action === "trust" && id !== undefined && command.argv.includes("--surface")) {
+			let surface = false;
+			let skill: string | undefined;
+			let hash: string | undefined;
+			for (let index = 0; index < rest.length; index += 1) {
+				const token = rest[index];
+				if (token === "--surface") surface = true;
+				else if (token === "--skill") skill = rest[++index];
+				else if (token === "--hash") hash = rest[++index];
+				else if (token === "--action-class" || token === "--allow") index += 1;
+			}
+			if (action === "trust" && id !== undefined && surface) {
 				// The operator typed it, so the served surface is recorded, as at a terminal.
 				ctx.notice("info", `mcp: inspecting the tool surface of ${id}`);
 				void (async () => {

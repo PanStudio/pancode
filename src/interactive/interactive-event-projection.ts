@@ -195,9 +195,13 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 				deps.resetAskUserCancellation();
 			}
 			if (event.type === "tool_execution_start") {
+				const displayedTool = displayToolCall(event.toolName, event.args).toolName;
+				if (deps.isAskUserWaiting() && displayedTool !== "ask_user") {
+					deps.closeAskUserSession();
+				}
 				// Footer tallies count the capability that ran, as a direct call of
 				// it counted in v056, not the gateway wrapper the coordinator used.
-				deps.recordToolStart(displayToolCall(event.toolName, event.args).toolName, event.toolCallId);
+				deps.recordToolStart(displayedTool, event.toolCallId);
 				deps.refreshFooter();
 			} else if (event.type === "tool_execution_end") {
 				if (askUserInterviewClosedByToolResult(event)) {

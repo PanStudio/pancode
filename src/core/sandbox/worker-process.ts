@@ -450,6 +450,7 @@ export function composeWorkerSandboxInvocation(
 						UV_CACHE_DIR: "/tmp/uv-cache",
 						PIP_CACHE_DIR: "/tmp/pip-cache",
 						npm_config_cache: "/tmp/npm-cache",
+						BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache",
 						MPLCONFIGDIR: "/tmp/matplotlib",
 						JUPYTER_CONFIG_DIR: "/tmp/jupyter",
 						IPYTHONDIR: "/tmp/ipython",
