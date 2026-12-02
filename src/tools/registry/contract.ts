@@ -236,12 +236,6 @@ export interface RegistryDeps {
 	validateProjectMcpConfig?: (resolvedPath: string, content: string) => ReadonlyArray<string>;
 }
 
-/** The main session's side of a steer interruption; see {@link ToolInvokeOptions.steerInterrupt}. */
-export interface SteerInterruptHost {
-	/** One running interruptible call; `end` when it settles. */
-	begin(toolName: string): { signal: AbortSignal; fired(): boolean; end(): void };
-}
-
 /**
  * Keeps the operator's screen reserved across the rounds of one harness card, so
  * a model question cannot take it between two of them. Created and released by
@@ -317,16 +311,6 @@ export interface ToolInvokeOptions {
 	finishReplied?: boolean;
 	/** Why the host ended this run, read once `signal` has fired; the engine's abort carries no reason (#445). */
 	abortCause?: () => string | null;
-	/**
-	 * Host-owned, main session only: lets a queued operator steer end a `steerInterruptible` call (FX-32). The
-	 * agent-tool seam begins one interruption per call and never hands this to the tool.
-	 */
-	steerInterrupt?: SteerInterruptHost;
-	/**
-	 * Set by the agent-tool seam: true when a queued steer alone ended this call, false when the run was cancelled too.
-	 * Read once, when the call settles; the first read decides the stop cause for the tool and the seam alike.
-	 */
-	steerInterrupted?: () => boolean;
 	/** Main session: `safety.limits.bashIdleSeconds` in ms. A foreground bash call idle this long ends as timed out. */
 	bashIdleMs?: number;
 	/** Main session: `safety.resources.main` ceilings for each command bash, run_script and verify start. */

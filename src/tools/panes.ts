@@ -64,18 +64,19 @@ function handoffMiss(
 }
 
 function shareCapNote(
-	capped: boolean | undefined,
-	reason: PanesShareCapReason | undefined,
-	stacked?: boolean,
-	share?: number,
+	placement: { share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason; stacked?: boolean },
+	showShare: "always" | "when-capped" | "never" = "always",
 ): string {
-	const prefix = share !== undefined ? ` at share ${share}` : "";
-	if (capped) {
-		if (reason === "dock-column") return `${prefix} (stacked under the dock, capped to half the dock column)`;
-		if (reason === "dock-max") return `${prefix} (capped to the 0.5 dock maximum)`;
+	const show = showShare === "always" || (showShare === "when-capped" && placement.shareCapped);
+	const prefix = show && placement.share !== undefined ? ` at share ${placement.share}` : "";
+	if (placement.shareCapped) {
+		if (placement.shareCapReason === "dock-column") {
+			return `${prefix} (stacked under the dock, capped to half the dock column)`;
+		}
+		if (placement.shareCapReason === "dock-max") return `${prefix} (capped to the 0.5 dock maximum)`;
 		return `${prefix} (capped to keep PanCode at least 60 columns)`;
 	}
-	return stacked ? `${prefix} (stacked under the dock)` : prefix;
+	return placement.stacked ? `${prefix} (stacked under the dock)` : prefix;
 }
 
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
@@ -150,7 +151,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					const name = result.name ?? result.label;
 					const location =
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
-					const shareNote = shareCapNote(result.shareCapped, result.shareCapReason, result.stacked, result.share);
+					const shareNote = shareCapNote(result);
 					return {
 						kind: "ok",
 						output:
@@ -237,7 +238,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=resize requires numeric share" };
 				const result = await deps.panes.resize(target, args.share);
 				if (result.status === "resized") {
-					const capNote = shareCapNote(result.shareCapped, result.shareCapReason);
+					const capNote = shareCapNote(result, "never");
 					return {
 						kind: "ok",
 						output: `resized pane '${result.name}' to share ${result.share}${capNote}.`,
@@ -273,12 +274,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (target.length === 0) return { kind: "error", message: "panes: action=wake requires target" };
 				const result = await deps.panes.wake(target);
 				if (result.status === "woken") {
-					const shareNote = shareCapNote(
-						result.shareCapped,
-						result.shareCapReason,
-						result.stacked,
-						result.shareCapped ? result.share : undefined,
-					);
+					const shareNote = shareCapNote(result, "when-capped");
 					return {
 						kind: "ok",
 						output: `woke pane '${result.name}'${shareNote}.`,

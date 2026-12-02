@@ -57,7 +57,14 @@ async function runPackageTests(path: string, files: ReadonlyArray<string>, scrat
 				PANCODE_CACHE_DIR: pancodeCacheDir(),
 				...(process.env.PANCODE_HOME === undefined ? {} : { PANCODE_HOME: process.env.PANCODE_HOME }),
 			},
-			output: { onStdout: (chunk) => process.stdout.write(chunk), onStderr: (chunk) => process.stderr.write(chunk) },
+			output: {
+				onStdout: (chunk) => {
+					process.stdout.write(chunk);
+				},
+				onStderr: (chunk) => {
+					process.stderr.write(chunk);
+				},
+			},
 		},
 	);
 	if (result.failure || result.timedOut || result.aborted || result.sinkError) {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { closeSync, constants, openSync, writeSync } from "node:fs";
-import { access, lstat, realpath, stat } from "node:fs/promises";
+import { access, constants, lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
 import { formatElapsed } from "../core/format-time.js";
@@ -699,28 +698,69 @@ export interface RunScriptToolDeps {
 	openStoreBackend?: (cwd: string) => Promise<StoreBackend>;
 }
 
-interface OpenLog {
-	fd: number;
-	path: string;
+/** Backpressure ceiling per run_script log stream: pauses the child pipe once this many bytes await disk. */
+const LOG_STREAM_HIGH_WATER_MARK = 4 * 1024 * 1024;
+
+/**
+ * Buffered async writer for one run log backed by a WriteStream. Returns a
+ * drain Promise once buffered bytes cross `LOG_STREAM_HIGH_WATER_MARK` so the
+ * runner pauses the child pipe for backpressure, notifies the run on write
+ * errors so the child stops, and flushes all buffered bytes plus the final
+ * masked tail before closing the descriptor.
+ */
+interface AsyncLog {
+	write(chunk: Buffer): void | Promise<void>;
+	finish(tail: Buffer): Promise<void>;
 }
 
-function openLogs(paths: RunRecordPaths): { stdout: OpenLog; stderr: OpenLog } {
+async function openLog(filePath: string, onWriteError: (message: string) => void): Promise<AsyncLog> {
+	const handle = await open(filePath, "w");
+	const stream = handle.createWriteStream({ highWaterMark: LOG_STREAM_HIGH_WATER_MARK });
+	let writeError: string | null = null;
+	stream.on("error", (error) => {
+		if (writeError === null) writeError = error instanceof Error ? error.message : String(error);
+		onWriteError(writeError);
+	});
+	return {
+		write(chunk: Buffer): void | Promise<void> {
+			if (writeError !== null) throw new Error(writeError);
+			if (chunk.byteLength === 0 || stream.destroyed) return;
+			if (stream.write(chunk) || stream.destroyed || stream.closed) return;
+			return new Promise<void>((resolve) => {
+				const done = (): void => {
+					stream.off("drain", done);
+					stream.off("error", done);
+					stream.off("close", done);
+					resolve();
+				};
+				stream.once("drain", done);
+				stream.once("error", done);
+				stream.once("close", done);
+			});
+		},
+		finish(tail: Buffer): Promise<void> {
+			if (stream.closed) return Promise.resolve();
+			return new Promise<void>((resolve) => {
+				stream.once("close", () => resolve());
+				if (stream.destroyed) return;
+				if (writeError === null && tail.byteLength > 0) stream.end(tail);
+				else stream.end();
+			});
+		},
+	};
+}
+
+async function openLogs(
+	paths: RunRecordPaths,
+	onWriteError: (message: string) => void,
+): Promise<{ stdout: AsyncLog; stderr: AsyncLog }> {
 	assertRunRecordIntact(paths);
-	const stdout: OpenLog = { fd: openSync(paths.stdoutPath, "w"), path: paths.stdoutPath };
-	let stderr: OpenLog;
+	const stdout = await openLog(paths.stdoutPath, onWriteError);
 	try {
-		stderr = { fd: openSync(paths.stderrPath, "w"), path: paths.stderrPath };
+		return { stdout, stderr: await openLog(paths.stderrPath, onWriteError) };
 	} catch (error) {
-		closeSync(stdout.fd);
+		await stdout.finish(Buffer.alloc(0));
 		throw error;
-	}
-	return { stdout, stderr };
-}
-
-function writeAll(fd: number, chunk: Buffer): void {
-	let offset = 0;
-	while (offset < chunk.byteLength) {
-		offset += writeSync(fd, chunk, offset, chunk.byteLength - offset, null);
 	}
 }
 
@@ -741,14 +781,6 @@ class ByteLogMask {
 
 	end(ending: "complete" | "cut-off"): Buffer {
 		return Buffer.from(this.mask.end(ending), "latin1");
-	}
-}
-
-function closeQuietly(fd: number): void {
-	try {
-		closeSync(fd);
-	} catch {
-		// The descriptor is already gone; the log holds whatever reached it.
 	}
 }
 
@@ -811,10 +843,16 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			if (signal?.aborted) return abortedBeforeExecution();
 
 			let paths: RunRecordPaths;
-			let logs: { stdout: OpenLog; stderr: OpenLog };
+			let logs: { stdout: AsyncLog; stderr: AsyncLog };
+			const logAbort = new AbortController();
+			let logWriteError: string | null = null;
+			const onLogWriteError = (message: string): void => {
+				if (logWriteError === null) logWriteError = message;
+				if (!logAbort.signal.aborted) logAbort.abort();
+			};
 			try {
 				paths = createRunRecord(workspaceRoot);
-				logs = openLogs(paths);
+				logs = await openLogs(paths, onLogWriteError);
 			} catch (error) {
 				return {
 					kind: "error",
@@ -848,6 +886,7 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 			let failure: string | null = null;
 			// A run the runner stopped, or one that never resolved, may end inside a credential.
 			let outputEnding: "complete" | "cut-off" = "cut-off";
+			const runSignal = signal ? AbortSignal.any([signal, logAbort.signal]) : logAbort.signal;
 			progress?.start();
 			try {
 				result = await runCommand(request.interpreterPath, vector, {
@@ -856,21 +895,23 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
 					timeoutMs: request.timeoutMs,
 					env: request.env,
-					...(signal ? { signal } : {}),
+					signal: runSignal,
 					...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
 					...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
 					output: {
 						retainHeadBytes: 0,
 						retainTailBytes: RUN_SCRIPT_CAPS.resultTailBytes,
 						onStdout(chunk) {
-							writeAll(logs.stdout.fd, logMasks.stdout.push(chunk));
+							const pending = logs.stdout.write(logMasks.stdout.push(chunk));
 							written.stdout += chunk.byteLength;
 							progress?.append("stdout", chunk);
+							return pending;
 						},
 						onStderr(chunk) {
-							writeAll(logs.stderr.fd, logMasks.stderr.push(chunk));
+							const pending = logs.stderr.write(logMasks.stderr.push(chunk));
 							written.stderr += chunk.byteLength;
 							progress?.append("stderr", chunk);
+							return pending;
 						},
 					},
 				});
@@ -889,17 +930,15 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 					signal?.aborted === true,
 				);
 			} finally {
-				// Whatever happened above, the descriptors close exactly once here.
+				// Whatever happened above, queued writes flush and both descriptors close once here.
 				progress?.settle();
-				for (const name of ["stdout", "stderr"] as const) {
-					try {
-						writeAll(logs[name].fd, logMasks[name].end(outputEnding));
-					} catch {
-						// The log already holds every committed byte; a failed final write only loses the held tail.
-					}
-				}
-				closeQuietly(logs.stdout.fd);
-				closeQuietly(logs.stderr.fd);
+				await Promise.all([
+					logs.stdout.finish(logMasks.stdout.end(outputEnding)),
+					logs.stderr.finish(logMasks.stderr.end(outputEnding)),
+				]);
+			}
+			if (logWriteError !== null) {
+				result = { ...result, aborted: signal?.aborted === true, sinkError: result.sinkError ?? logWriteError };
 			}
 
 			// The tails and the logs are masked alike, so no copy of a credential the script printed stays readable.

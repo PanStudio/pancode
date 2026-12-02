@@ -41,7 +41,7 @@ interface RunPhase {
 	sealOver(reason: string): void;
 }
 
-export function createRunPhase(): RunPhase {
+export function createRunPhase(onSeal?: () => void): RunPhase {
 	let trigger: HandbackTrigger | null = null;
 	let toolsLocked = false;
 	let resultForced = false;
@@ -95,9 +95,11 @@ export function createRunPhase(): RunPhase {
 		},
 		seal(reason) {
 			sealedBy ??= reason;
+			onSeal?.();
 		},
 		sealOver(reason) {
 			sealedBy = reason;
+			onSeal?.();
 		},
 	};
 }

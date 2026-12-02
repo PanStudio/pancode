@@ -15,7 +15,6 @@ import { createMessagePath } from "../message-path.js";
 import { createOperatorMemory } from "../operator-memory.js";
 import { resolveFitOutputReserve } from "../output-reserve.js";
 import { repetitionRecoveryForecast, repetitionRecoveryStage } from "../repetition-detector.js";
-import { createSteerInterrupter } from "../steer-interrupt.js";
 import { compactCommandHint } from "../surface-hints.js";
 import { createTurnMiddleware } from "../turn-middleware.js";
 import { createTurnOutcomeCollector } from "../turn-outcome-collector.js";
@@ -55,20 +54,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		sessionId: () => deps.session?.current()?.id ?? null,
 		turnId: () => state.activeUserTurnId ?? state.lastTurnId ?? null,
 	});
-	const steerInterrupter = createSteerInterrupter({
-		pendingSteerSince: () => {
-			const waiting = queues
-				.entries()
-				.filter((entry) => entry.kind === "steer" && entry.constraints === undefined)
-				.map((entry) => entry.enqueuedAt);
-			return waiting.length === 0 ? null : Math.min(...waiting);
-		},
-		onInterrupt: (toolName, graceMs) =>
-			emitNotice(
-				`[PanCode] a queued steer ended the running ${toolName} call after ${Math.round(graceMs / 1000)}s; the model gets its partial output, then the steer.`,
-			),
-		...(deps.steerInterruptGraceMs !== undefined ? { graceMs: deps.steerInterruptGraceMs } : {}),
-	});
 	const queues = createTurnQueues({
 		state,
 		emitQueueUpdateEvent: (messages) => emit({ type: "queue_update", messages }),
@@ -98,7 +83,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		onEvent: (event) => {
 			if (event.type === "delivered") loop.operatorSpokeAt = Date.now();
 			messagePath.queueEvent(event);
-			steerInterrupter.poke();
 		},
 	});
 
@@ -422,7 +406,6 @@ export function createChatLoopComposition(loop: ChatLoopScope, state: ChatLoopCo
 		requestBudgetRoll,
 		routeFit,
 		routeMoveWait,
-		steerInterrupter,
 		turnRuntime,
 	};
 }
