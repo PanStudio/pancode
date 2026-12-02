@@ -7,7 +7,7 @@
  * point of the activation model is that a plain boot never pays for the
  * extension: no socket probe, no detection, and none of the mux domain's code
  * in the import closure. The orchestrator dynamically imports
- * `src/entry/with-panes.ts` only when this resolves to `auto`, and a
+ * `src/entry/with-panes.ts` only when this returns true, and a
  * built-graph contract test (tests/extended/instant-shell-import-graph.test.ts)
  * pins that the default boot chunk carries no mux domain code.
  *
