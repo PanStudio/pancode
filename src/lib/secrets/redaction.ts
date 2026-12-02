@@ -130,24 +130,37 @@ function commandSubstitutionEnd(t: string, s: number): number {
 	return -1;
 }
 
-/** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
-export function redactSubshellAssignments(text: string, marker: string, onHit?: () => void): string {
-	if (!text.includes("$(") || !text.includes("=")) return text;
+/** Ranges of `SECRET=$(...)` and `SECRET="$(...)"` assignment values through their quote- and depth-matched closing `)`. */
+export function subshellAssignmentRanges(text: string): Array<{ start: number; end: number }> {
+	if (!text.includes("$(") || !text.includes("=")) return [];
 	const scan = new RegExp(SECRET_ASSIGNMENT_RE);
-	const out: string[] = [];
-	let copied = 0;
+	const ranges: Array<{ start: number; end: number }> = [];
 	for (let m = scan.exec(text); m !== null; m = scan.exec(text)) {
 		const prefix = m[1] ?? "";
-		if (!(m[2] ?? "").startsWith("$(")) continue;
-		const valStart = m.index + prefix.length;
+		const val = m[2] ?? "";
+		const leadQuote = val.startsWith('"$(') ? 1 : 0;
+		if (!val.startsWith("$(") && leadQuote === 0) continue;
+		const valStart = m.index + prefix.length + leadQuote;
 		const end = commandSubstitutionEnd(text, valStart);
 		if (end < 0) continue;
-		out.push(text.slice(copied, valStart), marker);
-		copied = end;
+		ranges.push({ start: valStart, end });
 		scan.lastIndex = end;
+	}
+	return ranges;
+}
+
+/** Mask `SECRET=$(...)` assignment values through their quote- and depth-matched closing `)`. */
+export function redactSubshellAssignments(text: string, marker: string, onHit?: () => void): string {
+	const ranges = subshellAssignmentRanges(text);
+	if (ranges.length === 0) return text;
+	const out: string[] = [];
+	let copied = 0;
+	for (const { start, end } of ranges) {
+		out.push(text.slice(copied, start), marker);
+		copied = end;
 		onHit?.();
 	}
-	return copied === 0 ? text : `${out.join("")}${text.slice(copied)}`;
+	return `${out.join("")}${text.slice(copied)}`;
 }
 // `:_authToken=${NPM_TOKEN}` or `--token "$TOKEN"` names a variable instead of
 // holding a credential. Hiding it leaves the operator unable to see what was

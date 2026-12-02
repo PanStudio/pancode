@@ -21,6 +21,7 @@ import {
 	redactSubshellAssignments,
 	replaceSecretUrlParams,
 	secretUrlParamValues,
+	subshellAssignmentRanges,
 	URL_USERINFO_PATTERNS,
 	URL_USERNAME_TOKEN_RE,
 	urlUserinfoHoldsSecret,
@@ -371,6 +372,10 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 			ranges.push({ start, end: m.index + m[0].length, kind });
 			tally.count += 1;
 		}
+	}
+	for (const { start, end } of subshellAssignmentRanges(joined)) {
+		ranges.push({ start, end, kind: "assignment" });
+		tally.count += 1;
 	}
 	for (const { start, end } of secretUrlParamValues(joined)) {
 		if (!urlUserinfoHoldsSecret(joined.slice(start, end))) continue;
