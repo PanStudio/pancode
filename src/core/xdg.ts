@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import {
+	accessSync,
+	existsSync,
+	constants as fsConstants,
+	readdirSync,
+	realpathSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, platform, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { startedUnderPancodeAgent } from "./agent-environment.js";
 import { makeDirectorySync } from "./make-directory.js";
 import { isStrictDescendant } from "./path-containment.js";
 
@@ -398,13 +407,33 @@ function platformDefaults(): PancodeDirs {
 	};
 }
 
-function ensureDir(dir: string, marker?: PancodeDirRole): string {
-	const created = marker !== undefined && !existsSync(dir);
+/** True when `dir` (or its nearest existing ancestor) is mounted read-only or not writable by this process. */
+export function isDirectoryReadOnly(dir: string): boolean {
+	let cursor = resolve(dir);
+	while (!existsSync(cursor)) {
+		const parent = dirname(cursor);
+		if (parent === cursor) return false;
+		cursor = parent;
+	}
 	try {
-		makeDirectorySync(dir, 0o700);
+		accessSync(cursor, fsConstants.W_OK);
+		return false;
 	} catch (err) {
-		const e = err as NodeJS.ErrnoException;
-		if (e.code !== "EEXIST") throw err;
+		const code = (err as NodeJS.ErrnoException).code;
+		return code === "EROFS" || code === "EACCES" || code === "EPERM";
+	}
+}
+
+function ensureDir(dir: string, marker?: PancodeDirRole): string {
+	const existed = existsSync(dir);
+	const created = marker !== undefined && !existed;
+	if (!existed) {
+		try {
+			makeDirectorySync(dir, 0o700);
+		} catch (err) {
+			const e = err as NodeJS.ErrnoException;
+			if (e.code !== "EEXIST") throw err;
+		}
 	}
 	const s = statSync(dir);
 	if (!s.isDirectory()) throw new Error(`Expected directory at ${dir}`);
@@ -433,12 +462,27 @@ function resolveRole(specificVar: string, role: keyof PancodeDirs, defaults: Pan
 
 export function resolvePancodeDirs(): PancodeDirs {
 	const defaults = platformDefaults();
-	return {
+	const dirs: PancodeDirs = {
 		config: resolveRole("PANCODE_CONFIG_DIR", "config", defaults),
 		data: resolveRole("PANCODE_DATA_DIR", "data", defaults),
 		state: resolveRole("PANCODE_STATE_DIR", "state", defaults),
 		cache: resolveRole("PANCODE_CACHE_DIR", "cache", defaults),
 	};
+	// A nested PanCode run started under an agent inside the sandbox sees the shared
+	// state root mounted read-only. Redirect only state and cache to per-run scratch
+	// under TMPDIR while keeping config and data at their original read-only paths so
+	// settings and installed components (e.g. copilot-sdk) stay readable.
+	if (startedUnderPancodeAgent() && isDirectoryReadOnly(dirs.state)) {
+		const scratchBase = envOrNull("TMPDIR") ?? tmpdir();
+		const runRoot = join(resolve(scratchBase), `pancode-agent-${process.pid}`);
+		return {
+			config: dirs.config,
+			data: dirs.data,
+			state: join(runRoot, "state"),
+			cache: join(runRoot, "cache"),
+		};
+	}
+	return dirs;
 }
 
 /** Credential isolation must compare resolved roots without creating directories or reading credentials. */
