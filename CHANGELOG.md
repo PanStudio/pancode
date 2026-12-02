@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.6 - 2026-12-01
+## 0.9.6 - 2026-12-02
 
 ### Antigravity in the fleet
 
