@@ -141,8 +141,11 @@ export function subshellAssignmentRanges(text: string): Array<{ start: number; e
 		const leadQuote = val.startsWith('"$(') ? 1 : 0;
 		if (!val.startsWith("$(") && leadQuote === 0) continue;
 		const valStart = m.index + prefix.length + leadQuote;
-		const end = commandSubstitutionEnd(text, valStart);
-		if (end < 0) continue;
+		let end = commandSubstitutionEnd(text, valStart);
+		if (end < 0) {
+			const nl = text.indexOf("\n", valStart);
+			end = nl === -1 ? text.length : nl > valStart && text[nl - 1] === "\r" ? nl - 1 : nl;
+		}
 		ranges.push({ start: valStart, end });
 		scan.lastIndex = end;
 	}
