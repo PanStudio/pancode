@@ -753,6 +753,16 @@ function renderStatusBar(
 	return paintRaisedRow(baseTheme, inner, width);
 }
 
+/** The operator has pressed `?` and run a slash command, so the bars stop teaching those keys. */
+function knowsBasicKeys(learned: HarnessLearnedFacts | undefined): boolean {
+	return (
+		learned?.hydrated === true &&
+		(learned.features["?"]?.count ?? 0) > 0 &&
+		((learned.features["/"]?.count ?? 0) > 0 ||
+			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0))
+	);
+}
+
 /** Slimmed 1-row `raisedSurface` anchor bar when the Alt+U deck drawer is open (no repeated facts). */
 function renderSlimAnchorBar(
 	baseTheme: PancodeTheme,
@@ -773,12 +783,6 @@ function renderSlimAnchorBar(
 
 	const busy = isMainBusy(state.status);
 	const leaderKey = actionKeyLabel("pancode.leader") ?? "Ctrl+G";
-	const learned = state.learned;
-	const seasoned =
-		learned?.hydrated === true &&
-		(learned.features["?"]?.count ?? 0) > 0 &&
-		((learned.features["/"]?.count ?? 0) > 0 ||
-			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0));
 
 	const workspaceSlot = state.workspaceLine?.trim() ? state.workspaceLine : null;
 	const controlParts: string[] = inlineFeedback
@@ -790,7 +794,7 @@ function renderSlimAnchorBar(
 						theme.fg("keyboardHint", "Enter steers"),
 						...(width >= 96 ? [theme.fg("keyboardHint", "/usage"), theme.fg("keyboardHint", "/context")] : []),
 					]
-				: seasoned || policy.provenance
+				: knowsBasicKeys(state.learned) || policy.provenance
 					? width >= 96
 						? ["/usage", "/context", "/fleet"].map((cmd) => theme.fg("keyboardHint", cmd))
 						: width >= 80
@@ -1017,14 +1021,6 @@ function renderKeyWhisperRow(
 	}
 
 	// Idle Row 2
-	const learned: HarnessLearnedFacts | undefined = state.learned;
-	const learnedReady = learned?.hydrated === true;
-	const basicLearned =
-		learnedReady &&
-		(learned.features["?"]?.count ?? 0) > 0 &&
-		((learned.features["/"]?.count ?? 0) > 0 ||
-			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0));
-
 	const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
 	let left = "";
 	if (draftContext) {
@@ -1033,7 +1029,7 @@ function renderKeyWhisperRow(
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
-	} else if (basicLearned || state.demo === false) {
+	} else if (knowsBasicKeys(state.learned) || state.demo === false) {
 		const parts: string[] = [];
 		const last = state.agent.lastTurn;
 		if (last !== null) {
