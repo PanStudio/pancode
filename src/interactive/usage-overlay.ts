@@ -312,6 +312,61 @@ function callRow(
 	return row(count(total), [...roles, ...(left > 0 ? [`${count(left)} more never sent`] : [])]);
 }
 
+interface PremiumBucket {
+	billed: number;
+	measured: number;
+	sum: number;
+	unknown: number;
+}
+
+function formatPremiumBucket(bucket: PremiumBucket): string | null {
+	if (bucket.billed === 0) return null;
+	if (bucket.measured === 0) return "unknown";
+	const shown = Number(bucket.sum.toFixed(2)).toLocaleString("en-US");
+	return bucket.unknown > 0 ? `≥${shown} (${bucket.unknown} unknown)` : shown;
+}
+
+/**
+ * Sum recorded Copilot / seat-billed premium requests for the whole session and per `connection/model` key
+ * from the telemetry read model's settled calls. Null when no call journaled seat billing.
+ */
+function summarizePremiumRequests(view: TelemetryView): { session: string | null; byModel: Map<string, string> } {
+	const total: PremiumBucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
+	const models = new Map<string, PremiumBucket>();
+	try {
+		const calls = view.calls({ limit: 5000 }).calls;
+		for (const call of calls) {
+			if (call.billing === null) continue;
+			const reported = call.connection.reportedModel.fact;
+			const model = reported.kind === "measured" ? reported.value : call.connection.requestedModel;
+			const key = `${call.connection.connectionId}/${model}`;
+			let bucket = models.get(key);
+			if (bucket === undefined) {
+				bucket = { billed: 0, measured: 0, sum: 0, unknown: 0 };
+				models.set(key, bucket);
+			}
+			const fact = call.billing.premiumRequests.fact;
+			for (const target of [total, bucket]) {
+				target.billed += 1;
+				if (fact.kind === "measured") {
+					target.measured += 1;
+					target.sum += fact.value;
+				} else {
+					target.unknown += 1;
+				}
+			}
+		}
+	} catch {
+		return { session: null, byModel: new Map() };
+	}
+	const byModel = new Map<string, string>();
+	for (const [key, bucket] of models.entries()) {
+		const formatted = formatPremiumBucket(bucket);
+		if (formatted !== null) byModel.set(key, formatted);
+	}
+	return { session: formatPremiumBucket(total), byModel };
+}
+
 /**
  * The Session tab: every call this session paid for, across every branch, as the telemetry read model folds it
  * (#434 §11.3). Nothing here adds or subtracts; an unknown cache read reads `not measured`, never `0`. The totals show
@@ -324,6 +379,7 @@ function summaryRows(
 	sections: UsageSections,
 	receipt: readonly ReceiptPart[] = [],
 	credits: string | null = null,
+	premiumRequests: string | null = null,
 ): FactRow[] {
 	const session = view.session();
 	const byRole = view.cost("role");
@@ -357,6 +413,7 @@ function summaryRows(
 				: receiptNote !== undefined
 					? [["receipt", "", receiptNote] as const]
 					: []),
+		...(premiumRequests !== null ? [["premium requests", premiumRequests] as const] : []),
 		...(verified !== null ? verifiedRows(view, verified) : []),
 		...tokenRows(view, undefined, sections),
 		...(cached && sections === "provenance"
@@ -492,6 +549,7 @@ function modelLines(
 	contentWidth: number,
 	sections: UsageSections,
 	economies: readonly EconomyGroup[],
+	premiumByModel: ReadonlyMap<string, string> = new Map(),
 ): string[] {
 	const theme = pancodeTheme();
 	const groups = view.cost("model").groups;
@@ -503,6 +561,7 @@ function modelLines(
 		const economy = economies.find((candidate) => candidate.key === group.key);
 		const credits =
 			economy !== undefined && (!contributed(group.usd) || usageUnmeasured(group.usd)) ? creditCost(economy) : null;
+		const premium = premiumByModel.get(group.key) ?? null;
 		lines.push(
 			...kvBlock(
 				[
@@ -512,6 +571,7 @@ function modelLines(
 						: contributed(group.usd)
 							? [figureRow("cost", usageUnmeasured(group.usd) ? USAGE_NOT_MEASURED : group.usd.display)]
 							: []),
+					...(premium !== null ? [["premium requests", premium] as const] : []),
 					...tokenRows(view, group.key, sections),
 				],
 				contentWidth,
@@ -903,7 +963,8 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						)),
 				...(data.economy ? poolLines(data.economy.projection, contentWidth) : []),
 			];
-		else if (this.tab === 2)
+		else if (this.tab === 2) {
+			const premium = data.view ? summarizePremiumRequests(data.view).session : null;
 			body = [
 				titledRule(contentWidth, "Session", "this session, every branch"),
 				...(data.view
@@ -915,6 +976,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 								sections,
 								data.economy ? sessionReceipt(data.economy, quota, now) : [],
 								data.economy ? creditCost(data.economy.projection.total) : null,
+								premium,
 							),
 							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection) : [],
 							contentWidth,
@@ -933,7 +995,8 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 			];
-		else if (this.tab === 3) {
+		} else if (this.tab === 3) {
+			const premiumByModel = data.view ? summarizePremiumRequests(data.view).byModel : new Map<string, string>();
 			body = [
 				titledRule(contentWidth, "Models", "this session, every branch"),
 				...(sections === "provenance"
@@ -946,7 +1009,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 				...(data.view
-					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [])
+					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [], premiumByModel)
 					: [theme.fg("annotation", data.missing)]),
 			];
 		} else if (this.tab === 5) body = this.getHealthLines(contentWidth, sections);
