@@ -314,7 +314,7 @@ export async function main(args = process.argv.slice(2)) {
 					? `[pancode:gui] ${origin}${values.path}`
 					: `[pancode:gui] ${launchUrl()}`,
 		);
-		void log.write(`Listening at ${origin}; idle exit ${values.idleMs ?? "disabled"}.`).catch(fail);
+		void log.write(`Listening at ${origin}; idle exit ${values.idleLabel ?? "disabled"}.`).catch(failLog);
 		if (!persistent) {
 			hint(
 				values.idleMs === undefined
@@ -329,12 +329,14 @@ export async function main(args = process.argv.slice(2)) {
 		if (open)
 			void openApp(launchUrl()).catch(() => {
 				console.error("[pancode:gui] Could not open PanCode. Open the printed URL manually.");
-				void log.write("Could not open PanCode; server remains available.").catch(fail);
+				void log.write("Could not open PanCode; server remains available.").catch(failLog);
 			});
 	});
 	const listen = () => {
 		server.listen(candidates[0], "127.0.0.1");
 	};
+	const sanitizeLogText = (text: string) => text.replace(/#(?:ticket|token)=[^\s]*/gu, "#<redacted>");
+	const errorMessage = (error: unknown) => sanitizeLogText(error instanceof Error ? error.message : String(error));
 	const idle =
 		values.idleMs === undefined
 			? undefined
@@ -350,7 +352,7 @@ export async function main(args = process.argv.slice(2)) {
 							supervisor.busy
 						),
 					() => {
-						void close().catch(fail);
+						void close(`idle exit after ${values.idleLabel}`).catch(failClose);
 					},
 				);
 	server.prependListener("request", (_request, response) => {
@@ -358,15 +360,25 @@ export async function main(args = process.argv.slice(2)) {
 		if (release) response.once("close", release);
 	});
 	let closing = false;
-	const close = async () => {
+	const close = async (reason: string) => {
 		if (closing) return;
 		closing = true;
 		idle?.stop();
-		process.removeListener("SIGINT", stop);
-		process.removeListener("SIGTERM", stop);
-		process.removeListener("SIGHUP", stop);
-		// The launcher's stdin, read for its end, would keep the process alive after a signal stopped everything else.
-		if (values.tokenStdin) process.stdin.destroy();
+		process.removeListener("SIGINT", onSignal);
+		process.removeListener("SIGTERM", onSignal);
+		process.removeListener("SIGHUP", onSignal);
+		process.removeListener("uncaughtException", onUncaughtException);
+		process.removeListener("unhandledRejection", onUnhandledRejection);
+		if (values.tokenStdin) {
+			process.stdin.removeListener("end", onStdinEnd);
+			process.stdin.removeListener("error", onStdinError);
+			// The launcher's stdin, read for its end, would keep the process alive after a signal stopped everything else.
+			process.stdin.destroy();
+		}
+		// Flush the stop reason before shutting down workers so an interrupted exit still records why it began.
+		await log.write(`Stopping (${reason}).`).catch(() => {
+			// A broken log must not block server, worker or child shutdown; the final log write still reports it.
+		});
 		server.close();
 		if ("closeAllConnections" in server) server.closeAllConnections();
 		sessions.board.close();
@@ -381,17 +393,42 @@ export async function main(args = process.argv.slice(2)) {
 		await Promise.all([reads.close(), ops.close()]);
 		if (scratch) await rm(scratch, { recursive: true, force: true });
 		try {
-			await log.write("Stopped; owned work and children settled.");
+			await log.write(`Stopped (${reason}); owned work and children settled.`);
 		} finally {
 			await log.close();
 		}
 	};
-	const fail = () => {
+	const fail = (reason: string) => {
 		console.error("[pancode:gui] Server or lifecycle log failed; shutting down.");
 		process.exitCode = 1;
-		void close().catch(() => {
+		void close(reason).catch(() => {
 			process.exitCode = 1;
 		});
+	};
+	const failLog = (error: unknown) => {
+		fail(`lifecycle log error: ${errorMessage(error)}`);
+	};
+	const failClose = (error: unknown) => {
+		fail(`shutdown error: ${errorMessage(error)}`);
+	};
+	const onSignal = (signal: NodeJS.Signals) => {
+		void close(`signal ${signal}`).catch(failClose);
+	};
+	const onStdinEnd = () => {
+		void close("parent stdin EOF").catch(failClose);
+	};
+	const onStdinError = (error: Error) => {
+		void close(`parent stdin error: ${errorMessage(error)}`).catch(failClose);
+	};
+	const onUncaughtException = (error: Error) => {
+		const message = errorMessage(error);
+		console.error(`[pancode:gui] Uncaught exception: ${message}`);
+		fail(`fatal error: ${message}`);
+	};
+	const onUnhandledRejection = (reason: unknown) => {
+		const message = errorMessage(reason);
+		console.error(`[pancode:gui] Unhandled rejection: ${message}`);
+		fail(`fatal error: ${message}`);
 	};
 	server.on("error", (error: NodeJS.ErrnoException) => {
 		if (error.code === "EADDRINUSE" && !server.listening && candidates.length > 1) {
@@ -401,20 +438,19 @@ export async function main(args = process.argv.slice(2)) {
 			return;
 		}
 		console.error("[pancode:gui]", error.message);
-		fail();
+		fail(`server error: ${errorMessage(error)}`);
 	});
 	listen();
-	const stop = () => {
-		void close().catch(fail);
-	};
-	process.once("SIGINT", stop);
-	process.once("SIGTERM", stop);
+	process.once("SIGINT", onSignal);
+	process.once("SIGTERM", onSignal);
 	// A closed terminal must not orphan detached children such as research campaigns.
-	process.once("SIGHUP", stop);
+	process.once("SIGHUP", onSignal);
+	process.once("uncaughtException", onUncaughtException);
+	process.once("unhandledRejection", onUnhandledRejection);
 	if (values.tokenStdin) {
 		// The parent holds stdin open for the server's lifetime; its end means the parent is gone.
-		process.stdin.once("end", stop);
-		process.stdin.once("error", stop);
+		process.stdin.once("end", onStdinEnd);
+		process.stdin.once("error", onStdinError);
 		process.stdin.resume();
 	}
 }
