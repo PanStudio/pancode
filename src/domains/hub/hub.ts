@@ -534,7 +534,22 @@ export interface HubInstallResult {
  * the plan carries `expect`. Returns the writer's structured result.
  */
 export function commitHubInstallPlan(plan: HubInstallPlan): PluginMutationResult {
-	if (existsSync(plan.path) && !plan.force) throw new Error(`The hub destination already exists: ${plan.path}`);
+	const hasRecord = (() => {
+		try {
+			return (
+				readHubInstallRecord(
+					plan.entry.name,
+					{ ...(plan.cwd ? { cwd: plan.cwd } : {}), scope: plan.scope ?? "user" },
+					plan.entry.kind,
+				) !== undefined
+			);
+		} catch {
+			// Corrupt install state must still refuse unforced replacement; let the locked writer report it.
+			return true;
+		}
+	})();
+	if (existsSync(plan.path) && hasRecord && !plan.force)
+		throw new Error(`The hub destination already exists: ${plan.path}`);
 	if (!plan.sourceRoot) throw new Error("plugin install plan has no staged source");
 	if (plan.expectedInstalledDigest && pluginContentDigest(plan.path) !== plan.expectedInstalledDigest)
 		throw new Error(`plugin_destination_changed: ${plan.entry.name}`);

@@ -315,6 +315,11 @@ export interface SandboxInvocationSpec {
 	 */
 	privateTmp?: boolean;
 	/**
+	 * Bubblewrap only: bind-mount this host directory onto `/tmp` so hardcoded
+	 * `/tmp` writes land inside the operator's `TMPDIR` instead of host `/tmp`.
+	 */
+	tmpBind?: string;
+	/**
 	 * Bubblewrap: the seccomp program file (seccomp.ts). The launch opens it on
 	 * a file descriptor bwrap reads with `--seccomp`. Absent loads no filter.
 	 */

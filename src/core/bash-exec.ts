@@ -44,7 +44,7 @@ import { signalSandboxPayload } from "./sandbox/signal.js";
 import type { ResourceLimits, SandboxEnvPolicy } from "./sandbox/types.js";
 import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
-import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS } from "./tool-env-controls.js";
+import { applyToolEnvControls, GENERATED_TOOL_ENV_KEYS, prependSelfPancodeBin } from "./tool-env-controls.js";
 import { signalWin32ProcessTree } from "./win32-taskkill.js";
 
 // Hard memory-safety ceiling for a single command's captured output. This is
@@ -289,7 +289,7 @@ function baseToolEnv(source: NodeJS.ProcessEnv, platform: NodeJS.Platform = proc
 	// Bash commands have always run without ENV; safe-exec children keep it for the apps that read it.
 	Reflect.deleteProperty(env, "ENV");
 	env.AI_AGENT = AI_AGENT_NAME;
-	return applyToolEnvControls(applyWin32PythonUtf8(env, platform));
+	return prependSelfPancodeBin(applyToolEnvControls(applyWin32PythonUtf8(env, platform)));
 }
 
 /**

@@ -396,8 +396,9 @@ function installStep(
 	const existing = copyOf(entries, identity);
 	const expected = expectedFor(cwd, identity, [], earlier, diagnostics);
 	staged.expect = { copies: expected };
+	const recorded = expected.some((copy) => copy.scope === scope && copy.id === identity.name && copy.recorded);
 	const refusal =
-		existing && operation === "install" && !staged.force
+		existing && recorded && operation === "install" && !staged.force
 			? `${identity.ref} is already installed in ${scope} scope; update it instead, or reinstall it with \`pancode hub install ${identity.ref} --force\``
 			: undefined;
 	return {

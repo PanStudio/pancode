@@ -62,7 +62,10 @@ export function createAppPresentation(scope: ApplicationScope) {
 		cwd: () => process.cwd(),
 		openCard: (model, done) => scope.overlayLifecycle.openProjectTrustState(model, done),
 		restart: () => scope.interactiveRestart(),
-		notice: (level, text) => notify(level === "warn" ? "warning" : "info", text, "project-trust"),
+		notice: (level, text) => {
+			notify(level === "warn" ? "warning" : "info", text, "project-trust");
+			appendNotice(level, text, busNoticeSink);
+		},
 		onChange: () => tui.requestRender(),
 	});
 	const presentation = createInteractivePresentation({

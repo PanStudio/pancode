@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0 AND MIT
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
-import { mcpCommandOutput, mcpSkillApprovalOutput, mcpSkillRevokeOutput } from "../../cli/mcp.js";
+import { mcpCommandOutput, mcpSkillApprovalOutput, mcpSkillRevokeOutput, mcpSurfaceOutput } from "../../cli/mcp.js";
 import { type HubCategory, parseSkillCommand, SKILL_SURFACE_CLEAR_ARG } from "../../domains/hub/index.js";
 import { isHubKind } from "../../domains/plugins/hub-types.js";
 import type {
@@ -328,7 +328,13 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						{ name: "id", required: true },
 						{ name: "class", required: false },
 					],
-					flags: [{ name: "--skill", takesValue: true, valueName: "name" }],
+					flags: [
+						{ name: "--skill", takesValue: true, valueName: "name" },
+						{ name: "--surface" },
+						{ name: "--hash", takesValue: true, valueName: "sha256" },
+						{ name: "--network" },
+						{ name: "--allow", takesValue: true, repeatable: true, valueName: "host:port" },
+					],
 				},
 				untrust: {
 					positionals: [{ name: "id", required: true }],
@@ -340,7 +346,8 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		subcommandDescriptions: {
 			list: "List MCP servers (the bare command does the same)",
-			trust: "Trust a server, optionally for one action class, or approve one skill it serves with --skill",
+			trust:
+				"Trust a server (optional class, --network, --allow <host:port>), its tool surface (--surface), or one skill (--skill)",
 			untrust: "Withdraw trust from a server, or the approval of one skill with --skill",
 			login: "Sign in to a remote server with OAuth in your browser; again while it waits cancels it",
 			logout: "Remove the header credentials or OAuth sign-in a remote server is sent",
@@ -353,26 +360,74 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			const [id, actionClass] = parsed.positionals;
 			const skillFlag = parsed.flags.get("--skill");
 			const skill = typeof skillFlag === "string" ? skillFlag : undefined;
-			if (skill !== undefined && actionClass !== undefined)
-				return usageError("mcp", "--skill approves a skill; it takes no action class", action);
+			const surface = parsed.flags.has("--surface");
+			const hashFlag = parsed.flags.get("--hash");
+			let hash = typeof hashFlag === "string" ? hashFlag : undefined;
+			const network = parsed.flags.has("--network");
+			const allows = parsed.flagValues.get("--allow") ?? [];
+			if (skill !== undefined && (actionClass !== undefined || surface || network || allows.length > 0))
+				return usageError("mcp", "--skill approves a skill; it takes no launch or surface flags", action);
+			if (surface && (actionClass !== undefined || network || allows.length > 0))
+				return usageError("mcp", "--surface approves the tool surface; it takes no launch flags", action);
+			if (hash !== undefined) {
+				if (surface) {
+					if (!/^[a-f0-9]{64}$/u.test(hash))
+						return usageError("mcp", "--hash takes the 64-character lowercase hex surface digest", action);
+				} else if (skill !== undefined) {
+					hash = hash.startsWith("sha256:") ? hash : `sha256:${hash}`;
+					if (!/^sha256:[a-f0-9]{64}$/u.test(hash))
+						return usageError("mcp", "--hash takes the manifest digest, sha256:<64 lowercase hex>", action);
+				} else {
+					return usageError("mcp", "--hash applies only to --surface or --skill", action);
+				}
+			}
 			return {
 				kind: "mcp",
 				argv: [
 					action,
 					...(id ? [id] : []),
 					...(actionClass ? ["--action-class", actionClass] : []),
+					...(network ? ["--network"] : []),
+					...allows.flatMap((host) => ["--allow", host]),
+					...(surface ? ["--surface"] : []),
 					...(skill !== undefined ? ["--skill", skill] : []),
+					...(hash !== undefined ? ["--hash", hash] : []),
 				],
 			};
 		},
 		handle(command, ctx) {
 			if (command.kind !== "mcp") return;
-			const [action, id, flag, skill] = command.argv;
+			const [action, id] = command.argv;
 			if (action === "login" && id !== undefined) {
 				mcpSlashLogin(id, ctx);
 				return;
 			}
-			if (id !== undefined && flag === "--skill" && skill !== undefined) {
+			const flagValue = (name: string): string | undefined => {
+				const index = command.argv.indexOf(name);
+				return index !== -1 ? command.argv[index + 1] : undefined;
+			};
+			const skill = flagValue("--skill");
+			const hash = flagValue("--hash");
+			if (action === "trust" && id !== undefined && command.argv.includes("--surface")) {
+				// The operator typed it, so the served surface is recorded, as at a terminal.
+				ctx.notice("info", `mcp: inspecting the tool surface of ${id}`);
+				void (async () => {
+					try {
+						const result = await mcpSurfaceOutput({
+							cwd: process.cwd(),
+							id,
+							...(hash !== undefined ? { hash } : {}),
+							record: true,
+						});
+						ctx.notice(result.code ? "error" : "info", result.text);
+					} catch (error) {
+						ctx.notice("error", `mcp trust ${id} --surface: ${error instanceof Error ? error.message : String(error)}`);
+					}
+					ctx.render?.();
+				})();
+				return;
+			}
+			if (id !== undefined && skill !== undefined) {
 				if (action === "untrust") {
 					const result = mcpSkillRevokeOutput({ cwd: process.cwd(), id, skill });
 					ctx.notice(result.code ? "error" : "info", result.text);
@@ -382,7 +437,13 @@ export const HARNESS_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				ctx.notice("info", `mcp: listing the skills of ${id}`);
 				void (async () => {
 					try {
-						const result = await mcpSkillApprovalOutput({ cwd: process.cwd(), id, skill, record: true });
+						const result = await mcpSkillApprovalOutput({
+							cwd: process.cwd(),
+							id,
+							skill,
+							...(hash !== undefined ? { hash } : {}),
+							record: true,
+						});
 						ctx.notice(result.code ? "error" : "info", result.text);
 					} catch (error) {
 						ctx.notice("error", `mcp trust ${id} --skill: ${error instanceof Error ? error.message : String(error)}`);

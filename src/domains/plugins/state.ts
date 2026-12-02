@@ -35,6 +35,7 @@ import {
 	type InstallStateLayout,
 	installStatePath,
 	readInstallState,
+	restoreInstallState,
 	retainRecovery,
 	uniqueSibling,
 	writeInstallState,
@@ -668,7 +669,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 			}),
 		);
 		if (collision) throw new Error(collision);
-		if (existsSync(target) && !options.force)
+		if (existsSync(target) && previouslyInstalled && !options.force)
 			throw new Error(`plugin ${manifest.name} is already installed; use --force to replace it`);
 		if (existsSync(target) && lstatSync(target).isSymbolicLink())
 			throw new Error("installed plugin root must not be a symbolic link");
@@ -676,6 +677,7 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		const backup = uniqueSibling(target, "backup");
 		let moved = false;
 		let published = false;
+		let writtenStateBytes: string | undefined;
 		let preserveBackup = false;
 		if (existsSync(target)) {
 			try {
@@ -722,9 +724,24 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 				...(egressPresetsAdded?.length ? { egressPresetsAdded } : {}),
 			};
 			if (!previouslyInstalled) state.disabled = state.disabled.filter((id) => id !== manifest.name);
-			writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
+			writtenStateBytes = writeInstallState(PLUGIN_STATE, scope, cwd, state, bytes, invalid);
+			recordLifecycleReceipt(
+				{
+					operation: previouslyInstalled ? "update" : "install",
+					kind: manifest.pancode.kind ?? "plugin",
+					id: manifest.name,
+					version: manifest.version ?? null,
+					contentDigest: digest,
+					envelopeDigest: null,
+					scope,
+					source: state.installed[manifest.name]?.source ?? source,
+				},
+				options.lifecycle,
+				{ required: true },
+			);
 		} catch (error) {
 			rmSync(staging, { recursive: true, force: true });
+			if (writtenStateBytes !== undefined) restoreInstallState(PLUGIN_STATE, scope, cwd, bytes, writtenStateBytes);
 			if (published && existsSync(target)) {
 				// Preserve concurrent changes instead of deleting someone else's work.
 				let unchanged = false;
@@ -751,19 +768,6 @@ export function installPlugin(sourcePath: string, options: PluginInstallOptions 
 		}
 		if (moved && !preserveBackup) preserveBackup = retainRecovery(backup, previousDigest);
 		if (moved && preserveBackup) sweepRecoveryCopies(target);
-		recordLifecycleReceipt(
-			{
-				operation: previouslyInstalled ? "update" : "install",
-				kind: manifest.pancode.kind ?? "plugin",
-				id: manifest.name,
-				version: manifest.version ?? null,
-				contentDigest: digest,
-				envelopeDigest: null,
-				scope,
-				source: state.installed[manifest.name]?.source ?? source,
-			},
-			options.lifecycle,
-		);
 		const plugin = listInstalledPlugins(cwd, { scope, all: true }).find((entry) => entry.id === manifest.name);
 		return {
 			...(plugin ? { plugin } : {}),

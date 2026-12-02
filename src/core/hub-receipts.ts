@@ -84,6 +84,7 @@ export function readLifecycleReceipts(id?: string, scope?: string, kind?: string
 export function recordLifecycleReceipt(
 	input: Omit<LifecycleReceipt, "operationId" | "at" | "actor">,
 	context: LifecycleContext = {},
+	options: { required?: boolean } = {},
 ): void {
 	const receipt: LifecycleReceipt = {
 		...input,
@@ -93,18 +94,7 @@ export function recordLifecycleReceipt(
 		at: new Date().toISOString(),
 		actor: context.actor ?? (startedUnderPancodeAgent() ? "model-confirmed" : "operator"),
 	};
-	// The receipt file is state, the latest provenance per package that /hub shows; the journal keeps the
-	// operation itself (#434).
-	try {
-		const { operation, at: _at, source, ...facts } = receipt;
-		telemetryHub().emit(LIFECYCLE_EVENTS[operation], {
-			...facts,
-			sourceId: `sha256:${sha256Hex(source)}`,
-		});
-	} catch {
-		// Recording follows the committed mutation and cannot roll back installed bytes.
-	}
-	try {
+	const writeReceipt = (): void => {
 		withStateFileLockSync(
 			receiptPath(),
 			() => {
@@ -121,10 +111,28 @@ export function recordLifecycleReceipt(
 			},
 			{ timeoutMs: 1000 },
 		);
-	} catch (error) {
-		// Reporting follows the committed mutation and cannot roll back installed bytes.
-		writeDiagnostic(
-			`[pancode:hub] receipt could not be saved: ${error instanceof Error ? error.message : String(error)}\n`,
-		);
+	};
+	if (options.required) {
+		writeReceipt();
+	} else {
+		try {
+			writeReceipt();
+		} catch (error) {
+			// Reporting follows the committed mutation and cannot roll back installed bytes.
+			writeDiagnostic(
+				`[pancode:hub] receipt could not be saved: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
+		}
+	}
+	// The receipt file is state, the latest provenance per package that /hub shows; the journal keeps the
+	// operation itself (#434).
+	try {
+		const { operation, at: _at, source, ...facts } = receipt;
+		telemetryHub().emit(LIFECYCLE_EVENTS[operation], {
+			...facts,
+			sourceId: `sha256:${sha256Hex(source)}`,
+		});
+	} catch {
+		// Telemetry emission is advisory and never rolls back installed bytes.
 	}
 }

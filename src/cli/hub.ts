@@ -741,7 +741,14 @@ async function executeHubCommand(
 		writeCliFailure({ path: ["hub"], slug: "unknown_command", message, json: parsed.json });
 		return 2;
 	}
-	if (["install", "update", "list"].includes(parsed.command)) {
+	const installTarget =
+		parsed.command === "install" && parsed.positional.length === 1 ? parsed.positional[0] : undefined;
+	const localInstall =
+		installTarget !== undefined &&
+		(existsSync(pluginLocalPath(installTarget, process.cwd())) ||
+			path.isAbsolute(installTarget) ||
+			/^(?:\.\.?[\\/]|~\/)/u.test(installTarget));
+	if (["install", "update", "list"].includes(parsed.command) && !localInstall) {
 		// A refusal leaves the kept index in place; the command continues from it.
 		const note = await autoRefreshRemoteIndex().catch((err: unknown) =>
 			err instanceof Error ? err.message : String(err),

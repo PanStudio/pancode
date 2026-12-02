@@ -116,7 +116,19 @@ export function buildBwrapInvocation(
 	const args: string[] = ["--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts"];
 	if (!spec.network) args.push("--unshare-net");
 	args.push("--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc");
-	if (spec.privateTmp !== false) {
+	const tmpSource = spec.tmpBind !== undefined ? bindPath(spec.tmpBind) : undefined;
+	const aliasUnderTmp = (entry: string): string | null => {
+		if (tmpSource === undefined) return null;
+		const normalized = bindPath(entry);
+		return isStrictDescendant(normalized, tmpSource) ? `${SANDBOX_TMP}${normalized.slice(tmpSource.length)}` : null;
+	};
+	if (tmpSource !== undefined) {
+		args.push("--bind", tmpSource, SANDBOX_TMP);
+		const readable = uniquePaths([spec.cwd, ...(spec.readableRoots ?? [])]);
+		for (const entry of readable) {
+			if (isStrictDescendant(entry, SANDBOX_TMP)) args.push("--ro-bind-try", entry, entry);
+		}
+	} else if (spec.privateTmp !== false) {
 		args.push("--tmpfs", SANDBOX_TMP);
 		const readable = uniquePaths([spec.cwd, ...(spec.readableRoots ?? [])]);
 		for (const entry of readable) {
@@ -141,24 +153,61 @@ export function buildBwrapInvocation(
 	for (const entry of uniquePaths(spec.readRestriction?.exposed)) args.push("--ro-bind-try", entry, entry);
 	for (const link of spec.readRestriction?.links ?? []) args.push("--symlink", link.target, bindPath(link.path));
 	const { unseen, maskKept } = restrictionVisibility(spec, hidden);
-	for (const entry of uniquePaths(spec.writableRoots)) args.push("--bind-try", entry, entry);
-	for (const entry of uniquePaths(spec.readOnlyPaths)) if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
-	for (const entry of uniquePaths(spec.gitWritablePaths)) args.push("--bind-try", entry, entry);
+	for (const entry of uniquePaths(spec.writableRoots)) {
+		if (tmpSource !== undefined && entry === SANDBOX_TMP) continue;
+		args.push("--bind-try", entry, entry);
+	}
+	for (const entry of uniquePaths(spec.readOnlyPaths)) {
+		if (!unseen(entry)) args.push("--ro-bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
+	}
+	for (const entry of uniquePaths(spec.gitWritablePaths)) {
+		args.push("--bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null) args.push("--bind-try", entry, aliased);
+	}
 	const vanishableSpans: string[] = [];
-	for (const mask of spec.maskedPaths.filter(maskKept)) {
+	const pushMask = (mask: SandboxMaskedPath, targetPath: string): void => {
 		const vanishable = mask.createIfAbsent !== true && (mask.reveal ?? []).length === 0;
 		// Positional index in `[bwrapPath, ...args]` after `filter` and `opt` are shifted off.
 		const start = args.length + 2;
 		if (mask.kind === "directory") {
-			args.push("--tmpfs", bindPath(mask.path));
-			for (const entry of mask.reveal ?? [])
-				args.push(entry.writable ? "--bind-try" : "--ro-bind-try", entry.source, bindPath(entry.target));
-			if (mask.readOnly === true) args.push("--remount-ro", bindPath(mask.path));
+			args.push("--tmpfs", targetPath);
+			for (const entry of mask.reveal ?? []) {
+				const revealTarget =
+					targetPath === bindPath(mask.path)
+						? bindPath(entry.target)
+						: (aliasUnderTmp(entry.target) ?? bindPath(entry.target));
+				args.push(entry.writable ? "--bind-try" : "--ro-bind-try", entry.source, revealTarget);
+			}
+			if (mask.readOnly === true) args.push("--remount-ro", targetPath);
 			if (vanishable) vanishableSpans.push(`${start}:${mask.readOnly === true ? 4 : 2}`);
 		} else {
-			args.push("--ro-bind-try", "/dev/null", bindPath(mask.path));
+			args.push("--ro-bind-try", "/dev/null", targetPath);
 			if (vanishable) vanishableSpans.push(`${start}:3`);
 		}
+	};
+	const tmpBoundRoots =
+		tmpSource === undefined
+			? []
+			: uniquePaths([
+					spec.cwd,
+					...(spec.readableRoots ?? []),
+					...spec.writableRoots,
+					...(spec.readOnlyPaths ?? []),
+				]).filter((entry) => isStrictDescendant(entry, SANDBOX_TMP));
+	for (const mask of spec.maskedPaths.filter(maskKept)) {
+		const target = bindPath(mask.path);
+		if (
+			tmpSource !== undefined &&
+			isStrictDescendant(target, SANDBOX_TMP) &&
+			!tmpBoundRoots.some((root) => isSameOrDescendant(target, root))
+		)
+			continue;
+		pushMask(mask, target);
+		const aliased = aliasUnderTmp(target);
+		if (aliased !== null) pushMask(mask, aliased);
 	}
 	for (const dir of hidden) args.push("--remount-ro", dir);
 	// Last, so no mount shadows it: only the verified helper file, read-only, at a path every launch has.

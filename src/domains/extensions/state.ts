@@ -21,6 +21,7 @@ import {
 	emptyInstallState,
 	type InstallRecordReport,
 	type InvalidInstallRecord,
+	restoreInstallState,
 	retainRecovery,
 	uniqueSibling,
 	writeInstallState,
@@ -58,8 +59,8 @@ function writeState(
 	state: ExtensionState,
 	expected: string | undefined,
 	invalid: ReadonlyArray<InvalidInstallRecord>,
-): void {
-	writeInstallState(EXTENSION_STATE, scope, cwd, state, expected, invalid);
+): string {
+	return writeInstallState(EXTENSION_STATE, scope, cwd, state, expected, invalid);
 }
 
 function recoveryPath(filePath: string, label: string): string {
@@ -214,13 +215,8 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		isSameOrDescendant(canonicalizeExistingPath(source), canonicalizeExistingPath(targetRoot))
 	)
 		return refusal("extension source overlaps its managed installation destination");
-	if (lexists(targetRoot)) {
-		if (lstatSync(targetRoot).isSymbolicLink())
-			return refusal("installed extension root must not be a symbolic link", targetRoot);
-		if (!options.force) {
-			return refusal(`extension ${manifest.id} is already installed; retry with --force to replace it`, targetRoot);
-		}
-	}
+	if (lexists(targetRoot) && lstatSync(targetRoot).isSymbolicLink())
+		return refusal("installed extension root must not be a symbolic link", targetRoot);
 	const stateResult = readState(scope, cwd);
 	if (stateResult.status === "corrupt" && stateResult.bytes === undefined) {
 		return refusal(`extension install state is corrupt: ${stateResult.message}`, statePath(scope, cwd));
@@ -233,6 +229,9 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	}
 	const state = stateResult.state;
 	const previouslyInstalled = Object.hasOwn(state.installed, manifest.id);
+	if (lexists(targetRoot) && previouslyInstalled && !options.force) {
+		return refusal(`extension ${manifest.id} is already installed; retry with --force to replace it`, targetRoot);
+	}
 	const origin = options.origin ?? { kind: "local" as const, source };
 	const publisher = options.publisher ?? derivedPublisher(origin.source);
 	const collision = publisherCollision(
@@ -250,6 +249,7 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 	const backupRoot = uniqueSibling(targetRoot, "backup");
 	let installedReplacement = false;
 	let movedExisting = false;
+	let writtenStateBytes: string | undefined;
 	// Files that differ from the record are the operator's evidence, not ours to discard.
 	let preserveBackup = false;
 	if (lexists(targetRoot)) {
@@ -311,9 +311,32 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 			publisher,
 		};
 		if (!previouslyInstalled) state.disabled = state.disabled.filter((entry) => entry !== manifest.id);
-		writeState(scope, cwd, state, stateResult.bytes, stateResult.status === "valid" ? stateResult.invalid : []);
+		writtenStateBytes = writeState(
+			scope,
+			cwd,
+			state,
+			stateResult.bytes,
+			stateResult.status === "valid" ? stateResult.invalid : [],
+		);
+		recordLifecycleReceipt(
+			{
+				operation: previouslyInstalled ? "update" : "install",
+				kind: "extension",
+				id: manifest.id,
+				version: manifest.version,
+				contentDigest: sourceDigest,
+				envelopeDigest: envelope ?? null,
+				scope,
+				source: options.source ?? source,
+			},
+			options.lifecycle,
+			{ required: true },
+		);
 	} catch (error) {
 		rmSync(stagingRoot, { recursive: true, force: true });
+		if (writtenStateBytes !== undefined) {
+			restoreInstallState(EXTENSION_STATE, scope, cwd, stateResult.bytes, writtenStateBytes);
+		}
 		if (stateBackup) {
 			rmSync(stateBackup, { force: true });
 			stateBackup = undefined;
@@ -362,19 +385,6 @@ export function installExtension(sourcePath: string, options: ExtensionInstallOp
 		diagnostics.push({ type: "warning", message: "corrupt extension install state was preserved", path: stateBackup });
 	}
 	const installed = findInstalled(manifest.id, cwd, scope);
-	recordLifecycleReceipt(
-		{
-			operation: movedExisting ? "update" : "install",
-			kind: "extension",
-			id: manifest.id,
-			version: manifest.version,
-			contentDigest: sourceDigest,
-			envelopeDigest: envelope ?? null,
-			scope,
-			source: options.source ?? source,
-		},
-		options.lifecycle,
-	);
 	return {
 		...(installed ? { extension: installed } : {}),
 		contentDigest: sourceDigest,

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { resolvePackageRoot } from "../package-root.js";
 import { isSameOrDescendant, isStrictDescendant } from "../path-containment.js";
+import { selfPancodeBinDir } from "../tool-env-controls.js";
 import { wslKind } from "./availability.js";
 import {
 	HOME_READ_TOOLCHAIN_PATHS,
@@ -30,7 +31,7 @@ function realOrNull(entry: string): string | null {
  */
 function pancodeOwnPaths(): string[] {
 	const own: string[] = [];
-	for (const entry of [process.execPath, safePackageRoot()]) {
+	for (const entry of [process.execPath, safePackageRoot(), selfPancodeBinDir(false)]) {
 		const physical = entry === null ? null : realOrNull(entry);
 		if (physical !== null) own.push(physical);
 	}
