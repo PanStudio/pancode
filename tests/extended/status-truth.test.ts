@@ -774,6 +774,7 @@ test("a worker card's stop does not promise to end a main turn that is not runni
 			.join(" ");
 	};
 	match(stopRow(false), /Stop: Denies this worker request and ends any active main-agent turn/u);
+	doesNotMatch(stopRow(false), /ends the main/u);
 	doesNotMatch(stopRow(false), /\[Alt\+X\]/u);
 	match(stopRow(true), /\[Alt\+X\] deny and end turn\s+denies it and ends the main turn/u);
 });
@@ -1403,11 +1404,14 @@ test("a worker card with a parent-owned window offers the hold, then says it is 
 		true,
 	);
 	match(owned, /ends the main turn, which also stops this worker/u);
-	match(card({ remainingMs: 119_000, held: false }), /No answer in 1:59 denies this call.*Any key holds the card\./u);
-	const held = card({ remainingMs: 822_000, held: true });
+	match(
+		card({ remainingMs: 119_000, held: false }, view, true),
+		/No answer in 1:59 denies this call.*Any key holds the card\./u,
+	);
+	const held = card({ remainingMs: 822_000, held: true }, view, true);
 	match(held, /Extended for you\. No answer in 13:42 denies this call/u);
 	doesNotMatch(held, /Any key holds/u);
-	match(card(null), /No key pauses this\./u, "a window inside the worker makes no promise a key can keep");
+	match(card(null, view, true), /No key pauses this\./u, "a window inside the worker makes no promise a key can keep");
 });
 
 test("an approved worker shell call is not promised outside its sandbox: the card says writes there still fail", () => {
@@ -2300,7 +2304,15 @@ test("an opened Fleet Runs detail keeps its trust row on screen and says how man
 test("Esc on a permission card folds open terms before it denies, and every rail word follows the layer", async () => {
 	const { routeOverlayKey } = await import("../../src/interactive/overlay-key-routing.js");
 	const { permissionOverlayHint } = await import("../../src/interactive/permission-overlay-model.js");
-	let terms = true;
+	const body = createPermissionOverlayBody({
+		requestId: "req",
+		tool: "bash",
+		actionClass: "execute",
+		axis: { kind: "autonomy", level: "default" },
+		origin: { kind: "main" },
+		reason: "bash needs approval",
+	});
+	body.toggleTerms();
 	let denied = 0;
 	const noop = (): void => {};
 	const deps = {
@@ -2317,16 +2329,14 @@ test("Esc on a permission card folds open terms before it denies, and every rail
 		toggleSelectedDispatchDetail: noop,
 		watchSelectedDispatch: () => false,
 		cancelAskUser: noop,
-		togglePermissionTerms: () => {
-			terms = !terms;
-		},
-		isShowingPermissionTerms: () => terms,
+		togglePermissionTerms: () => body.toggleTerms(),
+		isShowingPermissionTerms: () => body.isShowingTerms(),
 	};
 	match(permissionOverlayHint(100, "closed", "open"), /\[Esc\] hide terms/u);
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
-	strictEqual(terms, false, "the first Esc folds the terms");
+	strictEqual(body.isShowingTerms(), false, "the first Esc folds the terms");
 	strictEqual(denied, 0, "reading the terms never answers the call");
-	doesNotMatch(permissionOverlayHint(100, "closed", "closed"), /\[Esc\] hide terms/u);
+	match(body.render(100).map(stripTerminalSequences).join("\n"), /↵ Allow\s+Esc deny/u);
 	routeOverlayKey("\x1b", "permission-confirm", deps, () => false);
 	strictEqual(denied, 1, "from the card itself Esc denies");
 });
