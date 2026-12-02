@@ -1276,7 +1276,7 @@ describe("the finish declaration (fleet design 4.3)", () => {
 		// readable (absent when none was refused).
 		strictEqual(
 			finishTool.description,
-			"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. finish adds no text of its own and ends the turn.",
+			"After tool work, declare how the turn ended (done, partly_done, or not_done) by calling finish in the same response as your reply, as the only tool call. A text-only reply that called no tool skips finish. Your reply must state only what is done and what is left for the user, never promise further work you will do next. finish adds no text of its own and ends the turn.",
 		);
 		ok(FINISH_WITHOUT_REPLY_REFUSAL.includes("Write your reply to the user as text first; then, in that same response"));
 		for (const text of [
