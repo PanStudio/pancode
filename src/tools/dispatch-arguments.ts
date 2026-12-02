@@ -311,7 +311,7 @@ function dispatchRequestFromArgs(
 			return {
 				ok: false,
 				message:
-					"apply cannot combine with mode: 'compete'; compete preserves the winning branch and lands it via dispatch apply_winner={branch: ...}",
+					"apply cannot combine with mode: 'compete'; compete lands the winner via dispatch apply_winner={branch: ...} (or auto-merges under yolo)",
 			};
 		if (request.worktree !== true) return { ok: false, message: "apply requires worktree: true" };
 		request.apply = args.apply;
