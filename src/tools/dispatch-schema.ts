@@ -340,7 +340,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		"sequential",
 		"pipeline",
 		...(composition.compete ? ["compete" as const] : []),
-		...(composition.council ? ["council" as const] : []),
+		"council" as const,
 	];
 	const modeDescription =
 		composition.compete && composition.council

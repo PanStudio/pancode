@@ -250,7 +250,7 @@ describe("dispatch schema composition", () => {
 		);
 		assert.deepEqual(composition, { council: false, compete: true, adaptiveRouting: false });
 		const schema = buildDispatchParameters(composition);
-		assert.deepEqual(modeEnum(schema), ["parallel", "sequential", "pipeline", "compete"]);
+		assert.deepEqual(modeEnum(schema), ["parallel", "sequential", "pipeline", "compete", "council"]);
 		for (const field of ["candidates", "judge", "apply_winner"]) assert.ok(propertyNames(schema).includes(field));
 	});
 
@@ -303,7 +303,7 @@ describe("dispatch schema composition", () => {
 		]) {
 			assert.equal(names.includes(kept), true, `${kept} should stay`);
 		}
-		assert.deepEqual(modeEnum(schema), ["parallel", "sequential", "pipeline"]);
+		assert.deepEqual(modeEnum(schema), ["parallel", "sequential", "pipeline", "council"]);
 		const routing = (schema as unknown as Schema).properties.routing as unknown as Schema;
 		assert.deepEqual(Object.keys(routing.properties).sort(), ["deadlineMs", "maxCostUsd", "requiredCapabilities"]);
 
@@ -375,7 +375,11 @@ describe("dispatch schema composition", () => {
 			candidates: 2,
 			routing: { posture: "balanced", maxCostUsd: 1 },
 		};
-		assert.equal(Value.Check(tool.parameters as never, call), false, "mode council is not in the advertised enum");
+		assert.equal(
+			Value.Check(tool.parameters as never, { ...call, routing: { maxCostUsd: 1 } }),
+			true,
+			"mode council is accepted unconditionally for inline members or reloaded rosters",
+		);
 		assert.equal(
 			Value.Check(tool.parameters as never, { ...call, mode: "parallel" }),
 			false,
