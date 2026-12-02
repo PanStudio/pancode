@@ -644,8 +644,7 @@ function printRefreshNote(apply: HubApplyResult, cwd = process.cwd()): void {
 					: "Project-scope install waits for /trust before it loads; ask the operator to run /trust (then /reload hub) in this session.\n"
 				: touchedExtension
 					? apply.outcomes.some(
-							(item) =>
-								item.status === "committed" && item.identity.kind === "extension" && item.identity.scope === "project",
+							(item) => item.status === "committed" && item.identity.kind === "extension" && item.identity.scope === "project",
 						)
 						? "A running session stops the old extension runtime until /trust (for changed project code) and /reload.\n"
 						: "A running session stops the old extension runtime until /reload.\n"
