@@ -471,6 +471,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		if (event === null || summary === undefined) return;
 		endRun(summary, event, undefined);
 		summary.finishedAtMs ??= Date.now();
+		summary.runRecordId ??= summary.runId;
+		settleFromRunResult(summary);
 		markChanged();
 	}
 	function onStarted(raw: unknown): void {
@@ -529,10 +531,19 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 		if (!runLifecycleLive(summary.lifecycle)) return;
 		if (type === "heartbeat_status") {
 			const status = resolveHeartbeat(event.status);
-			if (status && !isTerminal(summary.status) && summary.status !== "cancelling") summary.status = status;
+			// Once host verification is running in the orchestrator after the worker answered, a worker
+			// heartbeat expiry must not overwrite the run as 'dead' (stopped responding).
+			const hostVerifying = summary.progressFold.snapshot().verification !== undefined;
+			if (
+				status &&
+				!isTerminal(summary.status) &&
+				summary.status !== "cancelling" &&
+				!(hostVerifying && (status === "dead" || status === "stale"))
+			)
+				summary.status = status;
 			// The fold keeps when the worker went quiet, so its last phase is not read as what it is doing now.
 			summary.progressFold.observe(event);
-			if (status === "dead") summary.progressFold.settle(undefined, false);
+			if (status === "dead" && !hostVerifying) summary.progressFold.settle(undefined, false);
 			markChanged();
 			return;
 		}
