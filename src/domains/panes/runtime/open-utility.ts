@@ -9,7 +9,13 @@ import {
 } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import { findOwnedTabByName, type MuxOwnedTab, type MuxPaneRef, NO_ANCHOR_BACKGROUND_REFUSAL } from "../types.js";
+import {
+	findOwnedTabByName,
+	type MuxOpenedPaneRef,
+	type MuxOwnedTab,
+	type MuxPaneRef,
+	NO_ANCHOR_BACKGROUND_REFUSAL,
+} from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -96,7 +102,7 @@ function splitRatioFor(share: number | undefined): number | undefined {
 export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
-): Promise<MuxPaneRef | null> {
+): Promise<MuxOpenedPaneRef | null> {
 	const { log, now, registry, anchorPaneId, docks, ownedTabs, exitedPanes, failedUtilityPanes, attempt, detection } =
 		ctx;
 	const report = reporter(request.onFailure);
@@ -142,6 +148,8 @@ export async function openUtilityPaneImpl(
 				return null;
 			};
 			let ref: MuxPaneRef;
+			let placement: Omit<MuxOpenedPaneRef, keyof MuxPaneRef> =
+				request.share !== undefined ? { share: clampPaneShare(request.share) } : {};
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
 					onRefused: (message) => report({ message }),
@@ -236,23 +244,21 @@ export async function openUtilityPaneImpl(
 								const fitted = fitAnchorRightShare(anchorRect.width, request.share);
 								if (fitted.ok) {
 									splitRatio = 1 - fitted.share;
-									request.onShareApplied?.({
+									placement = {
 										share: fitted.share,
-										capped: fitted.capped,
-										...(fitted.capped ? { capReason: "anchor-floor" } : {}),
-									});
+										...(fitted.capped ? { shareCapped: true, shareCapReason: "anchor-floor" } : {}),
+									};
 								} else {
 									const dockCol = docks?.columnPaneId(geometry) ?? null;
 									if (dockCol !== null) {
 										const stacked = fitDockColumnStackShare(request.share);
 										split = { direction: "down", targetPaneId: dockCol };
 										splitRatio = 1 - stacked.share;
-										request.onShareApplied?.({
+										placement = {
 											share: stacked.share,
-											capped: stacked.capped,
 											stacked: true,
-											...(stacked.capped ? { capReason: "dock-column" } : {}),
-										});
+											...(stacked.capped ? { shareCapped: true, shareCapReason: "dock-column" } : {}),
+										};
 									} else {
 										return refusePlacement(
 											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,
@@ -267,7 +273,7 @@ export async function openUtilityPaneImpl(
 								);
 								if ("refused" in placed) return refusePlacement(placed.refused);
 								split = placed;
-								if (placed.direction === "down") request.onShareApplied?.({ capped: false, stacked: true });
+								if (placed.direction === "down") placement = { stacked: true };
 							}
 						}
 					}
@@ -331,7 +337,7 @@ export async function openUtilityPaneImpl(
 					const text = textEnv ? ` "$${PANE_TEXT_ARG}"` : "";
 					await live.paneSendText(ref.paneId, ` exec ${shellQuote(request.argv)}${text}${redirect}\n`);
 				}
-				return ref;
+				return { ...ref, ...placement };
 			} catch (error) {
 				try {
 					await live.paneClose(ref.paneId);

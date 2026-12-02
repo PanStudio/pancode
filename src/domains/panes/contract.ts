@@ -40,6 +40,7 @@ import {
 	MuxError,
 	type MuxEvent,
 	type MuxLog,
+	type MuxOpenedPaneRef,
 	type MuxOwnedTab,
 	type MuxPaneKind,
 	type MuxPanePurpose,
@@ -76,7 +77,7 @@ export interface MuxContract extends DomainContract {
 	 * `pancode doctor` read it.
 	 */
 	detection(): Readonly<MuxDetection>;
-	openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null>;
+	openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxOpenedPaneRef | null>;
 	/** Close one PanCode-created pane by pane id. Refuses a pane PanCode did not create. */
 	closePane(paneId: string): Promise<boolean>;
 	/** Current pane width from mux geometry; null when it cannot be read. */
@@ -397,7 +398,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			return detection;
 		},
 
-		openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxPaneRef | null> {
+		openUtilityPane(request: MuxOpenUtilityPaneRequest): Promise<MuxOpenedPaneRef | null> {
 			return openUtilityPaneImpl(runtimeCtx, request);
 		},
 
