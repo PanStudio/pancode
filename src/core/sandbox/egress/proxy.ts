@@ -346,7 +346,12 @@ export function createEgressProxy(options: EgressProxyOptions): EgressProxy {
 		)
 			return deny(origin, "private-literal", "a local or private address, reachable only through an explicit grant", true);
 		const admission = await admitted(origin);
-		if (!admission.admitted) return deny(origin, admission.code, EGRESS_UNGRANTED, true);
+		if (!admission.admitted) {
+			if (admission.code === "operator-denied") {
+				return deny(origin, "operator-denied", "operator denied network access to this host; do not ask again", false);
+			}
+			return deny(origin, admission.code, EGRESS_UNGRANTED, true);
+		}
 		const source = admission.source;
 		const via = upstreamProxy !== null;
 		try {
