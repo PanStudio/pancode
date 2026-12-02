@@ -5,7 +5,7 @@ import type { OAuthLoginCallbacks } from "../../engine/oauth.js";
 import type { AuthOperationOptions } from "../../engine/types.js";
 import type { AuthCredential, AuthResolution, AuthStatus } from "./auth/index.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
-import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
+import type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeModelStatus, ProbeSurfaceMap, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -57,6 +57,8 @@ export interface ConnectionStatus {
 	probeCapabilities?: Partial<CapabilityFlags> | null;
 	/** Probe-only capabilities keyed by wire model id for selected-model resolution. */
 	probeModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>> | null;
+	/** Probe-only per-model context windows by tier, when a runtime lists context tiers (e.g. copilot-sdk). */
+	probeModelContextWindows?: Readonly<CopilotModelContextWindows> | null;
 	/** Wire model id the probe-only capabilities were read from, when known. */
 	probeModelId?: string | null;
 	/** Diagnostic notes from the last probe (e.g. wire-model mismatch warnings). */

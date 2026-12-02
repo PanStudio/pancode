@@ -511,6 +511,9 @@ export function settleFinishedRun(
 			checkoutChanges: receipt.checkoutChanges
 				? { ...receipt.checkoutChanges, changedPaths: [...receipt.checkoutChanges.changedPaths] }
 				: null,
+			...(receipt.readPaths !== undefined
+				? { readPaths: { count: receipt.readPaths.count, paths: [...receipt.readPaths.paths] } }
+				: {}),
 			hostVerification: host
 				? {
 						reason: host.reason ?? null,

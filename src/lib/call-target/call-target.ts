@@ -184,13 +184,6 @@ const CALL_ACTION_OBJECT_MAX_CHARS = 64;
 export const CALL_TARGET_MAX_CHARS = 120;
 
 /**
- * The same line for a worker's ask. A main card opens the exact invocation with
- * its inspect key; a worker's arguments stay in the worker, so this line is all
- * the operator can read of the command they are approving.
- */
-export const WORKER_CALL_TARGET_MAX_CHARS = 1000;
-
-/**
  * The verb and object field for each tool PanCode ships, plus the ACP tool kinds
  * a delegated peer reports. A tool absent from this table gets the neutral
  * `calling` verb, never a verb guessed from its name.

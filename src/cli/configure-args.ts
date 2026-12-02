@@ -59,8 +59,8 @@ Non-interactive flags:
   --max-tokens <N>                 output token capability override
   --reasoning <true|false>         capability override
   --context-tier <default|long_context>
-                                   copilot-sdk only: long_context asks Copilot for the model's
-                                   long-context prompt budget and prices; default clears it
+                                   copilot-sdk only: long_context (default) uses the model's
+                                   long-context prompt budget and prices; default opts out
 `;
 
 export interface ParsedArgs {
@@ -98,7 +98,7 @@ export interface ParsedArgs {
 	contextWindow?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
-	/** `--context-tier`: copilot-sdk only; `default` clears an existing opt-in. */
+	/** `--context-tier`: copilot-sdk only; `default` opts out of `long_context`, `long_context` clears the opt-out. */
 	contextTier?: CopilotContextTier;
 	/** `--verify` true, `--no-verify` false, absent leaves each path's default. */
 	verify?: boolean;

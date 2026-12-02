@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "b4fec859cc7fdd6a73ebb04a1dbe856d56e2a9844e10f2f5811829b5af252984",
+		"sha256": "59596b9dd007efcb76f12e720f77e68b71ca038d257c7181f9b6f330e59a69cd",
 		"rows": 52,
 		"revoked": 0
 	},
@@ -10,7 +10,7 @@
 			"kind": "extension",
 			"name": "arena",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.1",
 			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
 			"category": null,
 			"tier": "core",
@@ -18,14 +18,14 @@
 			"source": {
 				"path": "hub/packs/extensions/arena"
 			},
-			"sha256": "77e7c8e0722664e41c05d491616b35cb492b63531bbda0d78b8dfa134ed1eee1",
+			"sha256": "c9867603209969e34392d7b02a05e2811f568483d54bd91764cf637c4a647169",
 			"install": "pancode hub install extension:arena"
 		},
 		{
 			"kind": "extension",
 			"name": "campaign",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.7",
 			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
 			"category": null,
 			"tier": "core",
@@ -33,7 +33,7 @@
 			"source": {
 				"path": "hub/packs/extensions/campaign"
 			},
-			"sha256": "4525409701e79bc460d58b2992ac779ada980729ecf23b99df7801b4956b5a49",
+			"sha256": "de8877efe9c31047a25a91cc858ff30449f210a254b09a5bb568b52aacbb3daf",
 			"install": "pancode hub install extension:campaign"
 		},
 		{
@@ -87,7 +87,7 @@
 			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
-			"version": "0.1.0",
+			"version": "0.1.7",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
 			"category": null,
 			"tier": "core",
@@ -95,7 +95,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "84e60e024056e1ec9b3889e454bb1290d695bd49bd7933e54257b2759100c663",
+			"sha256": "a3631f698fc066958cecaca691bef979a313cb60ccc747fd5cef1d04d3e2f601",
 			"install": "pancode hub install extension:research"
 		},
 		{

@@ -174,9 +174,9 @@ entries:
     name: campaign
     description: Run one seeded project across a roster of models and report how
       each run ended, its gates, refusals and tokens.
-    version: 0.1.6
+    version: 0.1.7
     sourceUrl: packs/extensions/campaign
-    sha256: 235b56519111b7ba86fa4d22ab35fe497f87f9ecaadc376e8f1cb4856a6dafeb
+    sha256: de8877efe9c31047a25a91cc858ff30449f210a254b09a5bb568b52aacbb3daf
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
@@ -1217,9 +1217,9 @@ entries:
     name: research
     description: Hill-climb one metric of a project check with agent runs, measured
       and kept only on a clear improvement.
-    version: 0.1.4
+    version: 0.1.7
     sourceUrl: packs/extensions/research
-    sha256: 2ed74a62289f648082cfee6084206af634cdf131c3fa156d10d3b5eafbde5592
+    sha256: a3631f698fc066958cecaca691bef979a313cb60ccc747fd5cef1d04d3e2f601
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f

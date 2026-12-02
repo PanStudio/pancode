@@ -34,7 +34,6 @@ surfaces: [attended, headless]
   revise it there if it changes.
 - {context} Content marked [evicted] comes back with `context` scope=recall. {self_compact} At a natural
   boundary, `self_compact` keeps a handoff you wrote.
-- {pancode_docs} Questions about PanCode itself (commands, settings, connections, fleets): `pancode_docs` first, live
-  values from context scope=settings, changes through configure_pancode; those results carry the procedure under
-  Guidance. Never for a question about the
-  workspace.
+- {pancode_docs} PanCode itself: `pancode_docs` first, live values from context scope=settings, changes via
+  configure_pancode (Guidance carries procedures). Never guess PanCode's limits, caps or defaults from memory:
+  query `pancode_docs` or say you do not know. Never for the workspace.

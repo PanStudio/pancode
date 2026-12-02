@@ -68,6 +68,11 @@ export interface RunEffects {
 	 */
 	failedMutationPaths: ReadonlySet<string>;
 	/**
+	 * Paths read cleanly by read-only file/search tools during the run, workspace-relative where inside
+	 * `cwd` (#87). Kept bounded on read-only and council member run records.
+	 */
+	readPaths: ReadonlySet<string>;
+	/**
 	 * The checks the run ran to a clean exit since its last workspace mutation, each named as the receipt files it: a
 	 * declared check under its id, else a bash check under its full command as the board files it, else its vocabulary
 	 * label, else the classifier's name (S1, x8-2). A mutation clears
@@ -211,6 +216,7 @@ export interface RunEffectsRecorder {
 
 interface PendingEffects {
 	proofCheck: string | null;
+	readPath: string | null;
 	tool: string;
 	args: Record<string, unknown> | undefined;
 	toolCallId: string;
@@ -225,6 +231,35 @@ interface PendingEffects {
 	unresolved?: true;
 	/** Pre-call stat fingerprints for opaque shell targets, so a failed shell drops refusal only if the file changed. */
 	beforeStats?: Map<string, string | null>;
+}
+
+const READ_PATH_TOOLS: ReadonlySet<string> = new Set([
+	ToolNames.Read,
+	ToolNames.Grep,
+	ToolNames.Find,
+	ToolNames.Ls,
+	ToolNames.CodeNav,
+]);
+
+function rawReadToolTarget(args: Record<string, unknown>): string | null {
+	if (typeof args.path === "string") return args.path;
+	if (typeof args.file_path === "string") return args.file_path;
+	if (typeof args.file === "string") return args.file;
+	return null;
+}
+
+function readToolTargetPath(toolName: string, args: Record<string, unknown> | undefined, cwd: string): string | null {
+	if (!READ_PATH_TOOLS.has(toolName) || args === undefined) return null;
+	const raw = rawReadToolTarget(args);
+	if (raw === null) return null;
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return null;
+	const resolved = path.resolve(cwd, trimmed);
+	if (isSameOrDescendant(resolved, cwd)) {
+		const rel = path.relative(cwd, resolved);
+		return rel.length > 0 ? rel : ".";
+	}
+	return resolved;
 }
 
 function pathStatFingerprint(target: string): string | null {
@@ -609,6 +644,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 	const outputTarget = checkOutputReader(cwd, options.env, options.scratchRoots, undefined, Date.now());
 	const declaredChecks = declaredVerifierCommands(cwd, options.sessionVerifiers);
 	const mutatedPaths = new Set<string>();
+	const readPaths = new Set<string>();
 	const failedMutationPaths = new Set<string>();
 	const validationCommands = new Set<string>();
 	const validationOutcomes = new Map<string, boolean>();
@@ -659,10 +695,12 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			if (reading.verdict === "check") checkingCalls.set(toolCallId, null);
 			// An opaque call is tracked even when it exposed no path and no
 			// command, because the fact that it ran at all is the finding.
+			const readPath = readToolTargetPath(toolName, args, cwd);
 			const chain = toolName === "gateway" && args?.op === "chain";
 			if (
 				!chain &&
 				!reading.opaque &&
+				readPath === null &&
 				reading.paths.length === 0 &&
 				validationCommands.length === 0 &&
 				validationName === null &&
@@ -675,6 +713,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					: undefined;
 			pending.set(toolCallId, {
 				proofCheck,
+				readPath,
 				tool: toolName,
 				args,
 				toolCallId,
@@ -836,6 +875,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				if (recordWasComplete) options.onWriteRecordDowngraded?.({ ...downgrade });
 			}
 			for (const target of reading.paths) mutatedPaths.add(target);
+			if (effects.readPath !== null && effects.outcome === "ok") readPaths.add(effects.readPath);
 			if (fresh && statusAttributable() && reading.shell?.outsideCwd !== true && reading.shell?.outsideLockedEnv !== true)
 				for (const command of effects.validationCommands) validationCommands.add(command);
 			if (effects.tool === ToolNames.Bash && reading.shellCommand !== null) {
@@ -896,6 +936,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 			return {
 				proofs: currentProofs,
 				mutatedPaths: new Set(mutatedPaths),
+				readPaths: new Set(readPaths),
 				failedMutationPaths: new Set([...failedMutationPaths].filter((target) => !mutatedPaths.has(target))),
 				validationCommands: new Set(validationCommands),
 				validationOutcomes: new Map(validationOutcomes),

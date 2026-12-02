@@ -51,6 +51,8 @@ import type {
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 import type { SpawnedWorkerResult } from "./worker-spawn.js";
 
+const MAX_RECEIPT_READ_PATHS = 64;
+
 export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningAttempt) {
 	const { collectReproducibility, safety } = rt.core;
 	const {
@@ -115,11 +117,16 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
 		const checkFreshness = runEffects.checkFreshness();
+		const effectsSnapshot = runEffects.snapshot();
 		const typedValidations = [
 			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-			...typedValidationFactsFromObservedEffects(runEffects.snapshot()),
+			...typedValidationFactsFromObservedEffects(effectsSnapshot),
 		];
-		const unclassified = unclassifiedAfterLastCheck(runEffects.snapshot());
+		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
+		const observedReads =
+			(lifecycle.readOnly || req.council !== undefined) && effectsSnapshot.readPaths.size > 0
+				? [...effectsSnapshot.readPaths].sort()
+				: [];
 		const unfinished = snapshotUnfinishedTools(inFlightTools);
 		const telemetryIngestionErrors = telemetryIngestionErrorsOf(result);
 		const workspaceMutationPossible =
@@ -182,6 +189,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			...(tokenMeter.toolRounds ? { toolRounds: tokenMeter.toolRounds } : {}),
 			...(upstreamResponses.length > 0 ? { upstreamResponses: [...upstreamResponses] } : {}),
 			...(capturedOutput !== undefined ? { output: capturedOutput } : {}),
+			...(observedReads.length > 0
+				? { readPaths: { count: observedReads.length, paths: observedReads.slice(0, MAX_RECEIPT_READ_PATHS) } }
+				: {}),
 			...(attempt.externalTelemetry ? { externalTelemetry: attempt.externalTelemetry } : {}),
 			compiledPromptHash: lifecycle.compiledPromptHash,
 			staticCompositionHash: lifecycle.staticCompositionHash,

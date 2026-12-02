@@ -197,10 +197,11 @@ export function permissionChoices(
 		);
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
-		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
+		const count = view.egressOriginCount ?? 1;
+		const target = count > 1 ? `these ${count} origins` : "it";
 		return choiceList(
-			`sandboxed commands reach ${pronoun} until this session ends or restarts`,
-			`refuses ${pronoun} until this session ends or restarts`,
+			`sandboxed commands reach ${target} until this session ends or restarts`,
+			`refuses ${target} until this session ends or restarts`,
 		);
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {

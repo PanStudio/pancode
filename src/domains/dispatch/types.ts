@@ -1099,6 +1099,8 @@ export interface RunResult {
 		changedPaths: string[];
 		attribution: "observed-delta";
 	};
+	/** Bounded list of paths a read-only or council member read cleanly during the run (#87). */
+	readPaths?: { count: number; paths: string[] };
 	compiledPromptHash: string | null;
 	staticCompositionHash: string | null;
 	sessionShellHash?: string | null;

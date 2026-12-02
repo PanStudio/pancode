@@ -6,7 +6,7 @@ import type { PermissionRequestedPayload } from "../../core/telemetry/live-event
 import { ToolNames } from "../../core/tool-names.js";
 import { COMMAND_CONSEQUENCE_MAX_SEVERE, fitConsequenceLine } from "../../domains/safety/command-consequence.js";
 import { decisionActionClass } from "../../domains/safety/decision-presentation.js";
-import { sanitizeCallTargetText, WORKER_CALL_TARGET_MAX_CHARS } from "../../lib/call-target/call-target.js";
+import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { axisViewFromId } from "../../session-control/approval-request-facts.js";
 import type { ApprovalRequestView } from "../../session-control/approval-request-view.js";
 import type { PermissionCountdownReader, PermissionWindowReader, WorkerWindowReader } from "../permission-overlay.js";
@@ -27,8 +27,8 @@ function liveWorkerEscalationRunId(payload: PermissionRequestedPayload): string 
 /**
  * The sentences a worker wrote from its own full arguments. They cross the
  * stdout seam as data, so each is sanitized again, and anything that is not a
- * short list of strings is dropped. The host never rebuilds them from the
- * bounded `target`, which is flattened to one line and cut.
+ * short list of strings is dropped. The host never rebuilds them from `target`,
+ * which is flattened to one redacted line.
  */
 function workerConsequenceLines(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
@@ -60,7 +60,7 @@ function workerEscalationEntry(payload: PermissionRequestedPayload, autonomy: st
 			payload.rejection?.short ??
 			(typeof payload.summary === "string" ? payload.summary : `${payload.tool ?? "worker"} requires approval`),
 		...(typeof payload.target === "string" && payload.target.length > 0
-			? { target: sanitizeCallTargetText(payload.target).slice(0, WORKER_CALL_TARGET_MAX_CHARS) }
+			? { target: sanitizeCallTargetText(payload.target) }
 			: {}),
 		...(consequence.length > 0 ? { consequence } : {}),
 		fallback: payload.fallback === "fail" ? "fail" : "deny",

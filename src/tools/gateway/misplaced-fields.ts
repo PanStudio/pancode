@@ -80,3 +80,58 @@ export function misplacedFieldHint(schema: unknown, args: Readonly<Record<string
 	}
 	return `Misplaced fields: ${parts.join("; ")}. A nested object closed too early leaves its last fields at the top level.`;
 }
+
+const MAX_WALK_DEPTH = 16;
+const MAX_NULLED_PATHS = 8;
+
+function collectNestedNulls(value: unknown, prefix: string, depth: number, out: string[]): void {
+	if (depth > MAX_WALK_DEPTH) return;
+	const entries = Array.isArray(value)
+		? value.map((elem, i) => [String(i), elem] as const)
+		: isRecord(value)
+			? Object.entries(value)
+			: null;
+	if (entries === null) return;
+	for (const [segment, child] of entries) {
+		const key = prefix.length === 0 ? segment : `${prefix}.${segment}`;
+		if (child === null) {
+			if (depth >= 1) out.push(key);
+		} else if (Array.isArray(child) || isRecord(child)) {
+			collectNestedNulls(child, key, depth + 1, out);
+		}
+	}
+}
+
+function errorPathsFromMessage(message: string): Set<string> {
+	const head = message.split("\n\nReceived arguments:")[0] ?? message;
+	const paths = new Set<string>();
+	for (const line of head.split("\n")) {
+		const match = /^\s*-\s+([^\s:]+):/u.exec(line);
+		if (!match?.[1]) continue;
+		paths.add(
+			match[1]
+				.replace(/^\//u, "")
+				.replaceAll("/", ".")
+				.replace(/\[(\d+)\]/gu, ".$1"),
+		);
+	}
+	return paths;
+}
+
+/**
+ * One line naming nested fields inside objects or arrays that arrived as `null`
+ * and were rejected by validation, or null when there are none.
+ */
+export function nulledNestedFieldHint(errorMessage: string, args: Readonly<Record<string, unknown>>): string | null {
+	const errorPaths = errorPathsFromMessage(errorMessage);
+	if (errorPaths.size === 0) return null;
+	const nestedNulls: string[] = [];
+	collectNestedNulls(args, "", 0, nestedNulls);
+	const matched = nestedNulls
+		.filter((key) => errorPaths.has(key))
+		.map((key) => key.replace(/\.(\d+)(?=\.|$)/gu, "[$1]"));
+	if (matched.length === 0) return null;
+	const shown = matched.slice(0, MAX_NULLED_PATHS).map(quote).join(", ");
+	const more = matched.length > MAX_NULLED_PATHS ? ` (+${matched.length - MAX_NULLED_PATHS} more)` : "";
+	return `Nulled nested fields: ${shown}${more} arrived as null. Nested free-form objects under gateway args can be nulled by the model or route; retry with explicit non-null values, or use a direct tool or non-Gemini route.`;
+}

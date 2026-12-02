@@ -21,7 +21,7 @@ import { setConnectionCatalogRows } from "./connection-catalog-rows.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
 import {
 	type ConnectionDescriptor,
-	type CopilotContextTier,
+	type CopilotModelContextWindows,
 	copilotContextTierOf,
 } from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
@@ -48,13 +48,11 @@ export interface ConnectionModelSnapshot {
 	 * Each model's context window on every tier the listing published, for runtimes whose window depends on a
 	 * connection's context tier. `modelCapabilities` holds the writing connection's tier; this lets any tier resolve.
 	 */
-	modelContextWindows?: Record<string, CachedContextWindows>;
+	modelContextWindows?: CopilotModelContextWindows;
 	/** The connection's own price and limits per model (OpenRouter `/models/user`), over the public catalog row. */
 	modelRates?: Record<string, CatalogRow>;
 	observedAt: string;
 }
-
-export type CachedContextWindows = Partial<Record<CopilotContextTier, number>>;
 
 /** The listed capabilities a later process may trust: they describe the account's model, not a serving state. */
 export type CachedModelCapabilities = Partial<
@@ -71,7 +69,7 @@ interface ConnectionModelCacheOptions {
 	modelLabels?: Readonly<Record<string, string>>;
 	modelCreatedAt?: Readonly<Record<string, string>>;
 	modelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>;
-	modelContextWindows?: Readonly<Record<string, CachedContextWindows>>;
+	modelContextWindows?: Readonly<CopilotModelContextWindows>;
 	modelRates?: Readonly<Record<string, CatalogRow>>;
 }
 
@@ -165,15 +163,15 @@ function normalizedRates(models: ReadonlyArray<string>, rates: unknown): Record<
 function normalizedContextWindows(
 	models: ReadonlyArray<string>,
 	windows: unknown,
-): Record<string, CachedContextWindows> | undefined {
+): CopilotModelContextWindows | undefined {
 	if (typeof windows !== "object" || windows === null || Array.isArray(windows) || models.length === 0) return undefined;
 	const source = windows as Record<string, unknown>;
-	const out: Record<string, CachedContextWindows> = {};
+	const out: CopilotModelContextWindows = {};
 	for (const id of models) {
 		const row = source[id];
 		if (typeof row !== "object" || row === null || Array.isArray(row)) return undefined;
 		const tiers = row as Record<string, unknown>;
-		const entry: CachedContextWindows = {};
+		const entry: CopilotModelContextWindows[string] = {};
 		if (positiveInteger(tiers.default)) entry.default = tiers.default;
 		if (positiveInteger(tiers.long_context)) entry.long_context = tiers.long_context;
 		out[id] = entry;

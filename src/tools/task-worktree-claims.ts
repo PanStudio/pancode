@@ -141,21 +141,35 @@ function preservedView(
 	};
 }
 
+/** Whether `refs/heads/<branch>` exists, is provably absent (`rev-parse --verify --quiet` exit 1), or could not be checked. */
+function branchState(canonical: string, branch: string): "exists" | "missing" | "unknown" {
+	try {
+		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+		return "exists";
+	} catch (error) {
+		// `--verify --quiet` exits 1 with no output for a missing ref; any other failure leaves the question open.
+		return (error as { status?: unknown }).status === 1 ? "missing" : "unknown";
+	}
+}
+
 /**
  * A claim whose branch and working tree are both gone. Either one surviving
  * may hold the run's only copy of its work, and a git failure is not proof of
  * absence, so both count as not stale.
  */
 function claimIsStale(canonical: string, claim: Pick<TaskClaim, "branch" | "path">): boolean {
-	if (existsSync(claim.path)) return false;
-	try {
-		git(canonical, ["rev-parse", "--verify", "--quiet", `refs/heads/${claim.branch}`]);
-		return false;
-	} catch (error) {
-		// `--verify --quiet` exits 1 with no output for a missing ref; any other
-		// failure leaves the question open.
-		return (error as { status?: unknown }).status === 1;
-	}
+	return !existsSync(claim.path) && branchState(canonical, claim.branch) === "missing";
+}
+
+function removeTaskClaim(
+	canonical: string,
+	claim: Pick<TaskClaim, "branch" | "ownerPath" | "path">,
+	deleteBranch: boolean,
+): void {
+	if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
+	else git(canonical, ["worktree", "prune"]);
+	if (deleteBranch) git(canonical, ["branch", "-D", claim.branch]);
+	rmSync(claim.ownerPath, { force: true });
 }
 
 /**
@@ -207,16 +221,64 @@ export function recoverTaskWorktrees(
 				result.preserved.push(preservedView(claim, "abandoned", held, canonical));
 				continue;
 			}
-			if (existsSync(claim.path)) git(canonical, ["worktree", "remove", "--force", claim.path]);
-			else git(canonical, ["worktree", "prune"]);
-			git(canonical, ["branch", "-D", claim.branch]);
-			rmSync(claim.ownerPath, { force: true });
+			removeTaskClaim(canonical, claim, true);
 			result.removed.push(claim.runId);
 		} catch (error) {
 			result.failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
 		}
 	}
 	return result;
+}
+
+/**
+ * Prune settled task worktrees whose branches are already merged into HEAD (or deleted) and whose
+ * working trees hold no uncommitted changes (#80, #93). Active and abandoned crash worktrees are
+ * never touched. Returns any pruning failures so callers can report them.
+ */
+export function pruneMergedTaskWorktrees(
+	root: string,
+	options: { allowedParents?: ReadonlyArray<string>; excludeRunId?: string } = {},
+): ReadonlyArray<{ runId: string; message: string }> {
+	const failed: Array<{ runId: string; message: string }> = [];
+	let canonical: string;
+	try {
+		canonical = realpathSync(root);
+	} catch {
+		return failed;
+	}
+	try {
+		git(canonical, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+	} catch {
+		return failed;
+	}
+	const parents = options.allowedParents ?? [diskWorktreeParent(canonical)];
+	for (const claim of readTaskClaims(canonical, parents)) {
+		if (claim.state !== "settled" || claim.runId === options.excludeRunId) continue;
+		const branch = branchState(canonical, claim.branch);
+		if (branch === "unknown") continue;
+		if (branch === "exists") {
+			try {
+				git(canonical, ["merge-base", "--is-ancestor", `refs/heads/${claim.branch}`, "HEAD"]);
+			} catch {
+				// Branch still holds commits not on HEAD: keep it.
+				continue;
+			}
+		}
+		if (existsSync(claim.path)) {
+			try {
+				const dirty = git(claim.path, ["status", "--porcelain", "--untracked-files=all"]);
+				if (dirty.length > 0) continue;
+			} catch {
+				continue;
+			}
+		}
+		try {
+			removeTaskClaim(canonical, claim, branch === "exists");
+		} catch (error) {
+			failed.push({ runId: claim.runId, message: error instanceof Error ? error.message : String(error) });
+		}
+	}
+	return failed;
 }
 
 /**
