@@ -90,10 +90,6 @@ export function contestIsolationOf(
 	return "enforced";
 }
 
-function teamSlotFromView(view: CollectiveView): number | undefined {
-	return view.attempts.find((attempt) => attempt.slot !== undefined)?.slot;
-}
-
 /**
  * Coordinator-only summary of a contest, council, or review collective. Never sent to candidates, judges, or reviewers.
  * Surfaces `isolation: unenforced` explicitly whenever isolation is unenforced and never calls a collective "sealed".
@@ -110,18 +106,12 @@ function renderCollectiveBoard(
 	for (const task of view.tasks) {
 		lines.push(`  task ${task.id}: ${task.state} (${task.attempts.length} attempts)`);
 	}
-	if (teams.length > 0) {
-		const ordered = [...teams].sort(
-			(left, right) =>
-				(teamSlotFromView(left) ?? Number.MAX_SAFE_INTEGER) - (teamSlotFromView(right) ?? Number.MAX_SAFE_INTEGER),
-		);
-		for (const team of ordered) {
-			const slot = teamSlotFromView(team);
-			const label = slot !== undefined ? `slot ${slot} (${team.id}, ` : `${team.id} (`;
-			lines.push(
-				`  team ${label}status=${team.status}, members=${team.members.length}, attempts=${team.attempts.length})`,
-			);
-		}
+	const orderedTeams = teams
+		.map((team) => ({ team, slot: team.attempts.find((attempt) => attempt.slot !== undefined)?.slot }))
+		.sort((left, right) => (left.slot ?? Number.MAX_SAFE_INTEGER) - (right.slot ?? Number.MAX_SAFE_INTEGER));
+	for (const { team, slot } of orderedTeams) {
+		const label = slot !== undefined ? `slot ${slot} (${team.id}, ` : `${team.id} (`;
+		lines.push(`  team ${label}status=${team.status}, members=${team.members.length}, attempts=${team.attempts.length})`);
 	}
 	for (const barrier of view.barriers) {
 		const present = barrier.present.join(", ") || "none";
