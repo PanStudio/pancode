@@ -4,15 +4,18 @@
  * `pancode config export`: serialize the allowlisted portable leaves of the
  * user's settings to a named YAML document on stdout or `--out <file>`.
  */
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { readSettings } from "../core/config.js";
+import { parse as parseYaml } from "yaml";
+import { readSettings, settingsPath } from "../core/config.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
+import { isRecord } from "../core/type-guards.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import {
 	buildPortableSettingsExport,
 	describeSettingsError,
-	listOmittedMachineBoundKeys,
+	listOmittedRawSettingKeys,
 	PORTABLE_SETTING_LEAVES,
 	type TextSink,
 } from "./config-portable.js";
@@ -66,7 +69,14 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 	} catch (error) {
 		return fail("usage", describeSettingsError(error), EXIT_CODES.notStarted);
 	}
-	const omittedKeys = listOmittedMachineBoundKeys(settings);
+	let rawSettings: Record<string, unknown> | null = null;
+	try {
+		const rawDoc = parseYaml(readFileSync(settingsPath(), "utf8"));
+		if (isRecord(rawDoc)) rawSettings = rawDoc;
+	} catch {
+		rawSettings = null;
+	}
+	const omittedKeys = listOmittedRawSettingKeys(rawSettings, exported.settings);
 	const omittedHeader = omittedKeys.length > 0 ? `# Omitted machine-bound keys: ${omittedKeys.join(", ")}\n` : "";
 	const yaml = `${omittedHeader}${renderYamlPreservingLayout(null, exported)}`;
 	const json = parsed.flags.json === true;
