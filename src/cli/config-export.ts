@@ -12,6 +12,7 @@ import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import {
 	buildPortableSettingsExport,
 	describeSettingsError,
+	listOmittedMachineBoundKeys,
 	PORTABLE_SETTING_LEAVES,
 	type TextSink,
 } from "./config-portable.js";
@@ -65,9 +66,16 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 	} catch (error) {
 		return fail("usage", describeSettingsError(error), EXIT_CODES.notStarted);
 	}
-	const yaml = renderYamlPreservingLayout(null, exported);
+	const omittedKeys = listOmittedMachineBoundKeys(settings);
+	const omittedHeader = omittedKeys.length > 0 ? `# Omitted machine-bound keys: ${omittedKeys.join(", ")}\n` : "";
+	const yaml = `${omittedHeader}${renderYamlPreservingLayout(null, exported)}`;
 	const json = parsed.flags.json === true;
-	const meta = { name: exported.name, description: exported.description, pancodeVersion: exported.pancodeVersion };
+	const meta = {
+		name: exported.name,
+		description: exported.description,
+		pancodeVersion: exported.pancodeVersion,
+		...(omittedKeys.length > 0 ? { omittedKeys } : {}),
+	};
 	if (parsed.flags.out !== undefined && parsed.flags.out !== "-") {
 		const targetFile = resolve(options.cwd ?? process.cwd(), parsed.flags.out);
 		try {
@@ -77,7 +85,10 @@ export function runConfigExportCommand(args: ReadonlyArray<string>, options: Con
 		}
 		if (json)
 			writeJson(stdout, jsonDocument({ ...meta, file: targetFile, allowlistCount: PORTABLE_SETTING_LEAVES.size }));
-		else stdout.write(`Exported portable settings '${exported.name}' to ${targetFile}.\n`);
+		else {
+			const omittedNote = omittedKeys.length > 0 ? ` Omitted machine-bound keys: ${omittedKeys.join(", ")}.` : "";
+			stdout.write(`Exported portable settings '${exported.name}' to ${targetFile}.${omittedNote}\n`);
+		}
 		return EXIT_CODES.success;
 	}
 	if (json) writeJson(stdout, jsonDocument({ ...meta, settings: exported.settings, yaml }));

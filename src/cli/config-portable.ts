@@ -187,6 +187,44 @@ function portableLeafProblem(path: string, value: unknown): string | null {
 	return null;
 }
 
+/**
+ * Summarize the populated machine-bound keys/sections present in `settings` that portable export omits
+ * (never including any credential, path, host, or other value — only stable key/section labels).
+ */
+export function listOmittedMachineBoundKeys(settings: Readonly<PancodeSettings>): string[] {
+	const omitted: string[] = [];
+	if (settings.connections.length > 0) omitted.push("connections");
+	if (settings.chat.connection) omitted.push("chat.connection");
+	if (settings.chat.model) omitted.push("chat.model");
+	if (settings.chat.modelPicker.cycleSet.length > 0 || settings.chat.modelPicker.favorites.length > 0) {
+		omitted.push("chat.modelPicker");
+	}
+	if (settings.chat.steering?.triage?.connection || settings.chat.steering?.triage?.model) {
+		omitted.push("chat.steering.triage");
+	}
+	if (settings.fleet.default.connection) omitted.push("fleet.default.connection");
+	if (settings.fleet.default.model) omitted.push("fleet.default.model");
+	if (settings.fleet.defaultNode) omitted.push("fleet.defaultNode");
+	if (Object.keys(settings.fleet.profiles).length > 0) omitted.push("fleet.profiles");
+	if (Object.keys(settings.fleet.agentProfiles).length > 0) omitted.push("fleet.agentProfiles");
+	if (Object.keys(settings.fleet.rosters ?? {}).length > 0) omitted.push("fleet.rosters");
+	if ((settings.fleet.nodes?.length ?? 0) > 0) omitted.push("fleet.nodes");
+	if (
+		typeof settings.fleet.worktrees?.root === "string" &&
+		!PORTABLE_WORKTREE_ROOT_MODES.has(settings.fleet.worktrees.root)
+	) {
+		omitted.push("fleet.worktrees.root");
+	}
+	if (settings.context.memory.connection || settings.context.memory.model) omitted.push("context.memory");
+	if (settings.context.compaction.model || settings.context.compaction.systemPrompt) omitted.push("context.compaction");
+	if (settings.context.semantic?.connection || settings.context.semantic?.model) omitted.push("context.semantic");
+	if (Object.keys(settings.funding ?? {}).length > 0) omitted.push("funding");
+	if (settings.systemOne !== undefined) omitted.push("systemOne");
+	if (Object.keys(settings.models ?? {}).length > 0) omitted.push("models");
+	if (settings.store !== undefined) omitted.push("store");
+	return omitted;
+}
+
 /** Build the portable settings subset strictly from `PORTABLE_SETTING_LEAVES`. */
 export function extractPortableSettings(settings: Readonly<PancodeSettings>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
