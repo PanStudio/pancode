@@ -263,7 +263,7 @@
 			"effectiveFrom": "2026-12-01",
 			"effectiveFromBasis": "published",
 			"effectiveTo": null,
-			"verifiedAt": "2026-11-22",
+			"verifiedAt": "2026-12-02",
 			"rates": {
 				"input": 4,
 				"output": 20,
@@ -293,7 +293,7 @@
 			"effectiveFrom": "2026-11-22",
 			"effectiveFromBasis": "verified",
 			"effectiveTo": null,
-			"verifiedAt": "2026-11-22",
+			"verifiedAt": "2026-12-02",
 			"rates": {
 				"input": 3,
 				"output": 15,
@@ -322,7 +322,7 @@
 			"effectiveFrom": "2026-11-22",
 			"effectiveFromBasis": "verified",
 			"effectiveTo": null,
-			"verifiedAt": "2026-11-22",
+			"verifiedAt": "2026-12-02",
 			"rates": {
 				"input": 1.5,
 				"output": 7.5,

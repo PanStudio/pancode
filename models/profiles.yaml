@@ -209,7 +209,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/google/gemma-4-26B-A4B-it
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/config.json
       generationConfig: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/chat_template.jinja
