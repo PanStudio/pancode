@@ -10,6 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
+import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
@@ -843,8 +844,12 @@ function writerError(diagnostics: PluginDiagnostic[]): PluginDiagnostic | undefi
 
 function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult {
 	const { identity } = step;
-	if (identity.kind === "extension")
-		return withHubScopeLock("extension", identity.scope, plan.cwd, () => {
+	if (identity.kind === "extension") {
+		const projectRoot =
+			step.operation === "remove" && identity.scope === "project"
+				? path.dirname(path.dirname(hubPackBaseDir("extension", "project", plan.cwd)))
+				: undefined;
+		const result = withHubScopeLock("extension", identity.scope, plan.cwd, () => {
 			for (const expected of step.expected) {
 				const observed = observeHubCopy(expected.scope, expected.id, plan.cwd, "extension");
 				if (JSON.stringify(expected) !== JSON.stringify(observed))
@@ -863,6 +868,12 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 			if (step.operation === "disable") return disableExtension(identity.name, options);
 			return removeExtension(identity.name, options);
 		});
+		// Retry project `.pancode/` pruning now that `state.json.lock` has been released.
+		if (projectRoot !== undefined && result.removed && !result.recovery) {
+			pruneGeneratedProjectIgnore(projectRoot);
+		}
+		return result;
+	}
 	const scoped = { cwd: plan.cwd, scope: identity.scope, expect: { copies: step.expected } };
 	if (step.operation === "install" || step.operation === "update") {
 		const stagedPlan = staged.get(plan.id)?.get(stepKey(identity));

@@ -649,7 +649,8 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		remainingInvalid.length === 0
 	) {
 		let prunedState = false;
-		const file = statePath(target.scope, cwd);
+		const projectBase = extensionBaseDir(target.scope, cwd);
+		const file = path.join(projectBase, "state.json");
 		try {
 			assertUnchangedInstallState(EXTENSION_STATE, target.scope, cwd, writtenStateBytes);
 			unlinkSync(file);
@@ -663,11 +664,11 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 		}
 		if (prunedState) {
 			try {
-				rmdirSync(extensionBaseDir(target.scope, cwd));
+				rmdirSync(projectBase);
 			} catch {
 				// Best-effort cleanup when directory still holds another entry.
 			}
-			pruneGeneratedProjectIgnore(cwd);
+			pruneGeneratedProjectIgnore(path.dirname(path.dirname(projectBase)));
 		}
 	}
 	const packageBackup = preserve ? backup : undefined;
