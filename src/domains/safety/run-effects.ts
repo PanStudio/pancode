@@ -219,6 +219,17 @@ interface PendingEffects {
 	outcome: "ok" | "error" | "blocked" | null;
 	/** The admission's typed could-not-run marker, for a host whose engine drops an error result's details. */
 	unresolved?: true;
+	/** Pre-call stat fingerprints for opaque shell targets, so a failed shell drops refusal only if the file changed. */
+	beforeStats?: Map<string, string | null>;
+}
+
+function pathStatFingerprint(target: string): string | null {
+	try {
+		const stats = statSync(target);
+		return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}`;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -551,6 +562,10 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				verificationCommand === null
 			)
 				return;
+			const beforeStats =
+				reading.opaque && reading.paths.length > 0
+					? new Map(reading.paths.map((target) => [target, pathStatFingerprint(target)] as const))
+					: undefined;
 			pending.set(toolCallId, {
 				proofCheck,
 				tool: toolName,
@@ -562,6 +577,7 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 				mutationRevision,
 				verificationCommand,
 				outcome: null,
+				...(beforeStats !== undefined ? { beforeStats } : {}),
 			});
 		},
 		finish(toolCallId, callFailed, result) {
@@ -674,12 +690,18 @@ export function createRunEffectsRecorder(cwd: string, options: RunEffectsRecorde
 					failed,
 				});
 			if (failed) {
-				// Only a refusal (blocked before running) or a non-opaque atomic write
-				// tool that errored proves the target path was not modified. A shell
-				// command (opaque) that ran and exited non-zero may still have edited
-				// files before failing, so marking its paths refused contradicts disk.
-				if (effects.outcome === "blocked" || !reading.opaque) {
-					for (const target of reading.paths) failedMutationPaths.add(target);
+				// Keep every failed write target refused unless an allowed opaque shell call
+				// actually changed the file on disk (stat fingerprint moved across the call).
+				for (const target of reading.paths) {
+					if (
+						reading.opaque &&
+						effects.outcome !== "blocked" &&
+						effects.beforeStats !== undefined &&
+						pathStatFingerprint(target) !== effects.beforeStats.get(target)
+					) {
+						continue;
+					}
+					failedMutationPaths.add(target);
 				}
 				return;
 			}
