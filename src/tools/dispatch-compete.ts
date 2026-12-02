@@ -125,6 +125,13 @@ interface CompeteOutcome {
 	preservedDiffs?: PreservedCandidateDiff[];
 }
 
+function formatOutsideRootsSummary(paths: ReadonlyArray<string>): string {
+	const report = leftUncommittedReport(paths);
+	if (report === undefined) return "";
+	const more = report.count > report.paths.length ? `, +${report.count - report.paths.length} more` : "";
+	return `${report.count} (${report.paths.join(", ")}${more})`;
+}
+
 function truncateCandidateDiff(patch: string): string {
 	if (Buffer.byteLength(patch, "utf8") <= PRESERVED_CANDIDATE_DIFF_MAX_BYTES) return patch;
 	let cut = patch.slice(0, PRESERVED_CANDIDATE_DIFF_MAX_BYTES);
@@ -396,7 +403,11 @@ function captureCompeteCandidates(input: {
 			if (left !== undefined) candidate.leftUncommitted = left;
 			if (committed.outsideRoots.length > 0) {
 				outsideRootsByCandidate.set(worktree.index, committed.outsideRoots);
-				outsideNote = `; outside write roots (uncommitted, verification stale): ${committed.outsideRoots.join(", ")}`;
+				const label =
+					candidate.receipt.hostVerification !== undefined
+						? "outside write roots (uncommitted, verification stale)"
+						: "outside write roots (uncommitted)";
+				outsideNote = `; ${label}: ${formatOutsideRootsSummary(committed.outsideRoots)}`;
 			}
 		}
 		const diffStat = candidateDiffStat(root, worktree.branch);
@@ -791,17 +802,18 @@ export async function runCompete(
 				return finishOutcome(null, `judge picked candidate ${pick}, whose builder failed; the operator decides`);
 			}
 			const pickedOutside = outsideRootsByCandidate.get(pick) ?? [];
-			if (pickedOutside.length > 0) {
+			if (pickedOutside.length > 0 && pickedRun.receipt.hostVerification !== undefined) {
+				const outsideSummary = formatOutsideRootsSummary(pickedOutside);
 				const recorded = await recordDecision(
 					noWinner(
-						`judge picked candidate ${pick}, whose worktree had changes outside write roots (${pickedOutside.join(", ")}); host verification ran on the wider worktree and is stale`,
+						`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification ran on the wider worktree and is stale`,
 					),
 					judgeRun.pendingGate,
 				);
 				board?.recordVerdict({ outcome: "no-winner", decision: recorded.artifact.id, packet: judgePacket.digest });
 				return finishOutcome(
 					null,
-					`judge picked candidate ${pick}, whose worktree had changes outside write roots (${pickedOutside.join(", ")}); host verification is stale for the narrowed commit`,
+					`judge picked candidate ${pick}, whose worktree had changes outside write roots (${outsideSummary}); host verification is stale for the narrowed commit`,
 				);
 			}
 			const pickedHostVerification = pickedRun.receipt.hostVerification;
