@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { accessSync, existsSync, constants as fsConstants, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExtensionCliPathDeclaration } from "@pancode/sdk/pack";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
@@ -536,23 +536,22 @@ function absentPackVerb(verb: string, workspace: string): AbsentPackVerb | null 
 
 const withNewline = (text: string): string => (text.endsWith("\n") ? text : `${text}\n`);
 
+function isExistingDirReadOnly(dir: string): boolean {
+	try {
+		accessSync(dir, fsConstants.W_OK);
+		return false;
+	} catch (error) {
+		const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+		return code === "EROFS" || code === "EACCES" || code === "EPERM";
+	}
+}
+
 /**
  * Run one extension operator command with no session. Progress from a long command goes to stderr, one line
  * each; the output's exit code, when it sets one, becomes the process exit status. `wrap` prints the answer as
  * `extensions run --json` does. For a `verb`, the first SIGINT, SIGTERM or SIGHUP aborts the command's `ctx.signal`
  * and its answer is still printed before the process exits 130, 143 or 129; a second one stops waiting.
  */
-function isExistingDirReadOnly(dir: string): boolean {
-	if (!existsSync(dir)) return false;
-	try {
-		accessSync(dir, fsConstants.W_OK);
-		return false;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		return code === "EROFS" || code === "EACCES" || code === "EPERM";
-	}
-}
-
 async function runHeadlessCommand(
 	id: string,
 	command: string,
