@@ -469,25 +469,81 @@ function receiptText(parts: readonly ReceiptPart[]): string {
 }
 
 /**
+ * When the session's API equivalent covers only some calls, name the unpriced
+ * models and their share of session tokens (or calls when tokens are unknown).
+ */
+function unpricedModelsNote(view: TelemetryView, economy: EconomyProjection): string | null {
+	const api = economy.total.apiEquivalent;
+	if ("refused" in api) return null;
+	if (api.sum.unknownCount === 0 || api.sum.coverage.measured + api.sum.coverage.estimated === 0) return null;
+	const unpricedKeys = economy.groups.model
+		.filter((group) => !("refused" in group.apiEquivalent) && group.apiEquivalent.sum.unknownCount > 0)
+		.map((group) => group.key);
+	if (unpricedKeys.length === 0) return null;
+	const byModel = view.cost("model");
+	const groupMap = new Map(byModel.groups.map((group) => [group.key, group]));
+	const knownNumber = (quantity: Quantity | undefined): number => {
+		if (quantity === undefined) return 0;
+		const value = factKnownValue(quantity.fact);
+		return Number.isFinite(value) && value > 0 ? value : 0;
+	};
+	const totalTokens = knownNumber(byModel.total.tokens);
+	const totalCalls = knownNumber(byModel.total.calls);
+	const basis: "tokens" | "calls" | null = totalTokens > 0 ? "tokens" : totalCalls > 0 ? "calls" : null;
+	const denominator = basis === "tokens" ? totalTokens : totalCalls;
+	const ranked = unpricedKeys
+		.map((key) => {
+			const group = groupMap.get(key);
+			const numerator = basis === "tokens" ? knownNumber(group?.tokens) : knownNumber(group?.calls);
+			const ratio = denominator > 0 ? numerator / denominator : 0;
+			return { key, ratio };
+		})
+		.sort((a, b) => b.ratio - a.ratio || a.key.localeCompare(b.key));
+	const formatShare = (ratio: number): string => {
+		if (basis === null || ratio <= 0) return "";
+		const pct = Math.round(ratio * 100);
+		return pct === 0 ? ` (<1% of ${basis})` : ` (${pct}% of ${basis})`;
+	};
+	const shown = ranked.slice(0, 3).map((entry) => `${entry.key}${formatShare(entry.ratio)}`);
+	const more = ranked.length > shown.length ? `, +${ranked.length - shown.length} more` : "";
+	return `unpriced: ${shown.join(", ")}${more}`;
+}
+
+/**
  * The session's receipt with the binding window of the quota accounts its calls draw on, linked by the calls' runtimes
  * and connections, when any is linked.
  */
-function sessionReceipt(economy: SessionEconomy, quota: QuotaProviders, now: number): ReceiptPart[] {
+function sessionReceipt(
+	economy: SessionEconomy,
+	quota: QuotaProviders,
+	now: number,
+	unpricedNote: string | null = null,
+): ReceiptPart[] {
 	const binding = bindingQuotaWindow(
 		linkedQuotaAccounts(quota, {
 			runtimeIds: economy.runtimeIds,
 			connectionIds: economy.projection.groups.connection.map((group) => group.key),
 		}),
 	);
-	return economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));
+	const parts = economyReceipt(economy.projection.total, binding === null ? null : bindingWindowPart(binding, now));
+	if (unpricedNote === null) return parts;
+	return parts.map((part) =>
+		part.text.startsWith("API equiv ") ? { ...part, text: `${part.text} (${unpricedNote})` } : part,
+	);
 }
 
 /** The receipt's evidence, expanded under the Session tab; a value with an unknown keeps the neutral tone. */
-function evidenceRows(economy: EconomyProjection): FactRow[] {
+function evidenceRows(economy: EconomyProjection, unpricedNote: string | null = null): FactRow[] {
 	const theme = pancodeTheme();
 	return economyEvidence(economy, "session").map(([label, value, note, unknown]) => {
 		const shown = unknown ? theme.fg("unknownValue", value) : value;
-		return note === undefined ? ([label, shown] as const) : ([label, shown, note] as const);
+		const fullNote =
+			label === "API equivalent" && unpricedNote !== null
+				? note === undefined
+					? unpricedNote
+					: `${note} ${GLYPH.sep} ${unpricedNote}`
+				: note;
+		return fullNote === undefined ? ([label, shown] as const) : ([label, shown, fullNote] as const);
 	});
 }
 
@@ -965,6 +1021,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 			];
 		else if (this.tab === 2) {
 			const premium = data.view ? summarizePremiumRequests(data.view).session : null;
+			const unpricedNote = data.view && data.economy ? unpricedModelsNote(data.view, data.economy.projection) : null;
 			body = [
 				titledRule(contentWidth, "Session", "this session, every branch"),
 				...(data.view
@@ -974,11 +1031,11 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 								data.recall,
 								data.verified,
 								sections,
-								data.economy ? sessionReceipt(data.economy, quota, now) : [],
+								data.economy ? sessionReceipt(data.economy, quota, now, unpricedNote) : [],
 								data.economy ? creditCost(data.economy.projection.total) : null,
 								premium,
 							),
-							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection) : [],
+							data.economy && this.showsEvidence() ? evidenceRows(data.economy.projection, unpricedNote) : [],
 							contentWidth,
 						)
 					: [theme.fg("annotation", data.missing)]),
