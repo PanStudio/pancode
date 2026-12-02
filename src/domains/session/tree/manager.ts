@@ -126,6 +126,7 @@ export function removeSessionDirectory(sessionId: string): void {
 	const dir = tombstoneSession(sessionId);
 	// The record is already gone under the claim lock; removal needs no lock.
 	rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+	rmSync(join(pancodeStateDir(), "memory", "banks", `${sessionId}.json`), { force: true });
 	forgetExtensionSessionState(pancodeStateDir(), sessionId);
 	// An undeletable ledger stays; nothing reads it once no session descends from it.
 	void pruneSessionLedgers(pancodeStateDir(), sessionId).catch(() => {});
