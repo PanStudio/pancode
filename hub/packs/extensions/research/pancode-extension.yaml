@@ -1,6 +1,6 @@
 id: research
 name: Research
-version: 0.1.1
+version: 0.1.2
 description: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.
 license: LicenseRef-PanCode-1.0
 runtime:

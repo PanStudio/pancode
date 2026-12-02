@@ -1217,9 +1217,9 @@ entries:
     name: research
     description: Hill-climb one metric of a project check with agent runs, measured
       and kept only on a clear improvement.
-    version: 0.1.1
+    version: 0.1.2
     sourceUrl: packs/extensions/research
-    sha256: 686362fbd5087ee0e539cefd58dbf97a6af6688acc67b807503de2c78a2ee5cd
+    sha256: cb2c0923cc072cbd47ee92f7cb67dc4ab2c30befce98177db5bffecd705d21d2
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f

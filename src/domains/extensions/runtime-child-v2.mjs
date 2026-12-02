@@ -175,6 +175,8 @@ function worktrees(parentRequestId) {
 			get: (name) => run("refs.get", { name }),
 			create: (name, commit) => run("refs.create", { name, commit }),
 			swap: (name, to, from, message) => run("refs.swap", { name, to, from, message }),
+			delete: (name, expectedCommit) =>
+				run("refs.delete", expectedCommit === undefined ? { name } : { name, expectedCommit }),
 		}),
 	});
 }

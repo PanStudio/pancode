@@ -55,6 +55,7 @@ export interface ExtensionWorktreeService {
 		get(name: string): Promise<string | null>;
 		create(name: string, commit: string): Promise<void>;
 		swap(name: string, to: string, from: string, message: string): Promise<boolean>;
+		delete(name: string, expectedCommit?: string): Promise<boolean>;
 	};
 	/** The directory a place names: `cwd` to work in and `root`, the checkout it lies in. */
 	resolvePlace(place: ExtensionWorkPlace): Promise<{ cwd: string; root: string }>;
@@ -472,6 +473,15 @@ export function createExtensionWorktreeService(deps: ExtensionWorktreeServiceDep
 					await commitOf(root, to),
 					await commitOf(root, from),
 				]);
+				return result.exitCode === 0;
+			},
+			async delete(name, expectedCommit) {
+				assertWritable();
+				const { root } = await repo();
+				const ref = refName(name);
+				const args = ["update-ref", "-d", ref];
+				if (expectedCommit !== undefined && expectedCommit.length > 0) args.push(await commitOf(root, expectedCommit));
+				const result = await run(root, args);
 				return result.exitCode === 0;
 			},
 		},

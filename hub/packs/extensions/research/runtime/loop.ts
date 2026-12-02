@@ -570,7 +570,9 @@ async function runCampaignLoop(
 		for (const entry of await untrackedEntries(worktrees, place.id)) if (!known.has(entry)) checkArtifacts.add(entry);
 	};
 
+	let terminalZeroKept = false;
 	const finish = (reason: ResearchStopReason, detail: string): ResearchRunOutcome => {
+		if (best === campaign.base && reason !== "stopped") terminalZeroKept = true;
 		journal({ type: "stopped", at: at(), reason, detail, best });
 		log(`stopped: ${reason}: ${detail}`);
 		return { reason, detail, best, iterations };
@@ -946,5 +948,8 @@ async function runCampaignLoop(
 	} finally {
 		for (const timer of timers) clearTimeout(timer);
 		operator?.removeEventListener("abort", onOperatorAbort);
+		if (terminalZeroKept) {
+			await worktrees.refs.delete?.(campaign.id, campaign.base).catch(() => undefined);
+		}
 	}
 }
