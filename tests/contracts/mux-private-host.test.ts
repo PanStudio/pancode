@@ -26,6 +26,7 @@ import { panesFindings, panesModeFinding } from "../../src/cli/doctor-panes.js";
 import { workspaceEligibility, workspaceExitNotice } from "../../src/cli/workspace-launch.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../../src/core/editor-terminal.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { isInsidePancodePaneHost } from "../../src/core/pane-host-socket.js";
 import { processBirthToken } from "../../src/core/process-identity.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import {
@@ -36,7 +37,6 @@ import {
 import {
 	captureFailureForLauncher,
 	exitMarkerPath,
-	hostedInWorkspace,
 	markWorkspaceExit,
 	pancodeHostSessionOf,
 	readWorkspaceExitResult,
@@ -980,8 +980,8 @@ describe("host identity and exit markers", () => {
 		equal(pancodeHostSessionOf(`C:\\Users\\me\\AppData\\Roaming\\herdr\\sessions\\${SESSION}\\herdr.sock`), SESSION);
 		equal(pancodeHostSessionOf("/home/me/.config/herdr/herdr.sock"), null);
 		equal(pancodeHostSessionOf("/tmp/pancode.sock"), null);
-		equal(hostedInWorkspace({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
-		equal(hostedInWorkspace({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
+		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/x/${SESSION}.sock` }), true);
+		equal(isInsidePancodePaneHost({ HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" }), false);
 	});
 
 	it("names markers after the socket and sanitizes the pane id", () => {
@@ -1041,7 +1041,10 @@ describe("host identity and exit markers", () => {
 			workspaceExitNotice(1, failed?.failure),
 			/exit code 1:\n {2}\[pancode:domain\] load failed: dispatch: .*\n {2}error: /u,
 		);
-		match(workspaceExitNotice(1, undefined), /exit code 1\. .*pancode --with-panes/u);
+		equal(
+			workspaceExitNotice(1, undefined),
+			"PanCode workspace ended with exit code 1. Its output closed with the pane.\n",
+		);
 		equal(workspaceExitNotice(143, undefined), "PanCode workspace ended with exit code 143.\n");
 		markWorkspaceExit(env, 0);
 		equal(readWorkspaceExitResult(marker)?.failure, undefined);
@@ -1061,24 +1064,23 @@ describe("launcher eligibility", () => {
 		deepStrictEqual(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" } }), { kind: "open", nested: true });
 		equal(workspaceEligibility({ ...base, env: { HERDR_ENV: "1" }, insidePancodeHost: true }).kind, "plain");
 	});
-	it("stays plain for non-interactive runs, pipes, dumb terminals, other multiplexers and --with-panes", () => {
+	it("stays plain for non-interactive runs, pipes, dumb terminals and other multiplexers", () => {
 		equal(workspaceEligibility({ ...base, options: { headless: { task: "x" } as never } }).kind, "plain");
 		equal(workspaceEligibility({ ...base, stdoutIsTTY: false }).kind, "plain");
 		equal(workspaceEligibility({ ...base, env: { TERM: "dumb" } }).kind, "plain");
 		equal(workspaceEligibility({ ...base, env: { TMUX: "/tmp/tmux" } }).kind, "plain");
-		equal(workspaceEligibility({ ...base, options: { panes: "with" } }).kind, "plain");
 	});
 	it("doctor reports what a bare launch does, nested inside the operator's herdr", () => {
 		const operatorHerdr = { HERDR_ENV: "1", HERDR_SOCKET_PATH: "/home/me/.config/herdr/herdr.sock" };
-		const guest = { mode: "guest", reason: "guest mode on /home/me/.config/herdr/herdr.sock" };
-		const nested = panesModeFinding(operatorHerdr, guest);
+		const host = {
+			socketPath: `/run/u/pancode/${SESSION}.sock`,
+			reason: "connected to PanCode's pane host (0.9.5)",
+		};
+		const nested = panesModeFinding(operatorHerdr, null);
 		equal(nested.level, "ok");
 		match(nested.detail, /^nested; bare `pancode` opens PanCode's private pane host inside this herdr pane/);
-		match(nested.detail, /`pancode --with-panes` joins this herdr as a guest/);
-		// An unreachable outside herdr does not stop the nested host, so it is not a warning.
-		equal(panesModeFinding(operatorHerdr, { mode: "none", reason: "no socket answered" }).level, "ok");
-		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, guest);
-		match(own.detail, /^guest; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
+		const own = panesModeFinding({ HERDR_ENV: "1", HERDR_SOCKET_PATH: `/run/u/pancode/${SESSION}.sock` }, host);
+		match(own.detail, /^active; bare `pancode` stays in this pane \(already inside PanCode's pane host\)/);
 		const outside = panesModeFinding({ TERM: "xterm-256color" }, null);
 		match(outside.detail, /^PanCode's private pane host opens with bare `pancode`/);
 		match(
@@ -1118,8 +1120,6 @@ describe("launcher eligibility", () => {
 				kind: "open",
 				nested: false,
 			});
-			// --with-panes keeps its guest-only meaning even in an editor terminal.
-			equal(workspaceEligibility({ ...base, env, options: { panes: "with" } }).kind, "plain");
 
 			const doctor = panesModeFinding(env, null);
 			match(doctor.detail, new RegExp(`plain; bare \`pancode\` stays in this terminal \\(${name}`));
@@ -1164,18 +1164,16 @@ describe("doctor's panes binary row", () => {
 		process.env.PANCODE_DATA_DIR = join(scratch, "data");
 		const env = {
 			HERDR_ENV: "1",
-			HERDR_SOCKET_PATH: join(scratch, "operator.sock"),
+			HERDR_SOCKET_PATH: join(scratch, `${SESSION}.sock`),
 			XDG_CONFIG_HOME: join(scratch, "cfg"),
 			HOME: scratch,
 		};
 		const row = async (): Promise<{ level?: string; detail: string } | undefined> =>
 			(await panesFindings(env)).find((finding) => finding.name === "panes binary");
 
-		// The PATH copy hosts the operator's own panes, so the missing pin is information, not a warning (dogfood F8).
 		const missing = await row();
-		equal(missing?.level, "info");
-		match(missing?.detail ?? "", /PanCode's pinned copy is not installed.*`pancode panes install` adds it/);
-		match(missing?.detail ?? "", new RegExp(`herdr ${pin.version} on PATH at ${join(bin, "herdr")}`));
+		equal(missing?.level, "warn");
+		match(missing?.detail ?? "", /pane host \S+ is not installed; run `pancode panes install`/);
 
 		const vendored = join(scratch, "data", "tools", "herdr", pin.version, "herdr");
 		mkdirSync(join(vendored, ".."), { recursive: true });

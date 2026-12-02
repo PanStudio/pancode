@@ -15,9 +15,9 @@ export const OWNER_TOKEN_VALUE = "pancode:mux";
 /** herdr caps a metadata token value at 80 characters. */
 export const TOKEN_VALUE_MAX = 80;
 
-export type MuxPaneOpenFailure =
-	| { source: "mux"; kind: MuxError["kind"]; wireCode: string | null; method: string | null; message: string }
-	| { source: "local"; message: string };
+export interface MuxPaneOpenFailure {
+	readonly message: string;
+}
 
 export interface MuxOpenUtilityPaneRequest {
 	/** Request-scoped diagnostics; the pane-or-null best-effort result is unchanged. */
@@ -53,11 +53,10 @@ export interface MuxOpenUtilityPaneRequest {
 	/**
 	 * Managed placement: the pane becomes this slot's dock, split from the
 	 * anchor with the slot's direction and sized to `share` of the axis
-	 * (clamped, cell-floored). Requires the layout tier (protocol 17); below
-	 * the floor the request degrades to a plain split and `direction` applies.
-	 * `hidden` creates the pane in the session's parking tab instead, so the
-	 * layout does not change until `showDock`. `minCells` raises the slot's
-	 * cell floor for this pane, for a program that draws nothing useful below it.
+	 * (clamped, cell-floored). `hidden` creates the pane in the session's
+	 * parking tab instead, so the layout does not change until `showDock`.
+	 * `minCells` raises the slot's cell floor for this pane, for a program that
+	 * draws nothing useful below it.
 	 */
 	dock?: { slot: DockSlot; share?: number; hidden?: boolean; minCells?: number };
 }
@@ -83,10 +82,34 @@ export function hasOwnedPaneToken(tokens: Readonly<Record<string, string>>): boo
 	return tokens[OWNER_TOKEN_KEY] === OWNER_TOKEN_VALUE;
 }
 
+/** Safe session-facing wording for a pane-host or transport error; raw wire errors and socket paths stay in debug logs. */
+export function safeMuxFailureMessage(error: unknown): string {
+	if (error instanceof MuxError) {
+		switch (error.kind) {
+			case "transport":
+				return "the pane host is not reachable";
+			case "timeout":
+				return "the pane host did not answer in time";
+			case "aborted":
+				return "the pane request was cancelled";
+			case "feature_disabled":
+				return "this pane action is disabled in the pane host";
+			case "not_found":
+				return "the requested pane no longer exists";
+			case "agent_blocked":
+				return "the peer is waiting on its operator";
+			case "agent_prompt_stalled":
+				return "the peer did not start working on the prompt";
+			default:
+				return "the pane host declined the request";
+		}
+	}
+	if (error instanceof Error && error.message.length > 0) return error.message;
+	return "the pane operation failed";
+}
+
 export function failureFrom(error: unknown): MuxPaneOpenFailure {
-	return error instanceof MuxError
-		? { source: "mux", kind: error.kind, wireCode: error.wireCode, method: error.method, message: error.message }
-		: { source: "local", message: error instanceof Error ? error.message : String(error) };
+	return { message: safeMuxFailureMessage(error) };
 }
 
 export function reporter(

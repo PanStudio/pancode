@@ -824,7 +824,7 @@ describe("extension pane service", () => {
 			press: () => undefined,
 			changed: () => undefined,
 		});
-		await rejects(none.call(music, "open", { binary: BINARY }), /herdr panes are not available \(not inside herdr\)/u);
+		await rejects(none.call(music, "open", { binary: BINARY }), /terminal panes are not available \(not inside herdr\)/u);
 		const headless = createExtensionPaneHost({ mux: () => null, press: () => undefined, changed: () => undefined });
 		await rejects(headless.call(music, "open", { binary: BINARY }), /no pane host/u);
 	});

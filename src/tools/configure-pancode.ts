@@ -64,7 +64,7 @@ const ELIGIBLE_PATHS: ReadonlySet<string> = new Set(
 		"fleet.defaultNode fleet.profiles fleet.rosters fleet.agentProfiles fleet.concurrency",
 		"context.memory.connection context.memory.model safety.judge.connection safety.judge.model",
 		"interface.exitSummary interface.demo interface.terminalProgress interface.outputDetail interface.mode interface.fullscreenScrollbar interface.smoothStreaming interface.desktopNotifications",
-		"interface.panes.notifications interface.panes.layout interface.panes.inEditorTerminal interface.panes.workers.ratio interface.panes.board.ratio interface.panes.files.enabled interface.panes.files.mode interface.panes.files.profile interface.panes.files.followCwd interface.panes.files.ratio",
+		"interface.panes.layout interface.panes.inEditorTerminal interface.panes.workers.ratio interface.panes.board.ratio interface.panes.files.enabled interface.panes.files.mode interface.panes.files.profile interface.panes.files.followCwd interface.panes.files.ratio",
 	].flatMap((group) => group.split(" ")),
 );
 const ELIGIBLE_PREFIXES = [

@@ -234,17 +234,17 @@ planned install skill:tdd (project)
 Claude Code: present; version 2.1.334; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the claude-code runtime. Next: Configure a connection with runtime claude-code
-  pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
+  pane: experimental; installed CLI; static inspection cannot verify a live pane host. Next: Start PanCode in a terminal to open its pane host
   Inventory known: none found
 Codex: present; version 0.163.0; ACP not configured; adapter unknown; headless codex-cli (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the codex-cli runtime. Next: Configure a connection with runtime codex-cli
-  pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
+  pane: experimental; installed CLI; static inspection cannot verify a live pane host. Next: Start PanCode in a terminal to open its pane host
   Inventory known: none found
 OpenCode: present; version 1.18.32; ACP not configured; adapter present; headless opencode-cli (binary installed, connection needed); pane CLI installed
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the opencode-cli runtime. Next: Configure a connection with runtime opencode-cli
-  pane: experimental; installed CLI; static inspection cannot verify a live Herdr pane host. Next: Start PanCode inside Herdr with pancode --with-panes
+  pane: experimental; installed CLI; static inspection cannot verify a live pane host. Next: Start PanCode in a terminal to open its pane host
   Inventory known: none found
 GitHub Copilot: present; version 1.0.118; ACP not configured; adapter present; headless unsupported; pane unsupported
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop

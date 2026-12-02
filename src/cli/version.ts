@@ -107,7 +107,6 @@ export async function runVersionCommand(args: ReadonlyArray<string> = []): Promi
 		return 0;
 	}
 	// The version stays alone on the first line: fleet preflight reads only that one.
-	const credit = herdr === null ? "" : `Panes powered by herdr ${herdr.version} (${herdr.license})\n`;
-	process.stdout.write(`PanCode ${readPancodeVersionLabel()}\n${credit}`);
+	process.stdout.write(`PanCode ${readPancodeVersionLabel()}\n`);
 	return 0;
 }

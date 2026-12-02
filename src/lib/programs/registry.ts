@@ -88,21 +88,9 @@ export const PINNED_PROGRAMS: ReadonlyArray<PinnedProgram> = [
 		primaryBinary: "herdr",
 		// herdr is a required, auto-provisioned dependency: the installer places
 		// this pin and a bare `pancode` re-provisions it silently when it is
-		// missing or superseded. The private pane host PanCode opens for itself
-		// always runs this vendored copy (`resolveVendoredBinary`), never a PATH
-		// herdr. The floor below therefore only governs the operator's own herdr,
-		// the one a `--with-panes` PanCode joins as a guest.
-		//
-		// Lowered from the pin on evidence, which is the bar this file sets for
-		// moving a floor. `herdr api schema --json` was read from 0.7.5
-		// (protocol 17), 0.8.2 (protocol 20) and 0.9.3 (protocol 22): every method
-		// the mux domain sends as a guest exists in all three, including the read,
-		// send-keys and wait methods the panes tool uses. The two methods that are
-		// not universal are already gated at runtime by protocol number in
-		// `src/domains/panes/protocol.ts`, whose own floor is 17, so an operator's
-		// 0.7.5 takes the documented fallback rather than failing. 0.7.5 is the
-		// oldest release actually checked, not the oldest that might work.
-		minimumVersion: "0.7.5",
+		// missing or superseded. PanCode's private pane host always runs this
+		// vendored copy (`resolveVendoredBinary`), never a PATH herdr.
+		minimumVersion: "0.9.5",
 		versionArgs: ["--version"],
 		downloads: {
 			"linux-x64": {

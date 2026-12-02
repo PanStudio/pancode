@@ -21,7 +21,6 @@ import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
 import { releaseRegularDock } from "../layout.js";
-import { describePanesLeftBehind } from "../panes-runtime.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
 import type { ApplicationScope } from "./scope.js";
@@ -65,7 +64,6 @@ export function createAppInput(scope: ApplicationScope) {
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
 	const {
-		mux,
 		muxBridge,
 		peerInbox,
 		detachedBatchWake,
@@ -382,11 +380,6 @@ export function createAppInput(scope: ApplicationScope) {
 			holdExitSummaryForLauncher(text);
 		},
 		onShutdown: async () => {
-			// The terminal is already stopped here and the domains have not, so this
-			// is the one moment a plain line about the pane host can both be read
-			// and still see the registry that shutdown is about to forget.
-			const leftBehind = mux && mux.mode !== "none" && mux.available() ? describePanesLeftBehind(mux) : null;
-			if (leftBehind !== null) process.stderr.write(`${leftBehind}\n`);
 			try {
 				if (scope.dumpInputWedgeOnTerminate) process.off("SIGTERM", scope.dumpInputWedgeOnTerminate);
 				scope.disposeSessionFileListeners();

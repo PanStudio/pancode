@@ -5,6 +5,7 @@ import type { createAcpElicitationChannel, createAcpInterviewChannel } from "../
 import type { PancodeSettings } from "../../core/config.js";
 import type { OutputStyle } from "../../core/defaults.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
+import { isInsidePancodePaneHost } from "../../core/pane-host-socket.js";
 import type { StartupTimer } from "../../core/startup-timer.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { type getTerminationCoordinator, resolveShutdownHookBudgetMs } from "../../core/termination.js";
@@ -43,7 +44,6 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { BUILTIN_SLASH_COMMANDS } from "../../session-control/slash-commands.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
 import type { BootOptions } from "../boot-options.js";
-import { resolvePanesEnablement } from "../panes-activation.js";
 import { retentionPruners } from "../retention-pruners.js";
 
 /**
@@ -125,12 +125,11 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				unattendedWindowMs: () => unattendedWindowMs(cells.getCurrentSettings().safety.unattendedAfterMs),
 			})
 		: undefined;
-	// The rung is settled once, before the config contract loads, off the
-	// `--with-panes` flag and whether this process runs in a pane host. An
-	// inactive rung loads nothing: the whole extension, mux domain included,
-	// lives behind the dynamic import below.
-	const muxEnablement = resolvePanesEnablement(options.panes);
-	const withPanes = muxInteractive && muxEnablement !== "off" ? await import("../with-panes.js") : null;
+	// The rung is settled once, before the config contract loads, off whether
+	// this process runs inside PanCode's own pane host. An inactive rung loads
+	// nothing: the whole extension, mux domain included, lives behind the
+	// dynamic import below.
+	const withPanes = muxInteractive && isInsidePancodePaneHost() ? await import("../with-panes.js") : null;
 	// Session-only output style toggles, reported to PanCode's pane host so its chrome follows.
 	const outputStyleListeners = new Set<(style: OutputStyle) => void>();
 
@@ -267,9 +266,8 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			...(withPanes
 				? [
 						withPanes.createMuxDomainModule({
-							enabled: muxEnablement,
 							log: (level, message) => {
-								if (level === "warning") bootStderr(`[mux] ${message}\n`);
+								if (level === "warning") bootStderr(`PanCode: terminal panes: ${message}\n`);
 							},
 							onSessionOutputStyle: (listener) => outputStyleListeners.add(listener),
 						}),

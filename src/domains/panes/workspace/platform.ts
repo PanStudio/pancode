@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ChildProcess } from "node:child_process";
-import { basename, dirname } from "node:path";
 import { posixHostPlatform } from "./platform-posix.js";
 import { win32HostPlatform } from "./platform-win32.js";
 
@@ -72,20 +71,4 @@ export interface MuxHostPlatform {
 
 export function muxHostPlatform(platform: NodeJS.Platform = process.platform): MuxHostPlatform {
 	return platform === "win32" ? win32HostPlatform : posixHostPlatform;
-}
-
-const HOST_HASH = /^pancode-[0-9a-f]{12}$/u;
-
-/**
- * True when a herdr socket path is one of PanCode's private hosts, on either
- * layout: POSIX `<runtime>/pancode-<hash>.sock`, Windows
- * `<herdr config>/sessions/pancode-<hash>/herdr.sock`. Both separators are
- * accepted so a Windows path is recognised from tests on any host.
- */
-export function isPancodeHostSocket(socketPath: string | undefined): boolean {
-	if (!socketPath) return false;
-	const normalized = socketPath.replace(/\\/gu, "/");
-	const name = basename(normalized);
-	if (name.endsWith(".sock") && HOST_HASH.test(name.slice(0, -".sock".length))) return true;
-	return name === "herdr.sock" && HOST_HASH.test(basename(dirname(normalized)));
 }

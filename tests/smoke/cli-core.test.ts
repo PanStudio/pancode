@@ -11,7 +11,6 @@ import { after, before, describe, it } from "node:test";
 import { parse as parseYaml } from "yaml";
 import { readVerifiedRun, telemetryRunsDirectory } from "../../src/domains/telemetry/index.js";
 import { formatUserTaskHandoff } from "../../src/domains/user-tasks/handoff.js";
-import { findPinnedProgram } from "../../src/lib/programs/registry.js";
 import { initializeScratchHome } from "../harness/headless-run.js";
 
 const ROOT = new URL("../..", import.meta.url).pathname;
@@ -363,9 +362,7 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 			if (/-dev(?:[.+]|$)/.test(VERSION))
 				match(versionLine ?? "", new RegExp(`^PanCode ${VERSION.replaceAll(".", "\\.")} \\(unreleased · [^)]+\\)$`));
 			else strictEqual(versionLine, `PanCode ${VERSION}`);
-			const herdr = findPinnedProgram("herdr");
-			const credit = herdr === null ? [] : [`Panes powered by herdr ${herdr.version} (${herdr.license})`];
-			deepStrictEqual(rest, [...credit, ""]);
+			deepStrictEqual(rest, [""]);
 			strictEqual(version.stderr, "");
 
 			const help = await runCli(["--help"], { env: scratch.env });
@@ -477,7 +474,7 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 			)) {
 				if (finding !== paneHost)
 					strictEqual(finding.level === undefined || finding.level === "ok", true, `${finding.name}: ${finding.detail}`);
-				strictEqual(/install with|set interface\.panes|--with-panes/u.test(finding.detail), false, finding.detail);
+				strictEqual(/install with|set interface\.panes/u.test(finding.detail), false, finding.detail);
 			}
 
 			const incomplete = await runCli(["configure", "--runtime", "openai-compat"], { env: scratch.env });
