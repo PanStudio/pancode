@@ -345,6 +345,7 @@ export type PanesWaitResult =
 export type PanesCloseResult =
 	| { status: "closed"; closed: number; labels: ReadonlyArray<string>; kind?: "pane" | "tab"; keptForeign?: boolean }
 	| { status: "not-found"; target: string }
+	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
 
 /**

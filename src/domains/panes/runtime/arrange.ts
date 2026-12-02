@@ -207,6 +207,7 @@ export interface MuxTabLayoutOps {
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
+	parkedTabNames(): ReadonlyArray<string>;
 	focusTab(tabId: string): Promise<boolean>;
 	renameTab(tabId: string, name: string): Promise<boolean>;
 	renamePane(paneId: string, name: string): Promise<boolean>;
@@ -309,6 +310,10 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 
 		ownedTabs(): ReadonlyArray<MuxOwnedTab> {
 			return [...ownedTabs.values()];
+		},
+
+		parkedTabNames(): ReadonlyArray<string> {
+			return docks?.parkedTabNames() ?? [];
 		},
 
 		async focusTab(tabId: string): Promise<boolean> {

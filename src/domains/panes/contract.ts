@@ -136,6 +136,8 @@ export interface MuxContract extends DomainContract {
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	/** Tabs PanCode created in this workspace, reconciled on live reads. */
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
+	/** Logical owned tab names remembered by parked panes whose tab may have closed while empty. */
+	parkedTabNames(): ReadonlyArray<string>;
 	/** Focus an owned tab by id. Refuses unowned tabs. */
 	focusTab(tabId: string): Promise<boolean>;
 	/** Rename an owned tab by id. Refuses unowned tabs. */
@@ -242,6 +244,13 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					},
 					isOwnedPane: (paneId) => registry.owns(paneId),
 					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
+					liveTabIdForName: (name) => {
+						const lower = name.trim().toLowerCase();
+						for (const tab of ownedTabs.values()) {
+							if (tab.name.toLowerCase() === lower) return tab.tabId;
+						}
+						return null;
+					},
 					onTabRecreated: (tabId, workspaceId, name) => {
 						ownedTabs.set(tabId, { tabId, workspaceId, name });
 					},

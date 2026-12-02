@@ -399,7 +399,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const result = await deps.panes.close(target);
 				if (result.status === "closed") {
 					const noun = result.kind === "tab" ? "tab" : "pane(s)";
-					const kept = result.keptForeign ? " (left non-PanCode panes in the tab open)" : "";
+					const kept = result.keptForeign ? " (left non-PanCode panes open)" : "";
 					return {
 						kind: "ok",
 						output: `closed ${result.closed} ${noun}${result.labels.length > 0 ? `: ${result.labels.join(", ")}` : ""}${kept}.`,
