@@ -14,7 +14,7 @@ import type { AgentRecipe } from "../agents/recipe.js";
 import { type AgentRecipeDiagnostic, discoverAgentRecipes } from "../agents/registry.js";
 import type { AgentAudience } from "../agents/spec.js";
 import { isSemanticVersion, satisfiesSemVerRange } from "../extensions/compatibility.js";
-import { bundledHubIndexPath, parsePluginGithubSource } from "../plugins/catalog.js";
+import { bundledHubIndexPath, bundledPluginCatalog, parsePluginGithubSource } from "../plugins/catalog.js";
 import type {
 	HubComponentKind,
 	HubEntryKind,
@@ -457,6 +457,58 @@ function projectCopy(plugin: InstalledPlugin, cwd: string, record = safeInstallR
 	};
 }
 
+let cachedBundledVersions: ReadonlyMap<HubRequirementRef, string> | undefined;
+const notifiedBehindBundled = new Set<string>();
+
+function bundledCatalogVersions(): ReadonlyMap<HubRequirementRef, string> {
+	if (cachedBundledVersions !== undefined) return cachedBundledVersions;
+	const map = new Map<HubRequirementRef, string>();
+	try {
+		for (const entry of bundledPluginCatalog([])) {
+			if (entry.version && isSemanticVersion(entry.version)) {
+				map.set(`${entry.kind}:${entry.name}`, entry.version);
+			}
+		}
+	} catch {
+		// Bundled index absent (e.g., stripped test layout); leave empty.
+	}
+	cachedBundledVersions = map;
+	return map;
+}
+
+/**
+ * Bundled version when an installed copy's own manifest version is older than the bundled copy
+ * in this PanCode build. Uses the same semver comparison as `catalogCopyUpdate`.
+ */
+export function bundledPackBehindVersion(
+	kind: HubEntryKind,
+	name: string,
+	installedVersion: string,
+): string | undefined {
+	if (!isSemanticVersion(installedVersion)) return undefined;
+	const bundled = bundledCatalogVersions().get(`${kind}:${name}`);
+	if (!bundled || !satisfiesSemVerRange(bundled, `>${installedVersion}`)) return undefined;
+	return bundled;
+}
+
+/**
+ * Once-per-process notice when a command or tool is served by an installed pack older than the
+ * bundled copy in this PanCode build. Notice only; never updates automatically.
+ */
+export function bundledPackBehindNotice(pack: {
+	kind: HubEntryKind;
+	name: string;
+	version: string;
+}): string | undefined {
+	const bundled = bundledPackBehindVersion(pack.kind, pack.name, pack.version);
+	if (bundled === undefined) return undefined;
+	const ref: HubRequirementRef = `${pack.kind}:${pack.name}`;
+	const key = `${ref}@${pack.version}`;
+	if (notifiedBehindBundled.has(key)) return undefined;
+	notifiedBehindBundled.add(key);
+	return `${pack.name} ${pack.version} is behind the bundled ${bundled}: pancode hub update ${ref}`;
+}
+
 /**
  * What a catalog row offers a copy installed from it. Only a catalog install has
  * a row to compare with: a local or imported copy with the same name is another
@@ -470,6 +522,19 @@ function catalogCopyUpdate(copy: HubCopy, entry: HubPackEntry): HubCopyUpdate | 
 	if (entry.version === copy.version && entry.sha256 && copy.recordedDigest && entry.sha256 !== copy.recordedDigest)
 		return { version: entry.version, reason: "changed-content" };
 	return undefined;
+}
+
+function copyAvailableUpdate(
+	copy: HubCopy,
+	entry: HubPackEntry | undefined,
+	fromCatalog: boolean,
+): HubCopyUpdate | undefined {
+	if (fromCatalog && entry) {
+		const update = catalogCopyUpdate(copy, entry);
+		if (update) return update;
+	}
+	const bundled = bundledPackBehindVersion(copy.kind, copy.name, copy.version);
+	return bundled ? { version: bundled, reason: "newer-version" } : undefined;
 }
 
 const INACTIVE_COPY_STATES: ReadonlySet<HubCopyState> = new Set([
@@ -972,8 +1037,7 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 					: classifyHubOrigin({ kind: "catalog-row", entry });
 			const refusal = discovery.refusals[ref];
 			for (const copy of own) {
-				if (!catalogInstalled.has(`${copy.ref}@${copy.scope}`)) continue;
-				const update = catalogCopyUpdate(copy, entry);
+				const update = copyAvailableUpdate(copy, entry, catalogInstalled.has(`${copy.ref}@${copy.scope}`));
 				if (update) copy.update = update;
 			}
 			const record: HubPackRecord = {
@@ -1158,7 +1222,10 @@ export interface HubCopyInspection {
  * reads a disabled, shadowed or damaged copy too, which the runtime loaders
  * never do; it is the explicit inspection the listing deliberately avoids.
  */
-export function inspectHubCopy(ref: string, options: { cwd?: string; scope?: PluginScope } = {}): HubCopyInspection {
+export function inspectHubCopy(
+	ref: string,
+	options: { cwd?: string; scope?: PluginScope; catalog?: string } = {},
+): HubCopyInspection {
 	const cwd = path.resolve(options.cwd ?? process.cwd());
 	// Resolve precedence across both scopes before selecting the copy to inspect.
 	const plugin = installedCopiesNamed(
@@ -1166,7 +1233,15 @@ export function inspectHubCopy(ref: string, options: { cwd?: string; scope?: Plu
 		ref,
 	)[0];
 	if (!plugin) throw new Error(`pack not installed: ${ref}`);
-	const copy = projectCopy(plugin, cwd);
+	const record = safeInstallRecord(plugin, cwd);
+	const copy = projectCopy(plugin, cwd, record);
+	const fromCatalog = typeof record?.origin === "object" && record.origin.kind === "catalog";
+	const catalogEntry = discoverHub({
+		cwd,
+		...(options.catalog ? { catalog: options.catalog } : {}),
+	}).entries.find((item) => item.kind === copy.kind && item.name === copy.name);
+	const update = copyAvailableUpdate(copy, catalogEntry, fromCatalog);
+	if (update) copy.update = update;
 	if (!existsSync(plugin.rootPath))
 		return { copy, resources: [], ancillary: [], prerequisites: [], diagnostics: ["pack root is missing"] };
 	const result = validateHubPack(plugin.rootPath, { cwd });

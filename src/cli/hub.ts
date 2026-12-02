@@ -450,7 +450,14 @@ function installedInspectView(
 		description: installed.description,
 		facts: [
 			["state", state],
-			["next", copy.state === "loadable" || copy.state === "shadowed" ? undefined : inactiveCopyRemedy(copy)],
+			[
+				"next",
+				copy.state === "loadable" || copy.state === "shadowed"
+					? copy.update
+						? `update with pancode hub update ${copy.ref} --${copy.scope}`
+						: undefined
+					: inactiveCopyRemedy(copy),
+			],
 			["origin", originLabel(copy.origin)],
 			["trust", copy.trust],
 			["format", copy.format],
@@ -923,20 +930,29 @@ async function executeHubCommand(
 						entry.copies.length === 0
 					)
 						continue;
+					const primaryCopy = entry.copies.find((item) => item.state === "loadable") ?? entry.copies[0];
+					const columnVersion = primaryCopy?.version ?? entry.version ?? "-";
 					const states =
 						entry.copies
 							.map((item) => {
-								// The version column is the catalog's, so name the installed one beside its update.
-								const installed = item.update && item.version ? `${item.version} installed, ` : "";
+								const copyVersionDiff =
+									item.version && item.version !== columnVersion ? `${item.version} installed` : undefined;
+								const updateText = item.update ? updateLabel(item.update) : undefined;
+								const indexDiff =
+									!updateText && entry.version && item.version && entry.version !== item.version
+										? `index ${entry.version}`
+										: undefined;
 								const notes = [
 									...("publisher" in item && item.publisher !== entry.publisher ? [`installed from ${item.publisher}`] : []),
-									...(item.update ? [`${installed}${updateLabel(item.update)}`] : []),
+									...(copyVersionDiff ? [copyVersionDiff] : []),
+									...(updateText ? [updateText] : []),
+									...(indexDiff ? [indexDiff] : []),
 								];
 								return `${item.scope}:${item.state}${notes.length ? ` (${notes.join("; ")})` : ""}`;
 							})
 							.join(", ") || "available";
 					rows.push({
-						cells: [hubEntryRef(entry), entry.version ?? "-", states, originLabel(entry.provenance), trustLabel(entry)],
+						cells: [hubEntryRef(entry), columnVersion, states, originLabel(entry.provenance), trustLabel(entry)],
 						description: entry.description,
 					});
 				}

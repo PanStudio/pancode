@@ -141,6 +141,8 @@ export interface OperatorRuntimeV2Options {
 	onChange?: () => void;
 	onDiagnostic?: (message: string) => void;
 	onReload?: (result: OperatorReloadResult, reason: ReloadReason) => void;
+	/** Optional notice when an invoked extension is older than the bundled copy in this build. */
+	behindBundledNotice?: (pack: { kind: "extension"; name: string; version: string }) => string | undefined;
 	/** Explicit headless invocation starts only its selected owner. */
 	onlyId?: string;
 	/**
@@ -1176,6 +1178,8 @@ export class OperatorExtensionRuntimeV2 {
 			(candidate): candidate is ApiV2Extension => isApiV2(candidate) && candidate.id === row.extensionId,
 		);
 		if (!entry) throw new Error("extension command unavailable");
+		const behind = this.options.behindBundledNotice?.({ kind: "extension", name: entry.id, version: entry.version });
+		if (behind) this.report(behind);
 		const name = row.alias?.command ?? invocation.slice(invocation.lastIndexOf(":") + 1);
 		const details = { invocation, plugin: entry.plugin ?? null, takeover: row.replaces === "prompt" };
 		this.activity(entry, "command", "started", details);
@@ -1245,6 +1249,12 @@ export class OperatorExtensionRuntimeV2 {
 		this.refuseFenced(extensionId);
 		let process = this.processes.get(extensionId);
 		if (!process || !this.current(process)) throw new Error(`extension ${extensionId} has no running runtime`);
+		const behind = this.options.behindBundledNotice?.({
+			kind: "extension",
+			name: process.extension.id,
+			version: process.extension.version,
+		});
+		if (behind) this.report(behind);
 		const declared = process.declaration.tools.find((candidate) => candidate.name === name);
 		const isReadOnlyTool = declared?.readOnly === true || declared?.actionClass === "read";
 		if (!isReadOnlyTool && process.hasUnboundWriteRoots()) {

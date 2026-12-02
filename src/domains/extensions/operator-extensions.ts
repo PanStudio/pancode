@@ -33,6 +33,7 @@ export type OperatorExtensionsOptions = Pick<
 	| "onChange"
 	| "onReload"
 	| "onDiagnostic"
+	| "behindBundledNotice"
 	| "onlyId"
 	| "readOnly"
 	| "frozenTools"
