@@ -286,6 +286,13 @@ export function islandParts(
 			: "";
 	const facts: Fact[] = [];
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
+	else if (view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
+		facts.push({
+			label: "mutation",
+			value:
+				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
+		});
+	}
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
 	if (plan !== null) {
@@ -384,13 +391,6 @@ export function islandBackRows(
 	});
 	if (presentation.reversibility === "limited" || presentation.reversibility === "unknown") {
 		facts.push({ label: "undo", value: reversibilityWords(presentation.reversibility) });
-	}
-	if (view.mutation === undefined && view.origin.kind === "worker" && isFileMutationTool(view.tool)) {
-		facts.push({
-			label: "mutation",
-			value:
-				"no local preview: this call's arguments stay inside the worker, so you are approving the target without inspecting the change.",
-		});
 	}
 	if (view.origin.kind === "worker") {
 		facts.push({ label: "asked by", value: `worker ${view.origin.agentId} (run ${view.origin.runId})` });
