@@ -21,8 +21,6 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
-import { ownerIdentity } from "../process-identity.js";
-import { withStateFileLockSync } from "../state-file-lock.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
@@ -51,14 +49,7 @@ import {
 import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
-import {
-	isHolderLive,
-	moveCorruptRecordAside,
-	type OwnerHolders,
-	readOwnerHolders,
-	releaseOwnerHolds,
-	writeOwnerHolders,
-} from "./owner-holders.js";
+import { acquireOwnerHolds } from "./owner-holders.js";
 import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
@@ -1660,81 +1651,18 @@ function createGitConfigPlaceholder(file: string): boolean {
  * the last exits, and the next launch reaps stale 0-byte 0444 placeholders whose recorded owners are all gone.
  */
 function holdAbsentGitConfigFiles(candidates: ReadonlyArray<string>): () => void {
-	const uniqueCandidates = [
-		...new Set(
-			candidates.filter((file) => {
-				const name = path.basename(file);
-				return name === "config" || name === "config.worktree";
-			}),
-		),
-	];
-	const recordPath = gitConfigPlaceholdersRecordPath();
-	if (uniqueCandidates.length === 0 && !existsSync(recordPath)) return () => {};
-	const candidateSet = new Set(uniqueCandidates);
-	const self = ownerIdentity();
-	makeDirectorySync(path.dirname(recordPath), 0o700);
-	const heldFiles: string[] = [];
-	withStateFileLockSync(recordPath, () => {
-		const read = readOwnerHolders(recordPath);
-		let holders: OwnerHolders;
-		if (read === "corrupt") {
-			if (!moveCorruptRecordAside(recordPath)) return;
-			holders = {};
-		} else {
-			holders = read;
-		}
-		const next: OwnerHolders = {};
-		const toReap = new Set<string>();
-		const reclaimedCandidates = new Set<string>();
-		let dirty = false;
-		for (const [recordedPath, list] of Object.entries(holders)) {
-			const live = list.filter(isHolderLive);
-			if (live.length < list.length) dirty = true;
-			if (live.length > 0) {
-				next[recordedPath] = live;
-			} else if (candidateSet.has(recordedPath) && isGitConfigPlaceholder(recordedPath)) {
-				reclaimedCandidates.add(recordedPath);
-			} else {
-				toReap.add(recordedPath);
-			}
-		}
-		const createdThisCall: string[] = [];
-		for (const file of uniqueCandidates) {
-			if (!pathExists(file)) {
-				if (createGitConfigPlaceholder(file)) {
-					createdThisCall.push(file);
-					next[file] = [...(next[file] ?? []), self];
-					heldFiles.push(file);
-					dirty = true;
-				}
-			} else if ((next[file] !== undefined || reclaimedCandidates.has(file)) && isGitConfigPlaceholder(file)) {
-				next[file] = [...(next[file] ?? []), self];
-				heldFiles.push(file);
-				dirty = true;
-			}
-		}
-		// Remove stale placeholders inside the lock before updating the record so a crash cannot orphan them.
-		for (const stale of toReap) {
-			removeGitConfigPlaceholder(stale);
-		}
-		if (dirty) {
-			try {
-				writeOwnerHolders(recordPath, next);
-			} catch (error) {
-				for (const file of createdThisCall) {
-					removeGitConfigPlaceholder(file);
-				}
-				throw error;
-			}
-		}
+	return acquireOwnerHolds({
+		recordPath: gitConfigPlaceholdersRecordPath(),
+		candidates: candidates.filter((file) => {
+			const name = path.basename(file);
+			return name === "config" || name === "config.worktree";
+		}),
+		exists: pathExists,
+		isManaged: isGitConfigPlaceholder,
+		create: createGitConfigPlaceholder,
+		remove: removeGitConfigPlaceholder,
+		reapStaleOnAcquire: true,
 	});
-	if (heldFiles.length === 0) return () => {};
-	let released = false;
-	return () => {
-		if (released) return;
-		released = true;
-		releaseOwnerHolds(recordPath, heldFiles, self, removeGitConfigPlaceholder);
-	};
 }
 
 /** Removes the git files in `absent` that exist now, and returns them. */
