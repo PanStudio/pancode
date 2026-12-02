@@ -413,38 +413,6 @@ export function sectionRule(
 	});
 }
 
-/** Options for {@link openIsland}. */
-export interface OpenIslandOptions {
-	/** Dim text at the right end of the title rule: a count, an age, a scope. */
-	meta?: string;
-	/** Keys that follow the body; they close the island on a light rule. Without keys there is no bottom rule. */
-	keys?: string;
-}
-
-/**
- * An out-of-flow summary without a box: a titled light rule, body rows indented 2 and wrapped to the room left, and
- * no bottom rule unless keys follow. Every row is at most `width` cells.
- */
-export function openIsland(
-	theme: PancodeTheme,
-	title: string,
-	lines: ReadonlyArray<string>,
-	width: number,
-	options: OpenIslandOptions = {},
-): string[] {
-	const safe = Math.max(1, Math.floor(width));
-	const rows = [sectionRule(theme, safe, title, options.meta === undefined ? {} : { meta: options.meta })];
-	const room = Math.max(1, safe - 2);
-	for (const line of lines) {
-		for (const row of line.length === 0 ? [""] : wrap(line, room))
-			rows.push(row.length === 0 ? "" : `  ${clip(row, room)}`);
-	}
-	if (options.keys !== undefined && options.keys.length > 0) {
-		rows.push(rule(theme, safe, { right: clip(options.keys, Math.max(1, safe - 4)), rightRaw: true }));
-	}
-	return rows;
-}
-
 /** A bold section label with an optional dim count, for a region that needs no rule. */
 export function sectionLabel(theme: PancodeTheme, label: string, count?: number | string): string {
 	const heading = theme.style("sectionHeading", label, { bold: true });
