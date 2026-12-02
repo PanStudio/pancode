@@ -25,6 +25,7 @@ export function createPresentationFooter(scope: PresentationScope) {
 		contextProgress,
 		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
 		isApprovalDocked: () => dockTop(deps.tui)?.approval === true,
+		getHistorySessionId: scope.sessionId,
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 		getWelcomeVisible: () => banner.isLaunchpadVisible?.() === true,
 		...(deps.getLastCommand ? { getLastCommand: deps.getLastCommand } : {}),
@@ -124,6 +125,13 @@ export function createPresentationFooter(scope: PresentationScope) {
 	// A compaction's end is the rail's newest fact until a turn or shell line replaces it.
 	if (typeof deps.bus?.subscribe === "function") {
 		unsubscribeTelemetry.push(
+			deps.bus.subscribe("approval.resolved", (payload) => {
+				if (payload.status !== "granted" || scope.footer.decisionHistory?.pinned() !== true) return;
+				queueMicrotask(() => {
+					scope.footer.refresh();
+					requestRender();
+				});
+			}),
 			deps.bus.subscribe("context.activity_changed", () => {
 				harnessFacts.bump();
 				scope.footer?.refresh();

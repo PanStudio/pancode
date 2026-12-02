@@ -44,6 +44,8 @@ export interface UnattendedPark {
 
 export interface WorkerEscalationEntry {
 	runId: string;
+	sessionId?: string;
+	foreign?: true;
 	requestId: string;
 	agentId: string;
 	tool: string;
@@ -149,8 +151,8 @@ export interface OverlayPermissionLifecycle {
 	 * again, so a present operator never loses a queued ask to the timeout.
 	 */
 	notePresence(): void;
-	/** Worker asks waiting behind the card on screen, so its count names them. */
-	queuedWorkerAsks(): number;
+	/** Every decision waiting on the operator, the card on screen first, for the rail's chips. */
+	waitingViews(): ApprovalRequestView[];
 	/** The card on screen now, main or worker, or null. */
 	cardOnScreen(): ApprovalRequestView | null;
 	/**

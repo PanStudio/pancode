@@ -349,12 +349,9 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const bootAbort = new AbortController();
 	let sequence = 0;
 	const submissions: BootSubmission[] = [];
-	const diagnostics: BootDiagnostic[] = [];
-	const deferredDiagnostics: BootDiagnostic[] = [];
-	let diagnosticBytes = 0;
-	let deferredDiagnosticBytes = 0;
-	let diagnosticsTruncated = false;
-	let deferredDiagnosticsTruncated = false;
+	const makeDiagBuf = () => ({ list: [] as BootDiagnostic[], bytes: 0, truncated: false });
+	const diagBuf = makeDiagBuf();
+	const deferredBuf = makeDiagBuf();
 	let inputDelegate: TuiInputDelegate;
 	let applicationInput: TuiInputDelegate | null = null;
 	let applicationSignal: (() => void) | null = null;
@@ -416,6 +413,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	signals.on("uncaughtException", onProcessFault);
 	signals.on("unhandledRejection", onProcessFault);
 
+	const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 	const requestShutdown = (): void => {
 		void (async () => {
 			let cleanupError: unknown;
@@ -429,7 +427,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			if (cleanupError) throw cleanupError;
 		})().catch((error) => {
 			try {
-				write("stderr", `PanCode: terminal shutdown failed: ${error instanceof Error ? error.message : String(error)}\n`);
+				write("stderr", `PanCode: terminal shutdown failed: ${errMsg(error)}\n`);
 			} catch {
 				// Every restoration path was already attempted; there is no safer sink.
 			}
@@ -511,25 +509,21 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	};
 
 	const flushDiagnostics = (): void => {
-		for (const diagnostic of [...diagnostics.splice(0), ...deferredDiagnostics.splice(0)]) {
-			write(diagnostic.stream, diagnostic.text);
-		}
+		for (const d of [...diagBuf.list.splice(0), ...deferredBuf.list.splice(0)]) write(d.stream, d.text);
 	};
-	const enqueueDiagnostic = (stream: "stdout" | "stderr", text: string, deferred: boolean): void => {
-		const target = deferred ? deferredDiagnostics : diagnostics;
-		const bytes = Buffer.byteLength(text, "utf8");
-		const used = deferred ? deferredDiagnosticBytes : diagnosticBytes;
-		if (used + bytes <= DIAGNOSTIC_LIMIT_BYTES) {
-			target.push(Object.freeze({ stream, text }));
-			if (deferred) deferredDiagnosticBytes += bytes;
-			else diagnosticBytes += bytes;
+	const emitDiagnostic = (stream: "stdout" | "stderr", text: string, buf: typeof diagBuf): void => {
+		if (state === "closed") {
+			write(stream, text);
 			return;
 		}
-		const alreadyTruncated = deferred ? deferredDiagnosticsTruncated : diagnosticsTruncated;
-		if (alreadyTruncated) return;
-		if (deferred) deferredDiagnosticsTruncated = true;
-		else diagnosticsTruncated = true;
-		target.push({ stream: "stderr", text: "PanCode: additional boot diagnostics were truncated.\n" });
+		const bytes = Buffer.byteLength(text, "utf8");
+		if (buf.bytes + bytes <= DIAGNOSTIC_LIMIT_BYTES) {
+			buf.list.push(Object.freeze({ stream, text }));
+			buf.bytes += bytes;
+		} else if (!buf.truncated) {
+			buf.truncated = true;
+			buf.list.push({ stream: "stderr", text: "PanCode: additional boot diagnostics were truncated.\n" });
+		}
 	};
 
 	const lease: TerminalLease = {
@@ -549,23 +543,14 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			return bootAbort.signal;
 		},
 		writeDiagnostic(stream, text): void {
-			if (state === "closed") {
-				write(stream, text);
-				return;
-			}
-			enqueueDiagnostic(stream, text, false);
+			emitDiagnostic(stream, text, diagBuf);
 		},
 		deferDiagnostic(stream, text): void {
-			if (state === "closed") {
-				write(stream, text);
-				return;
-			}
-			enqueueDiagnostic(stream, text, true);
+			emitDiagnostic(stream, text, deferredBuf);
 		},
 		takeDiagnostics(): BootDiagnostic[] {
-			const taken = diagnostics.splice(0);
-			diagnosticBytes = 0;
-			return taken;
+			diagBuf.bytes = 0;
+			return diagBuf.list.splice(0);
 		},
 		registerApplicationInput(delegate): () => void {
 			applicationInput = delegate;
@@ -595,6 +580,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			host.replace(adoption.root);
 			tui.setFocus(editor);
 			state = "adopted";
+			const active = (): boolean => epoch === adoptedEpoch && state === "adopted";
 			const hydratedFrame = shell.nextCommittedFrame();
 			tui.requestRender();
 			void hydratedFrame.then((frameId) => {
@@ -603,20 +589,20 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 					hydratedMs: performance.now(),
 					inputBlockedMaxMs: finishInputBlock(),
 				};
-				if (epoch === adoptedEpoch && state === "adopted") adoption.onHydratedFrame?.(frameId, interactivity);
+				if (active()) adoption.onHydratedFrame?.(frameId, interactivity);
 			});
 			void (async () => {
 				for (const record of [...submissions]) {
-					if (epoch !== adoptedEpoch || state !== "adopted") return;
+					if (!active()) return;
 					try {
 						await adoption.admitSubmission(record);
 					} catch (error) {
-						if (bootAbort.signal.aborted || epoch !== adoptedEpoch || state !== "adopted") return;
-						const msg = `queued boot submission failed: ${error instanceof Error ? error.message : String(error)}`;
+						if (bootAbort.signal.aborted || !active()) return;
+						const msg = `queued boot submission failed: ${errMsg(error)}`;
 						if (adoption.notice) adoption.notice(msg);
 						else lease.writeDiagnostic("stderr", `PanCode: ${msg}\n`);
 					}
-					if (epoch !== adoptedEpoch || state !== "adopted") return;
+					if (!active()) return;
 					const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
 					if (index >= 0) submissions.splice(index, 1);
 					pendingPanel.set(submissions);

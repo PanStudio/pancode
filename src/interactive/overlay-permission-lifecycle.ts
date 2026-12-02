@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { SESSION_CODE_CONSENT_RULE_ID, SHELL_EGRESS_RULE_ID } from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
 import { operatorCallArgs, sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { approvalRequestTask, mainApprovalRequestView } from "../session-control/approval-request-facts.js";
@@ -73,6 +74,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}
 	};
 	const announcedRequestIds = new Set<string>();
+	/** The card each main ask was given as it parked, read back while the registry still holds the ask. */
+	const mainViews = new Map<string, ApprovalRequestView>();
 	const onScreenRequestId = (): string | undefined => state.pendingPermission?.meta?.requestId;
 	const scope: PermissionLifecycleScope = { deps, state, cardShown, onScreenRequestId };
 	const mainCountdowns = createMainCountdowns(scope);
@@ -98,6 +101,7 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				deps.toolRegistry?.parkedCount(),
 				approvalRequestTask(meta, (turnId) => deps.getApprovalTask?.(turnId)),
 			);
+			mainViews.set(view.requestId, view);
 			// The window runs from the park whether or not a card can show yet: an
 			// operator who left a picker open is as absent as one who left the card.
 			mainCountdowns.arm(meta, call.tool, decision.classification.actionClass);
@@ -131,6 +135,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}) ?? (() => {});
 
 	const workers = createWorkerEscalations(scope);
+	const cardOnScreen = (): ApprovalRequestView | null =>
+		state.pendingPermission?.view ?? (state.pendingWorker !== null ? state.pendingWorkerView : null);
 
 	const retryPending = (): void => {
 		workers.maybeOpen();
@@ -148,8 +154,10 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		}
 		const permission = state.pendingPermission;
 		const worker = state.pendingWorker;
+		const workerView = state.pendingWorkerView;
 		state.pendingPermission = null;
 		state.pendingWorker = null;
+		state.pendingWorkerView = null;
 		const wasConfirmed = state.confirmed;
 		const forSession = state.confirmedForSession;
 		const wasDenied = state.denied;
@@ -186,7 +194,19 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		} else if (worker) {
 			workers.dropCountdown(worker.requestId);
 			try {
-				deps.dispatch.resolveWorkerPermission?.(worker.runId, worker.requestId, wasConfirmed ? "approve" : "deny");
+				const approve = deps.dispatch.resolveWorkerPermission;
+				if (approve && wasConfirmed && workerView && worker.sessionId && !worker.foreign) {
+					void resolvePermission(
+						{},
+						{
+							action: "worker-grant",
+							release: () => approve.call(deps.dispatch, worker.runId, worker.requestId, "approve"),
+							history: { sessionId: worker.sessionId, view: workerView, by: answerer?.name ?? "you", lifetime: "once" },
+						},
+					);
+				} else {
+					approve?.call(deps.dispatch, worker.runId, worker.requestId, wasConfirmed ? "approve" : "deny");
+				}
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				if (
@@ -198,6 +218,10 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				}
 			}
 		} else if (wasConfirmed && permission) {
+			const { view, meta, decision } = permission;
+			const sessionScope = forSession && meta?.escapeScope !== undefined;
+			const rule = decision.kind === "ask" ? decision.confirmationRuleId : undefined;
+			const sessionGrant = sessionScope || rule === SESSION_CODE_CONSENT_RULE_ID || rule === SHELL_EGRESS_RULE_ID;
 			void resolvePermission(
 				{ bus: deps.bus, ...(deps.toolRegistry ? { registry: deps.toolRegistry } : {}) },
 				{
@@ -215,7 +239,17 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 						at: Date.now(),
 					},
 					grantRequestedBy: "tool:one_shot",
-					...(forSession && permission.meta?.escapeScope !== undefined ? { sessionScope: true as const } : {}),
+					...(sessionScope ? { sessionScope: true as const } : {}),
+					...(meta?.sessionId
+						? {
+								history: {
+									sessionId: meta.sessionId,
+									view,
+									by: answerer?.name ?? "you",
+									...(view.artifact?.kind === "mcp-skill" ? {} : { lifetime: sessionGrant ? "session" : "once" }),
+								},
+							}
+						: {}),
 					beforeRelease: () => {
 						if (permission.meta?.toolCallId !== undefined)
 							deps.applyApprovalState({
@@ -309,8 +343,13 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				state.pendingPermission !== null || state.pendingWorker !== null ? workers.notePresence() : false;
 			if (mainChanged || workerChanged) deps.requestRender();
 		},
-		queuedWorkerAsks: () => workers.queuedCount(),
-		cardOnScreen: () => state.pendingPermission?.view ?? (state.pendingWorker !== null ? state.pendingWorkerView : null),
+		waitingViews: () => {
+			const onScreen = cardOnScreen();
+			for (const id of mainViews.keys()) if (deps.toolRegistry?.isParked(id) !== true) mainViews.delete(id);
+			const main = [...mainViews.values()].filter((view) => view.requestId !== onScreen?.requestId);
+			return [...(onScreen === null ? [] : [onScreen]), ...main, ...workers.queuedViews()];
+		},
+		cardOnScreen,
 		answerOnScreen: (requestId, decision, by) => {
 			const onScreen = state.pendingPermission?.meta?.requestId ?? state.pendingWorker?.requestId;
 			if (onScreen === undefined || onScreen !== requestId || state.stopping) return false;
