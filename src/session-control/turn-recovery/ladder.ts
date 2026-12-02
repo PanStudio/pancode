@@ -16,6 +16,7 @@ import {
 } from "../../domains/session/retry.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { zeroUsage } from "../../engine/types.js";
+import { interruptedTurnNotice, unrecordedToolResult } from "../../engine/unrecorded-tool-call.js";
 import type { TerminalAssistantFailure } from "../chat-loop/messages.js";
 import {
 	detectOverflowFromState,
@@ -70,16 +71,22 @@ export const waitFacts = (waits: number, onWait: boolean): Pick<RetryForecast, "
 /**
  * Continues the failed round. A tail that is still an answer, an assistant message that asked for no tool, with no
  * steer or follow-up queued, ends the ladder as the refusal of Pi's continue() did: PanCode's loop would send a
- * context-only request and the model would answer twice.
+ * context-only request and the model would answer twice. A tail that asked for tools has no results only when the run
+ * threw between the answer and them, so a sibling may have started: its calls are answered as the replay of that
+ * ledger answers them, possibly partly run, before the round goes on.
  */
 function continueFailedRound(agent: AgentRuntime["agent"]): Promise<void> {
 	const tail = agent.state.messages.at(-1);
-	if (
-		tail?.role === "assistant" &&
-		!tail.content.some((block) => block.type === "toolCall") &&
-		!agent.hasQueuedMessages()
-	)
-		return Promise.reject(new Error("Cannot continue from message role: assistant"));
+	if (tail?.role === "assistant") {
+		const calls = tail.content.filter((block) => block.type === "toolCall");
+		if (calls.length > 0)
+			agent.state.messages = [
+				...agent.state.messages,
+				...calls.map((call) => unrecordedToolResult(call, tail.timestamp)),
+				interruptedTurnNotice(tail.timestamp),
+			];
+		else if (!agent.hasQueuedMessages()) return Promise.reject(new Error("Cannot continue from message role: assistant"));
+	}
 	return agent.continue();
 }
 
