@@ -275,7 +275,7 @@ function authorizationCopy(facts: TrustedDecisionFacts): string {
 		return `Approval runs this call to ${tool}, which ${effect}, and lets test runners run without asking for the rest of this session. It does not change the autonomy level.`;
 	}
 	if (isShellEgress(facts)) {
-		return `Approval lets this session's sandboxed commands connect to this origin, through PanCode's egress proxy, until the session ends. It does not change the autonomy level.`;
+		return `Approval lets this session's sandboxed commands connect to this origin, through PanCode's egress proxy, until the session ends or restarts. It does not change the autonomy level.`;
 	}
 	if (tool === "ask_user" && facts.exposure === "outward") {
 		return "Approval opens this one outward-decision interview. It does not publish or send anything by itself.";

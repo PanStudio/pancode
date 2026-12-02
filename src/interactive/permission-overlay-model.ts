@@ -257,9 +257,9 @@ export function permissionChoices(
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `sandboxed commands reach it until this session ends${draftNote}`,
+				consequence: `sandboxed commands reach it until this session ends or restarts${draftNote}`,
 			},
-			{ key: "Esc", verb: "deny", consequence: "refuses it; this session does not ask about it again" },
+			{ key: "Esc", verb: "deny", consequence: "refuses it until this session ends or restarts" },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
 		];
 	}

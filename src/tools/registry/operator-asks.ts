@@ -19,7 +19,7 @@ import type { PermissionRequiredMeta, RegistryDeps, RegistryVerdict, ToolInvokeO
 import { withRegistryScope } from "./nested-calls.js";
 import { PARK_ABORT_REASON } from "./verdicts.js";
 
-const DENY_HINT = "Denying is remembered for this session.";
+const DENY_HINT = "Denying is remembered until this session ends or restarts.";
 
 /** A call parked on the approval queue for an ask only the operator answers. */
 export interface OperatorAskEntry {
@@ -131,7 +131,7 @@ export function createShellEgress(
 			preset !== null
 				? `safety.egress.main.presets (${preset})${packs?.length ? ` (declared by ${packs.join(", ")})` : ""} or safety.egress.main.allow grants it for good (${how}).`
 				: `safety.egress.main.allow grants it for good (${how}).`;
-		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends; ${grantNote}`;
+		const detail = `Allow your session's sandboxed commands to connect to ${targetLabel}? Approving lasts until this session ends or restarts; ${grantNote}`;
 		const admission = evaluateAdmission({
 			principal: "main",
 			effects: [probe],
