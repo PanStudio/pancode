@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -165,10 +165,28 @@ function shSingleQuote(value: string): string {
 	return `'${value.replace(/'/gu, `'\\''`)}'`;
 }
 
-function resolveRunningPancodeEntry(): string | null {
+function realOrResolved(file: string): string {
+	const abs = path.resolve(file);
 	try {
-		const entry = path.join(resolvePackageRoot(), "dist", "cli", "index.js");
-		return existsSync(entry) ? relaunchScript(entry) : null;
+		return realpathSync(abs);
+	} catch {
+		return abs;
+	}
+}
+
+function resolveRunningPancodeEntry(): string | null {
+	const invoked = process.argv[1];
+	if (typeof invoked !== "string" || invoked.length === 0) return null;
+	try {
+		const root = resolvePackageRoot();
+		const distEntry = path.join(root, "dist", "cli", "index.js");
+		if (!existsSync(distEntry)) return null;
+		const launcher = path.join(root, "bin", "pancode.cjs");
+		const actual = realOrResolved(invoked);
+		if (actual !== realOrResolved(distEntry) && (!existsSync(launcher) || actual !== realOrResolved(launcher))) {
+			return null;
+		}
+		return relaunchScript(distEntry);
 	} catch {
 		return null;
 	}
@@ -220,23 +238,24 @@ export function selfPancodeBinDir(create = true): string | null {
 	}
 }
 
-function prependSelfPancodeBin(env: NodeJS.ProcessEnv): void {
+export function prependSelfPancodeBin(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const pathKey = process.platform === "win32" ? Object.keys(env).find((key) => key.toUpperCase() === "PATH") : "PATH";
-	if (pathKey === undefined) return;
+	if (pathKey === undefined) return env;
 	const current = env[pathKey];
-	if (typeof current !== "string" || current.length === 0) return;
+	if (typeof current !== "string" || current.length === 0) return env;
 	const dir = selfPancodeBinDir(true);
-	if (dir === null) return;
+	if (dir === null) return env;
 	const parts = current.split(path.delimiter).filter((item) => item !== dir && !SELF_BIN_DIR_PATTERN.test(item));
 	env[pathKey] = [dir, ...parts].join(path.delimiter);
+	return env;
 }
 
 /**
  * Drops the keys that steer a shell or PanCode itself from a tool command's environment, then sets the autonomy ceiling,
- * contained-yolo pin, extension run depth, board facts directory and self-resolving `pancode` PATH entry from the live
- * state. The environment given may only tighten them: its ceiling stays when it is stricter than the live one, its pin
- * stays (any value reads as contained), and its run depth stays only when higher than the process's own. Bash commands,
- * run_script, verify and every other safe-exec child share it.
+ * contained-yolo pin, extension run depth and board facts directory from the live state. The environment given may only
+ * tighten them: its ceiling stays when it is stricter than the live one, its pin stays (any value reads as contained),
+ * and its run depth stays only when higher than the process's own. Bash commands, run_script, verify and every other
+ * safe-exec child share it.
  */
 export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const givenCeiling = env[AUTONOMY_CEILING_ENV];
@@ -256,6 +275,5 @@ export function applyToolEnvControls(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 	Reflect.deleteProperty(env, "PANCODE_BOARD_FACTS");
 	const boardFacts = toolEnvBoardFactsDirectory();
 	if (boardFacts !== undefined) env.PANCODE_BOARD_FACTS = boardFacts;
-	prependSelfPancodeBin(env);
 	return env;
 }
