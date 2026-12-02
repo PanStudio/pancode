@@ -481,7 +481,7 @@ const QUOTED_HEADER_HEAD = String.raw`\s*([A-Za-z0-9_-]+)\s*:\s*(?:(?:bearer|bas
 const QUOTED_VALUE_LEAD = String.raw`(?<![A-Za-z0-9_-])(?:[A-Za-z0-9_]+(?=-[A-Za-z0-9_-]*\s))?--?([A-Za-z0-9_-]+)(?:=|\s+)|(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)["']?\s*[=:]\s*`;
 // The value never starts with whitespace, so a long space run after the colon is not rescanned once per space.
 const QUOTED_HEADER_RE = new RegExp(
-	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:\\.|(?!\1).){0,${QUOTED_SECRET_CHARS}})\1`,
+	String.raw`(["'])(${QUOTED_HEADER_HEAD})((?!\s)(?:\\.|(?!\1|\\).){0,${QUOTED_SECRET_CHARS}})\1`,
 	"giu",
 );
 const QUOTED_VALUE_RE = new RegExp(
