@@ -293,9 +293,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 						base,
 						deferred,
 						resort,
-						((sorted?.recoverable ?? null) !== null && !scratchOnly) ||
-							workspaceDeletes.length > 0 ||
-							unknownGitAlias,
+						((sorted?.recoverable ?? null) !== null && !scratchOnly) || workspaceDeletes.length > 0 || unknownGitAlias,
 					);
 
 		if (!projectPolicy.valid && EXECUTION_TOOLS.has(call.tool)) {

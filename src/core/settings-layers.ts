@@ -58,9 +58,9 @@ import { validateSettings } from "./settings-validate.js";
 import { withStateFileLockSync } from "./state-file-lock.js";
 import { isRecord } from "./type-guards.js";
 import {
+	assertOperatorTrustWriter,
 	captureProjectSurface,
 	type ProjectSurfaceFile,
-	assertOperatorTrustWriter,
 	projectSurfaceTrustNotice,
 	recordProjectSurfaceTrust,
 } from "./workspace-trust.js";

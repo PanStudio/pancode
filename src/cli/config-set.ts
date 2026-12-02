@@ -28,7 +28,11 @@ import {
 } from "../core/settings-layers.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { StateFileLockTimeoutError, withStateFileLockSync } from "../core/state-file-lock.js";
-import { assertOperatorTrustWriter, captureProjectSurface, recordProjectSurfaceTrust } from "../core/workspace-trust.js";
+import {
+	assertOperatorTrustWriter,
+	captureProjectSurface,
+	recordProjectSurfaceTrust,
+} from "../core/workspace-trust.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { settingsRuntimeFacts } from "../domains/providers/settings-facts.js";
 import { EXIT_CODES } from "./lib/exit-codes.js";
