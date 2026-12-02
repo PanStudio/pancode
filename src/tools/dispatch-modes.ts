@@ -323,23 +323,19 @@ export async function runPipeline(
 			if (preservedRun !== undefined && preservedWorktree !== undefined && preservedWorktree.branch !== undefined) {
 				const landing = await deps.dispatch.landKeptTask({
 					ref: preservedWorktree.branch,
-					cwd: preservedRun.receipt.cwd ?? process.cwd(),
+					cwd: requests[lastPreservedIndex]?.cwd ?? process.cwd(),
 					...(signal !== undefined ? { signal } : {}),
 				});
-				if (landing.outcome === "landed") {
-					runs[lastPreservedIndex] = {
-						...preservedRun,
-						receipt: {
-							...preservedRun.receipt,
-							worktree: {
-								...preservedWorktree,
-								apply: "merge",
-								applied: true,
-								detail: landing.detail,
-							},
-						},
-					};
-				}
+				runs[lastPreservedIndex] = {
+					...preservedRun,
+					receipt: {
+						...preservedRun.receipt,
+						worktree:
+							landing.outcome === "landed"
+								? { ...preservedWorktree, apply: "merge", applied: true, detail: landing.detail }
+								: { ...preservedWorktree, detail: landing.detail },
+					},
+				};
 			}
 		}
 		return runs;
