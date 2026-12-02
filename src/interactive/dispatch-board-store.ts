@@ -243,6 +243,8 @@ export function createDispatchBoardStore(
 	readDurableRuns?: () => { rows: ReadonlyArray<DispatchBoardRow>; complete: boolean },
 	/** A settled run's usage from its own record, for a run this session's journal never referenced, such as a plan step. */
 	readRecordedUsage?: (runId: string) => DispatchRunUsage,
+	/** The active session id so a resumed session's runs group under this session rather than earlier sessions. */
+	currentSessionId?: () => string | null,
 ): {
 	rows(): ReadonlyArray<DispatchBoardRow>;
 	activeRows(): ReadonlyArray<DispatchBoardRow>;
@@ -283,13 +285,20 @@ export function createDispatchBoardStore(
 		}
 		const live = new Set(current.runs.map((run) => run.runId));
 		const view = projection.read?.live() ?? null;
+		const activeSession = currentSessionId?.() ?? null;
 		return loaded
 			.filter((row) => !live.has(row.runId))
 			.map((row) => {
 				const telemetry = view?.run(row.runId) ?? null;
-				return telemetry === null
-					? row
-					: { ...row, usage: dispatchRunUsage(view, row.runId), ttft: dispatchRunTtft(view, row.runId), telemetry };
+				const enriched =
+					telemetry === null
+						? row
+						: { ...row, usage: dispatchRunUsage(view, row.runId), ttft: dispatchRunTtft(view, row.runId), telemetry };
+				if (activeSession !== null && enriched.sessionId === activeSession && enriched.earlier === true) {
+					const { earlier: _earlier, ...sameSession } = enriched;
+					return sameSession;
+				}
+				return enriched;
 			});
 	};
 	// Read once per settled run: its record no longer changes, and a repaint must not read the disk.
@@ -338,12 +347,19 @@ export function createDispatchBoardStore(
 			const workers = projectRows(false);
 			const byRun = new Map(workers.map((row) => [row.runId, row]));
 			const planRows = plans.runs().map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now()));
-			const earlier = historyRows();
-			if (planRows.length === 0 && earlier.length === 0) return boardOrder(workers);
-			// This process's runs lead; what an earlier PanCode recorded follows as its own section, newest first.
+			const history = historyRows();
+			if (planRows.length === 0 && history.length === 0) return boardOrder(workers);
+			// This session's runs (including resumed runs from the same session) lead; runs from earlier sessions follow.
 			return [
-				...boardOrder([...workers, ...planRows.filter((row) => row.earlier !== true)]),
-				...boardOrder([...planRows.filter((row) => row.earlier === true), ...earlier]),
+				...boardOrder([
+					...workers,
+					...history.filter((row) => row.earlier !== true),
+					...planRows.filter((row) => row.earlier !== true),
+				]),
+				...boardOrder([
+					...planRows.filter((row) => row.earlier === true),
+					...history.filter((row) => row.earlier === true),
+				]),
 			];
 		},
 		activeRows: () => (current.runs.length === 0 ? emptyRows : projectRows(true)),
@@ -361,7 +377,13 @@ export function createDispatchBoardStore(
 			const byRun = new Map(all.map((row) => [row.runId, row]));
 			return [...live.map((plan) => fleetPlanRow(planWithWorkers(plan, byRun), Date.now())), ...workers];
 		},
-		workerRows: () => [...boardOrder(projectRows(false)), ...boardOrder(historyRows())],
+		workerRows: () => {
+			const history = historyRows();
+			return [
+				...boardOrder([...projectRows(false), ...history.filter((row) => row.earlier !== true)]),
+				...boardOrder(history.filter((row) => row.earlier === true)),
+			];
+		},
 		sessionWorkerRows: () => boardOrder(projectRows(false)),
 		reconcile() {
 			projection.reconcileRuns();

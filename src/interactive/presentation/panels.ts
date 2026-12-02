@@ -190,6 +190,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		() => readDurableFleetPlans(getCwd(), deps.getSettings?.().fleet.worktrees.root),
 		() => readDurableWorkerRuns(getCwd(), deps.getSettings?.().fleet.worktrees.root, requestRender),
 		recordedRunUsage,
+		() => deps.chat.getSessionId(),
 	);
 	const contextActivityStore = factories.createContextActivityStore(deps.bus, () => deps.chat.getSessionId());
 

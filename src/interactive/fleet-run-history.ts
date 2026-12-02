@@ -77,6 +77,7 @@ function historyRow(run: RunEnvelope, status: DispatchBoardStatus, read: RunResu
 			: {};
 	return {
 		runId: run.id,
+		...(run.sessionId !== undefined ? { sessionId: run.sessionId } : {}),
 		agentId: run.agentId,
 		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
 		...(run.requestOrigin !== undefined ? { requestOrigin: run.rootRequestOrigin ?? run.requestOrigin } : {}),
