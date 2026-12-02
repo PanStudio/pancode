@@ -57,11 +57,6 @@ function unattendedOutcomeShort(state: Pick<AskUserPresentationState, "questions
 	return "it closes unanswered";
 }
 
-/** An unattended timeout never auto-picks an option. */
-export function recommendedIndex(_state: AskUserPresentationState, _question: AskUserQuestion): number {
-	return -1;
-}
-
 /**
  * The timer row: time left and the automatic outcome while it runs, then a
  * held line that stays for the rest of the round, so the operator can tell a

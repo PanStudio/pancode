@@ -232,9 +232,9 @@ function cut(value: string, max: number): string {
 
 /**
  * The client's request shape, and the wire index of the option the host
- * recommends: the harness's `defaultOption` when it set one, else the option an
- * absent operator gets (`recommendedOptionIndex`). Null when that option did not
- * survive to the wire or the question has none.
+ * recommends: the harness's `defaultOption` when it set one, else the question's
+ * marked recommended option (`recommendedOptionIndex`). Null when that option
+ * did not survive to the wire or the question has none.
  */
 function wireQuestion(question: AskUserQuestion): { wire: WireQuestion; recommended: number | null } | null {
 	const text = cut(sanitizeCallTargetText(question.question), MAX_QUESTION_CHARS);

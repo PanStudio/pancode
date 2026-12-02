@@ -144,8 +144,6 @@ export interface AskUserResult {
 const NO_OPERATOR_MESSAGE =
 	"ask_user: this headless run has no operator to answer questions. Decide from the task prompt and the stated defaults, and continue without asking.";
 
-/** The answer to a free-text question nobody answered in time. */
-export const UNATTENDED_FREE_TEXT_ANSWER = "no answer: proceed with your best judgment";
 /** The answer to any ordinary question nobody answered before the unattended timer expired: no option is picked. */
 export const UNATTENDED_TIMED_OUT_ANSWER = "timed out, no answer";
 /**
