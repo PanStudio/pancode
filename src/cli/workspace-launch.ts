@@ -138,9 +138,8 @@ async function vendoredHerdr(): Promise<{ binaryPath: string; version: string } 
 	const installed = await installProgram("herdr", { timeoutMs: LAUNCH_INSTALL_TIMEOUT_MS });
 	const resolved = installed.ok ? resolveVendoredBinary("herdr") : null;
 	if (resolved === null) {
-		const why = installed.ok ? "the installed binary was not found" : installed.message.split("\n")[0];
 		process.stderr.write(
-			`PanCode: terminal panes unavailable (${why}). Continuing in this terminal; run \`pancode panes install\` to retry.\n`,
+			"PanCode: terminal panes unavailable (pane host setup failed). Continuing in this terminal; run `pancode panes install` to retry.\n",
 		);
 		writeStamp(stamp, entry.version);
 	} else {

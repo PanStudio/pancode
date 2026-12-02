@@ -212,7 +212,6 @@ export const NESTED_LEAVES: ReadonlyArray<readonly [string, string, string]> = [
 	["memory prune", "", "memory prune --stale"],
 	["memory reject", "", "memory reject <memoryId>"],
 	["panes install", "", "panes install [--if-missing] [--force] [--json]"],
-	["panes theme", "", "panes theme"],
 	[
 		"playbook commands",
 		"draft a commented playbook command registry from declared project entries",

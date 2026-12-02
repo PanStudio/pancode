@@ -33,19 +33,13 @@ import {
 } from "./runtime/context.js";
 import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
 import { openUtilityPaneImpl } from "./runtime/open-utility.js";
-import type {
-	MuxClient,
-	MuxSubscription,
-	MuxWorktreeCreatedResult,
-	MuxWorktreeCreateRequest,
-} from "./socket-client.js";
+import type { MuxClient, MuxSubscription } from "./socket-client.js";
 import {
 	type MuxAgentState,
 	MuxError,
 	type MuxEvent,
 	type MuxLog,
 	type MuxMode,
-	type MuxNotificationSound,
 	type MuxPanePurpose,
 	type MuxPaneRecord,
 	type MuxPaneRef,
@@ -58,12 +52,6 @@ export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
 const SELF_AGENT_SOURCE = "pancode:coder";
 /** How long `available()` stays false after a transport failure before probing again. */
 const DEGRADE_COOLDOWN_MS = 5_000;
-
-export interface MuxNotifyRequest {
-	title: string;
-	body?: string;
-	sound?: MuxNotificationSound;
-}
 
 const MUX_INTERRUPT_KEYS = ["esc", "ctrl+c"] as const;
 export type MuxInterruptKey = (typeof MUX_INTERRUPT_KEYS)[number];
@@ -174,11 +162,6 @@ export interface MuxContract extends DomainContract {
 	 * never touched. Returns how many were closed.
 	 */
 	reapParkedOrphans(): Promise<number>;
-	notify(request: MuxNotifyRequest): Promise<void>;
-	/** Optional compete storage route. Protocol-gated with a native Git fallback at the caller. */
-	worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult | null>;
-	/** Remove a herdr worktree workspace. False tells the caller to use native Git cleanup. */
-	worktreeRemove(workspaceId: string, options?: { force?: boolean }): Promise<boolean>;
 	/**
 	 * Called when a pane PanCode owns leaves, whether the user closed it or the
 	 * program in it exited. Callers record it and do not reopen: a closed pane
@@ -505,40 +488,6 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		showDock: dockAndAdoptOps.showDock,
 		closeDock: dockAndAdoptOps.closeDock,
 		reapParkedOrphans: dockAndAdoptOps.reapParkedOrphans,
-
-		async notify(request: MuxNotifyRequest): Promise<void> {
-			await attempt(
-				"notify",
-				async (live) => {
-					const result = await live.notificationShow({
-						title: request.title,
-						...(request.body ? { body: request.body } : {}),
-						...(request.sound ? { sound: request.sound } : {}),
-					});
-					// A suppressed toast is the host config talking
-					// (disabled, rate limited, no foreground client). Reporting it as a
-					// warning would turn that setting into PanCode's error.
-					if (!result.shown) log("debug", `mux notify not shown (${result.reason}): ${request.title}`);
-					return undefined;
-				},
-				undefined,
-			);
-		},
-
-		async worktreeCreate(request: MuxWorktreeCreateRequest): Promise<MuxWorktreeCreatedResult | null> {
-			return await attempt("worktreeCreate", (live) => live.worktreeCreate(request), null);
-		},
-
-		async worktreeRemove(workspaceId: string, removeOptions = {}): Promise<boolean> {
-			return await attempt(
-				"worktreeRemove",
-				async (live) => {
-					await live.worktreeRemove(workspaceId, removeOptions);
-					return true;
-				},
-				false,
-			);
-		},
 
 		onPaneGone(handler: (record: MuxPaneRecord) => void): () => void {
 			paneGoneHandlers.add(handler);

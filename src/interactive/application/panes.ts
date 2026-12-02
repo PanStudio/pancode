@@ -52,10 +52,6 @@ export function createAppPanes(scope: ApplicationScope) {
 			? deps.createMuxBridge({
 					bus: deps.bus,
 					mux,
-					notificationsPolicy: () => deps.getSettings?.().interface.panes.notifications ?? "failures",
-					log: (level, message) => {
-						if (level === "warning") notify("warning", message, "mux:bridge");
-					},
 					notice: (level, text) => appendNotice(level, text, busNoticeSink),
 				})
 			: null;

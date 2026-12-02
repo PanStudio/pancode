@@ -141,10 +141,10 @@ const HOST_CASES: ReadonlyArray<
 	["screen", { STY: "1234.pts" }, "linux", { layers: ["screen"], name: "screen" }],
 	["zellij", { ZELLIJ: "0" }, "linux", { layers: ["zellij"], name: "zellij", leader: ALT, hint: H.zellij }],
 	[
-		"WT › herdr",
+		"WT › terminal panes",
 		{ WT_SESSION: "abc", HERDR_ENV: "1" },
 		"win32",
-		{ layers: ["windows-terminal", "herdr"], name: "Windows Terminal › herdr" },
+		{ layers: ["windows-terminal", "panes"], name: "Windows Terminal › terminal panes" },
 	],
 	[
 		"VS Code › tmux",
@@ -153,10 +153,10 @@ const HOST_CASES: ReadonlyArray<
 		{ layers: ["vscode", "tmux"], name: "VS Code › tmux", leader: ALT, hint: H.vsc },
 	],
 	[
-		"VS Code › herdr",
+		"VS Code › terminal panes",
 		{ TERM_PROGRAM: "herdr", VSCODE_IPC_HOOK_CLI: "/tmp/ipc", HERDR_ENV: "1" },
 		"darwin",
-		{ layers: ["vscode", "herdr"], name: "VS Code › herdr", ...MAC, leader: ALT, hint: H.vscMac },
+		{ layers: ["vscode", "panes"], name: "VS Code › terminal panes", ...MAC, leader: ALT, hint: H.vscMac },
 	],
 	[
 		"Terminal.app › tmux",

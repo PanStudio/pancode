@@ -133,18 +133,7 @@ function formatPanesStatus(status: PanesStatus): ReadonlyArray<string> {
 	for (const [index, preset] of PANES_PRESETS.entries())
 		lines.push(row(index === 0 ? "Open one" : "", `/panes open ${preset.id} · ${preset.summary}`));
 	if (status.available) {
-		const alerts =
-			status.settings.notifications === "failures"
-				? "Herdr toasts for failed runs"
-				: status.settings.notifications === "all"
-					? "Herdr toasts for every finished run"
-					: "no Herdr toasts";
-		lines.push(
-			row(
-				"Details",
-				`${status.socketPath ? `socket ${status.socketPath} · ` : ""}${status.server ? `protocol ${status.server.protocol} · ` : ""}${alerts} · journal ${status.settings.journal ? "on" : "off"}`,
-			),
-		);
+		lines.push(row("Details", `journal ${status.settings.journal ? "on" : "off"}`));
 	}
 	return lines;
 }

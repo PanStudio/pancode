@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { dirname } from "node:path";
-import { renderHerdrThemeBlock } from "../domains/panes/yazi/theme.js";
 import { writeCliFailure } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import { runProgramsCommand } from "./programs.js";
 
 const HELP = `pancode panes install [--if-missing] [--force|-f] [--json]
-pancode panes theme
 
 install  Install the pane host PanCode runs its panes in (herdr, Apache-2.0).
          This is an alias for \`pancode programs install herdr\`; the toolchain
@@ -19,9 +17,6 @@ install  Install the pane host PanCode runs its panes in (herdr, Apache-2.0).
          already installed. A herdr of your own on PATH is never used to host
          PanCode's panes and is never touched. --json prints one document,
          the programs install --json shape, whether or not anything was downloaded.
-theme    Print PanCode's theme tokens as a herdr [theme.custom] block for
-         your own herdr config. PanCode already themes its own private pane
-         host.
 `;
 
 const INSTALL_FLAGS: ReadonlySet<string> = new Set(["--if-missing", "--force", "-f", "--json"]);
@@ -32,7 +27,7 @@ function usageFailure(path: ReadonlyArray<string>, slug: ErrorSlug, message: str
 }
 
 /**
- * The user-facing verbs for the pane layer's setup.
+ * The user-facing verb for the pane layer's setup.
  *
  * Panes are the feature; herdr is the program behind it. Naming the program in
  * a command an operator types is a leak, so the alias exists and routes to the
@@ -48,13 +43,6 @@ export async function runPanesCommand(argv: ReadonlyArray<string> = []): Promise
 	if (subcommand === undefined) {
 		process.stderr.write(HELP);
 		return 2;
-	}
-	if (subcommand === "theme") {
-		if (rest.length > 0) {
-			return usageFailure(["panes", "theme"], "usage", `takes no arguments, got: ${rest.join(" ")}`, json);
-		}
-		process.stdout.write(renderHerdrThemeBlock());
-		return 0;
 	}
 	if (subcommand !== "install") {
 		const unknownFlag = subcommand.startsWith("-");

@@ -394,7 +394,6 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
 		...(interactive ? { dispatchBackground } : {}),
-		...(mux ? { competeMuxWorktrees: mux } : {}),
 		// Registered only when a pane host answered detection, so the tool is
 		// absent from the prompt on a machine with none rather than present and
 		// always refusing.

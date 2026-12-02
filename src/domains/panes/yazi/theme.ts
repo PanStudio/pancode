@@ -118,19 +118,12 @@ title_error = { fg = "${error}" }
 }
 
 /**
- * The same palette as a herdr `[theme.custom]` block, drawn for the terminal
- * background PanCode detected (dark when unknown, herdr's usual chrome).
- *
- * herdr themes its chrome (sidebar, tab bar, borders, agent rows) from its own
- * config.toml and has no per-pane styling on the wire, so PanCode cannot color
- * the panes it opens. What it can do is hand the operator the block that makes
- * herdr's chrome match PanCode, to paste into herdr's config; PanCode never writes
- * another program's configuration itself.
+ * PanCode's palette as a `[theme.custom]` block for PanCode's managed pane host
+ * config, drawn for the terminal background PanCode detected (dark when unknown).
  */
 export function renderHerdrThemeBlock(background: ThemeBackground = terminalBackground() ?? "dark"): string {
 	const hex = (role: SemanticRole) => roleHex(role, background);
-	return `# PanCode theme tokens for herdr (${background} terminal). Paste into ~/.config/herdr/config.toml, then run \`herdr server reload-config\`.
-[theme.custom]
+	return `[theme.custom]
 accent = "${hex("selectedOption")}"
 green = "${hex("success")}"
 red = "${hex("error")}"

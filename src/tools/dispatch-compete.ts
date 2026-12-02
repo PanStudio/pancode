@@ -267,7 +267,7 @@ async function releaseCompeteWorktrees(
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index) continue;
 				try {
-					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees?.mux);
+					await removeCandidateWorktreeMapped(ownership, worktree, true);
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -284,11 +284,6 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 		try {
-			if (deps.competeWorktrees?.mux) {
-				for (const worktree of worktrees) {
-					await removeCandidateWorktreeMapped(ownership, worktree, true, deps.competeWorktrees.mux);
-				}
-			}
 			const cleanupGroup = deps.competeWorktrees?.cleanupGroup ?? cleanupCompeteGroup;
 			await cleanupGroup(ownership);
 		} catch (err) {
@@ -594,7 +589,7 @@ export async function runCompete(
 				worktrees.push(
 					await (customCreate
 						? customCreate(ownership, index, "HEAD")
-						: createCandidateWorktreeMapped(ownership, index, "HEAD", deps.competeWorktrees?.mux)),
+						: createCandidateWorktreeMapped(ownership, index, "HEAD")),
 				);
 			}
 
