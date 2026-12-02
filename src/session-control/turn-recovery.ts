@@ -24,13 +24,7 @@ import {
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
-import {
-	type AgentMessage,
-	type EngineModel,
-	type ImageContent,
-	type Usage,
-	zeroUsage,
-} from "../engine/types.js";
+import { type AgentMessage, type EngineModel, type ImageContent, type Usage, zeroUsage } from "../engine/types.js";
 import type { TerminalAssistantFailure } from "./chat-loop/messages.js";
 import {
 	CONTEXT_OVERFLOW_STOP_NOTICE_KEY,
