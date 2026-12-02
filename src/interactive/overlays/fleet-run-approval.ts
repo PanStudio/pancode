@@ -243,12 +243,16 @@ function stepRows(preview: FleetRunPreview, width: number, policy: TierPolicy): 
 	return rows;
 }
 
+/**
+ * The island's rows, and whether its frame is too short to hold the budget and the buttons together, in which case
+ * Dispatch cannot answer at this size however the plan is scrolled.
+ */
 function layoutFleetRunApproval(
 	subject: FleetRunApprovalSubject,
 	width: number,
 	rows: number,
 	window: IslandWindow,
-): string[] {
+): { lines: string[]; cramped: boolean } {
 	const theme = pancodeTheme();
 	const entries: IslandButton[] = subject.ok
 		? [
@@ -265,7 +269,7 @@ function layoutFleetRunApproval(
 			width,
 		);
 		const body = subject.diagnostics.flatMap((diagnostic) => wrapTextWithAnsi(theme.fg("body", diagnostic), width));
-		return islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window);
+		return { lines: islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window), cramped: false };
 	}
 	const { preview } = subject;
 	const policy = tierPolicy();
@@ -319,7 +323,9 @@ function layoutFleetRunApproval(
 	}
 	const budget = budgetRows(preview, width);
 	const buttons = [...budget, ...buttonRows];
-	if (rows <= 0 || rows > buttons.length) return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+	if (rows <= 0 || rows > buttons.length) {
+		return { lines: islandFace(theme, { verdict, body, buttons }, width, rows, window), cramped: false };
+	}
 	// In reading form the action can come into view without its budget. It is not a live default until both fit.
 	const dimmed = islandButtons(
 		theme,
@@ -330,7 +336,7 @@ function layoutFleetRunApproval(
 	).rows;
 	const lines = islandFace(theme, { verdict, body, buttons: [...budget, ...dimmed] }, width, rows, window);
 	window.buttonsShown = false;
-	return lines;
+	return { lines, cramped: true };
 }
 
 /**
@@ -349,18 +355,21 @@ export function formatFleetRunApprovalBody(
 		maxScroll: 0,
 		pageRows: 1,
 		buttonsShown: false,
-	});
+	}).lines;
 }
 
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
 	const acceptable = options.subject.ok;
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
+	let cramped = false;
 	let settled = false;
 	const body = createCachedBody((width, rows) => {
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
 		const inner = Math.max(1, island - ISLAND_FRAME);
 		const budget = rows > 0 ? Math.max(1, rows - 2) : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
-		return islandFrame(pancodeTheme(), layoutFleetRunApproval(options.subject, inner, budget, window), island, null);
+		const layout = layoutFleetRunApproval(options.subject, inner, budget, window);
+		cramped = layout.cramped;
+		return islandFrame(pancodeTheme(), layout.lines, island, null);
 	});
 	// The body memoizes on its own revision, so a tier change touches it and the held card redraws on the next frame.
 	const unsubscribe = onPresentationTierChange(() => {
@@ -416,10 +425,9 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		},
 	});
 
-	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], {
-		key: "Esc",
-		verb: acceptable ? "cancel" : "close",
-	});
+	const esc = { key: "Esc", verb: acceptable ? "cancel" : "close" };
+	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], esc);
+	const closeHint = buildResponsiveHint([], esc);
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		anchor: "center",
 		width: fleetRunApprovalOverlayWidth(options.columns),
@@ -430,7 +438,17 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		// A plan that can dispatch is a decision, so the rails carry the approval
 		// tone. A refused plan has nothing to approve and stays informational.
 		...(acceptable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
-		footerHint: (innerWidth) => (window.buttonsShown ? "" : scrolledHint(innerWidth)),
+		// Dispatch waiting is said in words, never left silently inert: scrolling reaches it, or only a taller frame can.
+		footerHint: (innerWidth) => {
+			if (window.buttonsShown) return "";
+			const keys = (cramped ? closeHint : scrolledHint)(innerWidth);
+			if (!acceptable) return keys;
+			const words = cramped
+				? ["too short to dispatch: use a taller terminal", "too short to dispatch", "too short"]
+				: ["scroll down to dispatch", "scroll to dispatch"];
+			const fits = words.map((why) => `${why}${sep()}${keys}`).find((row) => visibleWidth(row) <= innerWidth - 3);
+			return fits ?? keys;
+		},
 	});
 
 	return {
