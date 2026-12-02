@@ -28,7 +28,6 @@ import {
 	type AgentMessage,
 	type EngineModel,
 	type ImageContent,
-	type MutableAgentState,
 	type Usage,
 	zeroUsage,
 } from "../engine/types.js";
@@ -290,8 +289,7 @@ async function compactAndRetry(
 		let compacted = false;
 		try {
 			pruneFailedAssistantFromContext(agentRuntime.agent);
-			const mutableState = agentRuntime.agent.state as MutableAgentState;
-			mutableState.errorMessage = undefined;
+			agentRuntime.agent.state.errorMessage = undefined;
 			compacted = await context.runAutoCompact(agentRuntime, true, undefined, "overflow");
 		} catch (compactErr) {
 			if (cancelled()) return;

@@ -153,23 +153,9 @@ export interface AgentState {
 	readonly streamingMessage?: AgentMessage | undefined;
 	/** Ids of the tool calls running now. */
 	readonly pendingToolCalls: ReadonlySet<string>;
-	/** The error of the latest failed or aborted assistant turn, if any. */
-	readonly errorMessage?: string | undefined;
-}
-
-/**
- * Writable view onto the engine AgentState. The public typings mark
- * `errorMessage` as readonly because the agent itself is the canonical
- * mutator, but the chat-loop legitimately needs to clear it before retrying
- * after a recoverable failure (overflow recovery, transient retry chains).
- * Pi's runtime assigns to `_state.errorMessage = undefined` in the same
- * shape, so the field is writable in practice. Exposing the writable view
- * here keeps the engine boundary clean and lets call sites avoid `as unknown`
- * casts on the private surface.
- */
-export type MutableAgentState = Omit<AgentState, "errorMessage"> & {
+	/** The error of the latest failed or aborted assistant turn, if any; turn recovery clears it before a retry. */
 	errorMessage?: string | undefined;
-};
+}
 
 /**
  * Sends one request. Never throws or rejects for a request, model or runtime failure: a failure ends the returned
