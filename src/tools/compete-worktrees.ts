@@ -487,7 +487,11 @@ export function markCompeteGroupWinnerPreserved(
  * baseline is a parameter rather than HEAD so every candidate in a compete
  * transaction starts from the same approved state.
  */
-function createCandidateWorktree(ownership: CompeteGroupOwnership, index: number, baseline: string): CandidateWorktree {
+export function createCandidateWorktreeMapped(
+	ownership: CompeteGroupOwnership,
+	index: number,
+	baseline: string,
+): CandidateWorktree {
 	assertOwnership(ownership);
 	const branch = competeBranch(ownership.group, index);
 	const path = join(ownership.directory, `candidate-${index}`);
@@ -495,17 +499,7 @@ function createCandidateWorktree(ownership: CompeteGroupOwnership, index: number
 		throw new Error(`candidate ${index} path escapes compete group ${ownership.group}`);
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
-	return { index, branch, path };
-}
-
-/** Create a candidate worktree through native Git and attach its provenance. */
-export async function createCandidateWorktreeMapped(
-	ownership: CompeteGroupOwnership,
-	index: number,
-	baseline: string,
-): Promise<CandidateWorktree> {
-	const native = createCandidateWorktree(ownership, index, baseline);
-	return { ...native, provenance: { backend: "native", path: native.path, branch: native.branch } };
+	return { index, branch, path, provenance: { backend: "native", path, branch } };
 }
 
 /**
@@ -678,7 +672,7 @@ function removeRegisteredWorktree(root: string, path: string): void {
 	}
 }
 
-/** Archive the worktree state before native or mux cleanup can erase it. */
+/** Archive dirty work before removing the candidate. */
 function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: string, index: number): void {
 	if (
 		resolve(path) !== resolve(join(ownership.directory, `candidate-${index}`)) ||
@@ -699,7 +693,7 @@ function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: strin
 	}
 }
 
-function removeCandidateWorktree(
+export function removeCandidateWorktreeMapped(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
@@ -725,17 +719,6 @@ function removeCandidateWorktree(
 	if (stillRegistered || existsSync(worktree.path) || branchRemains) {
 		throw new Error(`failed to remove candidate ${worktree.index} from compete group ${ownership.group}`);
 	}
-}
-
-/** Preserve dirty candidate work and remove the worktree through native Git. */
-export async function removeCandidateWorktreeMapped(
-	ownership: CompeteGroupOwnership,
-	worktree: CandidateWorktree,
-	deleteBranch: boolean,
-): Promise<void> {
-	assertOwnership(ownership);
-	preserveCandidateWorktree(ownership, worktree.path, worktree.index);
-	removeCandidateWorktree(ownership, worktree, deleteBranch);
 }
 
 /**
@@ -865,7 +848,11 @@ export function settleRecoveredCompeteDecision(
 	for (const branch of branches) {
 		const index = Number.parseInt(branch.split("/").at(-1) ?? "", 10);
 		if (index === winnerIndex) continue;
-		removeCandidateWorktree(ownership, { index, branch, path: join(ownership.directory, `candidate-${index}`) }, true);
+		removeCandidateWorktreeMapped(
+			ownership,
+			{ index, branch, path: join(ownership.directory, `candidate-${index}`) },
+			true,
+		);
 	}
 	return ownership;
 }

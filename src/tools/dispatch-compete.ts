@@ -267,7 +267,7 @@ async function releaseCompeteWorktrees(
 			for (const worktree of worktrees) {
 				if (worktree.index === winnerAtFinalization.index) continue;
 				try {
-					await removeCandidateWorktreeMapped(ownership, worktree, true);
+					removeCandidateWorktreeMapped(ownership, worktree, true);
 				} catch (err) {
 					finalizationErrors.push(err);
 				}
@@ -583,14 +583,10 @@ export async function runCompete(
 			// every branch and worktree created below is covered by finalization.
 			ownership = claimCompeteGroup(requestedRoot, group);
 			const root = ownership.root;
+			const createCandidate = deps.competeWorktrees?.createCandidate ?? createCandidateWorktreeMapped;
 			for (let index = 1; index <= compete.candidates; index += 1) {
 				throwIfStopped();
-				const customCreate = deps.competeWorktrees?.createCandidate;
-				worktrees.push(
-					await (customCreate
-						? customCreate(ownership, index, "HEAD")
-						: createCandidateWorktreeMapped(ownership, index, "HEAD")),
-				);
+				worktrees.push(await createCandidate(ownership, index, "HEAD"));
 			}
 
 			if (timeoutMs !== undefined) {
