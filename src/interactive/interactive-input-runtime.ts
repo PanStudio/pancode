@@ -12,6 +12,7 @@ import {
 	matchesKey,
 	TuiAltScreen,
 } from "../engine/tui.js";
+import { parseSlashCommand } from "../session-control/slash-commands.js";
 import type {
 	ApplicationClock,
 	ApplicationController,
@@ -21,6 +22,7 @@ import type {
 	ApplicationSignalCoordinator,
 } from "./application-controller.js";
 import { createApplicationController, SURFACE_ACTION_ORDER } from "./application-controller.js";
+import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { backOutOneLayer } from "./escape-layers.js";
 import { formatKeyLabel } from "./keybinding-manager.js";
 import { focusedComponent, keyboardOwner } from "./keyboard-owner.js";
@@ -68,6 +70,8 @@ export interface InteractiveInputRuntimeDeps {
 	hasQueuedMessages?: () => boolean;
 	explainProtectedExit?: () => void;
 	explainEscapeGuard?: () => void;
+	/** A slash command typed under an open approval card waits until the card is answered. */
+	explainSlashUnderApproval?: (command: string) => void;
 	cancelSteerDraft?: () => boolean;
 	hasActiveEditorBash?: () => boolean;
 	explainSearchUnavailable?: () => void;
@@ -278,8 +282,18 @@ function buildOverlayKeyDeps(
 			typeIntoEditor(input);
 		},
 		steerComposerInput: typeIntoEditor,
+		isSteerSubmitKey: (input) => matchesKey(input, "enter") || deps.keybindings.matches(input, "tui.input.submit"),
 		submitApprovalSteer: (input) => {
-			if (deps.editor.getText().trim().length === 0) return;
+			const trimmed = unguardPastedEditorOperator(deps.editor.getText()).trim();
+			if (trimmed.length === 0) return;
+			// Slash commands (overlay openers, /fork, /new) must not run while a tool call is parked (bt-11 p).
+			const kind = parseSlashCommand(trimmed).kind;
+			if (kind !== "unknown" && kind !== "empty") {
+				const command = trimmed.split(/\s+/u)[0] ?? trimmed;
+				deps.explainSlashUnderApproval?.(command);
+				deps.requestRender();
+				return;
+			}
 			// Focus stays in the steer until Esc so a second Enter on the emptied composer never approves the card.
 			typeIntoEditor(input);
 		},

@@ -69,7 +69,9 @@ export interface PermissionOverlayKeyDeps {
 	openApprovalSteer?: (data: string) => void;
 	/** Editing, movement, paste, or newline input while the steer composer has focus. */
 	steerComposerInput?: (data: string) => void;
-	/** Enter while the steer composer has focus submits the steer and never allows the card. */
+	/** True when `data` is the composer's submit key (Enter or a rebound `tui.input.submit`). */
+	isSteerSubmitKey?: (data: string) => boolean;
+	/** Submit while the steer composer has focus sends the steer and never allows the card. */
 	submitApprovalSteer?: (data: string) => void;
 	/** Esc while the steer composer has focus returns focus to the card and keeps the typed text. */
 	closeApprovalSteer?: () => void;
@@ -191,7 +193,7 @@ function routePermissionOverlayKey(
 			deps.stopTurnFromPermission();
 			return true;
 		}
-		if (matchesKey(data, "enter") && !isKeyRelease(data) && !isKeyRepeat(data)) {
+		if ((deps.isSteerSubmitKey?.(data) ?? matchesKey(data, "enter")) && !isKeyRelease(data) && !isKeyRepeat(data)) {
 			deps.submitApprovalSteer?.(data);
 			return true;
 		}
