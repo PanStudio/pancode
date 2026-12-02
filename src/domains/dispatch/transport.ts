@@ -92,6 +92,8 @@ export function localNodeIdentity(): RunNodeIdentity {
 }
 
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
+const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
+const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;
 const DEFAULT_REMOTE_PANCODE_ENTRY = "pancode worker";
 
 /**
@@ -148,6 +150,11 @@ export function buildSshArgs(node: SshNodeEndpoint, remoteCommand: string): stri
 		"BatchMode=yes",
 		"-o",
 		`ConnectTimeout=${connectTimeout}`,
+		// Probe the link so a silent drop exits 255 promptly instead of hanging on TCP retransmit timeouts.
+		"-o",
+		`ServerAliveInterval=${DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC}`,
+		"-o",
+		`ServerAliveCountMax=${DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX}`,
 		// The channel is a byte pipe, never a terminal: a pty would translate
 		// newlines and inject control sequences into the NDJSON stream.
 		"-T",
@@ -170,6 +177,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 			const remote: { pid: number | null; processGroupId: number | null } = { pid: null, processGroupId: null };
 			let remoteCleanup: Promise<string | null> | null = null;
 			let cancellationRequested = false;
+			let abortedByHost = false;
 			let settled = false;
 			const killRemote = (): void => {
 				if (settled || remoteCleanup !== null) return;
@@ -221,6 +229,7 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 						onAnnounce?.(attestation);
 					},
 					onForcedKill: () => {
+						abortedByHost = true;
 						killRemote();
 						onForcedKill?.();
 					},
@@ -234,17 +243,31 @@ export function createSshWorkerTransport(node: SshNodeEndpoint, opts?: SshTransp
 				...worker,
 				abort() {
 					if (settled) return;
+					abortedByHost = true;
 					killRemote();
 					worker.abort();
 				},
 				promise: worker.promise.then(async (result) => {
 					settled = true;
 					const failure = await remoteCleanup;
-					if (!failure) return result;
+					const linkLost = !abortedByHost && (result.exitCode === 255 || result.signal !== null);
+					if (!failure && !linkLost) return result;
+					const notes: string[] = [];
+					if (linkLost) {
+						const cause = result.signal !== null ? `ssh signal ${result.signal}` : "ssh exit 255";
+						notes.push(
+							remote.pid !== null
+								? `[worker] SSH link to node '${node.id}' (${node.host}) lost (${cause}); remote worker ended on channel EOF`
+								: `[worker] SSH link to node '${node.id}' (${node.host}) failed before worker started (${cause})`,
+						);
+					}
+					if (failure) notes.push(`[worker] ${failure}`);
+					const stderrTail = [result.stderrTail, ...notes].filter(Boolean).join("\n");
 					return {
 						...result,
 						exitCode: result.exitCode === 0 ? 1 : result.exitCode,
-						stderrTail: `${result.stderrTail ?? ""}\n[worker] ${failure}`,
+						...(linkLost ? { channelFailure: result.channelFailure ?? ("ssh_link" as const) } : {}),
+						stderrTail,
 					};
 				}),
 			};

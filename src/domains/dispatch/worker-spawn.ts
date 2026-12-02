@@ -713,7 +713,13 @@ function attachWorkerChannel(
 
 	function forceOwnedKill(): void {
 		if (processOwner.done) return;
-		if (hasOwnedProcesses()) signalOwnedProcesses("SIGKILL");
+		if (hasOwnedProcesses() && signalOwnedProcesses("SIGKILL") && !scope.abortStarted) {
+			try {
+				opts?.onForcedKill?.();
+			} catch {
+				// Remote fallback remains best-effort; local cleanup proves nothing remote.
+			}
+		}
 		processOwner.kill();
 	}
 
