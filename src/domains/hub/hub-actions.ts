@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
-import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
+import { pruneGeneratedProjectIgnore } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
