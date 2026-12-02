@@ -68,13 +68,6 @@ function cachedDispatchPlan(
 	return { plan, scope };
 }
 
-/** A target row whose next row is out of view, marked so it cannot be read as the end of the command. */
-export function markContinued(row: string, width: number): string {
-	return visibleWidth(row) + 1 + visibleWidth(GLYPH.ellipsis) <= width
-		? `${row} ${GLYPH.ellipsis}`
-		: truncateToWidth(row, width, GLYPH.ellipsis, false);
-}
-
 /** The sealed plan text as rows, each field line wrapped on its own. */
 export function planTextRows(text: string, width: number): string[] {
 	return text.split(/\r?\n/u).flatMap((value) => {
