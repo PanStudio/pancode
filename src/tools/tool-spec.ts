@@ -6,13 +6,11 @@ import type { ToolName } from "../core/tool-names.js";
 import type { ToolPlacement } from "../core/tool-surface.js";
 import type { ToolCallLanding } from "../domains/middleware/types.js";
 import type { ActionClass, ClassifierCall } from "../domains/safety/action-classifier.js";
-import type { ImageContent } from "../engine/types.js";
+import type { ImageContent, ToolExecutionMode } from "../engine/types.js";
 import type { DispatchPlanView } from "./dispatch-plan.js";
 import type { ToolPresentationPolicy } from "./presentation.js";
 import type { HostEffectCall, OutboundFile, ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResultDisposition } from "./result-disposition.js";
-
-export type ToolExecutionMode = "sequential" | "parallel";
 
 type ToolSourceScope = "core" | "domain";
 
