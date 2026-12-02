@@ -645,11 +645,16 @@ export function mcpCommandOutput(
 			if (!result.ok) return fail(1, result.message);
 			const { entryScripts, ...data } = result;
 			const { record } = result;
+			const effectiveClass = serverClassLabel(
+				{ status: "trusted", actionClass: record.actionClass },
+				Object.values(result.toolActionClasses).map((toolClass) => ({ actionClass: toolClass })),
+			);
+			const allowLabel = record.allow !== undefined && record.allow.length > 0 ? ` allow=${record.allow.join(",")}` : "";
 			// The record itself is --json's; text names what it grants in a sentence.
 			return {
 				code: 0,
 				text: [
-					`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${record.actionClass} network=${record.network === true} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? (declared?.envVars ?? []) : [])} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
+					`mcp: trusted ${id} for ${record.projectRoot} with actionClass=${effectiveClass} network=${record.network === true}${allowLabel} ${entryLabel(entryScripts)}${toolClassesLabel(result.toolActionClasses)}${pathArgumentsLabel(result.toolPathArguments)}${environmentLabel(declared?.url === undefined ? (declared?.envVars ?? []) : [])} (digest ${record.digest.slice(0, 12)}, recorded ${record.trustedAt})`,
 					// A trusted declaration decides where a stored credential goes, so trust names each route.
 					...(declared?.url !== undefined
 						? mcpCredentialRoutes(declared.url, declared.headers).map((route) => `  ${route}`)
