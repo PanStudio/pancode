@@ -1001,6 +1001,25 @@ export function documentReaderSandboxProblem(availability: SandboxAvailability =
 	return sandboxNetworkIsolation(availability);
 }
 
+const fallbackScratchTmpDirs = new Set<string>();
+
+function registerFallbackTmpCleanup(dir: string): void {
+	if (fallbackScratchTmpDirs.has(dir)) return;
+	if (fallbackScratchTmpDirs.size === 0) {
+		process.once("exit", () => {
+			for (const entry of fallbackScratchTmpDirs) {
+				try {
+					rmSync(entry, { recursive: true, force: true });
+				} catch {
+					// Best-effort process-exit cleanup; never throw out of exit listeners.
+				}
+			}
+			fallbackScratchTmpDirs.clear();
+		});
+	}
+	fallbackScratchTmpDirs.add(dir);
+}
+
 function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (policy.readOnly === true) return undefined;
 	const hostTmp = canonicalizePath("/tmp") ?? "/tmp";
@@ -1018,7 +1037,9 @@ function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = 
 	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === hostTmp)) return undefined;
 	const fallback = path.join(pancodeStatePath(), "scratch", "tmp", `pid-${process.pid}`);
 	makeDirectorySync(fallback, 0o700);
-	return physicalSandboxPath(fallback);
+	const physical = physicalSandboxPath(fallback);
+	registerFallbackTmpCleanup(physical);
+	return physical;
 }
 
 /**
