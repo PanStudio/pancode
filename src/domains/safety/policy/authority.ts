@@ -6,6 +6,7 @@ import { ToolNames } from "../../../core/tool-names.js";
 import { pancodeConfigDir } from "../../../core/xdg.js";
 import type { ClassifierCall } from "../action-classifier.js";
 import { extractCommandCdScopedTargets } from "../command-path-walks.js";
+import { exceedsGitShellNestingDepth } from "../git-command-normalization.js";
 import type { CompiledPathPolicy } from "../path-policy.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { bashZeroAccessReason, evaluateBashZeroAccessRead, evaluateProjectPathPolicy } from "../policy-bash-paths.js";
@@ -75,6 +76,15 @@ export function createEngineAuthority(
 		deletes: CompiledPathPolicy,
 		homes: SettingsHomeScope | null,
 	): AuthorityBlock | null => {
+		if (command !== null && exceedsGitShellNestingDepth(command)) {
+			return {
+				reasonCode: "nested-shell-depth",
+				reasons: [
+					"nested sh/bash -c scripts or git !shell aliases exceed the maximum inspection depth of 3; run the inner command directly",
+				],
+				policySource: "builtin-classifier",
+			};
+		}
 		if (command !== null && invokesTrustMutation(command)) {
 			return {
 				reasonCode: "trust-authority",

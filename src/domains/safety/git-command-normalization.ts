@@ -146,6 +146,63 @@ function recordGitConfigAlias(spec: string, aliases: Map<string, string>): void 
 	aliases.set(name, spec.slice(eq + 1));
 }
 
+/** True when nested `sh/bash -c` scripts or `!shell` git aliases exceed `MAX_NESTED_GIT_SHELL_DEPTH` (fail closed). */
+export function exceedsGitShellNestingDepth(command: string, depth = 0): boolean {
+	let words: string[] = [];
+	const check = (): boolean => {
+		const start = commandWordIndex(words);
+		const commandWords = words.slice(start);
+		const nested = segmentShellScript(commandWords);
+		if (typeof nested === "string" && nested.trim().length > 0) {
+			if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
+			if (exceedsGitShellNestingDepth(nested, depth + 1)) return true;
+		}
+		if (isGitExecutable(words[start] ?? "")) {
+			const aliases = new Map<string, string>();
+			let index = start + 1;
+			while (index < words.length) {
+				const word = words[index] ?? "";
+				if (word === "-c") {
+					const spec = words[index + 1];
+					if (spec !== undefined) recordGitConfigAlias(spec, aliases);
+					index += 2;
+					continue;
+				}
+				if (word.startsWith("-c") && word.length > 2) {
+					recordGitConfigAlias(word.slice(2), aliases);
+					index++;
+					continue;
+				}
+				if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
+					index += 2;
+					continue;
+				}
+				if (word.startsWith("-") && word !== "-" && word !== "--") {
+					index++;
+					continue;
+				}
+				break;
+			}
+			const subcommand = words[index] ?? "";
+			const aliasTarget = aliases.get(subcommand.toLowerCase());
+			if (aliasTarget !== undefined && aliasTarget.trim().startsWith("!")) {
+				if (depth >= MAX_NESTED_GIT_SHELL_DEPTH) return true;
+				const restArgs = words.slice(index + 1).join(" ");
+				const body = restArgs.length > 0 ? `${aliasTarget.trim().slice(1)} ${restArgs}` : aliasTarget.trim().slice(1);
+				if (exceedsGitShellNestingDepth(body, depth + 1)) return true;
+			}
+		}
+		words = [];
+		return false;
+	};
+	for (const token of scanShellLike(command.replace(/\\\r?\n/gu, ""))) {
+		if (token.operator) {
+			if (check()) return true;
+		} else words.push(token.value);
+	}
+	return check();
+}
+
 /** Canonical Git scans cover alternate spellings, inline `-c alias.*` definitions, and nested `sh/bash -c` scripts. */
 export function normalizedGitCommands(command: string, depth = 0): string[] {
 	const candidates: string[] = [];
