@@ -307,11 +307,13 @@ function dispatchRequestFromArgs(
 	if (args.apply !== undefined) {
 		if (args.apply !== "merge" && args.apply !== "preserve")
 			return { ok: false, message: "apply must be merge or preserve" };
-		if (request.worktree !== true && args.mode !== "compete")
+		if (args.mode === "compete")
 			return {
 				ok: false,
-				message: "apply requires worktree: true (or mode: 'compete', which creates candidate worktrees automatically)",
+				message:
+					"apply cannot combine with mode: 'compete'; compete preserves the winning branch and lands it via dispatch apply_winner={branch: ...}",
 			};
+		if (request.worktree !== true) return { ok: false, message: "apply requires worktree: true" };
 		request.apply = args.apply;
 	}
 	if (Object.hasOwn(args, "gate") && isRecord(args.intent) && Object.hasOwn(args.intent, "verification")) {

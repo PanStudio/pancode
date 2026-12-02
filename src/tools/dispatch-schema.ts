@@ -117,7 +117,7 @@ export function coordinatorDispatchParameters() {
 		// false is accepted as omitted: a model told "expected true" spent a round on it (bt-23).
 		worktree: Type.Optional(Type.Boolean()),
 		apply: Type.Optional(
-			StringEnum(["merge", "preserve"], { description: "Worktree/compete: merge (default) or preserve." }),
+			StringEnum(["merge", "preserve"], { description: "With worktree: merge (default) or keep the branch." }),
 		),
 		detach: Type.Optional(Type.Boolean()),
 		// Last for the same reason: a batch stays reachable after any option a model opens with.
@@ -483,7 +483,7 @@ export function buildDispatchParameters(composition: DispatchSchemaComposition =
 		),
 		tags: Type.Optional(DispatchStoreTagsSchema),
 		apply: Type.Optional(
-			StringEnum(["merge", "preserve"], { description: "merge (default) or preserve worktree/compete." }),
+			StringEnum(["merge", "preserve"], { description: "merge (default) or preserve the worktree branch." }),
 		),
 		detach: Type.Optional(
 			Type.Boolean({
