@@ -178,7 +178,6 @@ export const SETTINGS_FIELD_NAMES = [
 	"nativeUnit",
 	"node",
 	"nodes",
-	"notifications",
 	"numCtx",
 	"numExperts",
 	"numRetries",

@@ -227,7 +227,7 @@ function serverMismatch(server: MuxServerInfo, wantedVersion: string | null): st
 	// herdr's client and server negotiate a private protocol of their own, and
 	// the only pairing known to work is a binary with the server it started.
 	if (wantedVersion !== null && server.version !== wantedVersion) {
-		return `it is herdr ${server.version} and this PanCode runs herdr ${wantedVersion}`;
+		return `it is version ${server.version} and this PanCode runs ${wantedVersion}`;
 	}
 	return null;
 }
@@ -329,7 +329,7 @@ async function ensureServer(host: Host): Promise<{ client: MuxClient; started: b
 		rmSync(host.socketPath, { force: true });
 		cleanupHostFiles(host);
 	}
-	return { refused: `the pane host did not start (${host.options.herdrPath})` };
+	return { refused: "the pane host did not start" };
 }
 
 /**
@@ -578,9 +578,10 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			workspaceNonce,
 		};
 	} catch (error) {
+		host.log("debug", `pane host rejected workspace: ${messageOf(error)}`);
 		await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 		await client.close();
-		return { refused: `the pane host rejected the workspace: ${messageOf(error)}` };
+		return { refused: "the pane host could not open a workspace" };
 	}
 }
 
@@ -595,7 +596,8 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 			identity = workspaceSessionFor(options.cwd, slot);
 			lockTarget = workspaceLockTarget(identity.session);
 		} catch (error) {
-			return { status: "fallback", reason: `could not prepare the workspace: ${messageOf(error)}` };
+			options.log?.("debug", `workspace preparation failed: ${messageOf(error)}`);
+			return { status: "fallback", reason: "could not prepare the workspace" };
 		}
 
 		let host: Host | null = null;
@@ -605,12 +607,14 @@ export async function launchWorkspace(options: WorkspaceLaunchOptions): Promise<
 				try {
 					host = resolveHost(options, identity, platform);
 				} catch (error) {
-					return { refused: `could not prepare the workspace: ${messageOf(error)}` };
+					options.log?.("debug", `workspace host layout failed: ${messageOf(error)}`);
+					return { refused: "could not prepare the workspace" };
 				}
 				return openWorkspace(host);
 			});
 		} catch (error) {
-			return { status: "fallback", reason: `could not take the workspace session lock: ${messageOf(error)}` };
+			options.log?.("debug", `workspace session lock failed: ${messageOf(error)}`);
+			return { status: "fallback", reason: "could not take the workspace session lock" };
 		}
 		if ("refused" in opened) {
 			if (opened.heldBy === undefined) return { status: "fallback", reason: opened.refused };
@@ -737,10 +741,11 @@ async function attachWorkspace(
 		} catch (error) {
 			host.log("debug", `workspace launch undo skipped: ${messageOf(error)}`);
 		}
+		host.log("debug", `pane host client spawn failed: ${exit.spawnError.message}`);
 		await client.close();
 		process.off("SIGTERM", terminate);
 		process.off("SIGHUP", terminate);
-		return { status: "fallback", reason: `the pane host client did not start: ${exit.spawnError.message}` };
+		return { status: "fallback", reason: "the pane host client did not start" };
 	}
 	const exitCode = signalExitCode ?? exit.code;
 

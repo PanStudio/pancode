@@ -121,16 +121,16 @@ pane_gaps = ${chrome.gaps}
 show_agent_labels_on_pane_borders = ${chrome.labels}
 pane_scrollbars = ${chrome.scrollbars}
 
+[ui.toast]
+delivery = "off"
+
 [ui.sound]
 enabled = false
 
 [theme]
 name = "terminal"
 
-${renderHerdrThemeBlock()
-	.split("\n")
-	.filter((line) => !line.startsWith("#"))
-	.join("\n")}`;
+${renderHerdrThemeBlock()}`;
 }
 
 function launchInputsPath(configPath: string): string {

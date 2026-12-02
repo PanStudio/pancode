@@ -120,7 +120,7 @@ describe("panes tool", () => {
 		const f = fixture();
 		match(
 			output(await f.call({ action: "list" })),
-			/^panes mode=guest available; notifications=\S+\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
+			/^panes mode=guest available\ndocks: files closed[^\n]*; workers closed; board closed; extension closed[^\n]*\n- no PanCode-owned panes$/,
 		);
 		strictEqual(output(await f.call({ action: "open", preset: "shell" })), "opened the shell pane (p1).");
 		strictEqual(

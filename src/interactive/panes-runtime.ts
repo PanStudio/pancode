@@ -308,7 +308,6 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 				socketPath: detection.socketPath,
 				server: detection.server,
 				settings: {
-					notifications: panes.notifications,
 					layout: panes.layout,
 					journal: settings.fleet.history.journal,
 					yazi: { ...panes.files },

@@ -260,7 +260,6 @@ export function buildSettingItems(
 		),
 		...fleetNodeActionRows(settings, options),
 		...fleetEndpointRows(options?.providers),
-		settingItem("interface.panes.notifications", panes.notifications, { values: ["failures", "all", "off"] }),
 		settingItem("interface.panes.layout", panes.layout, { values: ["off", "workers", "board", "cockpit"] }),
 		settingItem("interface.panes.inEditorTerminal", String(panes.inEditorTerminal), { values: ["false", "true"] }),
 		settingItem("interface.panes.workers.ratio", formatThreshold(panes.workers.ratio, "0.34"), {

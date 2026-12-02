@@ -32,7 +32,7 @@ export interface PanesToolDeps {
 async function describeInventory(deps: PanesToolDeps): Promise<ToolResult> {
 	const status = deps.panes.status();
 	const docks = status.available ? await deps.panes.docks() : [];
-	const header = `panes mode=${status.mode} ${status.available ? "available" : "unavailable"}; notifications=${status.settings.notifications}`;
+	const header = `panes mode=${status.mode} ${status.available ? "available" : "unavailable"}`;
 	// The docks line is the live state settings files cannot give: hidden docks
 	// are still running.
 	const dockLine = docks.map((dock) => `${dock.slot} ${dock.state}${dock.detail ? ` (${dock.detail})` : ""}`).join("; ");

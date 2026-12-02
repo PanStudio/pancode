@@ -705,7 +705,8 @@ export class ExtensionRuntimeProcessV2 {
 			run = (signal) => binaries(request, signal, parent);
 		} else if (kind === "pane") {
 			const pane = this.options.pane;
-			if (!services?.pane || !pane) throw new Error("pane: this session has no pane host; run PanCode inside herdr");
+			if (!services?.pane || !pane)
+				throw new Error("pane: this session has no pane host; start PanCode in a terminal to open its pane host");
 			const request = m.request;
 			if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error("invalid pane request");
 			const { op, ...payload } = request as Record<string, unknown>;

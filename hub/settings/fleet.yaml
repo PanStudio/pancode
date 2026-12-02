@@ -156,7 +156,6 @@ settings:
     autoUpdate: true
     guiTurnCapacity: 8
     panes:
-      notifications: all
       layout: workers
       inEditorTerminal: false
       workers:
