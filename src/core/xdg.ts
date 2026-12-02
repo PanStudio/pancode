@@ -410,7 +410,11 @@ function ensureDir(dir: string, marker?: PancodeDirRole): string {
 		}
 	}
 	const s = statSync(dir);
-	if (!s.isDirectory()) throw new Error(`Expected directory at ${dir}`);
+	if (!s.isDirectory()) {
+		const error = new Error(`Expected directory at ${dir}`) as NodeJS.ErrnoException;
+		error.code = "ENOTDIR";
+		throw error;
+	}
 	// Only a root PanCode created is marked: marking an existing directory would vouch for someone else's files.
 	if (created) {
 		try {

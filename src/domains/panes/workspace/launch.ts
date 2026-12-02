@@ -57,7 +57,7 @@ import { StateFileLockTimeoutError, withStateFileLock } from "../../../core/stat
 import { pancodeStateDir } from "../../../core/xdg.js";
 import type { MuxClient } from "../socket-client.js";
 import { createMuxClient } from "../socket-client.js";
-import type { MuxPane, MuxServerInfo } from "../types.js";
+import { MuxError, type MuxPane, type MuxServerInfo } from "../types.js";
 import { writeWorkspaceConfig } from "./config.js";
 import {
 	exitMarkerPath,
@@ -573,16 +573,29 @@ async function openWorkspace(host: Host): Promise<Opened> {
 			startedServer,
 			workspaceNonce,
 		};
-	} catch {
+	} catch (error) {
 		await undoLaunch(host, client, { workspaceId: createdWorkspaceId, startedServer });
 		await client.close();
-		return { refused: "the pane host could not open a workspace; run `pancode doctor` to diagnose" };
+		return { refused: workspaceOpenFailureReason(error) };
 	}
+}
+
+/** Path-free likely cause when the pane host fails while opening or starting a workspace. */
+function workspaceOpenFailureReason(error: unknown): string {
+	if (error instanceof MuxError) {
+		if (error.kind === "timeout") return "the pane host timed out while opening the workspace";
+		if (error.kind === "transport") return "the pane host exited or closed its connection while opening the workspace";
+		return "the pane host rejected the new workspace";
+	}
+	return launchFailureReason(
+		error,
+		"the pane host could not open the workspace (check directory permissions or free space)",
+	);
 }
 
 /** Path-free cause and remedy for a workspace preparation or lock failure. */
 function launchFailureReason(error: unknown, fallback: string): string {
-	if (error instanceof PaneHostRuntimeDirError) return error.summary;
+	if (error instanceof PaneHostRuntimeDirError) return error.message;
 	if (error instanceof StateFileLockTimeoutError) {
 		return "workspace session lock timed out; another PanCode launch may be starting, retry or run `pancode doctor`";
 	}

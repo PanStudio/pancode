@@ -102,7 +102,7 @@ export function describePaneHostInstallFailure(kind: ProgramInstallFailureKind |
 
 function classifyDiskError(error: unknown): ProgramInstallFailureKind {
 	const code = (error as NodeJS.ErrnoException | null)?.code;
-	if (code && ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "ENOTDIR"].includes(code)) {
+	if (code && ["ENOSPC", "EDQUOT", "EACCES", "EPERM", "EROFS", "ENOTDIR", "EEXIST", "EISDIR"].includes(code)) {
 		return "disk";
 	}
 	return "other";
