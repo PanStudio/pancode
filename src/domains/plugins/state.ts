@@ -22,7 +22,7 @@ import { derivedPublisher, publisherCollision, readPublisher } from "../../core/
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isPluginId } from "../../core/plugin-id.js";
-import { pruneGeneratedProjectIgnore } from "../../core/project-root.js";
+import { pruneGeneratedProjectIgnore } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import { EGRESS_PRESET_NAMES } from "../../core/sandbox/types.js";
 import { isRecord } from "../../core/type-guards.js";
