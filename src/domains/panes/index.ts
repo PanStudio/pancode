@@ -5,6 +5,7 @@ export { detectMux } from "./detect.js";
 export { createMuxClient } from "./socket-client.js";
 export type {
 	MuxLog,
+	MuxOpenedPaneRef,
 	MuxOwnedTab,
 	MuxPaneKind,
 	MuxPanePlacement,

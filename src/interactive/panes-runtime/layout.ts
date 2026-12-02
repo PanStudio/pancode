@@ -29,7 +29,6 @@ import type {
 	PanesWatchController,
 	PanesYaziController,
 	PanesZoomResult,
-	ResolvedKeyboardTarget,
 } from "../../domains/panes/operations.js";
 
 const PANE_NAME_MAX_CHARS = 48;
@@ -201,7 +200,8 @@ export function createPanesLayoutOperations(
 	| "inventory"
 	| "focus"
 	| "resolveKeyboardTarget"
-	| "executeKeyboardTarget"
+	| "executeFocusTarget"
+	| "executeZoomTarget"
 	| "rename"
 	| "resize"
 	| "zoom"
@@ -245,8 +245,10 @@ export function createPanesLayoutOperations(
 
 	async function resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
 	async function resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
-	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
-	async function resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget> {
+	async function resolveKeyboardTarget(
+		action: "focus" | "zoom",
+		target: string,
+	): Promise<BoundKeyboardTarget | KeyboardTargetMiss> {
 		const trimmed = target.trim();
 		if (trimmed.length === 0) return { status: "refused", reason: `action=${action} requires target` };
 		const live = await livePanes();
@@ -366,15 +368,6 @@ export function createPanesLayoutOperations(
 			: { status: "unavailable", reason: `could not change zoom on pane '${bound.name}'` };
 	};
 
-	function executeKeyboardTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
-	function executeKeyboardTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
-	function executeKeyboardTarget(
-		target: BoundKeyboardTarget,
-		mode?: "on" | "off" | "toggle",
-	): Promise<PanesFocusResult | PanesZoomResult> {
-		return target.action === "focus" ? executeFocusTarget(target) : executeZoomTarget(target, mode);
-	}
-
 	return {
 		async inventory(): Promise<PanesFullInventory> {
 			const available = ctx.mux.available();
@@ -427,7 +420,8 @@ export function createPanesLayoutOperations(
 		},
 
 		resolveKeyboardTarget,
-		executeKeyboardTarget,
+		executeFocusTarget,
+		executeZoomTarget,
 
 		async focus(target: string): Promise<PanesFocusResult> {
 			const resolved = await resolveKeyboardTarget("focus", target);

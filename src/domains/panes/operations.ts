@@ -266,8 +266,6 @@ export type KeyboardTargetMiss =
 	| { status: "not-found"; target: string }
 	| { status: "unavailable"; reason: string };
 
-export type ResolvedKeyboardTarget = BoundKeyboardTarget | KeyboardTargetMiss;
-
 export type PanesOpenResult =
 	/** `existing` is true when the preset already had a live pane and it was focused instead of split again. */
 	| {
@@ -444,13 +442,12 @@ export interface PanesOperations {
 	 */
 	resolveKeyboardTarget(action: "focus", target: string): Promise<BoundFocusTarget | KeyboardTargetMiss>;
 	resolveKeyboardTarget(action: "zoom", target: string): Promise<BoundZoomTarget | KeyboardTargetMiss>;
-	resolveKeyboardTarget(action: "focus" | "zoom", target: string): Promise<ResolvedKeyboardTarget>;
 	/**
-	 * Execute a previously admitted keyboard target binding, re-verifying against
-	 * a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
+	 * Execute a previously admitted focus or zoom target binding, re-verifying
+	 * against a fresh live snapshot so stale, moved, parked, or replaced targets refuse.
 	 */
-	executeKeyboardTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
-	executeKeyboardTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
+	executeFocusTarget(target: BoundFocusTarget): Promise<PanesFocusResult>;
+	executeZoomTarget(target: BoundZoomTarget, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;

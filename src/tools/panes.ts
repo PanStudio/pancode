@@ -63,13 +63,19 @@ function handoffMiss(
 		: result.reason;
 }
 
-function shareCapNote(capped: boolean | undefined, reason: PanesShareCapReason | undefined, stacked?: boolean): string {
+function shareCapNote(
+	capped: boolean | undefined,
+	reason: PanesShareCapReason | undefined,
+	stacked?: boolean,
+	share?: number,
+): string {
+	const prefix = share !== undefined ? ` at share ${share}` : "";
 	if (capped) {
-		if (reason === "dock-column") return " (stacked under the dock, capped to half the dock column)";
-		if (reason === "dock-max") return " (capped to the 0.5 dock maximum)";
-		return " (capped to keep PanCode at least 60 columns)";
+		if (reason === "dock-column") return `${prefix} (stacked under the dock, capped to half the dock column)`;
+		if (reason === "dock-max") return `${prefix} (capped to the 0.5 dock maximum)`;
+		return `${prefix} (capped to keep PanCode at least 60 columns)`;
 	}
-	return stacked ? " (stacked under the dock)" : "";
+	return stacked ? `${prefix} (stacked under the dock)` : prefix;
 }
 
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
@@ -144,12 +150,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					const name = result.name ?? result.label;
 					const location =
 						result.where === "background" ? " (parked)" : result.tab !== undefined ? ` in tab '${result.tab}'` : "";
-					const shareNote =
-						result.share !== undefined
-							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason, result.stacked)}`
-							: result.stacked
-								? " (stacked under the dock)"
-								: "";
+					const shareNote = shareCapNote(result.shareCapped, result.shareCapReason, result.stacked, result.share);
 					return {
 						kind: "ok",
 						output:
@@ -186,7 +187,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				}
 				if (bound.kind === "refused") return { kind: "error", message: bound.message };
 				if (bound.kind === "focus") {
-					const result = await deps.panes.executeKeyboardTarget(bound.target);
+					const result = await deps.panes.executeFocusTarget(bound.target);
 					if (result.status === "focused") {
 						return {
 							kind: "ok",
@@ -199,7 +200,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					}
 					return { kind: "error", message: `panes: ${result.reason}` };
 				}
-				const result = await deps.panes.executeKeyboardTarget(bound.target, bound.zoomMode);
+				const result = await deps.panes.executeZoomTarget(bound.target, bound.zoomMode);
 				if (result.status === "zoomed") {
 					const name = result.name ?? result.label;
 					return {
@@ -272,12 +273,12 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				if (target.length === 0) return { kind: "error", message: "panes: action=wake requires target" };
 				const result = await deps.panes.wake(target);
 				if (result.status === "woken") {
-					const shareNote =
-						result.shareCapped && result.share !== undefined
-							? ` at share ${result.share}${shareCapNote(result.shareCapped, result.shareCapReason, result.stacked)}`
-							: result.stacked
-								? " (stacked under the dock)"
-								: "";
+					const shareNote = shareCapNote(
+						result.shareCapped,
+						result.shareCapReason,
+						result.stacked,
+						result.shareCapped ? result.share : undefined,
+					);
 					return {
 						kind: "ok",
 						output: `woke pane '${result.name}'${shareNote}.`,

@@ -25,12 +25,11 @@ import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
 import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
 import {
 	type MuxContract,
+	type MuxOpenedPaneRef,
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneRecord,
-	type MuxPaneRef,
 	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
-	type PanesShareCapReason,
 } from "../domains/panes/index.js";
 import {
 	PANES_PRESETS,
@@ -272,38 +271,16 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 	 * with no dock column to stack under) comes back as the refusal's own words; any other null is the host's.
 	 */
 	const openUtility = async (
-		request: Omit<MuxOpenUtilityPaneRequest, "onRefused" | "onShareApplied">,
-	): Promise<
-		| (MuxPaneRef & { share?: number; shareCapped?: boolean; shareCapReason?: PanesShareCapReason; stacked?: boolean })
-		| { refused: string }
-		| null
-	> => {
+		request: Omit<MuxOpenUtilityPaneRequest, "onRefused">,
+	): Promise<MuxOpenedPaneRef | { refused: string } | null> => {
 		let refused: string | null = null as string | null;
-		let appliedShare = request.share;
-		let shareCapped = false;
-		let shareCapReason: PanesShareCapReason | undefined;
-		let stacked = false;
 		const ref = await deps.mux.openUtilityPane({
 			...request,
 			onRefused: (reason) => {
 				refused = reason;
 			},
-			onShareApplied: (applied) => {
-				if (applied.share !== undefined) appliedShare = applied.share;
-				shareCapped = applied.capped;
-				shareCapReason = applied.capReason;
-				if (applied.stacked) stacked = true;
-			},
 		});
-		if (ref !== null) {
-			return {
-				...ref,
-				...(appliedShare !== undefined ? { share: appliedShare } : {}),
-				...(shareCapped ? { shareCapped: true } : {}),
-				...(shareCapReason !== undefined ? { shareCapReason } : {}),
-				...(stacked ? { stacked: true } : {}),
-			};
-		}
+		if (ref !== null) return ref;
 		return refused === null ? null : { refused };
 	};
 
