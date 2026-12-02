@@ -16,6 +16,8 @@ import { extractRunProvenance, provenanceCompactSuffix } from "../domains/eviden
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
 import { runtimeResolutionWarnings } from "../domains/providers/runtime-resolution.js";
 import { type FlowRestrictionSet, mergeFlowRestrictions } from "../domains/safety/information-flow.js";
+import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { APPROVAL_NOTE_PREFIX, isOperatorApprovalSource, OPERATOR_APPROVAL_NOTE_PREFIX } from "./approval-note.js";
 import { mentionedMcpTools } from "./dispatch-normalize.js";
 import type { DispatchEventSummary } from "./dispatch-run-events.js";
 import { scoutTransitionDetail } from "./dispatch-scout.js";
@@ -351,6 +353,103 @@ function withAgentLedgerBoard(body: string, board: string | null): string {
 	return board === null ? body : `${body}\n\n${board}`;
 }
 
+export interface ApprovedExternalReadRoot {
+	root: string;
+	requestId: string;
+	requestedBy: string;
+}
+
+/**
+ * Concise summary of approvals the dispatch ran under: plan approval, external read root
+ * approvals, and operator-approved worker escalations/grants. Keeps operator approvals
+ * distinct from non-operator sources (such as an ACP client) so the model never reports
+ * "no approval card was raised" when cards were approved, nor attributes client grants to
+ * this session's operator.
+ */
+export function dispatchApprovalLines(
+	runs: ReadonlyArray<CompletedRun>,
+	extraExternalReads: ReadonlyArray<ApprovedExternalReadRoot> = [],
+): string[] {
+	const seenPlans = new Set<string>();
+	const seenRoots = new Set<string>();
+	const seenRootPaths = new Set<string>();
+	let operatorCount = 0;
+	const operatorItems: string[] = [];
+	let otherCount = 0;
+	const otherItems: string[] = [];
+
+	const record = (byOperator: boolean, item: string, source?: string, count = 1) => {
+		if (byOperator) {
+			operatorCount += count;
+			operatorItems.push(item);
+		} else {
+			otherCount += count;
+			otherItems.push(source ? `${item} (${source})` : item);
+		}
+	};
+
+	for (const run of runs) {
+		const plan = run.receipt.plan;
+		if (plan?.approval === "operator") {
+			const key = plan.approvalRequestId ?? plan.hash;
+			if (!seenPlans.has(key)) {
+				seenPlans.add(key);
+				const label = `plan (${plan.topology}, ${plan.taskCount} ${plan.taskCount === 1 ? "task" : "tasks"})`;
+				const byOperator = plan.approvalRequestedBy === undefined || isOperatorApprovalSource(plan.approvalRequestedBy);
+				record(byOperator, label, plan.approvalRequestedBy);
+			}
+		}
+	}
+
+	const externalReads: ApprovedExternalReadRoot[] = [
+		...runs.flatMap((run) => (run.receipt.safety?.externalReadApproval ? [run.receipt.safety.externalReadApproval] : [])),
+		...extraExternalReads,
+	];
+	for (const entry of externalReads) {
+		if (seenRoots.has(entry.requestId) || seenRootPaths.has(entry.root)) continue;
+		seenRoots.add(entry.requestId);
+		seenRootPaths.add(entry.root);
+		const label = `external read root ${JSON.stringify(sanitizeCallTargetText(entry.root))}`;
+		record(isOperatorApprovalSource(entry.requestedBy), label, entry.requestedBy);
+	}
+
+	for (const run of runs) {
+		const grants = run.receipt.safety?.grants ?? [];
+		const operatorGrants = grants.filter((grant) => grant.decision === "approved" && grant.issuer === "operator");
+		for (const grant of operatorGrants) {
+			record(true, `worker escalation ${run.receipt.runId} (${grant.tool})`);
+		}
+		const brokeredApproved = grants.filter((grant) => grant.decision === "approved").length;
+		const directOperatorEscalations = Math.max(
+			0,
+			(run.receipt.safety?.decisions.escalationApproved ?? 0) - brokeredApproved,
+		);
+		if (directOperatorEscalations > 0) {
+			record(
+				true,
+				directOperatorEscalations === 1
+					? `worker escalation ${run.receipt.runId}`
+					: `${directOperatorEscalations} worker escalations on ${run.receipt.runId}`,
+				undefined,
+				directOperatorEscalations,
+			);
+		}
+	}
+
+	const lines: string[] = [];
+	if (operatorCount > 0) {
+		lines.push(
+			`${OPERATOR_APPROVAL_NOTE_PREFIX} This dispatch ran under ${operatorCount} operator ${operatorCount === 1 ? "approval" : "approvals"}: ${operatorItems.join("; ")}. If you describe how this dispatch ran, report ${operatorCount === 1 ? "this operator approval" : "these operator approvals"}, never that no approval card was raised.`,
+		);
+	}
+	if (otherCount > 0) {
+		lines.push(
+			`${APPROVAL_NOTE_PREFIX} This dispatch ran under ${otherCount} non-operator ${otherCount === 1 ? "approval" : "approvals"}: ${otherItems.join("; ")}. Do not claim this session's operator approved ${otherCount === 1 ? "it" : "them"}.`,
+		);
+	}
+	return lines;
+}
+
 /**
  * The model-facing dispatch result. `compact` (the default) keeps each run's key facts, its trust or verdict line and
  * evidence notices, and an excerpt of its answer, pointing at `monitor(mode="record")` for the rest; `full` returns
@@ -363,6 +462,7 @@ export function formatDispatchOutput(
 	board: string | null = null,
 	form: DispatchResultForm = "compact",
 	agentTraits?: DispatchContract["agentTraits"],
+	approvedExternalReads?: ReadonlyArray<ApprovedExternalReadRoot>,
 ): string {
 	const failed = runs.filter((run) => run.receipt.exitCode !== 0);
 	const recovered = runs.filter((run) => (run.failedAttempts?.length ?? 0) > 0);
@@ -398,12 +498,14 @@ export function formatDispatchOutput(
 	// An operator cancel is no worker failure, so the header counts it apart.
 	const canceled = runs.filter((run) => run.receipt.outcome === "canceled").length;
 	const failedNotCanceled = failed.filter((run) => run.receipt.outcome !== "canceled").length;
+	const approvalLines = dispatchApprovalLines(runs, approvedExternalReads);
 	const lines = [
 		`dispatch (${mode}) total=${runs.length} failed=${failedNotCanceled}${canceled > 0 ? ` canceled=${canceled}` : ""}${recovered.length > 0 ? ` recovered=${recovered.length}` : ""}`,
 		`runs=${runs.map((run) => run.receipt.runId).join(", ")}`,
 		...recovered.flatMap((run) => recoveredAttemptLines(run.receipt.runId, run.failedAttempts ?? [])),
 		...runs.flatMap((run) => (run.notRetried ? [`not_retried ${run.receipt.runId}: ${run.notRetried}`] : [])),
 		`batch observed_tool_calls=${batch.observedToolCalls} cost=${batch.cost}${batch.unobservableToolRuns > 0 ? ` unobservable_tool_runs=${batch.unobservableToolRuns}` : ""}`,
+		...approvalLines,
 		...hostActions,
 		...(needsSpotCheck ? [SPOT_CHECK_GUIDANCE] : []),
 		"",

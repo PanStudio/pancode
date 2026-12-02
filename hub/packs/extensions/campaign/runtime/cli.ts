@@ -413,9 +413,16 @@ export function renderCampaign(result: CampaignResult): string {
 		if (entry.metrics.gates.reached.length > 0) lines.push(`${name}: gates ${entry.metrics.gates.reached.join(", ")}`);
 		if ((entry.scriptedAnswers?.length ?? 0) > 0) {
 			const scripted = entry.scriptedAnswers ?? [];
-			lines.push(
-				`${name}: scripted answers ${scripted.length} (${scripted.map((item) => `${item.header ?? item.question ?? "question"}: ${item.rule}`).join(", ")})`,
-			);
+			const matched = scripted.filter((item) => item.unused !== true);
+			const unused = scripted.filter((item) => item.unused === true);
+			if (matched.length > 0) {
+				lines.push(
+					`${name}: scripted answers ${matched.length} (${matched.map((item) => `${item.header ?? item.question ?? "question"}: ${item.rule}`).join(", ")})`,
+				);
+			}
+			if (unused.length > 0) {
+				lines.push(`${name}: unused answers ${unused.length} (${unused.map((item) => item.rule).join(", ")})`);
+			}
 		}
 		const facts = entry.completion?.facts ?? [];
 		if (facts.length > 0) lines.push(`${name}: completion facts ${facts.join(", ")}`);

@@ -51,6 +51,11 @@ export interface ResearchCampaignView {
 	unreadableJournalLines: number;
 }
 
+/** Iterations counted against `maxIterations`: excludes interrupted and still-running entries. */
+export function countedIterations(iterations: ReadonlyArray<Pick<ResearchIterationView, "outcome">>): number {
+	return iterations.filter((entry) => entry.outcome !== "interrupted" && entry.outcome !== "running").length;
+}
+
 export function foldJournal(
 	campaign: ResearchCampaign,
 	events: ReadonlyArray<ResearchJournalEvent>,

@@ -141,10 +141,24 @@ export interface ResearchGrade {
 	resamples: number;
 }
 
+/** Parsed test-runner pass/fail/skip counts extracted from a gate check's output. */
+export interface ResearchGateTally {
+	passed: number;
+	failed: number;
+	skipped?: number;
+	total?: number;
+	runner?: string;
+}
+
 export interface ResearchGateResult {
 	check: string;
 	passed: boolean;
 	execution: string;
+	/** Process exit code reported by the verifier check; null when aborted, timed out, or not started. */
+	exitCode?: number | null;
+	/** Parsed test tally when the gate output came from a recognized test runner. */
+	tally?: ResearchGateTally;
+	/** Parsed tally text or last meaningful non-empty lines of the check output. */
 	summary: string;
 	/** Id of the claim the run recorded, when the check is a judged kind. */
 	claim?: string;

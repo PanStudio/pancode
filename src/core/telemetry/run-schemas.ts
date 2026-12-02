@@ -703,6 +703,8 @@ export const RunResultObjectSchema = Type.Object(
 				closed,
 			),
 		),
+		/** Bounded list of paths a read-only or council member read cleanly during the run (#87). */
+		readPaths: Type.Optional(boundedPathList),
 		hostVerification: nullable(
 			Type.Object(
 				{

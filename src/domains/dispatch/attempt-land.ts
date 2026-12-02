@@ -45,9 +45,9 @@ export async function landAttemptWorktree(
 		cappedPartial,
 		capturedOutput,
 		detailNotes,
+		failedVerification,
 		gradeContract,
 		gradeFacts,
-		hostRejectedMerge,
 		hostVerification,
 		landingAttempted,
 		mergeGateInput,
@@ -62,7 +62,7 @@ export async function landAttemptWorktree(
 
 	if (
 		req.taskWorktree !== undefined &&
-		(settling.finalOutcome === "succeeded" || hostRejectedMerge || cappedPartial || assuranceHeld)
+		(settling.finalOutcome === "succeeded" || failedVerification || cappedPartial || assuranceHeld)
 	) {
 		const authorship =
 			appliedResultContract !== null && resultValidation?.conformance !== "fail"
@@ -80,7 +80,7 @@ export async function landAttemptWorktree(
 		// In an attended session, never auto-merge onto the operator's checkout without the Land card (item 200).
 		const attendedMergeNeedsCard =
 			!mergeWithheld &&
-			!hostRejectedMerge &&
+			!failedVerification &&
 			!cappedPartial &&
 			!assuranceHeld &&
 			attendedMergeNeedsLandCard(
@@ -91,7 +91,7 @@ export async function landAttemptWorktree(
 		worktreeReceipt = applyTaskWorktree({
 			worktree: req.taskWorktree,
 			apply:
-				mergeWithheld || attendedMergeNeedsCard || hostRejectedMerge || cappedPartial || assuranceHeld
+				mergeWithheld || attendedMergeNeedsCard || failedVerification || cappedPartial || assuranceHeld
 					? "preserve"
 					: (req.apply ?? "merge"),
 			protectedPaths,
@@ -105,7 +105,7 @@ export async function landAttemptWorktree(
 			landingFailure = {
 				code: null,
 				detail:
-					hostRejectedMerge || cappedPartial || assuranceHeld
+					failedVerification || cappedPartial || assuranceHeld
 						? [notedDetail(), worktreeReceipt.detail ?? worktreeReceipt.reason].filter(Boolean).join("; ")
 						: (worktreeReceipt.detail ?? worktreeReceipt.reason),
 			};
@@ -114,12 +114,12 @@ export async function landAttemptWorktree(
 				detailNotes.push(partialResultDetail(req.taskWorktree.branch));
 				attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 			}
-		} else if (hostRejectedMerge || assuranceHeld) {
+		} else if (failedVerification || assuranceHeld) {
 			// Only a commit on the branch makes the command true; a worker that
 			// changed nothing leaves the branch at its base.
 			if (worktreeReceipt.commit !== undefined && (worktreeReceipt.changedPaths?.length ?? 0) > 0) {
 				detailNotes.push(
-					`its work is committed on the preserved branch ${req.taskWorktree.branch}, \`pancode fleet land ${req.taskWorktree.branch}\` previews the merge and \`pancode fleet land ${req.taskWorktree.branch} --yes\` lands it if you accept the failed check; ${landCardClause(req.taskWorktree.branch)}`,
+					`its work is committed on the preserved branch ${req.taskWorktree.branch}, \`pancode fleet land ${req.taskWorktree.branch}\` previews the merge and \`pancode fleet land ${req.taskWorktree.branch} --yes\` lands it if you accept the result; ${landCardClause(req.taskWorktree.branch)}`,
 				);
 				attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 			}

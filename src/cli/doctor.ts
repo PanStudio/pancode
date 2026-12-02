@@ -66,8 +66,9 @@ import {
 } from "../domains/install/doctor.js";
 import { describeMissing } from "../domains/install/setup-status.js";
 import { resolveOnPath } from "../domains/interop/detect.js";
+import { readConnectionModelSnapshot } from "../domains/providers/connection-model-cache.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
-import { copilotContextTierLabel } from "../domains/providers/types/connection-descriptor.js";
+import { copilotContextTierLabel, copilotContextTierOf } from "../domains/providers/types/connection-descriptor.js";
 import { SCHEDULER_CLIS } from "../domains/safety/containment.js";
 import {
 	describeHostCapacity,
@@ -160,20 +161,28 @@ function readUserSettings(): PancodeSettings | null {
 }
 
 /**
- * One info row per copilot-sdk connection that opted into the long-context tier, so the larger prompt budget and
- * its prices are visible. The default tier, the common case, adds no row.
+ * One info row per copilot-sdk connection running on the long-context tier whose active or default model publishes a
+ * `long_context` tier, so the larger prompt budget and its prices are visible. Connections that opt out with
+ * `contextTier: default`, or whose model lists no `long_context` tier, add no row.
  */
 function copilotTierFindings(settings: PancodeSettings | null): DoctorFinding[] {
 	if (settings === null) return [];
 	return settings.connections.flatMap((connection) => {
-		const label = copilotContextTierLabel(connection);
+		if (copilotContextTierOf(connection) !== "long_context") return [];
+		const modelId =
+			settings.chat.connection === connection.id && settings.chat.model ? settings.chat.model : connection.defaultModel;
+		const snapshot = readConnectionModelSnapshot(connection);
+		const label = copilotContextTierLabel(connection, {
+			modelId,
+			modelContextWindows: snapshot?.modelContextWindows,
+		});
 		return label
 			? [
 					{
 						ok: true,
 						level: "info" as const,
 						name: `copilot tier ${connection.id}`,
-						detail: `${label} (contextTier: long_context): the model's long-context prompt budget and prices apply`,
+						detail: `${label} (default for copilot-sdk; set contextTier: default to opt out): the model's long-context prompt budget and prices apply`,
 					},
 				]
 			: [];

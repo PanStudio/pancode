@@ -109,6 +109,7 @@ export function createShellEgress(
 	const park = (
 		origin: EgressOrigin,
 		key: string,
+		alreadyGranted: ReadonlySet<string>,
 		options: ToolInvokeOptions | undefined,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
@@ -151,7 +152,7 @@ export function createShellEgress(
 		// Evaluate every sibling origin in the preset through admission; grant only the origins admission admits.
 		const admittedKeys: string[] = [key];
 		for (const candidate of candidateKeys) {
-			if (candidate === key) continue;
+			if (candidate === key || alreadyGranted.has(candidate)) continue;
 			const parsed = parseOriginKey(candidate);
 			if (parsed === null) continue;
 			const siblingProbe: ClassifierCall = Object.freeze({
@@ -182,10 +183,14 @@ export function createShellEgress(
 			confirmationRuleId: SHELL_EGRESS_RULE_ID,
 			rejection: { short: `Sandboxed command wants network access: ${targetLabel}`, detail, hints: [DENY_HINT] },
 		};
+		const egressConsequence = plural
+			? `opens network access to ${admittedKeys.length} origins: ${targetLabel}`
+			: `opens network access to ${targetLabel}`;
 		const meta: PermissionRequiredMeta = {
 			requestId: queue.nextRequestId(),
 			axis: `net:${SHELL_EGRESS_RULE_ID}`,
 			approvalAuthority: "operator",
+			consequence: [egressConsequence],
 			...(plural ? { egressOriginCount: admittedKeys.length } : {}),
 			...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
 			...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
@@ -249,6 +254,7 @@ export function createShellEgress(
 	const requestApproval = async (
 		origin: EgressOrigin,
 		options: ToolInvokeOptions | undefined,
+		staticGranted: ReadonlySet<string>,
 		presetPacks?: EgressPresetPacks,
 		sourceCall?: ClassifierCall,
 	): Promise<true | "session" | "unasked" | EgressAskDenial> => {
@@ -278,15 +284,16 @@ export function createShellEgress(
 			if (priorDenial !== undefined) return priorDenial;
 		}
 		const askKey = presetAskKey !== null && pending === undefined ? presetAskKey : keyAskKey;
-		const asked = withRegistryScope(options, () => park(origin, key, options, presetPacks, sourceCall)).then(
-			({ outcome, grantedKeys }) => {
-				if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
-				else if (outcome === "operator-denied" || outcome === "timed-out" || outcome === "policy") {
-					for (const entry of grantedKeys) state.denied.set(entry, outcome);
-				}
-				return { outcome, grantedKeys: new Set(grantedKeys) as ReadonlySet<string> };
-			},
-		);
+		const alreadyGranted = new Set([...state.granted, ...staticGranted]);
+		const asked = withRegistryScope(options, () =>
+			park(origin, key, alreadyGranted, options, presetPacks, sourceCall),
+		).then(({ outcome, grantedKeys }) => {
+			if (outcome === true) for (const entry of grantedKeys) state.granted.add(entry);
+			else if (outcome === "operator-denied" || outcome === "timed-out" || outcome === "policy") {
+				for (const entry of grantedKeys) state.denied.set(entry, outcome);
+			}
+			return { outcome, grantedKeys: new Set(grantedKeys) as ReadonlySet<string> };
+		});
 		asks.set(askKey, asked);
 		try {
 			return (await asked).outcome;
@@ -312,11 +319,12 @@ export function createShellEgress(
 			if (settings.main.mode === "off") return { ...policy, network: false };
 			const workspace = policy.readOnly === true ? process.cwd() : (policy.writableRoots[0] ?? process.cwd());
 			const presetPacks = installedEgressPresetPacks(workspace);
+			const grants = egressGrants(settings.main.allow, settings.main.presets, session(options).granted);
 			return {
 				...policy,
 				egress: {
-					grants: egressGrants(settings.main.allow, settings.main.presets, session(options).granted),
-					ask: (origin) => requestApproval(origin, options, presetPacks, sourceCall),
+					grants,
+					ask: (origin) => requestApproval(origin, options, grants.origins, presetPacks, sourceCall),
 					denyHint:
 						"the operator can allow it when asked, or add it to safety.egress.main.presets or safety.egress.main.allow in Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml",
 					...(presetPacks !== undefined ? { presetPacks } : {}),

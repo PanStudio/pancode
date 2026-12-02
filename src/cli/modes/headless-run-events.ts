@@ -17,7 +17,8 @@ import {
 import { modelRouteRefusalOf } from "../../core/response-model-id.js";
 import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { type BuiltinToolName, ToolNames } from "../../core/tool-names.js";
-import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
+import { effectiveToolCall, gatewayChainReceipts, isRefusedToolError } from "../../core/tool-surface.js";
+import { isRecord } from "../../core/type-guards.js";
 import { settledVerifyCall, verifyCallStart } from "../../domains/dispatch/run-findings.js";
 import { resultNotExecuted } from "../../domains/dispatch/tool-stats.js";
 import type { SafetyBlockedAttempt, ToolCallStat } from "../../domains/dispatch/types.js";
@@ -341,7 +342,15 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
 		// A notice the spent observation pool returned in place of the call is withheld, not ok (C-17).
 		const withheld = resultNotExecuted(event.result) === "observation_budget";
-		if (outcome === "blocked") stat.blocked += 1;
+		const rawDetails = (event.result as { details?: unknown } | null | undefined)?.details;
+		const refusedError =
+			(outcome === "error" || (outcome === undefined && event.isError)) &&
+			isRefusedToolError({
+				toolName: tool,
+				owner: (event as { owner?: unknown }).owner,
+				details: isRecord(rawDetails) ? rawDetails : null,
+			});
+		if (outcome === "blocked" || refusedError) stat.blocked += 1;
 		else if (outcome === "error") stat.errors += 1;
 		else if ((outcome === "ok" || (outcome === undefined && !event.isError)) && withheld)
 			stat.withheld = (stat.withheld ?? 0) + 1;

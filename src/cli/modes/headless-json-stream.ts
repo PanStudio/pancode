@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
+import type { RecordedScriptedAnswer } from "../run-answers.js";
 import { noteMainRunV2 } from "../run-failure.js";
 import { type HeadlessTerminalOutcome, SEGMENT_USAGE_WAIT_MS } from "./headless-run-record.js";
 import type { HeadlessMainAgentOptions, HeadlessMainAgentRunStats } from "./headless-run-types.js";
@@ -68,9 +69,11 @@ export function createHeadlessJsonStream(params: {
 		return stepPipeline === null ? {} : { stepPipeline };
 	};
 	// The host's verdict, which the JSON stream's run_end carries (S-51).
+	const scriptedAnswersList = (): RecordedScriptedAnswer[] =>
+		options.answers === undefined ? [] : [...options.answers.answered(), ...options.answers.unused()];
 	const scriptedAnswersField = () => {
-		const answered = options.answers?.answered();
-		return answered !== undefined && answered.length > 0 ? { scriptedAnswers: [...answered] } : {};
+		const entries = scriptedAnswersList();
+		return entries.length > 0 ? { scriptedAnswers: entries } : {};
 	};
 	const runVerdict = (terminal: HeadlessTerminalOutcome, endedAt: string) => ({
 		startedAt,
@@ -143,10 +146,10 @@ export function createHeadlessJsonStream(params: {
 		runEndWritten = true;
 		// The v2 envelope's `tools` (CLI audit 8): the main agent's own calls, the ones refused, and the paths it wrote.
 		const totals = toolTotals(runStats.toolStats);
-		const answered = options.answers?.answered();
+		const scriptedAnswers = scriptedAnswersList();
 		noteMainRunV2({
 			tools: { calls: totals.calls, refused: totals.blocked, writes: writtenPaths(runStats) },
-			...(answered !== undefined && answered.length > 0 ? { scriptedAnswers: answered } : {}),
+			...(scriptedAnswers.length > 0 ? { scriptedAnswers } : {}),
 		});
 		writeJsonHeader(true, true);
 		queueFrame({ type: "run_end", ...runVerdict(terminal, new Date().toISOString()) });

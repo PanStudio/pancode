@@ -232,6 +232,16 @@ function renderRunSummary(run: SettledRunView, report: RunRecordVerificationRepo
 		"",
 		"## What changed",
 		...renderRunChanges(run),
+		...(result?.readPaths && result.readPaths.count > 0
+			? [
+					"",
+					"## Paths read",
+					...result.readPaths.paths.map((entry) => `- ${entry}`),
+					...(result.readPaths.count > result.readPaths.paths.length
+						? [`- … (+${result.readPaths.count - result.readPaths.paths.length} more)`]
+						: []),
+				]
+			: []),
 		"",
 		"## Checks",
 		...renderRunChecks(run),

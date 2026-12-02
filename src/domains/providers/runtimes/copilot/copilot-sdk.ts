@@ -4,14 +4,13 @@ import { listCopilotSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import {
-	type CachedContextWindows,
 	type ConnectionModelSnapshot,
 	readConnectionModelSnapshot,
 	recordConnectionModelSnapshot,
 } from "../../connection-model-cache.js";
 import { applyModelCapabilityPatch } from "../../model-capabilities.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
-import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
+import type { ConnectionDescriptor, CopilotModelContextWindows } from "../../types/connection-descriptor.js";
 import { copilotContextTierOf } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
@@ -67,8 +66,8 @@ function rowCapabilities(row: ListedRow, contextWindow = row.contextWindow): Par
 }
 
 /**
- * The capabilities a listed model has on a connection's tier: the long-context window when the connection opts into
- * `contextTier: long_context` and the listing publishes that tier, else the default window.
+ * The capabilities a listed model has on a connection's tier: the long-context window when the connection runs on
+ * `long_context` (the default for `copilot-sdk`) and the listing publishes that tier, else the default window.
  */
 export function copilotTierCapabilities(
 	row: ListedRow,
@@ -136,6 +135,7 @@ async function probeCopilotSdk(
 			models: [...snapshot.models],
 			modelsSource: "cache",
 			modelCapabilities,
+			...(snapshot.modelContextWindows ? { modelContextWindows: snapshot.modelContextWindows } : {}),
 			...(capabilityModelId
 				? { capabilityModelId, discoveredCapabilities: listedFor(capabilityModelId, connection) ?? {} }
 				: {}),
@@ -155,7 +155,7 @@ async function probeCopilotSdk(
 		const models = rows.map((row) => row.id);
 		const modelLabels = Object.fromEntries(rows.map((row) => [row.id, row.label]));
 		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
-		const modelContextWindows: Record<string, CachedContextWindows> = {};
+		const modelContextWindows: CopilotModelContextWindows = {};
 		for (const row of rows) {
 			modelCapabilities[row.id] = copilotTierCapabilities(row, connection);
 			modelContextWindows[row.id] = {
@@ -233,7 +233,9 @@ const copilotSdkRuntime = {
 				...(discovered.reasoningDefaultLevel ? { reasoningDefaultLevel: discovered.reasoningDefaultLevel } : {}),
 			});
 		// The engine reads the tier off the model it streams with: session create and model switch pass it on.
-		return copilotContextTierOf(connection) === "long_context"
+		// A model whose listing publishes no longContext tier stays on the standard wire tier.
+		const entry = listed.get(wireModelId);
+		return copilotContextTierOf(connection) === "long_context" && (entry === undefined || entry.longContext !== undefined)
 			? (Object.assign(model, { copilotContextTier: "long_context" }) as Model<Api>)
 			: model;
 	},

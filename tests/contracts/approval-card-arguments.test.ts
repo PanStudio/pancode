@@ -9,7 +9,6 @@ import {
 	describeCallTarget,
 	sanitizeCallTargetText,
 	sanitizeMultilineDisplayText,
-	WORKER_CALL_TARGET_MAX_CHARS,
 } from "../../src/lib/call-target/call-target.js";
 import { createRedactionTally, redactCommandOutputSecrets, redactSecretsText } from "../../src/lib/secrets/redact.js";
 import { redactSecretString } from "../../src/lib/secrets/redaction.js";
@@ -204,7 +203,7 @@ describe("approval line of a store put that replaces a blob", () => {
 	it("says what the put replaces in plain words, never admission's marker", () => {
 		const named = { op: "put", tag: "fleet", blob: "v1", path: "out/v1.txt", note: "hello", [STORE_REPLACES_ARG]: 26894 };
 		// The worker's escalation event, which the operator feed prints, and the approval card.
-		const event = describeCallTarget(ToolNames.Store, named, undefined, WORKER_CALL_TARGET_MAX_CHARS);
+		const event = describeCallTarget(ToolNames.Store, named, undefined, Number.POSITIVE_INFINITY);
 		const card = describeCallTarget(ToolNames.Store, named);
 		for (const line of [event, card]) {
 			ok(line.startsWith("replaces fleet:v1 (26894 bytes)"), line);
@@ -224,7 +223,7 @@ describe("approval line of a store put that replaces a blob", () => {
 describe("approval line of a verify call with arguments", () => {
 	it("prints the argv a worker's check passes, masked as a refused command is, never an array summary (R2-F20)", () => {
 		const call = { check: "test", args: ["--grep", "rate bucket", `--token=ghp_abcdefghij${"k".repeat(26)}`] };
-		const card = describeCallTarget(ToolNames.Verify, call, undefined, WORKER_CALL_TARGET_MAX_CHARS);
+		const card = describeCallTarget(ToolNames.Verify, call, undefined, Number.POSITIVE_INFINITY);
 		ok(card.startsWith("test · args=--grep 'rate bucket' --token="), card);
 		doesNotMatch(card, /<array|ghp_abcdefghij/u);
 		// A resolved command that already carries the arguments says them once.

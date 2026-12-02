@@ -256,14 +256,15 @@ export function permissionChoices(
 		];
 	}
 	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
-		const pronoun = (view.egressOriginCount ?? 1) > 1 ? "them" : "it";
+		const count = view.egressOriginCount ?? 1;
+		const target = count > 1 ? `these ${count} origins` : "it";
 		return [
 			{
 				key: "Enter",
 				verb: "allow",
-				consequence: `sandboxed commands reach ${pronoun} until this session ends or restarts${draftNote}`,
+				consequence: `sandboxed commands reach ${target} until this session ends or restarts${draftNote}`,
 			},
-			{ key: "Esc", verb: "deny", consequence: `refuses ${pronoun} until this session ends or restarts` },
+			{ key: "Esc", verb: "deny", consequence: `refuses ${target} until this session ends or restarts` },
 			{ key: permissionKeyLabel(PERMISSION_STOP_KEY), verb: "deny and stop", consequence: stopWords, tone: "error" },
 		];
 	}

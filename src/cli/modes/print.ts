@@ -279,12 +279,22 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	const jsonStream = createHeadlessJsonStream({ mode, startedAt, options, chat, runStats });
 	const { segmentFrame, writeMainFrame, writeJsonHeader, writeVerifyFrame, writeRunEnd, flushFrames } = jsonStream;
 
+	let unusedAnswersWritten = false;
+	const writeUnusedAnswers = (): void => {
+		if (unusedAnswersWritten || options.answers === undefined) return;
+		unusedAnswersWritten = true;
+		for (const entry of options.answers.unused()) {
+			process.stderr.write(`${RUN_STDERR_PREFIX}--answers unused rule: ${entry.rule}\n`);
+		}
+	};
+
 	// A shutdown seals the `--verify` checks that finished with their results and the rest as stopped by it. The checks
 	// run in flag order and stop at a shutdown, so the finished ones are a prefix. Null: the checks' drain overran its
 	// budget, so which finished is unknown and none is sealed.
 	const sealInterruptedRun = async (finished: ReadonlyArray<RunJsonVerifyResult> | null = []): Promise<void> => {
 		await flushFrames();
 		const interrupted = interruptedTerminal();
+		writeUnusedAnswers();
 		writeRunEnd(interrupted);
 		await flushFrames();
 		await recordRun(interrupted, finished, finished === null ? [] : stoppedVerifyChecks(finished));
@@ -630,6 +640,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 	if (observedLine !== null) process.stderr.write(`${observedLine}\n`);
 	if (unreportedUsage !== null && mode === "text")
 		process.stderr.write(`pancode run: ${redactUrlCredentials(unreportedUsage)}\n`);
+	writeUnusedAnswers();
 	if (mode === "json") writeJsonHeader(true, true);
 	writeRunEnd(terminal);
 	await flushFrames();

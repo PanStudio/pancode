@@ -348,12 +348,12 @@ describe("research pack campaign", () => {
 			},
 		});
 		strictEqual(resumed.reason, "max-iterations", resumed.detail);
-		strictEqual(parents.length, 1);
+		strictEqual(parents.length, 2);
 		strictEqual(git(repo, "rev-parse", `${parents[0]}^{tree}`), git(repo, "rev-parse", `${kept}^{tree}`));
 		const view = research.summarizeCampaign(root, campaign.id);
 		deepStrictEqual(
 			view.iterations.map((iteration) => iteration.outcome),
-			["ratcheted", "interrupted", "ratcheted"],
+			["ratcheted", "interrupted", "ratcheted", "no-op"],
 		);
 		strictEqual(git(repo, "show", `${view.best}:value.txt`), "20");
 		const events = research.readJournal(root, campaign.id).events;

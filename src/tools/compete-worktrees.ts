@@ -43,6 +43,7 @@ import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/disp
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
+import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import {
 	currentProcessLease,
 	ownerIsAlive,
@@ -914,6 +915,64 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 		return workspaceCheckpointRef("compete", `${group}:${index}`);
 	});
 	return { ownership, group, branches, archiveRefs };
+}
+
+const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Prune `refs/pancode/compete/*` recovery refs whose commits are already merged into HEAD or whose
+ * age exceeds the 14-day retention window while no active/preserved compete group still owns them (#170).
+ */
+export function pruneCompeteCheckpointRefs(root: string): string[] {
+	let canonical: string;
+	try {
+		canonical = realpathSync(root);
+	} catch {
+		return [];
+	}
+	const cutoffSec = Math.floor((Date.now() - COMPETE_CHECKPOINT_MAX_AGE_MS) / 1000);
+	const protectedRefs = new Set<string>();
+	const parentDir = join(canonical, ...COMPETE_PARENT_SEGMENTS);
+	try {
+		for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !SAFE_GROUP.test(entry.name)) continue;
+			if (loadCompeteGroup(canonical, entry.name) === null) continue;
+			for (let index = 1; index <= COMPETE_MAX_CANDIDATES; index++) {
+				protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}`));
+			}
+		}
+	} catch {
+		// No worktrees directory yet.
+	}
+	let lines: string[];
+	try {
+		lines = git(canonical, ["for-each-ref", "--format=%(refname)\t%(committerdate:unix)", "refs/pancode/compete/"])
+			.split("\n")
+			.filter((line) => line.length > 0);
+	} catch {
+		return [];
+	}
+	const removed: string[] = [];
+	for (const line of lines) {
+		const [ref = "", stamp = ""] = line.split("\t");
+		if (!/^refs\/pancode\/compete\/[a-f0-9]{64}$/u.test(ref) || protectedRefs.has(ref)) continue;
+		const committerSec = Number.parseInt(stamp, 10);
+		let merged = false;
+		try {
+			git(canonical, ["merge-base", "--is-ancestor", ref, "HEAD"]);
+			merged = true;
+		} catch {
+			merged = false;
+		}
+		if (!merged && (!Number.isSafeInteger(committerSec) || committerSec >= cutoffSec)) continue;
+		try {
+			git(canonical, ["update-ref", "-d", ref]);
+			removed.push(ref);
+		} catch {
+			// Best-effort retention pruning.
+		}
+	}
+	return removed;
 }
 
 /**

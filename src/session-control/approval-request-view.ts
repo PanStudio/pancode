@@ -53,10 +53,10 @@ export interface ApprovalRequestView {
 	 */
 	artifact?: { kind: "dispatch-plan" | "fleet-run" | "settings-change" | "mcp-skill"; text: string };
 	/**
-	 * One-line preview of the call's allowlisted object fields, so the operator
+	 * One-line redacted preview of the call's allowlisted object fields, so the operator
 	 * sees what this exact call will touch. Unlisted fields appear only as
 	 * type-and-size summaries. Main-agent asks derive it from the parked call's
-	 * args; worker escalations carry it in the escalation payload.
+	 * args; worker escalations carry the full redacted command in the escalation payload.
 	 */
 	target?: string;
 	/**
