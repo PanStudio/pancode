@@ -1175,51 +1175,31 @@ async function defaultAskUserHandler(): Promise<AskUserResult> {
 	return cancelledAskUserResult();
 }
 
-const ASK_USER_QUESTION_SHAPE =
-	"{ question: string, header?: string, options?: [{ label: string, description?: string }] }";
-
 /**
  * A bare string in questions[] is an unambiguous one-question intent that the
  * schema refuses as "expected object", costing the model a round. Pi runs this
  * before schema validation, so the string becomes `{ question }` there and the
- * attached schema stays as it is. Missing required question/option fields fail
- * here with one concise line naming the field and expected shape instead of a
+ * attached schema stays as it is. Invalid question shapes fail here through
+ * {@link normalizeAskUserQuestions} with one concise line instead of a
  * multi-line schema dump, with no silent key renaming.
  */
 function prepareAskUserArguments(args: Record<string, unknown>): Record<string, unknown> {
 	const { questions } = args;
 	if (questions === undefined) return args;
-	if (!Array.isArray(questions)) {
-		throw new Error(`ask_user: questions: expected array of ${ASK_USER_QUESTION_SHAPE}`);
-	}
 	let changed = false;
-	const next = questions.map((entry, index) => {
-		if (typeof entry === "string") {
-			changed = true;
-			return { question: entry };
-		}
-		if (!isRecord(entry)) {
-			throw new Error(`ask_user: questions.${index}: expected ${ASK_USER_QUESTION_SHAPE}`);
-		}
-		if (trimOptionalString(entry.question) === undefined) {
-			throw new Error(`ask_user: questions.${index}.question: missing; expected ${ASK_USER_QUESTION_SHAPE}`);
-		}
-		if (entry.options !== undefined) {
-			if (!Array.isArray(entry.options)) {
-				throw new Error(`ask_user: questions.${index}.options: expected array of { label: string, description?: string }`);
-			}
-			for (let optionIndex = 0; optionIndex < entry.options.length; optionIndex += 1) {
-				const option = entry.options[optionIndex];
-				if (!isRecord(option) || trimOptionalString(option.label) === undefined) {
-					throw new Error(
-						`ask_user: questions.${index}.options.${optionIndex}.label: missing; expected { label: string, description?: string }`,
-					);
+	const coerced = Array.isArray(questions)
+		? questions.map((entry) => {
+				if (typeof entry === "string") {
+					changed = true;
+					return { question: entry };
 				}
-			}
-		}
-		return entry;
-	});
-	return changed ? { ...args, questions: next } : args;
+				return entry;
+			})
+		: questions;
+	const prepared = changed ? { ...args, questions: coerced } : args;
+	const normalized = normalizeAskUserQuestions(prepared);
+	if (normalized.error !== undefined) throw new Error(`ask_user: ${normalized.error}`);
+	return prepared;
 }
 
 /**
