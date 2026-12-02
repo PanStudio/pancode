@@ -210,11 +210,6 @@ export type PrepareNextTurnWithContext = (
 	signal?: AbortSignal,
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
-/** Runs after `turn_end` when the run continues; the same hook without the completed turn. */
-export type PrepareNextTurn = (
-	signal?: AbortSignal,
-) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
-
 /** The state a new agent starts from; `systemPrompt` and `tools` become the leading system message. */
 type AgentInitialState = Partial<Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">>;
 
@@ -229,7 +224,6 @@ export interface AgentOptions {
 	getApiKey?: (provider: string) => Promise<string | undefined> | string | undefined;
 	beforeToolCall?: (context: BeforeToolCallContext, signal?: AbortSignal) => Promise<BeforeToolCallResult | undefined>;
 	finishTurn?: FinishTurn;
-	prepareNextTurn?: PrepareNextTurn;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext;
 	steeringMode?: QueueMode;
 	followUpMode?: QueueMode;
@@ -253,7 +247,6 @@ export interface EngineAgent {
 	getApiKey?: ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
 	onPayload?: SimpleStreamOptions["onPayload"] | undefined;
 	finishTurn?: FinishTurn | undefined;
-	prepareNextTurn?: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
 	sessionId?: string | undefined;
 	transport: Transport;

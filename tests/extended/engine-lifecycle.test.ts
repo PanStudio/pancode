@@ -220,7 +220,7 @@ function buildRun(
 	// Mirrors src/session-control/turn-runtime.ts: the continuation guard installs as
 	// `prepareNextTurn` and inspects the agent-state tail exactly as
 	// postToolContinuationGuard does.
-	handle.agent.prepareNextTurn = async () => {
+	handle.agent.prepareNextTurnWithContext = async () => {
 		const messages = handle.agent.state.messages;
 		prepareTails.push(roleOf(messages[messages.length - 1]));
 		timeline.push("prepare");

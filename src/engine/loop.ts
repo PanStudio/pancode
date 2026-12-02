@@ -43,7 +43,6 @@ import type {
 	AnyAgentTool,
 	EngineAgent,
 	FinishTurn,
-	PrepareNextTurn,
 	PrepareNextTurnWithContext,
 	QueueMode,
 	StreamFn,
@@ -181,7 +180,6 @@ export class LoopAgent implements EngineAgent {
 	getApiKey: AgentOptions["getApiKey"];
 	onPayload: SimpleStreamOptions["onPayload"];
 	finishTurn: FinishTurn | undefined;
-	prepareNextTurn: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext: PrepareNextTurnWithContext | undefined;
 	sessionId: string | undefined;
 	transport: NonNullable<SimpleStreamOptions["transport"]>;
@@ -196,7 +194,6 @@ export class LoopAgent implements EngineAgent {
 		this.onPayload = options.onPayload;
 		this.beforeToolCall = options.beforeToolCall;
 		this.finishTurn = options.finishTurn;
-		this.prepareNextTurn = options.prepareNextTurn;
 		this.prepareNextTurnWithContext = options.prepareNextTurnWithContext;
 		this.steeringQueue = new MessageQueue(options.steeringMode ?? "one-at-a-time");
 		this.followUpQueue = new MessageQueue(options.followUpMode ?? "one-at-a-time");
@@ -336,13 +333,9 @@ export class LoopAgent implements EngineAgent {
 			toolExecution: this.toolExecution,
 			beforeToolCall: this.beforeToolCall,
 			finishTurn: this.finishTurn,
-			prepareNextTurn:
-				this.prepareNextTurnWithContext || this.prepareNextTurn
-					? async (turn) => {
-							if (this.prepareNextTurnWithContext) return await this.prepareNextTurnWithContext(turn, this.signal);
-							return await this.prepareNextTurn?.(this.signal);
-						}
-					: undefined,
+			prepareNextTurn: this.prepareNextTurnWithContext
+				? async (turn) => this.prepareNextTurnWithContext?.(turn, this.signal)
+				: undefined,
 			convertToLlm: this.convertToLlm,
 			transformContext: this.transformContext,
 			getApiKey: this.getApiKey,
