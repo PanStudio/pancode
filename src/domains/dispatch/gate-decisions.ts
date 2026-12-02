@@ -31,7 +31,7 @@ import type { ResultContract, VerifierCheck, VerifierResult } from "../agents/re
 import { publishGateDecision } from "../telemetry/index.js";
 import type { GateRouteCorrelation } from "./execution-role.js";
 import type { GateVerdictFacts } from "./grading.js";
-import type { RunGateSubjectRef } from "./types.js";
+import type { RunGateSubjectRef, RunGateSubjectScore } from "./types.js";
 
 export type GateDecisionOutcome =
 	| "pass"
@@ -448,9 +448,34 @@ function listGateDirectory(stateDir: string, directory: string): string[] {
 	}
 }
 
+function isSubjectScore(value: unknown): value is RunGateSubjectScore {
+	if (!isRecord(value)) return false;
+	return (
+		Object.keys(value).every((key) => key === "check" || key === "metric" || key === "value" || key === "receipt") &&
+		typeof value.check === "string" &&
+		value.check.trim().length > 0 &&
+		typeof value.metric === "string" &&
+		value.metric.trim().length > 0 &&
+		typeof value.value === "number" &&
+		Number.isFinite(value.value) &&
+		typeof value.receipt === "string" &&
+		value.receipt.trim().length > 0
+	);
+}
+
 function isSubjectRef(value: unknown): value is RunGateSubjectRef {
 	if (!isRecord(value) || typeof value.runId !== "string" || value.runId.trim().length === 0) return false;
-	return typeof value.digest === "string" && /^[0-9a-f]{64}$/.test(value.digest);
+	if (typeof value.digest !== "string" || !/^[0-9a-f]{64}$/.test(value.digest)) return false;
+	return value.score === undefined || isSubjectScore(value.score);
+}
+
+function cloneSubjectRef(subject: RunGateSubjectRef): RunGateSubjectRef {
+	const s = subject.score;
+	return {
+		runId: subject.runId,
+		digest: subject.digest,
+		...(s !== undefined ? { score: { check: s.check, metric: s.metric, value: s.value, receipt: s.receipt } } : {}),
+	};
 }
 
 function isSafeDecisionId(value: unknown): value is string {
@@ -571,19 +596,14 @@ function decisionPayload(decision: Omit<GateDecisionArtifact, "integrity">): Rec
 		topology: decision.topology,
 		cycle: decision.cycle,
 		outcome: decision.outcome,
-		subjects: decision.subjects.map((subject) => ({ runId: subject.runId, digest: subject.digest })),
-		...(decision.decider !== undefined
-			? { decider: { runId: decision.decider.runId, digest: decision.decider.digest } }
-			: {}),
+		subjects: decision.subjects.map(cloneSubjectRef),
+		...(decision.decider !== undefined ? { decider: cloneSubjectRef(decision.decider) } : {}),
 		...(decision.correlation !== undefined ? { correlation: { ...decision.correlation } } : {}),
 		...(decision.winner !== undefined
 			? {
 					winner: {
 						index: decision.winner.index,
-						subject: {
-							runId: decision.winner.subject.runId,
-							digest: decision.winner.subject.digest,
-						},
+						subject: cloneSubjectRef(decision.winner.subject),
 						branch: decision.winner.branch,
 					},
 				}
@@ -608,15 +628,15 @@ function artifactWithoutIntegrity(artifact: GateDecisionArtifact): Omit<GateDeci
 		topology: artifact.topology,
 		cycle: artifact.cycle,
 		outcome: artifact.outcome,
-		subjects: artifact.subjects.map((subject) => ({ ...subject })),
+		subjects: artifact.subjects.map(cloneSubjectRef),
 		createdAt: artifact.createdAt,
 	};
-	if (artifact.decider !== undefined) result.decider = { ...artifact.decider };
+	if (artifact.decider !== undefined) result.decider = cloneSubjectRef(artifact.decider);
 	if (artifact.correlation !== undefined) result.correlation = { ...artifact.correlation };
 	if (artifact.winner !== undefined) {
 		result.winner = {
 			index: artifact.winner.index,
-			subject: { ...artifact.winner.subject },
+			subject: cloneSubjectRef(artifact.winner.subject),
 			branch: artifact.winner.branch,
 		};
 	}
@@ -651,15 +671,15 @@ function buildGateDecisionArtifact(
 		topology: draft.topology,
 		cycle: draft.cycle,
 		outcome: draft.outcome,
-		subjects: draft.subjects.map((subject) => ({ ...subject })),
+		subjects: draft.subjects.map(cloneSubjectRef),
 		createdAt,
 	};
-	if (draft.decider !== undefined) withoutIntegrity.decider = { ...draft.decider };
+	if (draft.decider !== undefined) withoutIntegrity.decider = cloneSubjectRef(draft.decider);
 	if (draft.correlation !== undefined) withoutIntegrity.correlation = { ...draft.correlation };
 	if (draft.winner !== undefined) {
 		withoutIntegrity.winner = {
 			index: draft.winner.index,
-			subject: { ...draft.winner.subject },
+			subject: cloneSubjectRef(draft.winner.subject),
 			branch: draft.winner.branch,
 		};
 	}
@@ -765,7 +785,7 @@ function pendingRecordPayload(record: PendingGateRecordWithoutIntegrity): Record
 			group: record.group,
 			topology: record.topology,
 			cycle: record.cycle,
-			subjects: record.subjects.map((subject) => ({ runId: subject.runId, digest: subject.digest })),
+			subjects: record.subjects.map(cloneSubjectRef),
 			deciderRunId: record.deciderRunId,
 			finalOutput: record.finalOutput,
 			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
@@ -804,7 +824,7 @@ function pendingRecordWithoutIntegrity(record: PendingGateDecisionRecord): Pendi
 			group: record.group,
 			topology: record.topology,
 			cycle: record.cycle,
-			subjects: record.subjects.map((subject) => ({ ...subject })),
+			subjects: record.subjects.map(cloneSubjectRef),
 			deciderRunId: record.deciderRunId,
 			finalOutput: record.finalOutput,
 			...(record.terminalCycle !== undefined ? { terminalCycle: record.terminalCycle } : {}),
@@ -999,7 +1019,7 @@ export function stagePendingGateOutput(
 		group: draft.group,
 		topology: draft.topology,
 		cycle: draft.cycle,
-		subjects: draft.subjects.map((subject) => ({ ...subject })),
+		subjects: draft.subjects.map(cloneSubjectRef),
 		deciderRunId: draft.deciderRunId,
 		finalOutput: draft.finalOutput,
 		...(draft.terminalCycle !== undefined ? { terminalCycle: draft.terminalCycle } : {}),

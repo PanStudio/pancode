@@ -8,6 +8,8 @@
  */
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
+import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
+import type { RunGateSubjectScore } from "../dispatch/types.js";
 import type { CollectiveView } from "./fold.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
 import { hostLedger, releaseHostLedger } from "./writer-registry.js";
@@ -109,6 +111,9 @@ function renderCollectiveBoard(view: CollectiveView, isolationOverride?: Contest
 		const parts = [`verdict ${verdict.id}: ${verdict.outcome}`, `cycle=${verdict.cycle}`];
 		if (verdict.winner) parts.push(`winner=${verdict.winner}`);
 		parts.push(`packet=${verdict.packet.slice(0, 12)}`);
+		if (verdict.scores !== undefined && verdict.scores.length > 0) {
+			parts.push(`scores=[${verdict.scores.map((entry) => `${entry.member}:${entry.value}`).join(",")}]`);
+		}
 		if (verdict.decisions.length > 0) {
 			parts.push(`decisions=[${verdict.decisions.map((d) => d.act).join(",")}]`);
 		}
@@ -162,6 +167,8 @@ interface ContestBoardOptions {
 	root?: string | undefined;
 	origin: string;
 	confirm: "operator" | "policy";
+	/** Absent means the judge selects; `"score"` records scored settlement on the collective policy. */
+	select?: "score" | undefined;
 	isolation: ContestIsolation;
 	candidateCount: number;
 	writes?: readonly string[] | undefined;
@@ -169,6 +176,8 @@ interface ContestBoardOptions {
 	brief: string;
 	plan?: string | undefined;
 }
+
+type ContestVerdictScore = RunGateSubjectScore & { slot: number };
 
 export interface ContestBoard {
 	readonly ledger: AgentLedger;
@@ -187,6 +196,7 @@ export interface ContestBoard {
 		cycle?: number;
 		decision: string;
 		packet: string;
+		scores?: ReadonlyArray<ContestVerdictScore>;
 	}): string | null;
 	recordDecision(verdictEntryId: string, act: "confirm" | "apply", author?: LedgerAuthor): string | null;
 	renderBoard(isolationOverride?: ContestIsolation): string | null;
@@ -301,7 +311,11 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			audience: "slot",
 			carry: "none",
 			failure: "continue",
-			settle: { kind: "winner", confirm: options.confirm },
+			settle: {
+				kind: "winner",
+				confirm: options.confirm,
+				...(options.select === "score" ? { select: "score" as const } : {}),
+			},
 			limits: { workers, writers: workers },
 			origin: clampText(options.origin, 200, "compete"),
 			...(options.plan ? { plan: toDigest(options.plan, options.origin) } : {}),
@@ -349,6 +363,16 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			return record({ task, body: attemptEndBody(seatForSlot(slot), attempt, end) });
 		},
 		recordVerdict(input) {
+			const scores =
+				input.scores !== undefined && input.scores.length > 0
+					? input.scores.slice(0, LEDGER_VERDICT_MAX_SCORES).map((entry) => ({
+							member: seatForSlot(entry.slot),
+							check: clampText(entry.check, 256, "check"),
+							metric: clampText(entry.metric, 200, "metric"),
+							value: entry.value,
+							receipt: toDigest(entry.receipt, `${entry.slot}:${entry.check}:${entry.metric}:${entry.value}`),
+						}))
+					: undefined;
 			return record({
 				task,
 				body: {
@@ -358,6 +382,7 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 					cycle: Math.max(1, input.cycle ?? 1),
 					decision: clampText(input.decision, 200, input.outcome),
 					packet: toDigest(input.packet, input.decision),
+					...(scores !== undefined ? { scores } : {}),
 				},
 			});
 		},

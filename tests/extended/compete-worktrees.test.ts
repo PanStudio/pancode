@@ -555,6 +555,149 @@ for (const { pick, cites } of [
 	});
 }
 
+it("compete with select lands the best host-measured candidate, records all values, and skips the judge", {
+	timeout: 30_000,
+}, async () => {
+	const env = await isolatePancodeEnv("pancode-compete-select-");
+	const root = join(env.dir, "project");
+	mkdirSync(join(root, ".pancode"), { recursive: true });
+	const previousCwd = process.cwd();
+	process.chdir(root);
+	git(root, "init", "-q", "-b", "main");
+	git(root, "config", "user.name", "Compete Contract");
+	git(root, "config", "user.email", "compete@example.invalid");
+	writeFileSync(join(root, "value.txt"), "base\n");
+	writeFileSync(
+		join(root, ".pancode", "verifiers.yaml"),
+		JSON.stringify({
+			version: 2,
+			checks: [
+				{
+					id: "score",
+					command: [process.execPath, "-e", "process.stdout.write('{\"score\":0}')"],
+					description: "score",
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+				},
+			],
+		}),
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "baseline");
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.safety.sandbox = "off";
+	settings.fleet.retry.maxRetries = 0;
+	settings.connections = [{ id: "only-route", runtime: "openai", defaultModel: "fixture-model" }];
+	settings.fleet.default = { connection: "only-route", model: "fixture-model", thinkingLevel: "off" };
+	settings.fleet.profiles = {};
+	const context = dispatchStubContext({ settings });
+	const specs = context.getContract("agents")?.listSpecs() ?? [];
+	const bundle = makeDispatchBundle(context, {
+		spawnWorker: (spec, options) => {
+			const cwd = options?.cwd;
+			ok(cwd);
+			strictEqual(spec.agentId, "coder", "no judge run should be spawned when scores do not tie");
+			const ordinal = candidateNumber(cwd);
+			writeFileSync(join(cwd, "value.txt"), `candidate-${ordinal}\n`);
+			return {
+				pid: null,
+				promise: Promise.resolve({ exitCode: 0, signal: null }),
+				heartbeatAt: { current: Date.now(), monotonic: performance.now() },
+				abort() {},
+				events: (async function* () {
+					yield { type: "tool_execution_start", toolCallId: "w", toolName: "write", args: { path: "value.txt" } };
+					yield { type: "tool_execution_end", toolCallId: "w", toolName: "write", isError: false };
+					yield { type: "pancode_tool_finish", payload: { tool: "write", outcome: "ok", durationMs: 1 } };
+					yield {
+						type: "message_end",
+						message: {
+							role: "assistant",
+							stopReason: "stop",
+							content: JSON.stringify({
+								completion: { state: "done", limitations: [], unverified: [] },
+								mutatedPaths: ["value.txt"],
+								validations: [],
+							}),
+						},
+					};
+				})(),
+			};
+		},
+	});
+	await bundle.extension.start();
+	const stubValues = new Map<number, number>([
+		[1, 3],
+		[2, 1],
+		[3, 2],
+	]);
+	try {
+		const tool = createDispatchTool({
+			dispatch: bundle.contract,
+			getAgentSpecs: () => specs,
+			getAutonomy: () => "yolo",
+			getSchemaComposition: () => dispatchSchemaCompositionFor(settings.fleet),
+			competeWorktrees: {
+				measureCandidate: async ({ cwd }) => {
+					const ordinal = candidateNumber(cwd);
+					const value = stubValues.get(ordinal);
+					ok(value !== undefined, `unexpected candidate worktree ${cwd}`);
+					return {
+						ok: true,
+						ran: true,
+						value,
+						receipt: String(ordinal).repeat(64),
+						checkKind: "command",
+						execution: "succeeded",
+					};
+				},
+			},
+		});
+		const result = await withTelemetryContext(
+			{ sessionId: "compete-select", agent: { role: "main", id: "compete-select" } },
+			() =>
+				tool.run({
+					agent: "coder",
+					task: "Write value.txt.",
+					mode: "compete",
+					candidates: 3,
+					select: { check: "score", metric: "score", direction: "min" },
+					cwd: root,
+				}),
+		);
+		strictEqual(result.kind, "ok", JSON.stringify(result));
+		strictEqual(readFileSync(join(root, "value.txt"), "utf8"), "candidate-2\n");
+		match(result.output, /scoreboard \(score\.score, direction=min; produced=3, verified=3, tied=0\)/u);
+		const allRuns = bundle.contract.listRuns();
+		strictEqual(allRuns.length, 3);
+		strictEqual(allRuns.filter((run) => run.gate?.role === "judge").length, 0, "no judge run should spawn without a tie");
+		const decision = readGateDecisionArtifacts().find(
+			({ artifact }) => artifact.topology === "compete" && artifact.outcome === "winner",
+		)?.artifact;
+		ok(decision);
+		strictEqual(decision.winner?.index, 2);
+		strictEqual(decision.decider, undefined);
+		strictEqual(decision.correlation, undefined);
+		deepStrictEqual(
+			decision.subjects.map((subject) => ({
+				check: subject.score?.check,
+				metric: subject.score?.metric,
+				value: subject.score?.value,
+				receipt: subject.score?.receipt,
+			})),
+			[
+				{ check: "score", metric: "score", value: 3, receipt: "1".repeat(64) },
+				{ check: "score", metric: "score", value: 1, receipt: "2".repeat(64) },
+				{ check: "score", metric: "score", value: 2, receipt: "3".repeat(64) },
+			],
+		);
+	} finally {
+		await bundle.extension.stop?.();
+		process.chdir(previousCwd);
+		env.restore();
+	}
+});
+
 for (const trackedState of [false, true]) {
 	it(`candidate finalization omits ${trackedState ? "tracked" : "untracked"} staged runtime state and preserves conflicting caller edits`, async (t) => {
 		const env = await isolatePancodeEnv("pancode-compete-staging-");

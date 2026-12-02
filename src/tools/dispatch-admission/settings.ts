@@ -167,10 +167,11 @@ export function reviewSettingsFromArgs(
 
 export function competeSelectFromArgs(
 	args: Record<string, unknown>,
-	cwd: string,
+	cwd: string | undefined,
 ): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
 	const raw = args.select;
 	if (raw === undefined) return { ok: true, select: undefined };
+	if (cwd === undefined) return { ok: false, message: "dispatch: select requires a workspace cwd" };
 	if (!isRecord(raw) || Object.keys(raw).some((key) => key !== "check" && key !== "metric" && key !== "direction")) {
 		return { ok: false, message: "dispatch: select must be {check, metric, direction: 'min' | 'max'}" };
 	}
@@ -196,12 +197,12 @@ export function competeSelectFromArgs(
 					: `dispatch: select.check '${check}' is not a check the project declares`,
 		};
 	}
-	return { ok: true, select: { check, metric, direction } };
+	return { ok: true, select: { check, metric, direction, resolved: resolution.check } };
 }
 
 export function competeSettingsFromArgs(
 	args: Record<string, unknown>,
-	cwd = process.cwd(),
+	cwd?: string,
 ):
 	| { ok: true; compete: DispatchCompeteSettings }
 	| {

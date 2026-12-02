@@ -196,6 +196,14 @@ export interface RunNodeReroute {
 	reason: string;
 }
 
+/** Host-measured objective value for a compete candidate subject. */
+export interface RunGateSubjectScore {
+	check: string;
+	metric: string;
+	value: number;
+	receipt: string;
+}
+
 /**
  * One receipt-chain reference to another run in the same gate group. `digest`
  * is the referenced run's receipt integrity digest at reference time (null
@@ -204,6 +212,7 @@ export interface RunNodeReroute {
 export interface RunGateSubjectRef {
 	runId: string;
 	digest: string | null;
+	score?: RunGateSubjectScore;
 }
 
 /** Isolated checkout used for one compete candidate. */

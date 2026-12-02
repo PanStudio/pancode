@@ -19,6 +19,11 @@ import { RUN_OUTCOMES } from "../../core/telemetry/run-vocabulary.js";
 export const LEDGER_ENTRY_MAX_BYTES = 8192;
 /** Discretionary posts one attempt may land (D9). Not configurable. */
 export const LEDGER_POSTS_PER_ATTEMPT = 20;
+/**
+ * Maximum candidate scores attached to one contest verdict entry: above today's
+ * 4-candidate cap while keeping a verdict entry under the 8,192-byte entry cap.
+ */
+export const LEDGER_VERDICT_MAX_SCORES = 8;
 
 const COLLECTIVE_ID = "^c[1-9][0-9]*$";
 const SEAT_ID = "^m[1-9][0-9]*$";
@@ -100,7 +105,12 @@ const Settle = Type.Union([
 	Type.Object({ kind: Type.Literal("all") }, Strict),
 	Type.Object({ kind: Type.Literal("gate"), cycles: Count(1) }, Strict),
 	Type.Object(
-		{ kind: Type.Literal("winner"), confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]) },
+		{
+			kind: Type.Literal("winner"),
+			confirm: Type.Union([Type.Literal("operator"), Type.Literal("policy")]),
+			/** Absent means the judge selects, which is today's default contest policy. */
+			select: Type.Optional(Type.Literal("score")),
+		},
 		Strict,
 	),
 	Type.Object(
@@ -221,6 +231,21 @@ const HOST_BODIES = {
 		cycle: Count(1),
 		decision: Text(200),
 		packet: Digest,
+		scores: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						member: SeatId,
+						check: Text(256),
+						metric: Text(200),
+						value: Type.Number(),
+						receipt: Digest,
+					},
+					Strict,
+				),
+				{ maxItems: LEDGER_VERDICT_MAX_SCORES },
+			),
+		),
 	}),
 	/** Cites its verdict in `refs`. */
 	decision: Body("decision", { act: Type.Enum(["confirm", "apply"] as const) }),
