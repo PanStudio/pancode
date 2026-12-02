@@ -899,7 +899,7 @@ function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestF
 	const reasons = Array.isArray(record.reasons)
 		? record.reasons.filter((entry): entry is string => typeof entry === "string").slice(0, 8)
 		: [];
-	const target = boundedText(record.target);
+	const target = boundedText(record.target, WORKER_CONTROL_FRAME_MAX_BYTES);
 	const consequence = parseGrantConsequence(record.consequence);
 	const axis = boundedText(record.axis, 256);
 	const toolCallId = boundedText(record.toolCallId, 256);
