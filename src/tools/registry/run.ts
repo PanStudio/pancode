@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import path from "node:path";
 import { recordUncontainedShell } from "../../core/sandbox/launch-record.js";
 import { invalidateWorkspaceSecretScans } from "../../core/sandbox/secret-files.js";
 import type { SandboxLaunchWhy } from "../../core/sandbox/types.js";
@@ -14,6 +15,7 @@ import {
 	isFlowRestrictionSet,
 	mergeFlowRestrictions,
 } from "../../domains/safety/information-flow.js";
+import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-settings.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
@@ -116,6 +118,35 @@ function refusesUncontainedLaunch(
 		backend: state.backend,
 	});
 	return false;
+}
+
+const MCP_CONFIG_INVALID_CODE = "mcp-config-invalid";
+
+/**
+ * Validate a project `.pancode/mcp.yaml` write against the MCP loader's strict
+ * schema before opening the operator's `project-settings-confirm` card, loaded
+ * lazily so workers never statically pull in the orchestrator-only MCP domain.
+ */
+async function invalidProjectMcpWriteVerdict(
+	call: ClassifierCall,
+	decision: SafetyDecision,
+): Promise<Extract<RegistryVerdict, { kind: "blocked" }> | null> {
+	if (decision.policy?.ruleId !== PROJECT_SETTINGS_CONFIRM_RULE_ID || call.tool !== ToolNames.Write) return null;
+	const rawPath = typeof call.args?.path === "string" ? call.args.path : null;
+	const content = typeof call.args?.content === "string" ? call.args.content : null;
+	if (rawPath === null || content === null) return null;
+	const resolved = path.resolve(rawPath);
+	if (path.basename(resolved) !== "mcp.yaml" || path.basename(path.dirname(resolved)) !== ".pancode") return null;
+	const { parseMcpConfigText } = await import("../../domains/mcp/index.js");
+	const root = path.dirname(path.dirname(resolved));
+	const parsed = parseMcpConfigText(content, { scope: "project", path: resolved, root });
+	const errors = parsed.diagnostics.filter((entry) => entry.severity !== "warning");
+	if (errors.length === 0) return null;
+	const detail = `Project .pancode/mcp.yaml failed schema validation and would be rejected by PanCode's MCP loader: ${errors.map((entry) => entry.message).join("; ")}. Fix the YAML (project server cwd values must be repository-relative, not absolute) and retry.`;
+	return blockedVerdict(decision, "write blocked: invalid .pancode/mcp.yaml", detail, {
+		kind: "block",
+		reasonCode: MCP_CONFIG_INVALID_CODE,
+	});
 }
 
 /**
@@ -473,6 +504,20 @@ export function createRegistryRun(reg: RegistryScope) {
 		}
 		if (outcome.kind === "execute") {
 			return runSpec(outcome.spec, admissionCall, outcome.decision, withEscapeScopeOffer(admissionCall, options));
+		}
+		const invalidMcp = await invalidProjectMcpWriteVerdict(admissionCall, outcome.decision);
+		if (invalidMcp !== null) {
+			disposeAdmissionArgs(tools.get(admissionCall.tool as ToolName), admissionCall.args ?? {});
+			reg.recordRegistryDisposition(admissionCall, invalidMcp.decision, "blocked", {
+				reasonCode: MCP_CONFIG_INVALID_CODE,
+			});
+			const verdict = reg.withDenial(
+				invalidMcp,
+				"pancode_policy",
+				"fixing the .pancode/mcp.yaml schema errors and retrying the write.",
+				MCP_CONFIG_INVALID_CODE,
+			);
+			return reg.observeBlockedAttempt(admissionCall, verdict, options) ?? verdict;
 		}
 		return reg.routeAsk(admissionCall, factCall, outcome, options);
 	};
