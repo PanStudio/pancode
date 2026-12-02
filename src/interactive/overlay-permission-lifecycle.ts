@@ -102,6 +102,8 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 				deps.toolRegistry?.parkedCount(),
 				approvalRequestTask(meta, (turnId) => deps.getApprovalTask?.(turnId)),
 			);
+			// The registry has no settle event, so asks settled elsewhere (an abort, a cancelled turn) leave at the next park.
+			for (const id of mainViews.keys()) if (deps.toolRegistry?.isParked(id) !== true) mainViews.delete(id);
 			mainViews.set(view.requestId, view);
 			// The window runs from the park whether or not a card can show yet: an
 			// operator who left a picker open is as absent as one who left the card.
@@ -187,6 +189,7 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 			return;
 		}
 		mainCountdowns.drop(permission?.meta?.requestId);
+		if (permission !== null) mainViews.delete(permission.view.requestId);
 		if (wasTimedOut !== null && permission?.meta !== undefined) {
 			mainCountdowns.denyUnattended(permission.meta.requestId, wasTimedOut);
 		} else if (worker !== null && workers.refusalOf(worker) !== null) {
@@ -341,8 +344,9 @@ export function createOverlayPermissionLifecycle(deps: OverlayPermissionLifecycl
 		},
 		waitingViews: () => {
 			const onScreen = cardOnScreen();
-			for (const id of mainViews.keys()) if (deps.toolRegistry?.isParked(id) !== true) mainViews.delete(id);
-			const main = [...mainViews.values()].filter((view) => view.requestId !== onScreen?.requestId);
+			const main = [...mainViews.values()].filter(
+				(view) => view.requestId !== onScreen?.requestId && deps.toolRegistry?.isParked(view.requestId) === true,
+			);
 			return [...(onScreen === null ? [] : [onScreen]), ...main, ...workers.queuedViews()];
 		},
 		cardOnScreen,
