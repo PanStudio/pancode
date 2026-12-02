@@ -19,35 +19,48 @@ const ARGUMENT_ROLES: ReadonlyArray<readonly [RegExp, SemanticRole]> = [
 	[/^['"]/u, "quotation"],
 ];
 
-/** A simple command's words in source order: assignments and redirects quiet, the command itself strong. */
-function commandWords(source: string, command: ShellSimpleCommand): Word[] {
+/**
+ * A simple command's words in source order: assignments and redirects quiet, the command itself strong. Null when
+ * any text between them is not blank, because the island would then show less than the operator approves.
+ */
+function commandWords(source: string, command: ShellSimpleCommand): Word[] | null {
 	const quiet = new Set<object>([...command.assignments, ...command.redirects]);
-	return [...command.assignments, ...command.words, ...command.redirects]
-		.sort((a, b) => a.start - b.start)
-		.map((part) => {
-			const text = source.slice(part.start, part.end);
-			if (quiet.has(part)) return { text, role: "metadata" };
-			if (part === command.words[0]) return { text, role: "heading" };
-			return { text, role: ARGUMENT_ROLES.find(([shape]) => shape.test(text))?.[1] ?? "inputText" };
-		});
+	const parts = [...command.assignments, ...command.words, ...command.redirects].sort((a, b) => a.start - b.start);
+	let at = command.start;
+	const words: Word[] = [];
+	for (const part of parts) {
+		if (source.slice(at, part.start).trim().length > 0) return null;
+		at = part.end;
+		const text = source.slice(part.start, part.end);
+		const role: SemanticRole = quiet.has(part)
+			? "metadata"
+			: part === command.words[0]
+				? "heading"
+				: (ARGUMENT_ROLES.find(([shape]) => shape.test(text))?.[1] ?? "inputText");
+		words.push({ text, role });
+	}
+	return source.slice(at, command.end).trim().length > 0 ? null : words;
 }
 
-/** The steps of a command the shell grammar reads, or null for text outside it. */
+/**
+ * The steps of a command the shell grammar reads, or null when the steps could not show every byte: a heredoc's
+ * body, a comment, or any other text outside the words and the list operators between them.
+ */
 function shellSteps(source: string): Step[] | null {
-	const commands = parseShellScript(source)?.items.flatMap((item) =>
-		item.andOr.pipelines.flatMap((pipeline) => pipeline.commands),
-	);
-	if (commands === undefined || commands.length === 0) return null;
+	const script = parseShellScript(source);
+	if (script === null || script.heredocs.length > 0) return null;
+	const commands = script.items.flatMap((item) => item.andOr.pipelines.flatMap((pipeline) => pipeline.commands));
 	let end = 0;
+	const steps: Step[] = [];
 	// Each step is led by the exact text between it and the one before (`&&`, `|`, `;`, a `!`), never a guess at it.
-	const steps = commands.map((command) => {
+	for (const command of commands) {
 		const op = source.slice(end, command.start).replace(/\s+/gu, " ").trim();
+		const words = commandWords(source, command);
+		if (words === null || !/^[&|;! ]*$/u.test(op)) return null;
 		end = command.end;
-		return { op, words: commandWords(source, command) };
-	});
-	const tail = source.slice(end).trim();
-	if (tail.length > 0) steps.at(-1)?.words.push({ text: tail, role: "annotation" });
-	return steps;
+		steps.push({ op, words });
+	}
+	return steps.length === 0 || source.slice(end).trim().length > 0 ? null : steps;
 }
 
 function layout(theme: PancodeTheme, steps: ReadonlyArray<Step>, width: number): string[] {
@@ -58,7 +71,8 @@ function layout(theme: PancodeTheme, steps: ReadonlyArray<Step>, width: number):
 				theme.style(word.role, word.text, { bold: word.role === "heading", italic: word.role === "quotation" }),
 			)
 			.join(" ");
-		const lead = theme.style("annotation", step.op.padEnd(LEAD), { bold: true });
+		// The operator column always leaves one space before the command, however long the operator is.
+		const lead = theme.style("annotation", step.op.length < LEAD ? step.op.padEnd(LEAD) : `${step.op} `, { bold: true });
 		return wrapPaths(text, room).map((row, index) => `${index === 0 ? lead : " ".repeat(HANG)}${row}`);
 	});
 }
