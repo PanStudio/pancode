@@ -191,6 +191,10 @@ export interface MuxClient {
 	tabList(workspaceId?: string): Promise<ReadonlyArray<MuxTab>>;
 	tabFocus(tabId: string): Promise<void>;
 	tabClose(tabId: string): Promise<void>;
+	paneSwap(request: {
+		sourcePaneId: string;
+		targetPaneId: string;
+	}): Promise<{ changed: boolean; reason: string | null }>;
 	/**
 	 * Cell-precise geometry of the tab holding `paneId` (the server's focused
 	 * pane when omitted): outer area, pane rects, and live split ratios.
@@ -651,6 +655,17 @@ export function createMuxClient(options: MuxClientOptions): MuxClient {
 		},
 		async tabClose(tabId: string): Promise<void> {
 			await call("tab.close", { tab_id: tabId });
+		},
+		async paneSwap(request: {
+			sourcePaneId: string;
+			targetPaneId: string;
+		}): Promise<{ changed: boolean; reason: string | null }> {
+			const result = await callObject("pane.swap", {
+				source_pane_id: request.sourcePaneId,
+				target_pane_id: request.targetPaneId,
+			});
+			const swap = asRecord(result.swap) ?? result;
+			return { changed: swap.changed === true, reason: optionalString(swap, "reason") };
 		},
 		async paneLayout(paneId?: string): Promise<MuxTabGeometry> {
 			const result = await callObject("pane.layout", params({ pane_id: paneId }));

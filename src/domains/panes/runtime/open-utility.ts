@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
+import { clampPaneShare, PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
 import type { MuxOwnedTab, MuxPaneRef } from "../types.js";
@@ -95,7 +95,7 @@ async function findLiveOwnedTab(
 
 function splitRatioFor(share: number | undefined): number | undefined {
 	if (share === undefined || !Number.isFinite(share) || share <= 0) return undefined;
-	return 1 - Math.max(0.1, Math.min(0.9, share));
+	return 1 - clampPaneShare(share);
 }
 
 export async function openUtilityPaneImpl(
@@ -186,7 +186,8 @@ export async function openUtilityPaneImpl(
 				if (existingTab) {
 					const panes = await live.paneList(workspaceId);
 					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
-					const targetPane = tabPanes.at(-1);
+					const ownedTabPanes = tabPanes.filter((pane) => registry.owns(pane.paneId));
+					const targetPane = ownedTabPanes.at(-1);
 					if (targetPane) {
 						const pane = await live.paneSplit({
 							direction: "right",
@@ -197,6 +198,8 @@ export async function openUtilityPaneImpl(
 							...(env ? { env } : {}),
 						});
 						ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+					} else if (tabPanes.length > 0) {
+						return refusePlacement(`tab '${tabName}' contains only panes PanCode did not open`);
 					} else {
 						const created = await live.tabCreate({
 							workspaceId,
@@ -227,8 +230,11 @@ export async function openUtilityPaneImpl(
 					const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, request.tab);
 					if (!existingTab) return refusePlacement(`no tab named '${request.tab}'`);
 					const panes = await live.paneList(workspaceId);
-					const targetPane = panes.filter((pane) => pane.tabId === existingTab.tabId).at(-1);
-					if (!targetPane) return refusePlacement(`tab '${request.tab}' has no live panes`);
+					const ownedTabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId && registry.owns(pane.paneId));
+					const targetPane = ownedTabPanes.at(-1);
+					if (!targetPane) {
+						return refusePlacement(`tab '${request.tab}' has no PanCode-owned pane to split`);
+					}
 					const pane = await live.paneSplit({
 						direction,
 						targetPaneId: targetPane.paneId,

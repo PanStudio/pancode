@@ -16,13 +16,14 @@ import type { ToolSurface } from "./lazy-tool.js";
 export const panesToolSurface = {
 	name: ToolNames.Panes,
 	description:
-		"Manage PanCode-owned panes and tabs by name: open a view (files, workers, board, logs, shell), focus a pane, tab, or self, resize, zoom, park or wake, arrange a tab's layout, close, or list. list reports tabs, docks, and panes by name with kind, tab, visibility, status, and focus.",
+		"Manage PanCode-owned panes and tabs by name: open a view (files, workers, board, logs, shell), focus a pane, tab, or self, rename an owned pane or tab, resize, zoom, park or wake, arrange a tab's layout, close, or list. list reports tabs, docks, and panes by name with kind, tab, visibility, status, and focus.",
 	parameters: Type.Object({
 		action: StringEnum(
 			[
 				"list",
 				"open",
 				"focus",
+				"rename",
 				"resize",
 				"zoom",
 				"park",
@@ -37,12 +38,12 @@ export const panesToolSurface = {
 			],
 			{
 				description:
-					"list inspects tabs, docks, and panes. open creates a view pane (files, workers, board, logs, shell). focus moves keyboard focus to a pane, tab, or self. resize sets a pane's share of its split. zoom zooms or unzooms a pane or self. park hides a pane with its process alive; wake brings it back. arrange lays out a tab's panes. close closes a pane, tab, or all.",
+					"list inspects tabs, docks, and panes. open creates a view pane (files, workers, board, logs, shell). focus moves keyboard focus to a pane, tab, or self. rename renames an owned pane or tab. resize sets a pane's share of its split. zoom zooms or unzooms a pane or self. park hides a pane with its process alive; wake brings it back. arrange lays out a tab's panes. close closes a pane, tab, or all.",
 			},
 		),
 		name: Type.Optional(
 			Type.String({
-				description: "open: unique name for the new pane (1-48 chars, not self or all).",
+				description: "open or rename: unique name for the pane or tab (1-48 chars, not a reserved name).",
 			}),
 		),
 		view: Type.Optional(
@@ -78,7 +79,7 @@ export const panesToolSurface = {
 		target: Type.Optional(
 			Type.String({
 				description:
-					'focus: pane name, tab name, or "self". resize, park, wake: pane name. zoom: pane name or "self". close: pane name, tab name, or "all". show: agent id or run id prefix. send, wait, read: handoff peer name.',
+					'focus: pane name, tab name, or "self". rename: current pane or tab name. resize, park, wake: pane name. zoom: pane name or "self". close: pane name, tab name, or "all". show: agent id or run id prefix. send, wait, read: handoff peer name.',
 			}),
 		),
 		text: Type.Optional(
