@@ -6,6 +6,7 @@ import type { Playbook } from "../agents/playbook.js";
 import { type ExecutionPlan, executionPlanIdentityHash } from "./execution-plan.js";
 import type { ExecutionStepResult } from "./execution-scheduler.js";
 import { liveFleetRoot } from "./fleet-root-record.js";
+import { verifyReplayedStep } from "./fleet-step-run.js";
 import type { FleetRunRecord } from "./state.js";
 
 export interface FleetResumeStepDiff {
@@ -93,6 +94,7 @@ export function planFleetResume(
 	playbook: Pick<Playbook, "name">,
 	vars: Readonly<Record<string, string>>,
 	workspaceRoot: string,
+	options?: { verifySealed?: boolean },
 ): FleetResumePlan {
 	if (record.fleet !== playbook.name) {
 		return { ok: false, reason: "fleet-name", priorFleet: record.fleet, currentFleet: playbook.name };
@@ -137,6 +139,7 @@ export function planFleetResume(
 		if (step.kind === "agent" && step.plan !== undefined) break;
 		const result = priorByStep.get(step.id);
 		if (result === undefined || !result.succeeded || !result.integrityValid) break;
+		if (options?.verifySealed === true && !verifyReplayedStep(step, result).ok) break;
 		replayed.set(step.id, result);
 	}
 	return { ok: true, replayed };

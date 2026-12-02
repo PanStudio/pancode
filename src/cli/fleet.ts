@@ -615,7 +615,7 @@ async function runFleetTracked(
 		if (record === null) {
 			return exitWith(refuse(`resume run '${resumeId}' was not found in the durable fleet ledger`), stopRun);
 		}
-		const planned = planFleetResume(record, plan, playbook, vars, process.cwd());
+		const planned = planFleetResume(record, plan, playbook, vars, process.cwd(), { verifySealed: true });
 		if (!planned.ok) {
 			if (planned.reason === "fleet-name") {
 				return exitWith(
