@@ -28,6 +28,7 @@ import {
 	truncateToWidth,
 	VStack,
 } from "../engine/tui.js";
+import { unguardPastedEditorOperator } from "./editor-bash.js";
 import { createProcessInteractiveShell } from "./interactive-shell.js";
 import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
 import {
@@ -202,19 +203,25 @@ function clipOneLine(text: string, max: number): string {
 
 class BootSubmissionPanel implements Component {
 	private records: BootSubmission[] = [];
+	private failed: ReadonlySet<number> = new Set();
 
-	set(records: ReadonlyArray<BootSubmission>): void {
+	set(records: ReadonlyArray<BootSubmission>, failed?: ReadonlySet<number>): void {
 		this.records = [...records];
+		if (failed !== undefined) this.failed = new Set(failed);
 	}
 
 	render(width: number): string[] {
 		if (this.records.length === 0) return [];
 		const theme = pancodeTheme();
-		const room = Math.max(0, width - 11);
-		return this.records.map(
-			(record) =>
-				`${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", clipOneLine(record.rawText, room))}`,
-		);
+		return this.records.map((record) => {
+			const text = unguardPastedEditorOperator(record.rawText);
+			if (this.failed.has(record.sequence)) {
+				const room = Math.max(0, width - 20);
+				return `${theme.fg("warning", `${GLYPH.warn} needs correction`)} ${theme.fg("body", clipOneLine(text, room))}`;
+			}
+			const room = Math.max(0, width - 11);
+			return `${theme.fg("attention", `${GLYPH.queued} queued`)} ${theme.fg("body", clipOneLine(text, room))}`;
+		});
 	}
 
 	invalidate(): void {}
@@ -275,8 +282,13 @@ function recoveryText(
 	if (records.length === 0 && draft.length === 0 && queued.length === 0) return null;
 	// The session booted fine; this is a quit that left words behind. Blank lines
 	// part the messages, since any one of them can span several lines itself.
-	if (adopted && records.length === 0) {
+	if (adopted) {
 		const left: string[] = [];
+		if (records.length > 0) {
+			left.push(
+				`Boot input not delivered:\n${records.map((record) => unguardPastedEditorOperator(record.rawText)).join("\n\n")}`,
+			);
+		}
 		if (queued.length > 0) {
 			const count = queued.length === 1 ? "Queued message" : `${queued.length} queued messages`;
 			left.push(`${count}, not delivered to PanCode:\n${queued.join("\n\n")}`);
@@ -349,6 +361,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const bootAbort = new AbortController();
 	let sequence = 0;
 	const submissions: BootSubmission[] = [];
+	const failedSubmissions = new Set<number>();
 	const makeDiagBuf = () => ({ list: [] as BootDiagnostic[], bytes: 0, truncated: false });
 	const diagBuf = makeDiagBuf();
 	const deferredBuf = makeDiagBuf();
@@ -599,17 +612,21 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 						await adoption.admitSubmission(record);
 					} catch (error) {
 						if (bootAbort.signal.aborted || !active()) return;
-						kept = editor.getText() !== record.rawText;
-						const msg = `queued boot submission failed: ${errMsg(error)} (${clipOneLine(record.rawText, 80)})`;
+						const unguarded = unguardPastedEditorOperator(record.rawText);
+						kept = editor.getText() !== unguarded;
+						const msg = `queued boot submission failed: ${errMsg(error)} (${clipOneLine(unguarded, 80)})`;
 						if (adoption.notice) adoption.notice(msg);
 						else lease.writeDiagnostic("stderr", `PanCode: ${msg}\n`);
 					}
 					if (!active()) return;
-					if (!kept) {
+					if (kept) {
+						failedSubmissions.add(record.sequence);
+					} else {
 						const index = submissions.findIndex((entry) => entry.sequence === record.sequence);
 						if (index >= 0) submissions.splice(index, 1);
+						failedSubmissions.delete(record.sequence);
 					}
-					pendingPanel.set(submissions);
+					pendingPanel.set(submissions, failedSubmissions);
 					tui.requestRender();
 				}
 			})().catch((error) => {
