@@ -165,6 +165,8 @@ export function createAppInput(scope: ApplicationScope) {
 					: `Run still going ${GLYPH.sep} Esc again cancels`,
 				ttlMs: 2_500,
 			}),
+		explainSlashUnderApproval: (command) =>
+			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
 		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
 		noteDraftCleared: (undoKey) =>
 			notifications.add({
