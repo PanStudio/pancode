@@ -963,6 +963,11 @@ function createImportResolver(cwd: string): {
 	};
 }
 
+function importsParentModule(imports: ReadonlyArray<string>, specifier: string): boolean {
+	const prefix = specifier.replace(/[^.]+$/, "");
+	return imports.includes(/^\.+$/.test(prefix) ? prefix : prefix.slice(0, -1));
+}
+
 async function buildEdges(
 	cwd: string,
 	files: ReadonlyArray<CodewikiFile>,
@@ -976,6 +981,8 @@ async function buildEdges(
 		for (const specifier of file.imports) {
 			await slicer.tick();
 			const target = resolver.resolve(file.path, specifier, pathToId);
+			// `from pkg import name` lists pkg and pkg.name; a name that is no submodule is a symbol of pkg, not a module.
+			if (!target && file.lang === "python" && importsParentModule(file.imports, specifier)) continue;
 			const edge = target
 				? ({ fileId: file.id, toFileId: target } satisfies CodewikiInternalEdge)
 				: ({ fileId: file.id, externalModule: specifier } satisfies CodewikiExternalEdge);
