@@ -7,7 +7,7 @@ import { factKnownValue } from "../../core/telemetry/known.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { workerRuntimeCapabilities } from "../../engine/worker-runtime-capabilities.js";
 import { compileWorkerFlowPolicy, flowTransferRefusal, resolveModelDestination } from "../safety/information-flow.js";
-import { followSeat, joinAttemptSeat } from "./attempt-ledger.js";
+import { followSeat, joinAttemptSeat, recordEnvelopeStop } from "./attempt-ledger.js";
 import type { FoldingAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -363,14 +363,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		if (rt.control.currentAssignmentRun(envelope.id) === null) return;
 		envelopeTokenStopped = true;
 		const reason = `collective envelope token share exceeded (${spent}/${tokenShare} tokens; collective limit ${tokenLimit})`;
-		try {
-			envelopeSeat.ledger.record({
-				collective: envelopeSeat.ref.collective,
-				body: { kind: "stop", target: envelopeSeat.member, reason, limit: "tokens" },
-			});
-		} catch (error) {
-			reportDispatchDiagnostic(`record envelope stop for ${envelopeSeat.member} on ${envelopeSeat.ref.collective}`, error);
-		}
+		recordEnvelopeStop(envelopeSeat, "tokens", reason);
 		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
 	};
 

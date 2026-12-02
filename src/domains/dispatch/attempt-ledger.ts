@@ -125,6 +125,19 @@ export function joinAttemptSeat(seat: AttemptLedgerSeat, join: Omit<SeatJoin, "m
 	}
 }
 
+/** Record the host stop for the envelope limit that ends this seat; a ledger failure is only a diagnostic. */
+export function recordEnvelopeStop(
+	seat: AttemptLedgerSeat,
+	limit: "deadline" | "tokens" | "runs",
+	reason: string,
+): void {
+	try {
+		seat.ledger.record({ collective: seat.ref.collective, body: { kind: "stop", target: seat.member, reason, limit } });
+	} catch (error) {
+		reportDispatchDiagnostic(`record envelope stop for ${seat.member} on ${seat.ref.collective}`, error);
+	}
+}
+
 function seatIngress(seat: AttemptLedgerSeat): LedgerIngress | { refusal: LedgerRefusalCode; reason: string } {
 	if (!seat.board) return { refusal: "invalid", reason: "this run's collective has no shared board" };
 	if (seat.ingress === null) return { refusal: "invalid", reason: "the run has not joined its collective yet" };

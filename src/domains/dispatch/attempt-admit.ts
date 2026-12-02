@@ -22,6 +22,7 @@ import {
 	remoteStoreGrantRefusal,
 	sharedStoreGrantFor,
 } from "./admission-scope.js";
+import { recordEnvelopeStop } from "./attempt-ledger.js";
 import type { NativeAttemptState, OpenedAttempt } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -33,7 +34,6 @@ import {
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
-import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
 import { dispatchResultContract, withAttemptRole } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
@@ -229,25 +229,18 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const collectiveView = seat?.ledger.collective(seat.ref.collective);
 	const collectiveLimits = collectiveView?.policy.limits;
 	if (seat !== null && collectiveLimits !== undefined) {
-		const recordEnvelopeStop = (limit: "deadline" | "runs", reason: string): void => {
-			try {
-				seat.ledger.record({ collective: seat.ref.collective, body: { kind: "stop", target: seat.member, reason, limit } });
-			} catch (error) {
-				reportDispatchDiagnostic(`record envelope stop for ${seat.member} on ${seat.ref.collective}`, error);
-			}
-		};
 		if (collectiveLimits.runs !== undefined) {
 			const used = collectiveRunsUsed(collectiveView?.attempts ?? [], seat.attempt);
 			if (used >= collectiveLimits.runs) {
 				const reason = `dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`;
-				recordEnvelopeStop("runs", reason);
+				recordEnvelopeStop(seat, "runs", reason);
 				throw new Error(reason);
 			}
 		}
 		if (collectiveLimits.deadlineAt !== undefined) {
 			if (collectiveLimits.deadlineAt <= now()) {
 				const reason = "dispatch: admission denied: collective envelope deadline already reached";
-				recordEnvelopeStop("deadline", reason);
+				recordEnvelopeStop(seat, "deadline", reason);
 				throw new Error(reason);
 			}
 			const startedAt = Date.parse(requestedAt);
