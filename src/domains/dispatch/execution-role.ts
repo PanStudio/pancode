@@ -107,7 +107,7 @@ export function requestRunRole(req: RunRoleRequest, resolveFacts?: AgentRoleFact
 			readOnly: req.readOnly,
 			capabilityClass,
 			hoareContract: isHoareResultContract(contract),
-			resultContractKind: contract?.kind,
+			resultContractKind: facts?.resultContract?.kind,
 		}),
 	});
 }

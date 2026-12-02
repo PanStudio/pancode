@@ -234,12 +234,11 @@ export function createRouteSelection(rt: DispatchRuntime) {
 		const tags = routed.storeTags ?? [];
 		if (tags.length > 0) {
 			const recipe = agents.get(routed.agentId);
-			const contract = recipe === null ? null : dispatchResultContract(routed, recipe);
 			const readOnly = requestedWriteNone({
 				readOnly: routed.readOnly,
 				capabilityClass: recipe === null ? null : normalizeAgentSpec(recipe).capabilityClass,
-				hoareContract: recipe !== null && isHoareResultContract(contract),
-				resultContractKind: contract?.kind,
+				hoareContract: recipe !== null && isHoareResultContract(dispatchResultContract(routed, recipe)),
+				resultContractKind: recipe?.resultContract?.kind,
 			});
 			const scope = storeGrantScopeRefusal(routed, readOnly);
 			if (scope !== null) throw new Error(scope);
