@@ -14,6 +14,7 @@ import {
 } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
+import { exceedsGitShellNestingDepth, hasOpaqueGitConfigAlias } from "../git-command-normalization.js";
 import { scanShellLikeDeep } from "../heredoc-scan.js";
 import { evaluatePathPolicy } from "../path-policy.js";
 import { evaluateBashPolicy } from "../policy-bash-net.js";
@@ -169,6 +170,30 @@ export function createEngineNet(deps: EngineNetDeps) {
 				ruleId: "verify-cwd-invalid",
 				reasonCode: "verify-cwd-invalid",
 				reasons: [resolvedCheckCwd.message],
+				policySource: "builtin-classifier",
+			});
+		}
+
+		// Fail closed on deeply nested sh/bash -c or !shell git aliases and opaque env-sourced git aliases
+		// BEFORE damage-control so a matched inner rule cannot mask the refusal at unconfined yolo.
+		const inspectedCommand = call.tool === ToolNames.Bash ? command : verifyCommand;
+		if (inspectedCommand !== null && exceedsGitShellNestingDepth(inspectedCommand)) {
+			return gateDecision("block", base, {
+				ruleId: "nested-shell-depth",
+				reasonCode: "nested-shell-depth",
+				reasons: [
+					"nested sh/bash -c scripts or git !shell aliases exceed the maximum inspection depth of 3; run the inner command directly",
+				],
+				policySource: "builtin-classifier",
+			});
+		}
+		if (inspectedCommand !== null && hasOpaqueGitConfigAlias(inspectedCommand)) {
+			return gateDecision("block", base, {
+				ruleId: "opaque-git-alias",
+				reasonCode: "opaque-git-alias",
+				reasons: [
+					"git alias resolved from an unset or runtime-only environment variable (--config-env or GIT_CONFIG_VALUE_n) cannot be inspected safely; run the target git subcommand directly",
+				],
 				policySource: "builtin-classifier",
 			});
 		}
