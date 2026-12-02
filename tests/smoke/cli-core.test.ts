@@ -477,7 +477,7 @@ describe("smoke/built CLI core", { concurrency: false }, () => {
 			)) {
 				if (finding !== paneHost)
 					strictEqual(finding.level === undefined || finding.level === "ok", true, `${finding.name}: ${finding.detail}`);
-				strictEqual(/install with|set interface\.panes|--with-panes/u.test(finding.detail), false, finding.detail);
+				strictEqual(/install with|set interface\.panes/u.test(finding.detail), false, finding.detail);
 			}
 
 			const incomplete = await runCli(["configure", "--runtime", "openai-compat"], { env: scratch.env });

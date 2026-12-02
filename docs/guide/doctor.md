@@ -90,7 +90,7 @@ Conditional rows:
 | `experimental integration disabled by settings` | `yazi` when files pane is disabled (`OK`). |
 
 - `files pane profile`: managed Yazi profile (`OK`/`INFO`/`WARN`; `--fix` regenerates when `yazi` + `ya` resolve and Yazi validates it; cache write errors return a profile error without crashing launchers).
-- `panes ...` ([doctor-panes.ts](../../src/cli/doctor-panes.ts)): Outside `HERDR_ENV=1`, emits only `panes mode` and `panes layout`. Inside `HERDR_ENV=1`, emits 6 non-error rows (`panes mode`, `panes socket`, `panes protocol`, `panes binary`, `panes layout`, `panes journal dir`).
+- `panes ...` ([doctor-panes.ts](../../src/cli/doctor-panes.ts)): Outside PanCode's own pane host, emits only `panes mode` and `panes layout`. Inside PanCode's own pane host, emits 5 non-error rows (`panes mode`, `panes socket`, `panes binary`, `panes layout`, `panes journal dir`).
 - `pdf attachments`: checks `pdftotext` + `pdfinfo` on `PATH` (`OK` with version, else `INFO` with `brew install poppler` / `scoop install poppler` / `poppler-utils`; runs on uninitialized homes too).
 
 ## HPC toolchain rows

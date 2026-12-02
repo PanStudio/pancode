@@ -17,7 +17,7 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { sha256Hex } from "../../../core/hash.js";
-import { isPancodeHostSocket } from "../../../core/pane-host-socket.js";
+import { isInsidePancodePaneHost, isPancodeHostSocket } from "../../../core/pane-host-socket.js";
 import { pancodeStateDir } from "../../../core/xdg.js";
 import { heldExitSummary } from "./exit-summary-handoff.js";
 
@@ -52,7 +52,7 @@ export function workspaceSessionFor(cwd: string, slot = 0): { session: string; c
 
 /** The session name a PanCode host socket belongs to, or null for any other socket. */
 export function pancodeHostSessionOf(socketPath: string | undefined): string | null {
-	if (!socketPath || !isPancodeHostSocket(socketPath)) return null;
+	if (!isPancodeHostSocket(socketPath)) return null;
 	const normalized = socketPath.replace(/\\/gu, "/");
 	const name = basename(normalized);
 	return name === "herdr.sock" ? basename(dirname(normalized)) : name.slice(0, -".sock".length);
@@ -69,7 +69,7 @@ export function exitMarkerPath(socketPath: string, paneId: string): string {
 
 /** True when this process runs in a pane of a private host PanCode started. */
 export function hostedInWorkspace(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env.HERDR_ENV === "1" && isPancodeHostSocket(env.HERDR_SOCKET_PATH);
+	return isInsidePancodePaneHost(env);
 }
 
 /** A marker larger than this is not an exit summary PanCode wrote, and is not printed. */

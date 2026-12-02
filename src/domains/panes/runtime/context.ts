@@ -105,6 +105,7 @@ export function safeMuxFailureMessage(error: unknown): string {
 				return "the pane host declined the request";
 		}
 	}
+	if (error instanceof Error && error.message.length > 0) return error.message;
 	return "the pane operation failed";
 }
 

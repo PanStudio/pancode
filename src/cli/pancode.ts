@@ -139,7 +139,7 @@ export async function runPancodeCommand(
 		process.stderr.write("pancode: a task on stdin needs a subcommand; use: pancode run -\n");
 		return 2;
 	}
-	if (terminalLeaseEligible(options) && resolvePanesEnablement() === "auto") {
+	if (terminalLeaseEligible(options) && resolvePanesEnablement()) {
 		// Every completed hosted process releases its workspace, including a
 		// crash or signal exit, so its utility processes and sockets cannot linger. Interactive
 		// shutdown ends the process itself, so the exit event is the one place

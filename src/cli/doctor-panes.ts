@@ -3,7 +3,7 @@
 import { accessSync, constants } from "node:fs";
 import { readSettings } from "../core/config.js";
 import { detectEditorTerminal, EDITOR_TERMINAL_PANES_SETTING } from "../core/editor-terminal.js";
-import { isPancodeHostSocket } from "../core/pane-host-socket.js";
+import { isInsidePancodePaneHost, isPancodeHostSocket } from "../core/pane-host-socket.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import type { DoctorFinding } from "../domains/install/doctor.js";
 import { detectMux } from "../domains/panes/index.js";
@@ -132,7 +132,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 
 	// Outside PanCode's own pane host there is no host socket to expect: bare
 	// `pancode` opens its own host (or nests one inside the operator's herdr).
-	if (env.HERDR_ENV !== "1" || !isPancodeHostSocket(env.HERDR_SOCKET_PATH)) {
+	if (!isInsidePancodePaneHost(env)) {
 		return [panesModeFinding(env, null, { allowEditorTerminal }), layoutRow];
 	}
 
@@ -142,17 +142,16 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 	const { detection, client } = await detectMux({ env });
 	await client?.close().catch(() => undefined);
 
-	const candidates = detection.candidates;
 	const findings: DoctorFinding[] = [
 		panesModeFinding(env, detection, { allowEditorTerminal }),
 		{
 			ok: true,
-			level: detection.socketPath === null ? "warn" : "ok",
+			level: detection.socketPath === null || detection.server === null ? "warn" : "ok",
 			name: "panes socket",
 			detail:
-				detection.socketPath === null
-					? `no socket answered; tried ${candidates.length > 0 ? candidates.join(", ") : "no candidates"}`
-					: `${detection.socketPath} answered a ping${detection.server ? ` (herdr ${detection.server.version})` : ""}`,
+				detection.socketPath === null || detection.server === null
+					? `no socket answered; tried ${detection.candidates.join(", ")}`
+					: `${detection.socketPath} answered a ping (herdr ${detection.server.version})`,
 		},
 	];
 

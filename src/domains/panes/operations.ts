@@ -131,8 +131,6 @@ export interface PanesStatus {
 	available: boolean;
 	/** Why the mux resolved the way it did, straight from detection. */
 	reason: string;
-	socketPath: string | null;
-	server: { version: string; protocol: number } | null;
 	settings: PanesEffectiveSettings;
 	yazi: PanesYaziStatus;
 	/** Managed docks with live geometry; empty below the layout tier. */

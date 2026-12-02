@@ -19,7 +19,7 @@ pancode
 
 It opens its own pane host and hands the terminal back when you quit. The host is PanCode's own pinned copy of Herdr; a Herdr of yours on `PATH`, with its config and sessions, is never used or touched.
 
-Inside your own Herdr session, bare `pancode` opens its host nested in that pane; `pancode --with-panes` joins your session as a guest instead. A session started inside tmux, Zellij, or screen stays in the plain terminal with no docks: `/files` becomes a one-time full-screen picker and Alt+W opens the worker list inside PanCode.
+Inside your own Herdr session, bare `pancode` opens its host nested in that pane. A session started inside tmux, Zellij, or screen stays in the plain terminal with no docks: `/files` becomes a one-time full-screen picker and Alt+W opens the worker list inside PanCode.
 
 ## Two docks, one habit
 
