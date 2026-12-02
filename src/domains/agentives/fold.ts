@@ -91,6 +91,12 @@ export interface GraphProposalView extends Posted {
 	resolvedBy?: string;
 	reason?: string;
 }
+export interface SubmissionView extends Omit<BodyOf<"submission">, "kind"> {
+	id: string;
+	seq: number;
+	at: string;
+	task?: string;
+}
 
 export interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
@@ -135,6 +141,7 @@ export interface CollectiveView {
 		reviews: ReviewView[];
 		messages: MessageView[];
 		proposals: GraphProposalView[];
+		submissions?: SubmissionView[];
 	};
 	/** The round in progress, one past the last barrier. */
 	round: number;
@@ -278,6 +285,16 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.proposals.set(entry.id, proposal);
 		acc.view.board.proposals.push(proposal);
 	},
+	submission: (acc, { id, seq, at, task, body: { kind: _, ...submission } }) => {
+		acc.view.board.submissions ??= [];
+		acc.view.board.submissions.push({
+			id,
+			seq,
+			at,
+			...(task === undefined ? {} : { task }),
+			...submission,
+		});
+	},
 };
 
 function posted(entry: Pick<LedgerEntry, "id" | "author" | "at" | "task">): Posted {
@@ -412,7 +429,7 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 			tasks: [],
 			members: [],
 			attempts: [],
-			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [] },
+			board: { claims: [], findings: [], reviews: [], messages: [], proposals: [], submissions: [] },
 			round: 1,
 			barriers: [],
 			verdicts: [],

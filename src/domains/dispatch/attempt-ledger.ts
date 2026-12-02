@@ -41,6 +41,8 @@ export interface AttemptLedgerSeat {
 	run: string | null;
 	/** The ledger head once the seat joined: addressed messages after it reach the worker as peer data. */
 	joinedAt: number;
+	/** Reads the worker's last acknowledged `ledger_cursor` when a paged ledger link was attached. */
+	confirmedCursor?: () => number;
 }
 
 export type LedgerProposalAnswer = { id: string } | { refusal: LedgerRefusalCode; reason: string };
@@ -165,11 +167,12 @@ function postView(entry: LedgerEntry, agentOf: (member: string | undefined) => s
  */
 export function followSeat(
 	seat: AttemptLedgerSeat,
-	link: Pick<WorkerLedgerLink, "attach" | "wake">,
+	link: Pick<WorkerLedgerLink, "attach" | "wake"> & Partial<Pick<WorkerLedgerLink, "confirmed">>,
 	flowAdmits: (set: FlowRestrictionSet) => boolean,
 	peerData: boolean,
 ): () => void {
 	if (!seat.board) return () => {};
+	if (link.confirmed !== undefined) seat.confirmedCursor = () => link.confirmed?.() ?? 0;
 	const delivery =
 		peerData && seat.ingress !== null
 			? createPeerDelivery({
@@ -225,6 +228,7 @@ export function endAttemptSeat(
 	noRun: NonNullable<AttemptEnd["noRun"]> = "cancelled-before-spawn",
 ): void {
 	try {
+		const seen = seat.confirmedCursor?.();
 		endSeat(seat.ledger, seat.ref.collective, {
 			member: seat.member,
 			attempt: seat.attempt,
@@ -233,6 +237,7 @@ export function endAttemptSeat(
 			...(receipt.digest !== undefined && SETTLEMENT_DIGEST.test(receipt.digest) ? { settlement: receipt.digest } : {}),
 			...(receipt.command === undefined ? {} : { command: receipt.command }),
 			...(restricted || seat.run === null ? {} : { preview: reportPreview(seat.run, receipt) }),
+			...(seen === undefined ? {} : { seen }),
 		});
 	} catch (error) {
 		reportDispatchDiagnostic(`end attempt ${seat.attempt} on agent ledger ${seat.ref.id}`, error);

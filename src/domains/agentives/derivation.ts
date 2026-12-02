@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Pure derivation classification for host-authored ledger submissions (P3).
+ *
+ * Computes discovery provenance from ledger fields alone (`tree`, `patch`, `hunks`, `builtOn`, `end`, `seen`) with zero
+ * I/O, so replaying a ledger always reproduces the same classes without Git access. Delivery (`seq(e.end) <= s.seen`)
+ * records cursor exposure, never proof that the member read the entry.
+ */
+import { sha256Hex } from "../../core/hash.js";
+import { type BodyOf, SUBMISSION_MAX_HUNKS } from "../../lib/worker-wire/agentives.js";
+
+export type SubmissionBody = Omit<BodyOf<"submission">, "kind">;
+
+export interface SubmissionRecord extends SubmissionBody {
+	id: string;
+	seq: number;
+}
+
+export type DerivationClass = "reuse" | "derived" | "independent reproduction" | "distinct";
+
+export interface DerivationSource {
+	id: string;
+	member: string;
+	seq: number;
+}
+
+export interface ClassifiedSubmission {
+	submission: SubmissionRecord;
+	classification: DerivationClass;
+	verified: boolean;
+	/** Earliest verified submission that established `reuse`, `derived` or `independent reproduction`. */
+	source?: DerivationSource;
+}
+
+export interface DerivationSummary {
+	total: number;
+	discoveries: number;
+	items: ClassifiedSubmission[];
+}
+
+/** A submission is verified when its declared check passed, or when no check was declared. */
+function isVerifiedSubmission(submission: Pick<SubmissionBody, "check">): boolean {
+	return submission.check === undefined || submission.check.status === "passed";
+}
+
+function sameArtifact(candidate: SubmissionRecord, earlier: SubmissionRecord): boolean {
+	return candidate.tree === earlier.tree || (candidate.patch.length > 0 && candidate.patch === earlier.patch);
+}
+
+function sharesHunk(candidate: SubmissionRecord, earlierHunks: ReadonlySet<string>): boolean {
+	if (earlierHunks.size === 0 || candidate.hunks.length === 0) return false;
+	return candidate.hunks.some((digest) => earlierHunks.has(digest));
+}
+
+/** Entry ids have the invariant `e<seq>` (`store.ts` stamps `id: \`e${seq}\``), so the id names its kernel seq. */
+function entrySeq(entryId: string): number {
+	return Number(entryId.slice(1));
+}
+
+function exposureSeq(submission: Pick<SubmissionRecord, "end">): number {
+	return entrySeq(submission.end);
+}
+
+function toSource(entry: SubmissionRecord): DerivationSource {
+	return { id: entry.id, member: entry.member, seq: exposureSeq(entry) };
+}
+
+/**
+ * Classify submissions in settlement (`end`) order against every earlier verified submission.
+ *
+ * Precedence when multiple earlier verified submissions match:
+ * 1. `reuse` (same tree or non-empty patch id, delivered: `seq(e.end) <= s.seen`)
+ * 2. `derived` (names `e.id` in `builtOn` or shares a hunk digest, delivered: `seq(e.end) <= s.seen`)
+ * 3. `independent reproduction` (same tree or non-empty patch id, not delivered: `seq(e.end) > s.seen`)
+ * 4. `distinct` (none of the above)
+ */
+export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>): DerivationSummary {
+	const ordered = [...submissions].sort((left, right) => exposureSeq(left) - exposureSeq(right) || left.seq - right.seq);
+	const earlierVerified: Array<{ record: SubmissionRecord; endSeq: number; hunks: ReadonlySet<string> }> = [];
+	const items: ClassifiedSubmission[] = [];
+	let discoveries = 0;
+
+	for (const candidate of ordered) {
+		const verified = isVerifiedSubmission(candidate);
+		const candidateEndSeq = exposureSeq(candidate);
+		let reuseMatch: SubmissionRecord | undefined;
+		let derivedMatch: SubmissionRecord | undefined;
+		let independentMatch: SubmissionRecord | undefined;
+
+		for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
+			if (earlierEndSeq >= candidateEndSeq) continue;
+			const exposed = earlierEndSeq <= candidate.seen;
+			const same = sameArtifact(candidate, earlier);
+			if (same && exposed) {
+				reuseMatch ??= earlier;
+				break;
+			}
+			if (exposed && (candidate.builtOn?.includes(earlier.id) === true || sharesHunk(candidate, earlierHunks))) {
+				derivedMatch ??= earlier;
+			}
+			if (same && !exposed) {
+				independentMatch ??= earlier;
+			}
+		}
+
+		let classification: DerivationClass = "distinct";
+		let source: DerivationSource | undefined;
+		if (reuseMatch !== undefined) {
+			classification = "reuse";
+			source = toSource(reuseMatch);
+		} else if (derivedMatch !== undefined) {
+			classification = "derived";
+			source = toSource(derivedMatch);
+		} else if (independentMatch !== undefined) {
+			classification = "independent reproduction";
+			source = toSource(independentMatch);
+		} else if (verified) {
+			discoveries += 1;
+		}
+
+		items.push({
+			submission: candidate,
+			classification,
+			verified,
+			...(source === undefined ? {} : { source }),
+		});
+		if (verified) earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
+	}
+
+	return { total: items.length, discoveries, items };
+}
+
+/**
+ * Extract bounded, position-independent hunk digests from a unified diff (`git diff -U0`).
+ * Each digest covers the target file path and the added/removed lines of one hunk (ignoring line numbers), truncated
+ * to 32 hex chars (128 bits) and capped at `SUBMISSION_MAX_HUNKS`.
+ */
+export function extractPatchHunks(diffText: string, maxHunks = SUBMISSION_MAX_HUNKS): string[] {
+	const digests: string[] = [];
+	const seen = new Set<string>();
+	let currentFile = "";
+	let hunkLines: string[] = [];
+
+	const flush = (): void => {
+		if (hunkLines.length === 0 || digests.length >= maxHunks) {
+			hunkLines = [];
+			return;
+		}
+		const digest = sha256Hex(`${currentFile}\0${hunkLines.join("\n")}`).slice(0, 32);
+		hunkLines = [];
+		if (seen.has(digest)) return;
+		seen.add(digest);
+		digests.push(digest);
+	};
+
+	for (const line of diffText.split(/\r?\n/u)) {
+		if (line.startsWith("diff --git ")) {
+			flush();
+			const match = /^diff --git a\/(.+?) b\/(.+)$/u.exec(line);
+			currentFile = match?.[2] ?? line;
+		} else if (line.startsWith("@@ ")) {
+			flush();
+		} else if ((line.startsWith("+") && !line.startsWith("+++ ")) || (line.startsWith("-") && !line.startsWith("--- "))) {
+			hunkLines.push(line);
+		}
+	}
+	flush();
+	return digests;
+}

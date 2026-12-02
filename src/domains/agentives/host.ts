@@ -223,6 +223,21 @@ export function collectiveGrants(ledgerId: string, collective: string): GrantVie
 	return readCollective(ledgerId, collective)?.grants ?? [];
 }
 
+export type SubmissionFact = Omit<BodyOf<"submission">, "kind" | "member">;
+
+/** Record a host-stamped worktree submission for one member on an open collective held by this process. */
+export function recordSubmission(seat: LedgerSeat, fact: SubmissionFact): string | null {
+	const ledger = heldLedger(seat.ledger);
+	if (ledger === undefined || ledger.state !== "open") return null;
+	const view = ledger.collective(seat.collective);
+	if (view === undefined || view.close !== undefined) return null;
+	const entry = ledger.record({
+		collective: seat.collective,
+		body: { kind: "submission", member: seat.member, ...fact },
+	});
+	return entry.id;
+}
+
 /** Record tasks the collective will not run, e.g. the steps after a halted pipeline's failure. */
 export function skipTasks(
 	ledgerId: string,

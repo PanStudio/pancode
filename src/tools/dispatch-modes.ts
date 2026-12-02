@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
+import { withoutRepositoryEnv } from "../core/internal-git.js";
+import { gitExecFileSync } from "../core/internal-git-run.js";
 import { factKnownValue } from "../core/telemetry/known.js";
+import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { closeCollective, readCollective, skipTasks } from "../domains/agentives/index.js";
+import {
+	closeCollective,
+	extractPatchHunks,
+	readCollective,
+	recordSubmission,
+	type SubmissionFact,
+	skipTasks,
+} from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
 	projectLedgerAssignments,
@@ -36,6 +47,7 @@ import { type CompletedRun, completeRun } from "./dispatch-output.js";
 import type { DispatchEnvelopeSettings, DispatchEnvelopeSummary, DispatchToolDeps } from "./dispatch-types.js";
 import { discardTaskLand, planTaskLand } from "./task-land.js";
 import { gitHeadCommit, withWorktreeLandingOutcome } from "./task-worktree.js";
+import { git, gitBytes } from "./worktree-git.js";
 
 export class PipelineHaltError extends Error {
 	constructor(
@@ -402,6 +414,109 @@ function envelopeLimitsFor(
 	};
 }
 
+function submissionCheckFromReceipt(run: CompletedRun): SubmissionFact["check"] {
+	const hv = run.receipt.hostVerification;
+	if (hv === undefined || hv.checks.length === 0) return undefined;
+	const first = hv.checks[0];
+	const id = (
+		hv.checks.length === 1 && first !== undefined ? first.check : hv.checks.map((c) => c.check).join(",")
+	).slice(0, 128);
+	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
+	return { id, status };
+}
+
+function stablePatchId(diffText: string): string {
+	if (diffText.trim().length === 0) return "";
+	const out = gitExecFileSync(["patch-id", "--stable"], {
+		input: diffText,
+		encoding: "utf8",
+		stdio: ["pipe", "pipe", "pipe"],
+		timeout: 30_000,
+		...TOOL_SESSION_SPAWN,
+		env: dropHostTerminalEnv(withoutRepositoryEnv()),
+	}).trim();
+	const id = out.split(/\s+/u)[0] ?? "";
+	return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(id) ? id : "";
+}
+
+/** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
+function recordBatchWorktreeSubmissions(
+	board: { ledger: string; collective: string },
+	runs: ReadonlyArray<CompletedRun>,
+): void {
+	const view = readCollective(board.ledger, board.collective);
+	if (view === undefined || view.close !== undefined) return;
+	for (const run of runs) {
+		const worktree = run.receipt.worktree;
+		if (worktree === undefined) continue;
+		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
+		const end = attempt?.end;
+		if (attempt === undefined || end === undefined) continue;
+		try {
+			const gitCwd =
+				worktree.root !== undefined && existsSync(worktree.root)
+					? worktree.root
+					: existsSync(worktree.path)
+						? worktree.path
+						: undefined;
+			if (gitCwd === undefined) {
+				reportDispatchDiagnostic(
+					`record submission for worktree run ${run.receipt.runId}`,
+					new Error(`checkout root unavailable for branch ${worktree.branch}`),
+				);
+				continue;
+			}
+			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
+			if (commit.length === 0) continue;
+			let base = worktree.base;
+			if (base === undefined || base.length === 0) {
+				try {
+					base = git(gitCwd, ["config", "--get", `branch.${worktree.branch}.pancode-base`]);
+				} catch {
+					base = undefined;
+				}
+			}
+			if (base === undefined || base.length === 0) {
+				reportDispatchDiagnostic(
+					`record submission for worktree run ${run.receipt.runId}`,
+					new Error(`base commit unknown for branch ${worktree.branch}`),
+				);
+				continue;
+			}
+			const tree = git(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
+			const baseTree = git(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]);
+			if (tree === baseTree) continue;
+			const diffText = gitBytes(gitCwd, [
+				"diff",
+				"--no-color",
+				"--no-ext-diff",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
+				`${base}..${commit}`,
+			]).toString("utf8");
+			const patch = stablePatchId(diffText);
+			const hunks = extractPatchHunks(diffText);
+			const check = submissionCheckFromReceipt(run);
+			recordSubmission(
+				{ ledger: board.ledger, collective: board.collective, member: attempt.member },
+				{
+					commit,
+					tree,
+					base,
+					run: run.receipt.runId,
+					end: end.entry,
+					seen: end.seen ?? 0,
+					patch,
+					hunks,
+					...(check === undefined ? {} : { check }),
+				},
+			);
+		} catch (error) {
+			reportDispatchDiagnostic(`record submission for worktree run ${run.receipt.runId}`, error);
+		}
+	}
+}
+
 /** Close once with the batch's envelope spend; idempotent once the collective is closed. */
 async function closeBatchCollective(
 	board: { ledger: string; collective: string },
@@ -545,6 +660,7 @@ export async function runBatch(
 				},
 			),
 		);
+		recordBatchWorktreeSubmissions(board, runs);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
 		return {
@@ -614,6 +730,7 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
+		recordBatchWorktreeSubmissions(board, runs);
 		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,
