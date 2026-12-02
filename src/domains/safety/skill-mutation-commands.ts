@@ -49,14 +49,45 @@ function hasFileWriteRedirection(tokens: ReadonlyArray<ShellToken>): boolean {
 	return false;
 }
 
+/** True when `command` holds an unquoted character matching `chars` outside comments. */
+function hasUnquotedMeta(command: string, chars: RegExp): boolean {
+	let quote: "'" | '"' | null = null;
+	for (let index = 0; index < command.length; index += 1) {
+		const ch = command[index] ?? "";
+		if (quote === "'") {
+			if (ch === "'") quote = null;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === "\\" && index + 1 < command.length) index += 1;
+			else if (ch === '"') quote = null;
+			continue;
+		}
+		if (ch === "\\" && index + 1 < command.length) {
+			index += 1;
+			continue;
+		}
+		if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (ch === "#" && (index === 0 || /\s/u.test(command[index - 1] ?? ""))) {
+			while (index + 1 < command.length && command[index + 1] !== "\n") index += 1;
+			continue;
+		}
+		if (chars.test(ch)) return true;
+	}
+	return false;
+}
+
 /**
  * True when `command` is one literal `pancode hub <install|update|remove|enable|disable|pin|import>`
  * or `pancode archive import` mutation with no `$`, backtick, newline, chaining,
- * hidden quoting, root flags, wrappers, leading env assignments or file write
- * redirections.
+ * unquoted glob/brace, hidden quoting, root flags, wrappers, leading env
+ * assignments or file write redirections.
  */
 export function isStandaloneHubStateMutation(command: string): boolean {
-	if (/[$`\r\n]/u.test(command)) return false;
+	if (/[$`\r\n]/u.test(command) || hasUnquotedMeta(command, /[*?[{]/u)) return false;
 	const tokens = scanShellLike(command);
 	if (tokens.length === 0) return false;
 	for (const token of tokens) {
