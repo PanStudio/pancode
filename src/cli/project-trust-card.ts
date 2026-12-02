@@ -215,7 +215,13 @@ const REVIEW_FILE_MAX_BYTES = 64 * 1024;
 function readReviewFile(filePath: string): { path: string; text: string } | null {
 	try {
 		const stat = lstatSync(filePath);
-		if (!stat.isFile() || stat.isSymbolicLink()) return null;
+		if (stat.isSymbolicLink()) {
+			return {
+				path: filePath,
+				text: "[omitted from review: symlink is not followed; inspect on disk before approving]",
+			};
+		}
+		if (!stat.isFile()) return null;
 		if (stat.size > REVIEW_FILE_MAX_BYTES) {
 			return {
 				path: filePath,
@@ -241,12 +247,24 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		seen.add(filePath);
 		files.push(loaded);
 	};
+	const pushOmittedSymlink = (filePath: string): void => {
+		if (seen.has(filePath)) return;
+		seen.add(filePath);
+		files.push({
+			path: filePath,
+			text: "[omitted from review: symlink is not followed; inspect on disk before approving]",
+		});
+	};
 	for (const entry of entries) {
 		if (entry.id === "." || entry.id === ".." || !/^[a-zA-Z0-9._-]+$/u.test(entry.id)) continue;
 		const root = join(snapshot.workspaceRoot, ".pancode", snapshot.surface, entry.id);
 		try {
 			const stat = lstatSync(root);
-			if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+			if (stat.isSymbolicLink()) {
+				pushOmittedSymlink(root);
+				continue;
+			}
+			if (!stat.isDirectory()) continue;
 		} catch {
 			continue;
 		}
@@ -261,12 +279,19 @@ function packageReviewFiles(snapshot: ProjectSurfaceSnapshot): Array<{ path: str
 		const skillsDir = join(root, "skills");
 		try {
 			const stat = lstatSync(skillsDir);
-			if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+			if (stat.isSymbolicLink()) {
+				pushOmittedSymlink(skillsDir);
+				continue;
+			}
+			if (!stat.isDirectory()) continue;
 			for (const child of readdirSync(skillsDir).sort()) {
 				const childPath = join(skillsDir, child);
 				try {
 					const childStat = lstatSync(childPath);
-					if (childStat.isSymbolicLink()) continue;
+					if (childStat.isSymbolicLink()) {
+						pushOmittedSymlink(childPath);
+						continue;
+					}
 					if (childStat.isDirectory()) push(join(childPath, "SKILL.md"));
 					else if (child === "SKILL.md") push(childPath);
 				} catch {
