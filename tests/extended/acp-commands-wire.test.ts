@@ -173,3 +173,57 @@ it("the real command control carries completed doctor findings through JSON-RPC"
 		strictEqual(await served, 0);
 	}
 });
+
+it("refuses /context compact with an attached resource over session/prompt and never calls chat.submit (E8)", async () => {
+	const peer = fakeTransport();
+	let submitCalls = 0;
+	let compactCalls = 0;
+	const chat: AcpServerChat = {
+		submit: async () => {
+			submitCalls += 1;
+		},
+		cancel: () => {},
+		onEvent: () => () => {},
+		isStreaming: () => false,
+		getSessionId: () => null,
+	};
+	const commandControl = acpCommandControl({
+		dispatch: {},
+		bus: {},
+		providers: {},
+		runCompact: async () => {
+			compactCalls += 1;
+			return { level: "info", text: "compacted" };
+		},
+	} as unknown as AcpCommandHost);
+	const served = servePancodeAcpAgent({
+		transport: peer.transport,
+		chat,
+		cwd: process.cwd(),
+		commands: commandControl,
+	});
+	try {
+		await peer.call("initialize", { protocolVersion: 1, clientCapabilities: {} });
+		const session = (await peer.call("session/new", { cwd: process.cwd(), mcpServers: [] })) as { sessionId: string };
+		await rejects(
+			() =>
+				peer.call("session/prompt", {
+					sessionId: session.sessionId,
+					prompt: [
+						{ type: "text", text: "/context compact" },
+						{
+							type: "resource",
+							resource: { uri: "file:///workspace/notes.txt", mimeType: "text/plain", text: "attached context" },
+						},
+					],
+				}),
+			(error: unknown) =>
+				error instanceof AcpRequestError && error.rpcCode === -32602 && error.detail.code === "invalid_params",
+		);
+		strictEqual(submitCalls, 0);
+		strictEqual(compactCalls, 0);
+	} finally {
+		peer.transport.close();
+		strictEqual(await served, 0);
+	}
+});

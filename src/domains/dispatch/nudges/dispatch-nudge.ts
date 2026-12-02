@@ -15,6 +15,7 @@ import type {
 } from "../../middleware/index.js";
 import type { DispatchContract } from "../contract.js";
 import { refusedCallsWords } from "../failure-headline.js";
+import { fleetRootState, readFleetResult, readFleetRootRecord } from "../fleet-root-record.js";
 import type { FleetRunLauncher } from "../fleet-run-launcher.js";
 import { dispatchOwnerOf, dispatchOwnership } from "../ownership.js";
 import { readRunResultFacts } from "../run-result-facts.js";
@@ -336,6 +337,8 @@ export interface DetachedBatchNudgeView {
 	total: number;
 	terminal: number;
 	terminalOutcomes?: Readonly<DetachedTerminalOutcomeCounts>;
+	/** Present when a fleet root finished, but persisting its durable result failed. */
+	resultNotSaved?: string;
 }
 
 function incrementTerminalOutcome(counts: DetachedTerminalOutcomeCounts, outcome: DetachedTerminalOutcome): void {
@@ -386,14 +389,31 @@ export function openDetachedBatchViews(
 	});
 }
 
+function unsavedFleetRootError(rootId: string): string | undefined {
+	const record = readFleetRootRecord(rootId);
+	if (record === null || fleetRootState(record, readFleetResult(rootId) !== null) !== "result_not_saved") {
+		return undefined;
+	}
+	return record.resultError ?? "result not saved";
+}
+
 /**
- * A model-started detached fleet root reads as a one-run batch: open while it runs, ready to collect once it seals.
- * Its id is the root's, which the turn controller collects as a fleet root.
+ * A model-started detached fleet root reads as a one-run batch: open while it runs, ready to collect once its durable
+ * result seals, and marked `resultNotSaved` (never terminal-without-result) if persisting that result failed.
  */
 export function uncollectedFleetRootViews(
 	fleetRuns: Pick<FleetRunLauncher, "uncollected"> | null | undefined,
 ): DetachedBatchNudgeView[] {
-	return (fleetRuns?.uncollected() ?? []).map((root) => ({ id: root.rootId, total: 1, terminal: root.sealed ? 1 : 0 }));
+	return (fleetRuns?.uncollected() ?? []).map((root) => {
+		if (root.sealed) return { id: root.rootId, total: 1, terminal: 1 };
+		const resultNotSaved = root.resultError ?? unsavedFleetRootError(root.rootId);
+		return {
+			id: root.rootId,
+			total: 1,
+			terminal: 0,
+			...(resultNotSaved !== undefined ? { resultNotSaved } : {}),
+		};
+	});
 }
 
 /** Finished detached batches, and sealed model-started fleet roots nothing has collected. */
@@ -515,29 +535,43 @@ export function createDetachedDispatchNudgeRegistration(
 			} catch {
 				return [];
 			}
-			const ready = views.filter((view) => view.total > 0 && view.terminal >= view.total);
-			if (ready.length === 0) {
-				// Fleet design 4.3: a declared turn over a child still running has an uncollected run; nothing is ready
-				// to collect, so only the fact is sealed.
-				if (input.metadata?.completionState === undefined || views.length === 0) return [];
-				return [
-					{
-						kind: "inject_reminder",
-						audience: "model",
-						message: `[PanCode] ${views.length} detached dispatch batch(es) are still running and uncollected; collect them with monitor before calling the work done.`,
-						fact: "uncollected_run",
-					},
-				];
+			const unsaved = views.filter((view) => view.resultNotSaved !== undefined);
+			const ready = views.filter(
+				(view) => view.resultNotSaved === undefined && view.total > 0 && view.terminal >= view.total,
+			);
+			const running = views.filter((view) => view.resultNotSaved === undefined && view.terminal < view.total);
+			const effects: MiddlewareEffect[] = [];
+			if (unsaved.length > 0) {
+				const listed = unsaved.map((view) => `${view.id} (${view.resultNotSaved})`).join(", ");
+				effects.push({
+					kind: "inject_reminder",
+					audience: "model",
+					severity: "warn",
+					message: `[PanCode] Fleet root result not saved: ${listed}. Do not wait for it as running; inspect with monitor mode="collect" or report the persistence failure.`,
+					fact: "uncollected_run",
+				});
 			}
-			return [
-				{
+			if (ready.length > 0) {
+				effects.push({
 					kind: "request_continuation",
 					note: "finished detached batches are waiting",
 					toolFree: true,
 					message: `PanCode will collect ${ready.length} finished detached batch(es) before the next model call.`,
 					fact: "uncollected_run",
-				},
-			];
+				});
+				return effects;
+			}
+			// Fleet design 4.3: a declared turn over a child still running has an uncollected run; nothing is ready
+			// to collect, so only the fact is sealed.
+			if (input.metadata?.completionState !== undefined && running.length > 0) {
+				effects.push({
+					kind: "inject_reminder",
+					audience: "model",
+					message: `[PanCode] ${running.length} detached dispatch batch(es) are still running and uncollected; collect them with monitor before calling the work done.`,
+					fact: "uncollected_run",
+				});
+			}
+			return effects;
 		},
 	};
 }

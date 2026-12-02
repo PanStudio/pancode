@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -44,12 +44,14 @@ import { createFleetRunLauncher } from "../../src/domains/dispatch/fleet-run-lau
 import type { FleetRunPreview } from "../../src/domains/dispatch/fleet-run-preview.js";
 import type { FleetRunOutcome } from "../../src/domains/dispatch/fleet-run-types.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "../../src/domains/dispatch/ledger-recovery.js";
+import { dispatchOwnership } from "../../src/domains/dispatch/ownership.js";
 import { openRunRegistry, readFleetRun, writeFleetRun } from "../../src/domains/dispatch/state.js";
 import { ensurePancodeState } from "../../src/domains/install/index.js";
 import type { SessionContract } from "../../src/domains/session/contract.js";
 import { cwdHash } from "../../src/engine/session.js";
 import { launchSessionId } from "../../src/entry/boot/fleet-runs.js";
 import { liveRecordPath, liveSessionsDir } from "../../src/lib/heartbeat/heartbeat.js";
+import { monitorFleetRoot } from "../../src/tools/monitor-fleet.js";
 import { loadKeptTaskWorktree } from "../../src/tools/task-worktree-claims.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
 
@@ -862,5 +864,80 @@ describe("fleet cancel requests", () => {
 		);
 		ok(collectives[1]?.close?.reason?.includes(rootId));
 		strictEqual(await sealOrphanedFleetRoots(runs, pancodeStateDir()), 0);
+	});
+
+	it("marks a finished root result_not_saved when results dir is unwritable and monitor wait/collect return at once (E2)", async () => {
+		ensurePancodeState();
+		const resultsDir = join(pancodeStateDir(), "fleet-runs", "results");
+		mkdirSync(resultsDir, { recursive: true });
+		const launcher = createFleetRunLauncher({
+			dispatch: {} as DispatchContract,
+			agents: { getSpec: () => null },
+			workspaceRoot: () => scratch.dir,
+			sessionId: () => "session-e2",
+			run: async (input) => {
+				const step = { stepId: "build", kind: "agent", waveIndex: 0, assignmentId: "asg-e2" } as const;
+				input.onStarted?.();
+				input.onStepDispatched?.(step);
+				input.onStepSettled?.({ ...step, succeeded: true, terminalRunId: "run-e2", pricing: sumPricing([]) });
+				return {
+					cleanRun: true,
+					succeededStepCount: 1,
+					requiredStepCount: 1,
+					report: {
+						stepOutcomes: [],
+						results: new Map(),
+						loops: [],
+						needsDecision: [],
+						stoppedEarly: false,
+						totalDurationMs: 1,
+					},
+					worktree: null,
+					spend: sumPricing([]),
+					tokens: null,
+				} as unknown as FleetRunOutcome;
+			},
+		});
+		const preview = {
+			name: "hello",
+			vars: {},
+			plan: { hash: "plan-e2" },
+			commands: null,
+			budget: { playbookUsd: null },
+		} as unknown as FleetRunPreview;
+		chmodSync(resultsDir, 0o500);
+		try {
+			const launch = launcher.launch({ preview, origin: "model", detached: true });
+			if (launch.status !== "launched") throw new Error(launch.reason);
+			await launch.settled;
+			strictEqual(readFleetResult(launch.rootId), null);
+			const ownerRecord = readFleetRootRecord(launch.rootId);
+			ok(typeof ownerRecord?.resultError === "string" && ownerRecord.resultError.length > 0);
+			strictEqual(ownerRecord?.state, "result_not_saved");
+			strictEqual(ownerRecord !== null ? fleetRootState(ownerRecord, false) : null, "result_not_saved");
+			deepStrictEqual(launcher.uncollected(), [
+				{ rootId: launch.rootId, name: "hello", sealed: false, resultError: ownerRecord.resultError },
+			]);
+
+			const ownership = dispatchOwnership({ sessionId: "session-e2", cwd: scratch.dir });
+			const collected: string[] = [];
+			for (const mode of ["wait", "collect"] as const) {
+				const res = await monitorFleetRoot({
+					rootId: launch.rootId,
+					mode,
+					timeoutMs: 5_000,
+					signal: undefined,
+					ownership,
+					onCollected: (id) => collected.push(id),
+				});
+				strictEqual(res.kind, "error");
+				strictEqual(res.details?.state, "result_not_saved");
+				strictEqual(res.details?.timedOut, false);
+				strictEqual(res.details?.complete, false);
+			}
+			deepStrictEqual(collected, [launch.rootId, launch.rootId]);
+		} finally {
+			chmodSync(resultsDir, 0o700);
+		}
 	});
 });
