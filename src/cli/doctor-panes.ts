@@ -139,7 +139,7 @@ export async function panesFindings(env: NodeJS.ProcessEnv = process.env): Promi
 	// Detection is the same path the interactive boot runs, so this row is the
 	// answer that boot would get. It opens a socket and nothing else: no file is
 	// created and no pane is touched.
-	const { detection, client } = await detectMux({ enabled: "auto", env });
+	const { detection, client } = await detectMux({ env });
 	await client?.close().catch(() => undefined);
 
 	const candidates = detection.candidates;

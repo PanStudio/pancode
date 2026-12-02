@@ -15,8 +15,6 @@ import type { MuxLog, MuxMode, MuxSelfLocation, MuxServerInfo } from "./types.js
 
 const PING_TIMEOUT_MS = 1_000;
 
-export type MuxEnablement = "auto" | "off";
-
 export interface MuxDetection {
 	mode: MuxMode;
 	socketPath: string | null;
@@ -30,7 +28,6 @@ export interface MuxDetection {
 
 export interface DetectMuxOptions {
 	env?: NodeJS.ProcessEnv;
-	enabled?: MuxEnablement;
 	pingTimeoutMs?: number;
 	log?: MuxLog;
 	/** Injection seam for tests; production opens a real client. */
@@ -72,12 +69,8 @@ export interface MuxDetectionResult {
 
 export async function detectMux(options: DetectMuxOptions = {}): Promise<MuxDetectionResult> {
 	const env = options.env ?? process.env;
-	const enabled = options.enabled ?? "auto";
 	const log = options.log ?? ((): void => undefined);
 
-	if (enabled === "off") {
-		return { detection: none("panes are turned off"), client: null };
-	}
 	const socketPath = env.HERDR_SOCKET_PATH;
 	if (env.HERDR_ENV !== "1" || !isPancodeHostSocket(socketPath) || !socketPath) {
 		return { detection: none("PanCode is not running inside its pane host"), client: null };

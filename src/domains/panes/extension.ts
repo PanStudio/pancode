@@ -13,12 +13,10 @@
 import type { OutputStyle } from "../../core/defaults.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
 import { createMuxRuntime, type MuxContract } from "./contract.js";
-import { detectMux, type MuxEnablement } from "./detect.js";
+import type { MuxDetectionResult } from "./detect.js";
 import type { MuxLog } from "./types.js";
 
 export interface MuxDomainOptions {
-	/** `off` skips detection; `auto` runs the guest ladder. */
-	enabled?: MuxEnablement;
 	env?: NodeJS.ProcessEnv;
 	log?: MuxLog;
 	/**
@@ -29,22 +27,12 @@ export interface MuxDomainOptions {
 	onSessionOutputStyle?: (listener: (style: OutputStyle) => void) => void;
 }
 
-/** Ask which pane host, if any, this process runs in. */
-export function detectMuxFor(options: MuxDomainOptions): ReturnType<typeof detectMux> {
-	return detectMux({
-		...(options.enabled ? { enabled: options.enabled } : {}),
-		...(options.env ? { env: options.env } : {}),
-		log: options.log ?? ((): void => undefined),
-	});
-}
-
-export async function createMuxBundle(
+export function createMuxBundle(
 	context: DomainContext,
-	options: MuxDomainOptions = {},
-	detecting: ReturnType<typeof detectMux> = detectMuxFor(options),
-): Promise<DomainBundle<MuxContract>> {
+	options: MuxDomainOptions,
+	{ detection, client }: MuxDetectionResult,
+): DomainBundle<MuxContract> {
 	const log = options.log ?? ((): void => undefined);
-	const { detection, client } = await detecting;
 	log(detection.mode === "none" ? "debug" : "info", `mux mode ${detection.mode}: ${detection.reason}`);
 
 	const runtime = createMuxRuntime({ detection, client, log });

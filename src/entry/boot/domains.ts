@@ -127,8 +127,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	// this process runs inside PanCode's own pane host. An inactive rung loads
 	// nothing: the whole extension, mux domain included, lives behind the
 	// dynamic import below.
-	const muxEnablement = resolvePanesEnablement();
-	const withPanes = muxInteractive && muxEnablement !== "off" ? await import("../with-panes.js") : null;
+	const withPanes = muxInteractive && resolvePanesEnablement() === "auto" ? await import("../with-panes.js") : null;
 	// Session-only output style toggles, reported to PanCode's pane host so its chrome follows.
 	const outputStyleListeners = new Set<(style: OutputStyle) => void>();
 
@@ -255,7 +254,6 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			...(withPanes
 				? [
 						withPanes.createMuxDomainModule({
-							enabled: muxEnablement,
 							log: (level, message) => {
 								if (level === "warning") bootStderr(`[mux] ${message}\n`);
 							},
