@@ -102,13 +102,8 @@ export function approvalParkedNotice(tool: string, decision: SafetyDecision, aut
 	if (axis.kind === "net") {
 		const asker = safetyNetRailText(axis.ruleId);
 		if (axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
-			const detail = decision.kind === "ask" ? decision.rejection.detail : "";
-			const skillMatch = /^context loads skill (\S+), which MCP server (\S+) serves/u.exec(detail);
-			const manifestMatch = /^manifest: (\S+)/mu.exec(detail);
-			const summary =
-				skillMatch !== null
-					? ` (${skillMatch[1]} from ${skillMatch[2]}${manifestMatch !== null ? `, ${manifestMatch[1]}` : ""})`
-					: "";
+			const info = decision.kind === "ask" ? decision.mcpSkill : undefined;
+			const summary = info !== undefined ? ` (${info.skill} from ${info.server}, ${info.digest})` : "";
 			return {
 				level: "warn",
 				text: `${tool} waits on you because it ${MCP_SKILL_APPROVAL_EFFECT_TEXT}${summary}: ${asker} asks for confirmation. Approve once, or Esc denies this call.`,

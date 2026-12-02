@@ -985,14 +985,13 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 		let lastActivity = performance.now();
 		if (idleMs > 0 && child.pid !== undefined) {
 			const pid = child.pid;
-			const known = new Map<number, string>();
 			let lastTicks: number | null = null;
 			idleTimer = setInterval(
 				() => {
 					if (settled || killSent) return;
 					// Off Linux (no /proc) only output counts. With /proc, the command's processes are sampled by group and by
-					// descent, so a busy child the shell left behind still counts after the shell is reaped.
-					const sample = commandCpuSample(pid, groupId ?? pid, known);
+					// descent into `killKnown`, so both idle tracking and cancellation cover double-forked daemons seen while running.
+					const sample = commandCpuSample(pid, groupId ?? pid, killKnown);
 					if (sample !== null && sample.members > 0 && sample.ticks !== lastTicks) {
 						lastTicks = sample.ticks;
 						lastActivity = performance.now();

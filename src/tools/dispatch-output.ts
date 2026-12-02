@@ -16,6 +16,7 @@ import { extractRunProvenance, provenanceCompactSuffix } from "../domains/eviden
 import { summarizeTrustStatus } from "../domains/evidence/trust-projection.js";
 import { runtimeResolutionWarnings } from "../domains/providers/runtime-resolution.js";
 import { type FlowRestrictionSet, mergeFlowRestrictions } from "../domains/safety/information-flow.js";
+import { mentionedMcpTools } from "./dispatch-normalize.js";
 import type { DispatchEventSummary } from "./dispatch-run-events.js";
 import { scoutTransitionDetail } from "./dispatch-scout.js";
 import type { DispatchResultForm, DispatchToolDeps } from "./dispatch-types.js";
@@ -316,10 +317,10 @@ function mcpSandboxNoNetworkNotice(receipt: RunResult): string | null {
 function missingRequestedMcpToolsNotice(receipt: RunResult): string | null {
 	const ceilingTools = receipt.safety?.permit?.ceiling?.tools;
 	if (ceilingTools === undefined) return null;
-	const matches = receipt.task.match(/\bmcp_[a-z0-9][a-z0-9_-]*__[a-zA-Z0-9_:-]+/gu);
-	if (matches === null || matches.length === 0) return null;
+	const matches = mentionedMcpTools(receipt.task);
+	if (matches.length === 0) return null;
 	const admitted = new Set<string>(ceilingTools);
-	const missing = [...new Set(matches)].filter((tool) => !admitted.has(tool)).sort();
+	const missing = matches.filter((tool) => !admitted.has(tool));
 	if (missing.length === 0) return null;
 	return `tools_unavailable ${receipt.runId}: worker '${receipt.agentId}' did not have ${missing.join(", ")} (workers only receive MCP tools declared in their recipe); run those MCP tools in the main session or declare them in a recipe.`;
 }

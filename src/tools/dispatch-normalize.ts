@@ -33,7 +33,7 @@ import type { DispatchMode } from "./dispatch-types.js";
 const NOTICE_PREFIX = "[dispatch normalize]";
 const MCP_TOOL_MENTION = /\bmcp_[a-z0-9][a-z0-9_-]*__[a-zA-Z0-9_:-]+/gu;
 
-function mentionedMcpTools(text: string): string[] {
+export function mentionedMcpTools(text: string): string[] {
 	const matches = text.match(MCP_TOOL_MENTION);
 	return matches === null ? [] : [...new Set(matches)].sort();
 }

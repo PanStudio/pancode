@@ -30,6 +30,8 @@ export type SafetyDecision =
 			kind: "ask";
 			classification: Classification;
 			confirmationRuleId?: string;
+			/** Structured identity when this ask approves an MCP skill load. */
+			mcpSkill?: { skill: string; server: string; digest: string };
 			match?: DamageControlMatch;
 			rejection: RejectionMessage;
 			policy?: SafetyPolicyDecision;

@@ -951,6 +951,7 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 	const narrowing = new Map<string, string>();
 	let fullMatch = false;
 	let exactMatch = false;
+	let regexMatch = false;
 	let endOfOptions = false;
 	for (let index = 0; index < args.length; index += 1) {
 		const word = args[index];
@@ -971,6 +972,8 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 			fullMatch = true;
 		} else if (option === "--exact" || option === "-x") {
 			exactMatch = true;
+		} else if (command === "killall" && (option === "--regexp" || option === "-r")) {
+			regexMatch = true;
 		} else if (option !== undefined && signalOptions.includes(option)) {
 			signal = value ?? null;
 			if (consumesNext) index += 1;
@@ -985,6 +988,7 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 			const flags = word.slice(1);
 			if (flags.includes("f")) fullMatch = true;
 			if (flags.includes("x")) exactMatch = true;
+			if (command === "killall" && flags.includes("r")) regexMatch = true;
 		}
 	}
 	// Signal 0 only tests whether a process exists.
@@ -1000,6 +1004,10 @@ function killByNameConsequence(command: string, args: ReadonlyArray<string>): st
 	if (names.length > 0 && fullMatch) {
 		const scope = narrowed.length > 0 ? ` ${narrowed}` : "";
 		return `${verb} every matching process (full command line, may also match the calling shell) matching ${list(names)}${scope}`;
+	}
+	if (command === "killall" && names.length > 0 && regexMatch) {
+		const scope = narrowed.length > 0 ? ` ${narrowed}` : "";
+		return `${verb} every matching process (regex pattern) matching ${list(names)}${scope}`;
 	}
 	if (command === "pkill" && names.length > 0 && !exactMatch) {
 		const scope = narrowed.length > 0 ? ` ${narrowed}` : "";

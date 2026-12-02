@@ -152,7 +152,11 @@ export interface AdmissionInput {
 	/** A tool-level confirmation rail required at every autonomy level. */
 	confirmationRuleId?: string;
 	/** What the confirmation rail tells the operator and a denied model; absent keeps the Slurm wording. */
-	confirmationText?: { detail: string; hints: ReadonlyArray<string> };
+	confirmationText?: {
+		detail: string;
+		hints: ReadonlyArray<string>;
+		mcpSkill?: { skill: string; server: string; digest: string };
+	};
 	authorization?: AdmissionAuthorization;
 	/** Adapter translation of each net decision (a registered tool's base action class). */
 	normalize?: (decision: SafetyDecision) => SafetyDecision;
@@ -598,6 +602,7 @@ function admit(input: AdmissionInput): AdmissionDisposition {
 			kind: "ask",
 			classification: decision.classification,
 			confirmationRuleId: input.confirmationRuleId,
+			...(input.confirmationText?.mcpSkill !== undefined ? { mcpSkill: input.confirmationText.mcpSkill } : {}),
 			rejection: {
 				short: `${call.tool} needs operator confirmation`,
 				detail:
