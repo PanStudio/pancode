@@ -19,8 +19,12 @@ import { RUN_OUTCOMES } from "../../core/telemetry/run-vocabulary.js";
 export const LEDGER_ENTRY_MAX_BYTES = 8192;
 /** Discretionary posts one attempt may land (D9). Not configurable. */
 export const LEDGER_POSTS_PER_ATTEMPT = 20;
-/** Maximum candidate scores attached to one contest verdict entry. */
-export const LEDGER_VERDICT_MAX_SCORES = 64;
+/**
+ * Maximum candidate scores attached to one contest verdict entry: one score per
+ * compete candidate, above today's 4-candidate cap and the planned 8-seat team
+ * cap, while keeping a verdict entry under the 8,192-byte entry cap.
+ */
+export const LEDGER_VERDICT_MAX_SCORES = 8;
 
 const COLLECTIVE_ID = "^c[1-9][0-9]*$";
 const SEAT_ID = "^m[1-9][0-9]*$";
