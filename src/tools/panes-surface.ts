@@ -61,37 +61,29 @@ export function createPanesAdmissionHooks(
 			const action = typeof rawArgs.action === "string" ? rawArgs.action : "";
 			if (action !== "focus" && action !== "zoom") return rawArgs;
 			const boundArgs: Record<string, unknown> = { ...rawArgs };
-			const rawTarget = typeof rawArgs.target === "string" ? rawArgs.target.trim() : "";
-			if (rawTarget.length === 0) {
-				boundKeyboardAdmissions.set(boundArgs, { kind: "refused", message: `panes: action=${action} requires target` });
+			const bind = (entry: BoundKeyboardAdmission): Record<string, unknown> => {
+				boundKeyboardAdmissions.set(boundArgs, entry);
 				return boundArgs;
-			}
+			};
+			const rawTarget = typeof rawArgs.target === "string" ? rawArgs.target.trim() : "";
+			if (rawTarget.length === 0) return bind({ kind: "refused", message: `panes: action=${action} requires target` });
 			if (action === "zoom") {
 				const zoomMode = rawArgs.zoom === "on" || rawArgs.zoom === "off" ? rawArgs.zoom : null;
-				if (zoomMode === null) {
-					boundKeyboardAdmissions.set(boundArgs, {
-						kind: "refused",
-						message: "panes: action=zoom requires zoom ('on' or 'off')",
-					});
-					return boundArgs;
-				}
+				if (zoomMode === null)
+					return bind({ kind: "refused", message: "panes: action=zoom requires zoom ('on' or 'off')" });
 				const resolved = await panes.resolveKeyboardTarget("zoom", rawTarget);
-				boundKeyboardAdmissions.set(
-					boundArgs,
+				return bind(
 					resolved.status === "resolved"
 						? { kind: "zoom", target: resolved, zoomMode }
 						: { kind: "refused", message: formatKeyboardTargetRefusal("zoom", resolved) },
 				);
-				return boundArgs;
 			}
 			const resolved = await panes.resolveKeyboardTarget("focus", rawTarget);
-			boundKeyboardAdmissions.set(
-				boundArgs,
+			return bind(
 				resolved.status === "resolved"
 					? { kind: "focus", target: resolved }
 					: { kind: "refused", message: formatKeyboardTargetRefusal("focus", resolved) },
 			);
-			return boundArgs;
 		},
 
 		confirmationFor(args): ToolConfirmation | undefined {

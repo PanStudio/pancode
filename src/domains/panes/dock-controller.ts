@@ -39,6 +39,7 @@ import {
 	type MuxPane,
 	type MuxPaneRef,
 	type MuxRect,
+	type MuxResizePaneResult,
 	type MuxTabGeometry,
 	type PanesShareCapReason,
 } from "./types.js";
@@ -357,6 +358,14 @@ export interface DockControllerOptions {
 	onTabRecreated?: (tabId: string, workspaceId: string, name: string) => void;
 }
 
+type DockWakeResult = {
+	ref: MuxPaneRef;
+	share?: number;
+	capped?: boolean;
+	capReason?: PanesShareCapReason;
+	stacked?: boolean;
+} | null;
+
 export interface DockController {
 	/** Live dock states, for status output. */
 	states(): ReadonlyArray<DockState>;
@@ -398,25 +407,11 @@ export interface DockController {
 	/** Park any owned pane (dock or named pane) into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<MuxPaneRef | null>;
 	/** Bring a parked pane back to its remembered tab, direction and share, without focusing it. */
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<{
-		ref: MuxPaneRef;
-		share?: number;
-		capped?: boolean;
-		capReason?: PanesShareCapReason;
-		stacked?: boolean;
-	} | null>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<DockWakeResult>;
 	/** True while `paneId` waits in the parking tab, whether dock or named pane. */
 	isParked(paneId: string): boolean;
 	/** Set any owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
-	resizePane(
-		paneId: string,
-		share: number,
-	): Promise<
-		{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-	>;
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	/** Update remembered home tab names when an owned tab is renamed while panes from it are parked. */
 	noteTabRenamed(previousName: string, name: string): void;
 	/** Logical owned tab names currently remembered by parked panes. */
@@ -539,9 +534,7 @@ async function resizeOwnedPane(
 	},
 	paneId: string,
 	share: number,
-): Promise<
-	{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-> {
+): Promise<MuxResizePaneResult> {
 	const { client, anchorPaneId, bySlot, parkedByPane, slotForPane, applyShare } = deps;
 	const slot = slotForPane(paneId);
 	if (slot !== null) {
@@ -607,13 +600,7 @@ async function wakeParkedNamedPane(
 	paneId: string,
 	parked: ParkedPane,
 	wakeOptions: { onRefused?: (reason: string) => void },
-): Promise<{
-	ref: MuxPaneRef;
-	share?: number;
-	capped?: boolean;
-	capReason?: PanesShareCapReason;
-	stacked?: boolean;
-} | null> {
+): Promise<DockWakeResult> {
 	const { client, anchorPaneId, isUsableTarget, move, resyncTab, liveTabIdForName, onTabRecreated, parkedByPane } = deps;
 	const anchorGeo = await client.paneLayout(anchorPaneId);
 	const panes = await client.paneList(anchorGeo.workspaceId);
@@ -1118,16 +1105,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			);
 		},
 
-		async wakePane(
-			paneId: string,
-			wakeOptions = {},
-		): Promise<{
-			ref: MuxPaneRef;
-			share?: number;
-			capped?: boolean;
-			capReason?: PanesShareCapReason;
-			stacked?: boolean;
-		} | null> {
+		async wakePane(paneId: string, wakeOptions = {}): Promise<DockWakeResult> {
 			const slot = slotForPane(paneId);
 			if (slot !== null) {
 				const ref = await this.show(slot, wakeOptions);
@@ -1159,12 +1137,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			return parkedByPane.has(paneId);
 		},
 
-		resizePane(
-			paneId: string,
-			share: number,
-		): Promise<
-			{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-		> {
+		resizePane(paneId: string, share: number): Promise<MuxResizePaneResult> {
 			return resizeOwnedPane({ client, anchorPaneId, bySlot, parkedByPane, slotForPane, applyShare }, paneId, share);
 		},
 

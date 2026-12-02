@@ -28,6 +28,7 @@ import {
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneRecord,
 	type MuxPaneRef,
+	NO_ANCHOR_BACKGROUND_REFUSAL,
 	PANE_PLACEMENTS,
 	type PanesShareCapReason,
 } from "../domains/panes/index.js";
@@ -170,6 +171,9 @@ async function openSingletonDockView(
 					? "the workers pane is not wired in this session"
 					: "the board dock is not wired in this session",
 		};
+	}
+	if (hidden && deps.mux.detection().self.paneId === null) {
+		return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
 	}
 	const opened = await controller.ensureOpen({
 		...(hidden ? { hidden: true } : {}),
@@ -340,6 +344,12 @@ export function createPanesRuntime(deps: PanesRuntimeDeps): PanesOperations {
 		}
 		if (!yaziController) {
 			return { status: "unavailable", reason: "the files pane return path is not ready" };
+		}
+		if (options.hidden && !deps.mux.available()) {
+			return { status: "unavailable", reason: unavailableReason(deps.mux) };
+		}
+		if (options.hidden && deps.mux.detection().self.paneId === null) {
+			return { status: "refused", reason: NO_ANCHOR_BACKGROUND_REFUSAL };
 		}
 		const pendingId = beginPendingOpen(preset.id);
 		try {

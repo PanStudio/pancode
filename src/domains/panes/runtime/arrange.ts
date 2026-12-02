@@ -16,9 +16,10 @@ import {
 	type MuxOwnedTab,
 	type MuxPaneKind,
 	type MuxPaneRef,
+	type MuxResizePaneResult,
 	type MuxSnapshot,
 	type MuxTabLayout,
-	type PanesShareCapReason,
+	type MuxWakePaneResult,
 } from "../types.js";
 import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs } from "./context.js";
 
@@ -209,19 +210,9 @@ export interface MuxCloseTabResult {
 
 export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	resizePane(
-		paneId: string,
-		share: number,
-	): Promise<
-		{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-	>;
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	parkPane(paneId: string): Promise<boolean>;
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<
-		{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean } | { ok: false }
-	>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -252,12 +243,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async resizePane(
-			paneId: string,
-			share: number,
-		): Promise<
-			{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-		> {
+		async resizePane(paneId: string, share: number): Promise<MuxResizePaneResult> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 		},
@@ -276,12 +262,7 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async wakePane(
-			paneId: string,
-			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<
-			{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean } | { ok: false }
-		> {
+		async wakePane(paneId: string, wakeOptions?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult> {
 			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt(
 				"wakePane",

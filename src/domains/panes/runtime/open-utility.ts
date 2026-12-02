@@ -9,7 +9,7 @@ import {
 } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import { findOwnedTabByName, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
+import { findOwnedTabByName, type MuxOwnedTab, type MuxPaneRef, NO_ANCHOR_BACKGROUND_REFUSAL } from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -153,9 +153,9 @@ export async function openUtilityPaneImpl(
 				// A refusal (anchor too small) is an answer, not a failure.
 				if (placed === null) return null;
 				ref = placed;
-			} else if (request.where === "background") {
+			} else if (request.where === "background" || request.dock?.hidden) {
 				if (!docks) {
-					return refusePlacement("cannot open a background pane without an anchor PanCode pane");
+					return refusePlacement(NO_ANCHOR_BACKGROUND_REFUSAL);
 				}
 				ref = await docks.openBackground({
 					cwd: request.cwd,

@@ -10,10 +10,12 @@ export type {
 	MuxPanePlacement,
 	MuxPaneRecord,
 	MuxPaneRef,
+	MuxResizePaneResult,
 	MuxTabLayout,
+	MuxWakePaneResult,
 	PanesShareCapReason,
 } from "./types.js";
-export { findOwnedTabByName, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
+export { findOwnedTabByName, NO_ANCHOR_BACKGROUND_REFUSAL, PANE_LAYOUTS, PANE_PLACEMENTS } from "./types.js";
 export {
 	describeYaziProfile,
 	ensureYaziProfile,

@@ -45,10 +45,11 @@ import {
 	type MuxPanePurpose,
 	type MuxPaneRecord,
 	type MuxPaneRef,
+	type MuxResizePaneResult,
 	type MuxSelfReport,
 	type MuxSnapshot,
 	type MuxTabLayout,
-	type PanesShareCapReason,
+	type MuxWakePaneResult,
 } from "./types.js";
 
 export type { MuxOpenUtilityPaneRequest, MuxPaneOpenFailure };
@@ -127,21 +128,11 @@ export interface MuxContract extends DomainContract {
 	/** Zoom or unzoom PanCode's own anchor pane. */
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
 	/** Set an owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
-	resizePane(
-		paneId: string,
-		share: number,
-	): Promise<
-		{ ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason } | { ok: false; reason?: string }
-	>;
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	/** Park any owned pane into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<boolean>;
 	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<
-		{ ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean } | { ok: false }
-	>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	/** True while an owned pane is parked (dock or named pane). */
 	isParked(paneId: string): boolean;
 	/** Rearrange live panes in an owned tab (or PanCode's own tab when omitted). */
