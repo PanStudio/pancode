@@ -4,6 +4,7 @@ import { doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import type { DomainContext, DomainName } from "../../src/core/domain-loader.js";
 import type { BudgetAlertPayload } from "../../src/core/telemetry/live-events.js";
@@ -13,7 +14,7 @@ import { createSchedulingBundle } from "../../src/domains/scheduling/extension.j
 import type { TelemetryContract } from "../../src/domains/telemetry/contract.js";
 import { createEngineAgent } from "../../src/engine/agent.js";
 import { openAICompletionsApiProvider } from "../../src/engine/apis/openai-completions.js";
-import type { Model } from "../../src/engine/types.js";
+import { type Model, zeroUsage } from "../../src/engine/types.js";
 import { budgetAlertNotice } from "../../src/interactive/bus-notices.js";
 import { type ChatLoopEvent, createChatLoop } from "../../src/session-control/chat-loop.js";
 import { dispatchStubContext } from "../harness/dispatch-stub-context.js";
@@ -343,5 +344,95 @@ it("an unpriced model on a route that reports its own cost still stops at the ce
 		f.loop.dispose();
 		f.wire.dispose();
 		await f.loop.whenSettled();
+	}
+});
+
+// The 13:57 hang: a stream that went silent after its first token and ignored the watchdog's abort held the turn,
+// and the messages queued behind it, until the process ended. The watchdog now cuts it one window after the abort.
+it("a stream that goes silent after its first token and ignores the abort is cut, so the turn retries and the queued answer arrives", {
+	timeout: 20_000,
+}, async () => {
+	const settings = structuredClone(DEFAULT_SETTINGS);
+	settings.chat.prewarm = false;
+	settings.chat.connection = connection.id;
+	settings.chat.model = model.id;
+	settings.chat.thinkingLevel = "off";
+	settings.chat.retry = {
+		...settings.chat.retry,
+		enabled: true,
+		baseDelayMs: 1,
+		streamStallMs: 150,
+		firstTokenStallMs: 5_000,
+	};
+	// A generic route, whose ladder retries a stall; LiteLLM's ends the turn once it streamed output.
+	settings.connections = [{ ...connection, runtime: "openai-compat", defaultModel: model.id }];
+	const runtime: RuntimeDescriptor = {
+		...litellm,
+		id: "openai-compat",
+		auth: "none",
+		defaultCapabilities: capabilities,
+		synthesizeModel: () => ({ ...model, contextWindow: 131072, maxTokens: 4096 }),
+	};
+	const context = dispatchStubContext({ settings, runtime });
+	// The open stream of a real wedged request keeps Node alive; the production watchdog is unref'd. Bounded, so a
+	// regression fails instead of holding the process.
+	const keepAlive = setTimeout(() => {}, 15_000);
+	let calls = 0;
+	const reply = (text: string) => ({
+		role: "assistant" as const,
+		content: [{ type: "text" as const, text }],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: zeroUsage(),
+		stopReason: "stop" as const,
+		timestamp: Date.now(),
+	});
+	const events: ChatLoopEvent[] = [];
+	const loop = createChatLoop({
+		getSettings: () => settings,
+		providers: context.getContract("providers") as ProvidersContract,
+		knownConnections: () => new Set([connection.id]),
+		bus: context.bus,
+		createAgent: (options) =>
+			createEngineAgent({
+				...options,
+				// The first request streams one delta, then goes silent and ignores its signal, as a wedged SDK stream does.
+				streamFn: (_model, requestContext) => {
+					calls += 1;
+					const stream = createAssistantMessageEventStream();
+					const queued = JSON.stringify(requestContext.messages).includes("QUEUED");
+					const said = queued ? "QUEUED_ANSWER" : calls === 1 ? "PARTIAL" : "RECOVERED";
+					const answer = reply(said);
+					queueMicrotask(() => {
+						stream.push({ type: "start", partial: answer });
+						stream.push({ type: "text_start", contentIndex: 0, partial: answer });
+						stream.push({ type: "text_delta", contentIndex: 0, delta: said, partial: answer });
+						if (calls === 1 && !queued) return;
+						stream.push({ type: "done", reason: "stop", message: answer });
+						stream.end();
+					});
+					return stream;
+				},
+			}),
+	});
+	let queued: Promise<void> | null = null;
+	loop.onEvent((event) => {
+		events.push(event);
+		// Typed while the cut request waits for its retry, as in engine-neon's repro.
+		if (event.type === "retry_status" && event.status.phase === "retrying" && queued === null)
+			queued = loop.submit("QUEUED");
+	});
+	try {
+		await loop.submit("hello");
+		await queued;
+		await loop.whenSettled();
+		const text = events.map((event) => (event.type === "text_delta" ? event.delta : "")).join("");
+		match(text, /RECOVERED/u, "the cut request was retried");
+		match(text, /QUEUED_ANSWER/u, "the message queued behind it ran");
+	} finally {
+		clearTimeout(keepAlive);
+		loop.dispose();
+		await loop.whenSettled();
 	}
 });
