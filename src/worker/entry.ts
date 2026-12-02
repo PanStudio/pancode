@@ -512,7 +512,10 @@ async function main(): Promise<number> {
 		process.stderr.write("[worker] control channel closed; aborting run\n");
 		abortOnce("owner_channel_closed");
 		if (forceExit !== null) return;
-		forceExit = setTimeout(() => process.exit(1), CHANNEL_CLOSE_EXIT_GRACE_MS);
+		forceExit = setTimeout(() => {
+			killLiveCommandGroups();
+			process.exit(1);
+		}, CHANNEL_CLOSE_EXIT_GRACE_MS);
 		forceExit.unref?.();
 	});
 	// A gap in the bulk trail cannot seal as a complete run, so the run stops

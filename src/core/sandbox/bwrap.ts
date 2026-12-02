@@ -282,8 +282,9 @@ export function buildBwrapInvocation(
 		file: "/bin/sh",
 		args: [
 			"-c",
-			retry ? retryingLaunch(source) : `filter=$1; shift; exec "$@"${source}`,
+			retry ? PDEATHSIG_BOOTSTRAP : `filter=$1; shift; exec "$@"${source}`,
 			"pancode-sandbox",
+			...(retry ? [retryingLaunch(source)] : []),
 			spec.seccompFilter ?? "",
 			...(retry ? [vanishableSpans.join(" ")] : []),
 			bwrapPath,
@@ -291,6 +292,24 @@ export function buildBwrapInvocation(
 		],
 	};
 }
+
+/**
+ * Arm PR_SET_PDEATHSIG(SIGKILL) on the retrying launcher shell itself before it spawns bwrap.
+ * bwrap's own `--die-with-parent` watches its direct parent (this shell), not PanCode: without this,
+ * `kill -9` on PanCode or an abrupt worker exit reparents the wrapper shell to init and orphans the
+ * sandboxed command. `exec setpriv` preserves this process's PID and parent, and re-checking `$PPID`
+ * closes the window before `prctl` runs.
+ */
+const PDEATHSIG_BOOTSTRAP = [
+	"script=$1; shift; ppid=$PPID",
+	"for sp in /usr/bin/setpriv /bin/setpriv; do",
+	'	if [ -x "$sp" ]; then',
+	'		sh=/bin/sh; [ -n "$BASH_VERSION" ] && [ -x /bin/bash ] && sh=/bin/bash',
+	'		exec "$sp" --pdeathsig KILL "$sh" -c "$script" pancode-sandbox "$ppid" "$@"',
+	"	fi",
+	"done",
+	'exec /bin/sh -c "$script" pancode-sandbox "" "$@"',
+].join("\n");
 
 /**
  * The launcher script for a launch with masks. Before exec'ing bwrap, it drops
@@ -309,7 +328,8 @@ export function buildBwrapInvocation(
  */
 function retryingLaunch(source: string): string {
 	return [
-		"filter=$1; opt=$2; shift 2",
+		'if [ -n "$1" ] && [ "$PPID" -ne "$1" ]; then exit 1; fi',
+		"filter=$2; opt=$3; shift 3",
 		"next_span() {",
 		'	if [ -z "$pending" ]; then tp=""; return; fi',
 		`	tp=\${pending%%:*}; rest=\${pending#*:}; tl=\${rest%% *}`,
