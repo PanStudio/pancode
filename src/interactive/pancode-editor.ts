@@ -48,7 +48,6 @@ export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
 	private bracketedPasteActive = false;
 	private revision = 0;
-	private railAnimationTime = 0;
 	private renderedSkinEpoch = skinEpoch();
 	private readonly surfacePainters = new Map<string, (line: string) => string>();
 	private renderedBottomRail = "";
@@ -338,8 +337,8 @@ export class PancodeEditor extends Editor {
 		return {
 			phase: attention ? "attention" : mode !== "MESSAGE" ? "working" : "idle",
 			yolo: this.chrome.getAutonomy?.() === "yolo",
-			animate: attention && (this.chrome.getMotionEnabled?.() ?? false),
-			now: this.railAnimationTime,
+			animate: false,
+			now: 0,
 			...(attention ? { tone: "attentionRail" as const } : {}),
 		};
 	}
@@ -359,7 +358,6 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const yolo = this.chrome.getAutonomy?.() === "yolo";
-		const animating = mode === "CONFIRM" && (this.chrome.getMotionEnabled?.() ?? false);
 		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
 		const draftOp =
 			mode === "FOLLOW-UP" && text.length > 0 && steer === null ? (this.chrome.getDraftOperator?.(text) ?? "") : "";
@@ -368,10 +366,8 @@ export class PancodeEditor extends Editor {
 		const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
 		const queueKey = queuedCount > 0 ? (this.chrome.getQueueReviewKeyLabel?.() ?? "") : "";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const cacheKey = animating
-			? null
-			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}`;
-		if (cacheKey !== null && this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
+		const cacheKey = `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${text.length > 0 ? 1 : 0}|${draftOp}|${steerKey}|${noteKey}|${queuedCount}|${queueKey}`;
+		if (this.topBorderCache?.key === cacheKey) return this.topBorderCache.line;
 		const theme = pancodeTheme();
 		const rail = this.railState(mode);
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -426,7 +422,7 @@ export class PancodeEditor extends Editor {
 			},
 			rail,
 		);
-		if (cacheKey !== null) this.topBorderCache = { key: cacheKey, line };
+		this.topBorderCache = { key: cacheKey, line };
 		return line;
 	}
 
@@ -496,7 +492,6 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const yolo = this.chrome.getAutonomy?.() === "yolo";
-		const animating = mode === "CONFIRM" && (this.chrome.getMotionEnabled?.() ?? false);
 		const showingAutocomplete = this.isShowingAutocomplete();
 		const steer = mode === "CONFIRM" ? null : this.steerTarget(text);
 		const hiddenTotal = this.renderedTopHidden + hiddenLineCount;
@@ -525,10 +520,9 @@ export class PancodeEditor extends Editor {
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
 		const terms = mode === "CONFIRM" ? (this.chrome.getPermissionTerms?.() ?? "closed") : "closed";
 		const steerKey = steer ? `${steer.agentId}\x01${steer.live ? 1 : 0}\x01${steer.queued ? 1 : 0}` : "";
-		const cacheKey =
-			animating || showingAutocomplete
-				? null
-				: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}`;
+		const cacheKey = showingAutocomplete
+			? null
+			: `${width}|${hiddenLineCount}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo ? 1 : 0}|${mode === "CONFIRM" ? `${text.length > 0 ? 1 : 0}|${inspection}|${terms}` : ""}|${steerKey}|${leadShellKind}|${leadShellLearned ? 1 : 0}|${leadLineCount}`;
 		if (cacheKey !== null && this.bottomBorderCache?.key === cacheKey) {
 			this.renderedBottomRail = this.bottomBorderCache.line;
 			return this.renderedBottomRail;
@@ -1043,9 +1037,8 @@ export class PancodeEditor extends Editor {
 		const text = this.getText();
 		const mode = composerMode(this.chrome, text);
 		const docked = dockTop(this.dockHost);
-		const animating = mode === "CONFIRM" && (this.chrome.getMotionEnabled?.() ?? false);
 		let surfaceKey: string | null = null;
-		if (docked === null && !this.isShowingAutocomplete() && !animating) {
+		if (docked === null && !this.isShowingAutocomplete()) {
 			const cursor = this.getCursor();
 			const yolo = this.chrome.getAutonomy?.() === "yolo";
 			const queuedCount = this.chrome.getQueuedFollowUpCount?.() ?? 0;
@@ -1078,14 +1071,13 @@ export class PancodeEditor extends Editor {
 		}
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
 		const theme = pancodeTheme();
-		this.railAnimationTime = this.chrome.getAnimationTime?.() ?? performance.now();
 		if (docked !== null && !docked.keepComposer) {
 			this.autocompleteDockOpen = false;
 			const rail: EditorRailState = {
 				phase: docked.frame.dockAwaitingInput?.() === true ? "attention" : "idle",
 				yolo: this.chrome.getAutonomy?.() === "yolo",
 				animate: false,
-				now: this.railAnimationTime,
+				now: 0,
 				...(docked.approval && docked.island !== true ? { tone: "attentionRail" as const } : {}),
 			};
 			const { lines, bodyEnd } = this.renderDock(docked, safeWidth, theme, rail);

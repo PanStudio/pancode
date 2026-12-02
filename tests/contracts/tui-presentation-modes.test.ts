@@ -297,7 +297,11 @@ test("FX-19b ASCII mode: the framed Fleet Runs board keeps its rail, counts, fac
 	ok(unicode.some((line) => line.includes("[↑↓] select · [Enter] detail · [m] steer · [x] cancel · [Esc] close")));
 	ok(unicode.some((line) => line.includes("1–9 of 17 runs")));
 	ok(unicode.some((line) => line.includes("1 of 17 runs · 16 hidden while the detail is open")));
-	ok(unicode.some((line) => /status +● running · slots 1\/4 copilot · first output after 3\.83s …/u.test(line)));
+	ok(
+		unicode.some((line) =>
+			/status +(?:●|[⣾⣽⣻⢿⡿⣟⣯⣷]) running · slots 1\/4 copilot · first output after 3\.83s …/u.test(line),
+		),
+	);
 	ok(unicode.some((line) => / ≥10\.0k +≥150 /u.test(line)));
 	ok(unicode.some((line) => line.includes("prompt ≥10,000 · out ≥150")));
 });

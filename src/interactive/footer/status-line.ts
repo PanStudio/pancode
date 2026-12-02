@@ -240,7 +240,7 @@ export function renderPhaseSegment(
 		return `${theme.fg("success", GLYPH.ok)} ${theme.fg("success", "ready")}`;
 	}
 
-	const spin = theme.fg("harnessAction", spinnerFrame(state.tick));
+	const spin = theme.fg("harnessAction", spinnerFrame(state.tick, true));
 	const start =
 		(status.phase === "tool_running" ? status.toolStartedAt : undefined) ?? status.phaseSince ?? status.since;
 	const clock = formatWaitClock(start > 0 ? Math.max(0, now - start) : 0);
