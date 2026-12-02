@@ -115,11 +115,16 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		const protectedArtifacts = protectedArtifactReceiptSummary(attempt.spec.protectedArtifactState);
 		const finalToolStats = snapshotToolStats(toolStats);
 		const checkFreshness = runEffects.checkFreshness();
+		const effectsSnapshot = runEffects.snapshot();
 		const typedValidations = [
 			...typedValidationFactsFromVerifyCalls(finalToolStats, verifyCalls.calls, checkFreshness),
-			...typedValidationFactsFromObservedEffects(runEffects.snapshot()),
+			...typedValidationFactsFromObservedEffects(effectsSnapshot),
 		];
-		const unclassified = unclassifiedAfterLastCheck(runEffects.snapshot());
+		const unclassified = unclassifiedAfterLastCheck(effectsSnapshot);
+		const observedReads =
+			(lifecycle.readOnly || req.council !== undefined) && (effectsSnapshot.readPaths?.size ?? 0) > 0
+				? [...(effectsSnapshot.readPaths ?? [])].sort()
+				: [];
 		const unfinished = snapshotUnfinishedTools(inFlightTools);
 		const telemetryIngestionErrors = telemetryIngestionErrorsOf(result);
 		const workspaceMutationPossible =
@@ -182,6 +187,9 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 			...(tokenMeter.toolRounds ? { toolRounds: tokenMeter.toolRounds } : {}),
 			...(upstreamResponses.length > 0 ? { upstreamResponses: [...upstreamResponses] } : {}),
 			...(capturedOutput !== undefined ? { output: capturedOutput } : {}),
+			...(observedReads.length > 0
+				? { readPaths: { count: observedReads.length, paths: observedReads.slice(0, 64) } }
+				: {}),
 			...(attempt.externalTelemetry ? { externalTelemetry: attempt.externalTelemetry } : {}),
 			compiledPromptHash: lifecycle.compiledPromptHash,
 			staticCompositionHash: lifecycle.staticCompositionHash,
