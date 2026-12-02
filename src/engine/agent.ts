@@ -211,7 +211,6 @@ export async function compactEngineCodex(
 		options: {
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			pancodeProviderCheckpointObserved: (handle, tokens) => providerCheckpointObservers.get(agent)?.(handle, tokens),
-			...(agent.onProviderStreamEvent ? { onProviderStreamEvent: agent.onProviderStreamEvent } : {}),
 			...(apiKey === undefined ? {} : { apiKey }),
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
@@ -219,7 +218,6 @@ export async function compactEngineCodex(
 			...(sessionId === undefined ? {} : { sessionId }),
 			...(agent.transport === undefined ? {} : { transport: agent.transport }),
 			...(agent.onPayload === undefined ? {} : { onPayload: agent.onPayload }),
-			...(agent.onResponse === undefined ? {} : { onResponse: agent.onResponse }),
 		},
 		...(options.onUsage ? { onUsage: options.onUsage } : {}),
 	});
@@ -555,7 +553,6 @@ export async function engineLiveTurnRequest(
 		options: {
 			...(agent.sessionId !== undefined ? { sessionId: agent.sessionId } : {}),
 			...(pinned ? { pancodePinnedPrefix: pinned } : {}),
-			...(agent.thinkingBudgets !== undefined ? { thinkingBudgets: agent.thinkingBudgets } : {}),
 			...(agent.transport !== undefined ? { transport: agent.transport } : {}),
 		},
 	};

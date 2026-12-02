@@ -22,7 +22,6 @@ import type {
 	Model,
 	SimpleStreamOptions,
 	TextContent,
-	ThinkingBudgets,
 	Tool,
 	ToolCall,
 	ToolResultMessage,
@@ -52,8 +51,6 @@ export interface AgentToolResult<T = JsonValue | undefined> {
 	content: (TextContent | ImageContent)[];
 	/** Structured details for logs and the UI. */
 	details: T;
-	/** A machine-readable result for programmatic callers; never sent to the model. */
-	structuredContent?: JsonValue;
 	/** The tool execution's own usage, outside the main context accounting. */
 	usage?: Usage;
 	/** A failure reported without throwing: the model reads `content` as an error result. */
@@ -70,7 +67,7 @@ type IsAny<T> = boolean extends (T extends never ? true : false) ? true : false;
 
 /** The arguments `execute` receives: TypeBox's static type of the tool's parameter schema, any for `AnyAgentTool`. */
 // biome-ignore lint/suspicious/noExplicitAny: a tool the loop holds without its schema type takes any arguments.
-export type AgentToolParams<TParameters extends object> = IsAny<TParameters> extends true ? any : Static<TParameters>;
+type AgentToolParams<TParameters extends object> = IsAny<TParameters> extends true ? any : Static<TParameters>;
 
 /** A tool the loop runs, typed by its parameter schema and the details its results carry. */
 // biome-ignore lint/suspicious/noExplicitAny: a tool's details are its own; the loop forwards them unread.
@@ -151,8 +148,6 @@ export interface AgentState {
 	readonly isStreaming: boolean;
 	/** The partial assistant message being streamed, if any. */
 	readonly streamingMessage?: AgentMessage | undefined;
-	/** Ids of the tool calls running now. */
-	readonly pendingToolCalls: ReadonlySet<string>;
 	/** The error of the latest failed or aborted assistant turn, if any; turn recovery clears it before a retry. */
 	errorMessage?: string | undefined;
 }
@@ -176,7 +171,7 @@ export interface BeforeToolCallContext {
 }
 
 /** `block` keeps the call from running; the model reads `reason` as its error result. */
-export interface BeforeToolCallResult {
+interface BeforeToolCallResult {
 	block?: boolean;
 	reason?: string;
 	/** Stop after this batch, when every finalized result in it says so. */
@@ -194,7 +189,7 @@ export interface AgentTurnContext {
 }
 
 /** `continue` asks for one more request; `end` ends the run. Undefined keeps the normal scheduling. */
-export type AgentTurnDecision = { action: "continue" } | { action: "end" };
+type AgentTurnDecision = { action: "continue" } | { action: "end" };
 
 /** Runs after a turn's message and tool results, before `turn_end`. Error and aborted turns end the run regardless. */
 export type FinishTurn = (
@@ -207,16 +202,11 @@ export interface AgentLoopTurnUpdate {
 	context?: AgentContext;
 	/** Appended with the normal message events. */
 	messages?: AgentMessage[];
-	model?: Model<Api>;
-	thinkingLevel?: ThinkingLevel;
 }
-
-/** The completed turn a continuing run is about to follow. */
-export type PrepareNextTurnContext = AgentTurnContext;
 
 /** Runs after `turn_end` when the run continues, before the next turn starts. */
 export type PrepareNextTurnWithContext = (
-	context: PrepareNextTurnContext,
+	context: AgentTurnContext,
 	signal?: AbortSignal,
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
@@ -226,9 +216,7 @@ export type PrepareNextTurn = (
 ) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 
 /** The state a new agent starts from; `systemPrompt` and `tools` become the leading system message. */
-export type AgentInitialState = Partial<
-	Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">
->;
+type AgentInitialState = Partial<Pick<AgentState, "systemPrompt" | "model" | "thinkingLevel" | "tools" | "messages">>;
 
 /** What PanCode configures an agent with. */
 export interface AgentOptions {
@@ -264,13 +252,10 @@ export interface EngineAgent {
 	streamFunction: StreamFn;
 	getApiKey?: ((provider: string) => Promise<string | undefined> | string | undefined) | undefined;
 	onPayload?: SimpleStreamOptions["onPayload"] | undefined;
-	onResponse?: SimpleStreamOptions["onResponse"] | undefined;
-	onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"] | undefined;
 	finishTurn?: FinishTurn | undefined;
 	prepareNextTurn?: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext?: PrepareNextTurnWithContext | undefined;
 	sessionId?: string | undefined;
-	thinkingBudgets?: ThinkingBudgets | undefined;
 	transport: Transport;
 	maxRetryDelayMs?: number | undefined;
 	steeringMode: QueueMode;

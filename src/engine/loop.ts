@@ -69,18 +69,9 @@ const NO_MODEL: Model<Api> = {
 type LoopState = { -readonly [K in keyof AgentState]: AgentState[K] };
 
 /** What every request of a run carries besides its key, reasoning level and signal. */
-type RequestOptions = Pick<
-	SimpleStreamOptions,
-	| "sessionId"
-	| "onPayload"
-	| "onResponse"
-	| "onProviderStreamEvent"
-	| "transport"
-	| "thinkingBudgets"
-	| "maxRetryDelayMs"
->;
+type RequestOptions = Pick<SimpleStreamOptions, "sessionId" | "onPayload" | "transport" | "maxRetryDelayMs">;
 
-/** What a run reads when it starts; a turn update replaces the model and reasoning level. */
+/** What a run reads when it starts. */
 interface RunConfig {
 	model: Model<Api>;
 	reasoning: SimpleStreamOptions["reasoning"];
@@ -108,10 +99,6 @@ interface FinalizedToolCall {
 type ToolCallPreparation =
 	| { kind: "immediate"; result: AgentToolResult<unknown>; isError: boolean }
 	| { kind: "prepared"; toolCall: AgentToolCall; tool: AnyAgentTool; args: unknown };
-
-function reasoningFor(level: AgentState["thinkingLevel"]): SimpleStreamOptions["reasoning"] {
-	return level === "off" ? undefined : level;
-}
 
 /** The provider messages of a transcript, when no `convertToLlm` is given. */
 function providerMessages(messages: AgentMessage[]): Message[] {
@@ -143,7 +130,6 @@ function loopState(initial: AgentOptions["initialState"]): LoopState {
 		},
 		isStreaming: false,
 		streamingMessage: undefined,
-		pendingToolCalls: new Set(),
 		errorMessage: undefined,
 	};
 }
@@ -195,13 +181,10 @@ export class LoopAgent implements EngineAgent {
 	streamFunction: StreamFn;
 	getApiKey: AgentOptions["getApiKey"];
 	onPayload: SimpleStreamOptions["onPayload"];
-	onResponse: SimpleStreamOptions["onResponse"];
-	onProviderStreamEvent: SimpleStreamOptions["onProviderStreamEvent"];
 	finishTurn: FinishTurn | undefined;
 	prepareNextTurn: PrepareNextTurn | undefined;
 	prepareNextTurnWithContext: PrepareNextTurnWithContext | undefined;
 	sessionId: string | undefined;
-	thinkingBudgets: SimpleStreamOptions["thinkingBudgets"];
 	transport: NonNullable<SimpleStreamOptions["transport"]>;
 	maxRetryDelayMs: number | undefined;
 
@@ -212,8 +195,6 @@ export class LoopAgent implements EngineAgent {
 		this.streamFunction = options.streamFn;
 		this.getApiKey = options.getApiKey;
 		this.onPayload = options.onPayload;
-		this.onResponse = undefined;
-		this.onProviderStreamEvent = undefined;
 		this.beforeToolCall = options.beforeToolCall;
 		this.finishTurn = options.finishTurn;
 		this.prepareNextTurn = options.prepareNextTurn;
@@ -221,7 +202,6 @@ export class LoopAgent implements EngineAgent {
 		this.steeringQueue = new MessageQueue(options.steeringMode ?? "one-at-a-time");
 		this.followUpQueue = new MessageQueue(options.followUpMode ?? "one-at-a-time");
 		this.sessionId = options.sessionId;
-		this.thinkingBudgets = undefined;
 		this.transport = "auto";
 		this.maxRetryDelayMs = options.maxRetryDelayMs;
 		this.toolExecution = options.toolExecution ?? "parallel";
@@ -290,7 +270,6 @@ export class LoopAgent implements EngineAgent {
 		this.loopState.messages = baseline ? [baseline] : [];
 		this.loopState.isStreaming = false;
 		this.loopState.streamingMessage = undefined;
-		this.loopState.pendingToolCalls = new Set();
 		this.loopState.errorMessage = undefined;
 		this.clearAllQueues();
 	}
@@ -358,14 +337,11 @@ export class LoopAgent implements EngineAgent {
 		let skipSteeringPoll = skipInitialSteeringPoll;
 		return {
 			model: this.loopState.model,
-			reasoning: reasoningFor(this.loopState.thinkingLevel),
+			reasoning: this.loopState.thinkingLevel === "off" ? undefined : this.loopState.thinkingLevel,
 			request: {
 				...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}),
 				...(this.onPayload !== undefined ? { onPayload: this.onPayload } : {}),
-				...(this.onResponse !== undefined ? { onResponse: this.onResponse } : {}),
-				...(this.onProviderStreamEvent !== undefined ? { onProviderStreamEvent: this.onProviderStreamEvent } : {}),
 				transport: this.transport,
-				...(this.thinkingBudgets !== undefined ? { thinkingBudgets: this.thinkingBudgets } : {}),
 				...(this.maxRetryDelayMs !== undefined ? { maxRetryDelayMs: this.maxRetryDelayMs } : {}),
 			},
 			toolExecution: this.toolExecution,
@@ -410,7 +386,6 @@ export class LoopAgent implements EngineAgent {
 		} finally {
 			this.loopState.isStreaming = false;
 			this.loopState.streamingMessage = undefined;
-			this.loopState.pendingToolCalls = new Set();
 			this.activeRun?.resolve();
 			this.activeRun = undefined;
 		}
@@ -448,15 +423,6 @@ export class LoopAgent implements EngineAgent {
 				state.streamingMessage = undefined;
 				state.messages.push(event.message);
 				break;
-			case "tool_execution_start":
-				state.pendingToolCalls = new Set([...state.pendingToolCalls, event.toolCallId]);
-				break;
-			case "tool_execution_end": {
-				const pending = new Set(state.pendingToolCalls);
-				pending.delete(event.toolCallId);
-				state.pendingToolCalls = pending;
-				break;
-			}
 			case "turn_end":
 				if (event.message.role === "assistant" && event.message.errorMessage)
 					state.errorMessage = event.message.errorMessage;
@@ -523,13 +489,12 @@ async function runContinuation(
 async function runTurns(
 	initialContext: AgentContext,
 	newMessages: AgentMessage[],
-	initialConfig: RunConfig,
+	config: RunConfig,
 	signal: AbortSignal,
 	emit: Emit,
 	stream: StreamFn,
 ): Promise<void> {
 	let context = initialContext;
-	let config = initialConfig;
 	let lastTurn: AgentTurnContext | undefined;
 	let explicitContinuation = false;
 	// The operator may have typed while the run was being set up.
@@ -543,11 +508,6 @@ async function runTurns(
 				if (update) {
 					context = update.context ?? context;
 					prepared = update.messages ?? [];
-					config = {
-						...config,
-						model: update.model ?? config.model,
-						reasoning: update.thinkingLevel === undefined ? config.reasoning : reasoningFor(update.thinkingLevel),
-					};
 				}
 				// Preparing can take long (a compaction). Pick up steering queued meanwhile, but poll only when the
 				// earlier poll found nothing, or one-at-a-time mode would deliver two messages to this turn.
