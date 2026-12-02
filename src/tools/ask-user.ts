@@ -1195,13 +1195,18 @@ export function createAskUserTool(deps: AskUserToolDeps = {}): ToolSpec {
 			if (!normalized.call) return { kind: "error", message: `ask_user: ${normalized.error ?? "invalid input"}` };
 			const call = normalized.call;
 			const turnPolicy = options?.askUserPolicy;
+			const operatorOnlyCall = (call.questions ?? []).some((question) => question.operator_only === true);
 			// Proceeding closes the interview and a revision is usually completed
 			// first, so the ask that follows either hit already_complete on 5 of 9
-			// real episodes. Only a kept plan refuses another card.
+			// real episodes. Only a kept plan refuses another card. An author gate
+			// (`operator_only`) in a later step of the same turn always runs as a
+			// fresh standalone round so it reaches the operator or `--answers`.
 			const standalone =
 				call.action === "ask" &&
 				turnPolicy?.status === "complete" &&
-				(call.mode === "single_question" || turnPolicy.asksAfterClose === true);
+				(call.mode === "single_question" ||
+					turnPolicy.asksAfterClose === true ||
+					(operatorOnlyCall && !closedUnattended(turnPolicy)));
 			const policy = standalone ? createStandalonePolicy(options) : (turnPolicy ?? createStandalonePolicy(options));
 			if (standalone && turnPolicy?.planOnly !== undefined) policy.planOnly = turnPolicy.planOnly;
 			hydratePolicy(policy, options);
