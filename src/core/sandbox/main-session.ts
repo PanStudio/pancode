@@ -11,6 +11,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -20,6 +21,8 @@ import type { EgressSettings, HomeReadsSettings } from "../defaults.js";
 import { makeDirectorySync } from "../make-directory.js";
 import { canonicalizePath } from "../path-canonical.js";
 import { isSameOrDescendant, isStrictDescendant, relativePathEscapes } from "../path-containment.js";
+import { ownerIdentity, ownerIsThisProcess } from "../process-identity.js";
+import { withStateFileLockSync } from "../state-file-lock.js";
 import { renderCount } from "../telemetry/render.js";
 import { toolEnvBoardFactsDirectory } from "../tool-env-controls.js";
 import {
@@ -48,6 +51,13 @@ import {
 import { buildSandboxInvocation } from "./invocation.js";
 import type { SandboxPlanFacts } from "./launch-record.js";
 import { withMountAliases } from "./mount-aliases.js";
+import {
+	isHolderLive,
+	moveCorruptRecordAside,
+	type OwnerHolders,
+	readOwnerHolders,
+	writeOwnerHolders,
+} from "./owner-holders.js";
 import { holdSandboxCacheLease, sandboxCacheDir } from "./sandbox-cache.js";
 import { missingBaselineLine } from "./seccomp.js";
 import { discoverSecretMasks, SECRET_SCAN_LIMITS } from "./secret-files.js";
@@ -523,7 +533,8 @@ export function mainSandboxGitLayout(
 		mountDirs.push(dir);
 		for (const name of GIT_DIR_FILES) {
 			const file = path.join(dir, name);
-			(pathExists(file) ? readOnlyPaths : absentFiles).push(file);
+			const placeholderCandidate = (name === "config" || name === "config.worktree") && isGitConfigPlaceholder(file);
+			(pathExists(file) && !placeholderCandidate ? readOnlyPaths : absentFiles).push(file);
 		}
 	};
 	// Binding a worktree's admin dir or its `commondir` makes `rmdir`/`unlink` return EBUSY inside bwrap,
@@ -1346,14 +1357,24 @@ function planMainSandboxLaunch(
 				}
 			: base;
 	const invocation = buildSandboxInvocation(spec, availability.backend, availability.executable);
-	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
-	// Under bwrap, create 0-byte 0444 placeholders for absent git config / config.worktree files before launch
+	// Under bwrap, hold 0-byte 0444 placeholders for absent git config / config.worktree files before launch
 	// so their existing `--ro-bind-try` mounts take effect and prevent creation inside the sandbox.
 	// `commondir` cannot be an empty file (git rejects empty commondir), so it stays swept on exit.
 	const releaseGitConfigPlaceholders =
-		availability.backend === "bwrap" ? holdAbsentGitConfigFiles(absentFiles) : () => {};
+		availability.backend === "bwrap"
+			? holdAbsentGitConfigFiles(policy.absentGitFiles.map(physicalSandboxPath))
+			: () => {};
+	// Snapshot remaining absent files after placeholder creation so held placeholders and concurrently
+	// created operator config files are never swept on exit.
+	const absentFiles = policy.absentGitFiles.filter((file) => !pathExists(file));
 	// Order: plan -> locked hold -> caller spawn -> afterExit release under the same lock.
-	const releaseStartup = holdStartupMountPoints(startup.mountPoints);
+	let releaseStartup: () => void;
+	try {
+		releaseStartup = holdStartupMountPoints(startup.mountPoints);
+	} catch (error) {
+		releaseGitConfigPlaceholders();
+		throw error;
+	}
 	return {
 		kind: "sandboxed",
 		file: invocation.file,
@@ -1588,34 +1609,158 @@ export function mainSandboxModuleCacheMasks(
 	return masks;
 }
 
-/**
- * Create 0-byte read-only (0444) placeholders for absent git config files (`config`, `config.worktree`)
- * before spawning bwrap so `--ro-bind-try` binds them read-only and a sandboxed command cannot create
- * them on the host. Returns a cleanup that removes only the empty 0444 placeholders created here.
- */
-function holdAbsentGitConfigFiles(absent: ReadonlyArray<string>): () => void {
-	const created: string[] = [];
-	for (const file of absent) {
-		const name = path.basename(file);
-		if (name !== "config" && name !== "config.worktree") continue;
-		try {
-			writeFileSync(file, "", { flag: "wx", mode: 0o444 });
-			chmodSync(file, 0o444);
-			created.push(file);
-		} catch {
-			// Already exists or parent unwritable; never overwrite an existing file.
-		}
+function gitConfigPlaceholdersRecordPath(): string {
+	return path.join(pancodeStatePath(), "sandbox", "git-config-placeholders.json");
+}
+
+function isGitConfigPlaceholder(file: string): boolean {
+	try {
+		const stat = lstatSync(file, { throwIfNoEntry: false });
+		return stat?.isFile() === true && stat.size === 0 && (stat.mode & 0o777) === 0o444;
+	} catch {
+		return false;
 	}
-	return () => {
-		for (const file of created) {
-			try {
-				const stat = lstatSync(file, { throwIfNoEntry: false });
-				if (stat?.isFile() === true && stat.size === 0 && (stat.mode & 0o777) === 0o444) {
-					rmSync(file, { force: true });
-				}
-			} catch {
-				// Best-effort cleanup on exit.
+}
+
+function removeGitConfigPlaceholder(file: string): void {
+	try {
+		if (isGitConfigPlaceholder(file)) unlinkSync(file);
+	} catch {
+		// Best-effort cleanup; never delete non-empty or non-0444 files and never throw during launch/exit.
+	}
+}
+
+function createGitConfigPlaceholder(file: string): boolean {
+	try {
+		writeFileSync(file, "", { flag: "wx", mode: 0o444 });
+	} catch {
+		// Already exists or parent unwritable; never overwrite an existing file.
+		return false;
+	}
+	try {
+		chmodSync(file, 0o444);
+		return true;
+	} catch {
+		// Roll back a newly created file we could not mark 0444 so an untracked placeholder is never left behind.
+		try {
+			unlinkSync(file);
+		} catch {
+			// Best-effort rollback.
+		}
+		return false;
+	}
+}
+
+/**
+ * Hold 0-byte read-only (0444) placeholders for absent git config files (`config`, `config.worktree`)
+ * before spawning bwrap so `--ro-bind-try` binds them read-only and a sandboxed command cannot create
+ * them on the host. Ownership is tracked under `<state>/sandbox/git-config-placeholders.json` behind
+ * the same state file lock as startup mount points so concurrent live holders keep a placeholder until
+ * the last exits, and the next launch reaps stale 0-byte 0444 placeholders whose recorded owners are all gone.
+ */
+function holdAbsentGitConfigFiles(candidates: ReadonlyArray<string>): () => void {
+	const uniqueCandidates = [
+		...new Set(
+			candidates.filter((file) => {
+				const name = path.basename(file);
+				return name === "config" || name === "config.worktree";
+			}),
+		),
+	];
+	const recordPath = gitConfigPlaceholdersRecordPath();
+	if (uniqueCandidates.length === 0 && !existsSync(recordPath)) return () => {};
+	const candidateSet = new Set(uniqueCandidates);
+	const self = ownerIdentity();
+	makeDirectorySync(path.dirname(recordPath), 0o700);
+	const heldFiles: string[] = [];
+	withStateFileLockSync(recordPath, () => {
+		const read = readOwnerHolders(recordPath);
+		let holders: OwnerHolders;
+		if (read === "corrupt") {
+			if (!moveCorruptRecordAside(recordPath)) return;
+			holders = {};
+		} else {
+			holders = read;
+		}
+		const next: OwnerHolders = {};
+		const toReap = new Set<string>();
+		const reclaimedCandidates = new Set<string>();
+		let dirty = false;
+		for (const [recordedPath, list] of Object.entries(holders)) {
+			const live = list.filter(isHolderLive);
+			if (live.length < list.length) dirty = true;
+			if (live.length > 0) {
+				next[recordedPath] = live;
+			} else if (candidateSet.has(recordedPath) && isGitConfigPlaceholder(recordedPath)) {
+				reclaimedCandidates.add(recordedPath);
+			} else {
+				toReap.add(recordedPath);
 			}
+		}
+		const createdThisCall: string[] = [];
+		for (const file of uniqueCandidates) {
+			if (!pathExists(file)) {
+				if (createGitConfigPlaceholder(file)) {
+					createdThisCall.push(file);
+					next[file] = [...(next[file] ?? []), self];
+					heldFiles.push(file);
+					dirty = true;
+				}
+			} else if ((next[file] !== undefined || reclaimedCandidates.has(file)) && isGitConfigPlaceholder(file)) {
+				next[file] = [...(next[file] ?? []), self];
+				heldFiles.push(file);
+				dirty = true;
+			}
+		}
+		// Remove stale placeholders inside the lock before updating the record so a crash cannot orphan them.
+		for (const stale of toReap) {
+			removeGitConfigPlaceholder(stale);
+		}
+		if (dirty) {
+			try {
+				writeOwnerHolders(recordPath, next);
+			} catch (error) {
+				for (const file of createdThisCall) {
+					removeGitConfigPlaceholder(file);
+				}
+				throw error;
+			}
+		}
+	});
+	if (heldFiles.length === 0) return () => {};
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		try {
+			withStateFileLockSync(recordPath, () => {
+				const holders = readOwnerHolders(recordPath);
+				if (holders === "corrupt") {
+					// Move aside without removing any file so another live holder's placeholder stays intact.
+					moveCorruptRecordAside(recordPath);
+					return;
+				}
+				for (const file of heldFiles) {
+					const list = holders[file];
+					if (!list) continue;
+					const idx = list.findIndex((entry) => ownerIsThisProcess(entry) && entry.birthToken === self.birthToken);
+					if (idx !== -1) list.splice(idx, 1);
+				}
+				const next: OwnerHolders = {};
+				const toRemove = new Set<string>();
+				for (const [file, list] of Object.entries(holders)) {
+					const live = list.filter(isHolderLive);
+					if (live.length > 0) next[file] = live;
+					else toRemove.add(file);
+				}
+				// Remove inside the lock before updating the record so no concurrent launch races unlink and a crash cannot orphan them.
+				for (const file of toRemove) {
+					removeGitConfigPlaceholder(file);
+				}
+				writeOwnerHolders(recordPath, next);
+			});
+		} catch {
+			// Release runs from child exit listeners; leave any unremoved placeholder for the next sweep instead of throwing.
 		}
 	};
 }
