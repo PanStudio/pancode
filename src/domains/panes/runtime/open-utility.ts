@@ -4,7 +4,7 @@
 import { clampPaneShare, fitAnchorRightShare, PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import type { MuxOwnedTab, MuxPaneRef } from "../types.js";
+import { findOwnedTabByName, MuxError, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -13,6 +13,7 @@ import {
 	type MuxRuntimeContext,
 	OWNER_TOKEN_KEY,
 	OWNER_TOKEN_VALUE,
+	pruneOwnedTabs,
 	reporter,
 	TOKEN_VALUE_MAX,
 } from "./context.js";
@@ -78,19 +79,8 @@ async function findLiveOwnedTab(
 	workspaceId: string | undefined,
 	name: string,
 ): Promise<MuxOwnedTab | null> {
-	const liveTabs = await live.tabList(workspaceId);
-	const liveIds = new Set(liveTabs.map((entry) => entry.tabId));
-	for (const id of [...ownedTabs.keys()]) {
-		if (!liveIds.has(id)) ownedTabs.delete(id);
-	}
-	const trimmed = name.trim();
-	const lower = trimmed.toLowerCase();
-	let insensitive: MuxOwnedTab | null = null;
-	for (const tab of ownedTabs.values()) {
-		if (tab.name === trimmed) return tab;
-		if (tab.name.toLowerCase() === lower) insensitive = tab;
-	}
-	return insensitive;
+	pruneOwnedTabs(ownedTabs, await live.tabList(workspaceId));
+	return findOwnedTabByName(ownedTabs.values(), name);
 }
 
 function splitRatioFor(share: number | undefined): number | undefined {
@@ -102,8 +92,19 @@ export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
 ): Promise<MuxPaneRef | null> {
-	const { log, now, registry, anchorPaneId, docks, ownedTabs, exitedPanes, failedUtilityPanes, attempt, detection } =
-		ctx;
+	const {
+		log,
+		now,
+		registry,
+		anchorPaneId,
+		docks,
+		anchorlessParked,
+		ownedTabs,
+		exitedPanes,
+		failedUtilityPanes,
+		attempt,
+		detection,
+	} = ctx;
 	const report = reporter(request.onFailure);
 	// Idempotence for docks: a slot that already has a pane answers with it.
 	const dockSlot = request.dock?.slot;
@@ -166,28 +167,52 @@ export async function openUtilityPaneImpl(
 						...(request.share !== undefined ? { share: request.share } : {}),
 					});
 				} else {
-					const created = await live.tabCreate({
-						...(detection.self.workspaceId ? { workspaceId: detection.self.workspaceId } : {}),
-						cwd: request.cwd,
-						label: PARKING_TAB_LABEL,
-						focus: false,
-						...(env ? { env } : {}),
+					const existingParkedId = anchorlessParked.keys().next().value;
+					let spawned: MuxPaneRef | null = null;
+					if (existingParkedId !== undefined) {
+						try {
+							const pane = await live.paneSplit({
+								direction: "down",
+								targetPaneId: existingParkedId,
+								cwd: request.cwd,
+								focus: false,
+								...(env ? { env } : {}),
+							});
+							spawned = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+						} catch (error) {
+							if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
+							anchorlessParked.delete(existingParkedId);
+						}
+					}
+					if (spawned === null) {
+						const created = await live.tabCreate({
+							...(detection.self.workspaceId ? { workspaceId: detection.self.workspaceId } : {}),
+							cwd: request.cwd,
+							label: PARKING_TAB_LABEL,
+							focus: false,
+							...(env ? { env } : {}),
+						});
+						spawned = {
+							paneId: created.rootPane.paneId,
+							tabId: created.rootPane.tabId,
+							workspaceId: created.rootPane.workspaceId,
+						};
+					}
+					ref = spawned;
+					anchorlessParked.set(ref.paneId, {
+						tabId: ref.tabId,
+						share: clampPaneShare(request.share ?? 0.5),
 					});
-					ref = {
-						paneId: created.rootPane.paneId,
-						tabId: created.rootPane.tabId,
-						workspaceId: created.rootPane.workspaceId,
-					};
 				}
 			} else if (request.where === "tab") {
 				const tabName = request.tab ?? request.name ?? request.label;
 				const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
 				const existingTab = await findLiveOwnedTab(live, ownedTabs, workspaceId, tabName);
+				let openedInExisting: MuxPaneRef | null = null;
 				if (existingTab) {
 					const panes = await live.paneList(workspaceId);
 					const tabPanes = panes.filter((pane) => pane.tabId === existingTab.tabId);
-					const ownedTabPanes = tabPanes.filter((pane) => registry.owns(pane.paneId));
-					const targetPane = ownedTabPanes.at(-1);
+					const targetPane = tabPanes.filter((pane) => registry.owns(pane.paneId)).at(-1);
 					if (targetPane) {
 						const pane = await live.paneSplit({
 							direction: "right",
@@ -197,20 +222,13 @@ export async function openUtilityPaneImpl(
 							...(ratio !== undefined ? { ratio } : {}),
 							...(env ? { env } : {}),
 						});
-						ref = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
+						openedInExisting = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
 					} else if (tabPanes.length > 0) {
 						return refusePlacement(`tab '${tabName}' contains only panes PanCode did not open`);
-					} else {
-						const created = await live.tabCreate({
-							workspaceId,
-							cwd: request.cwd,
-							label: tabName,
-							focus: false,
-							...(env ? { env } : {}),
-						});
-						ownedTabs.set(created.tab.tabId, { tabId: created.tab.tabId, workspaceId, name: tabName });
-						ref = { paneId: created.rootPane.paneId, tabId: created.rootPane.tabId, workspaceId };
 					}
+				}
+				if (openedInExisting !== null) {
+					ref = openedInExisting;
 				} else {
 					const created = await live.tabCreate({
 						workspaceId,

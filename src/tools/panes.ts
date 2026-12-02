@@ -3,14 +3,9 @@
 import { bashSecretValues } from "../core/bash-exec.js";
 import { PANE_PEER_IDS, type PanePeerId } from "../core/pane-peers.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../core/untrusted-content.js";
-import type { PaneLayout, PanePlacement, PanesOperations, PanesViewId } from "../domains/panes/operations.js";
-import {
-	PANE_INTERRUPT_KEYS,
-	PANE_LAYOUTS,
-	PANE_PLACEMENTS,
-	PANES_VIEWS,
-	type PaneInterruptKey,
-} from "../domains/panes/operations.js";
+import type { PanesOperations, PanesViewId } from "../domains/panes/operations.js";
+import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PaneInterruptKey } from "../domains/panes/operations.js";
+import { type MuxPanePlacement, type MuxTabLayout, PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
 import { panesToolSurface } from "./panes-surface.js";
@@ -124,7 +119,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				const result = await deps.panes.open({
 					view: view as PanesViewId,
 					...(typeof args.name === "string" ? { name: args.name } : {}),
-					...(typeof args.where === "string" ? { where: args.where as PanePlacement } : {}),
+					...(typeof args.where === "string" ? { where: args.where as MuxPanePlacement } : {}),
 					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
 					...(typeof args.cwd === "string" ? { cwd: args.cwd } : {}),
 					...(typeof args.share === "number" ? { share: args.share } : {}),
@@ -281,7 +276,7 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 				}
 				const result = await deps.panes.arrange({
 					...(typeof args.tab === "string" ? { tab: args.tab } : {}),
-					layout: layout as PaneLayout,
+					layout: layout as MuxTabLayout,
 				});
 				if (result.status === "arranged") {
 					return {

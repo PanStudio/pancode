@@ -399,6 +399,8 @@ export interface DockController {
 	noteTabRenamed(previousName: string, name: string): void;
 	/** Logical owned tab names currently remembered by parked panes. */
 	parkedTabNames(): ReadonlyArray<string>;
+	/** Parked pane ids belonging to a logical owned tab (by live tab id or remembered tab name). */
+	parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string>;
 	/** Record an adopted pane (crash recovery) as this slot's dock. */
 	adopt(slot: DockSlot, ref: MuxPaneRef, options?: { hidden?: boolean }): void;
 	/** Feed a `layout.updated` push; user resizes become the new target. */
@@ -413,7 +415,6 @@ export interface DockController {
 }
 
 interface ParkedPane {
-	paneId: string;
 	tabId: string;
 	homeTabId: string;
 	homeTabName: string | null;
@@ -423,6 +424,37 @@ interface ParkedPane {
 	/** True when the pane was the second child (right/bottom); false when first (left/top). */
 	paneIsSecond: boolean;
 	share: number;
+}
+
+function collectParkedPaneIdsForTab(
+	parkedByPane: ReadonlyMap<string, ParkedPane>,
+	tabId: string | null,
+	tabName: string,
+): ReadonlyArray<string> {
+	const lower = tabName.trim().toLowerCase();
+	const ids: string[] = [];
+	for (const [paneId, parked] of parkedByPane) {
+		if (
+			(tabId !== null && parked.homeTabId === tabId) ||
+			(parked.homeTabName !== null && parked.homeTabName.toLowerCase() === lower)
+		) {
+			ids.push(paneId);
+		}
+	}
+	return ids;
+}
+
+function collectParkedTabNames(parkedByPane: ReadonlyMap<string, ParkedPane>): ReadonlyArray<string> {
+	const seen = new Set<string>();
+	const names: string[] = [];
+	for (const parked of parkedByPane.values()) {
+		if (parked.homeTabName === null) continue;
+		const lower = parked.homeTabName.toLowerCase();
+		if (seen.has(lower)) continue;
+		seen.add(lower);
+		names.push(parked.homeTabName);
+	}
+	return names;
 }
 
 interface ParkedMoveDeps {
@@ -578,7 +610,6 @@ async function parkNonDockPane(
 	const moved = await deps.moveToParkingTab(paneId);
 	if (!moved.changed) return null;
 	deps.parkedByPane.set(moved.pane.paneId, {
-		paneId: moved.pane.paneId,
 		tabId: moved.pane.tabId,
 		homeTabId: tree.tabId,
 		homeTabName,
@@ -667,8 +698,8 @@ export function createDockController(options: DockControllerOptions): DockContro
 		for (const state of bySlot.values()) {
 			if (state.hidden) return { paneId: state.paneId, tabId: state.tabId };
 		}
-		for (const parked of parkedByPane.values()) {
-			return { paneId: parked.paneId, tabId: parked.tabId };
+		for (const [paneId, parked] of parkedByPane) {
+			return { paneId, tabId: parked.tabId };
 		}
 		return null;
 	};
@@ -898,7 +929,6 @@ export function createDockController(options: DockControllerOptions): DockContro
 				};
 				const pane = await spawnInParkingTab(geometry.workspaceId, spawn);
 				parkedByPane.set(pane.paneId, {
-					paneId: pane.paneId,
 					tabId: pane.tabId,
 					homeTabId: geometry.tabId,
 					homeTabName: null,
@@ -921,7 +951,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 				});
 			}
 			const already = parkedByPane.get(paneId);
-			if (already) return Promise.resolve({ paneId: already.paneId, tabId: already.tabId, workspaceId: "" });
+			if (already) return Promise.resolve({ paneId, tabId: already.tabId, workspaceId: "" });
 			return withParkingTab(() =>
 				parkNonDockPane(
 					{
@@ -1008,16 +1038,11 @@ export function createDockController(options: DockControllerOptions): DockContro
 		},
 
 		parkedTabNames(): ReadonlyArray<string> {
-			const seen = new Set<string>();
-			const names: string[] = [];
-			for (const parked of parkedByPane.values()) {
-				if (parked.homeTabName === null) continue;
-				const lower = parked.homeTabName.toLowerCase();
-				if (seen.has(lower)) continue;
-				seen.add(lower);
-				names.push(parked.homeTabName);
-			}
-			return names;
+			return collectParkedTabNames(parkedByPane);
+		},
+
+		parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string> {
+			return collectParkedPaneIdsForTab(parkedByPane, tabId, tabName);
 		},
 
 		adopt(slot: DockSlot, ref: MuxPaneRef, adoptOptions = {}): void {
@@ -1073,7 +1098,7 @@ export function createDockController(options: DockControllerOptions): DockContro
 			if (parked) {
 				parkedByPane.delete(previousPaneId);
 				// A parked pane moved out of the parking tab by the user is no longer parked.
-				if (tabId === parked.tabId) parkedByPane.set(paneId, { ...parked, paneId, tabId });
+				if (tabId === parked.tabId) parkedByPane.set(paneId, { ...parked, tabId });
 			}
 			for (const other of parkedByPane.values()) {
 				const idx = other.neighborPaneIds.indexOf(previousPaneId);

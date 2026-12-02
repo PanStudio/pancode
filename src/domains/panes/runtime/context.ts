@@ -81,6 +81,11 @@ export interface MuxOpenUtilityPaneRequest {
 	dock?: { slot: DockSlot; share?: number; hidden?: boolean; minCells?: number };
 }
 
+export interface AnchorlessParkedPane {
+	tabId: string;
+	share: number;
+}
+
 export interface MuxRuntimeContext {
 	detection: MuxDetection;
 	log: MuxLog;
@@ -88,6 +93,8 @@ export interface MuxRuntimeContext {
 	registry: MuxPaneRegistry;
 	anchorPaneId: string | null;
 	docks: DockController | null;
+	/** Tracks parked background panes when no anchor pane (and therefore no dock controller) exists. */
+	anchorlessParked: Map<string, AnchorlessParkedPane>;
 	ownedTabs: Map<string, MuxOwnedTab>;
 	exitedPanes: Map<string, { name: string; kind: MuxPaneKind; tabName: string }>;
 	failedUtilityPanes: Set<string>;
@@ -98,6 +105,14 @@ export interface MuxRuntimeContext {
 		onError?: (error: unknown) => void,
 	) => Promise<T>;
 	followMove: (previousPaneId: string, ref: MuxPaneRef) => void;
+}
+
+/** Drop entries from `ownedTabs` that are no longer present in `liveTabs`. */
+export function pruneOwnedTabs(ownedTabs: Map<string, MuxOwnedTab>, liveTabs: ReadonlyArray<{ tabId: string }>): void {
+	const liveIds = new Set(liveTabs.map((entry) => entry.tabId));
+	for (const id of [...ownedTabs.keys()]) {
+		if (!liveIds.has(id)) ownedTabs.delete(id);
+	}
 }
 
 export function hasOwnedPaneToken(tokens: Readonly<Record<string, string>>): boolean {

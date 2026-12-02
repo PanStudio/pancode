@@ -25,6 +25,7 @@ import { createDockController, type DockController, type DockSlot, type DockStat
 import { createPaneRegistry, type MuxPaneRegistry } from "./pane-registry.js";
 import { type ArrangeTabResult, createTabLayoutOps, type MuxCloseTabResult } from "./runtime/arrange.js";
 import {
+	type AnchorlessParkedPane,
 	METADATA_SOURCE,
 	type MuxOpenUtilityPaneRequest,
 	type MuxPaneOpenFailure,
@@ -35,6 +36,7 @@ import { createDockAndAdoptOps } from "./runtime/docks-and-adopt.js";
 import { openUtilityPaneImpl } from "./runtime/open-utility.js";
 import type { MuxClient, MuxSubscription } from "./socket-client.js";
 import {
+	findOwnedTabByName,
 	type MuxAgentState,
 	MuxError,
 	type MuxEvent,
@@ -141,6 +143,8 @@ export interface MuxContract extends DomainContract {
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
 	/** Logical owned tab names remembered by parked panes whose tab may have closed while empty. */
 	parkedTabNames(): ReadonlyArray<string>;
+	/** Parked pane ids belonging to a logical owned tab (by live tab id or remembered tab name). */
+	parkedPaneIdsForTab(tabId: string | null, tabName: string): ReadonlyArray<string>;
 	/** Focus an owned tab by id. Refuses unowned tabs. */
 	focusTab(tabId: string): Promise<boolean>;
 	/** Rename an owned tab by id. Refuses unowned tabs. */
@@ -232,6 +236,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	const now = options.now ?? Date.now;
 	const registry = createPaneRegistry();
 	const anchorPaneId = detection.self.paneId;
+	const anchorlessParked = new Map<string, AnchorlessParkedPane>();
 	const ownedTabs = new Map<string, MuxOwnedTab>();
 	const exitedPanes = new Map<string, { name: string; kind: MuxPaneKind; tabName: string }>();
 	const failedUtilityPanes = new Set<string>();
@@ -247,13 +252,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					},
 					isOwnedPane: (paneId) => registry.owns(paneId),
 					tabNameFor: (tabId) => ownedTabs.get(tabId)?.name ?? null,
-					liveTabIdForName: (name) => {
-						const lower = name.trim().toLowerCase();
-						for (const tab of ownedTabs.values()) {
-							if (tab.name.toLowerCase() === lower) return tab.tabId;
-						}
-						return null;
-					},
+					liveTabIdForName: (name) => findOwnedTabByName(ownedTabs.values(), name)?.tabId ?? null,
 					onTabRecreated: (tabId, workspaceId, name) => {
 						ownedTabs.set(tabId, { tabId, workspaceId, name });
 					},
@@ -310,10 +309,18 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 	 * identity. Idempotent: the `pane.moved` push and the move's own response
 	 * both land here, in either order.
 	 */
+	const noteAnchorlessMove = (previousPaneId: string, paneId: string, tabId: string): void => {
+		const parked = anchorlessParked.get(previousPaneId);
+		if (!parked) return;
+		anchorlessParked.delete(previousPaneId);
+		if (tabId === parked.tabId) anchorlessParked.set(paneId, { ...parked, tabId });
+	};
+
 	const followMove = (previousPaneId: string, ref: MuxPaneRef): void => {
 		const held = registry.forget(previousPaneId) ?? registry.byPaneId(ref.paneId);
 		if (held) registry.record({ ...held, ref: { ...ref, workspaceId: ref.workspaceId || held.ref.workspaceId } });
 		docks?.notePaneMoved(previousPaneId, ref.paneId, ref.tabId);
+		noteAnchorlessMove(previousPaneId, ref.paneId, ref.tabId);
 	};
 
 	const closePane = async (paneId: string): Promise<boolean> => {
@@ -331,6 +338,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				// push ever comes, and a slot pointing at a dead pane makes every
 				// later dock open return the corpse.
 				docks?.notePaneGone(paneId);
+				anchorlessParked.delete(paneId);
 				return true;
 			},
 			false,
@@ -344,6 +352,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 		registry,
 		anchorPaneId,
 		docks,
+		anchorlessParked,
 		ownedTabs,
 		exitedPanes,
 		failedUtilityPanes,
@@ -364,10 +373,12 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 			if (held) {
 				registry.record({ ...held, ref: { paneId: event.paneId, tabId: event.tabId, workspaceId: event.workspaceId } });
 				docks?.notePaneMoved(event.previousPaneId, event.paneId, event.tabId);
+				noteAnchorlessMove(event.previousPaneId, event.paneId, event.tabId);
 			}
 			return;
 		}
 		docks?.notePaneGone(event.paneId);
+		anchorlessParked.delete(event.paneId);
 		failedUtilityPanes.delete(event.paneId);
 		const dropped = registry.forget(event.paneId);
 		if (dropped) {
@@ -628,6 +639,7 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 				}
 				failedUtilityPanes.clear();
 				docks?.clear();
+				anchorlessParked.clear();
 			}
 			if (client) await client.close().catch(() => undefined);
 		},
@@ -644,7 +656,10 @@ export function createMuxRuntime(options: MuxRuntimeOptions): MuxRuntime {
 					// on which panes still exist, so anything PanCode thinks it owns that is
 					// absent from it is gone.
 					const dropped = registry.reconcile(snapshot.panes.map((pane) => pane.paneId));
-					for (const record of dropped) docks?.notePaneGone(record.ref.paneId);
+					for (const record of dropped) {
+						docks?.notePaneGone(record.ref.paneId);
+						anchorlessParked.delete(record.ref.paneId);
+					}
 					if (dropped.length > 0) {
 						log("info", `mux reconciled ${dropped.length} pane(s) closed while the socket was down`);
 					}

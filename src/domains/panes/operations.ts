@@ -19,13 +19,6 @@
 import type { PanePeerId } from "../../core/pane-peers.js";
 import type { DockSlot } from "./dock-controller.js";
 import type { MuxPaneKind, MuxPanePlacement, MuxPanePurpose, MuxTabLayout } from "./types.js";
-import { PANE_LAYOUTS } from "./types.js";
-
-export { PANE_LAYOUTS };
-
-export const PANE_PLACEMENTS = ["beside", "below", "background", "tab"] as const;
-export type PanePlacement = MuxPanePlacement;
-export type PaneLayout = MuxTabLayout;
 
 export const PANES_VIEWS = ["files", "workers", "board", "logs", "shell"] as const;
 export type PanesViewId = (typeof PANES_VIEWS)[number];
@@ -259,7 +252,7 @@ export type PanesOpenResult =
 			label: string;
 			name?: string;
 			tab?: string;
-			where?: PanePlacement;
+			where?: MuxPanePlacement;
 			share?: number;
 			shareCapped?: boolean;
 			paneId: string | null;
@@ -290,7 +283,7 @@ export type PanesResizeResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesArrangeResult =
-	| { status: "arranged"; count: number; layout: PaneLayout; tab: string }
+	| { status: "arranged"; count: number; layout: MuxTabLayout; tab: string }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -403,7 +396,7 @@ export interface PanesOperations {
 		argv?: ReadonlyArray<string>;
 		once?: boolean;
 		name?: string;
-		where?: PanePlacement;
+		where?: MuxPanePlacement;
 		tab?: string;
 		cwd?: string;
 		share?: number;
@@ -416,7 +409,7 @@ export interface PanesOperations {
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;
-	arrange(request: { tab?: string; layout: PaneLayout }): Promise<PanesArrangeResult>;
+	arrange(request: { tab?: string; layout: MuxTabLayout }): Promise<PanesArrangeResult>;
 	park(target: string): Promise<PanesParkResult>;
 	wake(target: string): Promise<PanesWakeResult>;
 	close(target: string): Promise<PanesCloseResult>;

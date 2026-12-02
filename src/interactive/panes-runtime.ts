@@ -23,9 +23,14 @@ import { pancodeStateDir, resolvePancodeDirs } from "../core/xdg.js";
 import type { DispatchSnapshot } from "../domains/dispatch/contract.js";
 import { newestRunFeedRunId } from "../domains/dispatch/run-feed.js";
 import { clampDockShare, clampPaneShare, DOCK_SLOTS } from "../domains/panes/dock-controller.js";
-import type { MuxContract, MuxOpenUtilityPaneRequest, MuxPaneRecord, MuxPaneRef } from "../domains/panes/index.js";
 import {
+	type MuxContract,
+	type MuxOpenUtilityPaneRequest,
+	type MuxPaneRecord,
+	type MuxPaneRef,
 	PANE_PLACEMENTS,
+} from "../domains/panes/index.js";
+import {
 	PANES_PRESETS,
 	PANES_VIEWS,
 	type PanesBoardController,
