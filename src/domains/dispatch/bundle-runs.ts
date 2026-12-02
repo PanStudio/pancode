@@ -18,7 +18,12 @@ import { unobservedRunUsageFacts } from "./run-call-usage.js";
 import { defaultRunEventJournal } from "./run-event-journal.js";
 import { attachRunEventJournalBridge, type RunEventJournalBridge } from "./run-event-journal-bridge.js";
 import { flushRunFeed } from "./run-feed.js";
-import { emitSettledDispatchEvent, type FinalizingRun, publishedLineage } from "./run-finish.js";
+import {
+	emitSettledDispatchEvent,
+	type FinalizingRun,
+	finalizingRunEventIdentity,
+	publishedLineage,
+} from "./run-finish.js";
 import { settleUnfinishedRun } from "./run-settlement.js";
 import { type RunTelemetryJournal, runTelemetryJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
@@ -230,15 +235,7 @@ export function createRunTable(rt: DispatchRuntime) {
 		rt.capacity.capacityAdmission.releaseAssignment(rt.control.controlRootOf(run.runId));
 		recordConnectionOutcome(envelope.id, run.connectionId, run.runtimeId, run.wireModelId, "failed", 1, "internal");
 		context.bus.emit("run.failed", {
-			runId: envelope.id,
-			agentId: run.req.agentId,
-			task: run.req.task,
-			...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
-			requestOrigin: run.requestOrigin,
-			connectionId: run.connectionId,
-			wireModelId: run.wireModelId,
-			runtimeId: run.runtimeId,
-			runtimeKind: run.runtimeKind,
+			...finalizingRunEventIdentity(run),
 			outcome: "failed" satisfies RunOutcome,
 			outcomeDetail: detail,
 			reason: "failed",

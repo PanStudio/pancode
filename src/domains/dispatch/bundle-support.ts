@@ -9,7 +9,7 @@ import type { ConfigContract } from "../config/contract.js";
 import { calculatePricingCostUsd, type EffectivePricing } from "../providers/catalog.js";
 import type { CapabilityFlags } from "../providers/index.js";
 import { ceilChars } from "../session/context-accounting.js";
-import type { DispatchLifecycleStage } from "./bundle-types.js";
+import type { ActiveRun, DispatchLifecycleStage } from "./bundle-types.js";
 import type { DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { DISPATCH_DRAIN_GRACE_MS } from "./drain-allowance.js";
@@ -136,6 +136,59 @@ export function conservativeRouteAdmissionEstimateUsd(
 
 export function rootOriginFields(req: DispatchRequest): { rootRequestOrigin?: DispatchRequestOrigin } {
 	return req.rootRequestOrigin !== undefined ? { rootRequestOrigin: req.rootRequestOrigin } : {};
+}
+
+export function attemptEventIdentity(
+	runId: string,
+	req: Pick<DispatchRequest, "agentId" | "task">,
+	lifecycle: Pick<DispatchLifecycleStage, "agentAudience" | "requestOrigin" | "connection" | "runtimeKind">,
+) {
+	return {
+		runId,
+		agentId: req.agentId,
+		task: req.task,
+		agentAudience: lifecycle.agentAudience,
+		requestOrigin: lifecycle.requestOrigin,
+		connectionId: lifecycle.connection.connection.id,
+		wireModelId: lifecycle.connection.wireModelId,
+		runtimeId: lifecycle.connection.runtime.id,
+		runtimeKind: lifecycle.runtimeKind,
+	};
+}
+
+export function fleetBoardFields(
+	req: Pick<DispatchRequest, "gate" | "council" | "reroutes">,
+	lifecycle: Pick<DispatchLifecycleStage, "budgetEnvelope" | "connection">,
+	endpoint: { key: string; label: string; limit: number } | null,
+	placement: { node: { id: string } } | null | undefined,
+) {
+	return {
+		budget: lifecycle.budgetEnvelope,
+		...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
+		...(placement !== undefined && placement !== null ? { node: placement.node.id } : {}),
+		...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
+		...(req.council !== undefined ? { council: req.council } : {}),
+		...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
+		...(lifecycle.connection.modelCapabilities !== undefined &&
+		lifecycle.connection.modelCapabilities !== null &&
+		lifecycle.connection.modelCapabilities.contextWindow > 0
+			? { contextWindow: lifecycle.connection.modelCapabilities.contextWindow }
+			: {}),
+	};
+}
+
+export function activeRunEventIdentity(run: ActiveRun, runId = run.runId) {
+	return {
+		runId,
+		agentId: run.agentId,
+		task: run.task,
+		...(run.agentAudience !== undefined ? { agentAudience: run.agentAudience } : {}),
+		...(run.requestOrigin !== undefined ? { requestOrigin: run.requestOrigin } : {}),
+		connectionId: run.connectionId,
+		wireModelId: run.wireModelId,
+		runtimeId: run.runtimeId,
+		runtimeKind: run.runtimeKind,
+	};
 }
 
 export function runProvenanceFields(
