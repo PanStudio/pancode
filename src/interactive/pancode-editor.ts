@@ -486,26 +486,6 @@ export class PancodeEditor extends Editor {
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
 	}
 
-	/**
-	 * The draft's own units for the bottom rail: which shell a `!` line runs in, and how tall a draft is that overflows.
-	 * Both read `submitted`, the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
-	 * `!echo 1[paste #1 +31 lines]` reads as the 31-line prompt Enter sends, not as a shell line (FX-11b).
-	 */
-	private draftRailLead(
-		submitted: string,
-		hidden: number,
-		theme: PancodeTheme,
-	): { shell: readonly string[]; lines: string | null } {
-		const forms = this.chrome.isShellDraftLearned?.() === true ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
-		const shell =
-			this.chrome.getDraftOperator?.(submitted) === "shell"
-				? forms[submitted.trimStart().startsWith("!!") ? "private" : "shared"]
-				: [];
-		const count = submitted.split("\n").length;
-		const taller = hidden > 0 || count > this.getLines().length;
-		return { shell, lines: taller ? theme.fg("positionCount", `${count} lines`) : null };
-	}
-
 	/** An approval's title and keys take the rail to a three-column stretch: at 60 columns the shared room cut the queue count. */
 	private approvalLabelRoom(width: number): number {
 		return Math.max(1, width - 6);
@@ -531,14 +511,15 @@ export class PancodeEditor extends Editor {
 		let leadShellKind: "" | "shared" | "private" = "";
 		let leadShellLearned = false;
 		let leadLineCount = 0;
-		let submittedForLead: string | null = null;
 		if (needsLead) {
-			submittedForLead = this.getTextForSubmit();
-			if (this.chrome.getDraftOperator?.(submittedForLead) === "shell") {
-				leadShellKind = submittedForLead.trimStart().startsWith("!!") ? "private" : "shared";
+			// The lead reads the text Enter hands on (pastes expanded, a pasted `!` kept literal), so a one-line
+			// `!echo 1[paste #1 +31 lines]` reads as the 31-line prompt Enter sends, not as a shell line (FX-11b).
+			const submitted = this.getTextForSubmit();
+			if (this.chrome.getDraftOperator?.(submitted) === "shell") {
+				leadShellKind = submitted.trimStart().startsWith("!!") ? "private" : "shared";
 				leadShellLearned = this.chrome.isShellDraftLearned?.() === true;
 			}
-			const count = submittedForLead.split("\n").length;
+			const count = submitted.split("\n").length;
 			if (hiddenTotal > 0 || count > this.getLines().length) leadLineCount = count;
 		}
 		const inspection = mode === "CONFIRM" ? (this.chrome.getPermissionInspection?.() ?? "none") : "none";
@@ -599,12 +580,14 @@ export class PancodeEditor extends Editor {
 		const right = [scroll ? theme.fg("positionCount", scroll) : "", theme.base("keyboardHint", hint)]
 			.filter(Boolean)
 			.join(theme.fg("separator", ` ${GLYPH.sep} `));
+		const shellForms = leadShellLearned ? SHELL_RAIL_LEARNED_FORMS : SHELL_RAIL_FORMS;
 		const lead =
 			mode === "CONFIRM"
 				? undefined
-				: submittedForLead !== null
-					? this.draftRailLead(submittedForLead, hiddenTotal, theme)
-					: { shell: [] as readonly string[], lines: null };
+				: {
+						shell: leadShellKind === "" ? [] : shellForms[leadShellKind],
+						lines: leadLineCount > 0 ? theme.fg("positionCount", `${leadLineCount} lines`) : null,
+					};
 		this.renderedBottomRail = this.bottomRail(
 			width,
 			theme,

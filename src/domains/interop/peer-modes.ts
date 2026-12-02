@@ -117,15 +117,15 @@ export function peerModeCapabilities(
 			reason: !binaryPresent
 				? `${kind.binaryNames[0]} CLI is missing`
 				: context.paneAvailable === false
-					? "Herdr pane host is unavailable in this session"
+					? "terminal panes are unavailable in this session"
 					: context.paneAvailable === null
-						? "installed CLI; static inspection cannot verify a live Herdr pane host"
-						: "installed CLI and Herdr pane host are available; this is an interactive handoff",
+						? "installed CLI; static inspection cannot verify a live pane host"
+						: "installed CLI and pane host are available; this is an interactive handoff",
 			setupAction: !binaryPresent
 				? installAction(kind)
 				: context.paneAvailable === true
 					? `Run /panes peer ${kind.id} <brief>`
-					: "Start PanCode inside Herdr with pancode --with-panes",
+					: "Start PanCode in a terminal to open its pane host",
 			command: binaryPresent ? `/panes peer ${kind.id} <brief>` : null,
 		});
 	}

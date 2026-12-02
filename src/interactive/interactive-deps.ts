@@ -125,8 +125,8 @@ export interface InteractiveDeps {
 	/** Bind the file-pane return path after the composer and TUI exist. */
 	attachYaziBridge?: (bridge: YaziBridge) => () => void;
 	/**
-	 * Watch-pane factory from the `--with-panes` composition root; absent on a
-	 * plain boot. The controller it builds backs Enter in the workers view.
+	 * Watch-pane factory from the panes composition root; absent on a plain boot.
+	 * The controller it builds backs Enter in the workers view.
 	 */
 	createWatchPane?: typeof createWatchPaneController;
 	/** Bind the watch controller into the shared PanesOperations for `/panes show`. */
@@ -136,8 +136,8 @@ export interface InteractiveDeps {
 	/** Bind the board controller into the shared PanesOperations for `/board`. */
 	attachBoardDock?: (controller: PanesBoardController) => () => void;
 	/**
-	 * File-pane factory. Supplied by the `--with-panes` composition root (or a
-	 * contract test); absent on a plain boot, which therefore loads no yazi code.
+	 * File-pane factory. Supplied by the panes composition root (or a contract
+	 * test); absent on a plain boot, which therefore loads no yazi code.
 	 */
 	createYaziBridge?: typeof createYaziBridge;
 	/**

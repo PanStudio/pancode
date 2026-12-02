@@ -113,7 +113,7 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
-  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --demo|--no-demo  --with-panes
+  --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --demo|--no-demo
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
   --connection <id>  --model <ref>  --api-key <key>  --skill <path>  --no-skills  --no-mcp
   --no-context-files, -nc
@@ -226,23 +226,17 @@ interface CliBootOptions {
 	noSkills?: boolean;
 	noMcp?: boolean;
 	skillPaths?: string[];
-	panes?: "with";
 }
 
 /**
  * Commands whose handler reads the boot options. Every other command used to
  * receive them and drop them, so `pancode --api-key K fleet run` ran on the
- * configured key with no word said. The panes flag belongs to the interactive
- * session alone: neither `run` nor `acp` reads them.
+ * configured key with no word said.
  */
 const BOOT_OPTION_COMMANDS: ReadonlySet<string> = new Set(["run", "acp"]);
-const PANES_FLAGS: ReadonlySet<string> = new Set(["--with-panes"]);
 
 function formatUnhonoredBootFlag(command: string, bootFlags: ReadonlyArray<string>): string | null {
 	for (const flag of bootFlags) {
-		if (PANES_FLAGS.has(flag)) {
-			return `${flag} applies only to the interactive session; pancode ${command} does not honor it.`;
-		}
 		if (!BOOT_OPTION_COMMANDS.has(command)) {
 			return `${flag} applies only to the interactive session, pancode run, and pancode acp; pancode ${command} does not honor it.`;
 		}
@@ -291,7 +285,6 @@ async function main(argv: string[]): Promise<number> {
 		noSkills,
 		noMcp,
 		skillPaths,
-		panes,
 		demo,
 		autonomy,
 		toolLimits,
@@ -340,7 +333,6 @@ async function main(argv: string[]): Promise<number> {
 		...(noSkills ? { noSkills: true } : {}),
 		...(noMcp ? { noMcp: true } : {}),
 		...(skillPaths.length > 0 ? { skillPaths } : {}),
-		...(panes === undefined ? {} : { panes }),
 	};
 	if (demo !== undefined && subcommand) {
 		printError("--demo and --no-demo apply to interactive sessions only; start pancode without a subcommand.");

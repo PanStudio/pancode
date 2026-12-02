@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionRunDigest } from "@pancode/sdk/extension";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
+import { isExtensionToolResult, isRefusedToolError } from "../../core/tool-surface.js";
 import { resetXdgCache } from "../../core/xdg.js";
 import { isSessionJsonlHeader, readSessionFileEntries } from "../../engine/session.js";
 import { loadSessionTelemetrySource } from "../telemetry/index.js";
@@ -18,19 +19,11 @@ import { loadTokenSourcesReport, type TokenSourcesReportV1 } from "./token-sourc
 
 /** The loop guard's middleware registration id (`LOOP_GUARD_REGISTRATION_ID` in src/engine/loop-guard.ts). */
 const LOOP_GUARD_RULE_ID = "guard.loop";
-const EXTENSION_TOOL_PREFIX = "extension_";
+/** Prefix of extension runtime hook middleware registration ids (`src/entry/extension-runtime-hooks.ts`). */
+const EXTENSION_HOOK_RULE_PREFIX = "extension:";
 
 function record(value: unknown): Record<string, unknown> | null {
 	return payloadObject(value);
-}
-
-/** A result an extension tool returned: the ledger stamps the extension as the call's owner, gateway or not. */
-function isExtensionResult(payload: Record<string, unknown> | null, details: Record<string, unknown> | null): boolean {
-	if (record(payload?.owner)?.kind === "extension") return true;
-	const toolName = payload?.toolName;
-	if (typeof toolName === "string" && toolName.startsWith(EXTENSION_TOOL_PREFIX)) return true;
-	const capability = details?.capability;
-	return typeof capability === "string" && capability.startsWith(EXTENSION_TOOL_PREFIX);
 }
 
 /** Pure fold over what a run persisted; `loadRunDigest` reads those inputs from the run's own state root. */
@@ -42,17 +35,48 @@ export function foldRunDigest(
 ): ExtensionRunDigest {
 	const gates: ExtensionRunDigest["gates"] = { reached: [], interviews: 0, answered: 0, unscripted: 0, unanswered: 0 };
 	const refusals: ExtensionRunDigest["refusals"] = { hookBlocks: 0, toolRefusals: 0 };
+	let loopGuardBlocks = 0;
+	// Track tool calls already attributed to extension hooks or the loop guard so non-hook/non-loop-guard
+	// blocked tool_results can be counted directly without fragile cross-stream subtraction.
+	const accountedBlockCallIds = new Set<string>();
+	for (const row of records) {
+		const owner = row.ctx.sessionId;
+		if (sessionId !== null && owner !== undefined && owner !== null && owner !== sessionId) continue;
+		if (row.k === "hook.ran") {
+			if (row.data.origin === "extension" && row.data.effectKinds?.includes("block_tool") === true) {
+				refusals.hookBlocks += 1;
+				if (typeof row.ctx.toolCallId === "string") accountedBlockCallIds.add(row.ctx.toolCallId);
+			}
+		} else if (row.k === "middleware.fired") {
+			if (row.data.ruleId === LOOP_GUARD_RULE_ID && row.data.effects.includes("block_tool")) {
+				loopGuardBlocks += 1;
+				if (typeof row.ctx.toolCallId === "string") accountedBlockCallIds.add(row.ctx.toolCallId);
+			}
+		}
+	}
 	for (const entry of entries) {
 		if (entry.kind !== "message" || entry.role !== "tool_result") continue;
 		const payload = record(entry.payload);
 		const result = record(payload?.result);
 		const details = record(result?.details);
-		if (!isExtensionResult(payload, details)) continue;
-		const interview = record(details?.interview);
-		if (interview === null) {
-			if (payload?.isError === true) refusals.toolRefusals += 1;
+		if (payload?.outcome === "blocked") {
+			const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : undefined;
+			const ruleId = typeof payload.ruleId === "string" ? payload.ruleId : undefined;
+			const accountedByHookOrLoopGuard =
+				(toolCallId !== undefined && accountedBlockCallIds.has(toolCallId)) ||
+				ruleId === LOOP_GUARD_RULE_ID ||
+				ruleId?.startsWith(EXTENSION_HOOK_RULE_PREFIX) === true;
+			if (!accountedByHookOrLoopGuard) refusals.toolRefusals += 1;
 			continue;
 		}
+		const target = { toolName: payload?.toolName, owner: payload?.owner, details };
+		if (payload?.isError === true && isRefusedToolError(target)) {
+			refusals.toolRefusals += 1;
+			continue;
+		}
+		if (!isExtensionToolResult(target)) continue;
+		const interview = record(details?.interview);
+		if (interview === null) continue;
 		gates.interviews += 1;
 		if (interview.outcome === "done") gates.answered += 1;
 		else if (interview.reason === "unscripted") gates.unscripted += 1;
@@ -60,17 +84,6 @@ export function foldRunDigest(
 		const checkpoints = Array.isArray(interview.checkpoints) ? interview.checkpoints : [];
 		for (const checkpoint of checkpoints)
 			if (typeof checkpoint === "string" && !gates.reached.includes(checkpoint)) gates.reached.push(checkpoint);
-	}
-	let loopGuardBlocks = 0;
-	for (const row of records) {
-		const owner = row.ctx.sessionId;
-		if (sessionId !== null && owner !== undefined && owner !== null && owner !== sessionId) continue;
-		if (row.k === "hook.ran") {
-			if (row.data.origin === "extension" && row.data.effectKinds?.includes("block_tool") === true)
-				refusals.hookBlocks += 1;
-		} else if (row.k === "middleware.fired") {
-			if (row.data.ruleId === LOOP_GUARD_RULE_ID && row.data.effects.includes("block_tool")) loopGuardBlocks += 1;
-		}
 	}
 	return {
 		sessionId,

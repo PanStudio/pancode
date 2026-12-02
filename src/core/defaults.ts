@@ -301,10 +301,8 @@ export const DEFAULT_WORKING_SET_SETTINGS: WorkingSetSettings = {
  *     latency for an operator watching the session.
  */
 export interface PanesSettings {
-	/** Which terminal run states raise a pane-host toast. */
-	notifications: "failures" | "all" | "off";
 	/**
-	 * What composes itself at interactive boot in guest mode. `off` opens
+	 * What composes itself at interactive boot. `off` opens
 	 * nothing (docks still open on demand); `workers` opens the workers dock;
 	 * `board` opens the board dock; `cockpit` opens workers and files both.
 	 */
@@ -1219,7 +1217,6 @@ export const DEFAULT_SETTINGS = {
 		autoUpdate: true,
 		guiTurnCapacity: 4,
 		panes: {
-			notifications: "failures",
 			layout: "off",
 			inEditorTerminal: false,
 			workers: { ratio: 0.34 },

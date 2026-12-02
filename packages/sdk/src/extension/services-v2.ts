@@ -75,8 +75,9 @@ export interface ExtensionRunDigest {
 	 */
 	gates: { reached: string[]; interviews: number; answered: number; unscripted: number; unanswered: number };
 	/**
-	 * Refusals by an extension: `hookBlocks` are its hooks' block_tool effects (journal `hook.ran`), `toolRefusals`
-	 * its own tools' calls that returned an error outside an interview (session ledger).
+	 * Refusals in the run: `hookBlocks` are extension hooks' block_tool effects (journal `hook.ran`), `toolRefusals`
+	 * are extension tool errors outside an interview, refused `finish` calls, and other non-hook/non-loop-guard tool
+	 * blocks (session ledger).
 	 */
 	refusals: { hookBlocks: number; toolRefusals: number };
 	/** Calls the loop guard blocked (journal `middleware.fired` from `guard.loop` with a block_tool effect). */

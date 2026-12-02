@@ -65,16 +65,12 @@ function fakeMux() {
 	const records: MuxPaneRecord[] = [];
 	let next = 0;
 	const mux = {
-		mode: "guest",
 		available: () => true,
 		detection: () => ({
-			mode: "guest",
-			socketPath: null,
+			socketPath: "/fixture/pancode-0123456789ab.sock",
 			server: null,
 			self: { workspaceId: null, tabId: null, paneId: "self" },
-			candidates: [],
-			reason: "HERDR_ENV is not 1, so PanCode is not running inside a pane host",
-			refused: false,
+			reason: "PanCode is not running inside its pane host",
 		}),
 		list: () => records,
 		async openUtilityPane(request: MuxOpenUtilityPaneRequest) {

@@ -18,7 +18,6 @@ import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BrowserTool } from "./browser/index.js";
 import { browserToolSurface } from "./browser/surface.js";
 import { builtin, toolPromptHintsForNames } from "./builtin-tool-catalog.js";
-import type { CompeteMuxWorktrees } from "./compete-worktrees.js";
 import { createConfigurePancodeTool } from "./configure-pancode.js";
 import { assertRegisteredBuiltinTools, type CoreToolBootstrapDeps, registerCoreTools } from "./core-bootstrap.js";
 import { createDispatchTool } from "./dispatch.js";
@@ -84,8 +83,6 @@ export interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapab
 	playbooks?: DispatchPlaybookPort;
 	/** Live decision board snapshot; dispatch seals its active refs onto every request. */
 	getDecisionBoard?: () => ReadonlyArray<DecisionLedgerEntry>;
-	/** Optional herdr worktree lifecycle for compete candidates. */
-	competeMuxWorktrees?: CompeteMuxWorktrees;
 	/**
 	 * Pane operations. Present only when a pane host answered detection, which
 	 * is what keeps the `panes` tool out of the prompt on a machine with none.
@@ -245,7 +242,6 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 			...(deps.getDispatchSchemaComposition ? { getSchemaComposition: deps.getDispatchSchemaComposition } : {}),
 			...(deps.dispatchBackground ? { background: deps.dispatchBackground } : {}),
 			...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
-			...(deps.competeMuxWorktrees ? { competeWorktrees: { mux: deps.competeMuxWorktrees } } : {}),
 			...(deps.playbooks ? { playbooks: deps.playbooks } : {}),
 		};
 		registry.register({

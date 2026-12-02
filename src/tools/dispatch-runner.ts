@@ -31,8 +31,10 @@ import {
 import { recoverPendingGateEvidence } from "./dispatch-gate-runs.js";
 import { PipelineHaltError, runBatch, runPipeline, runSequential, runWriterLimitedBatch } from "./dispatch-modes.js";
 import {
+	type ApprovedExternalReadRoot,
 	type CompletedRun,
 	completeRun,
+	dispatchApprovalLines,
 	dispatchDetails,
 	formatDispatchOutput,
 	withNotRetried,
@@ -262,6 +264,18 @@ async function runApplyWinnerSnapshot(
 	);
 }
 
+function withApprovalHeaderLines(result: ToolResult, lines: ReadonlyArray<string>): ToolResult {
+	if (lines.length === 0) return result;
+	const prefix = `${lines.join("\n")}\n`;
+	const text =
+		result.kind === "ok" ? { output: `${prefix}${result.output}` } : { message: `${prefix}${result.message}` };
+	return {
+		...result,
+		...text,
+		...(result.modelContext === undefined ? {} : { modelContext: `${prefix}${result.modelContext}` }),
+	};
+}
+
 async function approveExternalReadRoots(
 	requests: ReadonlyArray<DispatchRequest>,
 	positions: ReadonlyArray<number> | undefined,
@@ -270,9 +284,11 @@ async function approveExternalReadRoots(
 ): Promise<{
 	permitted: DispatchRequest[];
 	rejectedExternal: Array<{ position: number; reason: string; message: string }>;
+	approvedExternal: ApprovedExternalReadRoot[];
 }> {
 	const rejectedExternal: Array<{ position: number; reason: string; message: string }> = [];
 	const permitted: DispatchRequest[] = [];
+	const approvedExternal: ApprovedExternalReadRoot[] = [];
 	// Ask at most once per distinct external root in one dispatch so a multi-task batch over the same
 	// root raises one approval card covering every task that reads it.
 	const approvalsByRoot = new Map<string, { requestId: string; requestedBy: string } | null>();
@@ -280,6 +296,7 @@ async function approveExternalReadRoots(
 		if (approvalsByRoot.has(target)) return approvalsByRoot.get(target) ?? null;
 		const approval = (await approveExternalRead?.(target, options)) ?? null;
 		approvalsByRoot.set(target, approval);
+		if (approval !== null) approvedExternal.push({ root: target, ...approval });
 		return approval;
 	};
 	for (const [index, request] of requests.entries()) {
@@ -327,7 +344,7 @@ async function approveExternalReadRoots(
 		}
 		permitted.push(nextRequest);
 	}
-	return { permitted, rejectedExternal };
+	return { permitted, rejectedExternal, approvedExternal };
 }
 
 export async function runDispatchTool(
@@ -572,7 +589,7 @@ export async function runDispatchTool(
 		}
 	}
 	const background = createBackgroundSwitch();
-	const { permitted, rejectedExternal } = await approveExternalReadRoots(
+	const { permitted, rejectedExternal, approvedExternal } = await approveExternalReadRoots(
 		requests,
 		snapshot.positions,
 		deps.approveExternalRead,
@@ -636,6 +653,7 @@ export async function runDispatchTool(
 					null,
 					resultForm,
 					deps.dispatch.agentTraits?.bind(deps.dispatch),
+					approvedExternal,
 				);
 				const details = {
 					...dispatchDetails(deps, "fleet", outcome.runs),
@@ -656,11 +674,14 @@ export async function runDispatchTool(
 
 		if (snapshot.detach) {
 			try {
-				const started = await runDetached(
-					deps,
-					requests,
-					options?.sessionId ?? null,
-					reservationOwnerId === undefined ? undefined : { reservationOwnerId },
+				const started = withApprovalHeaderLines(
+					await runDetached(
+						deps,
+						requests,
+						options?.sessionId ?? null,
+						reservationOwnerId === undefined ? undefined : { reservationOwnerId },
+					),
+					dispatchApprovalLines([], approvedExternal),
 				);
 				if (externalFailures.length === 0 || started.kind !== "ok") return started;
 				// An unapproved outside root drops only its own task; the approved ones run detached.
@@ -724,10 +745,8 @@ export async function runDispatchTool(
 					{ ...options, ...(sessionId == null ? {} : { sessionId }) },
 					telemetryContext,
 				);
-				return councilResult(
-					deps,
-					await runCouncil(deps, requests[0], council, timeoutMs, options?.signal, clipTelemetry, sessionId),
-				);
+				const outcome = await runCouncil(deps, requests[0], council, timeoutMs, options?.signal, clipTelemetry, sessionId);
+				return withApprovalHeaderLines(councilResult(deps, outcome), dispatchApprovalLines(outcome.runs, approvedExternal));
 			} catch (err) {
 				return { kind: "error", message: dispatchErrorMessage(err) };
 			}
@@ -779,7 +798,15 @@ export async function runDispatchTool(
 			runs = await withNotRetried(deps, runs);
 			const output = [
 				externalFailures,
-				formatDispatchOutput(mode, runs, maxOutputBytes, board, resultForm, deps.dispatch.agentTraits?.bind(deps.dispatch)),
+				formatDispatchOutput(
+					mode,
+					runs,
+					maxOutputBytes,
+					board,
+					resultForm,
+					deps.dispatch.agentTraits?.bind(deps.dispatch),
+					approvedExternal,
+				),
 			]
 				.filter(Boolean)
 				.join("\n\n");
@@ -804,6 +831,7 @@ export async function runDispatchTool(
 					null,
 					resultForm,
 					deps.dispatch.agentTraits?.bind(deps.dispatch),
+					approvedExternal,
 				);
 				return {
 					kind: "error",

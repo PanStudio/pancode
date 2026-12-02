@@ -52,10 +52,10 @@ test("long_context reads longContext.maxPromptTokens and the longContext prices"
 	deepStrictEqual(row.prices, { input: 10, output: 37.5, cacheRead: 1, cacheWrite: 12.5, batchSize: 1_000_000 });
 });
 
-test("a listed row carries the long-context tier and a target reads it only when it opts in", () => {
+test("a listed row carries the long-context tier and a copilot-sdk target uses it unless it opts out", () => {
 	const row = copilotModelRow(listingRow);
 	strictEqual(row.longContext?.contextWindow, 1_000_000);
-	strictEqual(copilotTierCapabilities(row, { runtime: "copilot-sdk" }).contextWindow, 200_000);
+	strictEqual(copilotTierCapabilities(row, { runtime: "copilot-sdk" }).contextWindow, 1_000_000);
 	strictEqual(copilotTierCapabilities(row, { runtime: "copilot-sdk", contextTier: "default" }).contextWindow, 200_000);
 	strictEqual(
 		copilotTierCapabilities(row, { runtime: "copilot-sdk", contextTier: "long_context" }).contextWindow,
@@ -83,6 +83,11 @@ function settingsWith(connection: Record<string, unknown>): unknown {
 	return { version: 2, connections: [connection] };
 }
 
+const listedLongContextModel = {
+	modelId: "claude-opus-5.5",
+	modelContextWindows: { "claude-opus-5.5": { default: 200_000, long_context: 1_000_000 } },
+};
+
 test("connections[].contextTier round-trips through validateSettings for a copilot-sdk target", () => {
 	ok((SETTINGS_FIELD_NAMES as readonly string[]).includes("contextTier"));
 	const first = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk", contextTier: "long_context" }));
@@ -92,15 +97,21 @@ test("connections[].contextTier round-trips through validateSettings for a copil
 	deepStrictEqual(second.issues, []);
 	deepStrictEqual(second.settings.connections, first.settings.connections);
 	strictEqual(copilotContextTierOf(second.settings.connections[0]), "long_context");
-	strictEqual(copilotContextTierLabel(second.settings.connections[0]), "long context");
+	strictEqual(copilotContextTierLabel(second.settings.connections[0], listedLongContextModel), "long context");
 });
 
-test("an absent contextTier stays absent and means the default tier", () => {
+test("an absent contextTier stays absent and means long_context; explicit default opts out", () => {
 	const result = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk" }));
 	deepStrictEqual(result.issues, []);
 	strictEqual("contextTier" in (result.settings.connections[0] ?? {}), false);
-	strictEqual(copilotContextTierOf(result.settings.connections[0]), "default");
-	strictEqual(copilotContextTierLabel(result.settings.connections[0]), null);
+	strictEqual(copilotContextTierOf(result.settings.connections[0]), "long_context");
+	strictEqual(copilotContextTierLabel(result.settings.connections[0], listedLongContextModel), "long context");
+
+	const optOut = validateSettings(settingsWith({ id: "gh", runtime: "copilot-sdk", contextTier: "default" }));
+	deepStrictEqual(optOut.issues, []);
+	strictEqual(optOut.settings.connections[0]?.contextTier, "default");
+	strictEqual(copilotContextTierOf(optOut.settings.connections[0]), "default");
+	strictEqual(copilotContextTierLabel(optOut.settings.connections[0], listedLongContextModel), null);
 });
 
 test("contextTier rejects unknown values and non-copilot targets", () => {

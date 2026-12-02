@@ -206,15 +206,10 @@ export interface RunGateSubjectRef {
 	digest: string | null;
 }
 
-/** Storage route used for one compete candidate's isolated checkout. */
+/** Isolated checkout used for one compete candidate. */
 export interface RunGateWorktreeProvenance {
-	backend: "herdr" | "native";
 	path: string;
 	branch: string;
-	/** Herdr workspace created around the worktree; absent for the native route. */
-	workspaceId?: string;
-	/** Why the native route was selected when mux was configured. */
-	fallback?: "mux-unavailable" | "mux-operation-failed";
 }
 
 /**
@@ -1099,6 +1094,8 @@ export interface RunResult {
 		changedPaths: string[];
 		attribution: "observed-delta";
 	};
+	/** Bounded list of paths a read-only or council member read cleanly during the run (#87). */
+	readPaths?: { count: number; paths: string[] };
 	compiledPromptHash: string | null;
 	staticCompositionHash: string | null;
 	sessionShellHash?: string | null;

@@ -1,6 +1,6 @@
 id: music
 name: Music
-version: 0.1.0
+version: 0.1.1
 description: Focus radio in a dock pane below PanCode, played by cliamp.
 license: LicenseRef-PanCode-1.0
 runtime:

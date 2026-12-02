@@ -107,6 +107,7 @@ export interface TurnPersistence {
 			durationMs?: number;
 			resultSummary?: Record<string, unknown>;
 			outcome?: string;
+			ruleId?: string;
 			blockReason?: string;
 			actionClass?: string;
 			autoApproved?: "yolo";
@@ -435,6 +436,7 @@ export function createTurnPersistence(deps: TurnPersistenceDeps): TurnPersistenc
 			// transcript label a blocked call the same way the live panel did
 			// instead of re-deriving it from result text.
 			if (event.outcome !== undefined) payload.outcome = event.outcome;
+			if (event.ruleId !== undefined) payload.ruleId = event.ruleId;
 			if (event.blockReason !== undefined) payload.blockReason = event.blockReason;
 			// Admission's action class, so a resumed session classifies an unknown
 			// dynamic tool by the same rule the live row used.

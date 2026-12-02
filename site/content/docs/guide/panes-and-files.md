@@ -15,13 +15,7 @@ pancode panes install
 pancode programs install yazi
 ```
 
-To join a Herdr session of your own as a guest, open a pane in your project, then run:
-
-```sh
-pancode --with-panes
-```
-
-The option joins the current Herdr session. It does not create a pane host from a plain terminal. For the files pane, also enable it in your PanCode settings:
+For the files pane, also enable it in your PanCode settings:
 
 ```yaml
 interface:

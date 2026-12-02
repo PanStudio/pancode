@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import type { ToolName } from "../../core/tool-names.js";
+import { type ToolName, ToolNames } from "../../core/tool-names.js";
 import type { MiddlewareEffect } from "../../domains/middleware/types.js";
 import type { ClassifierCall } from "../../domains/safety/action-classifier.js";
 import { mainCallExposure } from "../../domains/safety/call-consequence.js";
@@ -184,6 +184,13 @@ export function createRegistryAsk(reg: RegistryScope) {
 			return { kind: "blocked", reason: loopReason ?? abortReason, decision: outcome.decision };
 		}
 		const consequence = approvalConsequencesOf(tools.get(admissionCall.tool as ToolName), admissionCall.args);
+		const operatorTask =
+			options?.operatorStarted === true &&
+			admissionCall.tool === ToolNames.Dispatch &&
+			typeof admissionCall.args?.task === "string" &&
+			admissionCall.args.task.trim().length > 0
+				? admissionCall.args.task
+				: undefined;
 		return new Promise<RegistryVerdict>((resolve) => {
 			const meta: PermissionRequiredMeta = {
 				requestId: reg.nextApprovalRequestId(),
@@ -194,6 +201,7 @@ export function createRegistryAsk(reg: RegistryScope) {
 				...(options?.turnId !== undefined ? { turnId: options.turnId } : {}),
 				...(options?.toolCallId !== undefined && options.toolCallId.length > 0 ? { toolCallId: options.toolCallId } : {}),
 				...(outcome.dispatchPlan !== undefined ? { dispatchPlan: outcome.dispatchPlan } : {}),
+				...(operatorTask !== undefined ? { operatorTask } : {}),
 				...(offeredScope !== null ? { escapeScope: offeredScope } : {}),
 				...judgeGate,
 			};

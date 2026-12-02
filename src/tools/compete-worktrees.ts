@@ -43,6 +43,7 @@ import type { DispatchRequest, ResolvedVerificationCheck } from "../domains/disp
 import type { MeasuredDiff } from "../domains/dispatch/evidence-packet.js";
 import type { RunGateWorktreeProvenance, RunKind } from "../domains/dispatch/types.js";
 import { captureWorkspaceCheckpoint, workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
+import { COMPETE_MAX_CANDIDATES } from "./dispatch-admission/settings.js";
 import {
 	currentProcessLease,
 	ownerIsAlive,
@@ -65,23 +66,6 @@ export interface CandidateWorktree {
 	branch: string;
 	path: string;
 	provenance?: RunGateWorktreeProvenance;
-}
-
-/** Narrow mux surface used by compete; the native functions remain usable alone. */
-export interface CompeteMuxWorktrees {
-	available(): boolean;
-	worktreeCreate(request: {
-		cwd: string;
-		branch: string;
-		base: string;
-		path: string;
-		label: string;
-		focus: boolean;
-	}): Promise<{
-		workspaceId: string;
-		worktree: { path: string; branch: string | null };
-	} | null>;
-	worktreeRemove(workspaceId: string, options?: { force?: boolean }): Promise<boolean>;
 }
 
 export type CompeteGroupState = "active" | "cleanup-ready" | "winner-preserved";
@@ -504,7 +488,11 @@ export function markCompeteGroupWinnerPreserved(
  * baseline is a parameter rather than HEAD so every candidate in a compete
  * transaction starts from the same approved state.
  */
-function createCandidateWorktree(ownership: CompeteGroupOwnership, index: number, baseline: string): CandidateWorktree {
+export function createCandidateWorktree(
+	ownership: CompeteGroupOwnership,
+	index: number,
+	baseline: string,
+): CandidateWorktree {
 	assertOwnership(ownership);
 	const branch = competeBranch(ownership.group, index);
 	const path = join(ownership.directory, `candidate-${index}`);
@@ -512,53 +500,7 @@ function createCandidateWorktree(ownership: CompeteGroupOwnership, index: number
 		throw new Error(`candidate ${index} path escapes compete group ${ownership.group}`);
 	}
 	git(ownership.root, ["worktree", "add", "-b", branch, path, baseline]);
-	return { index, branch, path };
-}
-
-/**
- * Prefer herdr's worktree lifecycle while preserving Git as the recovery
- * authority. A failed or vanished mux is deliberately indistinguishable from
- * no mux to the caller except for the receipt provenance returned here.
- */
-export async function createCandidateWorktreeMapped(
-	ownership: CompeteGroupOwnership,
-	index: number,
-	baseline: string,
-	mux?: CompeteMuxWorktrees,
-): Promise<CandidateWorktree> {
-	assertOwnership(ownership);
-	const branch = competeBranch(ownership.group, index);
-	const path = join(ownership.directory, `candidate-${index}`);
-	if (!isCanonicalPathInside(ownership.directory, path)) {
-		throw new Error(`candidate ${index} path escapes compete group ${ownership.group}`);
-	}
-	let fallback: RunGateWorktreeProvenance["fallback"] = "mux-unavailable";
-	if (mux?.available()) {
-		const created = await mux
-			.worktreeCreate({
-				cwd: ownership.root,
-				branch,
-				base: baseline,
-				path,
-				label: `pancode compete ${ownership.group} candidate ${index}`,
-				focus: false,
-			})
-			.catch(() => null);
-		if (created !== null) {
-			if (resolve(created.worktree.path) !== resolve(path) || created.worktree.branch !== branch) {
-				throw new Error(`herdr created candidate ${index} at an unexpected path or branch`);
-			}
-			return {
-				index,
-				branch,
-				path,
-				provenance: { backend: "herdr", path, branch, workspaceId: created.workspaceId },
-			};
-		}
-		fallback = "mux-operation-failed";
-	}
-	const native = createCandidateWorktree(ownership, index, baseline);
-	return { ...native, provenance: { backend: "native", path, branch, fallback } };
+	return { index, branch, path, provenance: { path, branch } };
 }
 
 /**
@@ -731,7 +673,7 @@ function removeRegisteredWorktree(root: string, path: string): void {
 	}
 }
 
-/** Archive the worktree state before native or mux cleanup can erase it. */
+/** Archive dirty work before removing the candidate. */
 function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: string, index: number): void {
 	if (
 		resolve(path) !== resolve(join(ownership.directory, `candidate-${index}`)) ||
@@ -752,7 +694,7 @@ function preserveCandidateWorktree(ownership: CompeteGroupOwnership, path: strin
 	}
 }
 
-function removeCandidateWorktree(
+export function removeCandidateWorktree(
 	ownership: CompeteGroupOwnership,
 	worktree: CandidateWorktree,
 	deleteBranch: boolean,
@@ -778,25 +720,6 @@ function removeCandidateWorktree(
 	if (stillRegistered || existsSync(worktree.path) || branchRemains) {
 		throw new Error(`failed to remove candidate ${worktree.index} from compete group ${ownership.group}`);
 	}
-}
-
-/** Remove through herdr when it owns the workspace, then verify with Git. */
-export async function removeCandidateWorktreeMapped(
-	ownership: CompeteGroupOwnership,
-	worktree: CandidateWorktree,
-	deleteBranch: boolean,
-	mux?: CompeteMuxWorktrees,
-): Promise<void> {
-	assertOwnership(ownership);
-	preserveCandidateWorktree(ownership, worktree.path, worktree.index);
-	const workspaceId = worktree.provenance?.backend === "herdr" ? worktree.provenance.workspaceId : undefined;
-	if (workspaceId && mux?.available()) {
-		await mux.worktreeRemove(workspaceId, { force: true }).catch(() => false);
-	}
-	// This is both the native fallback after mux loss and the postcondition check
-	// after a successful RPC. It prunes an already-removed path harmlessly and
-	// removes the candidate branch, which worktree.remove does not promise to do.
-	removeCandidateWorktree(ownership, worktree, deleteBranch);
 }
 
 /**
@@ -914,6 +837,64 @@ export function planCompeteGroupDiscard(root: string, ref: string): CompeteDisca
 		return workspaceCheckpointRef("compete", `${group}:${index}`);
 	});
 	return { ownership, group, branches, archiveRefs };
+}
+
+const COMPETE_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Prune `refs/pancode/compete/*` recovery refs whose commits are already merged into HEAD or whose
+ * age exceeds the 14-day retention window while no active/preserved compete group still owns them (#170).
+ */
+export function pruneCompeteCheckpointRefs(root: string): string[] {
+	let canonical: string;
+	try {
+		canonical = realpathSync(root);
+	} catch {
+		return [];
+	}
+	const cutoffSec = Math.floor((Date.now() - COMPETE_CHECKPOINT_MAX_AGE_MS) / 1000);
+	const protectedRefs = new Set<string>();
+	const parentDir = join(canonical, ...COMPETE_PARENT_SEGMENTS);
+	try {
+		for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
+			if (!entry.isDirectory() || !SAFE_GROUP.test(entry.name)) continue;
+			if (loadCompeteGroup(canonical, entry.name) === null) continue;
+			for (let index = 1; index <= COMPETE_MAX_CANDIDATES; index++) {
+				protectedRefs.add(workspaceCheckpointRef("compete", `${entry.name}:${index}`));
+			}
+		}
+	} catch {
+		// No worktrees directory yet.
+	}
+	let lines: string[];
+	try {
+		lines = git(canonical, ["for-each-ref", "--format=%(refname)\t%(committerdate:unix)", "refs/pancode/compete/"])
+			.split("\n")
+			.filter((line) => line.length > 0);
+	} catch {
+		return [];
+	}
+	const removed: string[] = [];
+	for (const line of lines) {
+		const [ref = "", stamp = ""] = line.split("\t");
+		if (!/^refs\/pancode\/compete\/[a-f0-9]{64}$/u.test(ref) || protectedRefs.has(ref)) continue;
+		const committerSec = Number.parseInt(stamp, 10);
+		let merged = false;
+		try {
+			git(canonical, ["merge-base", "--is-ancestor", ref, "HEAD"]);
+			merged = true;
+		} catch {
+			merged = false;
+		}
+		if (!merged && (!Number.isSafeInteger(committerSec) || committerSec >= cutoffSec)) continue;
+		try {
+			git(canonical, ["update-ref", "-d", ref]);
+			removed.push(ref);
+		} catch {
+			// Best-effort retention pruning.
+		}
+	}
+	return removed;
 }
 
 /**

@@ -41,6 +41,17 @@ export const OPERATOR_APPROVAL_NOTE_PREFIX = "[operator approval]";
 /** Prefix for a grant no operator of this session gave. */
 export const APPROVAL_NOTE_PREFIX = "[approval]";
 
+const OPERATOR_APPROVAL_SOURCES: ReadonlySet<string> = new Set([
+	"tool:one_shot",
+	"gui:operator",
+	"escalation:operator",
+]);
+
+/** Whether a grant's `requestedBy` names a person answering this session's approval card. */
+export function isOperatorApprovalSource(requestedBy: string | undefined): boolean {
+	return requestedBy !== undefined && OPERATOR_APPROVAL_SOURCES.has(requestedBy);
+}
+
 export interface ApprovalNoteInput {
 	actionClass: string;
 	/** `OneShotGrant.requestedBy`: which surface released the parked call. */
@@ -84,12 +95,11 @@ export function approvalNote(input: ApprovalNoteInput): string {
 	const rail = railClause(input);
 	const call = `this ${input.actionClass} call`;
 	const scope = input.ruleId?.trim() === SESSION_CODE_CONSENT_RULE_ID ? SESSION_CONSENT_SCOPE : SCOPE;
+	if (isOperatorApprovalSource(input.requestedBy)) {
+		const via = input.requestedBy === "escalation:operator" ? ", through a forwarded worker escalation" : "";
+		return `${OPERATOR_APPROVAL_NOTE_PREFIX} The operator approved ${call} once${rail}${via}. ${scope} If you describe how this call ran, say the operator approved it, never that it ran without a prompt.`;
+	}
 	switch (input.requestedBy) {
-		case "tool:one_shot":
-		case "gui:operator":
-			return `${OPERATOR_APPROVAL_NOTE_PREFIX} The operator approved ${call} once${rail}. ${scope} If you describe how this call ran, say the operator approved it, never that it ran without a prompt.`;
-		case "escalation:operator":
-			return `${OPERATOR_APPROVAL_NOTE_PREFIX} The operator approved ${call} once${rail}, through a forwarded worker escalation. ${scope} If you describe how this call ran, say the operator approved it, never that it ran without a prompt.`;
 		case "acp-client":
 			return `${APPROVAL_NOTE_PREFIX} The connected ACP client approved ${call} once${rail}. ${scope} Say the client was asked and granted it, and do not claim this session's operator approved it.`;
 		case "grant:main":
@@ -105,11 +115,8 @@ export function approvalNote(input: ApprovalNoteInput): string {
  * approvalNote's, so another ACP client's approval is never called the operator's.
  */
 export function approvalGiver(requestedBy: string): string {
+	if (isOperatorApprovalSource(requestedBy)) return "the operator's approval";
 	switch (requestedBy) {
-		case "tool:one_shot":
-		case "gui:operator":
-		case "escalation:operator":
-			return "the operator's approval";
 		case "acp-client":
 			return "the connected ACP client's approval";
 		case "grant:main":

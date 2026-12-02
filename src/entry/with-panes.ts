@@ -6,7 +6,7 @@
  * This is the one module that statically imports panes-only code: the mux
  * domain (socket client, contract, yazi session machinery) and the interactive
  * glue built on it. The orchestrator imports it dynamically, and only when
- * `resolvePanesEnablement` (src/entry/panes-activation.ts) says the extension
+ * `isInsidePancodePaneHost` (src/core/pane-host-socket.ts) says the extension
  * is active, so a plain `pancode` boot never loads any of it. The built
  * import graph is pinned by tests/extended/instant-shell-import-graph.test.ts:
  * the default boot chunk must carry no mux domain code.

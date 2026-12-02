@@ -18,8 +18,7 @@ workers never load the pane layer.
 ## What you get
 
 Inside its pane host, PanCode can open panes beside the session pane. On
-`/quit` in its own host, it closes every pane; as a guest in your herdr, it
-closes its docks and leaves utility panes open:
+`/quit`, it closes every pane and stops the host:
 
 - **The files pane.** A file view docked below the session. `/files` or
   `Alt+E` shows it and moves the keyboard into it. The same key from PanCode focus, or `Alt+E` inside the pane, hides it again with Yazi still
@@ -44,13 +43,13 @@ closes its docks and leaves utility panes open:
   takeover are documented with the fleet in [Fleet Dispatch](fleet-dispatch.md). This page covers the utility panes and the dock contract below.
 - **The board dock.** `Alt+K` or `/board` opens the board to the right of the session: the analysis views that show what a turn produced, cycled with `Tab` inside the pane. It shares the right-hand column with the workers dock. See [The board dock](#the-board-dock).
 - **Extension panes.** An installed extension can run its own program in a pane in the `extension` dock slot below the session. The [music pack](../../hub/packs/extensions/music/README.md) uses it for focus radio.
-- **Status and toasts.** In guest mode PanCode reports session state on the hosting pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A finished dispatch can raise a herdr toast per `interface.panes.notifications`, and a failed run also leaves a transcript notice.
+- **Status.** PanCode reports session state on its pane as agent `pancode`: `working`, `blocked` while a tool call waits on an approval, and `idle`. A failed dispatch leaves a transcript notice.
 
 PanCode acts only on panes it created, which carry a `pancode_owner` metadata token. A pane you opened yourself in herdr is never closed, zoomed, or retargeted. The hosting pane is the one exception: PanCode reports status on it, returns keyboard focus to it, and leaves zoom on its tab.
 
 When an `@file` mention expands to an image and the routed model cannot accept images, PanCode refuses to submit the turn and prints `IMAGE_INPUT_UNSUPPORTED` with the route and up to five known vision-capable `connection/model` choices to pick in `/model`. When the fleet profile named `vision` (`fleet.profiles.vision`) is configured, that sidecar describes the image instead and the turn proceeds.
 
-In a `pancode --with-panes` session where no pane host answered, `/files` still works: the file view takes over the terminal
+In a session where no pane host answered, `/files` still works: the file view takes over the terminal
 for one pick and returns to the session with the selection in the composer.
 The logs and shell panes need a pane host and say so. A session that started without the pane layer (see [Turn panes on](#turn-panes-on)) has no files pane at all, and `/panes`, `/files` and `Alt+E` say how to start one with panes.
 
@@ -129,7 +128,7 @@ the session redraws the host's chrome live.
 Started from a pane of your own herdr (`HERDR_ENV=1` with a socket that is not
 PanCode's), bare `pancode` opens its private host nested inside that pane,
 with the prefix `ctrl+shift+b` (or `ctrl+]`) so your outer `ctrl+b` keeps
-working. `pancode --with-panes` instead joins the herdr you are in as a guest.
+working.
 
 A launch stays in the plain terminal for `run`, `acp`, a non-terminal stdin or
 stdout, `TERM=dumb`, a session already inside tmux, zellij or screen, an
@@ -140,8 +139,7 @@ launch from a pane of PanCode's own host. A plain session loads no pane code.
 In an editor terminal, board content stays reachable through `/view`, dock
 toggles and pane commands explain why panes are off and point to `/view`, and
 `interface.panes.inEditorTerminal: true` (restart) forces PanCode's private pane
-host on; `--with-panes` keeps its meaning of joining an existing herdr session
-as a guest. Its command palette lists `/panes` dimmed with `needs a pane host;
+host on. Its command palette lists `/panes` dimmed with `needs a pane host;
 this session has none` (or `off in <editor> terminal; use /view` inside an
 editor terminal).
 The files pane is a separate switch, off by default:
@@ -153,15 +151,9 @@ interface:
       enabled: true    # allow the files pane
 ```
 
-`--with-panes` applies only to the interactive session; given before a
-subcommand such as `run` it is refused with exit 2.
-
-Guest mode needs three things, checked in this order: `HERDR_ENV=1` in the
-environment (herdr sets it in every pane it opens), a herdr socket that
-connects, and a ping answered inside one second. The sockets tried, in order,
-are `HERDR_SOCKET_PATH`, `sessions/<HERDR_SESSION>/herdr.sock` and `herdr.sock`, the last two under herdr's config
-directory (`$XDG_CONFIG_HOME/herdr`, else `~/.config/herdr`). Inside PanCode's
-private host, herdr sets `HERDR_SOCKET_PATH` to the host's own socket.
+Inside PanCode's private host, the pane layer activates when `HERDR_ENV=1` is set
+and `HERDR_SOCKET_PATH` points at PanCode's own host socket, which connects and
+answers a ping inside one second.
 
 ### A second terminal in the same folder gets its own panes
 
@@ -193,16 +185,14 @@ OK   panes journal dir      /home/you/.local/state/pancode/telemetry/runs is wri
 A missing pinned herdr is a WARN that names `pancode panes install`; a bare launch installs it only in a home that already had panes, when the pinned version moved;
 on a platform with no pinned herdr the row is INFO. A missing yazi is a WARN only while the files pane is enabled;
 otherwise `files pane profile` reads `disabled by settings`. A missing croc is always INFO. Outside a pane host,
-doctor prints only `panes mode` and `panes layout` and does not probe a socket. Run inside a pane host, it adds
-`panes socket`, `panes protocol` and `panes binary`. `panes binary` names the pinned herdr the private host runs, as the `external tool herdr` row does; a herdr on PATH is never that binary.
+doctor prints only `panes mode` and `panes layout` and does not probe a socket. Run inside PanCode's own pane host, it adds
+`panes socket`, `panes binary`, and `panes journal dir`. `panes binary` names the pinned herdr the private host runs, as the `external tool herdr` row does; a herdr on PATH is never that binary.
 The `panes mode` row reports what a bare `pancode` would do from where doctor runs, by the same rule the launcher uses.
-From a pane of your own herdr it reads ``nested; bare `pancode` opens PanCode's private pane host inside this herdr pane ...``
-and names `pancode --with-panes` as the way to join that herdr as a guest; this row is OK even when your herdr does not answer.
+From a pane of your own herdr it reads ``nested; bare `pancode` opens PanCode's private pane host inside this herdr pane ...``; this row is OK even when your herdr does not answer.
 Inside PanCode's own host, or under tmux, zellij, screen, `TERM=dumb`, or an
 editor's integrated terminal (VS Code, JetBrains, Zed), it says the launch stays
 in the terminal and why; in an editor terminal it also names `/view` and the
-`interface.panes.inEditorTerminal` and `--with-panes` overrides. When a host
-answers, `panes protocol` reads `server <version>, protocol <n>; PanCode's optional methods need 17 (satisfied)`. Below 17, toasts and agent focus fall back, and docks open as plain splits that cannot be hidden.
+`interface.panes.inEditorTerminal` override.
 The `panes journal dir` row reads `has no run journal yet` when `<state>/telemetry/runs` does not exist and warns when it is not writable, because `fleet view` then has no transcript to follow.
 
 The `files pane profile` row is `missing` (INFO) until the first open generates it, then
@@ -222,7 +212,7 @@ regeneration succeeds or the operator resets the profile.
 | `/files hide` | Hide the pane. Yazi keeps running and keeps its directory. Reports `the files pane is not open` when nothing is running. |
 | `/files close` | Close the pane and end Yazi, hidden or not. |
 | `/files pick` | Borrow the pane for one selection, then close it. Outside herdr, `/files` always behaves this way. |
-| `/panes` | Mode, availability, host version and protocol, socket, effective settings (`enabled`, `notifications`, `layout`, `journal`), the files settings, the files pane's state, docks, every PanCode-owned pane, and the presets. The `docks:` line lists each running dock with its pane id and target share, and marks a parked dock `hidden`. |
+| `/panes` | Shows whether panes are available, the files pane's state, each running dock's visibility and target share, open panes by name, and the commands to open a preset. When panes are available it also shows whether the journal is on. |
 | `/panes open files\|logs\|shell` | Open a preset pane; a second open focuses the pane that is already there instead of splitting again. |
 | `/panes open files --once` | The same one-shot pick as `/files pick`. |
 | `/panes open <command…>` | Open an arbitrary command in a pane labelled with its first word. Operator-only; the model's `panes` tool cannot do this. |
@@ -270,7 +260,7 @@ The first tap acts at once, with no delay while PanCode waits to see whether a s
 
 A second tap of the same key within 400 ms (`DOCK_DOUBLE_TAP_MS` in `src/lib/panes/dock-keys.ts`) closes that dock for real and ends its process. A double tap spends both taps, so a third quick tap starts a fresh pair. Taps for one dock run in order, so a double tap that lands while the first tap's move is still in flight closes the dock after the move settles. The bare command `/files` makes the single tap, and `/files hide` and `/files close` are the explicit halves. None of them has a double-tap window.
 
-**Parking.** Hiding moves the pane with Herdr's `pane.move` into one tab labelled `pancode parked` in the PanCode workspace. Every hidden dock of a session shares that tab, and Herdr removes the tab when its last pane leaves. Showing moves the pane back beside the session pane at the share the dock held before it was hidden, so a divider you dragged survives the round trip. Showing never focuses the pane; the files key focuses Yazi as a separate step. `pane.move` exists from Herdr protocol 14. The dock tier that calls it floors at protocol 17, so hiding needs protocol 17 or later in practice. A pane you move out of the parking tab yourself counts as visible from then on.
+**Parking.** Hiding moves the pane with Herdr's `pane.move` into one tab labelled `pancode parked` in the PanCode workspace. Every hidden dock of a session shares that tab, and Herdr removes the tab when its last pane leaves. Showing moves the pane back beside the session pane at the share the dock held before it was hidden, so a divider you dragged survives the round trip. Showing never focuses the pane; the files key focuses Yazi as a separate step. A pane you move out of the parking tab yourself counts as visible from then on.
 
 When Herdr declines a move, the notice names the reason (`the files pane did not hide: …`, `the files pane stayed hidden: …`). A show is also refused, and the dock stays hidden, when the session pane is too small for the dock's floor (see Dock geometry).
 
@@ -295,17 +285,6 @@ When Herdr declines a move, the notice names the reason (`the files pane did not
 - `/quit` in PanCode's private pane host closes every pane in the host, shell and logs
   panes included, then stops the host, so nothing outlives the session and the next launch
   starts from a single session pane. The host never restores an earlier layout.
-- `/quit` as a guest in your own herdr (`pancode --with-panes`) closes the docks PanCode
-  manages, hidden ones included: the files pane, the workers dock, the board and an extension pane. It
-  preserves a shell or logs pane you opened. Utility panes there have their own lifetime and
-  are not reclaimed by the next session, so `/quit` prints what it left, one line after the
-  terminal is restored:
-
-  ```text
-  PanCode left 1 pane open in herdr: shell (wK:p2A). Utility panes stay when a session ends; the docks closed with it. Next time run `/panes close all` before `/quit` to take them with you, or close it now with `herdr pane close <paneId>`.
-  ```
-
-  Nothing is printed when only docks were open.
 
 ## The board dock
 
@@ -363,7 +342,6 @@ A divider you drag in herdr becomes the dock's new target share, and a dock you 
 | `interface.panes.files.followCwd` | `true` | Reopening an open or hidden pane pushes the conversation's working directory into it when that directory changed since Yazi last learned it. Showing a hidden pane otherwise leaves Yazi where it was. |
 | `interface.panes.files.ratio` | `0.3` | Share of the terminal height the files dock takes, `0.05` through `0.5`, floored at 12 rows. Also the share a files dock prepared hidden at boot starts with. |
 | `interface.panes.layout` | `off` | `workers` opens the workers dock at boot; `board` opens the board; `cockpit` opens the workers dock and, when `interface.panes.files.enabled` is `true`, the files pane, visible. Both close on `/quit`. Takes effect at the next start. Independent of the hidden-at-boot preparation of the files dock. |
-| `interface.panes.notifications` | `failures` | Which finished runs raise a herdr toast: `failures` (failed and timed-out runs), `all` or `off`. A failure also leaves a transcript notice unless this is `off`. |
 | `interface.panes.workers.ratio` | `0.34` | Share of the terminal width the workers dock takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
 | `interface.panes.board.ratio` | `0.34` | Share of the terminal width the board takes, `0.05` through `0.5`, floored at 40 columns. Read when the pane opens. |
 | `interface.panes.inEditorTerminal` | `false` | `true` opens PanCode's private pane host inside VS Code, JetBrains and Zed integrated terminals. Takes effect at the next start. |
@@ -387,12 +365,6 @@ background. PanCode picks one from `PANCODE_THEME` (`dark`, `light` or `neutral`
 startup background query, then `COLORFGBG`, then falls back to the unknown-background projection.
 The managed profile also shows hidden files and git status.
 
-What is not themed by PanCode is herdr's own chrome: the sidebar, tab bar,
-borders, and agent rows come from herdr's `config.toml`, and herdr has no
-per-pane styling on its socket. `pancode panes theme` takes no arguments and prints PanCode's tokens
-as a herdr `[theme.custom]` block (`accent`, `green`, `red`, `yellow`, `selection_bg`, `active_row_bg`) drawn for the detected background, dark when unknown.
-Paste it into herdr's `config.toml` and reload herdr's config. Writing or merging that block on your behalf would cross PanCode's rule of
-writing nothing outside its own roots, so it is not offered (#273).
 With `interface.panes.files.profile: user`, nothing is themed and the engine runs on your own configuration.
 
 PanCode's generated profile lives under the cache root at `yazi/profile` and
@@ -403,13 +375,12 @@ deletes it; the next open rebuilds it.
 
 **`panes are inactive: this session started without panes`** on `/panes`, or
 **`the files pane is inactive: this session started without panes`** on `/files` or `Alt+E`: the session booted without the panes extension. Restart with
-`pancode` in a plain terminal to open its own pane host, or run
-`pancode --with-panes` inside herdr.
+`pancode` in a plain terminal to open its own pane host.
 
 **``panes are inactive: terminal panes are not installed. Run `pancode panes install`, then restart `pancode` ``** (or the same ending after `the files pane is inactive`): PanCode's pinned herdr is missing, so the launch stayed in the plain terminal without a notice. Run `pancode panes install`, then start `pancode` again. `pancode doctor` shows the same gap as a WARN on the `external tool herdr` row.
 
-**`the pane layer is not available in this session: HERDR_ENV is not 1 …`**
-on `/panes open logs` or `shell`: PanCode is not running inside a pane host.
+**`terminal panes are not available in this session: ...`**
+on `/panes open logs` or `shell`: PanCode is not running inside its own pane host.
 Quit and start bare `pancode` in a plain terminal. `/files`
 still works as a one-shot pick in this state.
 
@@ -441,10 +412,7 @@ open regenerates it. `programs reset-profile yazi` forces it.
 
 **A dock closed when I wanted it hidden**: two taps of the same key landed within 400 ms, which closes the dock and ends its process. Tap once and wait.
 
-**`the files pane did not hide: …` or `the files pane stayed hidden: …`**: Herdr declined the `pane.move`. The reason follows the colon. Hiding needs protocol 17 or later; `/panes` and `doctor` show the host's protocol.
-
-**A pane survived `/quit`**: it was a shell or logs pane. See "What closes
-what" above.
+**`the files pane did not hide: …` or `the files pane stayed hidden: …`**: the pane host declined the move. The reason follows the colon.
 
 ## Where things live
 

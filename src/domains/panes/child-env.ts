@@ -22,10 +22,13 @@
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 
 const BASE_DIRECTORY_VARS = ["TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
+/** Marks a child PanCode pane opened by PanCode so its terminal notifications stay muted (D2). */
+const MANAGED_PANE_ENV = "PANCODE_MANAGED_PANE";
 
 export function pancodePaneEnv(
 	env: NodeJS.ProcessEnv,
 	connections: ReadonlyArray<{ runtime: string; auth?: { apiKeyEnvVar?: string } }>,
+	options: { managedPane?: boolean } = {},
 ): Record<string, string> {
 	const names = new Set<string>(BASE_DIRECTORY_VARS);
 	for (const name of Object.keys(env)) {
@@ -39,8 +42,10 @@ export function pancodePaneEnv(
 	}
 	const out: Record<string, string> = {};
 	for (const name of names) {
+		if (name === MANAGED_PANE_ENV) continue;
 		const value = env[name];
 		if (typeof value === "string" && value.length > 0 && !name.startsWith("HERDR_")) out[name] = value;
 	}
+	if (options.managedPane === true) out[MANAGED_PANE_ENV] = "1";
 	return out;
 }

@@ -598,12 +598,12 @@ export function contextTierProblem(
 }
 
 /**
- * Sets a `--context-tier` choice on a descriptor built over an existing connection. `default` removes the opt-in the
- * existing connection carried, since an absent tier is the default.
+ * Sets a `--context-tier` choice on a descriptor built over an existing connection. `long_context` removes an
+ * explicit `default` opt-out, since an absent tier defaults to `long_context`.
  */
 export function applyContextTier(descriptor: ConnectionDescriptor, tier: CopilotContextTier | undefined): void {
-	if (tier === "long_context") descriptor.contextTier = tier;
-	else if (tier === "default") delete descriptor.contextTier;
+	if (tier === "default") descriptor.contextTier = tier;
+	else if (tier === "long_context") delete descriptor.contextTier;
 }
 
 export function describeAuthStatus(runtime: RuntimeDescriptor, connection?: ConnectionDescriptor): string {

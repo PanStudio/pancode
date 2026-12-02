@@ -41,7 +41,6 @@ The table covers three groups of commands, which the registry in
 | `pancode --demo` / `pancode --no-demo` | Start the interactive session with the full welcome and guidance, or with the compact startup. Refused with exit 2 before a subcommand. |
 | `pancode --api-key <key>` | Override the API key of the connection the invocation runs on, for that invocation. The key binds after the route is resolved, so it follows `--connection` and the route a resumed session restores instead of the saved chat connection. With no resolvable connection the invocation exits 2. |
 | `pancode --no-context-files` / `pancode -nc` | Skip `PANCODE.md` project-context injection for one invocation. |
-| `pancode --with-panes` | Activate guest pane integration for this invocation when PanCode is inside a reachable herdr session. |
 | `pancode --autonomy <level>` | Start this interactive session at `default` or `yolo` without modifying `settings.yaml`. A `yolo` start holds at `default` until the one-time acceptance card is accepted, and starts at `default` with a notice as root outside a container. Passing `--autonomy` before a subcommand is refused with exit 2 (`pancode run --autonomy` remains the headless form). |
 | `pancode --allow-tools <names\|none>` / `--deny-tools <names>` / `--delegate-tools <names\|none>` | Limit the interactive session's own capabilities or its workers' capabilities with a comma-separated list of names or `*` globs (`mcp_radius__*`). `--deny-tools` removes the named tools whatever else admits them, including from an `--allow-tools` list. For `run` and `acp`, put these flags after the subcommand. The limits hold on every turn and propagate to workers. |
 | `pancode --max-context-tokens <N>` | Cap this interactive session's context budget at a positive integer of tokens, as `pancode run --max-context-tokens` does for one run. The cap lowers the effective window when the route's window is unknown or larger, and never enlarges the server window. Passing it before a subcommand is refused with exit 2; for a headless run, put it after `run`. |
@@ -53,7 +52,7 @@ The table covers three groups of commands, which the registry in
 | `pancode --resume [<id\|prefix>]`, `-r`, `--continue`, `-c` | Open the interactive session on an earlier session. `--resume <id\|prefix>` (or `--resume=<id>`) resolves like `/resume <id\|prefix>` and exits 2 before the TUI starts when nothing or several sessions match; a bare `--resume` opens the session picker; `--continue` opens the most recent session for this project that reached a model turn, or a fresh session with a notice when there is none. `--resume` with `--continue`, or either before a subcommand, is refused with exit 2. See [Resuming sessions](#resuming-sessions). |
 | `pancode configure` | Run the configuration wizard. Ctrl+C reports `configuration cancelled` once, writes no connection, and exits 130 without an additional error line; when first-run onboarding is cancelled, startup stops instead of opening the TUI with no usable connection. |
 | `pancode configure [--quick\|--settings\|--section <area>\|--json\|--edit]` | `--quick` connects an endpoint with recommended defaults, `--settings` opens the complete settings menu, `--section <area>` opens one of `models`, `chat`, `workers`, `context`, `safety`, `workspace` or `advanced` and refuses any other word (without a terminal it prints that area's values), `--json` prints your user settings document (`config inspect --json` is the effective view), and `--edit` edits user settings in `VISUAL`/`EDITOR` with validation and review before saving (it needs a terminal and exits 2 without one). |
-| `pancode configure --id <connectionId> --runtime <runtimeId> [flags]` | Register a connection without prompts. Flags: `--url <host>`, `--model <wireModelId>`, `--orchestrator-model <id>`, `--background-model <id>`, `--fleet-model <id>` (exclusive with `--agent-profile`), `--agent-profile <name>`, `--agent-profile-model <id>`, `--bind-agent <agentId>`, `--api-key-env <VAR>`, `--api-key <literal>`, `--force`, `--model-router` (mark the connection as a model router: one URL, a backend per model), `--lifecycle <user-managed\|pancode-managed>`, `--set-orchestrator`, `--set-background`, `--set-fleet-default`, `--context-window <N>`, `--max-tokens <N>`, `--reasoning <true\|false>`, `--context-tier <default\|long_context>` (copilot-sdk connections only, refused for any other runtime; `long_context` asks Copilot for the model's long-context prompt budget and prices, `default` clears that opt-in), `--verify` (send one short test request first and save only if the model answers). Guided `pancode configure` takes `--no-verify` to save without its test request. |
+| `pancode configure --id <connectionId> --runtime <runtimeId> [flags]` | Register a connection without prompts. Flags: `--url <host>`, `--model <wireModelId>`, `--orchestrator-model <id>`, `--background-model <id>`, `--fleet-model <id>` (exclusive with `--agent-profile`), `--agent-profile <name>`, `--agent-profile-model <id>`, `--bind-agent <agentId>`, `--api-key-env <VAR>`, `--api-key <literal>`, `--force`, `--model-router` (mark the connection as a model router: one URL, a backend per model), `--lifecycle <user-managed\|pancode-managed>`, `--set-orchestrator`, `--set-background`, `--set-fleet-default`, `--context-window <N>`, `--max-tokens <N>`, `--reasoning <true\|false>`, `--context-tier <default\|long_context>` (copilot-sdk connections only, refused for any other runtime; `long_context` is the default and clears a `default` opt-out, while `default` opts out to the standard tier), `--verify` (send one short test request first and save only if the model answers). Guided `pancode configure` takes `--no-verify` to save without its test request. |
 | `pancode configure --interop` | Review other coding agents detected on this machine and connect one as a delegation peer. Without a TTY it prints the proposals and writes nothing. |
 | `pancode configure --list` | List user-facing runtime ids. |
 | `pancode configure --list --all` | List every registered runtime, including aliases. |
@@ -84,8 +83,7 @@ The table covers three groups of commands, which the registry in
 | `pancode programs install claude-sdk [--json]` | Provision the separate pinned Claude Agent SDK component under PanCode's data root. This special component install accepts no `--force` or extra arguments. See [SDK installation](installation-and-lifecycle.md#lean-install-the-claude-agent-sdk). |
 | `pancode programs install browser [--json]` | Provision the browser tool's pinned playwright-core and Chromium headless shell in one versioned directory under PanCode's data root, never in your Playwright cache. On Windows the installed Edge is used and no shell is downloaded. The `browser` tool offers the same install, with one confirmation, on first use. It accepts no `--force` or extra arguments. |
 | `pancode programs remove <id>\|--all [--json]` | Remove PanCode-vendored copies without touching a program found on `PATH`. |
-| `pancode panes install [--force] [--json]` | Alias for `pancode programs install herdr`. |
-| `pancode panes theme` | Print PanCode's theme tokens as a herdr `[theme.custom]` block to paste into herdr's `config.toml`; it never edits that file. See [Panes and the Files Pane](panes-and-files.md). |
+| `pancode panes install [--force] [--json]` | Install PanCode's terminal pane host. |
 | `pancode systemone status\|use <route>[,<route>...]\|off\|check <engine> --live` | Show whether System One is on and why not, name its routes at user or project scope, turn it off, or verify which build answers. A named route answers the `consult` tool, the judge screen and steering triage, so on a hosted route web and MCP result text leaves the machine at judge time. Experimental. See [System One](system-one.md). |
 | `pancode tasks [list\|add\|hand\|done\|remove]` | List, add, hand, finish, or remove project operator tasks. `add` takes `--expect <path>` and `--verify <checkId>[:<duration>]`; `hand`, `done` and `remove` take a `uN` id. Each prints one line per task by default and JSON with `--json`. |
 | `pancode verifiers discover\|inspect\|author\|validate\|add\|edit\|rename\|remove\|baseline\|dry-run` | Discover, inspect, author, validate, add, edit, rename, remove, baseline, or dry-run project checks. `add` and `edit` take `--kind command` (default), `numeric-compare`, `perf-budget`, `reproduce` or `browser`. A `browser` check starts `--command` as a dev server in a hermetic browser session, loads `--url` once `--ready` (default the URL) answers, runs an optional `--steps` module, and fails on what `--assert` lists (`console`, `exceptions` and `requests` by default, and `axe`, which needs `@axe-core/playwright`). A missing browser component or axe package reads as unavailable, not failed. |
@@ -103,7 +101,7 @@ The table covers three groups of commands, which the registry in
 | `pancode fleet nodes setup\|add\|discover\|install\|list\|remove\|test\|programs install` | Manage SSH worker nodes. `setup <id> [--host <host> and add flags] [--yes]` or `setup --all [--yes]` adds the node when `--host` is given, installs this exact build when the node lacks it (preview without `--yes`) and records the preflight; `add <id> --host <SSH alias or address> [--user <name>] [--port <number>] [--identity-file <path>] [--entry <worker command>] [--version-command <command>] [--labels <a,b>] [--max-workers <number>] [--test] [--record]`; `discover [--json]` lists Tailscale peers and marks registered ones; `install <id> [--yes]` previews a user-level install of this exact client and `--yes` executes it; `list [--json]` shows recorded readiness; `remove <id>` removes a node without deleting remote files; `test <id> [--record] [--json]` probes without remote writes and `--record` updates local eligibility; `programs install <id> <program> [--yes]` previews a user-level install of `asciinema`, `copilot-sdk` or `claude-sdk` pinned by the node's PanCode, and `--yes` executes it. A node needs a passing recorded check before dispatch. See [Fleet dispatch](fleet-dispatch.md). |
 | `pancode fleet decisions --json [--all]` | Read bounded gate decision summaries for this project. `--all` reads machine-wide state. |
 | `pancode fleet view <runId\|fleetRootId> [--follow] [--json] [--all]` | Read one run's ledger entry, display feed and sealed run record. A fleet root prints its durable step index. IDs from other projects require `--all`. Without `--follow`, the width-bounded snapshot is plain text with no ANSI control bytes. Once the run's seal verifies, the snapshot adds the requested model next to the provider-reported model per call (`not observed` when uncaptured), the cost with its pricing provenance, and the label the route settled with. An unsealed run says its settled facts are not yet vouched for. `--json` prints the snapshot with the sealed run record and takes a run id only. `--follow` tails only on an interactive terminal and for one run id; otherwise it prints the snapshot (a fleet root prints its index) and says so on stderr. Exit 2 for an unknown or ambiguous id and for invalid flags. `fleet view --help` prints this subcommand's own usage, including `--watch`. See [Fleet dispatch](fleet-dispatch.md). |
-| `pancode fleet view --watch <selection-file> [--dock-taps <file>] [--all]` | Run the workers dashboard: a board of this session's workers and a live takeover of one, driven by the selection file. This is the process the workers dock (`Alt+W`) runs in a `--with-panes` session. `--dock-taps` names the file where the dashboard reports `q` and `Alt+W` to PanCode; without it `q` quits. Without a TTY it prints the selected run's snapshot and exits. |
+| `pancode fleet view --watch <selection-file> [--dock-taps <file>] [--all]` | Run the workers dashboard: a board of this session's workers and a live takeover of one, driven by the selection file. This is the process the workers dock (`Alt+W`) runs when terminal panes are active. `--dock-taps` names the file where the dashboard reports `q` and `Alt+W` to PanCode; without it `q` quits. Without a TTY it prints the selected run's snapshot and exits. |
 | `pancode dev components [list] [--json]` | List behavior-affecting harness components. |
 | `pancode dev components snapshot --out <path>` | Write a component snapshot JSON file. |
 | `pancode dev components diff --from <a> --to <b> [--json]` | Compare component snapshots. |
@@ -167,23 +165,17 @@ ACP frontends can list, load, resume, and delete sessions through the stable ses
 
 Across `run`, the lifecycle commands and most other commands, a usage error prints one `pancode <command>: ...` line with a help pointer, and one failure document under `--json`.
 
-The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--no-mcp` and `--skill` apply to the interactive session, `pancode run` and `pancode acp`. `--with-panes` applies to the interactive session alone. A startup flag given before any other subcommand is refused with exit 2 and a message naming the flag and the subcommand, because that command would ignore it.
+The startup flags `--api-key`, `--no-context-files` (`-nc`), `--no-skills`, `--no-mcp` and `--skill` apply to the interactive session, `pancode run` and `pancode acp`. A startup flag given before any other subcommand is refused with exit 2 and a message naming the flag and the subcommand, because that command would ignore it.
 
 ### Pane launch flags
 
-`pancode run` does not read the startup flag `--with-panes`. Given before
-`run`, it is refused with exit 2.
-
-`--with-panes` is an explicit first-class launch mode, not permission to start a
-pane server. PanCode confirms `HERDR_ENV=1`, connects to an existing socket, and
-pings it before registering pane tools. The workers dock runs
+Bare `pancode` in an interactive terminal opens its own private
+pane host on the pinned herdr, and continues in the plain terminal when
+it cannot. The workers dock runs
 `fleet view --watch` against a selection file. PanCode writes the requested run id and
 the session scope into that file, while the dashboard reads the ledger, run journals and
 run feeds itself, so dispatch remains independent of the pane host and a second
-terminal can use the same journal surface directly.
-Bare `pancode` in an interactive terminal opens its own private
-pane host on the pinned herdr, and continues in the plain terminal when
-it cannot. A home that never had panes is not given them at launch: a pane feature
+terminal can use the same journal surface directly. A home that never had panes is not given them at launch: a pane feature
 such as `/panes`, `/files` or Alt+E says they are not installed and names
 `pancode panes install`, which adds them; launch itself does not repeat it. A
 second `pancode` in a folder whose pane host another open terminal still
@@ -191,8 +183,7 @@ shows gets its own pane host and its own session, up to four per folder; a
 fifth runs without panes (see
 [A second terminal in the same folder](panes-and-files.md#a-second-terminal-in-the-same-folder-gets-its-own-panes)). Started from a
 pane of the operator's own herdr, it opens its host nested there with the
-prefix `ctrl+shift+b`. Use `--with-panes` only to join, as a guest, a herdr
-session PanCode is already inside. The pane contracts are in
+prefix `ctrl+shift+b`. The pane contracts are in
 [Panes and the Files Pane](panes-and-files.md).
 
 ### Desktop app
@@ -818,7 +809,7 @@ Three rules cover every key:
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |
-| `Alt+W` | `w` | Workers dock in a `--with-panes` session (first tap shows it and leaves the keyboard in PanCode, a tap on a visible dock parks it, a second tap within 400 ms closes it); the Fleet Runs board without a pane host | `/fleet` |
+| `Alt+W` | `w` | Workers dock when terminal panes are active (first tap shows it and leaves the keyboard in PanCode, a tap on a visible dock parks it, a second tap within 400 ms closes it); the Fleet Runs board without a pane host | `/fleet` |
 | `Alt+E` | `e` | Show or hide the files pane (first tap), close it (second tap within 400 ms); bound inside Yazi too | `/files` |
 | `Alt+K` | `k` | Board dock in a pane session: show it or park it (first tap), close it (second tap within 400 ms); bound inside the board pane too; `/view board` shows the same views without panes | `/board` |
 | `Alt+S` | `s` | Send now: interrupt the run with the draft, or flush the queue when the draft is empty; ordinary send while idle | |

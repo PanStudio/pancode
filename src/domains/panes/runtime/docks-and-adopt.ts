@@ -4,7 +4,6 @@
 import { processAlive } from "../../../core/process-identity.js";
 import { type DockSlot, type DockState, PARKING_TAB_LABEL } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
-import { muxSupportsMethod } from "../protocol.js";
 import type { MuxPanePurpose, MuxPaneRef } from "../types.js";
 import {
 	failureFrom,
@@ -89,7 +88,6 @@ export function createDockAndAdoptOps(
 			const before = docks?.stateFor(slot);
 			if (!docks || !before) return false;
 			if (before.hidden) return true;
-			if (!muxSupportsMethod(detection.server, "pane.move")) return false;
 			const report = reporter(hideOptions.onFailure);
 			return await attempt(
 				"hideDock",
@@ -97,7 +95,7 @@ export function createDockAndAdoptOps(
 					const hidden = await docks.hide(slot);
 					const after = docks.stateFor(slot);
 					if (after) followMove(before.paneId, { paneId: after.paneId, tabId: after.tabId, workspaceId: "" });
-					if (!hidden) report({ source: "local", message: `the pane host did not move the ${slot} dock out of the layout` });
+					if (!hidden) report({ message: `the pane host did not move the ${slot} dock out of the layout` });
 					return hidden;
 				},
 				false,
@@ -109,12 +107,11 @@ export function createDockAndAdoptOps(
 			const before = docks?.stateFor(slot);
 			if (!docks || !before) return null;
 			if (!before.hidden) return { paneId: before.paneId, tabId: before.tabId, workspaceId: "" };
-			if (!muxSupportsMethod(detection.server, "pane.move")) return null;
 			const report = reporter(showOptions.onFailure);
 			return await attempt(
 				"showDock",
 				async () => {
-					const ref = await docks.show(slot, { onRefused: (message) => report({ source: "local", message }) });
+					const ref = await docks.show(slot, { onRefused: (message) => report({ message }) });
 					if (ref !== null) followMove(before.paneId, ref);
 					return ref;
 				},

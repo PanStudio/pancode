@@ -20,7 +20,7 @@ export const REVIEW_SINGLE_TASK_MESSAGE =
 export const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly one task";
 export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
 const COMPETE_MIN_CANDIDATES = 2;
-const COMPETE_MAX_CANDIDATES = 4;
+export const COMPETE_MAX_CANDIDATES = 4;
 const COUNCIL_LABEL = /^[a-z][a-z0-9_-]{0,31}$/u;
 
 export function councilSettingsFromArgs(

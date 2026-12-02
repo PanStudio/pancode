@@ -545,8 +545,8 @@ const WORKER_MODEL_LOAD_ALIAS_MAX = 8;
  * One worker ask routed to the main agent (Phase D). It rides the control
  * lane, which is never journaled or shown, because it carries the effect
  * descriptor the host evaluates the grant against. Everything a display may
- * show also rides the bulk `pancode_permission_escalated` event, bounded
- * and sanitized.
+ * show also rides the bulk `pancode_permission_escalated` event, sanitized
+ * and carrying the full redacted command target.
  */
 export interface WorkerGrantRequestFrame {
 	/** The worker registry's id for the parked call. */
@@ -899,7 +899,7 @@ function parseGrantRequest(value: unknown): FrameParseResult<WorkerGrantRequestF
 	const reasons = Array.isArray(record.reasons)
 		? record.reasons.filter((entry): entry is string => typeof entry === "string").slice(0, 8)
 		: [];
-	const target = boundedText(record.target);
+	const target = boundedText(record.target, WORKER_CONTROL_FRAME_MAX_BYTES);
 	const consequence = parseGrantConsequence(record.consequence);
 	const axis = boundedText(record.axis, 256);
 	const toolCallId = boundedText(record.toolCallId, 256);

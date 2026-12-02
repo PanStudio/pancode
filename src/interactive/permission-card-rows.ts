@@ -48,11 +48,6 @@ import {
 import type { Fact, PancodeTheme } from "./theme/index.js";
 import { choiceRows, factRows, GLYPH, padAnsi, pancodeTheme, sectionRule, toneRole } from "./theme/index.js";
 
-/** The axis that asked, in the words the parked row and the notice use. */
-function axisText(view: ApprovalRequestView): string {
-	return view.axis.kind === "net" ? safetyNetRailText(view.axis.ruleId) : `${view.axis.level} autonomy`;
-}
-
 /** Cached parsed dispatch plan and write-boundary scope per card view so countdown ticks skip repeated realpathSync walks. */
 const dispatchPlanCache = new WeakMap<
 	ApprovalRequestView,
@@ -82,37 +77,56 @@ export function markContinued(row: string, width: number): string {
 
 /** The sealed plan text as rows, each field line wrapped on its own. */
 export function planTextRows(text: string, width: number): string[] {
-	return text.split(/\r?\n/u).flatMap((line) => wrapArtifactLine(line, width));
+	return text.split(/\r?\n/u).flatMap((value) => {
+		if (value.length <= width) return [value];
+		const lines: string[] = [];
+		let remaining = value;
+		while (remaining.length > width) {
+			const whitespace = remaining.slice(0, width + 1).lastIndexOf(" ");
+			const cut = whitespace >= Math.floor(width / 2) ? whitespace : width;
+			lines.push(remaining.slice(0, cut));
+			remaining = `    ${remaining.slice(cut).trimStart()}`;
+		}
+		lines.push(remaining);
+		return lines;
+	});
 }
 
-function wrapArtifactLine(value: string, max: number): string[] {
-	if (value.length <= max) return [value];
-	const lines: string[] = [];
-	let remaining = value;
-	while (remaining.length > max) {
-		const candidate = remaining.slice(0, max + 1);
-		const whitespace = candidate.lastIndexOf(" ");
-		const cut = whitespace >= Math.floor(max / 2) ? whitespace : max;
-		lines.push(remaining.slice(0, cut));
-		remaining = `    ${remaining.slice(cut).trimStart()}`;
-	}
-	lines.push(remaining);
-	return lines;
-}
-
-/**
- * A label keeps its value's row at every width: a window edge between a label
- * and the value under it left a lone `rule` on the 40-column card.
- */
+/** A label keeps its value's row at every width so a window edge never strands a lone label on a 40-column card. */
 export const CARD_FACT_ROWS = { stack: "never" } as const;
 
-/** The section title over each approval artifact's text. */
 export const ARTIFACT_TITLES: Readonly<Record<NonNullable<ApprovalRequestView["artifact"]>["kind"], string>> = {
 	"dispatch-plan": "Resolved dispatch plan",
 	"fleet-run": "Playbook run plan",
 	"settings-change": "Settings change",
 	"mcp-skill": "MCP skill",
 };
+
+function alignedFacts(theme: PancodeTheme, facts: ReadonlyArray<Fact>, width: number): string[] {
+	if (facts.length === 0) return [];
+	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
+	return factRows(
+		theme,
+		facts.map((fact) => ({ ...fact, label: fact.label.padEnd(labelWidth) })),
+		width,
+		CARD_FACT_ROWS,
+	);
+}
+
+function pushPlanSeries(
+	facts: Fact[],
+	label: string,
+	series: { shared: string | null; perTask: ReadonlyArray<string | null> } | null,
+): void {
+	if (series === null) return;
+	if (series.shared !== null) {
+		facts.push({ label, value: series.shared });
+		return;
+	}
+	for (const [index, value] of series.perTask.entries()) {
+		if (value !== null) facts.push({ label: `${label} ${index + 1}`, value });
+	}
+}
 
 /** One row per task: index, agent, the route when routes differ, and the task, cut with `…` to the row. */
 function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: boolean, width: number): string[] {
@@ -170,69 +184,54 @@ function splitShellFields(text: string): { command: string; fields: string[] } {
 	};
 }
 
-/** Plain-English one-sentence verdict naming who asks and what act they want. */
-function verdictSentence(view: ApprovalRequestView, plan: PlanSummary | null): string {
-	const who = view.origin.kind === "worker" ? `Worker ${view.origin.agentId}` : "Panos";
-	const escapes =
-		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
-	if (escapes) return `${who} wants to run a command outside the sandbox.`;
-	if (view.axis.kind === "net" && view.axis.ruleId === SHELL_EGRESS_RULE_ID) {
-		return `${who} wants network access for this session.`;
+function verdictAct(view: ApprovalRequestView, plan: PlanSummary | null): string {
+	const ruleId = view.axis.kind === "net" ? view.axis.ruleId : null;
+	if (view.escapeReason !== undefined || ruleId === SANDBOX_ESCAPE_RULE_ID)
+		return "to run a command outside the sandbox";
+	if (ruleId === SHELL_EGRESS_RULE_ID) return "network access for this session";
+	if (ruleId === SESSION_CODE_CONSENT_RULE_ID) return "to run project test code this session";
+	if (view.artifact?.kind === "mcp-skill" || ruleId === MCP_SKILL_APPROVAL_RULE_ID) {
+		return "to approve and load an MCP skill";
 	}
-	if (view.axis.kind === "net" && view.axis.ruleId === SESSION_CODE_CONSENT_RULE_ID) {
-		return `${who} wants to run project test code this session.`;
-	}
-	if (
-		view.artifact?.kind === "mcp-skill" ||
-		(view.axis.kind === "net" && view.axis.ruleId === MCP_SKILL_APPROVAL_RULE_ID)
-	) {
-		return `${who} wants to approve and load an MCP skill.`;
-	}
-	if (view.artifact?.kind === "settings-change") return `${who} wants to save a settings change.`;
-	if (view.artifact?.kind === "fleet-run") return `${who} wants to start a playbook run.`;
+	if (view.artifact?.kind === "settings-change") return "to save a settings change";
+	if (view.artifact?.kind === "fleet-run") return "to start a playbook run";
 	if (view.artifact?.kind === "dispatch-plan") {
-		if (plan?.winnerConfirmation !== undefined) return `${who} wants to land a winning branch.`;
+		if (plan?.winnerConfirmation !== undefined) return "to land a winning branch";
 		const count = plan?.members.length ?? 1;
-		return count > 1 ? `${who} wants to start ${count} workers.` : `${who} wants to start a worker.`;
+		return count > 1 ? `to start ${count} workers` : "to start a worker";
 	}
 	if (view.tool === "write" || view.tool === "edit") {
-		const verb = view.tool === "edit" ? "edit" : "write";
 		const place =
 			view.reach === "outside-workspace"
 				? " outside this workspace"
 				: view.reach === "workspace"
 					? " in this workspace"
 					: "";
-		return `${who} wants to ${verb} a file${place}.`;
+		return `to ${view.tool} a file${place}`;
 	}
 	if (view.tool === "bash" || view.tool === "run_script" || view.tool === "verify") {
-		if (view.actionClass === "destructive") return `${who} wants to run a destructive command.`;
-		if (view.actionClass === "git_destructive") return `${who} wants to run a destructive git command.`;
-		if (view.actionClass === "system_modify") return `${who} wants to change system state.`;
-		if (view.sandboxed === true) return `${who} wants to run a sandboxed command.`;
-		if (view.reach === "outside-workspace") return `${who} wants to run a command outside this workspace.`;
-		return `${who} wants to run a command.`;
+		if (view.actionClass === "destructive") return "to run a destructive command";
+		if (view.actionClass === "git_destructive") return "to run a destructive git command";
+		if (view.actionClass === "system_modify") return "to change system state";
+		if (view.sandboxed === true) return "to run a sandboxed command";
+		if (view.reach === "outside-workspace") return "to run a command outside this workspace";
+		return "to run a command";
 	}
 	if (view.actionClass === "read") {
-		return view.reach === "outside-workspace"
-			? `${who} wants to read outside this workspace.`
-			: `${who} wants to read files.`;
+		return view.reach === "outside-workspace" ? "to read outside this workspace" : "to read files";
 	}
-	const infinitive = actionClassWords(view.actionClass, plan?.members.length ?? 1)
-		.replace(/^runs /u, "run ")
-		.replace(/^writes /u, "write ")
-		.replace(/^reads /u, "read ")
-		.replace(/^starts /u, "start ")
-		.replace(/^changes /u, "change ")
-		.replace(/^discards /u, "discard ")
-		.replace(/^deletes /u, "delete ");
-	return `${who} wants to ${infinitive}.`;
+	const infinitive = actionClassWords(view.actionClass, plan?.members.length ?? 1).replace(
+		/^(runs|writes|reads|starts|changes|discards|deletes) /u,
+		(_m, verb: string) => `${verb.slice(0, -1)} `,
+	);
+	return `to ${infinitive}`;
 }
 
 export function verdictRows(theme: PancodeTheme, view: ApprovalRequestView, width: number): string[] {
 	const { plan } = cachedDispatchPlan(view, process.cwd());
 	const tone = permissionRiskTone(view);
-	const left = theme.style("heading", verdictSentence(view, plan), { bold: true });
+	const who = view.origin.kind === "worker" ? `Worker ${view.origin.agentId}` : "Panos";
+	const left = theme.style("heading", `${who} wants ${verdictAct(view, plan)}.`, { bold: true });
 	const verdict = islandVerdict(theme, left, tone, width);
 	// What this call is known to do is why it earns its mark, so it stays beside the verdict in every view.
 	const effects = (view.consequence ?? []).flatMap((line) => wrapTextWithAnsi(theme.fg(toneRole(tone), line), width));
@@ -296,40 +295,22 @@ export function islandParts(
 	if (view.mutation !== undefined) facts.push({ label: "change", value: mutationFactsLine(view.mutation) });
 	if (scope !== null)
 		facts.push({ label: "scope", value: scope.text, ...(scope.outside ? { tone: "error" as const } : {}) });
-	const limits = plan === null ? null : planLimits(plan);
-	const routes = plan === null ? null : planRouteSources(plan);
-	if (routes !== null) {
-		if (routes.shared !== null) facts.push({ label: "route", value: routes.shared });
-		else
-			for (const [index, value] of routes.perTask.entries())
-				if (value !== null) facts.push({ label: `route ${index + 1}`, value });
-	}
-	if (limits !== null) {
-		if (limits.shared !== null) facts.push({ label: "limits", value: limits.shared });
-		else
-			for (const [index, value] of limits.perTask.entries())
-				if (value !== null) facts.push({ label: `limits ${index + 1}`, value });
-	}
-	if (plan?.cost != null) facts.push({ label: "cost", value: plan.cost });
-	if (plan?.deadline != null) facts.push({ label: "deadline", value: plan.deadline });
-	if (plan !== null && policy.toolArgRow) {
-		for (const [index, member] of plan.members.entries()) {
-			for (const value of member.forecasts) facts.push({ label: `forecast ${index + 1}`, value });
+	if (plan !== null) {
+		pushPlanSeries(facts, "route", planRouteSources(plan));
+		pushPlanSeries(facts, "limits", planLimits(plan));
+		if (plan.cost != null) facts.push({ label: "cost", value: plan.cost });
+		if (plan.deadline != null) facts.push({ label: "deadline", value: plan.deadline });
+		if (policy.toolArgRow) {
+			for (const [index, member] of plan.members.entries()) {
+				for (const value of member.forecasts) facts.push({ label: `forecast ${index + 1}`, value });
+			}
 		}
 	}
 	// The one line no part of the harness acted on, dimmed and last.
 	if (advisory.length > 0) facts.push({ label: "advisory", value: advisory, tone: "muted" });
-	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
 	const details = [
 		...(reasonLine.length > 0 ? [reasonLine] : []),
-		...(facts.length === 0
-			? []
-			: factRows(
-					theme,
-					facts.map((fact) => ({ ...fact, label: fact.label.padEnd(labelWidth) })),
-					inner,
-					CARD_FACT_ROWS,
-				)),
+		...alignedFacts(theme, facts, inner),
 		...(plan === null ? [] : planTaskRows(theme, plan, scope?.routesDiffer === true, inner)),
 		...(view.artifact !== undefined && plan === null
 			? [sectionRule(theme, inner, ARTIFACT_TITLES[view.artifact.kind]), ...planTextRows(view.artifact.text, inner)]
@@ -404,7 +385,10 @@ export function islandBackRows(
 	}
 	if (view.netReason !== undefined && view.netReason.length > 0) facts.push({ label: "why", value: view.netReason });
 	if (view.escapeReason !== undefined) facts.push({ label: "agent says", value: view.escapeReason, tone: "muted" });
-	facts.push({ label: "asked under", value: axisText(view) });
+	facts.push({
+		label: "asked under",
+		value: view.axis.kind === "net" ? safetyNetRailText(view.axis.ruleId) : `${view.axis.level} autonomy`,
+	});
 	if (presentation.reversibility === "limited" || presentation.reversibility === "unknown") {
 		facts.push({ label: "undo", value: reversibilityWords(presentation.reversibility) });
 	}
@@ -420,15 +404,9 @@ export function islandBackRows(
 	}
 	const authority = workerGrantAuthority(view);
 	if (authority !== null) facts.push({ label: "authority", value: authority });
-	const labelWidth = facts.reduce((max, fact) => Math.max(max, visibleWidth(fact.label)), 0);
 	return [
 		...choiceRows(theme, permissionChoices(view, presentation, mainTurn), width),
 		...wrapTextWithAnsi(theme.fg("decisionExplanation", timerWords(view, countdown)), width),
-		...factRows(
-			theme,
-			facts.map((fact) => ({ ...fact, label: fact.label.padEnd(labelWidth) })),
-			width,
-			CARD_FACT_ROWS,
-		),
+		...alignedFacts(theme, facts, width),
 	];
 }

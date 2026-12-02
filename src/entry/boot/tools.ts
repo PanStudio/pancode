@@ -396,11 +396,10 @@ export function registerBootTools(input: BootToolsInput) {
 		},
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
 		...(interactive ? { dispatchBackground } : {}),
-		...(mux ? { competeMuxWorktrees: mux } : {}),
 		// Registered only when a pane host answered detection, so the tool is
 		// absent from the prompt on a machine with none rather than present and
 		// always refusing.
-		...(panes && mux?.mode !== "none" ? { panes } : {}),
+		...(panes && mux !== undefined && mux.detection().socketPath !== null ? { panes } : {}),
 		getCostCeilingUsd: () => result.getContract("scheduling")?.ceilingUsd() ?? 0,
 		...(config ? { getWorkerRosters: () => config.get().fleet.rosters } : {}),
 		...(config ? { getDispatchSchemaComposition: () => dispatchSchemaCompositionFor(config.get().fleet) } : {}),

@@ -25,7 +25,7 @@ import type {
 } from "pancode/sdk/extension";
 import { type AgentRunner, hypothesisFromSummary, iterationPrompt } from "./agent.ts";
 import { budgetStop, nextRunLimits } from "./budget.ts";
-import { describeGrade } from "./format.ts";
+import { describeGrade, summarizeGateOutput } from "./format.ts";
 import { inScope } from "./glob.ts";
 import { aaIsNoisy, aaLabel, grade } from "./grader.ts";
 import {
@@ -497,9 +497,10 @@ export async function resumeResearchCampaign(
 				detail: "the campaign process ended before this iteration finished",
 			});
 		const { best, iterations, elapsedMs } = plan.state;
+		const remaining = Math.max(0, campaign.budget.maxIterations - iterations);
 		appendJournal(root, campaign.id, { type: "resumed", at, best, iterations, elapsedMs, interrupted: plan.interrupted });
 		deps.log?.(
-			`resumed at ${best.slice(0, 12)} after ${iterations} iteration(s) and ${(elapsedMs / 60_000).toFixed(1)} minute(s)${plan.interrupted.length > 0 ? `; archived unfinished iteration(s) ${plan.interrupted.join(", ")}` : ""}`,
+			`resumed at ${best.slice(0, 12)} after ${iterations}/${campaign.budget.maxIterations} iteration(s) (${remaining} remaining) and ${(elapsedMs / 60_000).toFixed(1)} minute(s)${plan.interrupted.length > 0 ? `; archived unfinished iteration(s) ${plan.interrupted.join(", ")}` : ""}`,
 		);
 		return runCampaignLoop(campaign, deps, plan.state);
 	});
@@ -561,7 +562,8 @@ async function runCampaignLoop(
 	});
 	const costs: ResearchCost[] = [...(resume?.costs ?? [])];
 	let best = resume?.best ?? campaign.base;
-	let iterations = resume?.iterations ?? 0;
+	let completedIterations = resume?.iterations ?? 0;
+	let lastIteration = resume?.lastIteration ?? resume?.iterations ?? 0;
 	// Untracked files the declared checks create when they run (interpreter caches, build output). An agent that runs
 	// the checks itself leaves them beside its edit; committing them archived a good change as out of scope.
 	const checkArtifacts = new Set<string>();
@@ -581,7 +583,7 @@ async function runCampaignLoop(
 		if (best === campaign.base && NON_RESUMABLE_ZERO_KEPT_REASONS.has(reason)) terminalZeroKept = true;
 		journal({ type: "stopped", at: at(), reason, detail, best });
 		log(`stopped: ${reason}: ${detail}`);
-		return { reason, detail, best, iterations };
+		return { reason, detail, best, iterations: completedIterations };
 	};
 	const stoppedByOperator = (): boolean => operator?.aborted === true;
 	const pastDeadline = (): boolean => deadlineHit || (wallMs !== undefined && elapsed() >= wallMs);
@@ -671,14 +673,14 @@ async function runCampaignLoop(
 			...(resume?.seenTrees ?? []),
 		]);
 		for (;;) {
-			const state = { iterations, elapsedMs: elapsed(), costs };
+			const state = { iterations: completedIterations, elapsedMs: elapsed(), costs };
 			const stop = budgetStop(campaign.budget, state);
 			const loopHalt = halt();
 			if (loopHalt?.why === "stopped") return finish("stopped", "interrupted");
 			if (stop !== null) return finish(stop.reason, stop.detail);
 			if (loopHalt !== null) return finish(loopHalt.reason, haltDetail("before the next iteration"));
-			iterations += 1;
-			const iteration = iterations;
+			lastIteration += 1;
+			const iteration = lastIteration;
 			const name = samplesName(iteration);
 			const worktree = await open(best, campaign.keep);
 			const environment = await environmentEntries(worktrees, worktree.id);
@@ -686,6 +688,7 @@ async function runCampaignLoop(
 			journal({ type: "iteration-started", at: at(), iteration, parent: best, worktree: worktree.path });
 			log(`iteration ${iteration}: agent run in ${worktree.path}`);
 			const archive = (reason: ResearchArchiveReason, detail: string): void => {
+				if (reason !== "interrupted") completedIterations += 1;
 				journal({ type: "archived", at: at(), iteration, reason, detail });
 				log(`iteration ${iteration}: archived (${reason}): ${detail}`);
 			};
@@ -876,16 +879,19 @@ async function runCampaignLoop(
 				const isObjective = check.id === objectiveCheck.id && objectiveJudged !== undefined;
 				if (!isObjective && aborted()) {
 					outcomes.push({ check: check.id, execution: "aborted" });
-					gates.push({ check: check.id, passed: false, execution: "aborted", summary: "aborted" });
+					gates.push({ check: check.id, passed: false, execution: "aborted", exitCode: null, summary: "aborted" });
 					continue;
 				}
 				const judged = isObjective ? (objectiveJudged as ExtensionCheckResult) : await gate(worktree, check);
 				if (!isObjective) outcomes.push({ check: check.id, receipt: judged.receipt });
+				const gateSummary = summarizeGateOutput(judged.text);
 				gates.push({
 					check: check.id,
 					passed: judged.ok,
 					execution: judged.execution,
-					summary: firstLine(judged.text),
+					exitCode: judged.exitCode,
+					...(gateSummary.tally !== undefined ? { tally: gateSummary.tally } : {}),
+					summary: gateSummary.summary,
 				});
 			}
 
@@ -940,6 +946,7 @@ async function runCampaignLoop(
 					`pancode research: ${name} ${describeGrade(result, campaign.objective)}`,
 				)
 			) {
+				completedIterations += 1;
 				journal({ type: "ratcheted", at: at(), iteration, from: best, to: commit });
 				log(`iteration ${iteration}: ratcheted ${campaign.ref} ${best.slice(0, 12)} -> ${commit.slice(0, 12)}`);
 				best = commit;
