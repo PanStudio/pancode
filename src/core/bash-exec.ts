@@ -551,14 +551,29 @@ interface CommandCpuSample {
 	members: number;
 }
 
+function readLinuxProcStartTime(pid: number): { start: string; zombie: boolean } | null {
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+		return { start: fields[19] ?? "", zombie: fields[0] === "Z" };
+	} catch {
+		return null;
+	}
+}
+
 /**
- * CPU clock ticks spent so far by a command's processes, read from `/proc`; null where `/proc` is not available. The
- * members are the root and its descendants by parent pid (a sandboxed payload runs in its own session), every process
- * in the command's group (a backgrounded child outlives the shell and is reparented away from it), the descendants of
- * both, and every process seen in an earlier sample that is still the same process (`known`, pid to start time; it
- * keeps a `setsid` descendant found while the shell lived). `known` is updated to this sample's members.
+ * Walk `/proc` to find every live process belonging to a bash command: `rootPid`,
+ * every process in `groupId`, all descendants by parent PID, and every previously
+ * seen process in `known` whose `/proc/<pid>/stat` start time still matches (so
+ * a `setsid` or `setpgid` descendant like GNU `timeout` stays tracked even after
+ * the shell exits and is reparented, while PID reuse never matches an unrelated
+ * process). Updates `known` in place to the live set. Returns null off Linux.
  */
-function commandCpuSample(rootPid: number, groupId: number, known: Map<number, string>): CommandCpuSample | null {
+function scanLinuxCommandProcesses(
+	rootPid: number,
+	groupId: number,
+	known: Map<number, string>,
+): { ticks: number; members: Map<number, string> } | null {
 	let names: string[];
 	try {
 		names = readdirSync("/proc");
@@ -593,19 +608,30 @@ function commandCpuSample(rootPid: number, groupId: number, known: Map<number, s
 		started.set(pid, start);
 		// A zombie spends no more CPU and is not a live member.
 		if (fields[0] === "Z") continue;
-		if (pid === rootPid || Number(fields[2]) === groupId || known.get(pid) === start) seeds.push(pid);
+		if (pid === rootPid || Number(fields[2]) === groupId || (known.get(pid) !== undefined && known.get(pid) === start))
+			seeds.push(pid);
 	}
 	let total = 0;
-	const seen = new Set<number>();
+	const members = new Map<number, string>();
 	for (let pid = seeds.pop(); pid !== undefined; pid = seeds.pop()) {
-		if (seen.has(pid)) continue;
-		seen.add(pid);
+		if (members.has(pid)) continue;
+		const start = started.get(pid);
+		if (start === undefined) continue;
+		members.set(pid, start);
 		total += ticks.get(pid) ?? 0;
 		seeds.push(...(children.get(pid) ?? []));
 	}
 	known.clear();
-	for (const pid of seen) known.set(pid, started.get(pid) ?? "");
-	return { ticks: total, members: seen.size };
+	for (const [pid, start] of members) known.set(pid, start);
+	return { ticks: total, members };
+}
+
+/**
+ * CPU clock ticks spent so far by a command's processes, read from `/proc`; null where `/proc` is not available.
+ */
+function commandCpuSample(rootPid: number, groupId: number, known: Map<number, string>): CommandCpuSample | null {
+	const scan = scanLinuxCommandProcesses(rootPid, groupId, known);
+	return scan === null ? null : { ticks: scan.ticks, members: scan.members.size };
 }
 
 /**
@@ -832,6 +858,8 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			killGraceTimer = null;
 		};
 
+		const killKnown = new Map<number, string>();
+
 		const sendSignal = (signalName: NodeJS.Signals): void => {
 			const pid = child.pid;
 			if (
@@ -842,17 +870,37 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			)
 				return;
 			if (pid && process.platform !== "win32") {
+				// On Linux, snapshot every live descendant (including children like GNU
+				// `timeout` that call `setpgid(0, 0)` into their own process group) and
+				// verify `/proc/<pid>/stat` start times so PID reuse never kills an
+				// unrelated process. macOS and Windows paths are unchanged.
+				const linuxMembers =
+					process.platform === "linux" ? scanLinuxCommandProcesses(pid, groupId ?? pid, killKnown)?.members : undefined;
 				// A sandboxed payload sits in its own session inside the sandbox, out of
 				// the launcher's group. TERM goes to the payload alone so its own
 				// handler runs and the launcher exits after it; KILL reaches both.
 				const payloadSignalled = sandbox.kind === "sandboxed" && signalSandboxPayload(pid, signalName);
 				if (payloadSignalled && signalName !== "SIGKILL") return;
+				let groupSignalled = false;
 				try {
 					signalProcessGroup(pid, signalName);
-					return;
+					groupSignalled = true;
 				} catch {
-					// Fall through to killing the shell process directly.
+					// Group may already be gone while a setpgid descendant still runs.
 				}
+				if (linuxMembers !== undefined) {
+					for (const [memberPid, expectedStart] of linuxMembers) {
+						if (memberPid === pid) continue;
+						const current = readLinuxProcStartTime(memberPid);
+						if (current === null || current.zombie || current.start !== expectedStart) continue;
+						try {
+							process.kill(memberPid, signalName);
+						} catch {
+							// Process exited between scan and signal.
+						}
+					}
+				}
+				if (groupSignalled || (linuxMembers !== undefined && linuxMembers.size > 0)) return;
 			}
 			child.kill(signalName);
 		};
@@ -866,6 +914,12 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 					return true;
 				} catch (error) {
 					if ((error as NodeJS.ErrnoException).code === "EPERM") return true;
+				}
+				if (process.platform === "linux" && killKnown.size > 0) {
+					for (const [memberPid, expectedStart] of killKnown) {
+						const current = readLinuxProcStartTime(memberPid);
+						if (current !== null && !current.zombie && current.start === expectedStart) return true;
+					}
 				}
 			}
 			return child.exitCode === null && child.signalCode === null;
