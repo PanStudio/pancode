@@ -210,10 +210,12 @@ export async function submitFromSeat(
 		return { refusal: "invalid", reason: "worktree has no changes relative to base; edit files before submitting" };
 	}
 	let check: ReturnType<typeof submissionCheckSummary>;
+	let measured = false;
 	const shellSandbox = context.settings === undefined ? undefined : hostVerificationSandbox(context.settings, worktree);
 	const resolvedVerification = context.resolvedVerification;
 	if (context.select !== undefined) {
 		check = await measureSubmissionSelect(worktree.path, context.select, shellSandbox);
+		measured = true;
 	} else if (resolvedVerification !== undefined && resolvedVerification.length > 0) {
 		const sharedVenv = hasSharedWorktreeVenv(worktree);
 		const hv = await runHostVerification({
@@ -225,6 +227,16 @@ export async function submitFromSeat(
 			onDiagnostic: (error: unknown) => reportDispatchDiagnostic(`mid-run submit host checks for ${runId}`, error),
 		});
 		check = submissionCheckSummary(hv);
+		measured = true;
+	}
+	if (measured) {
+		const after = captureWorkspaceSnapshot(worktree.path, `pancode mid-run submission verify ${runId}`);
+		if (after.tree !== snapshot.tree) {
+			return {
+				refusal: "invalid",
+				reason: "the worktree changed while it was being measured; submit again once your edits are done",
+			};
+		}
 	}
 	const admitted = proposeFromSeat(seat, proposal, flow, context.projectCwd);
 	if ("refusal" in admitted) return admitted;

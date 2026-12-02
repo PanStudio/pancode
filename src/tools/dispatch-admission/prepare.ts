@@ -54,7 +54,12 @@ import {
 	prepareScoutContinuation,
 	scoutContinuationRefFromArgs,
 } from "../dispatch-scout-admission.js";
-import type { DispatchEnvelopeSettings, DispatchMode, DispatchToolDeps } from "../dispatch-types.js";
+import type {
+	DispatchCompeteSelect,
+	DispatchEnvelopeSettings,
+	DispatchMode,
+	DispatchToolDeps,
+} from "../dispatch-types.js";
 import { gitCheckoutRoot, gitHeadIsUnborn, WORKTREE_UNBORN_HEAD_MESSAGE } from "../task-worktree.js";
 import {
 	admitLandCall,
@@ -74,16 +79,7 @@ function parseBatchSelect(
 	mode: DispatchMode,
 	review: unknown,
 	requests: ReadonlyArray<DispatchRequest>,
-):
-	| {
-			ok: true;
-			select: ReturnType<typeof competeSelectFromArgs> extends infer R
-				? R extends { ok: true; select: infer S }
-					? S
-					: never
-				: never;
-	  }
-	| { ok: false; message: string } {
+): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
 	if (args.select === undefined || mode === "compete") return { ok: true, select: undefined };
 	const worktreeBatch =
 		mode === "parallel" && review === undefined && requests.length > 0 && requests.every((r) => r.worktree === true);
