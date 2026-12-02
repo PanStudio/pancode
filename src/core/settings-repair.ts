@@ -356,7 +356,7 @@ function removeUnknownKeysFromText(
 	mode?: number,
 	onlyPaths?: ReadonlySet<string>,
 	renameSuggested = false,
-): UnknownSettingsKeyRepairResult & { written?: string } {
+): UnknownSettingsKeyRepairResult & { written?: string; settingsUnchanged?: boolean } {
 	let parsedBefore: unknown;
 	try {
 		parsedBefore = parseYaml(text, { maxAliasCount: 100 }) ?? {};
@@ -391,14 +391,15 @@ function removeUnknownKeysFromText(
 		...renamed.map((entry) => entry.to),
 	]);
 	const known = new Set(located.map((issue) => issue.path));
+	const settingsUnchanged = settingsValuesEqual(beforeValidation.settings, checked.settings);
 	if (
 		checked.issues.some((issue) => touchedPaths.has(issue.path) || !known.has(issue.path)) ||
-		(renamed.length === 0 && !settingsValuesEqual(beforeValidation.settings, checked.settings))
+		(renamed.length === 0 && !settingsUnchanged)
 	) {
 		return rejected;
 	}
 	safeResourceWrite(file, next, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
-	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next };
+	return { removed, ...(renamed.length > 0 ? { renamed } : {}), skipped, written: next, settingsUnchanged };
 }
 
 /**
@@ -415,14 +416,11 @@ export function removeUnknownSettingsKeys(
 	return withSettingsLock(() => {
 		const text = readFileSync(path, "utf8");
 		const extra = validateSettingsFile().issues.filter((issue) => issue.unknownKey !== true);
-		const { written: _written, ...result } = removeUnknownKeysFromText(
-			path,
-			text,
-			extra,
-			SETTINGS_FILE_MODE,
-			onlyPaths,
-			options?.renameSuggested === true,
-		);
+		const {
+			written: _written,
+			settingsUnchanged: _unchanged,
+			...result
+		} = removeUnknownKeysFromText(path, text, extra, SETTINGS_FILE_MODE, onlyPaths, options?.renameSuggested === true);
 		return result;
 	});
 }
@@ -463,7 +461,7 @@ export function removeUnknownProjectSettingsKeys(
 		const beforeText = beforeSurface.files[0]?.text;
 		if (beforeText === null || beforeText === undefined) return { removed: [], skipped: [] };
 		if (beforeSurface.verdict === "trusted") assertOperatorTrustWriter();
-		const { written, ...result } = removeUnknownKeysFromText(
+		const { written, settingsUnchanged, ...result } = removeUnknownKeysFromText(
 			file,
 			beforeText,
 			[],
@@ -472,6 +470,14 @@ export function removeUnknownProjectSettingsKeys(
 			options?.renameSuggested === true,
 		);
 		if (written === undefined || beforeSurface.verdict !== "trusted") return result;
+		// Re-trust automatically only when effective settings are unchanged; a value-changing rename
+		// leaves the project settings untrusted for explicit operator review.
+		if (settingsUnchanged !== true) {
+			return {
+				...result,
+				trustNotice: "project settings changed by doctor --fix: review and re-trust with /trust",
+			};
+		}
 		const afterSurface = captureProjectSurface(cwd, "settings");
 		if (
 			afterSurface.files[0]?.text === written &&
