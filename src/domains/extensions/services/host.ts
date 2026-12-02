@@ -179,8 +179,7 @@ export function createExtensionWorkHost(services: ExtensionWorkServices): Extens
 			service.refs.create(request.text("name"), request.text("commit")).then(() => null),
 		"refs.swap": (service, request) =>
 			service.refs.swap(request.text("name"), request.text("to"), request.text("from"), request.text("message")),
-		"refs.delete": (service, request) =>
-			service.refs.delete(request.text("name"), request.optionalText("expectedCommit")),
+		"refs.delete": (service, request) => service.refs.delete(request.text("name"), request.text("expectedCommit")),
 	});
 	const verify = dispatcher("verify", services.verify, {
 		list: (service, request) => service.list(request.place()),

@@ -570,9 +570,15 @@ async function runCampaignLoop(
 		for (const entry of await untrackedEntries(worktrees, place.id)) if (!known.has(entry)) checkArtifacts.add(entry);
 	};
 
+	const NON_RESUMABLE_ZERO_KEPT_REASONS: ReadonlySet<ResearchStopReason> = new Set([
+		"max-iterations",
+		"max-wall-minutes",
+		"max-cost-usd",
+		"noisy",
+	]);
 	let terminalZeroKept = false;
 	const finish = (reason: ResearchStopReason, detail: string): ResearchRunOutcome => {
-		if (best === campaign.base && reason !== "stopped") terminalZeroKept = true;
+		if (best === campaign.base && NON_RESUMABLE_ZERO_KEPT_REASONS.has(reason)) terminalZeroKept = true;
 		journal({ type: "stopped", at: at(), reason, detail, best });
 		log(`stopped: ${reason}: ${detail}`);
 		return { reason, detail, best, iterations };
@@ -949,7 +955,9 @@ async function runCampaignLoop(
 		for (const timer of timers) clearTimeout(timer);
 		operator?.removeEventListener("abort", onOperatorAbort);
 		if (terminalZeroKept) {
-			await worktrees.refs.delete?.(campaign.id, campaign.base).catch(() => undefined);
+			await worktrees.refs.delete(campaign.id, campaign.base).catch((err) => {
+				log(`could not delete unused ${campaign.ref}: ${errorText(err)}`);
+			});
 		}
 	}
 }

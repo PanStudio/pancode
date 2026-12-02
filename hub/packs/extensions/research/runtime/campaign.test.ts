@@ -213,6 +213,7 @@ describe("research wall-deadline gate stop", () => {
 						get: async () => "base-sha",
 						create: async () => undefined,
 						swap: async () => true,
+						delete: async () => true,
 					},
 				},
 				verify: {
