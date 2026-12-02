@@ -129,6 +129,44 @@ export function hasChainedHubOperators(command: string, depth = 0): boolean {
 	return typeof inner === "string" && hasChainedHubOperators(inner, depth + 1);
 }
 
+/** True when `command` invokes `pancode extensions test` or `validate`, which execute package code rather than mutating hub state. */
+export function invokesExtensionPackageCode(command: string): boolean {
+	for (const segment of expandedShellSegments(command)) {
+		const words = shellCommandWords(segment);
+		const argv = words.map((token) => token.value);
+		const index = commandTokenIndex(argv);
+		if (index === null) continue;
+		let tokenArgs = words.slice(index);
+		const executable = basenameToken(tokenArgs[0]?.value);
+		if (executable === "npx" || (executable === "npm" && tokenArgs[1]?.value === "exec")) {
+			tokenArgs = tokenArgs.slice(executable === "npm" ? 2 : 1);
+			while (tokenArgs[0]?.value.startsWith("-")) tokenArgs = tokenArgs.slice(1);
+		}
+		const program = tokenArgs[0]?.value ?? "";
+		if (basenameToken(program) === "node" || basenameToken(program) === "tsx") {
+			if (!/(?:^|\/)(?:src|dist)\/cli\/index\.(?:js|ts)$/.test(tokenArgs[1]?.value ?? "")) continue;
+			tokenArgs = tokenArgs.slice(2);
+		} else if (/^pancode(?:@[^/]+)?$/.test(program) || basenameToken(program) === "pancode") {
+			tokenArgs = tokenArgs.slice(1);
+		} else continue;
+		if (tokenArgs.some((token) => token.value === "--version" || token.value === "-v")) continue;
+		while (tokenArgs[0]?.value.startsWith("-")) {
+			const flag = tokenArgs[0].value;
+			if (flag === "--help" || flag === "-h") {
+				tokenArgs = [];
+				break;
+			}
+			tokenArgs = tokenArgs.slice(PANCODE_ROOT_VALUE_FLAGS.has(flag) ? 2 : 1);
+		}
+		if (tokenArgs[0]?.value !== "extensions") continue;
+		const rest = tokenArgs.slice(1).map((token) => token.value);
+		if (rest.includes("--help") || rest.includes("-h")) continue;
+		const verb = firstPositionalVerb(rest, ["--kind", "--from", "--model", "--session-tokens"]);
+		if (verb === "test" || verb === "validate") return true;
+	}
+	return false;
+}
+
 /** Recognizable operator CLI installation paths invoked through a model shell.
  * This is command inspection, not confinement of arbitrary scripts or aliases.
  * `excludeHub` keeps only the hard-blocked verbs. Without it the result also

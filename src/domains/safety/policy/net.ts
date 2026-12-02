@@ -51,7 +51,11 @@ import { HUB_CONFIRM_RULE_ID, PROJECT_SETTINGS_CONFIRM_RULE_ID, ROUTING_PIN_HINT
 import { SANDBOX_ESCAPE_REASON, SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
 import type { SettingsHomeScope } from "../settings-authority.js";
 import { candidatesReachAny, type MutationCandidate, mutationCandidates } from "../skill-authority.js";
-import { hasChainedHubOperators, invokesPancodeSkillMutation } from "../skill-mutation-commands.js";
+import {
+	hasChainedHubOperators,
+	invokesExtensionPackageCode,
+	invokesPancodeSkillMutation,
+} from "../skill-mutation-commands.js";
 import type { createEngineAuthority } from "./authority.js";
 import { allowDecision, baseDecision, type DecisionBase, gateDecision, resolveVerifyJudgment } from "./decisions.js";
 import type { EnginePathPolicies } from "./paths.js";
@@ -356,7 +360,7 @@ export function createEngineNet(deps: EngineNetDeps) {
 		// quoting in the same command cannot shadow the operator-only ask.
 		if (mutationCommand !== null && invokesPancodeSkillMutation(mutationCommand)) {
 			if (hasChainedHubOperators(mutationCommand)) return gateDecision("block", base, hubChainedBlockInput());
-			return settle(confirmDecision(base, hubConfirmInput(posture), posture));
+			return settle(confirmDecision(base, hubConfirmInput(posture, mutationCommand), posture));
 		}
 
 		// A contained call runs in the main-session sandbox, which bounds what
@@ -591,14 +595,19 @@ function projectSettingsConfirmInput(
 	};
 }
 
-function hubConfirmInput(posture: string | undefined): DeferredAsk {
+function hubConfirmInput(posture: string | undefined, command: string): DeferredAsk {
+	const packageCode = invokesExtensionPackageCode(command);
 	return {
 		ruleId: HUB_CONFIRM_RULE_ID,
 		reasonCode: HUB_CONFIRM_RULE_ID,
 		reasons: [
 			posture === CONFIRMED_POSTURE
-				? "Hub change confirmed by operator"
-				: "Hub changes require one-shot operator confirmation",
+				? packageCode
+					? "Extension package code run confirmed by operator"
+					: "Hub change confirmed by operator"
+				: packageCode
+					? "Running extension package code (test/validate) requires one-shot operator confirmation"
+					: "Hub changes require one-shot operator confirmation",
 		],
 		policySource: "builtin-classifier",
 	};
@@ -658,7 +667,7 @@ function createYoloHeldDecision(
 		if (projectMutation !== null) return confirmDecision(base, projectMutation, posture);
 		if (command !== null && invokesPancodeSkillMutation(command)) {
 			if (hasChainedHubOperators(command)) return gateDecision("block", base, hubChainedBlockInput());
-			return confirmDecision(base, hubConfirmInput(posture), posture);
+			return confirmDecision(base, hubConfirmInput(posture, command), posture);
 		}
 		return null;
 	};
