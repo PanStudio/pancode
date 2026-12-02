@@ -10,7 +10,7 @@ import { makeDirectorySync } from "../../core/make-directory.js";
 import { derivedPublisher, publisherCollision } from "../../core/package-publisher.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { pruneGeneratedProjectIgnore } from "../../core/project-ignore-prune.js";
+import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { isRecord } from "../../core/type-guards.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
@@ -668,7 +668,7 @@ export function removeExtension(id: string, options: ExtensionListOptions = {}):
 			} catch {
 				// Best-effort cleanup when directory still holds another entry.
 			}
-			pruneGeneratedProjectIgnore(path.dirname(path.dirname(projectBase)));
+			pruneGeneratedProjectDir(projectRootFromPackageBase(projectBase));
 		}
 	}
 	const packageBackup = preserve ? backup : undefined;

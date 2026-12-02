@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { accessSync, existsSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
-import { pruneGeneratedProjectIgnore } from "../../core/project-ignore-prune.js";
+import { projectRootFromPackageBase, pruneGeneratedProjectDir } from "../../core/project-ignore-prune.js";
 import type { EgressPresetName } from "../../core/sandbox/types.js";
 import {
 	approveOperatorProjectInstall,
@@ -847,7 +847,7 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 	if (identity.kind === "extension") {
 		const projectRoot =
 			step.operation === "remove" && identity.scope === "project"
-				? path.dirname(path.dirname(hubPackBaseDir("extension", "project", plan.cwd)))
+				? projectRootFromPackageBase(hubPackBaseDir("extension", "project", plan.cwd))
 				: undefined;
 		const result = withHubScopeLock("extension", identity.scope, plan.cwd, () => {
 			for (const expected of step.expected) {
@@ -870,7 +870,7 @@ function runWriter(plan: HubActionPlan, step: HubPlanStep): PluginMutationResult
 		});
 		// Retry project `.pancode/` pruning now that `state.json.lock` has been released.
 		if (projectRoot !== undefined && result.removed && !result.recovery) {
-			pruneGeneratedProjectIgnore(projectRoot);
+			pruneGeneratedProjectDir(projectRoot);
 		}
 		return result;
 	}
