@@ -1003,13 +1003,22 @@ export function documentReaderSandboxProblem(availability: SandboxAvailability =
 
 function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (policy.readOnly === true) return undefined;
+	const hostTmp = canonicalizePath("/tmp") ?? "/tmp";
 	const raw = env.TMPDIR?.trim();
-	if (!raw || !path.isAbsolute(raw)) return undefined;
-	const physical = physicalSandboxPath(raw);
-	if (physical === (canonicalizePath("/tmp") ?? "/tmp")) return undefined;
-	if (lstatSync(physical, { throwIfNoEntry: false })?.isDirectory() !== true) return undefined;
-	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === physical)) return undefined;
-	return physical;
+	if (raw && path.isAbsolute(raw)) {
+		const physical = physicalSandboxPath(raw);
+		if (
+			physical !== hostTmp &&
+			lstatSync(physical, { throwIfNoEntry: false })?.isDirectory() === true &&
+			policy.writableRoots.some((root) => physicalSandboxPath(root) === physical)
+		) {
+			return physical;
+		}
+	}
+	if (!policy.writableRoots.some((root) => physicalSandboxPath(root) === hostTmp)) return undefined;
+	const fallback = path.join(pancodeStatePath(), "scratch", "tmp", `pid-${process.pid}`);
+	makeDirectorySync(fallback, 0o700);
+	return physicalSandboxPath(fallback);
 }
 
 /**
@@ -1049,14 +1058,24 @@ export function mainSandboxInvocationSpec(
 						BUN_INSTALL_CACHE_DIR: "/tmp/bun-cache",
 					},
 				}
-			: {
-					privateTmp: false,
-					...(tmpBind !== undefined ? { tmpBind } : {}),
-					...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
-					...(policy.sandboxCache !== undefined
-						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy) }
-						: {}),
-				}),
+			: (() => {
+					const fallbackTmpEnv =
+						tmpBind !== undefined && (!env.TMPDIR?.trim() || physicalSandboxPath(env.TMPDIR.trim()) !== tmpBind)
+							? { TMPDIR: "/tmp" }
+							: undefined;
+					const cacheEnv =
+						policy.sandboxCache !== undefined
+							? mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy)
+							: undefined;
+					const setEnv =
+						cacheEnv !== undefined || fallbackTmpEnv !== undefined ? { ...cacheEnv, ...fallbackTmpEnv } : undefined;
+					return {
+						privateTmp: false,
+						...(tmpBind !== undefined ? { tmpBind } : {}),
+						...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
+						...(setEnv !== undefined ? { setEnv } : {}),
+					};
+				})()),
 	};
 }
 
@@ -1243,10 +1262,24 @@ function planMainSandboxLaunch(
 				)
 			: null;
 	const revealed = revealedFiles(policy.env.revealFiles);
-	const tmpBind = availability.backend === "bwrap" ? mainSandboxTmpBind(physicalPolicy) : undefined;
+	let tmpBind: string | undefined;
+	if (availability.backend === "bwrap") {
+		try {
+			tmpBind = mainSandboxTmpBind(physicalPolicy);
+		} catch (error) {
+			return {
+				kind: "refused",
+				message: `sandbox: could not create scratch /tmp directory (${error instanceof Error ? error.message : String(error)}); the command was not run`,
+			};
+		}
+	}
+	const hostTmp = canonicalizePath("/tmp") ?? "/tmp";
+	const activeScratchRoots = policy.secretRoots.scratchRoots.filter(
+		(root) => tmpBind === undefined || physicalSandboxPath(root) !== hostTmp,
+	);
 	const tempEntries = new Map<string, ReadonlyArray<Dirent> | null>();
-	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...policy.secretRoots.scratchRoots].filter(
-		(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
+	const tempRoots = ["/tmp", "/var/tmp", tmpdir(), ...activeScratchRoots].filter(
+		(root) => tmpBind === undefined || physicalSandboxPath(root) !== hostTmp,
 	);
 	const baseMasks = [
 		...workerSandboxMasks(),
@@ -1265,7 +1298,7 @@ function planMainSandboxLaunch(
 					policy.secretRoots.workspace,
 					...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
 				],
-				scratchRoots: policy.secretRoots.scratchRoots,
+				scratchRoots: activeScratchRoots,
 			},
 			baseMasks,
 		).masks,
@@ -1278,7 +1311,7 @@ function planMainSandboxLaunch(
 		availability,
 		{
 			workspaceRoots: [policy.secretRoots.workspace],
-			scratchRoots: policy.secretRoots.scratchRoots,
+			scratchRoots: activeScratchRoots,
 			privateTmp: policy.readOnly === true || tmpBind !== undefined,
 		},
 		[...baseMasks, ...secretMasks],
@@ -1289,7 +1322,7 @@ function planMainSandboxLaunch(
 			? withMountAliases(masks, undefined, [
 					physicalSandboxPath(cwd),
 					physicalSandboxPath(policy.secretRoots.workspace),
-					...policy.secretRoots.scratchRoots.map(physicalSandboxPath),
+					...activeScratchRoots.map(physicalSandboxPath),
 					...(policy.secretRoots.sourceCheckout !== undefined
 						? [physicalSandboxPath(policy.secretRoots.sourceCheckout)]
 						: []),
@@ -1316,12 +1349,7 @@ function planMainSandboxLaunch(
 		policy.readOnly === true
 			? { readOnlyPaths: [], masks: [], mountPoints: [] }
 			: startupPathProtection(
-					[
-						policy.secretRoots.workspace,
-						...policy.secretRoots.scratchRoots.filter(
-							(root) => tmpBind === undefined || physicalSandboxPath(root) !== "/tmp",
-						),
-					].map(physicalSandboxPath),
+					[policy.secretRoots.workspace, ...activeScratchRoots].map(physicalSandboxPath),
 					availability.backend,
 				);
 	const homeCacheMask =
