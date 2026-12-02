@@ -29,6 +29,7 @@ import type { AgentLedgerPort, WorkerControlFrame, WorkerLedgerPage } from "../.
 import { ledgerFlowDigest } from "../../src/lib/worker-wire/protocol.js";
 import { FLOW_RESTRICTIONS_DETAIL } from "../../src/tools/registry/verdicts.js";
 import type { ToolResult } from "../../src/tools/tool-spec.js";
+import { resolveVerifyCall } from "../../src/tools/verify/resolve.js";
 import { createWorkerAgentLedgerPort } from "../../src/worker/ledger-mirror.js";
 
 /**
@@ -468,6 +469,8 @@ describe("ledger tool", () => {
 			git(["add", "score.txt", "score.js", ".pancode/verifiers.yaml"]);
 			git(["commit", "-q", "-m", "base"]);
 			const base = git(["rev-parse", "HEAD"]);
+			const resolvedBench = resolveVerifyCall(repo, { check: "bench" });
+			strictEqual(resolvedBench.kind, "catalog");
 			writeFileSync(join(repo, "score.txt"), "17\n", "utf8");
 
 			ledger.record({
@@ -545,7 +548,7 @@ describe("ledger tool", () => {
 					base,
 					ownerToken: "tok",
 				},
-				select: { check: "bench", metric: "score", direction: "min" as const },
+				select: { check: "bench", metric: "score", direction: "min" as const, resolved: resolvedBench.check },
 			};
 
 			let pushedCursor = 0;
