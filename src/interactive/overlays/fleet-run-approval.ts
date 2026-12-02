@@ -27,6 +27,7 @@ import {
 	islandFace,
 	islandFrame,
 	islandVerdict,
+	wordCut,
 } from "../decision-island.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -259,7 +260,19 @@ function layoutFleetRunApproval(
 				{ label: ["Cancel", "Cancel"], key: "Esc" },
 			]
 		: [{ label: ["Close", "Close"], key: "Esc" }];
-	const { rows: buttonRows } = islandButtons(theme, entries, "warning", [], width);
+	// What each answer does, on one row under the buttons: the longest form that fits, never a block of prose.
+	const said = subject.ok
+		? [
+				`Dispatch starts this plan${sep()}Cancel dispatches nothing, writes nothing`,
+				"Cancel dispatches nothing and writes nothing",
+				"Cancel writes nothing",
+			]
+		: ["Close: nothing was dispatched or written"];
+	const consequence = said.find((words) => visibleWidth(words) <= width) ?? wordCut(said.at(-1) ?? "", width);
+	const buttonRows = [
+		...islandButtons(theme, entries, "warning", [], width).rows,
+		theme.fg("decisionConsequence", consequence),
+	];
 	if (!subject.ok) {
 		const verdict = islandVerdict(
 			theme,
