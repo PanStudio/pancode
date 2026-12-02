@@ -277,11 +277,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			assets.push(bytes);
 		} catch (err) {
 			const httpStatus =
-				err instanceof HubAssetHttpError
-					? err.status
-					: err instanceof Error && "status" in err && typeof err.status === "number"
-						? err.status
-						: undefined;
+				err instanceof Error && "status" in err && typeof err.status === "number" ? err.status : undefined;
 			return refuse(
 				stateDir,
 				url.href,
