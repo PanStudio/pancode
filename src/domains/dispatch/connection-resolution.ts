@@ -234,7 +234,10 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 				connection: settings.fleet.default.connection ?? null,
 				model: settings.fleet.default.model ?? null,
 				thinkingLevel: (settings.fleet.default.thinkingLevel ?? "off") as ThinkingLevel,
-				thinkingLevelExplicit: settings.fleet.default.thinkingLevel !== undefined,
+				// `off` is the built-in default merged into effective settings and new profiles;
+				// treat it as implicit unless the dispatch request itself passes thinkingLevel.
+				thinkingLevelExplicit:
+					settings.fleet.default.thinkingLevel !== undefined && settings.fleet.default.thinkingLevel !== "off",
 			}
 		: null;
 	const workerProfiles: WorkerProfileMap = {};
@@ -243,7 +246,7 @@ export function readWorkerConnections(settings: ReturnType<ConfigContract["get"]
 			connection: profile.connection ?? null,
 			model: profile.model ?? null,
 			thinkingLevel: (profile.thinkingLevel ?? "off") as ThinkingLevel,
-			thinkingLevelExplicit: profile.thinkingLevel !== undefined,
+			thinkingLevelExplicit: profile.thinkingLevel !== undefined && profile.thinkingLevel !== "off",
 		};
 	}
 	const agentBindings: WorkerAgentBindingMap = {};
