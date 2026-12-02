@@ -5,12 +5,17 @@ import {
 	clampPaneShare,
 	fitAnchorRightShare,
 	fitDockColumnStackShare,
-	PARKING_TAB_LABEL,
 	planUtilityPlacement,
 } from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
-import { findOwnedTabByName, MuxError, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
+import {
+	findOwnedTabByName,
+	type MuxOpenedPaneRef,
+	type MuxOwnedTab,
+	type MuxPaneRef,
+	NO_ANCHOR_BACKGROUND_REFUSAL,
+} from "../types.js";
 import { win32PaneLaunch } from "../workspace/platform-win32.js";
 import {
 	failureFrom,
@@ -97,20 +102,9 @@ function splitRatioFor(share: number | undefined): number | undefined {
 export async function openUtilityPaneImpl(
 	ctx: MuxRuntimeContext,
 	request: MuxOpenUtilityPaneRequest,
-): Promise<MuxPaneRef | null> {
-	const {
-		log,
-		now,
-		registry,
-		anchorPaneId,
-		docks,
-		anchorlessParked,
-		ownedTabs,
-		exitedPanes,
-		failedUtilityPanes,
-		attempt,
-		detection,
-	} = ctx;
+): Promise<MuxOpenedPaneRef | null> {
+	const { log, now, registry, anchorPaneId, docks, ownedTabs, exitedPanes, failedUtilityPanes, attempt, detection } =
+		ctx;
 	const report = reporter(request.onFailure);
 	// Idempotence for docks: a slot that already has a pane answers with it.
 	const dockSlot = request.dock?.slot;
@@ -154,6 +148,8 @@ export async function openUtilityPaneImpl(
 				return null;
 			};
 			let ref: MuxPaneRef;
+			let placement: Omit<MuxOpenedPaneRef, keyof MuxPaneRef> =
+				request.share !== undefined ? { share: clampPaneShare(request.share) } : {};
 			if (request.dock && docks) {
 				const placed = await docks.open(request.dock.slot, {
 					onRefused: (message) => report({ message }),
@@ -165,51 +161,15 @@ export async function openUtilityPaneImpl(
 				// A refusal (anchor too small) is an answer, not a failure.
 				if (placed === null) return null;
 				ref = placed;
-			} else if (request.where === "background") {
-				if (docks) {
-					ref = await docks.openBackground({
-						cwd: request.cwd,
-						...(env ? { env } : {}),
-						...(request.share !== undefined ? { share: request.share } : {}),
-					});
-				} else {
-					const existingParkedId = anchorlessParked.keys().next().value;
-					let spawned: MuxPaneRef | null = null;
-					if (existingParkedId !== undefined) {
-						try {
-							const pane = await live.paneSplit({
-								direction: "down",
-								targetPaneId: existingParkedId,
-								cwd: request.cwd,
-								focus: false,
-								...(env ? { env } : {}),
-							});
-							spawned = { paneId: pane.paneId, tabId: pane.tabId, workspaceId: pane.workspaceId };
-						} catch (error) {
-							if (!(error instanceof MuxError && error.kind === "not_found")) throw error;
-							anchorlessParked.delete(existingParkedId);
-						}
-					}
-					if (spawned === null) {
-						const created = await live.tabCreate({
-							...(detection.self.workspaceId ? { workspaceId: detection.self.workspaceId } : {}),
-							cwd: request.cwd,
-							label: PARKING_TAB_LABEL,
-							focus: false,
-							...(env ? { env } : {}),
-						});
-						spawned = {
-							paneId: created.rootPane.paneId,
-							tabId: created.rootPane.tabId,
-							workspaceId: created.rootPane.workspaceId,
-						};
-					}
-					ref = spawned;
-					anchorlessParked.set(ref.paneId, {
-						tabId: ref.tabId,
-						share: clampPaneShare(request.share ?? 0.5),
-					});
+			} else if (request.where === "background" || request.dock?.hidden) {
+				if (!docks) {
+					return refusePlacement(NO_ANCHOR_BACKGROUND_REFUSAL);
 				}
+				ref = await docks.openBackground({
+					cwd: request.cwd,
+					...(env ? { env } : {}),
+					...(request.share !== undefined ? { share: request.share } : {}),
+				});
 			} else if (request.where === "tab") {
 				const tabName = request.tab ?? request.name ?? request.label;
 				const workspaceId = detection.self.workspaceId ?? (await live.paneCurrent()).workspaceId;
@@ -284,22 +244,21 @@ export async function openUtilityPaneImpl(
 								const fitted = fitAnchorRightShare(anchorRect.width, request.share);
 								if (fitted.ok) {
 									splitRatio = 1 - fitted.share;
-									request.onShareApplied?.({
+									placement = {
 										share: fitted.share,
-										capped: fitted.capped,
-										...(fitted.capped ? { capReason: "anchor-floor" } : {}),
-									});
+										...(fitted.capped ? { shareCapped: true, shareCapReason: "anchor-floor" } : {}),
+									};
 								} else {
 									const dockCol = docks?.columnPaneId(geometry) ?? null;
 									if (dockCol !== null) {
 										const stacked = fitDockColumnStackShare(request.share);
 										split = { direction: "down", targetPaneId: dockCol };
 										splitRatio = 1 - stacked.share;
-										request.onShareApplied?.({
+										placement = {
 											share: stacked.share,
-											capped: stacked.capped,
-											...(stacked.capped ? { capReason: "dock-column" } : {}),
-										});
+											stacked: true,
+											...(stacked.capped ? { shareCapped: true, shareCapReason: "dock-column" } : {}),
+										};
 									} else {
 										return refusePlacement(
 											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,
@@ -314,6 +273,7 @@ export async function openUtilityPaneImpl(
 								);
 								if ("refused" in placed) return refusePlacement(placed.refused);
 								split = placed;
+								if (placed.direction === "down") placement = { stacked: true };
 							}
 						}
 					}
@@ -377,7 +337,7 @@ export async function openUtilityPaneImpl(
 					const text = textEnv ? ` "$${PANE_TEXT_ARG}"` : "";
 					await live.paneSendText(ref.paneId, ` exec ${shellQuote(request.argv)}${text}${redirect}\n`);
 				}
-				return ref;
+				return { ...ref, ...placement };
 			} catch (error) {
 				try {
 					await live.paneClose(ref.paneId);

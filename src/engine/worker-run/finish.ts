@@ -3,7 +3,7 @@
 
 /**
  * A native worker run from its first prompt to its settled result: the prompt messages the run
- * opens with, the wait for idle, the exit code and result checks, and the teardown that closes
+ * opens with, the wait for idle and any in-place retry, the exit code and result checks, and the teardown that closes
  * the run timers, the parked escalation, the MCP servers and the call telemetry.
  */
 
@@ -27,6 +27,7 @@ import {
 	isTerminalAssistantMessage,
 } from "../worker-assistant-reply.js";
 import type { WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
+import { recoverWorkerRun } from "./recovery.js";
 import type { WorkerRunScope } from "./scope.js";
 import { workerProviderSupportsTools } from "./spec.js";
 
@@ -100,6 +101,7 @@ export async function finishWorkerRun(scope: WorkerRunScope): Promise<WorkerRunR
 		emit({ type: "pancode_repair_rounds_started", payload: { started: 0 } });
 		await agent.prompt(promptMessagesForWorker(input));
 		await agent.waitForIdle();
+		await recoverWorkerRun(scope);
 		unsubscribe();
 		if (phase.sealedBy !== null) {
 			return { messages: agent.state.messages.slice(inheritedCount), exitCode: 1 };

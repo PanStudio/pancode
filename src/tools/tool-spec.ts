@@ -167,11 +167,6 @@ export interface ToolSpec {
 	 */
 	executionMode?: ToolExecutionMode;
 	/**
-	 * True for a tool whose abort only stops a local process or wait it started, leaving nothing half-done: in the
-	 * main session a steer the operator queued while it runs ends the call after a short grace period (FX-32).
-	 */
-	steerInterruptible?: true;
-	/**
 	 * Optional argument normalizer applied before the tool body (and its own
 	 * internal validation). Mirrors pi's `prepareArguments`: lets a tool accept
 	 * the common weak-model argument shapes (legacy top-level fields, a

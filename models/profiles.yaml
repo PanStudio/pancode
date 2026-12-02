@@ -81,7 +81,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/openai/gpt-oss-20b
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/openai/gpt-oss-20b/blob/main/config.json
       generationConfig: https://huggingface.co/openai/gpt-oss-20b/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/openai/gpt-oss-20b/blob/main/chat_template.jinja
@@ -155,7 +155,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/Qwen/Qwen3.8-27B
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json
       generationConfig: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/chat_template.jinja
@@ -209,7 +209,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/google/gemma-4-26B-A4B-it
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/config.json
       generationConfig: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/google/gemma-4-26B-A4B-it/blob/main/chat_template.jinja
@@ -265,7 +265,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/config.json
       generationConfig: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/generation_config.json
       chatTemplate: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16/blob/main/chat_template.jinja
@@ -298,7 +298,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
-      retrieved: 2026-11-06
+      retrieved: 2026-12-02
       notes: The card serves up to 256K context (vLLM --max-model-len 262144), takes image, video and text and
         returns text, parses tools with qwen3_coder, and switches reasoning with the enable_thinking chat-template
         kwarg. Reasoning and the final answer share max_tokens, and the card's client examples send 16384 and treat
@@ -358,7 +358,7 @@ models:
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/Qwen/Qwen3.5-4B
-      retrieved: 2026-10-03
+      retrieved: 2026-12-02
       config: https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json
       generationConfig: Not published; raw/main/generation_config.json returned HTTP 404 on retrieval.
       chatTemplate: https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/chat_template.jinja

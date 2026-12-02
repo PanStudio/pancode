@@ -8,7 +8,6 @@
  * terminal failure.
  */
 
-import { isHostAuthored } from "../core/message-accounting.js";
 import type { RetryStatusPhase } from "../core/telemetry/session-vocabulary.js";
 import { toContextOverflowError } from "../domains/providers/errors.js";
 import type { ProvidersContract } from "../domains/providers/index.js";
@@ -21,6 +20,7 @@ import {
 	PROVIDER_WAIT_LIMIT,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
+	recoveryAttemptHasOutput,
 	statedRetryWaitMs,
 } from "../domains/session/retry.js";
 import { LOCAL_CONTEXT_OVERFLOW_PREFIX } from "../engine/apis/output-budget.js";
@@ -227,24 +227,6 @@ export function stalledRequestEnd(model: Pick<EngineModel, "api" | "provider" | 
 			timestamp: Date.now(),
 		},
 	};
-}
-
-export function recoveryAttemptHasOutput(messages: ReadonlyArray<AgentMessage>): boolean {
-	// A reprompt run opens with a host-authored tool exchange; the host wrote it, so it is no output of the attempt.
-	const hostCalls = new Set<string>();
-	for (const message of messages)
-		if (message.role === "assistant" && isHostAuthored(message))
-			for (const block of message.content) if (block.type === "toolCall") hostCalls.add(block.id);
-	return messages.some((message) => {
-		if (message.role === "toolResult") return !hostCalls.has(message.toolCallId);
-		if (message.role !== "assistant" || isHostAuthored(message)) return false;
-		return message.content.some(
-			(block) =>
-				block.type === "toolCall" ||
-				(block.type === "text" && block.text.length > 0) ||
-				(block.type === "thinking" && block.thinking.length > 0),
-		);
-	});
 }
 
 /**

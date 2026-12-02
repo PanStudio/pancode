@@ -9,7 +9,6 @@
  * target tab with exact split directions and ratios, so every PID survives.
  */
 
-import { clampPaneShare } from "../dock-controller.js";
 import type { MuxClient } from "../socket-client.js";
 import {
 	findOwnedTabByName,
@@ -17,8 +16,10 @@ import {
 	type MuxOwnedTab,
 	type MuxPaneKind,
 	type MuxPaneRef,
+	type MuxResizePaneResult,
 	type MuxSnapshot,
 	type MuxTabLayout,
+	type MuxWakePaneResult,
 } from "../types.js";
 import { METADATA_SOURCE, type MuxRuntimeContext, pruneOwnedTabs } from "./context.js";
 
@@ -209,15 +210,9 @@ export interface MuxCloseTabResult {
 
 export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	resizePane(
-		paneId: string,
-		share: number,
-	): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }>;
+	resizePane(paneId: string, share: number): Promise<MuxResizePaneResult>;
 	parkPane(paneId: string): Promise<boolean>;
-	wakePane(
-		paneId: string,
-		options?: { onRefused?: (reason: string) => void },
-	): Promise<{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }>;
+	wakePane(paneId: string, options?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult>;
 	isParked(paneId: string): boolean;
 	arrangeTab(request: { tab?: string; layout: MuxTabLayout }): Promise<ArrangeTabResult>;
 	ownedTabs(): ReadonlyArray<MuxOwnedTab>;
@@ -234,8 +229,7 @@ export interface MuxTabLayoutOps {
 
 /** Tab ownership, live snapshot, resize, park/wake, rename and arrange operations for `createMuxRuntime`. */
 export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
-	const { detection, registry, anchorPaneId, docks, anchorlessParked, ownedTabs, exitedPanes, attempt, followMove } =
-		ctx;
+	const { detection, registry, anchorPaneId, docks, ownedTabs, exitedPanes, attempt, followMove } = ctx;
 	return {
 		async zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean> {
 			if (anchorPaneId === null) return false;
@@ -249,22 +243,13 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async resizePane(
-			paneId: string,
-			share: number,
-		): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }> {
-			if (!registry.owns(paneId)) return { ok: false };
-			if (docks) return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
-			const parked = anchorlessParked.get(paneId);
-			if (!parked) return { ok: false };
-			const clamped = clampPaneShare(share);
-			parked.share = clamped;
-			return { ok: true, share: clamped };
+		async resizePane(paneId: string, share: number): Promise<MuxResizePaneResult> {
+			if (!registry.owns(paneId) || !docks) return { ok: false };
+			return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 		},
 
 		async parkPane(paneId: string): Promise<boolean> {
-			if (!registry.owns(paneId)) return false;
-			if (!docks) return anchorlessParked.has(paneId);
+			if (!registry.owns(paneId) || !docks) return false;
 			return await attempt(
 				"parkPane",
 				async () => {
@@ -277,61 +262,28 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async wakePane(
-			paneId: string,
-			wakeOptions?: { onRefused?: (reason: string) => void },
-		): Promise<
-			{ ok: true; share?: number; capped?: boolean; capReason?: "anchor-floor" | "dock-column" } | { ok: false }
-		> {
-			if (!registry.owns(paneId)) return { ok: false };
-			if (docks) {
-				return await attempt(
-					"wakePane",
-					async () => {
-						const result = await docks.wakePane(paneId, wakeOptions);
-						if (result === null) return { ok: false };
-						followMove(paneId, result.ref);
-						return {
-							ok: true,
-							...(result.share !== undefined ? { share: result.share } : {}),
-							...(result.capped === true ? { capped: true } : {}),
-							...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
-						};
-					},
-					{ ok: false },
-				);
-			}
-			const parked = anchorlessParked.get(paneId);
-			if (!parked) return { ok: false };
+		async wakePane(paneId: string, wakeOptions?: { onRefused?: (reason: string) => void }): Promise<MuxWakePaneResult> {
+			if (!registry.owns(paneId) || !docks) return { ok: false };
 			return await attempt(
 				"wakePane",
-				async (live) => {
-					const current = await live.paneCurrent();
-					const moved = await live.paneMove({
-						paneId,
-						destination:
-							current.tabId !== parked.tabId && registry.owns(current.paneId)
-								? {
-										type: "tab",
-										tabId: current.tabId,
-										split: "right",
-										targetPaneId: current.paneId,
-										ratio: 1 - parked.share,
-									}
-								: { type: "new_tab", workspaceId: current.workspaceId },
-						focus: false,
-					});
-					if (!moved.changed) return { ok: false };
-					anchorlessParked.delete(paneId);
-					followMove(paneId, moved.pane);
-					return { ok: true, share: parked.share };
+				async () => {
+					const result = await docks.wakePane(paneId, wakeOptions);
+					if (result === null) return { ok: false };
+					followMove(paneId, result.ref);
+					return {
+						ok: true,
+						...(result.share !== undefined ? { share: result.share } : {}),
+						...(result.capped === true ? { capped: true } : {}),
+						...(result.capReason !== undefined ? { capReason: result.capReason } : {}),
+						...(result.stacked === true ? { stacked: true } : {}),
+					};
 				},
 				{ ok: false },
 			);
 		},
 
 		isParked(paneId: string): boolean {
-			return (docks?.isParked(paneId) ?? false) || anchorlessParked.has(paneId);
+			return docks?.isParked(paneId) ?? false;
 		},
 
 		async arrangeTab(request): Promise<ArrangeTabResult> {
@@ -447,7 +399,6 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 						}
 						registry.forget(paneId);
 						docks?.notePaneGone(paneId);
-						anchorlessParked.delete(paneId);
 						if (record) {
 							const displayName = record.name ?? record.label;
 							closedPanes.push(displayName);

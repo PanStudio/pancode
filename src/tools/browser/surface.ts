@@ -299,7 +299,6 @@ export const browserToolSurface: ToolSurface = {
 	}),
 	baseActionClass: "execute",
 	executionMode: "sequential",
-	steerInterruptible: true,
 	prepareArguments: prepareBrowserArguments,
 	confirmationFor: browserConfirmation,
 	safetyCall(args) {

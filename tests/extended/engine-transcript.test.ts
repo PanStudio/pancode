@@ -103,7 +103,7 @@ test("native dispatch retains system transcript updates, and continuation uses t
 	try {
 		const { agent } = createEngineAgent({
 			initialState: { model: provider.getModel(), systemPrompt: "first", tools: [tool] },
-			prepareNextTurn: () => {
+			prepareNextTurnWithContext: () => {
 				setEngineSystemPrompt(agent, "compacted");
 				agent.state.tools = [];
 				return { context: { messages: [...agent.state.messages], tools: [] } };

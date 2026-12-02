@@ -9,7 +9,7 @@
  * (after a tool batch, before the next model call), the end of
  * `prepareNextTurn` (so a message typed during compaction rides the loop's second
  * poll), or just before a fresh prompt when the queue is flushed. The loop drains
- * everything it was handed in one poll (`steeringMode = "all"`), so N messages
+ * everything it was handed in one poll, so N messages
  * land as N user messages before one model call. The transcript renders a
  * message when the loop injects it (message_end), never at enqueue, so the chat
  * order matches what the model saw.

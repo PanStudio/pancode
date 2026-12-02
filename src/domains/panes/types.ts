@@ -258,6 +258,28 @@ export type MuxPanePlacement = (typeof PANE_PLACEMENTS)[number];
 export const PANE_LAYOUTS = ["columns", "rows", "grid", "main-left", "main-top"] as const;
 export type MuxTabLayout = (typeof PANE_LAYOUTS)[number];
 
+/** Why a requested pane share was capped when placing or resizing a pane. */
+export type PanesShareCapReason = "anchor-floor" | "dock-column" | "dock-max";
+
+/** Pane ref returned by `openUtilityPane`, carrying any applied share or stack fallback. */
+export interface MuxOpenedPaneRef extends MuxPaneRef {
+	share?: number;
+	shareCapped?: boolean;
+	shareCapReason?: PanesShareCapReason;
+	stacked?: boolean;
+}
+
+/** Plain refusal when a background pane is requested in a session without an anchor PanCode pane. */
+export const NO_ANCHOR_BACKGROUND_REFUSAL = "cannot open a background pane without an anchor PanCode pane";
+
+export type MuxResizePaneResult =
+	| { ok: true; share: number; capped?: boolean; capReason?: PanesShareCapReason }
+	| { ok: false; reason?: string };
+
+export type MuxWakePaneResult =
+	| { ok: true; share?: number; capped?: boolean; capReason?: PanesShareCapReason; stacked?: boolean }
+	| { ok: false };
+
 /** One tab PanCode created and therefore owns. */
 export interface MuxOwnedTab {
 	tabId: string;

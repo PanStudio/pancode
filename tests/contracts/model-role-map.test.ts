@@ -130,7 +130,10 @@ describe("subscription model index and classification", () => {
 		ok(listTierModels("claude", "pro", { includeUsageCreditModels: true }).some((m) => m.id === "claude-fable-5-2"));
 
 		const codexEnt = listTierModels("codex", "enterprise");
-		ok(!codexEnt.some((m) => m.id === "gpt-6.2-sol") && codexEnt.some((m) => m.id === "gpt-6.1-sol"));
+		ok(
+			!codexEnt.some((m) => m.id === "gpt-6.2-sol" || m.id === "gpt-6.1-sol") &&
+				codexEnt.some((m) => m.id === "gpt-6-sol"),
+		);
 		const codexEntAdmin = listTierModels("codex", "enterprise", { includeAdminOptInModels: true });
 		ok(codexEntAdmin.some((m) => m.id === "gpt-6.2-sol") && codexEntAdmin.some((m) => m.id === "gpt-6.2-astra"));
 
@@ -252,9 +255,9 @@ describe("subscription role resolver", () => {
 		const codexEnt = seat("codex-ent", "codex", { runtimeId: "openai-codex", tier: "enterprise" });
 		const entDefault = resolveSubscriptionRoleMap({ primary: codexEnt });
 		strictEqual(entDefault.roles["panos-chat"].resolution, "exact");
-		strictEqual(entDefault.roles["panos-chat"].assigned?.modelId, "gpt-6.1-sol");
+		strictEqual(entDefault.roles["panos-chat"].assigned?.modelId, "gpt-6-sol");
 		strictEqual(entDefault.roles.architect.resolution, "same-family-fallback");
-		strictEqual(entDefault.roles.architect.assigned?.modelId, "gpt-6.1-sol");
+		strictEqual(entDefault.roles.architect.assigned?.modelId, "gpt-6-sol");
 
 		const entCli = resolveSubscriptionRoleMap({
 			primary: { ...codexEnt, reportedModels: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] },

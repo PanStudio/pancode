@@ -10,12 +10,14 @@ import {
 	PROVIDER_WAIT_LIMIT,
 	RATE_LIMIT_WAIT_BUDGET_MS,
 	type RetryWaitCause,
+	recoveryAttemptHasOutput,
 	recoveryRetryDelayMs,
 	retryWaitCause,
 	statedRetryWaitMs,
 } from "../../domains/session/retry.js";
 import type { AgentMessage } from "../../engine/types.js";
 import { zeroUsage } from "../../engine/types.js";
+import { continueFailedRound } from "../../engine/unrecorded-tool-call.js";
 import type { TerminalAssistantFailure } from "../chat-loop/messages.js";
 import {
 	detectOverflowFromState,
@@ -23,7 +25,7 @@ import {
 	pruneFailedAssistantFromContext,
 } from "../chat-loop/messages.js";
 import type { RetryForecast, RetryStatusPayload, TurnRecoveryDeps } from "../turn-recovery.js";
-import { reclassifyStallAbort, recoveryAttemptHasOutput } from "../turn-recovery.js";
+import { reclassifyStallAbort } from "../turn-recovery.js";
 import type { AgentRuntime } from "../turn-state.js";
 
 /** The retry chain's counters, shared by the ladder and the recovery that forecasts and resets it. */
@@ -66,22 +68,6 @@ export const waitFacts = (waits: number, onWait: boolean): Pick<RetryForecast, "
 	...(waits > 0 ? { providerWaits: waits } : {}),
 	...(onWait ? { onProviderWait: true } : {}),
 });
-
-/**
- * Continues the failed round. A tail that is still an answer, an assistant message that asked for no tool, with no
- * steer or follow-up queued, ends the ladder as the refusal of Pi's continue() did: PanCode's loop would send a
- * context-only request and the model would answer twice.
- */
-function continueFailedRound(agent: AgentRuntime["agent"]): Promise<void> {
-	const tail = agent.state.messages.at(-1);
-	if (
-		tail?.role === "assistant" &&
-		!tail.content.some((block) => block.type === "toolCall") &&
-		!agent.hasQueuedMessages()
-	)
-		return Promise.reject(new Error("Cannot continue from message role: assistant"));
-	return agent.continue();
-}
 
 /** The transient retry ladder: re-sends a failed request, refreshes a rejected OAuth credential, follows a route move. */
 export function createRetryLadder(deps: TurnRecoveryDeps, scope: RecoveryScope, steps: LadderSteps) {
