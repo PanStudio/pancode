@@ -108,6 +108,15 @@ export interface CampaignContextFacts {
 	};
 }
 
+export interface CampaignUnscriptedQuestion {
+	/** Question kind: `extension-interview` when a checkpoint id was named, else `ask-user`. */
+	kind: "extension-interview" | "ask-user";
+	header?: string;
+	checkpoint?: string;
+	question?: string;
+	reason: string;
+}
+
 export interface CampaignEntryResult {
 	schemaVersion: number;
 	/** The campaign's `--arm`; null without one. */
@@ -136,6 +145,8 @@ export interface CampaignEntryResult {
 	/** Null when the run's home holds no session journal. */
 	context: CampaignContextFacts | null;
 	desk: CampaignProbeResult | null;
+	/** Details of the question that ended an `unscripted` entry; absent otherwise. */
+	unscripted?: CampaignUnscriptedQuestion;
 	error: string | null;
 }
 
