@@ -346,7 +346,7 @@ function redactSecretFlags(value: string): string {
 	return `${out.join("")}${value.slice(copied)}`;
 }
 
-function isSecretUrlParamName(name: string): boolean {
+export function isSecretUrlParamName(name: string): boolean {
 	const words = name.replace(URL_PARAM_WORD_BREAK_RE, "_").toLowerCase().split(URL_PARAM_WORD_SEPARATOR_RE);
 	return SECRET_URL_PARAM_NAME_RE.test(words.filter((w) => w.length > 0).join("_"));
 }
@@ -499,13 +499,10 @@ const LINE_BREAK_RE = /[\n\r\u2028\u2029]/u;
 const QUOTED_LEAD_WORDS = 4;
 
 /** Redact whole quoted credential values: `NAME="a b"`, `--token 'a b'`, `"Authorization: Basic a b"`. */
-export function redactQuotedSecrets(
-	text: string,
-	isSecretName: (name: string) => boolean = isSecretUrlParamName,
-): string {
+export function redactQuotedSecrets(text: string, check: (name: string) => boolean = isSecretUrlParamName): string {
 	if ((!text.includes('"') && !text.includes("'")) || !QUOTED_SECRET_WORD_RE.test(text)) return text;
 	const headers = text.replace(QUOTED_HEADER_RE, (match, quote: string, head: string, name: string, value: string) =>
-		isSecretName(name) &&
+		check(name) &&
 		value.length > 0 &&
 		!(quote === '"' && isEnvReference(value)) &&
 		!isAuthHeaderShellReference(quote, name, value)
@@ -518,8 +515,8 @@ export function redactQuotedSecrets(
 			if (value.length === 0 || value === "[redacted]") return match;
 			// An ordinary value can carry a keyed secret, as `curl -d '{"token":"x"}'` does. It cannot hold its own quote, so
 			// the rescan nests at most twice.
-			if (!isSecretName(flag ?? key ?? "")) {
-				const inner = redactQuotedSecrets(value, isSecretName);
+			if (!check(flag ?? key ?? "")) {
+				const inner = redactQuotedSecrets(value, check);
 				return inner === value ? match : `${lead}${quote}${inner}${quote}`;
 			}
 			// Single-quoted shell values and JSON string values never expand environment variables.

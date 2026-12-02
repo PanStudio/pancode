@@ -18,6 +18,7 @@ import {
 	skHasDigit,
 } from "../../core/secret-shapes.js";
 import {
+	isSecretUrlParamName,
 	redactQuotedSecrets,
 	redactSubshellAssignments,
 	replaceSecretUrlParams,
@@ -225,7 +226,7 @@ const QUOTED_ASSIGNMENT_MARKER = "[redacted:assignment]";
  * they stop at whitespace, so a space inside the quotes left the rest of the secret in the text.
  */
 function redactWholeQuotedSecrets(text: string, tally?: RedactionTally): string {
-	const quoted = redactQuotedSecrets(text);
+	const quoted = redactQuotedSecrets(text, (name) => !METRIC_KEYS.has(name) && isSecretUrlParamName(name));
 	if (quoted === text) return text;
 	const parts = quoted.split(QUOTED_MARKER);
 	const added = parts.length - text.split(QUOTED_MARKER).length;
