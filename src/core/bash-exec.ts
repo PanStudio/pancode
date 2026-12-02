@@ -919,10 +919,20 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			if (groupId !== undefined && process.platform === "linux" && !settled && !killSent) {
 				detachedPipeTimer = setTimeout(() => {
 					detachedPipeTimer = null;
-					if (settled || killSent) return;
+					if (settled || killSent || shellExited === undefined) return;
 					if (onlyDetachedSetsidHolders(groupId)) {
-						child.stdout?.destroy();
-						child.stderr?.destroy();
+						// Drain and discard instead of destroying the read ends so a later writer
+						// in the detached subshell (e.g. `(setsid x >log 2>&1; echo done; post) &`)
+						// does not die of SIGPIPE; unref the pipe handles so they never pin Node exit.
+						for (const stream of [child.stdout, child.stderr]) {
+							if (!stream) continue;
+							stream.removeAllListeners("data");
+							stream.on("data", () => {});
+							stream.resume();
+							(stream as unknown as { unref?: () => void }).unref?.();
+						}
+						child.unref?.();
+						settleExit(shellExited.exitCode, shellExited.signal);
 					}
 				}, DETACHED_SETSID_PIPE_GRACE_MS);
 				detachedPipeTimer.unref?.();
@@ -1145,7 +1155,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				...egressField(null, "launch-failed", () => ""),
 			});
 		});
-		child.on("close", (code, signalName) => {
+		const settleExit = (code: number | null, signalName: NodeJS.Signals | null): void => {
 			forgetGroup();
 			if (settled) return;
 			settled = true;
@@ -1186,6 +1196,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 				...(shellExitedBeforeTimeout === undefined ? {} : { shellExitedBeforeTimeout }),
 				...egressField(code, "ran", () => `${finalOutput.stderr}\n${finalOutput.stdout}`),
 			});
-		});
+		};
+		child.on("close", (code, signalName) => settleExit(code, signalName));
 	});
 }
