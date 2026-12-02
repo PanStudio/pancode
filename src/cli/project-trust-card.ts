@@ -10,6 +10,7 @@ import {
 	type ProjectSurfaceSnapshot,
 	type ProjectTrustSurface,
 	projectPackageEntries,
+	projectPackageTrust,
 	recordProjectPackageTrust,
 	recordProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
@@ -165,17 +166,22 @@ function hooksSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 function packageSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 	const entries = projectPackageEntries(snapshot);
 	if (entries === null) return ["install state cannot be parsed"];
-	return entries.length > 0
-		? [
-				entries
-					.map((entry) =>
-						entry.requiredBy.length > 0
-							? `${clean(entry.id)} (required by ${clean(entry.requiredBy.join(", "))})`
-							: clean(entry.id),
-					)
-					.join(", "),
-			]
-		: ["(none)"];
+	if (entries.length === 0) return ["(none)"];
+	const approvedIds =
+		snapshot.surface === "extensions" || snapshot.surface === "plugins"
+			? projectPackageTrust(snapshot.workspaceRoot, snapshot.surface).approvedIds
+			: new Set<string>();
+	const pending = entries.filter((entry) => !approvedIds.has(entry.id));
+	const shown = pending.length > 0 ? pending : entries;
+	return [
+		shown
+			.map((entry) =>
+				entry.requiredBy.length > 0
+					? `${clean(entry.id)} (required by ${clean(entry.requiredBy.join(", "))})`
+					: clean(entry.id),
+			)
+			.join(", "),
+	];
 }
 
 /** Untrusted project- and plugin-scope MCP servers declared for this workspace. */
