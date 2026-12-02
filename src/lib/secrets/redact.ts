@@ -140,6 +140,35 @@ function secretShapeHolds(kind: string, value: string): boolean {
 const SECRET_PROPERTY_NAME = new RegExp(`(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*$)[A-Za-z0-9_-]*?(?:${SECRET_KEY_WORDS})`);
 
 /**
+ * Exact allowlist of PanCode's own non-secret usage/timing metric property names whose name contains `Token`.
+ * Any key outside this exact set stays redacted; real secret-shaped values are still redacted by value patterns.
+ */
+const PANCODE_METRIC_PROPERTY_ALLOWLIST: ReadonlySet<string> = new Set([
+	"firstToken",
+	"firstTokenMs",
+	"firstTokenAt",
+	"totalTokens",
+	"inputTokens",
+	"outputTokens",
+	"cacheReadTokens",
+	"cacheWriteTokens",
+	"reasoningTokens",
+	"maxTokens",
+	"maxOutputTokens",
+	"tokensBefore",
+	"tokensAfter",
+	"tokensRemoved",
+	"peakContextTokens",
+	"peakPromptTokens",
+	"uncachedPrefillTokens",
+	"rePrefilledTokens",
+]);
+
+function assignmentKeyName(head: string): string | null {
+	return /^([A-Za-z0-9_-]+)/u.exec(head)?.[1] ?? null;
+}
+
+/**
  * A known value shorter than this is too likely to be ordinary text (a word,
  * a port, a short flag) to mask everywhere it appears.
  */
@@ -305,6 +334,10 @@ export function redactSecretsText(
 	for (const pattern of SECRET_PATTERNS) {
 		out = out.replace(pattern.re, (...match: unknown[]) => {
 			if (!secretShapeHolds(pattern.kind, String(match[0]))) return String(match[0]);
+			if (pattern.kind === "assignment") {
+				const keyName = assignmentKeyName(String(match[1]));
+				if (keyName !== null && PANCODE_METRIC_PROPERTY_ALLOWLIST.has(keyName)) return String(match[0]);
+			}
 			// The quoted pass already hid and counted this value; matching its marker again counted one secret twice (SF-6).
 			// It keeps the assignment kind on a bare marker, uncounted, so readers still see what was hidden.
 			if (pattern.kind === "assignment" && WHOLE_MARKER_RE.test(String(match[2]))) {
@@ -386,7 +419,7 @@ export function redactSecretsDeep<T>(value: T, tally: RedactionTally): T {
 export function secretRedactingReplacer(tally: RedactionTally): (key: string, value: unknown) => unknown {
 	return (key, value) => {
 		if (typeof value !== "string") return value;
-		if (value !== "" && SECRET_PROPERTY_NAME.test(key)) {
+		if (value !== "" && !PANCODE_METRIC_PROPERTY_ALLOWLIST.has(key) && SECRET_PROPERTY_NAME.test(key)) {
 			tally.count += 1;
 			return "[redacted:assignment]";
 		}
@@ -401,6 +434,10 @@ export function redactSecretSegments(segments: string[], tally: RedactionTally):
 	for (const pattern of SECRET_PATTERNS) {
 		for (const match of joined.matchAll(new RegExp(pattern.re.source, pattern.re.flags))) {
 			if (!secretShapeHolds(pattern.kind, match[0])) continue;
+			if (pattern.kind === "assignment") {
+				const keyName = assignmentKeyName(match[1] ?? "");
+				if (keyName !== null && PANCODE_METRIC_PROPERTY_ALLOWLIST.has(keyName)) continue;
+			}
 			const userinfo = pattern.kind === "url-userinfo";
 			if (userinfo && !urlUserinfoHoldsSecret(match[2] ?? "")) continue;
 			const keepsHead =
