@@ -9,6 +9,7 @@ import { createEngineAgent } from "../../src/engine/agent.js";
 import { normalizeContext } from "../../src/engine/context.js";
 import { lockedSynthesisRepromptMessages } from "../../src/engine/loop-guard-synthesis.js";
 import type { AgentMessage } from "../../src/engine/types.js";
+import { INTERRUPTED_TURN_NOTICE, UNRECORDED_TOOL_RESULT } from "../../src/engine/unrecorded-tool-call.js";
 import { assistantSessionPayload } from "../../src/session-control/chat-loop/messages.js";
 import { buildReplayAgentMessagesFromTurns } from "../../src/session-control/session-replay-messages.js";
 
@@ -88,4 +89,51 @@ test("a usage anchor invalidated by an eviction does not size the next request",
 		14_000,
 	);
 	assert.equal(maxTokens, 14_000);
+});
+
+// A process stopped while a tool ran (GAP 1): the ledger holds the call and no result, and a resumed session read
+// pi-ai's failed "No result provided" in its place, so the model could repeat a half-run command.
+test("a resumed session answers a tool call with no recorded result as possibly partly run, once per turn", () => {
+	const calls = [
+		{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a" } },
+		{ type: "toolCall", id: "c2", name: "bash", arguments: { command: "git push" } },
+	];
+	const read = { toolCallId: "c1", toolName: "read", result: { content: [{ type: "text", text: "a" }] } };
+	const push = { toolCallId: "c2", toolName: "bash", result: { content: [{ type: "text", text: "pushed" }] } };
+	const ledger = (results: unknown[]): SessionEntry[] =>
+		[
+			["user", { text: "Push it." }],
+			["assistant", { content: calls, stopReason: "toolUse", usage }],
+			["tool_call", { toolCallId: "c1", name: "read", args: { path: "a" } }],
+			["tool_call", { toolCallId: "c2", name: "bash", args: { command: "git push" } }],
+			...results.map((result) => ["tool_result", result] as const),
+			["user", { text: "Did it land?" }],
+		].map(([role, payload], index) => ({ ...entry(index, "user", payload), role }) as SessionEntry);
+	const text = (message: AgentMessage): string => JSON.stringify(message.content);
+
+	const resumed = buildReplayAgentMessagesFromTurns(ledger([read]));
+	const results = resumed.flatMap((message) => (message.role === "toolResult" ? [message] : []));
+	assert.deepEqual(
+		results.map((message) => [message.toolCallId, message.isError]),
+		[
+			["c1", false],
+			["c2", true],
+		],
+	);
+	assert.deepEqual(results[0]?.content, [{ type: "text", text: "a" }], "the recorded result is unchanged");
+	assert.deepEqual(results[1]?.content, [{ type: "text", text: UNRECORDED_TOOL_RESULT }]);
+	const notices = resumed.filter(
+		(message) => message.role === "user" && text(message).includes(INTERRUPTED_TURN_NOTICE),
+	);
+	assert.equal(notices.length, 1, "one notice for the interrupted turn");
+	assert.equal(resumed.indexOf(notices[0] as AgentMessage), resumed.indexOf(results[1] as AgentMessage) + 1);
+
+	const complete = buildReplayAgentMessagesFromTurns(ledger([read, push]));
+	assert.equal(
+		complete.some((message) =>
+			[UNRECORDED_TOOL_RESULT, INTERRUPTED_TURN_NOTICE].some((said) => text(message).includes(said)),
+		),
+		false,
+		"a fully recorded batch gets nothing",
+	);
 });
