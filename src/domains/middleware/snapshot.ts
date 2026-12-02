@@ -39,7 +39,6 @@ export function createMiddlewareSnapshot(
 
 interface MiddlewareHostOptions {
 	definitions: ReadonlyArray<MiddlewareRuleDefinition>;
-	includeAsyncHook?: boolean;
 	onDiagnostic?: MiddlewareDiagnosticSink;
 	budgetTracker?: HookBudgetTracker;
 }
@@ -51,9 +50,10 @@ interface MiddlewareHostOptions {
  */
 export function createMiddlewareHost(options: MiddlewareHostOptions): MiddlewareHost {
 	let diagnosticSink = options.onDiagnostic;
+	const resolveDiagnosticSink = (): MiddlewareDiagnosticSink => diagnosticSink ?? writeMiddlewareDiagnosticToStderr;
 	const table = createMiddlewareRegistrationTable({
 		fixed: options.definitions.map(registrationFromRuleDefinition),
-		diagnosticSink: () => diagnosticSink ?? writeMiddlewareDiagnosticToStderr,
+		diagnosticSink: resolveDiagnosticSink,
 	});
 	const budgetTracker =
 		options.budgetTracker ??
@@ -69,23 +69,19 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return recordFiredRules(
 				runMiddlewareRegistrations(input, registrations, {
 					budgetTracker,
-					...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
+					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"sync",
 			);
 		},
-		...(options.includeAsyncHook
-			? {
-					async runAsyncHook(input, priorEffects = []) {
-						return recordFiredRules(
-							await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
-								...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
-							}),
-							"async",
-						);
-					},
-				}
-			: {}),
+		async runAsyncHook(input, priorEffects = []) {
+			return recordFiredRules(
+				await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
+					onDiagnostic: resolveDiagnosticSink(),
+				}),
+				"async",
+			);
+		},
 		hasAwaitedHook(hook, toolName) {
 			return table
 				.list()
@@ -100,7 +96,7 @@ export function createMiddlewareHost(options: MiddlewareHostOptions): Middleware
 			return recordFiredRules(
 				await runMiddlewareAsyncRegistrations(input, table.list(), priorEffects, {
 					include: (registration) => registration.awaited === true,
-					...(diagnosticSink !== undefined ? { onDiagnostic: diagnosticSink } : {}),
+					onDiagnostic: resolveDiagnosticSink(),
 				}),
 				"awaited",
 			);
@@ -150,5 +146,7 @@ export function createMiddlewareHostFromSnapshot(snapshot: MiddlewareSnapshot): 
 	});
 	// Workers never receive owned registrations or runAsyncHook; their awaited
 	// registrations are proxies for the dispatching session's extension hooks.
-	return createMiddlewareHost({ definitions });
+	const { contract, registrar } = createMiddlewareHost({ definitions });
+	const { runAsyncHook: _omit, ...workerContract } = contract;
+	return { contract: Object.freeze(workerContract), registrar };
 }

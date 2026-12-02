@@ -92,6 +92,7 @@ export function createAppPanes(scope: ApplicationScope) {
 			!operatorExtensions?.busy &&
 			!editorSubmit.hasActiveEditorBash(),
 		showTurn: showMachineTurn,
+		...(deps.fleetRuns !== undefined ? { onUnsavedNotified: deps.fleetRuns.markCollected } : {}),
 	});
 	// The workers dock: the workers dashboard beside PanCode, opened and hidden by
 	// the workers key, taken over for one run by `w` in the Fleet Runs board,

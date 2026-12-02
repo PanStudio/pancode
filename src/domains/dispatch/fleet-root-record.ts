@@ -202,9 +202,13 @@ export function ownerGoneFleetDocument(record: FleetRootRecord): Record<string, 
 	);
 }
 
+/** Human-readable notice for a root that finished without persisting its fleet result. */
+export function fleetRootResultNotSavedMessage(rootId: string, resultError?: string | null): string {
+	const detail = typeof resultError === "string" && resultError.length > 0 ? ` (${resultError})` : "";
+	return `fleet root ${rootId} finished, but its result was not saved${detail}`;
+}
+
 export function resultNotSavedFleetDocument(record: FleetRootRecord): Record<string, unknown> {
-	const detail =
-		typeof record.resultError === "string" && record.resultError.length > 0 ? `: ${record.resultError}` : "";
 	return unsettledFleetDocument(
 		record,
 		1,
@@ -213,7 +217,7 @@ export function resultNotSavedFleetDocument(record: FleetRootRecord): Record<str
 			code: "result_not_saved",
 			pid: record.pid,
 			host: record.host,
-			message: `the fleet run finished, but its result could not be saved${detail}`,
+			message: fleetRootResultNotSavedMessage(record.rootId, record.resultError),
 		},
 	);
 }

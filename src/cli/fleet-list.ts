@@ -12,12 +12,12 @@
  * alive, and `orphaned` when that process is gone without either.
  */
 
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { fleetRootState, readFleetResult, readFleetRootRecord } from "../domains/dispatch/fleet-root-record.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { type FleetRunRecord, listFleetRuns, openRunRegistry } from "../domains/dispatch/state.js";
 import { formatColumns } from "./argv.js";
 import { fleetInspectionScope } from "./fleet-project-scope.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 

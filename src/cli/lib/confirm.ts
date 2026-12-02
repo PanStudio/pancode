@@ -11,7 +11,7 @@
  * Leaf of the CLI lib: imports only node builtins and other CLI lib modules.
  */
 import { createInterface } from "node:readline/promises";
-import { EXIT_CODES } from "./exit-codes.js";
+import { EXIT_CODES } from "../../core/exit-codes.js";
 
 export type ConfirmOutcome =
 	| { readonly proceed: true }

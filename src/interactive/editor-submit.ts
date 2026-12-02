@@ -141,7 +141,7 @@ export interface EditorSubmitDeps {
 	beforeSemanticBoundary?: (reason: string) => void;
 	settleVisibleFrame?: (reason: string) => Promise<void>;
 	dispatchCommand: (text: string, draft?: ChatDraft) => SlashCommandDispatchResult;
-	dispatchCommandAsync?: (text: string, signal?: AbortSignal) => Promise<void>;
+	dispatchCommandAsync?: (text: string, signal?: AbortSignal) => Promise<SlashCommandDispatchResult>;
 	/** Idempotently collapses a fresh-session launchpad before any handler can append output. */
 	collapseLaunchpadBeforeSubmit?: () => void;
 	expandSubmit: (text: string) => Promise<EditorSubmitExpansion>;
@@ -347,6 +347,10 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		return true;
 	};
 
+	const restoreDraftIfEmpty = (literalText: string): void => {
+		if (deps.editor.getText().trim().length === 0) setLiteralText(literalText);
+	};
+
 	// A chat line enters history only once its attachments expand; a cancelled
 	// expansion returns it to the editor Pi cleared at Enter, unless the operator
 	// has started another line since.
@@ -354,7 +358,7 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		claimed: false,
 		admitted: () => deps.editor.addToHistory(literalText),
 		cancelled: () => {
-			if (deps.editor.getText().trim().length === 0) setLiteralText(literalText);
+			restoreDraftIfEmpty(literalText);
 			deps.ui.requestRender();
 		},
 	});
@@ -491,6 +495,8 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 		if (steerMention) {
 			const submission = submitEditorSteerMention(steerMention);
 			if (submission === "rejected") {
+				restoreDraftIfEmpty(literalText);
+				deps.ui.requestRender();
 				throw new Error("queued boot steer was not admitted; preserving it for recovery");
 			}
 			deps.recordFeature?.("steer");
@@ -499,17 +505,25 @@ export function createEditorSubmitController(deps: EditorSubmitDeps): EditorSubm
 			return;
 		}
 		const command = parseSlashCommand(literalText);
-		if (isRejectedCommand(command)) {
-			signal?.throwIfAborted();
-			if (deps.dispatchCommandAsync) await deps.dispatchCommandAsync(literalText, signal);
-			else deps.dispatchCommand(literalText);
+		signal?.throwIfAborted();
+		let result: SlashCommandDispatchResult;
+		try {
+			result = deps.dispatchCommandAsync
+				? await deps.dispatchCommandAsync(literalText, signal)
+				: deps.dispatchCommand(literalText);
+		} catch (error) {
+			if (!signal?.aborted) {
+				restoreDraftIfEmpty(literalText);
+				deps.ui.requestRender();
+			}
+			throw error;
+		}
+		if (isRejectedCommand(command) || (command.kind === "unknown-command" && result === "rejected")) {
+			restoreDraftIfEmpty(literalText);
 			deps.ui.requestRender();
 			throw new Error("queued boot command needs correction; preserving it for recovery");
 		}
 		deps.editor.addToHistory(literalText);
-		signal?.throwIfAborted();
-		if (deps.dispatchCommandAsync) await deps.dispatchCommandAsync(literalText, signal);
-		else deps.dispatchCommand(literalText);
 		deps.ui.requestRender();
 	};
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatBootTrace } from "../core/boot-trace.js";
+import type { PancodeSettings } from "../core/config.js";
 import { validateSettingsFile } from "../core/config.js";
 import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { writeDiagnostic } from "../core/diagnostics.js";
@@ -165,34 +166,17 @@ export async function runPancodeCommand(
 		const { confirmStartupWorkspace } = await import("./workspace-check.js");
 		if (!(await confirmStartupWorkspace())) return 1;
 	}
-	let startupSettings: import("../core/config.js").PancodeSettings | undefined;
+	let startupSettings: PancodeSettings | undefined;
 	// The project-layer notice already printed, so the trusted rereads below print only a new one.
 	let projectWarning: string | null = null;
 	let setupRan = false;
-	const readStartupSettings = (): import("../core/config.js").PancodeSettings => {
+	const readStartupSettings = (): PancodeSettings => {
 		const layered = readStrictLayeredSettings(process.cwd());
 		const warning = formatSettingsLayerWarning(layered);
 		if (warning !== null && warning !== projectWarning) writeDiagnostic(warning);
 		projectWarning = warning;
 		startupSettings = layered.settings;
 		return layered.settings;
-	};
-	const handleKeptRouteVerdict = (
-		settings: import("../core/config.js").PancodeSettings,
-		verdict: ReturnType<typeof classifyDefaultConnection>,
-	): number | null => {
-		if (verdict.kind === "missing-component") {
-			process.stderr.write(missingComponentExitMessage(verdict));
-			return 2;
-		}
-		if (verdict.kind !== "missing-credential") {
-			process.stderr.write(
-				`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
-			);
-			return 2;
-		}
-		process.stdout.write(wrapToTerminal(describeKeptChatRoute(settings, verdict)));
-		return null;
 	};
 	if (terminalLeaseEligible(options)) {
 		const existingHome = homeIsReturning();
@@ -216,8 +200,17 @@ export async function runPancodeCommand(
 			verdict.kind !== "usable" &&
 			verdict.kind !== "no-connection";
 		if (keptRoute) {
-			const exitCode = handleKeptRouteVerdict(startupSettings, verdict);
-			if (exitCode !== null) return exitCode;
+			if (verdict.kind === "missing-component") {
+				process.stderr.write(missingComponentExitMessage(verdict));
+				return 2;
+			}
+			if (verdict.kind !== "missing-credential") {
+				process.stderr.write(
+					`${describeVerdict(verdict)} Your saved chat route is kept and no other connection is used. Run \`pancode configure\` to fix it.\n`,
+				);
+				return 2;
+			}
+			process.stdout.write(wrapToTerminal(describeKeptChatRoute(startupSettings, verdict)));
 		} else if (existingHome && verdict.kind !== "usable") {
 			const { adoptDetectedChatRoute, describeAdoptedRoute } = await import("./detect-chat-routes.js");
 			const adopted = await adoptDetectedChatRoute(startupSettings, async (question, defaultYes) => {
@@ -277,19 +270,10 @@ export async function runPancodeCommand(
 			return 0;
 		}
 		if (process.cwd() !== beforeWorkspaceCheck) {
-			// The picker chdir'd into a project; reload settings for the chosen workspace exactly as a direct launch
-			// there would, so an already-trusted `.pancode/settings.yaml` takes effect even when the trust card
-			// returns "none".
+			// The picker chdir'd into a project; reload settings for the chosen workspace so an already-trusted
+			// `.pancode/settings.yaml` takes effect even when the trust card returns "none".
 			projectWarning = null;
-			const workspaceSettings = readStartupSettings();
-			const workspaceVerdict = classifyDefaultConnection(
-				options.route === undefined ? workspaceSettings : applyRouteOverlay(workspaceSettings, options.route),
-				deps.inspectRuntimeComponent,
-			);
-			if (workspaceVerdict.kind !== "usable" && workspaceVerdict.kind !== "no-connection") {
-				const exitCode = handleKeptRouteVerdict(workspaceSettings, workspaceVerdict);
-				if (exitCode !== null) return exitCode;
-			}
+			startupSettings = readStartupSettings();
 		}
 	}
 	if (startupSettings) {
@@ -308,7 +292,7 @@ export async function runPancodeCommand(
 		const outcome = await runProjectTrustCard(process.cwd());
 		// Quitting the card opens no session, like declining the workspace check.
 		if (outcome === "quit") return 1;
-		if (outcome === "trusted" || typeof outcome === "object") {
+		if (outcome === "trusted" || (typeof outcome === "object" && outcome.kind === "partial")) {
 			// The layers the card just trusted can replace the user's connections; that notice was not printed untrusted.
 			const trustedSettings = readStartupSettings();
 			const trustedVerdict = classifyDefaultConnection(

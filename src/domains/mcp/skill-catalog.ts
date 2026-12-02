@@ -146,9 +146,13 @@ function decodeCatalog(value: unknown): McpSkillCatalog | null {
 	if (envelope === null) return null;
 	const ttlMs = value.ttlMs;
 	if (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs < 0) return null;
-	if (!Array.isArray(value.skills) || !Array.isArray(value.refused)) return null;
-	if (value.skills.length + value.refused.length > MCP_SKILL_CATALOG_CAPS.entries) return null;
-	const skills = decodeUniqueList(value.skills, MCP_SKILL_CATALOG_CAPS.entries, decodeSkill, (s) => s.uri);
+	if (!Array.isArray(value.refused)) return null;
+	const skills = decodeUniqueList(
+		value.skills,
+		MCP_SKILL_CATALOG_CAPS.entries - value.refused.length,
+		decodeSkill,
+		(s) => s.uri,
+	);
 	if (skills === null) return null;
 	const refused: McpSkillRefusal[] = [];
 	for (const raw of value.refused) {

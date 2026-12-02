@@ -15,6 +15,7 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import { parse as parseYaml } from "yaml";
 import { readSettings, settingsPath, settingsValuesEqual, updateSettings } from "../core/config.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { getAtPath, setAtPath } from "../core/session-routing.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { StateFileLockTimeoutError } from "../core/state-file-lock.js";
@@ -29,7 +30,6 @@ import {
 	type TextSink,
 } from "./config-portable.js";
 import { confirmAction } from "./lib/confirm.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import type { ErrorSlug } from "./lib/slugs.js";

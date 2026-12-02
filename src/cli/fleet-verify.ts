@@ -11,12 +11,12 @@
  * because shape alone does not prove the id was ever served.
  */
 
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { type FleetRootSeal, inspectFleetRootSeal } from "../domains/dispatch/fleet-root-seal.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { inspectRunTrustStatus, TRUST_STATUS_AXES, type TrustStatusAxis } from "../domains/evidence/index.js";
 import { readRunRecord } from "../domains/telemetry/index.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { writeCliFailure } from "./lib/json-out.js";
 

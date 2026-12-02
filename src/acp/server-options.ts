@@ -357,7 +357,8 @@ export interface PancodeAcpServerOptions {
 	 * client can see.
 	 */
 	hostToolEvents?: { onEvent(handler: (event: AcpServerEvent) => void): () => void };
-	mcpCapabilities?: Pick<McpCapabilitySource, "attachClientServers" | "detachClientServers">;
+	mcpCapabilities?: Pick<McpCapabilitySource, "attachClientServers" | "detachClientServers"> &
+		Partial<Pick<McpCapabilitySource, "onPromptsChanged">>;
 	/** The limits `acp --read-only` and `--allow-tools` set; every session is held within them. */
 	operatorToolLimits?: Pick<TurnConstraints, "readOnly" | "allowedTools">;
 	bus?: TelemetryHub;

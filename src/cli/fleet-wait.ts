@@ -11,7 +11,9 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseDuration } from "../core/duration.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import {
+	fleetRootResultNotSavedMessage,
 	fleetRootState,
 	matchFleetRootIds,
 	ownerGoneFleetDocument,
@@ -21,7 +23,6 @@ import {
 	unsettledFleetDocument,
 } from "../domains/dispatch/fleet-root-record.js";
 import { ensurePancodeState } from "../domains/install/index.js";
-import { EXIT_CODES } from "./lib/exit-codes.js";
 import { writeCliFailure } from "./lib/json-out.js";
 
 const USAGE = "usage: pancode fleet wait <fleetRootId> [--timeout <duration>] [--json]";
@@ -143,8 +144,7 @@ export async function runFleetWait(args: ReadonlyArray<string>): Promise<number>
 		}
 		if (state === "result_not_saved") {
 			const document = resultNotSavedFleetDocument(record);
-			const detail = record.resultError ? ` (${record.resultError})` : "";
-			process.stderr.write(`pancode fleet wait: fleet root ${rootId} finished, but its result was not saved${detail}\n`);
+			process.stderr.write(`pancode fleet wait: ${fleetRootResultNotSavedMessage(rootId, record.resultError)}\n`);
 			writeDocument(document, json);
 			return 1;
 		}
