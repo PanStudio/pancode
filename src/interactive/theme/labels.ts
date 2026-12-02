@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { userInfo } from "node:os";
-import { asciiOnly } from "../../core/terminal-preferences.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/text-wrap.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { GLYPH } from "./glyphs.js";
@@ -309,17 +308,4 @@ export function keyName(id: string): string {
 			return (left < 0 ? MODIFIER_ORDER.length : left) - (right < 0 ? MODIFIER_ORDER.length : right);
 		});
 	return [...modifiers, key].join("+");
-}
-
-/** Compact key label for decision answer bars (`↵`, `Esc`, `Alt+X` or `⌥X` on macOS); honors ASCII mode and rebinding. */
-export function compactKeyLabel(rawKey: string, platform: NodeJS.Platform = process.platform): string {
-	const canonical = keyName(rawKey);
-	if (asciiOnly()) return canonical;
-	if (canonical === "Enter") return "↵";
-	if (canonical === "Esc") return "Esc";
-	if (platform === "darwin") {
-		const altSingle = /^Alt\+([A-Za-z0-9])$/u.exec(canonical);
-		if (altSingle?.[1] !== undefined) return `⌥${altSingle[1].toUpperCase()}`;
-	}
-	return canonical;
 }

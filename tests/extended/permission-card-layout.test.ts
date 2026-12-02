@@ -25,6 +25,7 @@ import {
 import { getKeybindings, setKeybindings, stripTerminalSequences, visibleWidth } from "../../src/engine/tui.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { CARD_CALLOUT_MAX_WIDTH } from "../../src/interactive/card.js";
+import { compactKeyLabel } from "../../src/interactive/decision-island.js";
 import { createKeybindingManager } from "../../src/interactive/keybinding-manager.js";
 import { type OverlayState, routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import {
@@ -36,7 +37,7 @@ import { createPermissionOverlayBody, PERMISSION_OVERLAY_WIDTH } from "../../src
 import { permissionOverlayHint } from "../../src/interactive/permission-overlay-model.js";
 import { createPermissionSettleWindow, PERMISSION_SETTLE_MS } from "../../src/interactive/permission-settle.js";
 import { renderToolAwaitingApproval } from "../../src/interactive/renderers/tool-approval-cards.js";
-import { compactKeyLabel, GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
+import { GLYPH, pancodeTheme } from "../../src/interactive/theme/index.js";
 import {
 	fitSides,
 	heightClass,
