@@ -126,8 +126,11 @@ export interface MuxContract extends DomainContract {
 	zoomPane(paneId: string, mode: "on" | "off" | "toggle"): Promise<boolean>;
 	/** Zoom or unzoom PanCode's own anchor pane. */
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	/** Set an owned pane's share of its split (or its remembered share while parked); returns the applied clamped share. */
-	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
+	/** Set an owned pane's share of its split (or remembered share while parked), enforcing PanCode's 60-column floor. */
+	resizePane(
+		paneId: string,
+		share: number,
+	): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }>;
 	/** Park any owned pane into the shared parking tab with its process alive. */
 	parkPane(paneId: string): Promise<boolean>;
 	/** Bring a parked owned pane back to its remembered tab, side, neighbor and share. */

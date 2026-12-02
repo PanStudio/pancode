@@ -8,7 +8,7 @@ import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PaneInterruptKey } from "../doma
 import { type MuxPanePlacement, type MuxTabLayout, PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { flowHandoffRefusal } from "../domains/safety/information-flow.js";
 import { maskCommandOutput } from "../lib/output-mask/output-mask.js";
-import { panesToolSurface } from "./panes-surface.js";
+import { panesKeyboardConfirmation, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps } from "./registry/contract.js";
 import type { ToolResult, ToolSpec } from "./tool-spec.js";
 
@@ -60,6 +60,7 @@ function handoffMiss(
 export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 	return {
 		...panesToolSurface,
+		confirmationFor: panesKeyboardConfirmation(deps.panes),
 		async run(args, options): Promise<ToolResult> {
 			const action = typeof args.action === "string" ? args.action : "";
 			// An argv field never reaches the operations layer. Refusing loudly is
@@ -198,10 +199,16 @@ export function createPanesTool(deps: PanesToolDeps): ToolSpec {
 					return { kind: "error", message: "panes: action=resize requires numeric share" };
 				const result = await deps.panes.resize(target, args.share);
 				if (result.status === "resized") {
+					const capNote = result.shareCapped ? " (capped to keep PanCode at least 60 columns)" : "";
 					return {
 						kind: "ok",
-						output: `resized pane '${result.name}' to share ${result.share}.`,
-						details: { action: "resize", name: result.name, share: result.share },
+						output: `resized pane '${result.name}' to share ${result.share}${capNote}.`,
+						details: {
+							action: "resize",
+							name: result.name,
+							share: result.share,
+							...(result.shareCapped ? { shareCapped: true } : {}),
+						},
 					};
 				}
 				if (result.status === "not-found") {

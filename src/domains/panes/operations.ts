@@ -277,7 +277,7 @@ export type PanesFocusResult =
 	| { status: "unavailable"; reason: string };
 
 export type PanesResizeResult =
-	| { status: "resized"; name: string; share: number }
+	| { status: "resized"; name: string; share: number; shareCapped?: boolean }
 	| { status: "not-found"; target: string }
 	| { status: "refused"; reason: string }
 	| { status: "unavailable"; reason: string };
@@ -406,6 +406,12 @@ export interface PanesOperations {
 	/** Each peer and whether its executable is on this machine, so `/peer` alone can say which ones would open. */
 	peers?(): ReadonlyArray<{ peer: PanePeerId; binary: string; found: boolean }>;
 	focus(target: string): Promise<PanesFocusResult>;
+	/**
+	 * Synchronously resolve the canonical display name for a model-initiated
+	 * focus or zoom target before showing an approval card, or null when the
+	 * target is missing, foreign, parked, unavailable, or inapplicable.
+	 */
+	resolveKeyboardTarget?(action: "focus" | "zoom", target: string): string | null;
 	rename(target: string, name: string): Promise<PanesRenameResult>;
 	resize(target: string, share: number): Promise<PanesResizeResult>;
 	zoom(target: string, mode?: "on" | "off" | "toggle"): Promise<PanesZoomResult>;

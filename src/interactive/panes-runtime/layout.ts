@@ -191,7 +191,10 @@ export async function checkOpenNames(
 
 export function createPanesLayoutOperations(
 	ctx: PanesLayoutOperationsContext,
-): Pick<PanesOperations, "inventory" | "focus" | "rename" | "resize" | "zoom" | "arrange" | "park" | "wake" | "close"> {
+): Pick<
+	PanesOperations,
+	"inventory" | "focus" | "resolveKeyboardTarget" | "rename" | "resize" | "zoom" | "arrange" | "park" | "wake" | "close"
+> {
 	/** Resolve singleton dock controllers strictly by owned pane identity, never by user-supplied name. */
 	const isFilesControllerPane = (record: MuxPaneRecord): boolean => {
 		const yazi = ctx.getYazi();
@@ -267,6 +270,29 @@ export function createPanesLayoutOperations(
 			return { available: true, docks, tabs, panes };
 		},
 
+		resolveKeyboardTarget(action: "focus" | "zoom", target: string): string | null {
+			if (!ctx.mux.available()) return null;
+			const trimmed = target.trim();
+			if (trimmed.length === 0) return null;
+			if (trimmed.toLowerCase() === "self") {
+				return ctx.mux.detection().self.paneId !== null ? "PanCode" : null;
+			}
+			const pane = matchExactPane(ctx.mux.list(), trimmed);
+			if (pane) {
+				return ctx.mux.isParked(pane.ref.paneId) ? null : paneDisplayName(pane);
+			}
+			if (action === "focus") {
+				const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
+				if (
+					tab &&
+					ctx.mux.list().some((record) => record.ref.tabId === tab.tabId && !ctx.mux.isParked(record.ref.paneId))
+				) {
+					return tab.name;
+				}
+			}
+			return null;
+		},
+
 		async focus(target: string): Promise<PanesFocusResult> {
 			if (!ctx.mux.available()) return { status: "unavailable", reason: ctx.unavailableReason() };
 			const trimmed = target.trim();
@@ -290,7 +316,7 @@ export function createPanesLayoutOperations(
 			}
 			await ctx.mux.liveSnapshot();
 			const tab = findOwnedTabByName(ctx.mux.ownedTabs(), trimmed);
-			if (tab) {
+			if (tab && ctx.mux.list().some((record) => record.ref.tabId === tab.tabId && !ctx.mux.isParked(record.ref.paneId))) {
 				const ok = await ctx.mux.focusTab(tab.tabId);
 				return ok
 					? { status: "focused", kind: "tab", name: tab.name }
@@ -342,9 +368,12 @@ export function createPanesLayoutOperations(
 			const name = paneDisplayName(pane);
 			const resized = await ctx.mux.resizePane(pane.ref.paneId, share);
 			if (!resized.ok) {
-				return { status: "refused", reason: `pane '${name}' cannot be resized (it may be the only pane in its tab)` };
+				return {
+					status: "refused",
+					reason: resized.reason ?? `pane '${name}' cannot be resized (it may be the only pane in its tab)`,
+				};
 			}
-			return { status: "resized", name, share: resized.share };
+			return { status: "resized", name, share: resized.share, ...(resized.capped ? { shareCapped: true } : {}) };
 		},
 
 		async zoom(target: string, mode: "on" | "off" | "toggle" = "toggle"): Promise<PanesZoomResult> {

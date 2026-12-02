@@ -37,7 +37,7 @@ import { createLedgerTool } from "./ledger.js";
 import { createMemoryNoteTool, type MemoryNoteDeps } from "./memory-note.js";
 import { createMemoryRecallTool, type MemoryRecallDeps } from "./memory-recall.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import { panesToolSurface } from "./panes-surface.js";
+import { panesKeyboardConfirmation, panesToolSurface } from "./panes-surface.js";
 import type { RegistryDeps, ToolRegistry } from "./registry/contract.js";
 import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
@@ -287,7 +287,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		const panes = deps.panes;
 		registry.register({
 			...builtin(
-				lazyTool(panesToolSurface, async () =>
+				lazyTool({ ...panesToolSurface, confirmationFor: panesKeyboardConfirmation(panes) }, async () =>
 					(await import("./panes.js")).createPanesTool({ panes, ...(deps.flow !== undefined ? { flow: deps.flow } : {}) }),
 				),
 				{ path: "src/tools/panes.ts", scope: "core" },

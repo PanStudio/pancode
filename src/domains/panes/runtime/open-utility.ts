@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { clampPaneShare, fitAnchorRightShare, PARKING_TAB_LABEL, planUtilityPlacement } from "../dock-controller.js";
+import {
+	clampPaneShare,
+	fitAnchorRightShare,
+	fitDockColumnStackShare,
+	PARKING_TAB_LABEL,
+	planUtilityPlacement,
+} from "../dock-controller.js";
 import { paneRecord } from "../pane-registry.js";
 import type { MuxClient } from "../socket-client.js";
 import { findOwnedTabByName, MuxError, type MuxOwnedTab, type MuxPaneRef } from "../types.js";
@@ -282,7 +288,10 @@ export async function openUtilityPaneImpl(
 								} else {
 									const dockCol = docks?.columnPaneId(geometry) ?? null;
 									if (dockCol !== null) {
+										const stacked = fitDockColumnStackShare(request.share);
 										split = { direction: "down", targetPaneId: dockCol };
+										splitRatio = 1 - stacked.share;
+										request.onShareApplied?.({ share: stacked.share, capped: stacked.capped });
 									} else {
 										return refusePlacement(
 											`${request.label} needs ${fitted.needed} more columns: opening it would leave PanCode ${fitted.kept} columns, and it keeps at least 60.`,

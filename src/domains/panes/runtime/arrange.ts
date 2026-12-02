@@ -209,7 +209,10 @@ export interface MuxCloseTabResult {
 
 export interface MuxTabLayoutOps {
 	zoomSelf(mode: "on" | "off" | "toggle"): Promise<boolean>;
-	resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }>;
+	resizePane(
+		paneId: string,
+		share: number,
+	): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }>;
 	parkPane(paneId: string): Promise<boolean>;
 	wakePane(
 		paneId: string,
@@ -246,7 +249,10 @@ export function createTabLayoutOps(ctx: MuxRuntimeContext): MuxTabLayoutOps {
 			);
 		},
 
-		async resizePane(paneId: string, share: number): Promise<{ ok: true; share: number } | { ok: false }> {
+		async resizePane(
+			paneId: string,
+			share: number,
+		): Promise<{ ok: true; share: number; capped?: boolean } | { ok: false; reason?: string }> {
 			if (!registry.owns(paneId)) return { ok: false };
 			if (docks) return await attempt("resizePane", () => docks.resizePane(paneId, share), { ok: false });
 			const parked = anchorlessParked.get(paneId);

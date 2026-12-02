@@ -4,11 +4,35 @@ import { Type } from "typebox";
 import { PANE_PEER_IDS } from "../core/pane-peers.js";
 import { ToolNames } from "../core/tool-names.js";
 import { PANES_KEYBOARD_FOCUS_RULE_ID } from "../core/views/approval-words.js";
-import { PANE_INTERRUPT_KEYS, PANES_VIEWS } from "../domains/panes/operations.js";
+import { PANE_INTERRUPT_KEYS, PANES_VIEWS, type PanesOperations } from "../domains/panes/operations.js";
 import { PANE_LAYOUTS, PANE_PLACEMENTS } from "../domains/panes/types.js";
 import { StringEnum } from "../engine/ai.js";
 import type { ToolSurface } from "./lazy-tool.js";
-import type { ToolConfirmation } from "./tool-spec.js";
+import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
+
+/**
+ * Build the per-session confirmation hook for model-initiated `focus` and `zoom`.
+ * Resolves the owned target against live session state first so missing, foreign,
+ * parked, or inapplicable targets (such as a tab targeted by `zoom`) never open
+ * an approval card; valid targets ask once using their canonical display name.
+ */
+export function panesKeyboardConfirmation(panes: PanesOperations): NonNullable<ToolSpec["confirmationFor"]> {
+	return (args): ToolConfirmation | undefined => {
+		const action = typeof args.action === "string" ? args.action : "";
+		if (action !== "focus" && action !== "zoom") return undefined;
+		const rawTarget = typeof args.target === "string" ? args.target.trim() : "";
+		if (rawTarget.length === 0) return undefined;
+		if (action === "zoom" && args.zoom !== "on" && args.zoom !== "off") return undefined;
+		const resolved = panes.resolveKeyboardTarget?.(action, rawTarget);
+		if (resolved === null) return undefined;
+		const label = resolved ?? (rawTarget.toLowerCase() === "self" ? "PanCode" : rawTarget);
+		return {
+			ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
+			detail: `Panos wants to move your keyboard to ${label}`,
+			hints: [],
+		};
+	};
+}
 
 /**
  * The model's door to terminals and layout in PanCode's pane host.
@@ -112,17 +136,4 @@ export const panesToolSurface = {
 	}),
 	baseActionClass: "read",
 	executionMode: "sequential",
-	confirmationFor(args): ToolConfirmation | undefined {
-		const action = typeof args.action === "string" ? args.action : "";
-		if (action !== "focus" && action !== "zoom") return undefined;
-		const rawTarget = typeof args.target === "string" ? args.target.trim() : "";
-		if (rawTarget.length === 0) return undefined;
-		if (action === "zoom" && args.zoom !== "on" && args.zoom !== "off") return undefined;
-		const label = rawTarget.toLowerCase() === "self" ? "PanCode" : rawTarget;
-		return {
-			ruleId: PANES_KEYBOARD_FOCUS_RULE_ID,
-			detail: `Panos wants to move your keyboard to ${label}`,
-			hints: [],
-		};
-	},
 } satisfies ToolSurface;
