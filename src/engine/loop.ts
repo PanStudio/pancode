@@ -22,7 +22,6 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
 	createInitialSystemMessage,
-	getCurrentSystemMessage,
 	getCurrentSystemPrompt,
 	getCurrentTools,
 	getToolStateChanges,
@@ -262,16 +261,6 @@ export class LoopAgent implements EngineAgent {
 
 	waitForIdle(): Promise<void> {
 		return this.activeRun?.promise ?? Promise.resolve();
-	}
-
-	reset(): void {
-		if (this.activeRun) throw new Error("Agent is already processing. Wait for completion before resetting.");
-		const baseline = getCurrentSystemMessage(this.loopState.messages);
-		this.loopState.messages = baseline ? [baseline] : [];
-		this.loopState.isStreaming = false;
-		this.loopState.streamingMessage = undefined;
-		this.loopState.errorMessage = undefined;
-		this.clearAllQueues();
 	}
 
 	prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
