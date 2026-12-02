@@ -337,7 +337,6 @@ export function createSafetyJudgeScriptFlow(deps: {
 		admitDestination(destination: FlowDestination, inherited?: FlowRestrictionSet | null): string | null;
 		restrictionsForPaths(paths: ReadonlyArray<string>, cwd: string): FlowRestrictionSet | null;
 	};
-	labelPaths?: (paths: ReadonlyArray<string>, cwd: string) => FlowRestrictionSet | null;
 	cwd?: () => string;
 }): SafetyJudgeScriptFlow {
 	return (input) => {
@@ -346,7 +345,7 @@ export function createSafetyJudgeScriptFlow(deps: {
 		const wireModelId = input.model ?? connection.defaultModel ?? null;
 		if (wireModelId === null) return `connection '${input.connectionId}' names no model to ask`;
 		const cwd = deps.cwd?.() ?? process.cwd();
-		const labels = deps.labelPaths ? deps.labelPaths(input.paths, cwd) : deps.flow.restrictionsForPaths(input.paths, cwd);
+		const labels = deps.flow.restrictionsForPaths(input.paths, cwd);
 		const destination = resolveModelDestination({
 			connectionId: connection.id,
 			runtimeId: connection.runtime,

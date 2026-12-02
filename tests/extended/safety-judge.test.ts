@@ -1059,7 +1059,6 @@ test("the safety judge withholds a script excerpt barred by an information-flow 
 			admitScriptFlow: createSafetyJudgeScriptFlow({
 				providers,
 				flow: ledger,
-				labelPaths: (paths, cwd) => flowPolicy.flowRestrictionsForPaths(paths, cwd),
 			}),
 			session: () => fakeSession,
 			safety: undefined,

@@ -109,12 +109,7 @@ export function projectScriptConsequences(
 			refusal = error instanceof Error ? error.message : String(error);
 		}
 		if (refusal !== null) {
-			const detail = refusal.replace(/\s+/gu, " ").trim();
-			return [
-				detail.length > 0
-					? `package.json script body withheld by information-flow policy: ${detail}`
-					: "package.json script body withheld by information-flow policy",
-			];
+			return [`package.json script body withheld by information-flow policy: ${refusal.replace(/\s+/gu, " ").trim()}`];
 		}
 	}
 	let scripts: Record<string, unknown> | undefined;
