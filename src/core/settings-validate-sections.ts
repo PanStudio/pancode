@@ -28,10 +28,11 @@ import {
 	describe,
 	expectBoolean,
 	expectEnum,
-	expectInteger,
+	expectMap,
 	expectString,
 	expectStringArray,
 	expectStringRecord,
+	fieldReader,
 	type Issues,
 } from "./settings-issues.js";
 import { TOOL_GOVERNANCE } from "./settings-validate-connection.js";
@@ -74,38 +75,34 @@ export function validateRoute(
 	options?: { nodeIds?: ReadonlySet<string> },
 ): ProfileRoute {
 	const out = structuredClone(defaults);
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return out;
-	}
 	const allowNode = options?.nodeIds !== undefined;
-	issues.unknownKeys(
+	const raw = expectMap(
+		issues,
 		path,
 		value,
 		allowNode ? ["connection", "model", "thinkingLevel", "node"] : ["connection", "model", "thinkingLevel"],
 	);
-	if ("connection" in value) {
-		if (value.connection === null) out.connection = null;
+	if (!raw) return out;
+	if ("connection" in raw) {
+		if (raw.connection === null) out.connection = null;
 		else {
-			const parsed = expectString(issues, `${path}.connection`, value.connection);
+			const parsed = expectString(issues, `${path}.connection`, raw.connection);
 			if (parsed !== undefined) out.connection = connections.some((entry) => entry.id === parsed) ? parsed : null;
 		}
 	}
-	if ("model" in value) {
-		if (value.model === null) out.model = null;
+	if ("model" in raw) {
+		if (raw.model === null) out.model = null;
 		else {
-			const parsed = expectString(issues, `${path}.model`, value.model);
+			const parsed = expectString(issues, `${path}.model`, raw.model);
 			if (parsed !== undefined) out.model = parsed;
 		}
 	}
-	if ("thinkingLevel" in value) {
-		const parsed = expectEnum(issues, `${path}.thinkingLevel`, value.thinkingLevel, THINKING_LEVELS);
-		if (parsed !== undefined) out.thinkingLevel = parsed;
-	}
-	if (allowNode && "node" in value) {
-		if (value.node === null) delete out.node;
+	const read = fieldReader(issues, path, raw, out);
+	read.oneOf("thinkingLevel", THINKING_LEVELS);
+	if (allowNode && "node" in raw) {
+		if (raw.node === null) delete out.node;
 		else {
-			const parsed = expectString(issues, `${path}.node`, value.node);
+			const parsed = expectString(issues, `${path}.node`, raw.node);
 			if (parsed !== undefined && (parsed === "local" || options.nodeIds?.has(parsed) === true)) out.node = parsed;
 		}
 	}
@@ -137,11 +134,7 @@ export function validateExternalAgent(
 	defaults: ExternalAgentDefaults,
 	seen: Set<string>,
 ): ExternalAgent | null {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return null;
-	}
-	issues.unknownKeys(path, value, [
+	const raw = expectMap(issues, path, value, [
 		"id",
 		"command",
 		"args",
@@ -155,10 +148,11 @@ export function validateExternalAgent(
 		"projectContext",
 		"roles",
 	]);
-	const id = "id" in value ? expectString(issues, `${path}.id`, value.id) : undefined;
-	const command = "command" in value ? expectString(issues, `${path}.command`, value.command) : undefined;
-	if (!("id" in value)) issues.add(`${path}.id`, "required");
-	if (!("command" in value)) issues.add(`${path}.command`, "required");
+	if (!raw) return null;
+	const id = "id" in raw ? expectString(issues, `${path}.id`, raw.id) : undefined;
+	const command = "command" in raw ? expectString(issues, `${path}.command`, raw.command) : undefined;
+	if (!("id" in raw)) issues.add(`${path}.id`, "required");
+	if (!("command" in raw)) issues.add(`${path}.command`, "required");
 	if (id === undefined || command === undefined) return null;
 	if (id === "auto") {
 		issues.add(`${path}.id`, "'auto' is reserved for coordinator-owned agent selection");
@@ -177,45 +171,21 @@ export function validateExternalAgent(
 		turnTimeoutMs: defaults.turnTimeoutMs,
 		toolGovernance: defaults.toolGovernance,
 	};
-	if ("args" in value) {
-		const parsed = expectStringArray(issues, `${path}.args`, value.args);
-		if (parsed !== undefined) agent.args = parsed;
-	}
-	for (const key of ["connectTimeoutMs", "turnTimeoutMs"] as const) {
-		if (!(key in value)) continue;
-		const parsed = expectInteger(issues, `${path}.${key}`, value[key], {
-			min: key === "turnTimeoutMs" ? 0 : 1,
-			max: MAX_TIMER_DELAY_MS,
-		});
-		if (parsed !== undefined) agent[key] = parsed;
-	}
-	if ("stallTimeoutMs" in value) {
-		const parsed = expectInteger(issues, `${path}.stallTimeoutMs`, value.stallTimeoutMs);
-		if (parsed !== undefined) agent.stallTimeoutMs = parsed;
-	}
-	if ("toolGovernance" in value) {
-		const parsed = expectEnum(issues, `${path}.toolGovernance`, value.toolGovernance, TOOL_GOVERNANCE);
-		if (parsed !== undefined) agent.toolGovernance = parsed;
-	}
-	if ("trustedUnmediated" in value) {
-		const parsed = expectBoolean(issues, `${path}.trustedUnmediated`, value.trustedUnmediated);
-		if (parsed !== undefined) agent.trustedUnmediated = parsed;
-	}
-	if ("projectContext" in value) {
-		const parsed = expectEnum(issues, `${path}.projectContext`, value.projectContext, ["none", "bounded"] as const);
-		if (parsed !== undefined) agent.projectContext = parsed;
-	}
-	for (const key of ["cwd"] as const) {
-		if (!(key in value)) continue;
-		const parsed = expectString(issues, `${path}.${key}`, value[key]);
-		if (parsed !== undefined) agent[key] = parsed;
-	}
-	if ("env" in value) {
-		const parsed = expectStringRecord(issues, `${path}.env`, value.env);
+	const read = fieldReader(issues, path, raw, agent);
+	read.strArray("args");
+	read.int("connectTimeoutMs", { min: 1, max: MAX_TIMER_DELAY_MS });
+	read.int("turnTimeoutMs", { min: 0, max: MAX_TIMER_DELAY_MS });
+	read.int("stallTimeoutMs");
+	read.oneOf("toolGovernance", TOOL_GOVERNANCE);
+	read.bool("trustedUnmediated");
+	read.oneOf("projectContext", ["none", "bounded"] as const);
+	read.str("cwd");
+	if ("env" in raw) {
+		const parsed = expectStringRecord(issues, `${path}.env`, raw.env);
 		if (parsed !== undefined && Object.keys(parsed).length > 0) agent.env = parsed;
 	}
-	if ("roles" in value) {
-		const roles = validateDelegationRoles(issues, `${path}.roles`, value.roles);
+	if ("roles" in raw) {
+		const roles = validateDelegationRoles(issues, `${path}.roles`, raw.roles);
 		if (Object.keys(roles).length > 0) agent.roles = roles;
 	}
 	return agent;
@@ -287,11 +257,7 @@ export function validateFleetNode(
 	value: unknown,
 	seen: Set<string>,
 ): FleetNodeConfig | null {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return null;
-	}
-	issues.unknownKeys(path, value, [
+	const raw = expectMap(issues, path, value, [
 		"id",
 		"host",
 		"user",
@@ -304,10 +270,11 @@ export function validateFleetNode(
 		"residency",
 		"allowUnsandboxed",
 	]);
-	const id = "id" in value ? expectString(issues, `${path}.id`, value.id) : undefined;
-	const host = "host" in value ? expectString(issues, `${path}.host`, value.host) : undefined;
-	if (!("id" in value)) issues.add(`${path}.id`, "required");
-	if (!("host" in value)) issues.add(`${path}.host`, "required");
+	if (!raw) return null;
+	const id = "id" in raw ? expectString(issues, `${path}.id`, raw.id) : undefined;
+	const host = "host" in raw ? expectString(issues, `${path}.host`, raw.host) : undefined;
+	if (!("id" in raw)) issues.add(`${path}.id`, "required");
+	if (!("host" in raw)) issues.add(`${path}.host`, "required");
 	if (id === undefined || host === undefined) return null;
 	if (id === "local") {
 		issues.add(`${path}.id`, "'local' is reserved for the implicit local node");
@@ -319,41 +286,21 @@ export function validateFleetNode(
 	}
 	seen.add(id);
 	const node: FleetNodeConfig = { id, host, maxWorkers: 2 };
-	for (const key of ["user", "identityFile", "pancodeEntry", "pancodeVersionCommand"] as const) {
-		if (!(key in value)) continue;
-		const parsed = expectString(issues, `${path}.${key}`, value[key]);
-		if (parsed !== undefined) node[key] = parsed;
-	}
-	if ("port" in value) {
-		const parsed = expectInteger(issues, `${path}.port`, value.port, { min: 1, max: 65535 });
-		if (parsed !== undefined) node.port = parsed;
-	}
-	if ("labels" in value) {
-		const parsed = expectStringArray(issues, `${path}.labels`, value.labels);
-		if (parsed !== undefined) node.labels = parsed;
-	}
-	if ("maxWorkers" in value) {
-		const parsed = expectInteger(issues, `${path}.maxWorkers`, value.maxWorkers, { min: 1 });
-		if (parsed !== undefined) node.maxWorkers = parsed;
-	}
-	if ("residency" in value) {
-		const parsed = expectEnum(issues, `${path}.residency`, value.residency, ["observe", "manage"] as const);
-		if (parsed !== undefined) node.residency = parsed;
-	}
-	if ("allowUnsandboxed" in value) {
-		const parsed = expectBoolean(issues, `${path}.allowUnsandboxed`, value.allowUnsandboxed);
-		if (parsed !== undefined) node.allowUnsandboxed = parsed;
-	}
+	const read = fieldReader(issues, path, raw, node);
+	read.str("user", "identityFile", "pancodeEntry", "pancodeVersionCommand");
+	read.int("port", { min: 1, max: 65535 });
+	read.strArray("labels");
+	read.int("maxWorkers", { min: 1 });
+	read.oneOf("residency", ["observe", "manage"] as const);
+	read.bool("allowUnsandboxed");
 	return node;
 }
 
 export function validateKeybindings(issues: Issues, path: string, value: unknown): Record<string, string | string[]> {
-	if (!isRecord(value)) {
-		issues.add(path, `expected a map, got ${describe(value)}`);
-		return {};
-	}
+	const raw = expectMap(issues, path, value);
+	if (!raw) return {};
 	const next: Record<string, string | string[]> = {};
-	for (const [rawKey, rawValue] of Object.entries(value)) {
+	for (const [rawKey, rawValue] of Object.entries(raw)) {
 		const id = rawKey.trim();
 		if (!id) {
 			issues.add(path, "empty keybinding id");
@@ -391,18 +338,13 @@ function acceptedMapKey(issues: Issues, path: string, key: string): boolean {
 }
 
 /** `safety.homeReads`: per-caller home read modes and what `listed` shows back. */
-export function validateHomeReads(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("safety.homeReads", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("safety.homeReads", raw, ["main", "workers", "roots", "toolchains"]);
+export function validateHomeReads(issues: Issues, value: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "safety.homeReads", value, ["main", "workers", "roots", "toolchains"]);
+	if (!raw) return;
 	const next = settings.safety.homeReads;
-	for (const caller of ["main", "workers"] as const) {
-		if (!(caller in raw)) continue;
-		const parsed = expectEnum(issues, `safety.homeReads.${caller}`, raw[caller], HOME_READ_MODES);
-		if (parsed !== undefined) next[caller] = parsed;
-	}
+	const read = fieldReader(issues, "safety.homeReads", raw, next);
+	read.oneOf("main", HOME_READ_MODES);
+	read.oneOf("workers", HOME_READ_MODES);
 	if ("roots" in raw) {
 		const parsed = expectStringArray(issues, "safety.homeReads.roots", raw.roots);
 		if (parsed !== undefined) {
@@ -438,26 +380,16 @@ export function validateHomeReads(issues: Issues, raw: unknown, settings: Pancod
 }
 
 /** `safety.egress`: per-caller shell egress and the upstream proxy. */
-export function validateEgress(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("safety.egress", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("safety.egress", raw, ["main", "workers", "upstreamProxy"]);
+export function validateEgress(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "safety.egress", rawValue, ["main", "workers", "upstreamProxy"]);
+	if (!raw) return;
 	for (const caller of ["main", "workers"] as const) {
 		if (!(caller in raw)) continue;
 		const path = `safety.egress.${caller}`;
-		const value = raw[caller];
-		if (!isRecord(value)) {
-			issues.add(path, `expected a map, got ${describe(value)}`);
-			continue;
-		}
-		issues.unknownKeys(path, value, ["mode", "allow", "presets"]);
+		const value = expectMap(issues, path, raw[caller], ["mode", "allow", "presets"]);
+		if (!value) continue;
 		const next = settings.safety.egress[caller];
-		if ("mode" in value) {
-			const parsed = expectEnum(issues, `${path}.mode`, value.mode, EGRESS_MODES);
-			if (parsed !== undefined) next.mode = parsed;
-		}
+		fieldReader(issues, path, value, next).oneOf("mode", EGRESS_MODES);
 		if ("allow" in value) {
 			const parsed = expectStringArray(issues, `${path}.allow`, value.allow);
 			if (parsed !== undefined) {
@@ -497,12 +429,9 @@ export function validateEgress(issues: Issues, raw: unknown, settings: PancodeSe
 	}
 }
 
-export function validateSystemOne(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("systemOne", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("systemOne", raw, ["use", "engines"]);
+export function validateSystemOne(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "systemOne", rawValue, ["use", "engines"]);
+	if (!raw) return;
 	const next = settings.systemOne;
 	if ("use" in raw) {
 		if (raw.use === null) next.use = null;
@@ -520,17 +449,14 @@ export function validateSystemOne(issues: Issues, raw: unknown, settings: Pancod
 		}
 	}
 	if ("engines" in raw) {
-		if (!isRecord(raw.engines)) issues.add("systemOne.engines", `expected a map, got ${describe(raw.engines)}`);
-		else {
+		const rawEngines = expectMap(issues, "systemOne.engines", raw.engines);
+		if (rawEngines) {
 			const engines: PancodeSettings["systemOne"]["engines"] = {};
-			for (const [name, value] of Object.entries(raw.engines)) {
+			for (const [name, entry] of Object.entries(rawEngines)) {
 				const path = `systemOne.engines.${name}`;
 				if (!acceptedMapKey(issues, "systemOne.engines", name)) continue;
-				if (!isRecord(value)) {
-					issues.add(path, `expected a map, got ${describe(value)}`);
-					continue;
-				}
-				issues.unknownKeys(path, value, ["kind", "connection", "model", "profile"]);
+				const value = expectMap(issues, path, entry, ["kind", "connection", "model", "profile"]);
+				if (!value) continue;
 				const kind = expectEnum(issues, `${path}.kind`, value.kind, SYSTEM_ONE_ENGINE_KINDS);
 				const connection = expectString(issues, `${path}.connection`, value.connection);
 				if (kind === undefined || connection === undefined) continue;
@@ -541,10 +467,7 @@ export function validateSystemOne(issues: Issues, raw: unknown, settings: Pancod
 					continue;
 				}
 				const engine: PancodeSettings["systemOne"]["engines"][string] = { kind, connection: connection };
-				if ("model" in value) {
-					const model = expectString(issues, `${path}.model`, value.model);
-					if (model !== undefined) engine.model = model;
-				}
+				fieldReader(issues, path, value, engine).str("model");
 				if ("profile" in value) {
 					// An unknown profile is refused rather than read as generic: it would ask
 					// the model questions its contract was never checked against.
@@ -562,84 +485,54 @@ export function validateSystemOne(issues: Issues, raw: unknown, settings: Pancod
 
 const TELEMETRY_CAPTURE_FLAGS = ["content", "deltas", "providerHeaders", "busTrace"] as const;
 
-export function validateTelemetry(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("telemetry", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("telemetry", raw, ["mode", "research"]);
+export function validateTelemetry(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "telemetry", rawValue, ["mode", "research"]);
+	if (!raw) return;
 	const next = settings.telemetry;
-	if ("mode" in raw) {
-		const parsed = expectEnum(issues, "telemetry.mode", raw.mode, ["standard", "research"] as const);
-		if (parsed !== undefined) next.mode = parsed;
-	}
+	fieldReader(issues, "telemetry", raw, next).oneOf("mode", ["standard", "research"] as const);
 	if (!("research" in raw)) return;
-	if (!isRecord(raw.research)) {
-		issues.add("telemetry.research", `expected a map, got ${describe(raw.research)}`);
-		return;
-	}
-	issues.unknownKeys("telemetry.research", raw.research, TELEMETRY_CAPTURE_FLAGS);
-	for (const flag of TELEMETRY_CAPTURE_FLAGS) {
-		if (!(flag in raw.research)) continue;
-		const parsed = expectBoolean(issues, `telemetry.research.${flag}`, raw.research[flag]);
-		if (parsed !== undefined) next.research[flag] = parsed;
-	}
+	const research = expectMap(issues, "telemetry.research", raw.research, TELEMETRY_CAPTURE_FLAGS);
+	if (research) fieldReader(issues, "telemetry.research", research, next.research).bool(...TELEMETRY_CAPTURE_FLAGS);
 }
 
-export function validatePrompts(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("prompts", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("prompts", raw, ["profile"]);
-	if ("profile" in raw) {
-		const parsed = expectEnum(issues, "prompts.profile", raw.profile, ["v1", "v2"] as const);
-		if (parsed !== undefined) settings.prompts.profile = parsed;
-	}
+export function validatePrompts(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "prompts", rawValue, ["profile"]);
+	if (raw) fieldReader(issues, "prompts", raw, settings.prompts).oneOf("profile", ["v1", "v2"] as const);
 }
 
-export function validateModels(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("models", `expected a map, got ${describe(raw)}`);
-		return;
-	}
+export function validateModels(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "models", rawValue);
+	if (!raw) return;
 	const models: PancodeSettings["models"] = {};
-	for (const [modelId, entry] of Object.entries(raw)) {
+	for (const [modelId, rawEntry] of Object.entries(raw)) {
 		const path = `models.${modelId}`;
 		if (modelId.trim().length === 0) {
 			issues.add("models", "empty model id");
 			continue;
 		}
-		if (!isRecord(entry)) {
-			issues.add(path, `expected a map, got ${describe(entry)}`);
-			continue;
-		}
-		issues.unknownKeys(path, entry, ["tier"]);
-		if (!("tier" in entry)) continue;
+		const entry = expectMap(issues, path, rawEntry, ["tier"]);
+		if (!entry || !("tier" in entry)) continue;
 		const tier = expectEnum(issues, `${path}.tier`, entry.tier, MODEL_TIERS);
 		if (tier !== undefined) models[modelId] = { tier };
 	}
 	settings.models = models;
 }
 
-export function validateReport(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("report", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("report", raw, ["offers"]);
-	if ("offers" in raw) {
-		const parsed = expectEnum(issues, "report.offers", raw.offers, ["ask", "off"] as const);
-		if (parsed !== undefined) settings.report.offers = parsed;
-	}
+export function validateReport(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "report", rawValue, ["offers"]);
+	if (raw) fieldReader(issues, "report", raw, settings.report).oneOf("offers", ["ask", "off"] as const);
 }
 
-function validateStoreS3(issues: Issues, raw: unknown): StoreS3Setting | null {
-	if (!isRecord(raw)) {
-		issues.add("store.s3", `expected a map, got ${describe(raw)}`);
-		return null;
-	}
-	issues.unknownKeys("store.s3", raw, ["endpoint", "region", "bucket", "prefix", "accessKeyId", "pathStyle"]);
+function validateStoreS3(issues: Issues, rawValue: unknown): StoreS3Setting | null {
+	const raw = expectMap(issues, "store.s3", rawValue, [
+		"endpoint",
+		"region",
+		"bucket",
+		"prefix",
+		"accessKeyId",
+		"pathStyle",
+	]);
+	if (!raw) return null;
 	let endpoint = expectString(issues, "store.s3.endpoint", raw.endpoint);
 	if (endpoint !== undefined) {
 		let url: URL | null = null;
@@ -694,12 +587,9 @@ function validateStoreS3(issues: Issues, raw: unknown): StoreS3Setting | null {
 	return { endpoint: endpoint.replace(/\/$/u, ""), region, bucket, prefix, accessKeyId, pathStyle };
 }
 
-function validateStoreShared(issues: Issues, raw: unknown): StoreSharedSetting | null {
-	if (!isRecord(raw)) {
-		issues.add("store.shared", `expected a map, got ${describe(raw)}`);
-		return null;
-	}
-	issues.unknownKeys("store.shared", raw, ["root"]);
+function validateStoreShared(issues: Issues, rawValue: unknown): StoreSharedSetting | null {
+	const raw = expectMap(issues, "store.shared", rawValue, ["root"]);
+	if (!raw) return null;
 	const root = expectString(issues, "store.shared.root", raw.root);
 	if (root === undefined) return null;
 	if (!isAbsolute(root)) {
@@ -709,16 +599,10 @@ function validateStoreShared(issues: Issues, raw: unknown): StoreSharedSetting |
 	return { root };
 }
 
-export function validateStore(issues: Issues, raw: unknown, settings: PancodeSettings): void {
-	if (!isRecord(raw)) {
-		issues.add("store", `expected a map, got ${describe(raw)}`);
-		return;
-	}
-	issues.unknownKeys("store", raw, ["projectId", "backend", "shared", "s3", "roots", "placement"]);
-	if ("backend" in raw) {
-		const backend = expectEnum(issues, "store.backend", raw.backend, STORE_BACKEND_KINDS);
-		if (backend !== undefined) settings.store.backend = backend;
-	}
+export function validateStore(issues: Issues, rawValue: unknown, settings: PancodeSettings): void {
+	const raw = expectMap(issues, "store", rawValue, ["projectId", "backend", "shared", "s3", "roots", "placement"]);
+	if (!raw) return;
+	fieldReader(issues, "store", raw, settings.store).oneOf("backend", STORE_BACKEND_KINDS);
 	if ("shared" in raw && raw.shared !== null) settings.store.shared = validateStoreShared(issues, raw.shared);
 	if ("s3" in raw && raw.s3 !== null) settings.store.s3 = validateStoreS3(issues, raw.s3);
 	const backend = settings.store.backend;
@@ -749,14 +633,13 @@ export function validateStore(issues: Issues, raw: unknown, settings: PancodeSet
 			rootsValid = false;
 		} else {
 			const roots: PancodeSettings["store"]["roots"] = [];
-			raw.roots.forEach((entry, index) => {
+			raw.roots.forEach((rawEntry, index) => {
 				const path = `store.roots[${index}]`;
-				if (!isRecord(entry)) {
-					issues.add(path, `expected a map, got ${describe(entry)}`);
+				const entry = expectMap(issues, path, rawEntry, ["name", "path", "durable", "purge"]);
+				if (!entry) {
 					rootsValid = false;
 					return;
 				}
-				issues.unknownKeys(path, entry, ["name", "path", "durable", "purge"]);
 				const name = expectString(issues, `${path}.name`, entry.name);
 				const dir = expectString(issues, `${path}.path`, entry.path);
 				const durable = "durable" in entry ? expectBoolean(issues, `${path}.durable`, entry.durable) : true;
@@ -783,12 +666,8 @@ export function validateStore(issues: Issues, raw: unknown, settings: PancodeSet
 		}
 	}
 	if (!("placement" in raw)) return;
-	const placement = raw.placement;
-	if (!isRecord(placement)) {
-		issues.add("store.placement", `expected a map, got ${describe(placement)}`);
-		return;
-	}
-	issues.unknownKeys("store.placement", placement, ["byTag", "byClass"]);
+	const placement = expectMap(issues, "store.placement", raw.placement, ["byTag", "byClass"]);
+	if (!placement) return;
 	const byTag = "byTag" in placement ? expectStringRecord(issues, "store.placement.byTag", placement.byTag) : {};
 	const byClassRaw =
 		"byClass" in placement ? expectStringRecord(issues, "store.placement.byClass", placement.byClass) : {};

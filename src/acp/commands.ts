@@ -38,7 +38,6 @@ import {
 	type ExtensionLineAnswer,
 	extensionLineCommands,
 	screenExtensionLine,
-	typedLineCommands,
 } from "../session-control/extension-line.js";
 import { parseLoopArgv } from "../session-control/loop-command.js";
 import type { ReloadTarget } from "../session-control/reload-report.js";
@@ -893,22 +892,17 @@ export interface AcpCommandControl {
 	capability: Partial<AcpCommandsCapability> & { count?: number };
 	/** Screen a prompt line that did not name an admitted command. */
 	screenPrompt?(text: string): AcpPromptLineVerdict;
-	/** The loaded prompt templates; read per call because a hub reload changes them. */
+	/** The loaded prompt templates and MCP prompts; read per call because a hub or MCP reload changes them. */
 	prompts?(): AcpTypedCommand[];
 	/** The loaded extensions' commands; read per call because an extension restart changes them. */
 	extensionCommands?(): AcpTypedCommand[];
-	/**
-	 * The prompts and extension commands a client may type as `/name`, beyond the
-	 * built-in commands; read per call because a hub reload or an extension restart changes them.
-	 */
-	typedCommands?(): AcpTypedCommand[];
 	/** The jobs the bound session owns now. Present only when the host has a job control. */
 	jobs?(): ReadonlyArray<JobRecord>;
 	/** A job's model spend as the telemetry read model words it; null when nothing measured one. */
 	jobSpend?(id: string): string | null;
 }
 
-const MAX_PROMPT_NAMES = 256;
+export const ACP_MAX_TYPED_COMMANDS = 256;
 const ACP_MAX_TYPED_COPY_BYTES = ACP_MAX_COMMAND_NAME_BYTES * 4;
 
 function typedCommand(entry: {
@@ -1033,26 +1027,24 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 		...(host.jobs
 			? { jobs: () => host.jobs?.list() ?? [], jobSpend: (id: string) => host.jobs?.spend?.(id) ?? null }
 			: {}),
-		// The announcement and the command list read the same prompt listing, so a client sees one set of rows.
-		...(host.listPromptsForDisplay || host.operatorExtensions || host.mcpPrompts
+		// Both `available_commands_update` and `_pancode/commands/list` read this one prompt (including MCP)
+		// and extension command listing, so every client sees the same rows.
+		...(host.listPromptsForDisplay || host.mcpPrompts
 			? {
-					typedCommands: () => {
-						const typed = typedLineCommands(host.operatorExtensions?.(), host.listPromptsForDisplay?.() ?? []);
-						const mcp = (host.mcpPrompts?.() ?? []).filter((row) => !typed.some((entry) => entry.name === row.name));
-						return [...typed, ...mcp].slice(0, MAX_PROMPT_NAMES).map(typedCommand);
+					prompts: () => {
+						const display = host.listPromptsForDisplay?.() ?? [];
+						const extensions = extensionLineCommands(host.operatorExtensions?.(), display);
+						const taken = new Set([...display.map((row) => row.name), ...extensions.map((row) => row.name)]);
+						const mcp = (host.mcpPrompts?.() ?? []).filter((row) => !taken.has(row.name));
+						return [...display, ...mcp].slice(0, ACP_MAX_TYPED_COMMANDS).map(typedCommand);
 					},
-				}
-			: {}),
-		...(host.listPromptsForDisplay
-			? {
-					prompts: () => (host.listPromptsForDisplay?.() ?? []).slice(0, MAX_PROMPT_NAMES).map(typedCommand),
 				}
 			: {}),
 		...(host.operatorExtensions
 			? {
 					extensionCommands: () =>
 						extensionLineCommands(host.operatorExtensions?.(), host.listPromptsForDisplay?.() ?? [])
-							.slice(0, MAX_PROMPT_NAMES)
+							.slice(0, ACP_MAX_TYPED_COMMANDS)
 							.map(typedCommand),
 				}
 			: {}),
