@@ -79,8 +79,14 @@ export function taskWorktreeCommitMessage(input: {
 	summary?: string | null;
 }): string | null {
 	if (input.partial) {
-		const subject = taskCommitSubject(input.task);
-		return subject === null ? null : `partial: ${subject}`;
+		const authored = input.commitMessage?.trim();
+		if (authored) return `partial: ${authored}`;
+		const firstLine =
+			input.task
+				.split(/\r?\n/u)
+				.find((line) => line.trim().length > 0)
+				?.trim() ?? null;
+		return firstLine === null ? null : `partial: ${firstLine}`;
 	}
 	return input.commitMessage ?? taskCommitSubject(input.summary ?? null) ?? taskCommitSubject(input.task);
 }

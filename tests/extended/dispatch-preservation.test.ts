@@ -786,7 +786,7 @@ test("an edit worker that changed files but reports it could not finish settles 
 	const task = "Add the --strict flag to the CLI parser.";
 	strictEqual(
 		taskWorktreeCommitMessage({ task, partial: true, commitMessage: "feat(cli): add --strict", summary }),
-		"partial: Add the --strict flag to the CLI parser",
+		"partial: feat(cli): add --strict",
 	);
 	strictEqual(taskWorktreeCommitMessage({ task, partial: false, summary: "Added the flag." }), "Added the flag");
 });
