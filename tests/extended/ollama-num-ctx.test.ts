@@ -158,7 +158,7 @@ it("drops thinking blocks from foreign models while keeping same-model thinking 
 					role: "assistant",
 					api: "anthropic-messages",
 					provider: "anthropic",
-					model: "claude-sonnet-4-5",
+					model: "claude-sonnet-5-5",
 					content: [
 						{ type: "thinking", thinking: "foreign model reasoning" },
 						{ type: "text", text: "foreign answer" },
