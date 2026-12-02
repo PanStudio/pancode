@@ -264,6 +264,19 @@ export async function applyRewind(options: {
 			rmSync(scratchIndex, { force: true });
 		}
 	}
+	if (target.reason === "land" && failed.length === 0) {
+		const headPin = target.pins.find((pin) => pin.kind === "head");
+		if (headPin !== undefined) {
+			const now = await readRefState(repo.root, deadline, headPin.branch !== undefined ? [headPin.branch] : []);
+			const sameBranch =
+				headPin.branch !== undefined
+					? now.head?.branch === headPin.branch
+					: now.head !== null && now.head.branch === undefined;
+			if (sameBranch && now.head?.sha !== headPin.sha) {
+				await runGit(["reset", "--mixed", headPin.sha], { cwd: repo.root, deadline });
+			}
+		}
+	}
 	const refs = await placePins(repo, target, deadline);
 	return { kind: "restored", n: target.n, preRewind: pre, restored: writable, removed, kept: plan.kept, failed, refs };
 }

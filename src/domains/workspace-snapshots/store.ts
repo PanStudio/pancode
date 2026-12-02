@@ -181,7 +181,7 @@ export interface RewindPlan {
 	remove: string[];
 	/** Differences a rewind leaves alone, with the reason. */
 	kept: RewindKept[];
-	/** The snapshot's ref pins against the refs as they stand; a rewind never moves a ref. */
+	/** The snapshot's ref pins against the refs as they stand; only a before-the-land rewind moves HEAD. */
 	refs: RewindRef[];
 }
 
