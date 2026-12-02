@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "15701997c2d123d86eeb7da359f017a586c30d92fc786bcdfae2092e0387adf8",
+		"sha256": "ca066c8d074d24080f0fa8a7a546a2461429a94caa144c4d6c4bc16f23bc94c5",
 		"rows": 52,
 		"revoked": 0
 	},
@@ -87,7 +87,7 @@
 			"kind": "extension",
 			"name": "research",
 			"publisher": "pancode",
-			"version": "0.1.5",
+			"version": "0.1.6",
 			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
 			"category": null,
 			"tier": "core",
@@ -95,7 +95,7 @@
 			"source": {
 				"path": "hub/packs/extensions/research"
 			},
-			"sha256": "079b721319f401e0ce0337e86c75733f2b73e48e62477f4bc985843c646e4b30",
+			"sha256": "bc7a331d7c50c6d01e831e4d9668dee4a809718d195fcee00d54f6f54191adf9",
 			"install": "pancode hub install extension:research"
 		},
 		{
