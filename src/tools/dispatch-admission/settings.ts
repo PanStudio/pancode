@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { resolve } from "node:path";
 import { isRecord } from "../../core/type-guards.js";
 import type { DispatchRequest } from "../../domains/dispatch/contract.js";
 import { COUNCIL_MAX_MEMBERS, COUNCIL_MIN_MEMBERS } from "../../domains/dispatch/gate-role-prompts.js";
@@ -168,7 +167,7 @@ export function reviewSettingsFromArgs(
 
 function competeSelectFromArgs(
 	args: Record<string, unknown>,
-	cwd?: string,
+	cwd: string,
 ): { ok: true; select: DispatchCompeteSelect | undefined } | { ok: false; message: string } {
 	const raw = args.select;
 	if (raw === undefined) return { ok: true, select: undefined };
@@ -187,8 +186,7 @@ function competeSelectFromArgs(
 	if (direction !== "min" && direction !== "max") {
 		return { ok: false, message: "dispatch: select.direction must be 'min' or 'max'" };
 	}
-	const checkRoot = resolve(cwd ?? stringArg(args, "cwd") ?? process.cwd());
-	const resolution = resolveVerifyCall(checkRoot, { check });
+	const resolution = resolveVerifyCall(cwd, { check });
 	if (resolution.kind !== "catalog") {
 		return {
 			ok: false,
@@ -203,7 +201,7 @@ function competeSelectFromArgs(
 
 export function competeSettingsFromArgs(
 	args: Record<string, unknown>,
-	cwd?: string,
+	cwd = process.cwd(),
 ):
 	| { ok: true; compete: DispatchCompeteSettings }
 	| {
