@@ -9,16 +9,15 @@ import {
 	SHELL_EGRESS_RULE_ID,
 	workerAuthorityWords,
 } from "../core/views/approval-words.js";
-import { credentialedCallKind } from "../domains/safety/call-consequence.js";
 import {
 	classifyDecisionPresentation,
 	type DecisionPresentation,
 	decisionFactsForPermission,
 } from "../domains/safety/decision-presentation.js";
-import { SANDBOX_ESCAPE_RULE_ID } from "../domains/safety/sandbox-escape.js";
 import { visibleWidth } from "../engine/tui.js";
 import type { ApprovalRequestView } from "../session-control/approval-request-view.js";
-import type { IslandRisk } from "./decision-island.js";
+import { approvalRisk, approvalRiskInputs } from "../session-control/permission-history.js";
+import { type IslandRisk, RISK_MARK } from "./decision-island.js";
 import { approvedWorkers, readDispatchPlan } from "./dispatch-plan-summary.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import {
@@ -33,7 +32,7 @@ import {
 	permissionKeyLabel,
 } from "./permission-hint.js";
 import type { PancodeToken } from "./theme/index.js";
-import { type choiceRows, GLYPH } from "./theme/index.js";
+import { type choiceRows, GLYPH, pancodeTheme, toneRole } from "./theme/index.js";
 
 /** Milliseconds before an unanswered card denies itself (#421), `held` once present, null without a window. */
 export type PermissionCountdown = number | "held" | null;
@@ -52,17 +51,7 @@ export function isWorkerWindow(countdown: CardCountdown): countdown is WorkerWin
 
 /** Three-step risk scale: error (escape/destructive/outward/credentials), info (read/sandboxed/previewable workspace write), warning otherwise. */
 export function permissionRiskTone(view: ApprovalRequestView): IslandRisk {
-	const destructive = !["read", "write", "execute", "dispatch"].includes(view.actionClass);
-	const escapes =
-		view.escapeReason !== undefined || (view.axis.kind === "net" && view.axis.ruleId === SANDBOX_ESCAPE_RULE_ID);
-	if (escapes || destructive || view.exposure === "outward" || credentialedCallKind(view.consequence) !== null) {
-		return "error";
-	}
-	const contained =
-		view.actionClass === "read" ||
-		(view.actionClass === "execute" && view.sandboxed === true) ||
-		(view.actionClass === "write" && view.reach === "workspace" && view.mutation !== undefined);
-	return contained ? "info" : "warning";
+	return approvalRisk(approvalRiskInputs(view));
 }
 
 export function workerGrantAuthority(view: ApprovalRequestView): string | null {
@@ -92,15 +81,47 @@ export function permissionDecisionPresentation(view: ApprovalRequestView): Decis
 	);
 }
 
-/** Queue position for the bottom rail when more than one ask waits; empty otherwise. */
+/** Who a waiting decision is from and, unless `short`, what kind it is. */
+function chipWords(view: ApprovalRequestView, short: boolean): string {
+	const origin = view.origin.kind === "worker" ? view.origin.agentId : "main";
+	const kind = view.escapeReason !== undefined ? "shell escape" : view.tool === "bash" ? "shell" : view.tool;
+	return short ? origin : `${origin} ${GLYPH.sep} ${kind}`;
+}
+
+/**
+ * The rail's decision dock while more than one decision waits: one chip per waiting decision, its risk mark and hue,
+ * the card on screen inverse, then the rest. The chips give up their kind words before any chip goes, and what does
+ * not fit is counted as `+N`. One waiting decision is the island itself, so the rail then says nothing.
+ */
 export function permissionRailTitle(
 	view: ApprovalRequestView,
-	context: { actor: string; room: number; queueDepth?: number },
+	context: { room: number; waiting?: ReadonlyArray<ApprovalRequestView> },
 ): string {
-	const depth = context.queueDepth ?? view.queueDepth ?? 0;
-	if (depth <= 1) return "";
-	const long = `1 of ${depth} asks`;
-	return visibleWidth(long) <= context.room ? long : `1/${depth}`;
+	const waiting = context.waiting ?? [view];
+	if (waiting.length <= 1) return "";
+	const theme = pancodeTheme();
+	const row = (short: boolean, shown: number): string => {
+		const chips = waiting.slice(0, shown).map((entry) => {
+			const risk = permissionRiskTone(entry);
+			const text = `${RISK_MARK[risk].glyph} ${chipWords(entry, short)}`;
+			if (entry.requestId !== view.requestId) return theme.fg(toneRole(risk), text);
+			// Without color an inverse cell reads as nothing, so the card on screen carries the cursor, as the answer bar does.
+			return theme.depth === "none"
+				? theme.style("body", `[${GLYPH.cursor}${text}]`, { bold: true })
+				: theme.paint(` ${text} `, { fg: toneRole(risk), inverse: true, bold: true });
+		});
+		const more = waiting.length - shown;
+		return [...chips, ...(more > 0 ? [theme.fg("annotation", `+${more}`)] : [])].join("  ");
+	};
+	for (const short of [false, true]) {
+		for (let shown = waiting.length; shown >= (short ? 1 : waiting.length); shown -= 1) {
+			const candidate = row(short, shown);
+			if (visibleWidth(candidate) <= context.room) return candidate;
+		}
+	}
+	// The card's keys always win the rail: when not even one chip fits, the queue shrinks to its count, then to nothing.
+	const count = `1/${waiting.length}`;
+	return visibleWidth(count) <= context.room ? theme.fg("annotation", count) : "";
 }
 
 export function permissionOverlayTone(_view: ApprovalRequestView): PancodeToken {

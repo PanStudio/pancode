@@ -41,12 +41,18 @@ function workerConsequenceLines(value: unknown): string[] {
 	return lines;
 }
 
-function workerEscalationEntry(payload: PermissionRequestedPayload, autonomy: string): WorkerEscalationEntry | null {
+function workerEscalationEntry(
+	payload: PermissionRequestedPayload,
+	autonomy: string,
+	foreign: boolean,
+): WorkerEscalationEntry | null {
 	const runId = liveWorkerEscalationRunId(payload);
 	if (runId === null || typeof payload.requestId !== "string") return null;
 	const consequence = workerConsequenceLines(payload.consequence);
 	return {
 		runId,
+		...(payload.sessionId === undefined ? {} : { sessionId: payload.sessionId }),
+		...(foreign ? { foreign: true } : {}),
 		requestId: payload.requestId,
 		agentId: typeof payload.agentId === "string" ? payload.agentId : "worker",
 		tool: typeof payload.tool === "string" ? payload.tool : "unknown",
@@ -110,7 +116,8 @@ export interface WorkerEscalations {
 		cause: "timeout" | "terminal" | "late-answer" | "revoked" | "answered",
 	): void;
 	requeue(entry: WorkerEscalationEntry): void;
-	queuedCount(): number;
+	/** The asks waiting behind the card on screen, as their cards would show them. */
+	queuedViews(): ApprovalRequestView[];
 	notePresence(): boolean;
 	dispose(): void;
 }
@@ -194,11 +201,17 @@ export function createWorkerEscalations(
 			return window?.held === true ? window.ceilingMs : (workerWindows.get(requestId) ?? null);
 		};
 
+	const viewOf = (entry: WorkerEscalationEntry): ApprovalRequestView =>
+		workerApprovalRequestView(
+			entry,
+			workerQueue.length,
+			deps.dispatch.workerRunEndsWithTurn?.(entry.runId) === true,
+			deps.dispatch.workerRunShellConfined?.(entry.runId) === true,
+		);
+
 	const openWorker = (entry: WorkerEscalationEntry): boolean => {
 		// The entry is still at the head of the queue here, so the queue's length counts it.
-		const endsWithTurn = deps.dispatch.workerRunEndsWithTurn?.(entry.runId) === true;
-		const shellConfined = deps.dispatch.workerRunShellConfined?.(entry.runId) === true;
-		const view = workerApprovalRequestView(entry, workerQueue.length, endsWithTurn, shellConfined);
+		const view = viewOf(entry);
 		const { requestId } = entry;
 		if (
 			!deps.openPermissionOverlay(
@@ -327,8 +340,8 @@ export function createWorkerEscalations(
 		deps.requestRender();
 	};
 
-	const onWorkerRequested = (payload: PermissionRequestedPayload): void => {
-		const entry = workerEscalationEntry(payload, deps.getAutonomy());
+	const onWorkerRequested = (payload: PermissionRequestedPayload, foreign = false): void => {
+		const entry = workerEscalationEntry(payload, deps.getAutonomy(), foreign);
 		if (!entry) return;
 		if (!markPermissionRequestSurfaced(announcedWorkerRequestIds, entry.requestId)) return;
 		armWorkerCountdown(entry);
@@ -341,7 +354,7 @@ export function createWorkerEscalations(
 		workerQueue.push(entry);
 		maybeOpen();
 	};
-	const unsubscribeWorker = deps.bus.subscribe("approval.requested", onWorkerRequested);
+	const unsubscribeWorker = deps.bus.subscribe("approval.requested", (payload) => onWorkerRequested(payload));
 	// An ask another PanCode process holds on this state directory (cross-process fleet state): the same card, and when
 	// it settles there, whoever answered, it leaves this one.
 	const unsubscribeForeignWorker = deps.bus.subscribe("approval.foreign_changed", (change) => {
@@ -351,7 +364,7 @@ export function createWorkerEscalations(
 				announcedWorkerRequestIds.delete(change.request.requestId);
 				expiredWorkerRequestIds.delete(change.request.requestId);
 			}
-			onWorkerRequested(change.request);
+			onWorkerRequested(change.request, true);
 			return;
 		}
 		const { requestId, status, decidedBy } = change.resolved;
@@ -414,7 +427,7 @@ export function createWorkerEscalations(
 		requeue: (entry) => {
 			workerQueue.unshift(entry);
 		},
-		queuedCount: () => workerQueue.length,
+		queuedViews: () => workerQueue.map(viewOf),
 		notePresence,
 		dispose: () => {
 			for (const countdown of workerCountdowns.values()) countdown.cancel();
