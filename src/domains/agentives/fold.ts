@@ -110,6 +110,7 @@ export interface StopView {
 	author: LedgerAuthor;
 	target: string;
 	reason: string;
+	limit?: BodyOf<"stop">["limit"];
 }
 interface DetachedCollectiveView {
 	at: string;
@@ -212,7 +213,13 @@ const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 		acc.grants.set(grant.request, { ...grant, entry: id });
 	},
 	stop: (acc, { id, author, body }) => {
-		acc.view.stops.push({ id, author, target: body.target, reason: body.reason });
+		acc.view.stops.push({
+			id,
+			author,
+			target: body.target,
+			reason: body.reason,
+			...(body.limit === undefined ? {} : { limit: body.limit }),
+		});
 		if (body.target === acc.view.id) acc.stopped = true;
 	},
 	"collective.close": (acc, { body: { kind: _, ...close } }) => {

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { factKnownValue } from "../core/telemetry/known.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { closeCollective, openPeerCollective, readCollective, skipTasks } from "../domains/agentives/index.js";
+import { closeCollective, readCollective, skipTasks } from "../domains/agentives/index.js";
 import {
 	type LedgerBoardRef,
 	projectLedgerAssignments,
@@ -10,6 +10,7 @@ import {
 	renderAgentLedgerSection,
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
+import { CollectiveEnvelopeError, collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -401,96 +402,67 @@ function envelopeLimitsFor(
 	};
 }
 
-function withEnvelopeDeadline(
-	requests: ReadonlyArray<DispatchRequest>,
-	deadlineAt: number | undefined,
-): DispatchRequest[] {
-	if (deadlineAt === undefined) return [...requests];
-	return requests.map((request) => ({
-		...request,
-		assignmentDeadlineAt: Math.min(request.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY, deadlineAt),
-	}));
-}
-
-function summarizeBatchEnvelope(
-	envelope: DispatchEnvelopeSettings,
-	limits: EnvelopeLimits | undefined,
-	startedAtMs: number,
+/** Close once with the batch's envelope spend; idempotent once the collective is closed. */
+async function closeBatchCollective(
 	board: { ledger: string; collective: string },
+	canceled: boolean,
+	envelope: DispatchEnvelopeSettings | undefined,
+	startedAtMs: number,
 	runs: ReadonlyArray<CompletedRun>,
 	error?: unknown,
-): { closeEnvelope: CloseEnvelope; summary: DispatchEnvelopeSummary } {
+): Promise<DispatchEnvelopeSummary | undefined> {
 	const view = readCollective(board.ledger, board.collective);
+	if (view === undefined || view.close !== undefined) return undefined;
+	if (envelope === undefined) {
+		await closeCollective(board.ledger, board.collective, canceled);
+		return undefined;
+	}
 	const elapsedMs = Math.max(0, Math.round(Date.now() - startedAtMs));
 	const receiptsByRun = new Map(runs.map((run) => [run.receipt.runId, run.receipt]));
 	const runIds = new Set<string>(receiptsByRun.keys());
-	for (const attempt of view?.attempts ?? []) {
-		if (attempt.run !== undefined) runIds.add(attempt.run);
-	}
+	for (const attempt of view.attempts) if (attempt.run !== undefined) runIds.add(attempt.run);
 	let totalTokens = 0;
 	let seatCreditsNanoAiu = 0;
 	let hasSeatCredits = false;
 	for (const runId of runIds) {
 		const receipt = receiptsByRun.get(runId);
 		const verified = readVerifiedRun(pancodeStateDir(), runId);
-		if (receipt !== undefined) {
-			totalTokens += factKnownValue(receipt.spendSums.usage.input) + factKnownValue(receipt.spendSums.usage.output);
-		} else if (verified !== null) {
-			totalTokens += factKnownValue(verified.settled.usage.input) + factKnownValue(verified.settled.usage.output);
-		}
+		const usage = receipt?.spendSums.usage ?? verified?.settled.usage;
+		if (usage !== undefined) totalTokens += factKnownValue(usage.input) + factKnownValue(usage.output);
 		const credits = verified?.settled.economics.additive.seatCredits.nanoAiu;
 		if (credits !== undefined && credits.kind === "estimated") {
 			seatCreditsNanoAiu += credits.value;
 			hasSeatCredits = true;
 		}
 	}
-	const runsUsed =
-		view !== undefined
-			? view.attempts.filter(
-					(attempt) => attempt.end?.noRun !== "retry-suppressed" && attempt.end?.noRun !== "cancelled-before-spawn",
-				).length
-			: runs.length;
-	const errorText = error instanceof Error ? error.message : error === undefined ? "" : String(error);
-	const tokenStopped =
-		(view?.stops.some((stop) => stop.reason.includes("collective envelope token share")) ?? false) ||
-		runs.some((run) => run.receipt.outcomeDetail?.includes("collective envelope token share") === true);
-	const runLimited =
-		errorText.includes("collective envelope run limit") ||
-		(envelope.runs !== undefined &&
-			runsUsed >= envelope.runs &&
-			(view?.attempts.some((attempt) => attempt.end?.noRun === "retry-suppressed") ?? false));
-	const deadlineReached =
-		errorText.includes("collective envelope deadline") ||
-		(envelope.deadlineMs !== undefined &&
-			(runs.some((run) => run.receipt.outcome === "timed_out") || elapsedMs >= envelope.deadlineMs));
-	const endedBy: CloseEnvelope["endedBy"] = tokenStopped
+	const deadlineAt = view.policy.limits.deadlineAt;
+	const timedOut =
+		runs.some((run) => run.receipt.outcome === "timed_out") ||
+		view.attempts.some((attempt) => attempt.end?.outcome === "timed_out");
+	const endedBy: CloseEnvelope["endedBy"] = view.stops.some((stop) => stop.limit === "tokens")
 		? "tokens"
-		: runLimited
-			? "runs"
-			: deadlineReached
+		: error instanceof CollectiveEnvelopeError
+			? error.limit
+			: deadlineAt !== undefined && Date.now() >= deadlineAt && timedOut
 				? "deadline"
 				: undefined;
 	const spend: CloseEnvelope["spend"] = {
 		...(envelope.deadlineMs !== undefined ? { elapsedMs } : {}),
 		...(envelope.tokens !== undefined || totalTokens > 0 ? { tokens: Math.max(0, Math.round(totalTokens)) } : {}),
-		...(envelope.runs !== undefined ? { runs: runsUsed } : {}),
+		...(envelope.runs !== undefined ? { runs: collectiveRunsUsed(view.attempts) } : {}),
 		...(hasSeatCredits ? { seatCreditsNanoAiu: Math.max(0, Math.round(seatCreditsNanoAiu)) } : {}),
 	};
-	const closeEnvelope: CloseEnvelope = {
-		spend,
-		...(endedBy === undefined ? {} : { endedBy }),
-	};
-	const summary: DispatchEnvelopeSummary = {
+	const closeEnvelope: CloseEnvelope = { spend, ...(endedBy === undefined ? {} : { endedBy }) };
+	await closeCollective(board.ledger, board.collective, canceled, undefined, closeEnvelope);
+	return {
 		limits: {
 			...(envelope.deadlineMs !== undefined ? { deadlineMs: envelope.deadlineMs } : {}),
-			...(limits?.deadlineAt !== undefined ? { deadlineAt: limits.deadlineAt } : {}),
+			...(deadlineAt !== undefined ? { deadlineAt } : {}),
 			...(envelope.tokens !== undefined ? { tokens: envelope.tokens } : {}),
 			...(envelope.runs !== undefined ? { runs: envelope.runs } : {}),
 		},
-		spend,
-		...(endedBy === undefined ? {} : { endedBy }),
+		...closeEnvelope,
 	};
-	return { closeEnvelope, summary };
 }
 
 export async function runBatch(
@@ -507,52 +479,38 @@ export async function runBatch(
 	// no worker spawns into a dispatch whose board it cannot reach.
 	const startedAtMs = Date.now();
 	const envelopeLimits = envelopeLimitsFor(envelope, startedAtMs);
-	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
-	const collective =
-		envelopeLimits === undefined
-			? await openPeerLedger(ledgerId, requests, "dispatch parallel batch")
-			: await openPeerCollective({
-					ledger: ledgerId,
-					origin: "dispatch parallel batch",
-					tasks: requests.map((request) => ({ title: request.agentId, brief: request.task })),
-					envelope: envelopeLimits,
-				});
-	const board = { ledger: collective.ledger, collective: collective.collective };
-	const ledgered = withEnvelopeDeadline(seatRequests(collective, requests), envelopeLimits?.deadlineAt);
-	let closed = false;
-	let batchError: unknown;
-	let handle: Awaited<ReturnType<typeof deps.dispatch.dispatchBatch>>;
-	try {
-		handle = await deps.dispatch.dispatchBatch(ledgered);
-	} catch (error) {
-		batchError = error;
-		const closeEnvelope =
-			envelope === undefined
-				? undefined
-				: summarizeBatchEnvelope(envelope, envelopeLimits, startedAtMs, board, [], error).closeEnvelope;
-		closed = true;
-		await closeCollective(collective.ledger, collective.collective, signal?.aborted === true, undefined, closeEnvelope);
-		throw error;
-	}
-	const registered = deps.runEvents.registerBatch(
-		handle,
-		ledgered.map((request) => request.agentId),
-		fallbackProgressBus(deps),
+	const collective = await openPeerLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		requests,
+		"dispatch parallel batch",
+		undefined,
+		envelopeLimits,
 	);
-	// The operator signal is a cancel; the timer is a timeout. The timeout
-	// carries a cause so each killed run's receipt names it.
-	const abort = (bySignal: boolean): void => {
-		const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
-		for (const runId of handle.assignmentIds) deps.dispatch.abort(runId, reason);
-	};
-	const onSignalAbort = (): void => abort(true);
-	const timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
-	signal?.addEventListener("abort", onSignalAbort, { once: true });
+	const board = { ledger: collective.ledger, collective: collective.collective };
+	const ledgered = seatRequests(collective, requests);
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let onSignalAbort: (() => void) | undefined;
 	// The board closes when the batch settles, in this call or, once
 	// backgrounded, when its still-live runs do; the converted record carries
 	// the board so a later collect can render it.
 	let backgrounded = false;
+	let batchError: unknown;
 	try {
+		const handle = await deps.dispatch.dispatchBatch(ledgered);
+		const registered = deps.runEvents.registerBatch(
+			handle,
+			ledgered.map((request) => request.agentId),
+			fallbackProgressBus(deps),
+		);
+		// The operator signal is a cancel; the timer is a timeout. The timeout
+		// carries a cause so each killed run's receipt names it.
+		const abort = (bySignal: boolean): void => {
+			const reason = bySignal ? PARENT_CANCEL : ({ cause: "timeout", detail: `timed out after ${timeoutMs}ms` } as const);
+			for (const runId of handle.assignmentIds) deps.dispatch.abort(runId, reason);
+		};
+		onSignalAbort = (): void => abort(true);
+		timer = timeoutMs !== undefined ? setTimeout(() => abort(false), timeoutMs) : null;
+		signal?.addEventListener("abort", onSignalAbort, { once: true });
 		const completion = registered.completion.then((value) => ({ kind: "completed" as const, value }));
 		const grantYield = watchGrantYield(deps.dispatch, () => handle.assignmentIds);
 		const settled = await Promise.race([
@@ -593,29 +551,21 @@ export async function runBatch(
 				},
 			),
 		);
-		const envelopeReport =
-			envelope === undefined ? undefined : summarizeBatchEnvelope(envelope, envelopeLimits, startedAtMs, board, runs);
-		closed = true;
-		await closeCollective(collective.ledger, collective.collective, false, undefined, envelopeReport?.closeEnvelope);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		// Closing flushes the ledger before the final snapshot is rendered.
-		const rendered = renderAgentLedgerSection(board, ledgerProjectionFor(deps, board));
 		return {
 			runs,
-			board: rendered,
-			...(envelopeReport === undefined ? {} : { envelope: envelopeReport.summary }),
+			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
+			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} catch (error) {
 		batchError = error;
 		throw error;
 	} finally {
 		if (timer) clearTimeout(timer);
-		signal?.removeEventListener("abort", onSignalAbort);
-		if (!backgrounded && !closed) {
-			const closeEnvelope =
-				envelope === undefined
-					? undefined
-					: summarizeBatchEnvelope(envelope, envelopeLimits, startedAtMs, board, [], batchError).closeEnvelope;
-			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true, undefined, closeEnvelope);
+		if (onSignalAbort) signal?.removeEventListener("abort", onSignalAbort);
+		if (!backgrounded) {
+			await closeBatchCollective(board, signal?.aborted === true, envelope, startedAtMs, [], batchError);
 		}
 	}
 }
@@ -635,18 +585,14 @@ export async function runWriterLimitedBatch(
 	const ordered = [...readers, ...writers];
 	const startedAtMs = Date.now();
 	const envelopeLimits = envelopeLimitsFor(envelope, startedAtMs);
-	const ledgerId = sessionLedgerId(deps.dispatch, sessionId);
-	const collective =
-		envelopeLimits === undefined
-			? await openPeerLedger(ledgerId, ordered, "dispatch writer-limited batch", 1)
-			: await openPeerCollective({
-					ledger: ledgerId,
-					origin: "dispatch writer-limited batch",
-					tasks: ordered.map((request) => ({ title: request.agentId, brief: request.task })),
-					writers: 1,
-					envelope: envelopeLimits,
-				});
-	const withSeats = withEnvelopeDeadline(seatRequests(collective, ordered), envelopeLimits?.deadlineAt);
+	const collective = await openPeerLedger(
+		sessionLedgerId(deps.dispatch, sessionId),
+		ordered,
+		"dispatch writer-limited batch",
+		1,
+		envelopeLimits,
+	);
+	const withSeats = seatRequests(collective, ordered);
 	const seated = new Map(ordered.map((request, index) => [request, withSeats[index] ?? request]));
 	const board = { ledger: collective.ledger, collective: collective.collective };
 	const activeIds = new Set<string>();
@@ -669,7 +615,6 @@ export async function runWriterLimitedBatch(
 	const onSignalAbort = (): void => abort(true);
 	const timer = timeoutMs === undefined ? null : setTimeout(() => abort(false), timeoutMs);
 	signal?.addEventListener("abort", onSignalAbort, { once: true });
-	let closed = false;
 	let batchError: unknown;
 	try {
 		const readerPromises = readers.map((request) => start(request));
@@ -679,14 +624,11 @@ export async function runWriterLimitedBatch(
 			const run = completed.get(request);
 			return run === undefined ? [] : [run];
 		});
-		const envelopeReport =
-			envelope === undefined ? undefined : summarizeBatchEnvelope(envelope, envelopeLimits, startedAtMs, board, runs);
-		closed = true;
-		await closeCollective(collective.ledger, collective.collective, false, undefined, envelopeReport?.closeEnvelope);
+		const envelopeSummary = await closeBatchCollective(board, false, envelope, startedAtMs, runs);
 		return {
 			runs,
 			board: renderAgentLedgerSection(board, ledgerProjectionFor(deps, board)),
-			...(envelopeReport === undefined ? {} : { envelope: envelopeReport.summary }),
+			...(envelopeSummary === undefined ? {} : { envelope: envelopeSummary }),
 		};
 	} catch (error) {
 		batchError = error;
@@ -694,13 +636,13 @@ export async function runWriterLimitedBatch(
 	} finally {
 		if (timer !== null) clearTimeout(timer);
 		signal?.removeEventListener("abort", onSignalAbort);
-		if (!closed) {
-			const runs = [...completed.values()];
-			const closeEnvelope =
-				envelope === undefined
-					? undefined
-					: summarizeBatchEnvelope(envelope, envelopeLimits, startedAtMs, board, runs, batchError).closeEnvelope;
-			await closeCollective(collective.ledger, collective.collective, signal?.aborted === true, undefined, closeEnvelope);
-		}
+		await closeBatchCollective(
+			board,
+			signal?.aborted === true,
+			envelope,
+			startedAtMs,
+			[...completed.values()],
+			batchError,
+		);
 	}
 }

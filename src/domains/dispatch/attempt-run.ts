@@ -358,26 +358,19 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		if (usage === undefined) return;
 		const spent = factKnownValue(usage.input) + factKnownValue(usage.output);
 		if (spent < tokenShare) return;
+		// Wait until activateRun registers this run; startAttemptSettlement re-checks right after activation.
+		if (rt.control.currentAssignmentRun(envelope.id) === null) return;
 		envelopeTokenStopped = true;
 		const reason = `collective envelope token share exceeded (${spent}/${tokenShare} tokens; collective limit ${tokenLimit})`;
 		try {
 			envelopeSeat.ledger.record({
 				collective: envelopeSeat.ref.collective,
-				body: { kind: "stop", target: envelopeSeat.member, reason },
+				body: { kind: "stop", target: envelopeSeat.member, reason, limit: "tokens" },
 			});
 		} catch (error) {
 			reportDispatchDiagnostic(`record envelope stop for ${envelopeSeat.member} on ${envelopeSeat.ref.collective}`, error);
 		}
-		if (rt.control.currentAssignmentRun(envelope.id) !== null) {
-			rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
-		} else {
-			// A fast worker can emit its first call settlement before activateRun registers activeRun.
-			rt.control.canceledControlRoots.add(rt.control.controlRootFor(envelope.id));
-			activeRun.aborted = true;
-			activeRun.abortCause = "budget";
-			activeRun.abortDetail = reason;
-			activeRun.abort();
-		}
+		rt.contract.contract.abort(envelope.id, { cause: "budget", detail: reason });
 	};
 
 	const eventPump = startDispatchEventPump(
@@ -424,5 +417,13 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 	attempt.envelope = envelope;
 	attempt.runningRowPersisted = runningRowPersisted;
 	attempt.identity = identity;
-	return { eventPump, startedAt, finalPromise, activeRun, toolTelemetryCoverageOf, telemetryIngestionErrorsOf };
+	return {
+		eventPump,
+		startedAt,
+		finalPromise,
+		activeRun,
+		enforceEnvelopeTokenShare,
+		toolTelemetryCoverageOf,
+		telemetryIngestionErrorsOf,
+	};
 }

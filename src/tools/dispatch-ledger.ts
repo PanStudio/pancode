@@ -68,12 +68,14 @@ export function openPeerLedger(
 	requests: ReadonlyArray<DispatchRequest>,
 	origin: string,
 	writers?: number,
+	envelope?: Parameters<typeof openPeerCollective>[0]["envelope"],
 ): Promise<PeerCollective> {
 	return openPeerCollective({
 		ledger,
 		origin,
 		tasks: requests.map((request) => ({ title: request.agentId, brief: request.task })),
 		...(writers === undefined ? {} : { writers }),
+		...(envelope === undefined ? {} : { envelope }),
 	});
 }
 

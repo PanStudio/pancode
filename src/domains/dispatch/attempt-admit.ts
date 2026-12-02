@@ -6,7 +6,6 @@ import { isDeepStrictEqual } from "node:util";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import type { WorkerGrantBinding } from "../../lib/worker-wire/spec-contract.js";
-import { heldLedger } from "../agentives/index.js";
 import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { normalizeAgentSpec } from "../agents/spec.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
@@ -51,23 +50,29 @@ import { validateJobSpec } from "./validation.js";
 import type { RunTokenMeter } from "./worker-event-fold.js";
 import { protectedArtifactStateForRequest } from "./worker-spec.js";
 
-function assertCollectiveRunLimit(
-	limits: { runs?: number } | undefined,
+/** Typed admission refusal when a collective envelope limit has already been exhausted. */
+export class CollectiveEnvelopeError extends Error {
+	constructor(
+		readonly limit: "deadline" | "runs",
+		message: string,
+	) {
+		super(message);
+		this.name = "CollectiveEnvelopeError";
+	}
+}
+
+/** Attempts in a collective that reached spawn; any `noRun` failed before spawn and does not consume a run. */
+export function collectiveRunsUsed(
 	attempts: ReadonlyArray<{ id: string; end?: { noRun?: string } }>,
-	currentAttemptId?: string,
-): void {
-	const maxRuns = limits?.runs;
-	if (maxRuns === undefined) return;
+	beforeAttemptId?: string,
+): number {
 	let used = 0;
 	for (const entry of attempts) {
-		if (entry.id === currentAttemptId) break;
-		// An attempt refused before spawn (including a suppressed retry) never consumed a run.
-		if (entry.end?.noRun === "retry-suppressed" || entry.end?.noRun === "cancelled-before-spawn") continue;
+		if (entry.id === beforeAttemptId) break;
+		if (entry.end?.noRun !== undefined) continue;
 		used += 1;
 	}
-	if (used >= maxRuns) {
-		throw new Error(`dispatch: admission denied: collective envelope run limit reached (${used}/${maxRuns})`);
-	}
+	return used;
 }
 
 export function openAttemptAdmission(
@@ -84,14 +89,6 @@ export function openAttemptAdmission(
 	const hostRun = preparation?.hostRun;
 	const requestedAt = new Date(now()).toISOString();
 	const timing: RunPhaseMarks = { requestedAt };
-	const seatRef = req.ledger ?? req.seat;
-	const openCollective = seatRef === undefined ? undefined : heldLedger(seatRef.id)?.collective(seatRef.collective);
-	if (openCollective !== undefined) {
-		assertCollectiveRunLimit(openCollective.policy.limits, openCollective.attempts, req.heldAttempt?.attempt);
-		if (openCollective.policy.limits.deadlineAt !== undefined && openCollective.policy.limits.deadlineAt <= now()) {
-			throw new Error("dispatch: admission denied: collective envelope deadline already reached");
-		}
-	}
 	const settings = getEffectiveSettings();
 	req = withAcpDelegationRoute(req, settings);
 
@@ -241,10 +238,21 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const collectiveView = attempt.ledgerSeat?.ledger.collective(attempt.ledgerSeat.ref.collective);
 	const collectiveLimits = collectiveView?.policy.limits;
 	if (collectiveLimits !== undefined) {
-		assertCollectiveRunLimit(collectiveLimits, collectiveView?.attempts ?? [], attempt.ledgerSeat?.attempt);
+		if (collectiveLimits.runs !== undefined) {
+			const used = collectiveRunsUsed(collectiveView?.attempts ?? [], attempt.ledgerSeat?.attempt);
+			if (used >= collectiveLimits.runs) {
+				throw new CollectiveEnvelopeError(
+					"runs",
+					`dispatch: admission denied: collective envelope run limit reached (${used}/${collectiveLimits.runs})`,
+				);
+			}
+		}
 		if (collectiveLimits.deadlineAt !== undefined) {
 			if (collectiveLimits.deadlineAt <= now()) {
-				throw new Error("dispatch: admission denied: collective envelope deadline already reached");
+				throw new CollectiveEnvelopeError(
+					"deadline",
+					"dispatch: admission denied: collective envelope deadline already reached",
+				);
 			}
 			const startedAt = Date.parse(requestedAt);
 			const clampedDeadline = Math.min(req.assignmentDeadlineAt ?? Number.POSITIVE_INFINITY, collectiveLimits.deadlineAt);

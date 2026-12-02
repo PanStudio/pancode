@@ -222,7 +222,11 @@ const HOST_BODIES = {
 		state: Type.Enum(GRANT_STATES),
 	}),
 	/** A request: only `attempt.end` proves a process ended. The target is one seat or the whole collective. */
-	stop: Body("stop", { target: Type.Union([SeatId, CollectiveId]), reason: Text(400) }),
+	stop: Body("stop", {
+		target: Type.Union([SeatId, CollectiveId]),
+		reason: Text(400),
+		limit: Type.Optional(Type.Enum(["deadline", "tokens", "runs"] as const)),
+	}),
 	"collective.close": Body("collective.close", {
 		outcome: Type.Enum(["succeeded", "failed", "canceled", "partial"] as const),
 		manifest: Digest,
