@@ -27,6 +27,7 @@ import {
 	islandFace,
 	islandFrame,
 	islandVerdict,
+	wordCut,
 } from "../decision-island.js";
 import { buildResponsiveHint, createCachedBody, FocusBox, showPancodeOverlayFrame } from "../overlay-frame.js";
 import {
@@ -162,8 +163,8 @@ export function formatBudgetLine(preview: FleetRunPreview): string {
 	return `budget: ${fleetRunBudgetText(preview)}`;
 }
 
-/** The budget row in `formatBudgetLine`'s words, toned by how near the spend is to the session ceiling. */
-function budgetRows(preview: FleetRunPreview, width: number): string[] {
+/** The budget fact in `formatBudgetLine`'s words, toned by how near the spend is to the session ceiling. */
+function budgetFact(preview: FleetRunPreview): Fact {
 	const { ceilingUsd, currentUsd } = preview.budget;
 	const tone: Tone =
 		ceilingUsd <= 0
@@ -173,8 +174,7 @@ function budgetRows(preview: FleetRunPreview, width: number): string[] {
 				: currentUsd >= ceilingUsd * 0.8
 					? "warning"
 					: "neutral";
-	const value = formatBudgetLine(preview).slice("budget: ".length);
-	return factRows(pancodeTheme(), [{ label: "budget", value, tone }], width);
+	return { label: "budget", value: formatBudgetLine(preview).slice("budget: ".length), tone };
 }
 
 /** The worktree a resumed run continues in: the prior record's, else the prior run's own id. */
@@ -235,12 +235,16 @@ function stepRows(preview: FleetRunPreview, width: number, policy: TierPolicy): 
 	return rows;
 }
 
+/**
+ * The island's rows, and whether its frame is too short to hold the budget and the buttons together, in which case
+ * Dispatch cannot answer at this size however the plan is scrolled.
+ */
 function layoutFleetRunApproval(
 	subject: FleetRunApprovalSubject,
 	width: number,
 	rows: number,
 	window: IslandWindow,
-): string[] {
+): { lines: string[]; cramped: boolean } {
 	const theme = pancodeTheme();
 	const entries: IslandButton[] = subject.ok
 		? [
@@ -248,7 +252,19 @@ function layoutFleetRunApproval(
 				{ label: ["Cancel", "Cancel"], key: "Esc" },
 			]
 		: [{ label: ["Close", "Close"], key: "Esc" }];
-	const { rows: buttonRows } = islandButtons(theme, entries, "warning", [], width);
+	// What each answer does, on one row under the buttons: the longest form that fits, never a block of prose.
+	const said = subject.ok
+		? [
+				`Dispatch starts this plan${sep()}Cancel dispatches nothing, writes nothing`,
+				"Cancel dispatches nothing and writes nothing",
+				"Cancel writes nothing",
+			]
+		: ["Close: nothing was dispatched or written"];
+	const consequence = said.find((words) => visibleWidth(words) <= width) ?? wordCut(said.at(-1) ?? "", width);
+	const buttonRows = [
+		...islandButtons(theme, entries, "warning", [], width).rows,
+		theme.fg("decisionConsequence", consequence),
+	];
 	if (!subject.ok) {
 		const verdict = islandVerdict(
 			theme,
@@ -257,7 +273,7 @@ function layoutFleetRunApproval(
 			width,
 		);
 		const body = subject.diagnostics.flatMap((diagnostic) => wrapTextWithAnsi(theme.fg("body", diagnostic), width));
-		return islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window);
+		return { lines: islandFace(theme, { verdict, body, buttons: buttonRows }, width, rows, window), cramped: false };
 	}
 	const { preview } = subject;
 	const policy = tierPolicy();
@@ -266,10 +282,7 @@ function layoutFleetRunApproval(
 	const waves = preview.waves.length;
 	const count = `${steps} ${steps === 1 ? "step" : "steps"} in ${waves} ${waves === 1 ? "wave" : "waves"}`;
 	const title = `${preview.name}: ${count} admitted${preview.resume === undefined ? "" : " to resume"}.`;
-	const verdict = [
-		...islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width),
-		...factRows(theme, [{ label: "isolation", value: isolationText(preview), tone: "info" }], width),
-	];
+	const verdict = islandVerdict(theme, theme.style("heading", title, { bold: true }), "warning", width);
 	const body: string[] = [];
 	// Lineage, the resumed worktree, each step's route and boundary and the seal are provenance, read where runs carry
 	// their telemetry row (detailed); the other tiers keep the word `resumed` and one row per step.
@@ -309,9 +322,20 @@ function layoutFleetRunApproval(
 			),
 		);
 	}
-	const budget = budgetRows(preview, width);
+	// Where the run writes and what it may spend are pinned with the buttons, so a label never scrolls off without its
+	// value and Dispatch is live only while both are on screen.
+	const budget = factRows(
+		theme,
+		[{ label: "isolation", value: isolationText(preview), tone: "info" }, budgetFact(preview)],
+		width,
+	);
 	const buttons = [...budget, ...buttonRows];
-	if (rows <= 0 || rows > buttons.length) return islandFace(theme, { verdict, body, buttons }, width, rows, window);
+	if (rows <= 0 || rows > buttons.length) {
+		// The plan reads in a window the tier bounds, as every decision preview does, however tall the frame is.
+		const cap = verdict.length + policy.decisionPreviewRows + 1 + buttons.length;
+		const bounded = rows > 0 && body.length > policy.decisionPreviewRows ? Math.min(rows, cap) : rows;
+		return { lines: islandFace(theme, { verdict, body, buttons }, width, bounded, window), cramped: false };
+	}
 	// In reading form the action can come into view without its budget. It is not a live default until both fit.
 	const dimmed = islandButtons(
 		theme,
@@ -322,7 +346,7 @@ function layoutFleetRunApproval(
 	).rows;
 	const lines = islandFace(theme, { verdict, body, buttons: [...budget, ...dimmed] }, width, rows, window);
 	window.buttonsShown = false;
-	return lines;
+	return { lines, cramped: true };
 }
 
 /**
@@ -341,18 +365,21 @@ export function formatFleetRunApprovalBody(
 		maxScroll: 0,
 		pageRows: 1,
 		buttonsShown: false,
-	});
+	}).lines;
 }
 
 export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunApprovalOverlayOptions): OverlayHandle {
 	const acceptable = options.subject.ok;
 	const window: IslandWindow = { scroll: 0, maxScroll: 0, pageRows: 1, buttonsShown: false };
+	let cramped = false;
 	let settled = false;
 	const body = createCachedBody((width, rows) => {
 		const island = Math.min(width, ISLAND_MAX_WIDTH);
 		const inner = Math.max(1, island - ISLAND_FRAME);
 		const budget = rows > 0 ? Math.max(1, rows - 2) : FLEET_RUN_APPROVAL_VISIBLE_ROWS;
-		return islandFrame(pancodeTheme(), layoutFleetRunApproval(options.subject, inner, budget, window), island, null);
+		const layout = layoutFleetRunApproval(options.subject, inner, budget, window);
+		cramped = layout.cramped;
+		return islandFrame(pancodeTheme(), layout.lines, island, null);
 	});
 	// The body memoizes on its own revision, so a tier change touches it and the held card redraws on the next frame.
 	const unsubscribe = onPresentationTierChange(() => {
@@ -408,10 +435,9 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		},
 	});
 
-	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], {
-		key: "Esc",
-		verb: acceptable ? "cancel" : "close",
-	});
+	const esc = { key: "Esc", verb: acceptable ? "cancel" : "close" };
+	const scrolledHint = buildResponsiveHint([{ key: GLYPH.upDown, verb: "scroll" }], esc);
+	const closeHint = buildResponsiveHint([], esc);
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		anchor: "center",
 		width: fleetRunApprovalOverlayWidth(options.columns),
@@ -422,7 +448,17 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 		// A plan that can dispatch is a decision, so the rails carry the approval
 		// tone. A refused plan has nothing to approve and stays informational.
 		...(acceptable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),
-		footerHint: (innerWidth) => (window.buttonsShown ? "" : scrolledHint(innerWidth)),
+		// Dispatch waiting is said in words, never left silently inert: scrolling reaches it, or only a taller frame can.
+		footerHint: (innerWidth) => {
+			if (window.buttonsShown) return "";
+			const keys = (cramped ? closeHint : scrolledHint)(innerWidth);
+			if (!acceptable) return keys;
+			const words = cramped
+				? ["too short to dispatch: use a taller terminal", "too short to dispatch", "too short"]
+				: ["scroll down to dispatch", "scroll to dispatch"];
+			const fits = words.map((why) => `${why}${sep()}${keys}`).find((row) => visibleWidth(row) <= innerWidth - 3);
+			return fits ?? keys;
+		},
 	});
 
 	return {

@@ -8,7 +8,7 @@
  */
 
 import { formatWaitClock } from "../../core/format-time.js";
-import { isKeyRelease, matchesKey, type OverlayHandle, type TUI } from "../../engine/tui.js";
+import { isKeyRelease, matchesKey, type OverlayHandle, type TUI, visibleWidth } from "../../engine/tui.js";
 import { Markdown } from "../../engine/tui-markdown.js";
 import type { IslandWindow } from "../decision-island.js";
 import {
@@ -104,7 +104,15 @@ export function openHandoffReviewOverlay(
 		const inner = Math.max(1, island - ISLAND_FRAME);
 		const budget = rows > 0 ? Math.max(1, rows - 2) : HANDOFF_REVIEW_VISIBLE_ROWS;
 		const goal = theme.fg("annotation", wordCut(`Goal: ${options.goal}`, inner));
-		const { rows: buttons } = islandButtons(theme, preparing ? PREPARING_CHOICES : CHOICES, "info", [], inner);
+		// What each answer does, on one row under the buttons: the longest form that fits, never a block of prose.
+		const said = preparing
+			? ["Cancel stops the extraction; nothing is written", "Cancel writes nothing"]
+			: [`Edit opens $EDITOR; your save comes back ${GLYPH.sep} Stay here writes nothing`, "Stay here writes nothing"];
+		const consequence = said.find((words) => visibleWidth(words) <= inner) ?? wordCut(said.at(-1) ?? "", inner);
+		const buttons = [
+			...islandButtons(theme, preparing ? PREPARING_CHOICES : CHOICES, "info", [], inner).rows,
+			theme.fg("decisionConsequence", consequence),
+		];
 		if (preparing) {
 			const stamp = now();
 			const elapsed = formatWaitClock(stamp - openedAt);
