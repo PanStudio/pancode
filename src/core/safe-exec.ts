@@ -124,14 +124,16 @@ export interface SafeCommandResult {
 
 /**
  * Where a command's complete output goes when it must not live in memory. The
- * runner forwards every chunk synchronously in arrival order and keeps only a
- * bounded head and tail of each stream for the result. With a sink present
- * the output cap does not apply: the sink is the unbounded destination and
- * the retained windows are the memory bound.
+ * runner forwards every chunk in arrival order and keeps only a bounded head
+ * and tail of each stream for the result. Returning a Promise from `onStdout`
+ * or `onStderr` pauses that pipe until the Promise settles, applying
+ * backpressure to the child. With a sink present the output cap does not apply:
+ * the sink is the unbounded destination and the retained windows are the memory
+ * bound.
  */
 interface SafeCommandOutputSink {
-	onStdout?(chunk: Buffer): void;
-	onStderr?(chunk: Buffer): void;
+	onStdout?(chunk: Buffer): void | Promise<void>;
+	onStderr?(chunk: Buffer): void | Promise<void>;
 	/** Leading bytes of each stream kept on the result (default 4096). */
 	retainHeadBytes?: number;
 	/** Trailing bytes of each stream kept on the result (default 16384). */
@@ -991,9 +993,24 @@ export function runCommandVector(
 				// retained flag stay honest; a failed sink receives nothing more.
 				(target === "stdout" ? stdoutWindow : stderrWindow).append(chunk);
 				if (sinkError !== null) return;
+				const stream = target === "stdout" ? child.stdout : child.stderr;
 				try {
-					if (target === "stdout") sink.onStdout?.(chunk);
-					else sink.onStderr?.(chunk);
+					const pending = target === "stdout" ? sink.onStdout?.(chunk) : sink.onStderr?.(chunk);
+					if (pending !== undefined && typeof (pending as PromiseLike<void>).then === "function") {
+						stream?.pause();
+						void Promise.resolve(pending).then(
+							() => {
+								if (!settled && !aborted && sinkError === null && !stream?.destroyed) stream?.resume();
+							},
+							(error: unknown) => {
+								if (!settled && sinkError === null) {
+									sinkError = error instanceof Error ? error.message : String(error);
+									killChild();
+									if (leaderExit !== null) stopDraining();
+								}
+							},
+						);
+					}
 				} catch (error) {
 					sinkError = error instanceof Error ? error.message : String(error);
 					killChild();
@@ -1023,7 +1040,7 @@ export function runCommandVector(
 			timeoutId = null;
 			if (!inherit) drainTimer = setTimeout(stopDraining, SAFE_EXEC_PIPE_DRAIN_BOUND_MS);
 			cleanup.leaderExited();
-			if (aborted) stopDraining();
+			if (aborted || (sinkError !== null && (child.stdout?.isPaused() || child.stderr?.isPaused()))) stopDraining();
 		});
 		child.on("close", () => {
 			if (settled || closed) return;

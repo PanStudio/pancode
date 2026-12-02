@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { constants } from "node:fs";
-import { access, type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
+import { access, constants, lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { bashSecretValues } from "../core/bash-exec.js";
 import { formatElapsed } from "../core/format-time.js";
@@ -699,56 +698,56 @@ export interface RunScriptToolDeps {
 	openStoreBackend?: (cwd: string) => Promise<StoreBackend>;
 }
 
+/** Backpressure ceiling per run_script log stream: pauses the child pipe once this many bytes await disk. */
+const LOG_STREAM_HIGH_WATER_MARK = 4 * 1024 * 1024;
+
 /**
- * Serialized async writer for one run log. Chunks enqueue in FIFO order on a
- * single promise chain without blocking the event loop; the first write failure
- * notifies the run so the child stops, and `finish()` flushes all queued bytes
- * and closes the descriptor once before the manifest is written.
+ * Buffered async writer for one run log backed by a WriteStream. Returns a
+ * drain Promise once buffered bytes cross `LOG_STREAM_HIGH_WATER_MARK` so the
+ * runner pauses the child pipe for backpressure, notifies the run on write
+ * errors so the child stops, and flushes all buffered bytes plus the final
+ * masked tail before closing the descriptor.
  */
-class AsyncLog {
-	private pending: Promise<void> = Promise.resolve();
-	private writeError: string | null = null;
+interface AsyncLog {
+	write(chunk: Buffer): void | Promise<void>;
+	finish(tail: Buffer): Promise<void>;
+}
 
-	constructor(
-		private readonly handle: FileHandle,
-		private readonly onWriteError: (message: string) => void,
-	) {}
-
-	write(chunk: Buffer): void {
-		if (this.writeError !== null) throw new Error(this.writeError);
-		this.enqueue(chunk);
-	}
-
-	async finish(tail: Buffer): Promise<void> {
-		if (this.writeError === null) this.enqueue(tail);
-		try {
-			await this.pending;
-		} finally {
-			try {
-				await this.handle.close();
-			} catch {
-				// The descriptor is already gone; the log holds whatever reached it.
-			}
-		}
-	}
-
-	private enqueue(chunk: Buffer): void {
-		if (chunk.byteLength === 0) return;
-		this.pending = this.pending.then(async () => {
-			if (this.writeError !== null) return;
-			try {
-				let offset = 0;
-				while (offset < chunk.byteLength) {
-					const { bytesWritten } = await this.handle.write(chunk, offset, chunk.byteLength - offset, null);
-					if (bytesWritten === 0) throw new Error("short log write");
-					offset += bytesWritten;
-				}
-			} catch (error) {
-				this.writeError = error instanceof Error ? error.message : String(error);
-				this.onWriteError(this.writeError);
-			}
-		});
-	}
+async function openLog(filePath: string, onWriteError: (message: string) => void): Promise<AsyncLog> {
+	const handle = await open(filePath, "w");
+	const stream = handle.createWriteStream({ highWaterMark: LOG_STREAM_HIGH_WATER_MARK });
+	let writeError: string | null = null;
+	stream.on("error", (error) => {
+		if (writeError === null) writeError = error instanceof Error ? error.message : String(error);
+		onWriteError(writeError);
+	});
+	return {
+		write(chunk: Buffer): void | Promise<void> {
+			if (writeError !== null) throw new Error(writeError);
+			if (chunk.byteLength === 0 || stream.destroyed) return;
+			if (stream.write(chunk) || stream.destroyed || stream.closed) return;
+			return new Promise<void>((resolve) => {
+				const done = (): void => {
+					stream.off("drain", done);
+					stream.off("error", done);
+					stream.off("close", done);
+					resolve();
+				};
+				stream.once("drain", done);
+				stream.once("error", done);
+				stream.once("close", done);
+			});
+		},
+		finish(tail: Buffer): Promise<void> {
+			if (stream.closed) return Promise.resolve();
+			return new Promise<void>((resolve) => {
+				stream.once("close", () => resolve());
+				if (stream.destroyed) return;
+				if (writeError === null && tail.byteLength > 0) stream.end(tail);
+				else stream.end();
+			});
+		},
+	};
 }
 
 async function openLogs(
@@ -756,20 +755,13 @@ async function openLogs(
 	onWriteError: (message: string) => void,
 ): Promise<{ stdout: AsyncLog; stderr: AsyncLog }> {
 	assertRunRecordIntact(paths);
-	const stdoutHandle = await open(paths.stdoutPath, "w");
-	let stderrHandle: FileHandle;
+	const stdout = await openLog(paths.stdoutPath, onWriteError);
 	try {
-		stderrHandle = await open(paths.stderrPath, "w");
+		return { stdout, stderr: await openLog(paths.stderrPath, onWriteError) };
 	} catch (error) {
-		await stdoutHandle.close().catch(() => {
-			// Best-effort close on open failure so the stdout descriptor does not leak.
-		});
+		await stdout.finish(Buffer.alloc(0));
 		throw error;
 	}
-	return {
-		stdout: new AsyncLog(stdoutHandle, onWriteError),
-		stderr: new AsyncLog(stderrHandle, onWriteError),
-	};
 }
 
 /**
@@ -910,14 +902,16 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): ToolSpec {
 						retainHeadBytes: 0,
 						retainTailBytes: RUN_SCRIPT_CAPS.resultTailBytes,
 						onStdout(chunk) {
-							logs.stdout.write(logMasks.stdout.push(chunk));
+							const pending = logs.stdout.write(logMasks.stdout.push(chunk));
 							written.stdout += chunk.byteLength;
 							progress?.append("stdout", chunk);
+							return pending;
 						},
 						onStderr(chunk) {
-							logs.stderr.write(logMasks.stderr.push(chunk));
+							const pending = logs.stderr.write(logMasks.stderr.push(chunk));
 							written.stderr += chunk.byteLength;
 							progress?.append("stderr", chunk);
+							return pending;
 						},
 					},
 				});
