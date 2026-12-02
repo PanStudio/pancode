@@ -279,6 +279,8 @@ const HOST_BODIES = {
 		tree: GitHash,
 		base: GitHash,
 		run: Text(128),
+		/** Entry id of the run's `attempt.end`, the point at which teammates can first be exposed to its result. */
+		end: EntryId,
 		seen: Count(0),
 		patch: PatchId,
 		hunks: Type.Array(HunkDigest, { maxItems: SUBMISSION_MAX_HUNKS }),

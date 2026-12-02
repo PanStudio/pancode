@@ -40,7 +40,7 @@ export interface BoardOptions {
 
 type CorroborationState =
 	| "corroborated (independent)"
-	| "corroborated (after exposure)"
+	| "corroborated (exposure possible)"
 	| "corroborated"
 	| "uncorroborated"
 	| "ungrounded lead";
@@ -141,7 +141,7 @@ function corroboration(entries: ReadonlyArray<BoardEntry>): Map<string, Corrobor
 		}
 		pathState.set(
 			key,
-			independent ? "corroborated (independent)" : observedCursor ? "corroborated (after exposure)" : "corroborated",
+			independent ? "corroborated (independent)" : observedCursor ? "corroborated (exposure possible)" : "corroborated",
 		);
 	}
 	const states = new Map<string, CorroborationState>();

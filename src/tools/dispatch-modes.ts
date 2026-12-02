@@ -22,7 +22,6 @@ import {
 	runOnBoard,
 } from "../domains/dispatch/agent-ledger.js";
 import { collectiveRunsUsed } from "../domains/dispatch/attempt-admit.js";
-import { SETTLEMENT_DIGEST } from "../domains/dispatch/attempt-ledger.js";
 import type { DispatchRequest } from "../domains/dispatch/contract.js";
 import { reportDispatchDiagnostic } from "../domains/dispatch/dispatch-diagnostic.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -423,21 +422,7 @@ function submissionCheckFromReceipt(run: CompletedRun): SubmissionFact["check"] 
 		hv.checks.length === 1 && first !== undefined ? first.check : hv.checks.map((c) => c.check).join(",")
 	).slice(0, 128);
 	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
-	let value: number | undefined;
-	if (hv.checks.length === 1 && first?.report !== undefined) {
-		if (first.report.kind === "perf-budget") value = first.report.measuredMs;
-		else if (first.report.kind === "numeric-compare" && first.report.keys.length === 1) {
-			const actual = first.report.keys[0]?.worst?.actual;
-			if (typeof actual === "number") value = actual;
-		}
-	}
-	const receipt = SETTLEMENT_DIGEST.test(run.receipt.digest) ? run.receipt.digest : undefined;
-	return {
-		id,
-		status,
-		...(value !== undefined && Number.isFinite(value) ? { value } : {}),
-		...(receipt !== undefined ? { receipt } : {}),
-	};
+	return { id, status };
 }
 
 function stablePatchId(diffText: string): string {
@@ -454,7 +439,7 @@ function stablePatchId(diffText: string): string {
 	return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(id) ? id : "";
 }
 
-/** Emit one host-authored submission per settled worktree member before closing the collective. */
+/** Emit one host-authored submission per settled worktree member with a non-empty artifact before closing. */
 function recordBatchWorktreeSubmissions(
 	board: { ledger: string; collective: string },
 	runs: ReadonlyArray<CompletedRun>,
@@ -465,36 +450,50 @@ function recordBatchWorktreeSubmissions(
 		const worktree = run.receipt.worktree;
 		if (worktree === undefined) continue;
 		const attempt = view.attempts.find((entry) => entry.run === run.receipt.runId);
-		if (attempt === undefined) continue;
+		const end = attempt?.end;
+		if (attempt === undefined || end === undefined) continue;
 		try {
-			const gitCwd = existsSync(worktree.path) ? worktree.path : (run.receipt.cwd ?? process.cwd());
+			const gitCwd =
+				worktree.root !== undefined && existsSync(worktree.root)
+					? worktree.root
+					: existsSync(worktree.path)
+						? worktree.path
+						: undefined;
+			if (gitCwd === undefined) {
+				reportDispatchDiagnostic(
+					`record submission for worktree run ${run.receipt.runId}`,
+					new Error(`checkout root unavailable for branch ${worktree.branch}`),
+				);
+				continue;
+			}
 			const commit = worktree.commit ?? git(gitCwd, ["rev-parse", "--verify", "--quiet", `${worktree.branch}^{commit}`]);
 			if (commit.length === 0) continue;
-			const tree = git(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
-			let base = "";
-			try {
-				base = git(gitCwd, ["config", "--get", `branch.${worktree.branch}.pancode-base`]);
-			} catch {
-				// Fall back to the commit's first parent when branch base config is absent.
-			}
-			if (base.length === 0) {
+			let base = worktree.base;
+			if (base === undefined || base.length === 0) {
 				try {
-					base = git(gitCwd, ["rev-parse", "--verify", "--quiet", `${commit}^`]);
+					base = git(gitCwd, ["config", "--get", `branch.${worktree.branch}.pancode-base`]);
 				} catch {
-					base = commit;
+					base = undefined;
 				}
 			}
-			const diffText =
-				base === commit
-					? ""
-					: gitBytes(gitCwd, [
-							"diff",
-							"--no-color",
-							"--no-ext-diff",
-							"--src-prefix=a/",
-							"--dst-prefix=b/",
-							`${base}..${commit}`,
-						]).toString("utf8");
+			if (base === undefined || base.length === 0) {
+				reportDispatchDiagnostic(
+					`record submission for worktree run ${run.receipt.runId}`,
+					new Error(`base commit unknown for branch ${worktree.branch}`),
+				);
+				continue;
+			}
+			const tree = git(gitCwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
+			const baseTree = git(gitCwd, ["rev-parse", "--verify", `${base}^{tree}`]);
+			if (tree === baseTree) continue;
+			const diffText = gitBytes(gitCwd, [
+				"diff",
+				"--no-color",
+				"--no-ext-diff",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
+				`${base}..${commit}`,
+			]).toString("utf8");
 			const patch = stablePatchId(diffText);
 			const hunks = extractPatchHunks(diffText);
 			const check = submissionCheckFromReceipt(run);
@@ -505,7 +504,8 @@ function recordBatchWorktreeSubmissions(
 					tree,
 					base,
 					run: run.receipt.runId,
-					seen: attempt.end?.seen ?? 0,
+					end: end.entry,
+					seen: end.seen ?? 0,
 					patch,
 					hunks,
 					...(check === undefined ? {} : { check }),

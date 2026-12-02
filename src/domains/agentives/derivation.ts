@@ -3,9 +3,9 @@
 /**
  * Pure derivation classification for host-authored ledger submissions (P3).
  *
- * Computes discovery provenance from ledger fields alone (`tree`, `patch`, `hunks`, `builtOn`, `seen`) with zero I/O,
- * so replaying a ledger always reproduces the same classes without Git access. Delivery (`e.seq <= s.seen`) records
- * cursor exposure, never proof that the member read the entry.
+ * Computes discovery provenance from ledger fields alone (`tree`, `patch`, `hunks`, `builtOn`, `end`, `seen`) with zero
+ * I/O, so replaying a ledger always reproduces the same classes without Git access. Delivery (`seq(e.end) <= s.seen`)
+ * records cursor exposure, never proof that the member read the entry.
  */
 import { sha256Hex } from "../../core/hash.js";
 import { type BodyOf, SUBMISSION_MAX_HUNKS } from "../../lib/worker-wire/agentives.js";
@@ -53,34 +53,44 @@ function sharesHunk(candidate: SubmissionRecord, earlierHunks: ReadonlySet<strin
 	return candidate.hunks.some((digest) => earlierHunks.has(digest));
 }
 
+/** Entry ids have the invariant `e<seq>` (`store.ts` stamps `id: \`e${seq}\``), so the id names its kernel seq. */
+function entrySeq(entryId: string): number {
+	return Number(entryId.slice(1));
+}
+
+function exposureSeq(submission: Pick<SubmissionRecord, "end">): number {
+	return entrySeq(submission.end);
+}
+
 function toSource(entry: SubmissionRecord): DerivationSource {
-	return { id: entry.id, member: entry.member, seq: entry.seq };
+	return { id: entry.id, member: entry.member, seq: exposureSeq(entry) };
 }
 
 /**
- * Classify submissions in sequence order against every earlier verified submission.
+ * Classify submissions in settlement (`end`) order against every earlier verified submission.
  *
  * Precedence when multiple earlier verified submissions match:
- * 1. `reuse` (same tree or non-empty patch id, delivered: `e.seq <= s.seen`)
- * 2. `derived` (names `e.id` in `builtOn` or shares a hunk digest, delivered: `e.seq <= s.seen`)
- * 3. `independent reproduction` (same tree or non-empty patch id, not delivered: `e.seq > s.seen`)
+ * 1. `reuse` (same tree or non-empty patch id, delivered: `seq(e.end) <= s.seen`)
+ * 2. `derived` (names `e.id` in `builtOn` or shares a hunk digest, delivered: `seq(e.end) <= s.seen`)
+ * 3. `independent reproduction` (same tree or non-empty patch id, not delivered: `seq(e.end) > s.seen`)
  * 4. `distinct` (none of the above)
  */
 export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>): DerivationSummary {
-	const ordered = [...submissions].sort((left, right) => left.seq - right.seq);
-	const earlierVerified: Array<{ record: SubmissionRecord; hunks: ReadonlySet<string> }> = [];
+	const ordered = [...submissions].sort((left, right) => exposureSeq(left) - exposureSeq(right) || left.seq - right.seq);
+	const earlierVerified: Array<{ record: SubmissionRecord; endSeq: number; hunks: ReadonlySet<string> }> = [];
 	const items: ClassifiedSubmission[] = [];
 	let discoveries = 0;
 
 	for (const candidate of ordered) {
 		const verified = isVerifiedSubmission(candidate);
+		const candidateEndSeq = exposureSeq(candidate);
 		let reuseMatch: SubmissionRecord | undefined;
 		let derivedMatch: SubmissionRecord | undefined;
 		let independentMatch: SubmissionRecord | undefined;
 
-		for (const { record: earlier, hunks: earlierHunks } of earlierVerified) {
-			if (earlier.seq >= candidate.seq) continue;
-			const exposed = earlier.seq <= candidate.seen;
+		for (const { record: earlier, endSeq: earlierEndSeq, hunks: earlierHunks } of earlierVerified) {
+			if (earlierEndSeq >= candidateEndSeq) continue;
+			const exposed = earlierEndSeq <= candidate.seen;
 			const same = sameArtifact(candidate, earlier);
 			if (same && exposed) {
 				reuseMatch ??= earlier;
@@ -115,7 +125,7 @@ export function classifySubmissions(submissions: ReadonlyArray<SubmissionRecord>
 			verified,
 			...(source === undefined ? {} : { source }),
 		});
-		if (verified) earlierVerified.push({ record: candidate, hunks: new Set(candidate.hunks) });
+		if (verified) earlierVerified.push({ record: candidate, endSeq: candidateEndSeq, hunks: new Set(candidate.hunks) });
 	}
 
 	return { total: items.length, discoveries, items };
